@@ -9,8 +9,9 @@
 #            archived as it is, its problems named; nothing is repaired. Then, for every archived run whose pull
 #            request a person merged or closed, ONE human.merged / human.closed event in an append.jsonl beside the
 #            trace (the trace itself is never touched). With --ci (the default), also the CI traces ADR 0085 A2.2
-#            keeps: ci.yml pushes to main, the last ci.yml run of each pull request merged in the window, every
-#            nightly, arm-gates, release and metal run, the parts of each run merged into one trace (no files/).
+#            keeps: ci.yml and build-heqk.yml pushes to main, the last run of each of them for each pull request
+#            merged in the window, every nightly, arm-gates, release and metal run, the parts of each run merged
+#            into one trace (no files/).
 #            Read-only: GITHUB_TOKEN with contents, actions and pull-requests read; the checkout keeps no credential.
 #   propose  only when collect found something new. A trusted copy of archive.py (from this default-branch
 #            checkout, not from the artifact) checks the artifact again: every path in the layout under

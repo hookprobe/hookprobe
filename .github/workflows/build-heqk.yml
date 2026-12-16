@@ -97,7 +97,8 @@ jobs:
         run: |
           tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler   # retried (#1240); mkfs.vfat/mcopy/sfdisk: validate.sh P15 OTA + A/B phases build a real FAT32 image
 
-      - name: heqk validate.sh (build + QEMU boot + phase-gate report)
+      - id: validate
+        name: heqk validate.sh (build + QEMU boot + phase-gate report)
         run: ./validate.sh
         working-directory: os/kernel
         env:
@@ -105,6 +106,31 @@ jobs:
           # than the dev box, so the 150 s default boot budget cuts the long main boot short and
           # late markers go "missing" (phantom FAILs). validate.sh annotates the failing gates.
           HEQK_QEMU_TIMEOUT: "900"
+
+      # ADR 0085 A2.2: validate.sh's verdict as an envelope trace (out/ci/trace/trace.jsonl, uploaded with out/ci).
+      # Gate `g2v`, not `g2`: gates.sh gate_g2 is validate.sh AND the performance ratchet, which this job does not
+      # run, so g2's qemu substrate is not claimed for it (D9: ci-emit records substrate_unclaimed). A validate step
+      # that was skipped or cancelled writes no result (nothing ran). A record only: it never fails the job.
+      - name: gate result (validate.sh)
+        if: always()
+        continue-on-error: true
+        env:
+          OUTCOME: ${{ steps.validate.outcome }}
+        run: |
+          case "$OUTCOME" in
+            success) s=pass f=0 ;;
+            failure) s=fail f=1 ;;
+            *) echo "validate.sh outcome '$OUTCOME': no gate result"; exit 0 ;;
+          esac
+          mkdir -p out/ci
+          printf '{"gate":"g2v","desc":"validate.sh (QEMU)","status":"%s","seconds":0,"failed_steps":%d,"log":""}\n' "$s" "$f" > out/ci/gates.jsonl
+          python3 -I tools/ci/results.py --in out/ci/gates.jsonl --out out/ci/gate-results.json
+      - if: always()
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py ci-emit --results out/ci/gate-results.json --out out/ci/trace
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heqk-qemu-trace, path: out/ci, if-no-files-found: ignore }
 
       # validate.sh boots the QEMU flavor only. The shipped flavors: `prod` / `prod-mc` (GEM sensor) and the
       # Wi-Fi AP product (tools/ci/shipping-features.txt, G12). `prod`+`apmode` stays refused:

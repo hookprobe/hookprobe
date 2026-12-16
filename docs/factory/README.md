@@ -977,14 +977,49 @@ with `lineage` observing the CI gates and the run on the merge commit from an ar
 `ci.yml` (g0, g1, g3, g4: `out/ci/trace/` in each job's `gates-*` artifact), `release.yml` (the gates job),
 `arm-gates.yml` (one trace per results file), `nightly.yml` (the `cortex` job, artifact `nightly-traces`) and
 `metal.yml` (`metal-emit`: the bench does not report device, board revision, firmware or image digest yet, so each is
-`not_recorded`). Not yet: `build-heqk.yml` (its QEMU job writes no `gate-results.json`), the release events
-(`artifact.built`/`artifact.signed` need a `release-emit` step). The weekly archive collects these traces (see
-"The trace archive" above, built 2026-12-16), so `lineage` reads them once an archive pull request is merged.
+`not_recorded`). Also wired: `build-heqk.yml`'s QEMU job (after `validate.sh`, a step writes a one-gate
+`gate-results.json` from the validate step's outcome, then `ci-emit`; artifact `heqk-qemu-trace`) and the release
+candidate (`release-emit`; artifact `release-trace`). The weekly archive collects these traces (see "The trace
+archive" above, built 2026-12-16), so `lineage` reads them once an archive pull request is merged.
+
+**The QEMU gate of `build-heqk.yml` is gate `g2v`, not `g2`.** `gates.sh gate_g2` is `validate.sh` and the
+performance ratchet; this job runs `validate.sh` only (with a longer boot budget), so it is not the same gate and
+`g2`'s `qemu` substrate is not claimed for it: its `gate.ran` carries `attrs.substrate_unclaimed` (D9), and
+`lineage` does not count it as a QEMU link. A validate step that was skipped or cancelled writes no result. The
+archive keeps its runs as it keeps `ci.yml`'s: pushes to main and the last `pull_request` run of each merged pull
+request (the workflow is path-filtered, so a merged pull request it never ran on is not listed as missing).
+
+**The release (A2.3), in two steps.**
+
+1. CI, the `candidate` job of `release.yml`, right after `SHA256SUMS` is written and before the attestation and
+   the draft: `trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out out/release-trace`
+   (`continue-on-error`; uploaded as artifact `release-trace`, never into `dist-release/`, which is attached to the
+   release). A run of kind `release`, producer `release`, correlated `commit:<sha>` (the tagged commit, from
+   `GITHUB_SHA`; `attrs.tag` from `GITHUB_REF_NAME` on a tag): `run.claimed`, one `artifact.built` per
+   `SHA256SUMS` line whose file is a regular file in `--dir` that hashes to it, and `run.ended` with the lists
+   `built`, `mismatched`, `missing` and `refused` (a name that is not a plain basename: `/`, `..`, a leading dot,
+   over 128 characters; a link). A hash that was not checked is never claimed. Its trace id is the release run's,
+   so it merges with the gates job's `ci` part into one trace; the archive indexes the run as kind `release`.
+2. The operator, offline, after signing (Red; this records the act, it signs nothing):
+
+       python3 -I tools/factory/trace.py release-signed --name heqk8.img --sha256 <64 hex> \
+           --key-id <ed25519 key id> --key-id <slh-dsa key id> \
+           --signature-digest sha256:<64 hex> [--signature-digest ...] --login <your GitHub login> \
+           --run-id <the release.yml run> --repo hookprobe/hookprobe --sha <the tagged commit> --tag <tag> \
+           --out docs/factory/traces/releases/<tag>/signed.jsonl
+
+   One `artifact.signed` event, actor `person:<login>` (a bot, agent or automation login is refused), producer
+   `operator`, seq 1, in the release run's trace id (`trace_id(repo, run id)`); run again with the same `--out`
+   for another signed artifact (seq 2, ...). It refuses anything that is not a sha256 digest. Commit the file by
+   pull request; `lineage` reads `docs/factory/traces/releases/<tag>/*.jsonl` with the archived release trace, and
+   the two merged validate (`trace.py merge` + `trace.py validate`).
 
 | Command | What it does |
 |---|---|
 | `trace.py ci-emit --results out/ci/gate-results.json --out DIR [--workflow W --run-id N --repo R --sha S --pr N]` | A2.2: a run of kind `ci` in `DIR/trace.jsonl`: `run.claimed` with `attrs.subject` (`{commits, pr}`, A2.1), one `gate.ran` per gate with the substrate from `GATE_SUBSTRATE` (a gate in no map, such as g6, claims none and says so in `attrs.substrate_unclaimed`, D9), and `run.ended`. Defaults come from GitHub's variables (`GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_WORKFLOW`, `GITHUB_SHA`, `GITHUB_REF`, the event file: a pull request run is about its head commit). Correlated `change:<pr>`, else `commit:<sha>`. Writes only a trace that validates; always exits 0 |
 | `trace.py metal-emit --bench FILE --out DIR [same options]` | A2.3: a run of kind `metal` whose `gate.ran` has `substrate: metal` and the bench's `device`, `board_revision`, `firmware`, `image_digest` (and `result`, optional `gate`, default g6). A field the bench does not report is `not_recorded` for that field and listed in `attrs.not_recorded`, never guessed. Always exits 0 |
+| `trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo --sha --tag]` | A2.3: the candidate as a run of kind `release` (above). Writes only a trace that validates; always exits 0 |
+| `trace.py release-signed --name N --sha256 H --key-id K... --signature-digest sha256:H... --login L --run-id N --repo R --sha S [--tag T] --out FILE` | A2.3: the operator's signing as one `artifact.signed` (above). Exit 2 and a reason on refused input |
 | `trace.py lineage (--commit SHA \| --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--ref R] [--no-git] [--json]` | A2.5, read-only: the chain of one change from the archive and the hand-committed traces: session reference (the `Session trace: session:<id> sha256:<head>` line of `--pr-body`, else "not referenced") → factory or heal run → pull request → CI gates (host, QEMU) → `human.merged` → ci and metal runs on the merge commit → release artifacts and signature. Each link is `observed`, `reconstructed` or `missing`; nothing is inferred. Joined by the commits and pull request of `attrs.subject`, `pr.opened`, `human.merged`, and a squash merge by the `(#N)` suffix of its subject on `--ref` (default `origin/main`; a revert is not the merge) |
 
 New in the envelope: run kinds `ci`, `metal`, `release`; `correlation_id` forms `change:<pr>` and `commit:<sha>`;

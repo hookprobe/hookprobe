@@ -39,10 +39,11 @@ bytes match its name, it is one an event names, and it fits the caps (FILES_PER_
 is listed as `not_archived` with the reason. Runs already archived (by trace id, under ARCHIVE) and the traces a
 person committed by hand under docs/factory/traces/ are skipped.
 
-CI traces (ADR 0085 A2.2, A2.3): the traces `trace.py ci-emit` / `metal-emit` publish from ci.yml, nightly.yml,
-arm-gates.yml, release.yml and metal.yml (CI_WORKFLOWS). The retention rule: every completed release, metal,
-nightly and arm-gates run created in the window; ci.yml runs of event `push` on main created in the window; and,
-for each pull request merged in the window, only the LAST completed ci.yml `pull_request` run on its head commit.
+CI traces (ADR 0085 A2.2, A2.3): the traces `trace.py ci-emit` / `metal-emit` / `release-emit` publish from ci.yml,
+nightly.yml, arm-gates.yml, build-heqk.yml (the QEMU gate), release.yml and metal.yml (CI_WORKFLOWS). The retention
+rule: every completed release, metal, nightly and arm-gates run created in the window; ci.yml and build-heqk.yml
+runs of event `push` on main created in the window; and, for each pull request merged in the window, only the LAST
+completed ci.yml and build-heqk.yml `pull_request` run on its head commit.
 The CI runs of an unmerged pull request are never archived (they expire after 90 days with their artifacts). The
 parts of one run (one trace.jsonl per job or results file, all with the run's trace id) are read from its
 artifacts (regular files only, no link, PART_DEPTH deep, TRACE_CAP) and merged as `trace.py merge` does into one
@@ -456,14 +457,20 @@ def collect(since: str, until: str, out_dir: str, repo: str, gh=None, archive_di
 # The workflows whose runs publish envelope traces written by `trace.py ci-emit` / `metal-emit`, and the artifacts
 # that hold them (each artifact may hold several trace.jsonl, one per job or results file: the parts of one run).
 CI_WORKFLOWS = {
-    "release.yml": ("release-gates",),
+    "release.yml": ("release-gates", "release-trace"),
     "metal.yml": ("metal-g6",),
     "ci.yml": ("gates-g0", "gates-g1", "gates-g3", "gates-g4-sbom"),
     "nightly.yml": ("nightly-traces",),
     "arm-gates.yml": ("arm-gates",),
+    "build-heqk.yml": ("heqk-qemu-trace",),
 }
-CI_KIND = {"metal.yml": "metal"}       # every other one is a `ci` run (release.yml's gates are ci-emit too)
+# The index line's kind. A release.yml run's trace has a ci part (its gates, ci-emit) and a release part (the
+# candidate's artifact.built, release-emit); it is indexed as the release run it is.
+CI_KIND = {"metal.yml": "metal", "release.yml": "release"}
 CI_PR_WORKFLOW = "ci.yml"              # pushes to main, and the last run of each merged pull request
+# The same rule for build-heqk.yml (the heqk QEMU gate, validate.sh). It is path-filtered (os/kernel, os/build,
+# os/mission-control, ...), so a merged pull request with no run of it is normal and is not listed as missing.
+CI_PR_WORKFLOWS = (CI_PR_WORKFLOW, "build-heqk.yml")
 CI_MAIN = "main"
 CI_PER_WEEK = 400                      # CI traces archived per collection; beyond it, `not_archived: cap`
 PART_DEPTH = 4                         # how deep under an artifact a trace.jsonl is looked for
@@ -543,28 +550,36 @@ def merged_prs(repo: str, since: str, until: str, gh, problems: list) -> list:
 
 def ci_candidates(repo: str, start, end, gh, listing: list, index: list) -> list:
     """A2.2's retention rule, as [(workflow, run, subject)]: every completed release / metal / nightly / arm-gates
-    run created in the window; ci.yml runs of event `push` on main created in the window; and, for each pull request
-    merged in the window, only the LAST completed ci.yml `pull_request` run on its head commit (whenever it ran).
-    The CI runs of a pull request that was not merged are never kept (they expire with their artifacts).
+    run created in the window; ci.yml and build-heqk.yml (CI_PR_WORKFLOWS) runs of event `push` on main created in
+    the window; and, for each pull request merged in the window, only the LAST completed `pull_request` run of each
+    of them on its head commit (whenever it ran). The CI runs of a pull request that was not merged are never kept
+    (they expire with their artifacts). A merged pull request with no ci.yml run is listed `ci_missing`; one with no
+    build-heqk.yml run is not (that workflow is path-filtered).
     In the order the cap (CI_PER_WEEK) spends: release, metal, nightly, the merged pull requests' runs (the CI gates
-    of a change), ci.yml pushes to main, then arm-gates (one run per push to main, as ci.yml)."""
+    of a change: ci.yml, then build-heqk.yml's QEMU gate, per pull request), ci.yml pushes to main, build-heqk.yml
+    pushes to main, then arm-gates (one run per push to main, as ci.yml)."""
     def every(wf, query=""):
         return [(wf, r, {"commits": [r["head_sha"]] if SHA_RX.match(str(r.get("head_sha"))) else [], "pr": None})
                 for r in list_ci_runs(repo, wf, query, start, end, gh, listing)
                 if not query or (r.get("event") == "push" and r.get("head_branch") == CI_MAIN)]
     res = every("release.yml") + every("metal.yml") + every("nightly.yml")
     for n, sha in merged_prs(repo, start.date().isoformat(), end.date().isoformat(), gh, listing):
-        runs = [r for r in list_ci_runs(repo, CI_PR_WORKFLOW, f"&event=pull_request&head_sha={sha}", None, None, gh,
-                                        listing)
-                if r.get("event") == "pull_request" and r.get("head_sha") == sha
-                and (not r.get("pull_requests") or n in r["pull_requests"])]
-        if not runs:
-            index.append({"entry": "ci_missing", "pr": n, "head_sha": sha,
-                          "reason": "no completed ci.yml pull_request run on its head commit"})
-            continue
-        last = max(runs, key=lambda r: (str(r.get("created_at")), r.get("id") if isinstance(r.get("id"), int) else 0))
-        res.append((CI_PR_WORKFLOW, last, {"commits": [sha], "pr": n}))
-    return res + every(CI_PR_WORKFLOW, f"&event=push&branch={CI_MAIN}") + every("arm-gates.yml")
+        for wf in CI_PR_WORKFLOWS:
+            runs = [r for r in list_ci_runs(repo, wf, f"&event=pull_request&head_sha={sha}", None, None, gh, listing)
+                    if r.get("event") == "pull_request" and r.get("head_sha") == sha
+                    and (not r.get("pull_requests") or n in r["pull_requests"])]
+            if not runs:
+                if wf == CI_PR_WORKFLOW:
+                    index.append({"entry": "ci_missing", "pr": n, "head_sha": sha,
+                                  "reason": "no completed ci.yml pull_request run on its head commit"})
+                continue
+            last = max(runs, key=lambda r: (str(r.get("created_at")),
+                                            r.get("id") if isinstance(r.get("id"), int) else 0))
+            res.append((wf, last, {"commits": [sha], "pr": n}))
+    pushes = []
+    for wf in CI_PR_WORKFLOWS:
+        pushes += every(wf, f"&event=push&branch={CI_MAIN}")
+    return res + pushes + every("arm-gates.yml")
 
 
 def trace_parts(root: str) -> tuple:
@@ -1023,11 +1038,11 @@ def pr_body(src: str, date: str) -> str:
     lst = [d for d in idx if d.get("entry") == "listing"]
     held = [d for d in idx if d.get("entry") == "decision_not_written"]
     no_ci = [d for d in idx if d.get("entry") == "ci_missing"]
-    ci = [d for d in runs if d.get("kind") in ("ci", "metal")]
+    ci = [d for d in runs if d.get("kind") in ("ci", "metal", "release")]
     out = [f"Factory trace archive for the week ending {_cell(date, 10)} (ADR 0085 Amendment A1.1, A1.3, A2.2), written "
            "by `.github/workflows/factory-archive.yml` from the runs' published `factory-trace` / `heal-trace` artifacts "
-           "and the CI, nightly, arm-gates, release and metal trace artifacts (pushes to main, the last CI run of each "
-           "merged pull request, every nightly, arm-gates, release and metal run). "
+           "and the CI, QEMU (build-heqk), nightly, arm-gates, release and metal trace artifacts (pushes to main, the "
+           "last CI and QEMU run of each merged pull request, every nightly, arm-gates, release and metal run). "
            "Read-only collection; checked again by a trusted copy of `tools/factory/archive.py` before this commit. "
            "Not auto-merged: a person reviews and merges it.", "",
            f"Runs: {len(runs)} listed ({len(ci)} CI); {sum(1 for d in runs if d.get('status') == 'archived')} archived "
@@ -1077,7 +1092,7 @@ def main(argv=None) -> int:
     cp.add_argument("--out", required=True)
     cp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
     cp.add_argument("--ci", action=argparse.BooleanOptionalAction, default=True,
-                    help="also the CI, nightly, arm-gates, release and metal traces (A2.2's retention rule)")
+                    help="also the CI, QEMU, nightly, arm-gates, release and metal traces (A2.2's retention rule)")
     dp = sub.add_parser("decisions")
     dp.add_argument("--out", required=True)
     dp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))

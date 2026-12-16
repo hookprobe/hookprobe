@@ -19,6 +19,13 @@ the schema-1 projection, and a read-only reconstruction of a past run from GitHu
     trace.py metal-emit --bench FILE --out DIR [same options]
                                                          a `metal` run's gate.ran from the bench's report (A2.3); a
                                                          device field not reported is `not_recorded`; exits 0
+    trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo
+                  --sha --tag]                           a `release` run's trace (A2.3): run.claimed (the commit,
+                                                         attrs.tag), one artifact.built per SHA256SUMS line whose file
+                                                         hashes to it, run.ended (mismatched / missing); exits 0
+    trace.py release-signed --name N --sha256 H --key-id K... --signature-digest sha256:H... --login L --run-id N
+                  --repo R --sha S [--tag T] --out FILE  the operator, offline, after signing: one artifact.signed
+                                                         (person:<login>) in the release run's trace; signs nothing
     trace.py lineage (--commit SHA | --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--json]
                                                          read-only: the chain of one change (A2.5), each link
                                                          observed, reconstructed or missing
@@ -1971,6 +1978,208 @@ def metal_emit(bench_path: str, out_dir: str, env=None, say=print, **given) -> d
         return {"path": None, "events": 0, "problems": [type(e).__name__], "head": None}
 
 
+# ---------------------------------------------------------------- release (ADR 0085 A2.3)
+RELEASE_PRODUCER, OPERATOR_PRODUCER = "release", "operator"
+RELEASE_NAME_CAP = 128                 # a release file name longer than this is refused
+RELEASE_LINES_MAX = 200                # SHA256SUMS lines read
+RELEASE_LIST_CAP = 50                  # names kept in run.ended's mismatched / missing / refused lists
+RELEASE_NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+SUMS_LINE_RX = re.compile(r"^([0-9a-fA-F]{64}) [ *](.+)$")
+TAG_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$")
+KEY_ID_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._/+=-]{0,99}$")
+# Logins of automation that can never be the person who signed (a `[bot]` login is refused by its form).
+NOT_A_SIGNER = ("github-actions", "dependabot", "copilot", "claude", "renovate", "web-flow")
+
+
+def release_name(name) -> bool:
+    """A release file name: a basename only (no `/`, `\\`, no `..`, no leading dot), at most RELEASE_NAME_CAP."""
+    return (isinstance(name, str) and 0 < len(name) <= RELEASE_NAME_CAP and ".." not in name
+            and RELEASE_NAME_RX.match(name) is not None)
+
+
+def _sha256_file(path: str) -> tuple:
+    h, n = hashlib.sha256(), 0
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+            n += len(chunk)
+    return h.hexdigest(), n
+
+
+def release_check(sums_path: str, dist_dir: str) -> dict:
+    """Each line of SHA256SUMS (`<64 hex>  <name>` or `<64 hex> *<name>`) checked against the file in dist_dir:
+    {built: [{name, sha256, size}], mismatched, missing, refused}. A name that is not a plain basename, a link, or
+    anything but a regular file is refused; a file whose bytes do not hash to the line is mismatched. Only `built`
+    was checked; nothing else is claimed."""
+    out = {"built": [], "mismatched": [], "missing": [], "refused": []}
+    with open(sums_path, encoding="utf-8", errors="replace") as f:
+        lines = f.read(1024 * 1024).splitlines()
+    seen = set()
+    for raw in lines[:RELEASE_LINES_MAX]:
+        if not raw.strip():
+            continue
+        m = SUMS_LINE_RX.match(raw.rstrip("\r"))
+        if not m:
+            out["refused"].append(_cut(raw, 60) + " (not a sha256sum line)")
+            continue
+        want, name = m.group(1).lower(), m.group(2)
+        if not release_name(name) or name in seen:
+            out["refused"].append(_cut(name, 60) + (" (named twice)" if name in seen else " (not a plain file name)"))
+            continue
+        seen.add(name)
+        p = os.path.join(dist_dir, name)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            out["missing"].append(name)
+            continue
+        if not os.path.isfile(p) or os.path.islink(p):
+            out["refused"].append(name + " (not a regular file)")
+            continue
+        got, size = _sha256_file(p)
+        if got != want or size != st.st_size:
+            out["mismatched"].append(name)
+            continue
+        out["built"].append({"name": name, "sha256": got, "size": size})
+    if len(lines) > RELEASE_LINES_MAX:
+        out["refused"].append(f"{len(lines) - RELEASE_LINES_MAX} line(s) past the first {RELEASE_LINES_MAX}")
+    return out
+
+
+def _release_tag(env, tag):
+    if tag is None and str(env.get("GITHUB_REF") or "").startswith("refs/tags/"):
+        tag = env.get("GITHUB_REF_NAME")
+    tag = str(tag or "").strip()
+    return tag if TAG_RX.match(tag) else None
+
+
+def release_emit(sums_path: str, dist_dir: str, out_dir: str, env=None, say=print, tag=None, **given) -> dict:
+    """A2.3: the release candidate as a `release` run: run.claimed (the subject: the tagged commit; attrs.tag),
+    one artifact.built per SHA256SUMS line whose file in dist_dir hashes to it (name, sha256, size), run.ended
+    (built, and the names that were mismatched, missing or refused: never a hash that was not checked). Writes
+    out_dir/trace.jsonl only if the trace validates; never raises. Never write it into dist_dir: that directory
+    is attached to the release."""
+    env = os.environ if env is None else env
+    try:
+        try:
+            chk = release_check(sums_path, dist_dir)
+        except OSError as e:
+            say(f"trace: release-emit: {sums_path} could not be read ({type(e).__name__}); nothing written")
+            return {"path": None, "events": 0, "problems": ["unreadable SHA256SUMS"], "head": None}
+        ctx = change_context(env, **given)
+        corr = _correlation(ctx)
+        if corr is None:
+            say("trace: release-emit: no commit is known (give --sha); nothing written")
+            return {"path": None, "events": 0, "problems": ["no subject"], "head": None}
+        tid = trace_id(ctx["repo"], ctx["run_id"])
+        root = attempt_span_id(tid, ctx["attempt"])
+        tmp = _new_trace_file(out_dir)
+        em = Emitter(tmp, RELEASE_PRODUCER, tid, {"kind": "release", "type": ctx["workflow"],
+                                                  "attempt": ctx["attempt"], "correlation_id": corr},
+                     {"kind": "job", "id": RELEASE_PRODUCER}, env=env)
+        span = new_span_id()
+        base = {"workflow": ctx["workflow"], "workflow_run_id": ctx["run_id"], "repository": ctx["repo"]}
+        t = _release_tag(env, tag)
+        if t:
+            base["tag"] = t
+        claimed = em.emit("run.claimed", "ok", span_id=span, parent_span_id=root,
+                          attrs=dict(base, subject=_subject(ctx), source="SHA256SUMS", notes=ctx["notes"][:10]))
+        cause = (claimed or {}).get("event_id")
+        for b in chk["built"]:
+            em.emit("artifact.built", "ok", parent_span_id=span, causation_id=cause,
+                    outputs=[{"role": "artifact", "digest": "sha256:" + b["sha256"]}], attrs=dict(b))
+        bad = chk["mismatched"] or chk["missing"] or chk["refused"]
+        status = "failed" if bad or not chk["built"] else "ok"
+        em.emit("run.ended", status, parent_span_id=span, causation_id=cause,
+                attrs=dict(base, built=[b["name"] for b in chk["built"]][:RELEASE_LIST_CAP],
+                           **{k: chk[k][:RELEASE_LIST_CAP] for k in ("mismatched", "missing", "refused")}))
+        if not em.ok:
+            say("trace: release-emit: the trace could not be written; nothing published")
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            return {"path": None, "events": 0, "problems": ["write failed"], "head": None}
+        for k in ("mismatched", "missing", "refused"):
+            if chk[k]:
+                say(f"trace: release-emit: {k}, not recorded as built: {', '.join(chk[k][:10])}")
+        return _publish(tmp, out_dir, say)
+    except Exception as e:  # noqa: BLE001 — never fails the job
+        say(f"trace: release-emit: nothing written ({type(e).__name__})")
+        return {"path": None, "events": 0, "problems": [type(e).__name__], "head": None}
+
+
+def signer_problems(login, sha256, key_ids, signatures, name, repo, run_id, sha) -> list:
+    """Why release-signed refuses its input (empty: it may write)."""
+    out = []
+    if not isinstance(login, str) or not PERSON_LOGIN_RX.match(login) or login.lower() in NOT_A_SIGNER:
+        out.append("--login must be a person's GitHub login (not a bot, an agent or automation)")
+    if not release_name(name):
+        out.append("--name must be a plain file name (no `/`, no `..`)")
+    if not isinstance(sha256, str) or not HEX64_RX.match(sha256):
+        out.append("--sha256 must be 64 lower-case hex (the signed artifact)")
+    if not key_ids or not all(isinstance(k, str) and KEY_ID_RX.match(k) for k in key_ids) \
+            or len(set(key_ids)) != len(key_ids):
+        out.append("--key-id: one or more distinct public key ids (letters, digits, :._/+=-)")
+    if not signatures or not all(isinstance(s, str) and DIGEST_RX.match(s) for s in signatures):
+        out.append("--signature-digest: one or more sha256:<64 lower-case hex>")
+    if not isinstance(repo, str) or not REPO_RX.match(repo):
+        out.append("--repo must be OWNER/NAME")
+    if not isinstance(run_id, str) or not RUN_ID_RX.match(run_id):
+        out.append("--run-id must be the release run's number")
+    if not isinstance(sha, str) or not SHA_RX.match(sha):
+        out.append("--sha must be the full commit id the release was built from")
+    return out
+
+
+def release_signed(out_path: str, name: str, sha256: str, key_ids, signatures, login: str, run_id, repo: str,
+                   sha: str, tag=None, workflow: str = "release", attempt: int = 1) -> dict:
+    """A2.3: the operator's signing as ONE artifact.signed event (actor person:<login>, producer `operator`) in the
+    release run's trace (trace_id(repo, run_id)), so that merged with the CI release trace it is one valid trace.
+    Records the act; signs nothing. Writes out_path (a new file; an existing operator chain of the same trace is
+    continued, one event per signed artifact) only when the result validates. Raises ValueError on bad input."""
+    sha256 = str(sha256 or "").strip().lower()
+    sha = str(sha or "").strip().lower()
+    run_id = str(run_id or "").strip()
+    key_ids, signatures = list(key_ids or []), [str(s).strip() for s in signatures or []]
+    probs = signer_problems(login, sha256, key_ids, signatures, name, repo, run_id, sha)
+    if tag is not None and not TAG_RX.match(str(tag)):
+        probs.append("--tag must be a release tag name")
+    if not WORKFLOW_RX.match(str(workflow or "")):
+        probs.append("--workflow must be the release workflow's name")
+    if probs:
+        raise ValueError("; ".join(probs))
+    tid = trace_id(repo, run_id)
+    out_path = os.path.abspath(out_path)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".signed-", suffix=".jsonl", dir=os.path.dirname(out_path))
+    os.close(fd)
+    try:
+        if os.path.exists(out_path):
+            shutil.copyfile(out_path, tmp)
+        else:
+            os.unlink(tmp)
+        run = {"kind": "release", "type": workflow, "attempt": attempt, "correlation_id": f"commit:{sha}"}
+        em = Emitter(tmp, OPERATOR_PRODUCER, tid, run, {"kind": "person", "id": login})
+        attrs = {"name": name, "sha256": sha256, "key_ids": key_ids, "signatures": signatures,
+                 "repository": repo, "workflow_run_id": run_id, "commit": sha,
+                 "basis": "the operator's own statement of the offline signing (Red); this tool signed nothing"}
+        if tag:
+            attrs["tag"] = tag
+        ev = em.emit("artifact.signed", "ok", parent_span_id=attempt_span_id(tid, attempt),
+                     inputs=[{"role": "artifact", "digest": "sha256:" + sha256}], attrs=attrs)
+        if ev is None:
+            raise ValueError("the event could not be written")
+        lines = read_lines(tmp)
+        bad = validate(lines, across=False)
+        if bad or any(json.loads(ln)["producer"] != OPERATOR_PRODUCER for ln in lines):
+            raise ValueError("the result would not be one valid operator chain: " + "; ".join(bad[:5] or
+                                                                                              ["another producer"]))
+        os.replace(tmp, out_path)
+        return {"path": out_path, "events": len(lines), "trace_id": tid, "head": head_digest(lines)}
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 # ---------------------------------------------------------------- lineage (ADR 0085 A2.5): read-only
 ROOT_DIR = os.path.dirname(os.path.dirname(HERE))
 TRACES_DIR = os.path.join(ROOT_DIR, "docs", "factory", "traces")
@@ -2014,10 +2223,14 @@ def _jsonl_events(path: str) -> list:
     return out
 
 
+RELEASES_SUBDIR = "releases"   # docs/factory/traces/releases/<tag>/signed.jsonl: the operator's signing (A2.3)
+
+
 def load_traces(archive_dir=None, traces_dir=None) -> dict:
     """{trace id: [events]} from every *.jsonl under archive_dir (any depth; the weekly index files are not
-    traces) and the top level of traces_dir (the hand-committed traces). A file's events are grouped by the trace
-    id they name; an event id seen twice is counted once."""
+    traces), the top level of traces_dir (the hand-committed traces) and traces_dir/releases/<tag>/*.jsonl (the
+    operator's signed.jsonl, in the release run's trace id, so it joins the archived release trace). A file's events
+    are grouped by the trace id they name; an event id seen twice is counted once."""
     paths = []
     if archive_dir and os.path.isdir(archive_dir):
         for dp, dns, fns in os.walk(archive_dir):
@@ -2026,6 +2239,13 @@ def load_traces(archive_dir=None, traces_dir=None) -> dict:
     if traces_dir and os.path.isdir(traces_dir):
         paths += [os.path.join(traces_dir, fn) for fn in sorted(os.listdir(traces_dir))
                   if fn.endswith(".jsonl") and os.path.isfile(os.path.join(traces_dir, fn))]
+        rel = os.path.join(traces_dir, RELEASES_SUBDIR)
+        if os.path.isdir(rel) and not os.path.islink(rel):
+            for tag in sorted(os.listdir(rel)):
+                d = os.path.join(rel, tag)
+                if TAG_RX.match(tag) and os.path.isdir(d) and not os.path.islink(d):
+                    paths += [os.path.join(d, fn) for fn in sorted(os.listdir(d))
+                              if fn.endswith(".jsonl") and os.path.isfile(os.path.join(d, fn))]
     out, seen = {}, set()
     for p in paths:
         for ev in _jsonl_events(p):
@@ -2052,6 +2272,7 @@ def summarize(tid: str, events: list) -> dict:
                                         e.get("seq") if _is_int(e.get("seq")) else 0))
     run = next((e.get("run") for e in evs if isinstance(e.get("run"), dict)), {}) or {}
     s = {"trace_id": tid, "kind": run.get("kind"), "type": run.get("type"), "correlation_id": run.get("correlation_id"),
+         "kinds": {(e.get("run") or {}).get("kind") for e in evs if isinstance(e.get("run"), dict)},
          "subject": None, "prs": set(), "commits": set(), "opened_prs": set(), "merges": [], "gates": [],
          "built": [], "signed": [], "workflow": None, "when": None, "reconstructed": False}
     for e in evs:
@@ -2062,10 +2283,12 @@ def summarize(tid: str, events: list) -> dict:
             s["reconstructed"] = True
         if name == "run.claimed":
             s["when"] = s["when"] or (e.get("time") or {}).get("occurred_at")
-            s["workflow"] = attrs.get("workflow") if isinstance(attrs.get("workflow"), str) else None
+            s["workflow"] = s["workflow"] or (attrs.get("workflow") if isinstance(attrs.get("workflow"), str) else None)
             subj = attrs.get("subject")
             if subj is not None and not subject_problems("subject", subj):
-                s["subject"] = subj
+                # one run, several parts (release.yml: the gates' ci part and the candidate's release part): the
+                # first subject is the run's; the commits of every part are kept
+                s["subject"] = s["subject"] or subj
                 s["commits"].update(subj["commits"])
                 if subj["pr"]:
                     s["prs"].add(subj["pr"])
@@ -2254,7 +2477,9 @@ def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=Non
             for t in metal), [t["trace_id"] for t in metal])
     else:
         put("metal", MISSING, "no metal trace on the merge commit" + ("" if merge_commits else " (none is known)"))
-    rel = sorted((t for t in on_merge if t["kind"] == "release"), key=lambda t: str(t["when"]))
+    # a release run's trace holds a ci part (its gates) and a release part (artifact.built, and the operator's
+    # artifact.signed once signed.jsonl is committed): any trace with a release part counts
+    rel = sorted((t for t in on_merge if "release" in t["kinds"]), key=lambda t: str(t["when"]))
     built = [(t, b) for t in rel for b in t["built"] if b["status"] == "ok"]
     signed = [(t, s) for t in rel for s in t["signed"] if s["status"] == "ok"]
     if built:
@@ -2439,6 +2664,31 @@ def main(argv=None) -> int:
         ep.add_argument("--repo", help="default: $GITHUB_REPOSITORY")
         ep.add_argument("--sha", help="the commit the run is about (default: the pull request head, else $GITHUB_SHA)")
         ep.add_argument("--pr", type=int, help="the pull request (default: from the event or $GITHUB_REF)")
+    rp2 = sub.add_parser("release-emit", help="the release candidate's SHA256SUMS, checked against the files, as a "
+                                              "`release` run's artifact.built events (A2.3); always exits 0")
+    rp2.add_argument("--sums", required=True, help="dist-release/SHA256SUMS")
+    rp2.add_argument("--dir", required=True, help="the directory the SHA256SUMS names are read from")
+    rp2.add_argument("--out", required=True, help="the directory trace.jsonl is written to (never --dir: it is "
+                                                  "attached to the release)")
+    rp2.add_argument("--workflow", help="default: $GITHUB_WORKFLOW")
+    rp2.add_argument("--run-id", help="default: $GITHUB_RUN_ID")
+    rp2.add_argument("--repo", help="default: $GITHUB_REPOSITORY")
+    rp2.add_argument("--sha", help="the commit the release was built from (default: $GITHUB_SHA)")
+    rp2.add_argument("--tag", help="default: $GITHUB_REF_NAME when $GITHUB_REF is a tag")
+    sp = sub.add_parser("release-signed", help="the operator, offline, after signing: one artifact.signed event "
+                                               "(person:<login>) in the release run's trace (A2.3); signs nothing")
+    sp.add_argument("--name", required=True, help="the signed artifact's file name")
+    sp.add_argument("--sha256", required=True, help="its sha256 (64 hex)")
+    sp.add_argument("--key-id", action="append", required=True, help="a public key id (repeat for each key)")
+    sp.add_argument("--signature-digest", action="append", required=True,
+                    help="sha256:<64 hex> of a signature (repeat for each)")
+    sp.add_argument("--login", required=True, help="the GitHub login of the person who signed")
+    sp.add_argument("--run-id", required=True, help="the release.yml run that built the candidate")
+    sp.add_argument("--repo", required=True, help="OWNER/NAME")
+    sp.add_argument("--sha", required=True, help="the full commit id the release was built from")
+    sp.add_argument("--tag", help="the release tag")
+    sp.add_argument("--workflow", default="release", help="the release run's workflow name (default: %(default)s)")
+    sp.add_argument("--out", required=True, help="docs/factory/traces/releases/<tag>/signed.jsonl")
     lp = sub.add_parser("lineage", help="read-only: the chain of one change (A2.5)")
     lq = lp.add_mutually_exclusive_group(required=True)
     lq.add_argument("--commit")
@@ -2453,6 +2703,23 @@ def main(argv=None) -> int:
     if a.cmd in ("ci-emit", "metal-emit"):
         fn = ci_emit if a.cmd == "ci-emit" else metal_emit
         fn(a.src, a.out, repo=a.repo, run_id=a.run_id, sha=a.sha, pr=a.pr, workflow=a.workflow)
+        return 0
+    if a.cmd == "release-emit":
+        if os.path.realpath(a.out) == os.path.realpath(a.dir) or \
+                os.path.realpath(a.out).startswith(os.path.realpath(a.dir) + os.sep):
+            print("trace: release-emit: --out is inside --dir (it would be attached to the release); nothing written")
+            return 0
+        release_emit(a.sums, a.dir, a.out, tag=a.tag, repo=a.repo, run_id=a.run_id, sha=a.sha, workflow=a.workflow)
+        return 0
+    if a.cmd == "release-signed":
+        try:
+            res = release_signed(a.out, a.name, a.sha256, a.key_id, a.signature_digest, a.login, a.run_id, a.repo,
+                                 a.sha, tag=a.tag, workflow=a.workflow)
+        except (ValueError, OSError) as e:
+            print(f"FAIL: release-signed: {e}", file=sys.stderr)
+            return 2
+        print(f"trace: artifact.signed by person:{a.login} -> {res['path']} ({res['events']} event(s), trace "
+              f"{res['trace_id']}, head {res['head']}); commit it by pull request")
         return 0
     if a.cmd == "lineage":
         commit = (a.commit or "").strip().lower() or None
