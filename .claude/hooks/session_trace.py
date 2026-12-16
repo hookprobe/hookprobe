@@ -29,8 +29,35 @@ import sys
 STDIN_CAP = 8 * 1024 * 1024
 GIT_TIMEOUT = 2
 CLOCK_SLACK = 5            # seconds: a commit's committer time may be this much before the session's start
-COMMIT_RX = re.compile(r"(?:^|[\s;&|(`])git((?:\s+-[Cc]\s+\S+|\s+--?[A-Za-z][\w.-]*(?:=\S+)?)*)\s+commit\b")
-GIT_C_RX = re.compile(r"\s-C\s+(\S+)")
+CMD_CAP = 64 * 1024        # a longer command is not scanned
+SEGMENT_SPLIT_RX = re.compile(r"[;&|()`\n]+")   # one character class each, no nesting: linear time
+WORD_SPLIT_RX = re.compile(r"\s+")
+
+
+def git_commit(cmd: str):
+    """(True, the -C directory or None) when the command runs `git [options] commit`, else (False, None).
+    A word scan, not a regular expression with nested repetition (CodeQL py/redos on the earlier pattern):
+    after a `git` word, skip `-C <dir>`, `-c <name=value>` and other `-`/`--` options, then the next word must be
+    `commit`. Linear in the command's length."""
+    if len(cmd) > CMD_CAP:
+        return False, None
+    for segment in SEGMENT_SPLIT_RX.split(cmd):          # one shell command at a time
+        words = [w for w in WORD_SPLIT_RX.split(segment) if w]
+        for i, w in enumerate(words):
+            if w != "git":
+                continue
+            j, cdir = i + 1, None
+            while j < len(words) and words[j].startswith("-"):
+                if words[j] in ("-C", "-c"):
+                    if words[j] == "-C" and j + 1 < len(words):
+                        cdir = words[j + 1]
+                    j += 2
+                else:
+                    j += 1
+            if j < len(words) and words[j] == "commit":
+                return True, cdir
+    return False, None
+
 PR_CREATE_RX = re.compile(r"(?:^|[\s;&|(`])gh\s+pr\s+create\b")
 PR_URL_RX = re.compile(r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})/pull/"
                        r"([1-9][0-9]{0,8})\b")
@@ -118,13 +145,12 @@ def main(mode: str) -> None:
         cmd = (h.get("tool_input") or {}).get("command")
         if not isinstance(cmd, str):
             return
-        m = COMMIT_RX.search(cmd)
-        if m:
-            c = GIT_C_RX.search(" " + m.group(1))
-            commit_dir = os.path.join(cwd, os.path.expanduser(c.group(1))) if c else cwd
+        is_commit, cdir = git_commit(cmd)
+        if is_commit:
+            commit_dir = os.path.join(cwd, os.path.expanduser(cdir)) if cdir else cwd
             if not os.path.isdir(commit_dir):
                 return
-        elif PR_CREATE_RX.search(cmd):
+        elif len(cmd) <= CMD_CAP and PR_CREATE_RX.search(cmd):
             pr_number = [(u.group(1), u.group(2), int(u.group(3)))
                          for u in PR_URL_RX.finditer(_response_text(h.get("tool_response")))]
             if not pr_number:

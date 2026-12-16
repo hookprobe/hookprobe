@@ -247,6 +247,38 @@ class Hook(unittest.TestCase):
             self.assertEqual(tr.main(["session-ref", "--session-dir", empty, "--latest"]), 2)
 
 
+class CommitScan(unittest.TestCase):
+    """git_commit: a word scan in linear time (CodeQL py/redos flagged the earlier regular expression)."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("session_trace_hook", HOOK)
+        self.h = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.h)
+
+    def test_what_is_and_is_not_a_commit(self):
+        cases = {
+            "git commit -m x": (True, None),
+            "cd a && git -C ../b commit -am y": (True, "../b"),
+            "git -c user.name=a --no-pager commit": (True, None),
+            "(git commit -m z)": (True, None),
+            "git log --oneline; echo commit": (False, None),
+            "echo git; commit": (False, None),
+            "git\ncommit": (False, None),
+            "gitx commit": (False, None),
+            "git status": (False, None),
+        }
+        for cmd, want in cases.items():
+            self.assertEqual(self.h.git_commit(cmd), want, cmd)
+
+    def test_pathological_input_stays_fast(self):
+        import time
+        t = time.monotonic()
+        for cmd in ("git" + " -" * 30000 + "x", "git " + "--a=b " * 10000, "git -C " * 10000,
+                    "git " + "-" * (self.h.CMD_CAP + 1)):
+            self.h.git_commit(cmd)
+        self.assertLess(time.monotonic() - t, 1.0)
+
+
 class Validator(unittest.TestCase):
     SID = "0123456789abcdef"
 
