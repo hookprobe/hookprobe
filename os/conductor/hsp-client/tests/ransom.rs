@@ -187,14 +187,28 @@ fn a_device_that_rewrites_and_deletes_everything_loses_to_the_scheduled_snapshot
     assert_eq!(snapshot_made(&n.call(bad, &msg[..len], &[]).0, request), Err(Error::Refused(DENIED, None)));
     let (len, request) = c.restore_snapshot(&mut msg, 0).unwrap();
     assert_eq!(snapshot_restored(&n.call(bad, &msg[..len], &[]).0, request), Err(Error::Refused(DENIED, None)));
-    // A snapshot of its own, locked for a century, is the attacker's to take: it holds the ruined state and
-    // takes nothing away.
+    // A snapshot of its own is the attacker's to take: it holds the ruined state and takes nothing away. But
+    // not locked for a century: the space it holds is free again 30 days after the device is put out.
+    let latest = 11 * DAY + 5 * 3600 + hsp_core::DEVICE_LOCK_MAX;
     let (len, request) = c.create_snapshot(&mut msg, 0, 4_000_000_000, b"").unwrap();
-    snapshot_made(&n.call(bad, &msg[..len], &[]).0, request).unwrap();
+    assert_eq!(snapshot_made(&n.call(bad, &msg[..len], &[]).0, request), Err(Error::Refused(code::TOO_LARGE, Some(latest))));
+    let (len, request) = c.create_snapshot(&mut msg, 0, latest + 1, b"").unwrap();
+    assert_eq!(snapshot_made(&n.call(bad, &msg[..len], &[]).0, request), Err(Error::Refused(code::TOO_LARGE, Some(latest))));
+    assert!(!snapshots(&mut n, family).iter().any(|s| s.0 == 0), "a refused snapshot is not taken");
+    let (len, request) = c.create_snapshot(&mut msg, 0, latest, b"").unwrap();
+    let made = snapshot_made(&n.call(bad, &msg[..len], &[]).0, request).unwrap();
     // Without a clock the node holds every lock.
     n.core.set_wall_clock(None);
     let (len, request) = c.delete_snapshot(&mut msg, good).unwrap();
     assert!(matches!(snapshot_gone(&n.call(bad, &msg[..len], &[]).0, request), Err(Error::Refused(code::NO_CLOCK, _))));
+    // Nor does it take a new lock, whose length it cannot judge; the one it made is still answered, and an
+    // unlocked one is taken.
+    let (len, request) = c.create_snapshot(&mut msg, 1, 1, b"").unwrap();
+    assert_eq!(snapshot_made(&n.call(bad, &msg[..len], &[]).0, request), Err(Error::Refused(code::NO_CLOCK, Some(1))));
+    let (len, request) = c.create_snapshot(&mut msg, 0, latest, b"").unwrap();
+    assert_eq!(snapshot_made(&n.call(bad, &msg[..len], &[]).0, request), Ok(made));
+    let (len, request) = c.create_snapshot(&mut msg, 1, 0, b"").unwrap();
+    snapshot_made(&n.call(bad, &msg[..len], &[]).0, request).unwrap();
 
     // Three more days pass before anybody notices: the node's later snapshots hold the ruined state, and the
     // good one is still there, the attacker still at work each day.

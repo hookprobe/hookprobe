@@ -53,6 +53,8 @@ pub mod msg {
 
 /// The error codes this client acts on (the same numbers as the node's).
 pub mod code {
+    /// Too large. For a snapshot's lock: the detail is the latest time the node takes now.
+    pub const TOO_LARGE: u64 = 12;
     pub const FULL: u64 = 13;
     pub const UNAVAILABLE: u64 = 15;
     pub const BUSY: u64 = 16;
@@ -206,6 +208,10 @@ impl Client {
     /// for [`snapshot_made`].
     ///
     /// **A lock cannot be taken back by any device.** Until that time the snapshot's blocks stay in use.
+    ///
+    /// The node bounds a device's lock: one further ahead than 30 days of the node's clock is refused
+    /// ([`code::TOO_LARGE`], the detail is the latest time it takes now), and while the node does not know the
+    /// time any lock is refused ([`code::NO_CLOCK`]; send it again later, or take the snapshot unlocked).
     ///
     /// Sent again after a lost answer, the same request is answered again. Another lock or label on a number
     /// that is taken is refused ([`code::EXISTS`]).
