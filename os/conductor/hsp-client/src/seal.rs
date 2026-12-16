@@ -5,9 +5,16 @@
 //! **A draft. No cryptographic review has looked at it, and the format is not frozen.** No primitive is made
 //! here: the cipher and the key derivation are the RustCrypto crates'.
 //!
-//! - **Object key:** 256 random bits, one for each generation of an object. The caller draws it.
+//! - **Object key:** 256 random bits, drawn by the caller for **one content**: one attempt to store one
+//!   generation of an object, from bytes that do not change while it lasts.
 //! - **Every key is used for one encryption.** A chunk's key, the manifest's key and the key that wraps the
 //!   object key are each derived for one purpose and one place, so the nonce is fixed (zero).
+//! - **What the caller must keep to, because nothing here can check it:** an object key never seals two
+//!   different texts. An upload that failed and is tried again gets a new object key, unless the file is known
+//!   to be the same bytes. An upload taken up again ([`crate::Upload::resume`]) keeps its key, so it is taken
+//!   up only if the file has not changed; otherwise it is begun anew with a new key. With one key and the
+//!   fixed nonce, two texts of one chunk give the node their difference. (For the review: a nonce drawn for
+//!   each chunk, or a key bound to the content, would take this duty off the caller.)
 //! - **What a key is bound to:** the suite and format, the namespace, the object, its generation, and for a chunk
 //!   its index. A chunk moved to another index, object or generation does not open.
 //! - **A sealed chunk is a whole number of blocks** (the node stores whole blocks): length, data and padding are
@@ -150,20 +157,22 @@ pub fn seal_chunk(object_key: &Key, place: &Place, index: u16, data: &[u8], out:
 }
 
 /// Open chunk `index` of the object at `place`, in place. Returns its data, inside `sealed`. On an error
-/// `sealed` is unchanged and nothing of it is to be used.
+/// nothing of `sealed` is to be used: it is unchanged if it did not open, and wiped if it opened and its length
+/// is one the sealer would not have written.
 pub fn open_chunk<'a>(object_key: &Key, place: &Place, index: u16, sealed: &'a mut [u8]) -> Result<&'a [u8], Error> {
     if sealed.len() < BLOCK || !sealed.len().is_multiple_of(BLOCK) {
         return Err(Error::Open);
     }
     let (body, tag) = sealed.split_at_mut(sealed.len() - TAG);
     cipher(object_key, place, Use::Chunk(index))?.decrypt_in_place_detached(&nonce(), &[], body, Tag::from_slice(tag)).map_err(|_| Error::Open)?;
-    let (len, rest) = body.split_at(4);
-    let len = u32::from_le_bytes(len.try_into().map_err(|_| Error::Open)?) as usize;
-    // A length the sealer would not have written: the last block must be needed.
-    if len > rest.len() || rest.len() - len >= BLOCK {
+    let len = body.get(..4).and_then(|l| l.try_into().ok()).map_or(usize::MAX, |l| u32::from_le_bytes(l) as usize);
+    // A length the sealer would not have written: the last block must be needed. The clear text is not left
+    // in the caller's buffer.
+    if len > body.len() - 4 || body.len() - 4 - len >= BLOCK {
+        body.zeroize();
         return Err(Error::Open);
     }
-    rest.get(..len).ok_or(Error::Open)
+    body.get(4..4 + len).ok_or(Error::Open)
 }
 
 /// The key that wraps an object key: from the namespace key, a fresh salt and the place. The salt makes the key

@@ -1014,3 +1014,42 @@ fn a_listing_is_checked_against_the_index_in_one_pass() {
     a.page(l.answer(&second).unwrap(), &mut |_| ()).unwrap();
     assert!(a.moved(), "object 2 was replaced behind the cursor and the audit did not see it");
 }
+
+/// An entry whose object number no object has ends the page, and the page stays ended: asked again it does
+/// not go on with the entries behind it.
+#[test]
+fn an_entry_out_of_range_ends_the_page_for_good() {
+    use hsp_client::Listing;
+    use hsp_wire::Writer;
+    let mut l = Listing::new(Client::new(1), 0);
+    let mut msg = vec![0u8; 256];
+    l.next(&mut msg).unwrap().unwrap();
+    // The answer to request 1: three entries, the second with object number 2^32.
+    let mut buf = vec![0u8; 256];
+    let mut w = Writer::new(&mut buf);
+    w.map(4);
+    for (k, v) in [(0, 1), (1, 0x10), (2, 1)] {
+        w.uint(k);
+        w.uint(v);
+    }
+    w.uint(5);
+    w.map(3);
+    w.uint(0);
+    w.array(3);
+    for object in [1u64, 1 << 32, 3] {
+        w.array(4);
+        w.uint(object);
+        w.uint(1);
+        w.uint(1);
+        w.bytes(b"m");
+    }
+    w.uint(1);
+    w.null();
+    w.uint(2);
+    w.uint(7);
+    let answer = w.finish().unwrap().to_vec();
+    let mut page = l.answer(&answer).unwrap();
+    assert_eq!(page.next().map(|e| e.object), Some(1));
+    assert_eq!(page.next().map(|e| e.object), None);
+    assert_eq!(page.next().map(|e| e.object), None, "the page went on behind the entry that ended it");
+}

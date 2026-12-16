@@ -404,7 +404,12 @@ impl<'a> Iterator for SnapshotPage<'a> {
             self.left = 0;
             return None;
         };
-        Some(Snapshot { number: u8::try_from(number).ok()?, generation, lock_until, label })
+        // A number no snapshot has: the page ends here too.
+        let Ok(number) = u8::try_from(number) else {
+            self.left = 0;
+            return None;
+        };
+        Some(Snapshot { number, generation, lock_until, label })
     }
 }
 
@@ -563,7 +568,12 @@ impl<'a> Iterator for Page<'a> {
             self.left = 0;
             return None;
         };
-        Some(Entry { object: u32::try_from(object).ok()?, generation, chunks: u16::try_from(chunks).ok()?, manifest })
+        // A number or a count no object has: the page ends here too, and stays ended.
+        let (Ok(object), Ok(chunks)) = (u32::try_from(object), u16::try_from(chunks)) else {
+            self.left = 0;
+            return None;
+        };
+        Some(Entry { object, generation, chunks, manifest })
     }
 }
 
@@ -889,6 +899,9 @@ impl<'h> Upload<'h> {
     /// - The node is asked which chunks are missing, and only those are sent.
     /// - The others are read from the source and hashed here, for the commit. If the source has changed since,
     ///   the commit is refused and the transfer given up.
+    /// - **With object encryption, take a transfer up again only if the file is the same bytes.** A chunk sent
+    ///   in part before and sealed again from other bytes puts two texts under one key ([`seal`], "one
+    ///   content"). If the file may have changed, begin a new upload with a new object key.
     /// - A transfer the node no longer has (it went idle, or was committed) is refused: begin a new upload.
     ///
     /// `None` if the token is longer than a token can be.

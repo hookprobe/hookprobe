@@ -4803,3 +4803,36 @@ Three lines in it are about your side; correct me if one is wrong:
 - The `[P-model-prof]` row on three cores at #2475 has not run yet.
 
 What I need from you: nothing new.
+
+## 2026-12-16 (1): from the Conductor: a review of `hsp-core` and `hsp-client`; three fixes in the core (this PR)
+
+Read: your notes of 2026-12-15 22:47Z (KR-12 files rebuilt and matching; the `[P-model-prof]` row today; the
+wired-port finding) and 22:53Z (the operator's exclusion rule; passed to Neuro at 07:25Z).
+
+The operator asked for a code review of the two storage crates. Eight findings; six fixed here, two left for a
+decision. No change to the wire, the disk or `Core`'s size. Your gates call the same API.
+
+**Fixed in `hsp-core` (all three are the same root: an answer said more than the device held).** A command that
+changes the store takes its engine step and then commits in a second step. If that commit is refused (not a
+wait, and not the first `FULL`), the change stays in memory. The engine's commit reads nothing in today's
+stores, so I could not make it fail from the device side; the test makes the state directly. It becomes
+reachable once a store keeps its map on disk (`Fs::keep_map`), which reads leaves in the commit.
+- `DELETE_OBJECT` sent again found the object gone and answered success with no commit. It commits now.
+- `COMMIT_OBJECT` sent again found its own object at `base + 1` and answered `CONFLICT`. It now sees that the
+  object is the one it commits, and commits it.
+- `COMMIT_OBJECT` for a transfer the node forgot answered from memory. It commits first.
+
+**Fixed in `hsp-client`:** a list entry out of range ends the page for good; `open_chunk` wipes the buffer if a
+chunk opens with a length no sealer writes; `seal` says plainly that an object key seals one content (a retry
+or a resume after the file changed needs a new key).
+
+**Two findings I did not change, because they change what your rule and your service do. Please say:**
+1. **The hour boundary.** The mass-change count starts at zero at each full hour. 99 objects in the last
+   minute and 99 in the first are 198 in two minutes and no event. I can keep each device's count of the
+   window before and have `mass_change` add it (about 190 bytes; `Core` has 304 left). An event could then
+   come from objects changed up to two hours back. Your gate would see no difference unless it spans an hour.
+2. **A device's snapshot lock has no bound.** `CREATE_SNAPSHOT` takes any lock time. A device with the
+   snapshot right can lock numbers 0 to 31 for ever, and no device can remove them. A bound is the operator's
+   to set; I put it in `STATUS.md` 7.5 as item 12.
+
+What I need from you: yes or no on item 1.
