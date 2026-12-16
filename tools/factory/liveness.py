@@ -106,8 +106,10 @@ class Record:
         self.archive_dir, self.traces_dir, self.since = archive_dir, traces_dir, since
         self.traces = {}      # trace id -> [(event, path)]
         self.problems = []    # (path, why): files left out
-        self.files = 0
+        self.declared = []    # (path, why): invalid as published, declared archived_invalid by the index: not evidence,
+        self.files = 0        # and not damage to the archive (ADR 0085 A1.1)
         tr = tracemod()
+        declared = _load("factory_archive", "archive.py").declared_invalid(archive_dir) if archive_dir else {}
         for path in self._paths():
             try:
                 if os.path.getsize(path) > FILE_CAP:
@@ -119,7 +121,10 @@ class Record:
             except (OSError, ValueError, UnicodeDecodeError) as e:
                 probs = [f"cannot read: {type(e).__name__}"]
             if probs:
-                self.problems.append((_rel(path), str(probs[0])[:200]))
+                if declared.get(os.path.abspath(path)) == tr.head_digest(lines):
+                    self.declared.append((_rel(path), str(probs[0])[:200]))
+                else:
+                    self.problems.append((_rel(path), str(probs[0])[:200]))
                 continue
             self.files += 1
             for ln in lines:

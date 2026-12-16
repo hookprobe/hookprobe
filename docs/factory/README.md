@@ -999,7 +999,7 @@ Blocked; both are tests).
 | traceability | `factory-trace-archived` | 14 | an archived factory or heal trace (A3) |
 | traceability | `ci-trace` | 14 | a trace of kind `ci` (A1) |
 | evidence | `archive-fresh` | 8 | the newest `archive/<YYYY-MM>/index-<date>.jsonl` (by its date) |
-| evidence | `archive-check` | checked now | `archive.py verify` over the installed archive: every trace valid, every file matching its digest, index lines JSON, appends beside their trace |
+| evidence | `archive-check` | checked now | `archive.py verify` over the installed archive: every trace valid, every file matching its digest, index lines JSON, appends beside their trace; a trace its own index line declares `archived_invalid` (published invalid, never repaired) passes only while its bytes keep the head the index recorded, and is left out of the evidence |
 | evidence | `checkpoint-verify` | 45 | `checkpoint.py verify` exit 0 on the newest checkpoint, counted from the end of its month. Failed: exit 1; unsigned or not verifiable here: missing |
 | governance | `human-decision` | 30 | `human.merged`/`human.closed` in an archived `append.jsonl` (O5) |
 | governance | `approval-binding` | 30 | `human.approved` with its `commit_id` (phase 10, M7) |
