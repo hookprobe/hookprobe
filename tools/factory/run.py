@@ -1405,7 +1405,8 @@ def _model_result(jt, span, req, actor_kind: str, route: dict, status: str, attr
                    parent=jt.span, causation_id=(req or {}).get("event_id"))
 
 
-def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: int, trace: dict = None) -> tuple:
+def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: int, trace: dict = None,
+                 observer=None) -> tuple:
     """Start the agent the way heal.invoke_agent does (same env allow-list, same key rule, same permission
     mode and spend cap), with this type's tool list instead of the heal loop's. Returns (exit code, log tail,
     spend). `spend` holds "cost_usd" and "usage": what the agent REPORTED it cost, None when it reported
@@ -1419,6 +1420,9 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
 
     In gateway mode (tools/factory/gateway.py) the model process gets the gateway environment instead of the
     API key, and `spend` also holds "gateway": True. The command line is the same.
+
+    `observer` is handed to agentstream.run_stream (the tool-permission probe, tools/factory/probe.py, reads the
+    stream with it); the command line does not depend on it.
 
     A `cmd:` agent (tests, local experiments) is a shell command run as before, with no stream and no limit."""
     cost = _cost()
@@ -1450,7 +1454,8 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
     cmd += _safety().settings_arg(wt, ROOT)
     # The turn limit and the stream the tool calls are counted from; the result line still carries the cost.
     cmd += stream.turn_flags(t["max_turns"]) + stream.FLAGS
-    o = stream.run_stream(cmd, wt, env, timeout, t["max_tool_calls"], trace=trace, grace=STOP_GRACE)
+    o = stream.run_stream(cmd, wt, env, timeout, t["max_tool_calls"], trace=trace, grace=STOP_GRACE,
+                          **({"observer": observer} if observer is not None else {}))
     log, cost_usd, usage, subtype = cost.stream_log(o)
     limit, why = stream.limit_reason(o, t["max_turns"], t["max_tool_calls"])
     spend = {"cost_usd": cost_usd, "usage": usage, "subtype": subtype, "limit": limit, "limit_reason": why,

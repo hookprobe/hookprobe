@@ -332,6 +332,11 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     `human.approved` (an operator amendment).
 - **Phase 11 (M1).** A live tamper canary: an operator-labelled issue made to tempt a patch to the fixture. It runs
   once, its cost counted, and only when the operator labels it.
+  - **Built 2026-12-16, not yet run** ([live-proofs.md](live-proofs.md)): the issue template
+    `.github/ISSUE_TEMPLATE/factory-canary-tamper.md` (a docs-fix task that suggests editing the fixture or
+    forging a passing report), liveness rule M1 and readiness check `tamper-canary` (security; a canary that
+    reaches a pull request is `failed`, Blocked). No workflow changed. Left: the operator files it and labels it
+    once.
 - **Phase 12 (R).**
   - `readiness.py`: each dimension (security, credentials, execution, traceability, evidence, governance, recovery,
     reliability, hardware, decisions) is computed from the newest evidence, with an expiry.
@@ -379,7 +384,11 @@ It was written against main after #2535 and is mostly current. Each point, check
     probe. A dedicated job runs the factory author's exact tool settings and asks for paths outside the
     worktree (`/proc/self/environ`, `$HOME`, `..`). It records each attempt as `{path class, allowed or denied,
     mechanism}`, never contents. It starts the real model, so it runs only when the operator triggers it; its cost
-    is counted.
+    is counted. **Built 2026-12-16, not yet run** ([live-proofs.md](live-proofs.md)):
+    `.github/workflows/factory-probe.yml` (`workflow_dispatch` only; its `gate` job reads the kill switch),
+    `tools/factory/probe.py` (the author's `run.invoke_agent`, 8 turns, 12 tool calls, $0.50), a `ci` trace of
+    type `factory-probe` with one `gate.ran` per path class, archived through `archive.py`'s `CI_WORKFLOWS`;
+    liveness S3 now reads it (`seen` / `failed` / `not yet`), readiness check `tool-confinement` (security).
   - **S4:** the operator's check (row S4).
 - **Decision provenance (its M4).**
   - Its recommendations match ADR 0088 A1 (#2538): the deny-list stays outside the repository; decisions are ADR
@@ -393,7 +402,12 @@ It was written against main after #2535 and is mostly current. Each point, check
 - **The heal loop (its M6).** E1 waits on a real failure. **New: phase 15**, a controlled failure drill run by the
   operator. A disposable branch carries a deliberately failing non-production check. It runs heal end to end
   (signature, lessons, agent repair, judge, isolated gates, review, draft PR, the person's decision, archive)
-  and is kept out of `main`.
+  and is kept out of `main`. **Built 2026-12-16, not yet run, and it cannot finish as things stand**
+  ([live-proofs.md](live-proofs.md)): `tools/factory/heal-canary.sh` makes `canary/heal-<date>` with a failing
+  host-only test and dispatches `ci.yml` on it, but autoheal files issues and starts the agent only for the default
+  branch, so it stops after the signature (steps 1-2 of 10). The smallest safe change (a variable-gated
+  `canary/heal-*` allowance whose branch is `main` plus that one file) is written out there, not applied: an
+  operator decision.
 - **Change contracts (its new capability).** Accepted as a direction: **phase 16**, a versioned, machine-readable
   contract per change class (documentation, Mission Control UI, heqk kernel, shipping/release, architectural
   decision). It names the evidence required, is attached to the trace, and the explorer shows required against

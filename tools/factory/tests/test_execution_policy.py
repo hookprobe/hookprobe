@@ -19,7 +19,7 @@ import run  # noqa: E402
 POLICY = os.path.join(ROOT, "docs", "factory", "execution-policy.md")
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 # The workflows that start a model, and the one job of each that reads the switch.
-MODEL_WORKFLOWS = {"factory.yml": "claim", "autoheal.yml": "triage"}
+MODEL_WORKFLOWS = {"factory.yml": "claim", "autoheal.yml": "triage", "factory-probe.yml": "gate"}
 CI_WORKFLOWS = ("ci.yml", "build-heqk.yml", "nightly.yml", "arm-gates.yml", "metal.yml", "release.yml")
 
 
