@@ -484,7 +484,7 @@ class CommittedTraces(Base):
         self.assertEqual(archive.check(self.out), [])
         self.assertEqual(archive.install(self.out, self.arch, "2026-12-15")[0], 0)
         self.assertEqual(archive.verify(self.arch), ([], {"traces": 1, "events": 3, "files": 0, "appends": 1,
-                                                          "index_lines": 1}))
+                                                          "index_lines": 1, "declared_invalid": 0}))
         out2 = os.path.join(self.t, "out2")
         self.assertEqual(self.decide(out2), [])
         self.assertEqual(archive.payload(out2), [])
