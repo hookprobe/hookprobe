@@ -447,10 +447,43 @@ with stand-ins and checks the published trace, its lineage and where its digest 
 To see a run, `tools/factory/view.py` turns a trace into one self-contained HTML page (no network request: inline
 CSS and JS, a CSP of `default-src 'none'`): swimlanes per job, events coloured and labelled by status, the
 patch's lineage, a detail panel, and a replay (space and arrow keys). An invalid, reconstructed or incomplete trace
-says so in a banner. `view.py render trace.jsonl [-o run.html]` renders one; `view.py index DIR --render-all`
-lists every trace under DIR and renders each beside it; `view.py watch <run id> [--kind heal] -o run.html`
-follows a running workflow read-only (`gh run view`, `gh run download`), adding each job's events as its trace
-artifact appears.
+says so in a banner. `view.py render trace.jsonl [-o run.html] [--decisions DIR]` renders one;
+`view.py watch <run id> [--kind heal] -o run.html` follows a running workflow read-only (`gh run view`,
+`gh run download`), adding each job's events as its trace artifact appears.
+
+**The explorer (gap A6, phase 5b, built 2026-12-16).** Across runs and decisions:
+
+    python3 -I tools/factory/view.py index docs/factory/traces docs/factory/decisions [docs/factory/traces/archive] --render --out /tmp/explorer
+    python3 -I tools/factory/view.py decision --decision adr:0084 --out /tmp/explorer/adr-0084.html
+
+`index DIR...` writes one page listing every trace file under the directories (any depth; the archive's weekly
+`index*.jsonl` and stored `files/` are skipped): kind, workflow or type, correlation, subject (pull requests and
+commits), outcome (`run.ended`; for a decision, its last acceptance, rejection or supersession, else "no
+acceptance recorded"), start, events and the provenance mix (per event: the `attrs.provenance` it states, else
+`not recorded` for a hollow hop, `reconstructed` for a reconstruction's event, `observed` for an event the run
+emitted). Filters by kind, outcome and month, and a text filter on PR, issue or commit, run in the page (inline
+JS, no library). Files that are not valid traces are listed apart with their problems; `append.jsonl` and
+`signed.jsonl` are listed as fragments of the run they join, not as runs. `--render` (`--render-all` still works)
+writes each run's page and each decision's page into the output directory (`<dir>__<file>.html`,
+`adr-NNNN.html`), never beside the committed traces, and the rows link to them. `--no-git` drops the squash-merge
+join in the decisions' lineage.
+
+`decision` writes one decision's page (ADR 0088 D5): what the record holds by stage (opened, alternatives,
+evidence, experiments, objections, revisions, acceptance, supersession; a stage with no event says "none
+recorded", and a missing acceptance says "who accepted: not recorded" with the reasons `trace.incomplete` gives),
+then the events in order with Step, Play (not under reduced motion) and Show all, each event labelled and drawn by
+its provenance (observed: solid edge; reconstructed: dashed; inferred: dotted and italic), what the event lacks
+shown as a gap (for example "pull request: not recorded"), and below it the pull requests `trace.py lineage
+--decision` names, each with its roles, its link labels and a link to its run page when that page is in the same
+directory (found by the `factory-trace-id` meta every run page carries). Nothing is filled in.
+
+Links run both ways: a run page lists the "decisions naming this change" (the decisions whose lineage names one
+of its pull requests, with the role, linked to the decision page), and says "not looked up" when it was rendered
+without decision traces. Every page is self-contained (the CSP above, the data embedded as escaped JSON, the
+decision page rendered server-side with every value escaped) and makes no network request. Run on the committed
+traces it lists 9 traces (8 runs, ADR 0084's reconstruction); ADR 0084's page shows 59 events (all reconstructed),
+49 pull requests and run-page links for the 7 a committed trace opened, and each of those 7 run pages links back.
+Tests: `tools/factory/tests/test_view.py` (`Explorer`, `Decision`).
 
 ### Trying it locally
 
