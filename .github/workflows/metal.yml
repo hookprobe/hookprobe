@@ -57,6 +57,21 @@ jobs:
         if: inputs.gate_r
         working-directory: os/kernel
         run: ./tools/gate-r-matrix.sh | tee ../../out/ci/gate-r.log
+      # ADR 0085 A2.3: the run as a `metal` trace. The bench does not report device, board revision, firmware or
+      # image digest yet, so the trace records each as not_recorded (never a guess). A record only.
+      - if: always()
+        continue-on-error: true
+        run: |
+          python3 -I - <<'PY'
+          import json
+          try:
+              gates = json.load(open("out/ci/gate-results.json")).get("gates", [])
+          except (OSError, ValueError):
+              gates = []
+          g6 = [g for g in gates if g.get("gate") == "g6"]
+          json.dump({"gate": "g6", "result": g6[0].get("status", "") if g6 else ""}, open("out/ci/bench.json", "w"))
+          PY
+          python3 -I tools/factory/trace.py metal-emit --bench out/ci/bench.json --out out/ci/trace
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: metal-g6, path: out/ci, if-no-files-found: ignore }
