@@ -1194,10 +1194,17 @@ operator's Claude Code session created, in this envelope, on the operator's mach
   a prefix of it that validates has the stated head (the trace grows after the line is written; an edited trace no
   longer matches and stays `referenced`).
 
-**Not part of the session trace:** the older Product Cortex hook (`.claude/hooks/cortex-emit.sh` and
-`cortex_emit.py`, ADR 0013) is unchanged. Its `intent` mode (`UserPromptSubmit`) still writes the prompt text, and
-its `gate`/`redgate` modes parts of command lines, to the local, git-ignored `.claude/cortex/events.jsonl`. Whether
-to keep it is the operator's call. Tests: `tools/factory/tests/test_session_trace.py`.
+**The older Product Cortex hook** (`.claude/hooks/cortex-emit.sh`, `cortex_emit.py`, ADR 0013) was cut down on
+2026-12-16 to its `redgate` mode, the observe-only red-action notice ADR 0084 keeps:
+- When a Bash command matches a high-impact pattern (writing a block device, bootc install/upgrade, flashing), it
+  prints a notice. It appends one event naming the **pattern**, never the command text, to the local, git-ignored
+  `.claude/cortex/events.jsonl`.
+- **Retired:** its `intent` (prompt text), `change`, `gate` and `ingest` modes and their four settings entries.
+  Nothing read their log, and `ingest` called an evidence binary that no longer exists; the session trace covers
+  commits and pull requests.
+- **Not touched:** the existing local log. Delete it by hand if wanted.
+
+Tests: `tools/factory/tests/test_session_trace.py`.
 
 ## Decision provenance (ADR 0088)
 
