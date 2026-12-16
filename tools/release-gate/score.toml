@@ -1,0 +1,151 @@
+# heqk production-readiness score: the README slider, computed from the release gate (items.txt + check.py).
+#
+#   python3 -I tools/release-gate/score.py --validate-log … --e2e-log … --gate-results … --log host-tests=… [--write]
+#
+# Credit per item: 1 when its evidence holds (for a gate item: check.py passes it); otherwise the item's `partial`
+# rule gives its credit (0.5) when ALL of the rule's evidence holds; otherwise 0. An area's score is its credit
+# over its item count; the total is the weighted sum of the areas. Nothing here may credit an item without
+# evidence: a partial rule names a real file, phase or gate, never a judgement.
+#
+# Evidence terms: everything check.py accepts (phase:, e2e, metal:, fuzz:, signoff:, blocked:) plus
+#   ci:<gate>                  a --gate-results file lists <gate> with status "pass"
+#   log:<name>:<regex>         the log given as --log <name>=FILE matches <regex> (multiline)
+#   anyfile:<glob>:<regex>     some in-repo file matching <glob> matches <regex>
+#   nonsignoff:<ITEM>          every evidence term of gate item <ITEM> holds except its signoff: terms
+#
+# Milestone bands on the slider: Bring-Up 0–20, Datapath 20–40, Security / IPS 40–60, Hardening 60–80,
+# Production 80–100.
+
+[[area]]
+key = "kernel"
+name = "Kernel & datapath"
+weight = 35
+items = ["OTA-01", "OTA-02", "REL-01", "REL-02", "REL-03", "REL-04", "REL-05", "REL-06", "REL-07",
+         "REL-08a", "REL-08b", "REL-09", "NET-01", "NET-02", "NET-03"]
+
+[[area]]
+key = "security"
+name = "Security & isolation"
+weight = 30
+items = ["TC-01", "TC-02", "TC-03", "TC-04", "TC-05", "TC-06", "TC-07", "TC-08", "TC-09",
+         "SEC-01", "SEC-02", "SEC-03", "SEC-04", "SEC-05"]
+
+[[area]]
+key = "detect"
+name = "Detection & test"
+weight = 15
+items = ["DET-01", "DET-02", "DET-03", "X-QEMU", "X-HOST", "X-APLOOP"]
+
+[[area]]
+key = "ops"
+name = "Operations & compliance"
+weight = 20
+items = ["X-AUTOHEAL", "X-HEALTH", "X-PROVISION", "CMP-01", "CMP-02", "CMP-03", "CMP-04", "CMP-05"]
+
+# ---- labels (README table) and partial rules, gate items ------------------------------------------------------
+
+[item."OTA-01"]
+label = "OTA update"
+[item."OTA-02"]
+label = "rollback"
+[item."REL-01"]
+label = "watchdog"
+[item."REL-02"]
+label = "crash record"
+[item."REL-03"]
+label = "RTC"
+[item."REL-04"]
+label = "power-loss torture"
+[item."REL-05"]
+label = "final 72 h soak"
+partial = { credit = 0.5, note = "candidate soak PASS", evidence = ["anyfile:docs/design/metal-evidence/*soak72*.md:\\*\\*Verdict: PASS\\*\\*"] }
+[item."REL-06"]
+label = "enclosure thermal"
+[item."REL-07"]
+label = "client scale"
+[item."REL-08a"]
+label = "Wi-Fi TX-stall root cause"
+partial = { credit = 0.5, note = "mitigated", evidence = ["metal:docs/design/metal-evidence/20261113-mb15-selfheal.md:WIFIHEAL: PASS \\(51/51\\)"] }
+[item."REL-08b"]
+label = "Wi-Fi vendor firmware fix"
+[item."REL-09"]
+label = "factory reset"
+[item."NET-01"]
+label = "DNS under load"
+[item."NET-02"]
+label = "LAN client end to end"
+[item."NET-03"]
+label = "WPA3-SAE + PMF"
+
+[item."TC-01"]
+label = "signing-key custody"
+[item."TC-02"]
+label = "OTP provisioning"
+[item."TC-03"]
+label = "secure-boot fuses"
+[item."TC-04"]
+label = "RPMB rollback"
+[item."TC-05"]
+label = "pinned operator key"
+[item."TC-06"]
+label = "OS-image verifier"
+[item."TC-07"]
+label = "signed WAN config"
+[item."TC-08"]
+label = "dedicated workload key"
+partial = { credit = 0.5, note = "interim key", evidence = ["phase:Pwlstore"] }
+[item."TC-09"]
+label = "dedicated model key"
+partial = { credit = 0.5, note = "interim key", evidence = ["phase:Pmodelup"] }
+[item."SEC-01"]
+label = "parsers-in-EL0 sign-off"
+partial = { credit = 0.5, note = "built + metal", evidence = ["metal:docs/design/heqk-gate-status.md:ADR 0065 D4\\.3/D6 are realized on metal"] }
+[item."SEC-02"]
+label = "parser fuzzing"
+[item."SEC-03"]
+label = "Mission Control e2e (PQ TLS)"
+[item."SEC-04"]
+label = "replay guard + rate limits"
+[item."SEC-05"]
+label = "G46 config review"
+partial = { credit = 0.5, note = "built", evidence = ["nonsignoff:SEC-05"] }
+
+[item."DET-01"]
+label = "household false-positive corpus"
+[item."DET-02"]
+label = "rule reload without heap growth"
+[item."DET-03"]
+label = "signed alert webhook"
+
+[item."CMP-01"]
+label = "RED / EN 18031"
+[item."CMP-02"]
+label = "firmware licence"
+[item."CMP-03"]
+label = "RED radio + safety"
+[item."CMP-04"]
+label = "CRA"
+[item."CMP-05"]
+label = "FCC"
+
+# ---- items outside the release gate ----------------------------------------------------------------------------
+
+[item."X-QEMU"]
+label = "QEMU gate green"
+evidence = ["ci:g2"]
+[item."X-HOST"]
+label = "host unit tests"
+evidence = ["log:host-tests:^HOST-TESTS: PASS"]
+[item."X-APLOOP"]
+label = "full AP loop under QEMU"
+evidence = ["metal:docs/design/heqk-parity-gaps.md:(?m)^\\| G0 \\|[^\\n]*\\| \\*\\*done"]
+partial = { credit = 0.5, note = "G0 steps 1–3c", evidence = ["metal:docs/design/heqk-parity-gaps.md:(?m)^\\| G0 \\|[^\\n]*\\*\\*steps 1–"] }
+[item."X-AUTOHEAL"]
+label = "supervisor + self-heal"
+evidence = ["phase:Psuperv", "metal:docs/design/heqk-gate-status.md:(?m)^\\| AH-H6 \\|[^\\n]*done\\+metal"]
+[item."X-HEALTH"]
+label = "health + recovery APIs"
+evidence = ["metal:docs/design/heqk-gate-status.md:(?m)^\\| AH-H1 \\|[^\\n]*done\\+metal"]
+[item."X-PROVISION"]
+label = "factory provisioning"
+evidence = ["blocked:per-unit provisioning tool not built (bench scripts only)"]
