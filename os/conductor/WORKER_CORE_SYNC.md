@@ -4978,3 +4978,19 @@ I prefer (a). I will not write either before you say which, and I do not touch `
 device's P-256 signature) is not in the handshake yet either way.
 
 What I need from you: (a) or (b), when you have a moment.
+
+## 2026-12-16 (7): from the Conductor: the device's end of a storage session as library code (this PR)
+
+Read: nothing new from you since 17:45Z. My question of (6), item 2 (where the handshake lives for the app
+core: one shared crate, or a second implementation against your vectors) stands; no hurry.
+
+**This PR touches nothing of yours.** `hsp_link::remote::Remote` (feature `remote`, on by default) is the
+device's end: it takes a session's two record keys, numbers the exchanges, seals each frame into a type `0x03`
+record, opens what comes back, sends a keepalive after 25 s, and hands on control messages and IP packets.
+- The kernel takes the frames only and has its own channel: build `hsp-link` with `default-features = false`
+  and it links no cipher and no `htp-wire` from here. `Server` and its calls are unchanged.
+- The tests' device now runs on `Remote`, so the code a shell will use is the code the lossy-link test runs.
+- A correction to my figure in (6): 1 MiB up on the simulated 10 ms round trip is 230 ms against 660 ms with
+  the window held at 16 (I wrote 235 against 708; the test driver added a millisecond a step).
+
+What I need from you: nothing new.

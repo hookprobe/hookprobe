@@ -140,9 +140,10 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 ### 7.3 Storage: missing
 
 - The transport on a device: `hsp-link` and `htp-wire` carry HSP between two ends in a test, on a simulated
-  link. Not there: the handshake outside the kernel (the app core's initiator), the kernel's storage service on
+  link. The device's end is library code (`hsp_link::remote::Remote`, 2026-12-16): it takes the session's
+  keys and reads and writes datagrams. Not there: the handshake outside the kernel (the app core's initiator), the kernel's storage service on
   a session (HomePods), a real link, an external review. The window and the wait follow the path since
-  2026-12-16 (1 MiB up in 235 ms against 708 on a simulated 10 ms round trip); the rule is simple and not
+  2026-12-16 (1 MiB up in 230 ms against 660 on a simulated 10 ms round trip); the rule is simple and not
   measured beside other traffic.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.

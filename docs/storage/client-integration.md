@@ -49,6 +49,15 @@ node. A client shell uses the platform's own interfaces because the system loads
 | `Newest` | The highest root generation seen from the node. An answer from a lower one is refused as a rollback (`hsp-v1-spec.md` section 9, the first half) |
 | `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
 
+- **The session with the node** (`hsp_link::remote::Remote`, 2026-12-16; HSP is carried inside HTP v2, ADR 0078
+  amendment 1). It takes the two record keys the handshake gave and is then the core's whole link to the node:
+  - one command at a time: `begin` with the request the parts above wrote, `send` and `receive` until the
+    answer is whole;
+  - it cuts the command in parts, sends lost parts again, and follows the path's speed (`hsp-link`);
+  - it sends a keepalive after 25 s of silence, and hands on what else the session carries (control messages,
+    the tunnel's IP packets);
+  - a shell gives it datagrams and the time, and sends what it writes. It owns no socket.
+  - Not there: the handshake that gives the keys, so no shell can reach a node yet.
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
   blocks of bulk data a command, answers of 1,400 bytes): a 4-chunk object with a 4 MiB chunk up and down, every
   third answer lost, a bit changed on the way up, a refused commit.
