@@ -316,7 +316,7 @@ signature. Each link is marked observed, reconstructed or missing (ADR 0085 D8);
 merge and a metal run on that commit, with every link observed; and a session-written change shows its session
 reference without any session content in the repository.
 
-## Amendment A3: approvals bound to the patch, and evidence that outlives a history rewrite (🟡 Proposed 2026-12-16)
+## Amendment A3: approvals bound to the patch, and evidence that outlives a history rewrite (✅ Accepted by the operator 2026-12-16, merged in #2564)
 
 Two changes the operator's VAE v1 acceptance list (2026-12-16) asked to be recorded as decisions rather than left
 in code and runbooks.
@@ -345,7 +345,7 @@ them: their bytes and hash chains stay as written. Instead:
 - whether to rewrite history at all stays an operator decision (Red), taken on its own merits; this amendment only
   fixes what a rewrite may not touch.
 
-**Done when:** the operator merges this amendment. The test that reads the closed list
+**Done when:** the operator merges this amendment (done 2026-12-16, #2564). The test that reads the closed list
 (`tools/factory/tests/test_trace.py`) then reads `human.approved` from A3.1 instead of an "awaiting the ADR" list.
 
 ## Consequences
