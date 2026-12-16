@@ -13,7 +13,6 @@ import yaml
 FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(FACTORY))
 sys.path[:0] = [FACTORY, os.path.join(ROOT, "tools", "ci", "cortex")]
-import ci_to_cortex  # noqa: E402
 import lessons  # noqa: E402
 
 GOOD = """---
@@ -186,13 +185,11 @@ class Events(unittest.TestCase):
         self.assertEqual(det[2]["file"], "docs/factory/lessons/0004-new.md")
         self.assertEqual(self.events(base=head)[0], [])              # nothing changed: no events
 
-    def test_the_envelope_is_the_schema_1_one_ci_to_cortex_writes(self):
+    def test_the_envelope_is_the_schema_1_lifecycle_line(self):
         self.change_all()
         evs, _ = self.events(session="ci-ci-12345")
-        gate = ci_to_cortex.events_from_results({"workflow": "ci", "run_id": 1, "ts": "t", "gates": [
-            {"gate": "g0", "status": "pass", "seconds": 1, "desc": "d"}]})[0]
         for e in evs:
-            self.assertEqual(list(e), list(gate))                    # same keys, same order
+            self.assertEqual(list(e), ["schema", "kind", "session", "ts", "summary", "detail"])   # keys, in order
             self.assertEqual((e["schema"], e["kind"], e["session"]), (1, "lesson", "ci-ci-12345"))
             self.assertEqual(e["ts"], "2026-12-13T08:00:00+00:00")   # the commit time of head, in UTC
             self.assertIsInstance(e["detail"], str)
@@ -257,17 +254,16 @@ class Events(unittest.TestCase):
     def test_ci_yml_appends_them_to_the_same_file_on_a_push_and_cannot_fail_the_job(self):
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
             steps = yaml.safe_load(f)["jobs"]["g1"]["steps"]
-        at = next(i for i, st in enumerate(steps) if "ci_to_cortex.py" in str(st.get("run", "")))
-        st = steps[at + 1]
+        at = next(i for i, st in enumerate(steps) if "lessons.py events" in str(st.get("run", "")))
+        st = steps[at]
         self.assertEqual(st["run"], 'python3 -I tools/factory/lessons.py events --base "$LESSON_BASE" '
                                     '--head "$LESSON_HEAD" --out out/ci/cortex-events.jsonl')
-        self.assertIn("--out out/ci/cortex-events.jsonl", steps[at]["run"])           # the same file
         self.assertEqual(st["if"], "always() && github.event_name == 'push'")         # main pushes only (see `on:`)
         self.assertIs(st["continue-on-error"], True)                                  # a record, never a gate
         self.assertEqual(st["env"], {"LESSON_BASE": "${{ github.event.before }}", "LESSON_HEAD": "${{ github.sha }}"})
         self.assertNotIn("${{", st["run"])
         self.assertEqual(str(steps[0]["with"]["fetch-depth"]), "0")                   # both revisions are in the clone
-        self.assertTrue(any("upload-artifact" in str(x.get("uses", "")) for x in steps[at + 2:]))  # uploaded after
+        self.assertTrue(any("upload-artifact" in str(x.get("uses", "")) for x in steps[at + 1:]))  # uploaded after
 
     def test_events_are_records_and_nothing_reads_them_to_act(self):
         import inspect

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Cost recording in the heal loop and the monthly dollar cap in autoheal.yml (ADR 0084 D9, build step F2b).
 The parser, the cost line and the monthly sum are tested in tools/factory/tests/test_cost.py; this file tests
-that heal.py, triage_run.py, ci_to_cortex.py and autoheal.yml use them, and that heal.py works without them.
+that heal.py, triage_run.py and autoheal.yml use them, and that heal.py works without them.
 
 No test here starts a model."""
 import contextlib
@@ -23,7 +23,6 @@ CI = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROOT = os.path.abspath(os.path.join(CI, "..", ".."))
 FACTORY = os.path.join(ROOT, "tools", "factory")
 sys.path[:0] = [CI, os.path.join(CI, "heal"), os.path.join(CI, "cortex")]
-import ci_to_cortex  # noqa: E402
 import classify  # noqa: E402
 import g0_wiring  # noqa: E402
 import heal  # noqa: E402
@@ -243,25 +242,17 @@ class Records(unittest.TestCase):
                 heal.main()
             with open(os.path.join(t, "cortex-events.jsonl")) as f:
                 own = [json.loads(ln) for ln in f]
-            # and through ci_to_cortex, which folds them into the lifecycle log
-            merged = os.path.join(t, "merged.jsonl")
-            with patch.object(sys, "argv", ["ci_to_cortex.py", gr, "--heal", os.path.join(t, "cortex-events.jsonl"),
-                                            "--out", merged]), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(ci_to_cortex.main(), 0)
-            with open(merged) as f:
-                folded = [json.loads(ln) for ln in f]
             with open(os.path.join(t, "report.json")) as f:
                 report = json.load(f)
-        return own, folded, report
+        return own, report
 
-    def test_the_heal_lifecycle_event_carries_the_cost_through_ci_to_cortex(self):
-        own, folded, report = self.events([
+    def test_the_heal_lifecycle_event_carries_the_cost(self):
+        own, report = self.events([
             {"status": "proposed", "branch": "autofix/x-a1", "cost_usd": 1.2345, "usage": {"output_tokens": 20}},
             {"status": "agent_failed", "branch": "autofix/x-a1", "cost_usd": None, "usage": None},
             {"status": "budget_exhausted"}])
-        self.assertEqual(own, folded)
-        details = [json.loads(e["detail"]) for e in folded]
-        self.assertEqual([e["kind"] for e in folded], ["heal"] * 3)
+        details = [json.loads(e["detail"]) for e in own]
+        self.assertEqual([e["kind"] for e in own], ["heal"] * 3)
         self.assertEqual((details[0]["cost_usd"], details[0]["usage"]), (1.2345, {"output_tokens": 20}))
         # not reported, and "no agent ran", are null: never 0
         for d in details[1:]:

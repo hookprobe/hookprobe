@@ -193,7 +193,7 @@ def gate_substrate(gates) -> tuple:
     sub = max((GATE_SUBSTRATE[g][0] for g in names), key=_SUBSTRATE_ORDER.index)
     return sub, "; ".join(GATE_SUBSTRATE[g][1] for g in names)
 
-SUMMARY_CAP = 200      # the schema-1 caps every other producer keeps to (tools/ci/cortex/ci_to_cortex.py)
+SUMMARY_CAP = 200      # the schema-1 caps (the lifecycle line; lessons.py events and heal.py keep to them)
 DETAIL_CAP = 500
 
 

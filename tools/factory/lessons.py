@@ -235,8 +235,9 @@ def _detail(doc: dict) -> str:
 
 def lesson_events(base: str, head: str, cwd: str = ROOT, session: str = None) -> list:
     """Pure with respect to the repository: the schema-1 events for base..head, in file order. One event per
-    lesson file that was added, changed or removed. The envelope is the one tools/ci/cortex/ci_to_cortex.py
-    writes: schema, kind, session, ts, summary, detail (a JSON string).
+    lesson file that was added, changed or removed. The envelope is the schema-1 lifecycle line (the
+    gate feed that once wrote it beside them, ci_to_cortex.py, is retired): schema, kind, session, ts, summary,
+    detail (a JSON string).
 
     `ts` is the commit time of `head`, so the same range always gives the same events. A revision of a file
     that does not pass `problems` has status `invalid`: the event records that a change happened, not what an

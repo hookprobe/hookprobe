@@ -53,7 +53,7 @@ Ids are stable; the plan in section 4 refers to them. "Buildable" means no event
 |---|---|---|---|
 | B1 | **`metrics.py` undercounts heal runs.** It lists the newest 500 runs, then drops skipped ones. December already has 2,500 autoheal runs (132 successful), so the 2027-01-01 report would miss most of the month. | `metrics.py fetch` (`--limit 500`) | List per conclusion (or per day window) and paginate; test with a stand-in of more than 1,000 runs. **Must land before 2027-01-01.** |
 | B2 | Two tests break when a flawed, second-attempt or reconstructed trace is committed. | `test_metrics.py` asserts "Reconstructed traces: 1" and "N of N (100%)" | Compute both expectations from the files. |
-| B3 | Stale consumer references: `ci_to_cortex.py` and `.claude/hooks/cortex-emit.sh` point at the removed `hookprobe-evidence` binary. | ADR 0085 context | Point them at the trace contract (phase 3) or say plainly that nothing consumes them. The `.claude/` half is a protected path: operator PR. |
+| B3 | 🟡 **CI half fixed 2026-12-16 (phase 7)**: `ci_to_cortex.py` removed; `ci.yml` and `nightly.yml` no longer run it (gate results are `trace.py ci-emit` traces). The `.claude/hooks/cortex-emit.sh` `ingest` half is the operator's (protected path). Was: stale consumer references: `ci_to_cortex.py` and `.claude/hooks/cortex-emit.sh` point at the removed `hookprobe-evidence` binary. | ADR 0085 context | Point them at the trace contract (phase 3) or say plainly that nothing consumes them. The `.claude/` half is a protected path: operator PR. |
 
 ### R — stale records (buildable; one docs PR plus one protected-file PR)
 

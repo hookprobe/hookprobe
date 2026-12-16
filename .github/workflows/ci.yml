@@ -74,8 +74,6 @@ jobs:
       - run: tools/ci/gates.sh g1
         env:
           CI_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
-      - if: always()
-        run: python3 tools/ci/cortex/ci_to_cortex.py out/ci/gate-results.json --out out/ci/cortex-events.jsonl
       # ADR 0084 D6: one `lesson` event per lesson file the push added, changed or removed, appended to the
       # same file. A record only (nothing reads it to act), so a failure here never fails the job.
       - if: always() && github.event_name == 'push'

@@ -1084,9 +1084,10 @@ graph can index it. **Live:** CI push run 49350490150 (the merge of #2435) wrote
 One event per lesson file added, changed or removed between the two revisions: kind `lesson`, a summary with
 the id, the status (`candidate -> active` when it moved) and the title, and a `detail` JSON string with `id`,
 `change`, `status`, `previous` (when changed or removed), `paths`, `gate`, `signature`, `enforced_by`, `sha`
-and `file`. The envelope is the one `tools/ci/cortex/ci_to_cortex.py` writes. A file that does not pass
+and `file`. The envelope is the schema-1 lifecycle line (the gate feed
+that once wrote it beside them, `ci_to_cortex.py`, is retired: gate results are envelope traces, `trace.py ci-emit`). A file that does not pass
 `lessons.py check` is recorded with status `invalid`. On a push to `main`, the `g1` job of `ci.yml` appends
-the events for the pushed range to `out/ci/cortex-events.jsonl`, next to the gate events, and uploads it with
+the events for the pushed range to `out/ci/cortex-events.jsonl` and uploads it with
 the `gates-g1` artifact. Nothing reads these events to act: the files are the source of truth, and the step
 cannot fail the job.
 

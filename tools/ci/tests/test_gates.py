@@ -11,7 +11,6 @@ from unittest import mock
 CI = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROOT = os.path.abspath(os.path.join(CI, "..", ".."))
 sys.path[:0] = [CI, os.path.join(CI, "cortex")]
-import ci_to_cortex  # noqa: E402
 import clippy_ratchet  # noqa: E402
 import g0_wiring  # noqa: E402
 import phase_ratchet  # noqa: E402
@@ -229,16 +228,6 @@ class ClippyRatchetMain(unittest.TestCase):
         self.assertIn("fail-closed", out)
         self.assertEqual(len(exported), 3)
 
-
-class Cortex(unittest.TestCase):
-    def test_events(self):
-        doc = {"workflow": "ci", "run_id": "42", "ts": "t", "sha": "abc",
-               "gates": [{"gate": "g4", "status": "fail", "seconds": 3, "desc": "supply chain", "failed_steps": 1}]}
-        ev = ci_to_cortex.events_from_results(doc)
-        self.assertEqual(ev[0]["kind"], "gate")
-        self.assertEqual(ev[0]["schema"], 1)
-        self.assertIn("g4 FAIL", ev[0]["summary"])
-        self.assertTrue(all(k in ev[0] for k in ("session", "ts", "summary", "detail")))
 
 
 if __name__ == "__main__":
