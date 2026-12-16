@@ -33,8 +33,11 @@ name = "hboot"
 path = "src/main.rs"
 
 [features]
-# BENCH only (HBOOT_FEATURES=cleanroom-drivers): rng and the watchdog disarm rewritten from permissively licensed
-# references (src/rng_clean.rs, watchdog.rs). Off in every normal build; the default HBoot is byte-identical.
+# Shipping default (operator merge, 2026-12-16): rng and the watchdog disarm rewritten from permissively licensed
+# references (src/rng_clean.rs, watchdog.rs); CM5 metal incl. TRNG fault injection and a watchdog reset:
+# docs/design/metal-evidence/20261215-cleanroom-drivers-metal.md. Rollback = `--no-default-features` (the originals).
+# A changed HBoot moves tools/ci/hboot_pin.txt; OTA refuses a changed boot loader, so installed devices take it by USB.
+default = ["cleanroom-drivers"]
 cleanroom-drivers = []
 # BENCH only (HBOOT_FEATURES=cleanroom-drivers,rngfault): TRNG fault rows [P-hb-rng-fault], then this boot's nonce
 # taken with the generator dead (the boot must go on). Never in a shipped HBoot.
