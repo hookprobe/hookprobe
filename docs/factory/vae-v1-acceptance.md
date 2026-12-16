@@ -15,7 +15,7 @@ this page does not replace them.
 | 2 | Collect and settle the December archive | factory | weekly runs on main | the archive pull request for the week ending 2026-12-31 merged; no December PR still undecided |
 | 3 | Sign and verify the December checkpoint | operator, offline | blocked on 1 and 2 | `checkpoint.py verify` exit 0 `OK`; `chain` ok; liveness A4 seen |
 | 4 | `FACTORY_DENYLIST` secret, if CI writes decision records | operator, GitHub settings | not set | the secret exists and the collect step passes it (one workflow line, in #2554's body) |
-| 5 | Kill switch: one controlled blocked run, then restore | operator | not done | an archived `factory-probe.yml` trace with `run.blocked` (kill switch) and no model call |
+| 5 | Kill switch: one controlled blocked run, then restore | operator | **run 2026-12-16** (factory-probe.yml run 49880717146: `gate` refused, `probe` skipped, trace `run.blocked` "kill switch: FACTORY_AGENTS=off", no model call; switch restored to `on`); closes when the weekly archive collects it | an archived `factory-probe.yml` trace with `run.blocked` (kill switch) and no model call |
 | 6 | S4 token permissions and expiry | operator, GitHub settings | not confirmed | the operator's confirmation recorded in the plan's S4 row |
 | 7 | Immutable-history decision | operator (ADR) | proposed: ADR 0085 A3.2 | A3 merged |
 | 8 | Phase 13: tool-permission probe | operator | not run | liveness S3 **seen**; readiness `tool-confinement` current |
