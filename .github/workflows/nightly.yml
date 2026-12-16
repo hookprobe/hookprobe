@@ -9,7 +9,7 @@
 #   matrix     regenerates the validation matrix from the live run and PROPOSES it as a PR
 #              (replaces os/kernel/.github/workflows/validation-matrix.yml, which was inert
 #              after the merge AND pushed straight to main, bypassing every gate)
-#   cortex     folds every gate result into one Cortex lifecycle artifact (L5 Learn)
+#   cortex     one envelope trace per gate result (ADR 0085 A2.2; the schema-1 Cortex feed it ran before is retired)
 #
 # Any red job → autoheal.yml triages it (default branch → autofix eligible).
 # =============================================================================
@@ -160,7 +160,7 @@ jobs:
         with: { name: nightly-g4r, path: out/ci, if-no-files-found: ignore }
 
   cortex:
-    name: "L5 · fold results into the Cortex lifecycle log"
+    name: "traces · one envelope trace per nightly gate (ADR 0085 A2.2)"
     if: always()
     needs: [g0, g1, g2, g3, g4, g4r]
     runs-on: ubuntu-24.04
@@ -168,13 +168,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: nightly-*, path: in }
-      - run: |
-          for r in in/*/gate-results.json; do
-            [ -f "$r" ] && python3 tools/ci/cortex/ci_to_cortex.py "$r" --out out/ci/cortex-events.jsonl
-          done
-          [ -f out/ci/cortex-events.jsonl ] && cat out/ci/cortex-events.jsonl || echo "no gate results"
-      - uses: actions/upload-artifact@v7
-        with: { name: nightly-cortex-events, path: out/ci/cortex-events.jsonl, if-no-files-found: ignore }
       # ADR 0085 A2.2: one envelope trace per nightly gate (subject: the commit, correlation commit:<sha>).
       # A record only: never fails the job.
       - continue-on-error: true
