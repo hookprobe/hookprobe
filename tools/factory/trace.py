@@ -2721,13 +2721,15 @@ def _revision_time(evs: list) -> str:
 
 
 def decision_lineage(did, decisions_dir=None, archive_dir=None, traces_dir=None, git=None, ref="origin/main",
-                     max_prs=DECISION_PRS_MAX) -> dict:
+                     max_prs=DECISION_PRS_MAX, loaded=None) -> dict:
     """From a decision trace (ADR 0088): the decision's own events in short, then every pull request it names (the
     ones that changed the ADR, the ones it admits as evidence, the one whose merge is the acceptance), each followed
     by the change lineage of `lineage` (one line per pull request), then totals. Nothing is inferred: a pull request
-    no trace names has every link missing (with git, the squash-merge join may still reconstruct its merge)."""
+    no trace names has every link missing (with git, the squash-merge join may still reconstruct its merge).
+    `loaded`: {trace id: [events]} already read (view.py's explorer reads its directories once)."""
     did = decision_arg(did)
-    loaded = load_traces(archive_dir, traces_dir)
+    if loaded is None:
+        loaded = load_traces(archive_dir, traces_dir)
     cands = _decision_candidates(did, decisions_dir, archive_dir, loaded)
     res = {"decision_id": did, "decision_trace": None, "candidates": [], "events": [], "evidence": {},
            "gaps": [], "prs": [], "not_followed": [], "totals": {}, "notes": [], "traces_read": len(loaded)}
