@@ -5,7 +5,8 @@ docs/factory/gaps-and-build-plan-2026-12.md). Standard library only.
 
     liveness.py check [--archive DIR] [--traces DIR] [--since YYYY-MM-DD] [--json] [--offline] [--repo OWNER/NAME]
 
-For each gap of the plan's section 6 table (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1-E5) one rule prints:
+For each gap of the plan's section 6 table (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1-E5), and requirement M7 of its
+section 7 (approvals bound to the patch), one rule prints:
 
     seen                             with the exact evidence: a trace id and event id, a run id and job, a pull
                                      request or issue number, or a file
@@ -51,7 +52,7 @@ FILES_DIR = "files"
 SEEN, NOT_YET, NOT_CHECKED = "seen", "not yet", "not checked"
 UNVERIFIED = "present, not verified here"
 UNOBSERVABLE = "not observable from the record"
-GAPS = ("S1", "S3", "O2", "O3", "O5", "O6", "A1", "A3", "A4", "E1", "E2", "E3", "E4", "E5")
+GAPS = ("S1", "S3", "O2", "O3", "O5", "O6", "A1", "A3", "A4", "E1", "E2", "E3", "E4", "E5", "M7")
 
 FILE_CAP = 8 * 1024 * 1024
 SHOW = 3              # evidence items printed per rule (the count of the rest is given)
@@ -284,6 +285,23 @@ def rule_o5(rec: Record, online=None) -> dict:
                         "human.merged or human.closed, merged to main")
 
 
+def rule_m7(rec: Record, online=None) -> dict:
+    """VAE v1 M7: an archived human.merged that states whether its approval covered the merged head (true or
+    false; null, no approval, is not evidence that the comparison works)."""
+    found = []
+    for tid, evs in rec.each():
+        for e, p in evs:
+            if os.path.basename(p) != "append.jsonl" or e["op"]["name"] != "human.merged":
+                continue
+            a = e.get("attrs") or {}
+            m = a.get("approved_matches_head")
+            if isinstance(m, bool):
+                found.append(f"{_ev(e, p)}: PR #{a.get('pr')} approved {str(a.get('approved_commit'))[:9]}, merged "
+                             f"{str(a.get('head_commit'))[:9]}: approved_matches_head {str(m).lower()}")
+    return _seen_or_not("M7", found, "an archived append.jsonl whose human.merged states approved_matches_head true "
+                        "or false (archive.py decisions on a merged pull request with an APPROVED review)")
+
+
 def rule_o6(rec: Record, online=None) -> dict:
     found = []
     for tid, evs in rec.each():
@@ -443,7 +461,7 @@ def rule_e5(rec: Record, online=None) -> dict:
 
 
 RULES = {"S1": rule_s1, "S3": rule_s3, "O2": rule_o2, "O3": rule_o3, "O5": rule_o5, "O6": rule_o6, "A1": rule_a1,
-         "A3": rule_a3, "A4": rule_a4, "E1": rule_e1, "E2": rule_e2, "E3": rule_e3, "E4": rule_e4, "E5": rule_e5}
+         "A3": rule_a3, "A4": rule_a4, "E1": rule_e1, "E2": rule_e2, "E3": rule_e3, "E4": rule_e4, "E5": rule_e5, "M7": rule_m7}
 
 
 # ---------------------------------------------------------------- the rules (online part: read-only GitHub)

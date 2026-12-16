@@ -520,7 +520,7 @@ class Lineage(Dir):
                          say=self.say, repo=REPO, run_id=str(run_id), workflow=workflow, **kw)
         return self.put(rel, res["path"])
 
-    def factory_run(self, pr=12, merged=True):
+    def factory_run(self, pr=12, merged=True, approved="head", head="head"):
         tid = tr.trace_id(REPO, 1000)
         root = tr.attempt_span_id(tid, 1)
         run = {"kind": "factory", "type": "docs-fix", "attempt": 1, "correlation_id": "issue:5"}
@@ -533,8 +533,19 @@ class Lineage(Dir):
         if merged:
             a = tr.Emitter(os.path.join(os.path.dirname(p), "append.jsonl"), "archive", tid, run,
                            {"kind": "job", "id": "archive"})
+            # VAE v1 M7: the approval, bound to the commit it was given on, before the merge
+            approved = HEAD if approved == "head" else approved
+            head = HEAD if head == "head" else head
+            if approved:
+                a.emit("human.approved", "ok", parent_span_id=root, actor={"kind": "person", "id": "alice"},
+                       causation_id=o["event_id"], attrs={"pr": pr, "review_id": 900, "commit": approved,
+                                                          "source": "github-pull-request"})
             a.emit("human.merged", "ok", parent_span_id=root, actor={"kind": "person", "id": "homepods"},
-                   causation_id=o["event_id"], attrs={"pr": pr, "merge_commit": MERGE, "source": "github-pull-request"})
+                   causation_id=o["event_id"], attrs={"pr": pr, "merge_commit": MERGE, "source": "github-pull-request",
+                                                      "head_commit": head, "approved_commit": approved or None,
+                                                      "approved_matches_head": None if not approved else approved == head})
+            self.assertEqual(tr.validate(tr.read_lines(p) + tr.read_lines(os.path.join(os.path.dirname(p),
+                                                                                        "append.jsonl"))), [])
         return tid
 
     def release_run(self):
@@ -603,6 +614,34 @@ class Lineage(Dir):
         doc = json.loads(out.getvalue())
         self.assertEqual([ln["link"] for ln in doc["links"]], list(tr.LINKS))
 
+    def test_approved_x_merged_y_is_flagged_never_shown_as_covering_y(self):
+        # VAE v1 M7: the PR changed after its approval: approved OTHER, merged HEAD
+        self.factory_run(approved=OTHER)
+        res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)
+        link = next(ln for ln in res["links"] if ln["link"] == "approval")
+        self.assertEqual(link["label"], "observed")              # the approval itself was observed ...
+        flag = f"approved {OTHER[:9]}, merged {HEAD[:9]}"
+        self.assertIn(flag, link["detail"])                       # ... and it is not shown as covering HEAD
+        self.assertIn("does not cover", link["detail"])
+        self.assertNotIn("is the head that was merged", link["detail"])
+        self.assertTrue(any(flag in n for n in res["notes"]))
+        self.assertIn(flag, tr.lineage_text(res))
+
+    def test_approved_head_and_no_approval(self):
+        self.factory_run()
+        link = next(ln for ln in tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)["links"]
+                    if ln["link"] == "approval")
+        self.assertEqual(link["label"], "observed")
+        self.assertIn(f"person:alice approved {HEAD[:9]}", link["detail"])
+        self.assertIn("is the head that was merged", link["detail"])
+
+    def test_merged_with_no_approval_is_missing(self):
+        self.factory_run(approved=None)
+        res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)
+        link = next(ln for ln in res["links"] if ln["link"] == "approval")
+        self.assertEqual(link["label"], "missing")
+        self.assertIn("merged with no APPROVED review", link["detail"])
+
     def test_a_missing_link_is_missing_not_inferred(self):
         self.factory_run(merged=False)
         # CI ran only on the host (no QEMU gate in its results), and nothing after it
@@ -613,7 +652,8 @@ class Lineage(Dir):
         res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)
         got = self.links(res)
         self.assertEqual((got["run"], got["pr"], got["ci-host"]), ("observed", "observed", "observed"))
-        for k in ("session", "ci-qemu", "merge", "post-merge", "metal", "release-artifacts", "release-signature"):
+        for k in ("session", "ci-qemu", "approval", "merge", "post-merge", "metal", "release-artifacts",
+                  "release-signature"):
             self.assertEqual(got[k], "missing", k)
         detail = {ln["link"]: ln["detail"] for ln in res["links"]}
         self.assertEqual(detail["session"], "not referenced (no --pr-body given)")

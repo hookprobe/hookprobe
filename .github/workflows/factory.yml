@@ -111,6 +111,7 @@ jobs:
           FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus this: the review's cap
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent
         run: |
           python3 -I tools/factory/run.py claim --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH" \
             --trace "$RUNNER_TEMP/trace/claim.jsonl"

@@ -82,7 +82,7 @@ cannot change before anything is pushed.
 |---|---|---|
 | `success` | A patch passed the guard, the scope check and the gates, the independent review raised no objection, and a draft pull request is open | Review it |
 | `flawed` | An agent's output was wrong: no change, a change outside the scope or over the size limits, a change the autofix guard rejects, a red gate, a change the independent review refused, or a review that did not answer in the required form | Fix the prompt or the context, or add a check. The issue stays open |
-| `blocked` | Something was missing or in the way: the model key, a model gateway configuration that is incomplete or refused, a gateway that refused the request, room under a monthly cap (runs or dollars), the labeller's permission, an agent or a review that did not finish, an agent that reached its turn or tool-call limit (nothing it produced is kept), an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
+| `blocked` | Something was missing or in the way: the kill switch (`FACTORY_AGENTS=off`), the model key, a model gateway configuration that is incomplete or refused, a gateway that refused the request, room under a monthly cap (runs or dollars), the labeller's permission, an agent or a review that did not finish, an agent that reached its turn or tool-call limit (nothing it produced is kept), an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
 | `manual` | A deliberate boundary. The agent checked the issue against the repository and found the claim wrong or unconfirmable, or the fix needs a file outside the scope | A person makes the change |
 
 Every state other than `success` carries a reason, posted in the comment. A run makes one author call, one
@@ -250,6 +250,7 @@ What it does not cover:
 | `FACTORY_MAX_RUNS_PER_MONTH` | variable | 20 | Runs in which a model was started, per calendar month (UTC), across all types. At the cap a run ends `blocked` |
 | `FACTORY_MAX_BUDGET_USD` | variable | 3 | Model spend cap for the author call of one run. Values above 20 or that are not a number fall back to 3 |
 | `FACTORY_REVIEW_BUDGET_USD` | variable | 1 | Model spend cap for the independent review of one run. A value that is not a number in (0, 5] falls back to 1 |
+| `FACTORY_AGENTS` | variable | unset (= `on`) | The kill switch (VAE v1 M6, [execution-policy.md](execution-policy.md)). `off` stops every new factory run at the claim (`blocked`, "kill switch: FACTORY_AGENTS=off", no model, not counted) and every heal agent at triage (the failure is still triaged, filed and re-run). Any value other than `on`/`off` also stops them. CI never reads it, and it does not cancel a run already past its claim |
 | `FACTORY_MAX_USD_PER_MONTH` | variable | 300 | Recorded model cost per calendar month (UTC), **heal and factory runs together**. At the cap a factory run ends `blocked` (not counted) and autoheal starts no agent. A value that is not a number in (0, 5000] falls back to 300 |
 
 A run is counted by a hidden marker line in its comment, and only comments written by the Actions bot count,
@@ -522,6 +523,7 @@ nothing leaves the machine.
 | `manual` | `manual` | the agent's reason is in the comment |
 | `blocked-no-key` | `blocked` | no model call, no `npm`, not counted, no cost line |
 | `blocked-cap` | `blocked` | the run cap, read from earlier comments: no model call |
+| `blocked-kill-switch` | `blocked` | `vars.FACTORY_AGENTS=off`: stopped at `claim` before any API call (`run.blocked` `stopped_at: kill_switch`), no model call, no `npm`, no branch, no pull request, not counted |
 | `blocked-spend` | `blocked` | the dollar cap, heal and factory comments together: no model call |
 | `blocked-unauthorised` | `blocked` | a labeller with `read`: no model call |
 | `blocked-overlap` | `blocked` | the issue names no path; an open `factory/*` pull request on the file the patch changes: the late check, nothing pushed, the comment names it; the trace's `guard.checked` from `guard:overlap` is `blocked` with `prs: [41]` and the file (gap O3; in `success` it is `ok`, `result: pass`) |
@@ -927,7 +929,8 @@ commit. Tests: `tools/factory/tests/test_metrics_issue.py`.
 
 **Built 2026-12-16.** `tools/factory/liveness.py` reads the record and says, for each gap that is built but not yet
 seen live (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1–E5 of
-[gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 6), whether it has happened:
+[gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 6, and M7 of its section 7), whether it
+has happened:
 
     python3 -I tools/factory/liveness.py check --offline            # files only: archive, committed traces, checkpoints
     python3 -I tools/factory/liveness.py check [--since 2026-12-15] # adds read-only gh (run history, PRs, issues)
@@ -947,7 +950,9 @@ did not name:" in a stored `pr_body` (online: a `factory/*` PR body); A1 a trace
 A3 an archive index file (online: a merged `factory/archive-*` PR); A4 `checkpoint.py verify` exit 0; E1 a heal
 trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `turns`/`tool_calls`; E3 a failed
 `gate.ran` of `gate:eval:<type>`; E4 a successful scheduled `factory-cleanup.yml` run; E5 the bot's
-`<!-- factory-metrics 2026-12 -->` issue (the first report with traced runs, filed on 2027-01-01).
+`<!-- factory-metrics 2026-12 -->` issue (the first report with traced runs, filed on 2027-01-01); M7 (VAE v1,
+section 7) an archived `human.merged` whose `attrs.approved_matches_head` is `true` or `false` (`null`, no
+approval, is not evidence).
 The monthly report carries the offline result as section 7, "Gaps seen live". Tests:
 `tools/factory/tests/test_liveness.py`.
 
@@ -975,9 +980,10 @@ adding them under [`traces/archive/`](traces/README.md#the-archive-archive), and
    exhaustive listing `metrics.py` uses (skipped runs left out), downloads each run's `factory-trace` /
    `heal-trace`, validates the trace (`trace.py`'s validator) and copies `trace.jsonl` **byte for byte** and the
    `files/` its events name. Then `archive.py decisions` reads, read-only, the pull request of every archived run
-   that opened one (`pr.opened`), and when it has been merged or closed writes **one** event beside the trace, in
+   that opened one (`pr.opened`), and when it has been merged or closed writes **one** decision beside the trace, in
    `append.jsonl`: `human.merged` (who merged it, when, the merge commit) or `human.closed` (who closed it, from the
-   pull request's events), producer `archive`, `attrs.source: github-pull-request`. The job holds `GITHUB_TOKEN`
+   pull request's events), producer `archive`, `attrs.source: github-pull-request`. Before a `human.merged` it
+   writes one `human.approved` per APPROVED review (VAE v1 M7, below). The job holds `GITHUB_TOKEN`
    only, with `contents: read`, `actions: read` and `pull-requests: read`; no model, no write.
    With `--ci` (the default; `--no-ci` leaves it out) `collect` also keeps the **CI traces** (A2.2, A2.3), by
    A2.2's retention rule:
@@ -1023,6 +1029,22 @@ adding them under [`traces/archive/`](traces/README.md#the-archive-archive), and
 | Paths | every name written is a trace id derived from the repository and the run id (never one the trace states) or a checked sha256; a link, a path outside the layout or a file that already exists is refused, by `collect` and again by the trusted copy in `propose`; `propose` also refuses any change outside `docs/factory/traces/archive/` |
 | g0 | a file whose first lines carry another SPDX identifier is not archived (the repository-wide SPDX check would fail the pull request) |
 | Checkpoints | the layout is the one `checkpoint.py build` signs (A1.2): a trace directory holds `trace.jsonl`, `files/` and `append.jsonl` only, and the week's index is installed as `<YYYY-MM>/index-<until date>.jsonl`, a month file the checkpoint covers. A month that has a checkpoint is never changed: a late run of it is `not_archived`, a late decision is named in the index (`decision_not_written`), and `install` refuses to write into it. An `append.jsonl` is installed only beside a `trace.jsonl` |
+
+**Approvals bound to the patch (VAE v1 M7, built 2026-12-16, not yet seen live).** For a merged pull request
+`decisions` also reads its reviews (`gh api repos/<repo>/pulls/<N>/reviews`, read-only) and writes, before the
+`human.merged`, one `human.approved` per review whose state is `APPROVED`: actor `person:<login>` (`bot:<login>` for
+a bot account), `occurred_at` the review's time, `attrs` `{pr, review_id, commit}` where `commit` is the commit the
+review was given on (its `commit_id`). The `human.merged` then states `attrs.head_commit` (the pull request's head
+when it was merged), `attrs.approved_commit` (the newest approval's commit, or `null` when there was none) and
+`attrs.approved_matches_head`: `true` only when that commit is the head that was merged, `false` when the pull
+request changed after it was approved, `null` when nobody approved. A review list that cannot be read, or an
+approval without its reviewer, id, commit or time, writes nothing for that pull request (a later week writes it):
+a missing approval must not read as "merged without approval". `trace.py lineage` shows the approval as its own
+link (`observed`, with each approval and its commit, or `missing`) and flags "approved X, merged Y: the approval
+does not cover the commit that was merged" in the link and in the notes; an approval is never shown as covering a
+commit it was not given on. A merge archived before M7 states neither attribute and its approval link is
+`missing`. `human.approved` is in `trace.py`'s closed event list and the schema; ADR 0085's list does not name it
+yet (an amendment for the operator; `tools/factory/tests/test_trace.py` marks it pending).
 
 `metrics.py` reads archived traces with the committed ones (`append.jsonl` and the `index-*.jsonl` files are not
 runs). What is
@@ -1082,7 +1104,7 @@ request (the workflow is path-filtered, so a merged pull request it never ran on
 | `trace.py session-ref --session-dir .claude/cortex/sessions (--latest \| --trace-id T)` | A2.4: prints `Session trace: session:<id> sha256:<head>` for a local session trace that validates, for pasting into a pull request body. Exit 2 and a reason when there is none or it does not validate |
 | `trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo --sha --tag]` | A2.3: the candidate as a run of kind `release` (above). Writes only a trace that validates; always exits 0 |
 | `trace.py release-signed --name N --sha256 H --key-id K... --signature-digest sha256:H... --login L --run-id N --repo R --sha S [--tag T] --out FILE` | A2.3: the operator's signing as one `artifact.signed` (above). Exit 2 and a reason on refused input |
-| `trace.py lineage (--commit SHA \| --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--sessions DIR] [--ref R] [--no-git] [--json]` | A2.5, read-only: the chain of one change from the archive and the hand-committed traces: session reference (the `Session trace: session:<id> sha256:<head>` line of `--pr-body`: `referenced`, or `observed` when `--sessions` holds that session's trace and a valid prefix of it has that head; else "not referenced", `missing`) → factory or heal run → pull request → CI gates (host, QEMU) → `human.merged` → ci and metal runs on the merge commit → release artifacts and signature. Each link is `observed`, `reconstructed` or `missing`; nothing is inferred. Joined by the commits and pull request of `attrs.subject`, `pr.opened`, `human.merged`, and a squash merge by the `(#N)` suffix of its subject on `--ref` (default `origin/main`; a revert is not the merge) |
+| `trace.py lineage (--commit SHA \| --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--sessions DIR] [--ref R] [--no-git] [--json]` | A2.5, read-only: the chain of one change from the archive and the hand-committed traces: session reference (the `Session trace: session:<id> sha256:<head>` line of `--pr-body`: `referenced`, or `observed` when `--sessions` holds that session's trace and a valid prefix of it has that head; else "not referenced", `missing`) → factory or heal run → pull request → CI gates (host, QEMU) → `human.approved` (the approved commit against the merged head: "approved X, merged Y" is flagged) → `human.merged` → ci and metal runs on the merge commit → release artifacts and signature. Each link is `observed`, `reconstructed` or `missing`; nothing is inferred. Joined by the commits and pull request of `attrs.subject`, `pr.opened`, `human.merged`, and a squash merge by the `(#N)` suffix of its subject on `--ref` (default `origin/main`; a revert is not the merge) |
 
 New in the envelope: run kinds `ci`, `metal`, `release`; `correlation_id` forms `change:<pr>` and `commit:<sha>`;
 `attrs.subject` on `run.claimed` (optional for factory and heal runs; heal's triage now sets it to the failed

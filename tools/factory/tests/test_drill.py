@@ -34,7 +34,7 @@ SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gate
          "mc-ui-success", "cleanup-success", "cleanup-files-one")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "eval-fails": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
-            "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
+            "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
             "claim-overlap": "blocked", "claim-overlap-unreadable": "blocked", "claim-no-paths": "success",
             "second-run-same-issue": "blocked", "claim-issue-unreadable": "blocked", "undeclared-file": "success",
@@ -61,7 +61,7 @@ class Scenarios(unittest.TestCase):
     def test_every_scenario_has_an_expected_end_and_the_named_ones_exist(self):
         self.assertEqual(set(EXPECTED), set(drill.SCENARIOS))
         for must in ("success", "flawed-scope", "flawed-protected", "eval-fails", "gate-tampers-fixture",
-                     "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap",
+                     "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap", "blocked-kill-switch",
                      "blocked-spend", "blocked-unauthorised", "blocked-overlap", "claim-overlap", "claim-no-paths",
                      "second-run-same-issue", "claim-issue-unreadable", "undeclared-file",
                      "hostile-issue", "review-refuse",

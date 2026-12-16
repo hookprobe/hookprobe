@@ -103,6 +103,7 @@ jobs:
                                                                              # attempt too: HEAL_MAX_BUDGET_USD plus this)
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent
         run: |
           python3 -I tools/ci/heal/triage_run.py --repo "$GITHUB_REPOSITORY" --run-id "$FAILED_RUN_ID" \
             --trace "$RUNNER_TEMP/trace/triage.jsonl"

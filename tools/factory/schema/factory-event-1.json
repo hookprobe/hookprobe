@@ -26,6 +26,21 @@
          "name": {"type": "string", "minLength": 1}, "sha256": {"$ref": "#/$defs/hex64"},
          "key_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
          "signatures": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/digest"}}}}}}},
+    {"description": "VAE v1 M7: human.approved records an APPROVED review of a pull request (actor: the reviewer), bound to the commit the review was given on (the review's commit_id).",
+     "if": {"properties": {"op": {"properties": {"name": {"const": "human.approved"}, "status": {"not": {"const": "not_recorded"}}}}}},
+     "then": {"required": ["attrs"], "properties": {
+       "actor": {"properties": {"kind": {"enum": ["person", "bot"]}}},
+       "attrs": {"required": ["pr", "review_id", "commit"], "properties": {
+         "pr": {"type": "integer", "minimum": 1}, "review_id": {"type": "integer", "minimum": 1},
+         "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}}}}},
+    {"description": "VAE v1 M7: a human.merged that states an approval states both the newest approval's commit (null: none) and whether it is the head commit merged (null when there was no approval). A merge archived before M7 states neither.",
+     "if": {"properties": {"op": {"properties": {"name": {"const": "human.merged"}, "status": {"not": {"const": "not_recorded"}}}}}},
+     "then": {"properties": {"attrs": {
+       "dependentRequired": {"approved_commit": ["approved_matches_head"], "approved_matches_head": ["approved_commit"]},
+       "properties": {
+         "approved_commit": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}]},
+         "approved_matches_head": {"type": ["boolean", "null"]},
+         "head_commit": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}]}}}}}},
     {"description": "A2.4: session.started of an operator's Claude Code session: its id and the repository, nothing else (times are the envelope's).",
      "if": {"properties": {"op": {"properties": {"name": {"const": "session.started"}}}}},
      "then": {"required": ["attrs"], "properties": {"run": {"properties": {"kind": {"const": "session"}}}, "attrs": {
@@ -115,7 +130,7 @@
           "context.assembled", "model.request", "model.result",
           "tool.invoked", "tool.completed",
           "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
-          "pr.opened", "human.merged", "human.closed",
+          "pr.opened", "human.merged", "human.closed", "human.approved",
           "budget.checked", "lesson.proposed", "trace.incomplete",
           "artifact.built", "artifact.signed",
           "session.started", "session.changed", "session.ended",
