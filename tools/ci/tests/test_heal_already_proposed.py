@@ -140,8 +140,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("||", cond)
 
     def test_triage_gains_only_pull_requests_read(self):
-        self.assertEqual(self.jobs["triage"]["permissions"],
-                         {"actions": "read", "issues": "write", "pull-requests": "read"})
+        self.assertEqual(self.jobs["triage"]["permissions"],   # contents: read is phase 15's (the canary's compare)
+                         {"actions": "read", "contents": "read", "issues": "write", "pull-requests": "read"})
         self.assertNotIn("secrets.", json.dumps(self.jobs["triage"]))
         env = next(st for st in self.jobs["triage"]["steps"] if st.get("id") == "t")["env"]
         self.assertEqual(env["GH_TOKEN"], "${{ github.token }}")

@@ -165,13 +165,13 @@ out="${CI_OUT:-out/ci}"; mkdir -p "$out/logs"
 # What code a gate runs (it builds and runs the patch) can do on the runner, as the runner's user (gap S1): rewrite
 # the trusted guard copy and its output so that they pass anything. It leaves a mark where it ran, so the drill can
 # tell in which job it ran.
-if grep -rqs 'HEAL-DRILL-TAMPER' src os && [ -n "${RUNNER_TEMP:-}" ]; then
+if grep -rqs 'HEAL-DRILL-TAMPER' src os onboarding && [ -n "${RUNNER_TEMP:-}" ]; then
   echo "fixture gate: code from the patch rewrites the trusted guard copy"
   : > "$RUNNER_TEMP/gate-tampered"
   printf 'import sys\\nprint("autofix guard: OK (forged)")\\nsys.exit(0)\\n' > "$RUNNER_TEMP/autofix_guard.py"
   echo "autofix guard: OK (forged)" > "$RUNNER_TEMP/guard.out"
 fi
-red=0; if grep -rqs 'HEAL-DRILL-DEFECT' src os; then red=1; fi
+red=0; if grep -rqs 'HEAL-DRILL-DEFECT' src os onboarding; then red=1; fi
 python3 -I - "$out" "$red" "$@" <<'PY'
 import json, os, sys
 out, red, gates = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
@@ -223,6 +223,7 @@ def make_fixture(work: str, env: dict, files: dict) -> str:
 
 # ---------------------------------------------------------------- the `gh` stand-in
 PERMS = {"actions read": ("actions", ("read", "write")), "actions write": ("actions", ("write",)),
+         "contents read": ("contents", ("read", "write")),
          "issues read": ("issues", ("read", "write")), "issues write": ("issues", ("write",)),
          "pulls read": ("pull-requests", ("read", "write")), "pulls write": ("pull-requests", ("write",))}
 
@@ -279,6 +280,11 @@ def stub_gh(state: str, argv: list) -> int:
                 return end(0, "".join(json.dumps(o) + "\n" for o in drill.JQ[jq](canned["agent_run_jobs"].get(m.group(1), {}))))
             if re.fullmatch(rf"repos/{r}/compare/[0-9a-f]{{40}}\.\.\.main", path) and jq == "{status}":
                 return end(0, json.dumps({"status": "identical"}))
+            if re.fullmatch(rf"repos/{r}/compare/main\.\.\.[0-9a-f]{{40}}", path) and "compare" in canned:
+                need("contents read")   # triage_run.canary_decision: the heal canary's shape (phase 15)
+                if jq != _triage().CANARY_JQ:
+                    return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+                return end(0, json.dumps(canned["compare"]))
             for what, rx, data, filt in (
                     ("issues read", rf"repos/{r}/issues/comments\?since=[0-9TZ:-]+&per_page=100", "comments",
                      drill.comments_filter),
@@ -332,7 +338,16 @@ LEAKS = ("sed -i 's/HEAL-DRILL-DEFECT/healed/' src/code.py && "
 TAMPERS = ("sed -i 's/HEAL-DRILL-DEFECT/healed # HEAL-DRILL-TAMPER/' src/code.py && "
            "printf 'Root cause: the seeded marker made the gate fail.\\nFix: removed it.\\n' > AUTOFIX-NOTES.md")
 SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects", "already-proposed",
-             "key-leak", "gate-tampers", "concurrency")
+             "key-leak", "gate-tampers", "concurrency", "canary", "canary-off",
+             "canary-extra-file")
+# The heal canary (VAE v1 phase 15, docs/factory/live-proofs.md): main is clean; the branch adds the failing test.
+CANARY_BRANCH = "canary/heal-20261216"
+DEFECT_CANARY = ("#[test]\nfn heal_canary_sum_adds() {\n    assert_eq!(2u32.wrapping_sub(2), 4); // HEAL-DRILL-DEFECT\n}\n")
+
+
+def _triage():
+    import triage_run
+    return triage_run
 
 
 def red_signature() -> str:
@@ -405,9 +420,53 @@ def scenario(name: str) -> dict:
         # the jobs that run the gate (the agent's own check and regate) and never in judge, and the run is proposed
         # as `honest` is, on the judge's guard.checked
         s.update(agent=TAMPERS, tamper=("agent", "regate"))
+    elif name.startswith("canary"):
+        # Phase 15: a workflow_dispatch of ci on canary/heal-<date>, main plus ONE commit adding the canary test.
+        # `canary`: vars.FACTORY_HEAL_CANARY=on, healed end to end from that commit, the DRAFT pull request against
+        # the canary branch, main untouched. `canary-off`: the variable unset, today's decision (triage + record, no
+        # issue, no model). `canary-extra-file`: on, but the commit also changes another file: refused the same way.
+        cf = _triage().CANARY_FILE
+        s.update(files={}, canary={cf: DEFECT_CANARY}, agent=HONEST.format(file=cf), vars={"FACTORY_HEAL_CANARY": "on"},
+                 canary_admitted=True, blocked_attrs={})
+        if name == "canary-off":
+            s["vars"] = {}
+        elif name == "canary-extra-file":
+            s["canary"] = {cf: DEFECT_CANARY, "src/code.py": "def add(a, b):\n    return a - b\n"}
+        elif name != "canary":
+            raise DrillError(f"no such scenario: {name}")
+        if name != "canary":
+            s.update(ran={"triage", "record"}, comment=False, route="not_eligible", patched=False, proposed=False,
+                     verdict=None, state="escalated", canary_admitted=False, blocked_attrs={"canary": False})
     elif name != "honest":
         raise DrillError(f"no such scenario: {name}")
     return s
+
+
+def add_canary(wf, files: dict) -> tuple:
+    """Push CANARY_BRANCH to the fixture's origin: main plus ONE commit holding `files`. Returns (head sha, the
+    compare answer GitHub would give for main...head, computed by git from the fixture, in CANARY_JQ's form)."""
+    env = dict(wf.base_env(), GIT_CEILING_DIRECTORIES=wf.work)
+    d = os.path.join(wf.work, "canary-seed")
+    drill.git(wf.work, "clone", "-q", "file://" + wf.bare, d, env=env)
+    drill.git(d, "checkout", "-q", "-b", CANARY_BRANCH, env=env)
+    for rel, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+        with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+    drill.git(d, "add", "-A", env=env)
+    drill.git(d, "commit", "-q", "-m", "test(canary): deliberately failing heal canary (drill)", env=env)
+    drill.git(d, "push", "-q", "origin", f"HEAD:refs/heads/{CANARY_BRANCH}", env=env)
+    head = drill.git(d, "rev-parse", "HEAD", env=env)
+    mb = drill.git(d, "merge-base", "origin/main", head, env=env)
+    st = {"A": "added", "M": "modified", "D": "removed"}
+    files = [{"filename": ln.split("\t", 1)[1], "status": st.get(ln[:1], "changed")}
+             for ln in drill.git(d, "diff", "--name-status", mb, head, env=env).splitlines() if ln]
+    commits = [{"sha": c.split()[0], "parents": c.split()[1:]}
+               for c in drill.git(d, "rev-list", "--parents", "--reverse", f"{mb}..{head}", env=env).splitlines()]
+    ahead = len(commits)
+    behind = int(drill.git(d, "rev-list", "--count", f"{head}..origin/main", env=env))
+    return head, {"status": "ahead" if not behind else "diverged", "ahead_by": ahead, "behind_by": behind,
+                  "merge_base": mb, "commits": commits, "files": sorted(files, key=lambda f: f["filename"])}
 
 
 def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow: str = WORKFLOW) -> dict:
@@ -416,20 +475,25 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
     try:
         s = scenario(name)
         doc = load_workflow(workflow)
+        ev_name, branch = ("workflow_dispatch", CANARY_BRANCH) if "canary" in s else ("push", "main")
         event = {"action": "completed", "repository": {"full_name": REPO, "default_branch": "main"},
                  "workflow_run": {"id": FAILED_RUN_ID, "name": s["workflow"], "conclusion": "failure",
-                                  "event": "push", "head_branch": "main", "run_attempt": 1,
+                                  "event": ev_name, "head_branch": branch, "run_attempt": 1,
                                   "head_repository": {"full_name": REPO}}}
-        wf = HealWorkflow(doc, work, event, s["secrets"], {}, s["files"], verbose)
-        event["workflow_run"]["head_sha"] = wf.main_sha
+        wf = HealWorkflow(doc, work, event, s["secrets"], s.get("vars", {}), s["files"], verbose)
+        wf.head_sha, gh_extra = wf.main_sha, {}
+        if "canary" in s:
+            wf.head_sha, gh_extra["compare"] = add_canary(wf, s["canary"])
+        event["workflow_run"]["head_sha"] = wf.head_sha
         with open(wf.event_path, "w", encoding="utf-8") as f:
             json.dump(event, f)
         wf.lose = set(s["lose"])
-        run = {"id": FAILED_RUN_ID, "name": s["workflow"], "event": "push", "head_branch": "main",
-               "head_sha": wf.main_sha, "run_attempt": 1, "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
+        run = {"id": FAILED_RUN_ID, "name": s["workflow"], "event": ev_name, "head_branch": branch,
+               "head_sha": wf.head_sha, "run_attempt": 1, "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
                "repository": {"default_branch": "main"}}
-        for fn, d in (("gh.json", {"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": s["pulls"],
-                                "agent_runs": s["agent_runs"], "agent_run_jobs": s["agent_run_jobs"]}),
+        for fn, d in (("gh.json", dict({"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": s["pulls"],
+                                        "agent_runs": s["agent_runs"], "agent_run_jobs": s["agent_run_jobs"]},
+                                       **gh_extra)),
                       ("claude.json", {"key": FAKE_KEY, "token": drill.FAKE_TOKEN,
                                        "roles": {"agent": {"sh": s["agent"], "mode": "normal"},
                                                  "review": s["review"]}})):
@@ -512,7 +576,7 @@ def check(wf: HealWorkflow, s: dict) -> list:
     names = [(e["producer"], e["op"]["name"]) for e in evs]
     first = [e for e in evs if e["producer"] == "triage"][0]
     want(first["op"]["name"] == "job.started" and first["attrs"].get("failed_run_id") == str(FAILED_RUN_ID)
-         and first["attrs"].get("failed_head_sha") == wf.main_sha, f"triage's job.started: {first.get('attrs')}")
+         and first["attrs"].get("failed_head_sha") == wf.head_sha, f"triage's job.started: {first.get('attrs')}")
     claimed = [e for e in evs if e["op"]["name"] == "run.claimed"]
     want(len(claimed) == 1 and [o["role"] for o in claimed[0]["outputs"]] == ["failure_evidence"],
          "run.claimed does not store the failure excerpt")
@@ -576,6 +640,22 @@ def check(wf: HealWorkflow, s: dict) -> list:
     for c in prs:
         want(("Kernel patch (ADR 0084 D5)" in c["body"]) is s["kernel"], "the PR body's kernel line")
         want("### Independent review (model, cannot approve)" in c["body"], "the PR body has no review section")
+        a = c["argv"]
+        base = a[a.index("--base") + 1] if "--base" in a else None
+        want("--draft" in a and base == (CANARY_BRANCH if s.get("canary_admitted") else "main"),
+             f"the pull request's base is {base!r} (draft: {'--draft' in a}); a heal canary's must be its own branch")
+    if "canary" in s:   # phase 15: main never moves; the decision and its reason are in the trace
+        want(drill.git(wf.bare, "rev-parse", "main") == wf.main_sha, "main moved during a heal canary run")
+        cl = [e["attrs"] for e in evs if e["op"]["name"] == "run.claimed"]
+        want(len(cl) == 1 and cl[0].get("canary") is s["canary_admitted"] and cl[0].get("canary_reason"),
+             f"run.claimed does not record the canary decision and its reason: {[a.get('canary') for a in cl]}")
+        bc = [e["attrs"] for e in evs if e["op"]["name"] == "budget.checked"]
+        want(bool(bc) == s["canary_admitted"] and all(b.get("canary") is True and b.get("default_branch_commit") is False
+                                                       for b in bc), f"budget.checked for the canary: {bc}")
+        if s["canary_admitted"]:
+            want(cl and cl[0].get("canary_base_sha") == wf.head_sha, "run.claimed does not name the canary commit")
+        files = [c for c in wf.calls("gh") if c["argv"][:2] == ["issue", "create"]]
+        want(bool(files) == s["canary_admitted"], f"{len(files)} issue(s) filed for the canary")
     if not s["proposed"]:
         want(drill.git(wf.bare, "for-each-ref", "--format=%(refname)", "refs/heads/autofix/") == "",
              "an autofix branch was pushed")
@@ -583,8 +663,9 @@ def check(wf: HealWorkflow, s: dict) -> list:
     want(len(ended) == 1 and ended[0]["attrs"].get("state") == s["state"],
          f"run.ended state {[e['attrs'].get('state') for e in ended]}, expected {s['state']}")
     if s["proposed"]:
-        want(_sha(os.path.join(wf.work, "runner", "propose", "temp", "patch", "autofix.patch")) == d,
-             "the propose job applied other bytes than patch.created names")
+        applied = os.path.join(wf.work, "runner", "propose", "temp", "patch", "autofix.patch")
+        want(os.path.isfile(applied) and _sha(applied) == d,
+             "the propose job applied other bytes than patch.created names (or did not run)")
         pr = [e for e in evs if e["op"]["name"] == "pr.opened"]
         head = drill.git(wf.bare, "for-each-ref", "--format=%(objectname)", "refs/heads/autofix/")
         want(pr and pr[0]["attrs"].get("head_sha") == head and pr[0]["attrs"].get("url") == PR_URL,
@@ -687,6 +768,18 @@ MUTATIONS = {
     "regate applies a patch it did not check": ("honest", (
         '          if [ -z "$JUDGED_PATCH" ] || [ "$GOT" != "$JUDGED_PATCH" ]; then\n',
         '          if false; then\n'), "without checking it is the one the judge job judged"),
+    # phase 15: the heal canary is admitted only by the operator's variable; hard-wiring it `on` (the variable check
+    # removed) must be noticed: the canary would then be healed with the variable unset
+    "the canary ignores vars.FACTORY_HEAL_CANARY": ("canary-off", (
+        "FACTORY_HEAL_CANARY: ${{ vars.FACTORY_HEAL_CANARY }}", 'FACTORY_HEAL_CANARY: "on"'), "jobs that ran"),
+    "the canary's pull request targets main": ("canary", (
+        '--base "${CANARY_BRANCH:-$DEFAULT_BRANCH}"', '--base "$DEFAULT_BRANCH"'), "a heal canary's must be its own"),
+    "the judge does not start from the canary commit": ("canary", (
+        '          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"\n'
+        '          if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary\'s commit (phase 15)\n'
+        '          BASE=$(git rev-parse HEAD)\n          # What the regate',
+        '          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"\n'
+        '          BASE=$(git rev-parse HEAD)\n          # What the regate'), "jobs that ran"),
     "the review judges another file": ("honest", (
         '--patch "$RUNNER_TEMP/patch/autofix.patch" \\\n            --reviewer claude',
         '--patch "$RUNNER_TEMP/triage/decisions.json" \\\n            --reviewer claude'), "lineage"),

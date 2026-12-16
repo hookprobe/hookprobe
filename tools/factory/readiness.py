@@ -72,7 +72,7 @@ EXPIRY = {
     "checkpoint-keys": None,       # the checkpoint public keys are committed
     "factory-run": 30,             # a live factory run that reached run.ended
     "limit-drills": 14,            # drill: turn-limit, tool-call-limit, blocked-cap, blocked-spend, blocked-daily-cap, blocked-concurrency, blocked-exhausted
-    "kill-switch": 90,             # a live run.blocked by the kill switch (phase 10)
+    "kill-switch": 90,             # a live run.blocked by the kill switch, no model in its trace (liveness K1)
     "factory-trace-archived": 14,  # an archived factory or heal trace
     "ci-trace": 14,                # a CI trace (gap A1)
     "archive-fresh": 8,            # the newest weekly archive index (gap A3)
@@ -121,7 +121,6 @@ CURRENT, EXPIRED, MISSING, FAILED = "current", "expired", "missing", "failed"
 READY, RESTRICTED, BLOCKED = "Ready", "Restricted", "Blocked"
 EXIT = {READY: 0, RESTRICTED: 10, BLOCKED: 20}
 S1_BUILT = "2026-12-15"   # liveness.S1_BUILT: a run after this day must be judged in its own job
-KILL_WORDS = ("kill switch", "kill-switch")
 HEQK_ADR = "adr:0047"
 DRILL_RX = re.compile(r"^DRILL (PASS|FAIL)\s+(\S+)")
 DRILL_SUM_RX = re.compile(r"^factory drill: ([0-9]+) passed, ([0-9]+) failed")
@@ -513,9 +512,22 @@ def check_factory_run(ev: Evidence) -> dict:
 
 
 def check_kill_switch(ev: Evidence) -> dict:
-    best = _newest_live(ev, lambda e, p, tid: e["op"]["name"] == "run.blocked" and any(
-        w in str((e.get("attrs") or {}).get("reason") or "").lower() for w in KILL_WORDS))
-    return _from_newest(ev, "kill-switch", best, "no live run.blocked by the kill switch (phase 10 builds it)")
+    """Live evidence only, as liveness rule K1 reads it (liveness.kill_switch_blocks): the newest run.blocked by the
+    kill switch at factory.yml's claim or factory-probe.yml's gate whose trace holds no model event and no model job.
+    The drill (`blocked-kill-switch`) is a stand-in: it never makes this check current, it is only named when the
+    live evidence is missing, so the reader knows which of the two exists."""
+    blocks = liveness().kill_switch_blocks(ev.rec)
+    clean = [r for r in blocks if r["clean"]]
+    if clean:
+        n = clean[-1]
+        return _res("kill-switch", CURRENT, "live (liveness K1): " + n["text"], _when(n["occurred_at"]), ev.now)
+    note = "no live run.blocked by the kill switch with no model in its trace (liveness K1)"
+    if len(blocks) > len(clean):
+        note += f"; {len(blocks) - len(clean)} block(s) in a trace that also holds a model event or job, not counted"
+    d = ev.drill
+    if d and "error" not in d and (d.get("scenarios") or {}).get("blocked-kill-switch") == "PASS":
+        note += f"; only the drill shows it (blocked-kill-switch PASS, {d['where']}): a stand-in, not live evidence"
+    return _res("kill-switch", MISSING, note=note)
 
 
 def check_factory_archived(ev: Evidence) -> dict:

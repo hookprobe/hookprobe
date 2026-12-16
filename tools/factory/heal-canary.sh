@@ -14,14 +14,14 @@
 #   tools/factory/heal-canary.sh [--date YYYYMMDD] [--yes] [--dry-run]    plan, confirm, push, dispatch
 #   tools/factory/heal-canary.sh --cleanup [--date YYYYMMDD] [--yes]      delete the branch; list what is left
 #
-# KNOWN GAP (checked 2026-12-16): autoheal.yml triages a failed ci run on ANY branch, but files the issue and starts
-# the agent only for push/schedule runs on the default branch (triage_run.py autofix_eligible and
-# should_file_issues). On canary/heal-* it records the failure and its signature, then stops: steps 1-2 of the
-# drill's ten are shown, 3-10 are not. The smallest safe change that would let it run end to end is written out,
-# NOT applied, in docs/factory/live-proofs.md ("Phase 15 ... proposed change").
+# autoheal.yml heals this branch only while the repository variable FACTORY_HEAL_CANARY is `on` (set it first:
+# gh variable set FACTORY_HEAL_CANARY --body on; delete it afterwards), and only because the branch is exactly
+# origin/main plus the one commit this script makes (triage_run.py canary_decision checks it). With the variable
+# unset autoheal records the failure and its signature, then stops: steps 1-2 of the drill's ten.
+# docs/factory/live-proofs.md, "Phase 15".
 #
 # Writes: one branch on the remote, one workflow dispatch (gh workflow run). No model is started by this script;
-# autoheal starts one only if the proposed change is applied (then the kill switch FACTORY_AGENTS=off stops it).
+# autoheal starts one only while FACTORY_HEAL_CANARY is on (and the kill switch FACTORY_AGENTS=off still stops it).
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -73,10 +73,12 @@ heal-canary: the controlled heal failure drill (phase 15)
      (a host-only test of the responder simulator, never shipped; its helper adds with wrapping_sub)
   3. commit "test(canary): deliberately failing heal canary ($DATE)" and push it as $REMOTE/$BRANCH
   4. gh workflow run ci.yml --ref $BRANCH        (g1 fails: test result: FAILED -> test_failure -> autofix)
-  5. autoheal.yml triages the failed run. Today it stops after recording the signature (non-default branch);
-     see docs/factory/live-proofs.md for what each of the ten steps needs and the proposed change.
+  5. autoheal.yml triages the failed run. It heals it (agent, judge, regate, review, a DRAFT PR against $BRANCH)
+     only while vars.FACTORY_HEAL_CANARY is 'on'; otherwise it stops after recording the signature.
+     See docs/factory/live-proofs.md, "Phase 15", for the ten steps.
 
   Cleanup afterwards: tools/factory/heal-canary.sh --cleanup --date $DATE
+                      gh variable delete FACTORY_HEAL_CANARY
 EOF
 [ "$DRY" = 1 ] && { echo "(dry run: nothing done)"; exit 0; }
 confirm "Push $BRANCH and dispatch ci.yml on it?"

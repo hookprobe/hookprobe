@@ -30,6 +30,11 @@
 # counted across open AND closed issues; per-attempt spend cap; a monthly dollar cap on the recorded
 # model cost of heal and factory runs together (vars.FACTORY_MAX_USD_PER_MONTH, default 300: a soft
 # control, checked by triage; the hard limit is the one on the model key). Merge is always a human.
+# One exception, the operator's heal canary (VAE v1 phase 15, docs/factory/live-proofs.md): only while
+# vars.FACTORY_HEAL_CANARY is 'on', a workflow_dispatch of ci on canary/heal-<YYYYMMDD> that triage verified is the
+# default branch plus ONE commit adding the canary test only. Then agent, judge, regate and propose start from that
+# commit (trusted copies still taken first) and the DRAFT pull request targets the canary branch, never main. Every
+# other check above still applies. Unset: triage admits no canary and every job does what it did before.
 # Every action is pinned to a commit SHA here (jobs hold secrets / write tokens — G0 W2b).
 # Needs secrets.ANTHROPIC_API_KEY (a dedicated, spend-limited key) for autofix; optional
 # secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs (GITHUB_TOKEN PRs trigger nothing).
@@ -72,6 +77,7 @@ jobs:
     timeout-minutes: 15   # observed at most 50 s over 300 runs to 2026-12-16
     permissions:
       actions: read
+      contents: read        # the heal canary's shape (phase 15): the compare API, read only
       issues: write
       pull-requests: read   # is a heal for this signature already proposed? (the open pull requests, read only)
     outputs:
@@ -86,6 +92,11 @@ jobs:
       open_pr: ${{ steps.t.outputs.open_pr }}           # the number of that pull request, when there is one
       spend_ok: ${{ steps.t.outputs.spend_ok }}   # 'true' = this month's recorded model cost is under the cap
       model_ok: ${{ steps.t.outputs.model_ok }}   # 'true' = the model gateway variables are unset, or both valid
+      # The heal canary (phase 15, docs/factory/live-proofs.md): set only for an ADMITTED canary (triage_run.py
+      # canary_decision); empty otherwise, and every job below then does exactly what it did before.
+      canary: ${{ steps.t.outputs.canary }}
+      canary_branch: ${{ steps.t.outputs.canary_branch }}   # canary/heal-<YYYYMMDD>: the draft PR's base
+      base_sha: ${{ steps.t.outputs.base_sha }}             # its one commit: the base of agent, judge, regate, propose
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
         with: { persist-credentials: false }
@@ -105,6 +116,7 @@ jobs:
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent
+          FACTORY_HEAL_CANARY: ${{ vars.FACTORY_HEAL_CANARY }}               # 'on' = a canary/heal-* branch may be healed (phase 15)
         run: |
           python3 -I tools/ci/heal/triage_run.py --repo "$GITHUB_REPOSITORY" --run-id "$FAILED_RUN_ID" \
             --trace "$RUNNER_TEMP/trace/triage.jsonl"
@@ -198,6 +210,7 @@ jobs:
       HEAL_MAX_BUDGET_USD: "5"
       GATE: ${{ needs.triage.outputs.gate }}
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, else empty
     steps:
       # Is a model credential configured at all? The API key, or a gateway variable (the gateway's switch):
       # heal.py then requires the gateway settings to be complete and valid, and starts no agent if not.
@@ -249,6 +262,7 @@ jobs:
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway: on only when all three are set and
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent
         run: |
+          if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           set +e
           python3 -I tools/ci/heal/heal.py --gates "$GATE" --agent claude \
             --max-attempts 1 --emit-patch out/ci/patch --trace "$RUNNER_TEMP/trace/agent.jsonl"
@@ -290,6 +304,7 @@ jobs:
       base: ${{ steps.guard.outputs.base }}     # the commit it was judged on; regate applies it to this commit only
     env:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, else empty
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -305,6 +320,7 @@ jobs:
         run: |
           set -o pipefail
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
+          if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           BASE=$(git rev-parse HEAD)
           # What the regate job may apply: these bytes on this commit, and nothing else.
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
@@ -355,6 +371,7 @@ jobs:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
       JUDGED_PATCH: ${{ needs.judge.outputs.patch }}
       JUDGED_BASE: ${{ needs.judge.outputs.base }}
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, else empty
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -388,6 +405,7 @@ jobs:
         name: Apply the patch the judge job judged (same digest, same base commit)
         run: |
           set -euo pipefail
+          if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           GOT="sha256:$(sha256sum "$RUNNER_TEMP/patch/autofix.patch" | cut -d ' ' -f 1)"
           if [ -z "$JUDGED_PATCH" ] || [ "$GOT" != "$JUDGED_PATCH" ]; then
             echo "the patch is not the one the judge job judged ($GOT; judged: ${JUDGED_PATCH:-none})"; exit 1
@@ -525,6 +543,8 @@ jobs:
       pr: ${{ steps.pr.outputs.pr }}
     env:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}             # an admitted heal canary's commit, else empty
+      CANARY_BRANCH: ${{ needs.triage.outputs.canary_branch }}   # ... and its branch: the draft PR's base, never main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -549,6 +569,7 @@ jobs:
           set -euo pipefail
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
           cp tools/factory/run.py "$RUNNER_TEMP/factory_run.py"   # trusted copy, taken before the patch is applied
+          if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           BASE=$(git rev-parse HEAD)
           BR="autofix/${SIG}-r${GITHUB_RUN_ID}"
           git checkout -q -b "$BR"
@@ -589,7 +610,7 @@ jobs:
             # ADR 0084 F2b: a lesson skeleton for the reviewer to file. Text only; no lesson file is written.
             echo; python3 -I "$RUNNER_TEMP/factory_run.py" lesson-stub --base "$BASE" --gate "$GATE" --signature "$SIG" || true
           } > "$RUNNER_TEMP/body.md"
-          URL=$(gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BR" \
+          URL=$(gh pr create --draft --base "${CANARY_BRANCH:-$DEFAULT_BRANCH}" --head "$BR" \
             --title "autofix: heal $GATE ($SIG)" --body-file "$RUNNER_TEMP/body.md" | tail -n 1)
           echo "$URL"
           echo "pr=$URL" >> "$GITHUB_OUTPUT"
