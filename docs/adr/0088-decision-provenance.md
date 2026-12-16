@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0088 — Decision provenance: how a decision was made, as events a person can replay
 
-**Status:** ✅ **Accepted by the operator 2026-12-15** (#2510). Open items 1 and 2 below are still open; the
+**Status:** ✅ **Accepted by the operator 2026-12-15** (#2510). Open items 1 and 2 below are answered by **Amendment A1 (🟡 Proposed 2026-12-16)**, pending the operator's
+merge; the
 proof of concept (D4) does not depend on them. It extends
 [ADR 0085](0085-factory-trace-contract.md) (the trace contract, with amendments A1 and A2) and
 [ADR 0087](0087-factory-run-view.md) (the run view); it replaces neither. It is phase 4 of
@@ -103,3 +104,52 @@ validation event to its execution trace. It never fills a gap to make the story 
 1. Where the deny-list lives (D2): a repository file holding keywords only, or a file kept outside the
    repository and passed to the validator.
 2. Whether issues labelled `decision` are decision records (D1), or only ADRs.
+
+## Amendment A1 — the two open items closed (🟡 Proposed 2026-12-16)
+
+Each answer below names what can go wrong with each choice, whether it can be undone, and where the boundary is.
+
+### A1.1 · The deny-list lives outside the repository (open item 1)
+
+| | In the repository (keywords only) | Outside the repository (chosen) |
+|---|---|---|
+| Failure mode | The list **is** the confidential material: in a public repository, the keywords tell anyone what topics are sensitive. Every edit is public history; removing a word needs a history rewrite. | The list is missing where a check runs, so the check is skipped; the list drifts between machines. |
+| Reversible | No: once published, a keyword stays in history. | Yes: moving it in later is one commit. |
+| Boundary | Anyone with read access. | The operator's machine, and a repository secret for CI. |
+
+**Decision.**
+- The list is a plain file the operator keeps outside the repository: keywords only, one per line, `#` comments.
+- It's passed with `--deny FILE`, as `trace.py validate` already takes it.
+- In CI it comes from a repository secret written to the runner's temporary directory, never to the workspace.
+
+**Fail closed for new text.** A producer that composes **new** text, such as `decisions.py emit` or an
+`evidence.admitted` added by hand, refuses to write without a deny-list.
+
+**Reconstruction is exempt.** It reads only what is already public in this repository: commit subjects, pull
+request titles and links. So the weekly archive's reconstruction may run without the list. It records in its index
+line that no deny-list was applied.
+
+**No keyword ever appears** in a trace, an index, a log line or an error. The validator reports a count only (as
+it does today).
+
+### A1.2 · Only ADRs are decision records; `decision` issues are evidence (open item 2)
+
+**Failure modes if an issue were a decision record:**
+- An issue's body and labels can be edited by anyone with triage rights, with no review.
+- Closing or labelling it is not an act on a reviewed patch. So D2's rule, that acceptance names a person's merge or
+  APPROVED review, would have nothing to bind to.
+- A `decision.accepted` would then rest on an act that can't be checked.
+
+**Decision.** A `decision_id` is `adr:NNNN` or `adr:NNNN/<amendment>` only. An issue labelled `decision` may be
+cited as evidence, by link, in an ADR's trace:
+- as `evidence.admitted`;
+- as `alternative.proposed`, or `objection.raised` when it argues against the ADR, both `inferred` when read from
+  prose.
+
+It cannot carry `decision.accepted`, `decision.rejected` or `decision.superseded`. The pattern `decision:N` stays
+reserved and unused, so the choice can be reversed by a later amendment without a schema break.
+
+**Reversible:** yes, by such an amendment, once issues gain a reviewed act to bind to.
+
+**Done when:** the operator merges this amendment.
+
