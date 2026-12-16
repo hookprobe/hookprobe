@@ -160,7 +160,7 @@ class Index(Tmp):
         out = view.index(self.tmp, render_all=True)
         with open(out, encoding="utf-8") as f:
             page = f.read()
-        rows = re.findall(r"<tr>(.*?)</tr>", page.split("<tbody>")[1], re.S)
+        rows = re.findall(r"<tr data-[^>]*>(.*?)</tr>", page.split("<tbody>")[1], re.S)
         self.assertEqual(len(rows), len(ALL), "one row per committed trace; the junk file is not one")
         states = {re.search(r">([^<>]+\.jsonl)</a>", r).group(1): re.findall(r"<td>(.*?)</td>", r)[5] for r in rows}
         known = {"0001-issue-2361.jsonl": "success (ok)", "0002-issue-2404.jsonl": "success (ok)",
@@ -180,7 +180,194 @@ class Index(Tmp):
         with open(view.index(self.tmp), encoding="utf-8") as f:
             page = f.read()
         self.assertNotIn("<a ", page)
+        self.assertNotIn("traces__", page)
         self.assertIn("0003-heal-run-49268757878.jsonl", page)
+
+
+DECISIONS = os.path.join(ROOT, "docs", "factory", "decisions")
+T4 = os.path.join(TRACES, "0004-issue-2426.jsonl")   # opened PR #2428, which ADR 0084 cites as evidence
+EXTERNAL_RX = r"""(?i)\b(?:src|href)\s*=\s*["']?\s*(?:https?:)?//"""
+
+
+def self_contained(test, page: str, scripts: int):
+    test.assertIn(f'<meta http-equiv="Content-Security-Policy" content="{view.CSP}">', page)
+    test.assertNotRegex(page, EXTERNAL_RX.replace("(?:src|href)", "src"))   # nothing is loaded
+    test.assertNotIn("<script src", page.lower())
+    test.assertNotRegex(page, r"(?i)<link\b")
+    test.assertNotIn("@import", page)
+    test.assertNotRegex(page, r"(?i)url\(")
+    test.assertNotIn("innerHTML", page)
+    test.assertIn("this page makes no network request", page)
+    test.assertEqual(page.count("<script"), scripts)
+    for href in re.findall(r'href="([^"]*)"', page):   # links: a page beside this one, or a plain github.com anchor
+        test.assertRegex(href, r"^(?:[A-Za-z0-9._-]+\.html|https://github\.com/[\w./#-]+)$")
+
+
+class Explorer(Tmp):
+    """The cross-run explorer (gap A6): two directories, a decision among them, every page rendered."""
+    def build(self, extra=None):
+        tr, dec = os.path.join(self.tmp, "traces"), os.path.join(self.tmp, "decisions", "adr-0084")
+        os.makedirs(tr)
+        os.makedirs(dec)
+        for p in (T2, T3, T4):
+            shutil.copy(p, tr)
+        shutil.copy(os.path.join(DECISIONS, "adr-0084", "trace.jsonl"), dec)
+        for name, lines in (extra or {}).items():
+            self.write(os.path.join("traces", name), lines)
+        out = os.path.join(self.tmp, "out", "index.html")
+        view.index([tr, os.path.join(self.tmp, "decisions")], out, render=True, git=None)
+        return os.path.dirname(out)
+
+    def read(self, *p):
+        with open(os.path.join(*p), encoding="utf-8") as f:
+            return f.read()
+
+    def test_rows_columns_and_filters(self):
+        out = self.build()
+        page = self.read(out, "index.html")
+        rows = re.findall(r"<tr (data-[^>]*)>(.*?)</tr>", page, re.S)
+        self.assertEqual(len(rows), 4)
+        head = re.findall(r"<th>(.*?)</th>", page)
+        for col in ("Kind", "Workflow or type", "Correlation", "Subject (PRs, commits)", "Outcome", "Start", "Events",
+                    "Provenance"):
+            self.assertIn(col, head)
+        for f, values in (("kind", ["decision", "factory", "heal"]), ("outcome", ["accepted", "nothing (blocked)",
+                                                                                  "success (ok)"]),
+                          ("month", ["2026-12"])):
+            sel = re.search(rf'<select id="f-{f}" data-filter="{f}">(.*?)</select>', page).group(1)
+            self.assertEqual(re.findall(r'<option value="([^"]*)"', sel), [""] + values)
+        self.assertIn('<input id="f-text" type="search" data-filter="text"', page)
+        by = {re.search(r'data-kind="([^"]*)"', a).group(1) + ":" + re.search(r'data-search="([^"]*)"', a).group(1)
+              .split()[0]: (a, b) for a, b in rows}
+        dec = next(v for k, v in by.items() if k.startswith("decision:"))
+        self.assertIn('data-outcome="accepted"', dec[0])
+        self.assertIn("#2337", dec[0])                     # the acceptance's PR is searchable from the decision row
+        self.assertIn("reconstructed 59", dec[1])          # its provenance mix
+        self.assertIn('href="adr-0084.html"', dec[1])
+        f4 = next(v for k, v in by.items() if "0004" in k)
+        self.assertIn("#2428", f4[1])
+        self.assertIn("observed 40", f4[1])
+        self.assertIn('href="traces__0004-issue-2426.jsonl.html"', f4[1])
+        self.assertIn("data-filter", view.INDEX_JS)
+        self_contained(self, page, 1)
+
+    def test_links_both_ways(self):
+        out = self.build()
+        run = self.read(out, "traces__0004-issue-2426.jsonl.html")
+        d = data_of(run)
+        self.assertEqual(d["prs"], [2428])
+        self.assertEqual(d["decisions"], [{"decision_id": "adr:0084", "roles": ["#2428: evidence"],
+                                           "href": "adr-0084.html"}])
+        self.assertIn('<meta name="factory-trace-id" content="%s" data-kind="factory">' % d["trace_id"], run)
+        self.assertEqual(data_of(self.read(out, "traces__0003-heal-run-49268757878.jsonl.html"))["decisions"], [])
+        dec = self.read(out, "adr-0084.html")
+        self.assertIn('<a href="traces__0004-issue-2426.jsonl.html">factory page</a>', dec)
+        self.assertIn('<a href="index.html">Back to the explorer</a>', dec)
+        self.assertEqual(view.pages_in(out)[d["trace_id"]][0]["href"], "traces__0004-issue-2426.jsonl.html")
+
+    def test_without_decisions_a_run_page_says_it_did_not_look(self):
+        d = data_of(self.render(T4))
+        self.assertIsNone(d["decisions"])
+        self.assertIn("not looked up", view.TEMPLATE)
+
+    def test_render_with_decisions_names_them(self):
+        out = os.path.join(self.tmp, "run.html")
+        view.render(T4, out, decisions_dir=DECISIONS)
+        d = data_of(self.read(out))
+        self.assertEqual([(x["decision_id"], x["href"]) for x in d["decisions"]], [("adr:0084", None)])   # no page beside
+
+    def test_invalid_traces_and_fragments_are_listed_apart(self):
+        lines = lines_of(T3)
+        bad = json.loads(lines[1])
+        bad["op"]["status"] = "fine"
+        out = self.build({"bad.jsonl": [lines[0], view.tracemod().encode(bad)] + lines[2:],
+                          "junk.jsonl": ['{"not": "a trace"}'], "append.jsonl": lines[:1]})
+        page = self.read(out, "index.html")
+        self.assertEqual(len(re.findall(r"<tr data-", page)), 4)
+        banner = re.search(r'<div class="banner error" role="alert">(.*?)</div>', page, re.S).group(1)
+        self.assertIn("2 file(s) that are not valid traces", banner)
+        self.assertIn("traces/bad.jsonl", banner)
+        self.assertIn("traces/junk.jsonl", banner)
+        self.assertRegex(banner, r"<li>[^<]*status[^<]*</li>")   # the problem itself, not only the file
+        self.assertIn("traces/append.jsonl", page.split("Fragments")[1])
+        self.assertFalse(os.path.exists(os.path.join(out, "traces__bad.jsonl.html")))
+
+
+class Decision(Tmp):
+    """The decision page (ADR 0088 D5): provenance drawn and labelled, gaps as gaps, everything escaped."""
+    def synthetic(self, hostile=HOSTILE):
+        tm = view.tracemod()
+        d = os.path.join(self.tmp, "decisions", "adr-0099")
+        tid = "trc_" + "9" * 32
+        em = tm.Emitter(os.path.join(d, "trace.jsonl"), "decide", tid,
+                        {"kind": "decision", "type": "adr", "attempt": 1, "correlation_id": "adr:0099"},
+                        {"kind": "person", "id": "someone"}, env={})
+        base = {"decision_id": "adr:0099"}
+        sha = "a" * 40
+        root, emit = tm.attempt_span_id(tid, 1), em.emit
+        em.emit = lambda *a, **k: emit(*a, parent_span_id=root, **k)
+        em.emit("decision.opened", "ok", attrs=dict(base, provenance="observed", pr=7, status_line="proposed",
+                                                    commit=sha, why="first"), occurred_at="2026-12-01T00:00:00Z")
+        em.emit("objection.raised", "ok", attrs=dict(base, provenance="inferred", pr=7, label="too slow"),
+                occurred_at="2026-12-02T00:00:00Z")
+        em.emit("decision.revised", "ok", attrs=dict(base, provenance="reconstructed", source=f"commit:{sha}",
+                                                     commit=sha, pr="not_recorded", status_line="proposed",
+                                                     why=hostile), occurred_at="2026-12-03T00:00:00Z")
+        em.emit("trace.incomplete", "ok", actor={"kind": "job", "id": "decide"},
+                attrs={"reasons": ["who accepted is unknown: gh could not say (offline)"]},
+                occurred_at="2026-12-04T00:00:00Z")
+        lines = tm.read_lines(os.path.join(d, "trace.jsonl"))
+        self.assertEqual([p for p in tm.validate(lines) if not p.startswith("incomplete:")], [])
+        out = os.path.join(self.tmp, "adr-0099.html")
+        view.decision("adr:0099", out, decisions_dir=os.path.dirname(d))
+        with open(out, encoding="utf-8") as f:
+            return f.read()
+
+    def test_provenance_is_drawn_and_labelled(self):
+        page = self.synthetic()
+        items = re.findall(r'<li class="dev (prov-[a-z-]+)" data-step="\d+"><div class="dhead"><span class="plabel">'
+                           r"([^<]*)</span> <b>([^<]*)</b>", page)
+        self.assertEqual([(c, lab, n) for c, lab, n in items[:3]],
+                         [("prov-observed", "observed", "decision.opened"), ("prov-inferred", "inferred", "objection.raised"),
+                          ("prov-reconstructed", "reconstructed", "decision.revised")])
+        for cls in ("prov-observed", "prov-reconstructed", "prov-inferred"):   # drawn differently, not by colour alone
+            self.assertRegex(view.DECISION_CSS, r"\." + cls + r"\{border-left-style:(solid|dashed|dotted)")
+        self.assertIn("1 event(s) are inferred from prose", page)
+
+    def test_a_gap_is_shown_as_a_gap(self):
+        page = self.synthetic()
+        self.assertIn('<span class="gap">who accepted: not recorded</span>', page)
+        self.assertIn("who accepted is unknown: gh could not say (offline)", page)
+        self.assertIn('<span class="gap">pull request: not recorded</span>', page)
+        self.assertIn('<td>alternatives</td><td><span class="gap">none recorded</span>', page)
+        self.assertNotIn("decision.accepted", page)   # nothing filled in
+
+    def test_a_hostile_commit_subject_is_escaped(self):
+        page = self.synthetic()
+        self.assertIn("why: &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;!-- &amp;", page)
+        self.assertEqual(page.count("<script"), 2)
+        self.assertEqual(page.lower().count("</script"), 2)
+        block = re.search(r'<script type="application/json" id="decision-data">(.*?)</script>', page, re.S).group(1)
+        for bad in ("</script", "<script", "<!--", "\u2028", "\u2029"):
+            self.assertNotIn(bad, block)
+        self.assertEqual(json.loads(block)["events"][2]["attrs"]["why"], HOSTILE)
+        self_contained(self, page, 2)
+
+    def test_the_committed_adr_0084(self):
+        out = os.path.join(self.tmp, "adr-0084.html")
+        view.decision("adr:0084", out, archive_dir=None, traces_dir=TRACES, decisions_dir=DECISIONS)
+        with open(out, encoding="utf-8") as f:
+            page = f.read()
+        self.assertEqual(len(re.findall(r'<li class="dev prov-reconstructed"', page)), 59)
+        self.assertIn("Reconstructed: every event below", page)
+        self.assertIn("<td>acceptance</td><td>1</td>", page)
+        self.assertIn("by act: merge of", page)
+        self.assertEqual(len(re.findall(r"<tr><td>(?:<a [^>]*>)?#\d+", page)), 49)
+        self_contained(self, page, 2)
+
+    def test_cli(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(view.main(["decision", "--decision", "nope", "-o", os.path.join(self.tmp, "x.html")]), 2)
 
 
 class FakeGh:
@@ -306,6 +493,13 @@ class Script(Tmp):
         with open(p, "w", encoding="utf-8") as f:
             f.write(js)
         subprocess.run(["node", "--check", p], check=True, capture_output=True, timeout=60)
+
+    def test_the_explorer_and_decision_scripts_parse(self):
+        for i, js in enumerate((view.INDEX_JS, view.DECISION_JS)):
+            p = os.path.join(self.tmp, f"s{i}.js")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(js)
+            subprocess.run(["node", "--check", p], check=True, capture_output=True, timeout=60)
 
 
 if __name__ == "__main__":

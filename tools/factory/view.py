@@ -3,9 +3,17 @@
 """A factory or heal run trace (ADR 0085, `hookprobe.factory.event/1`) as ONE self-contained HTML page that shows
 and replays the run.
 
-    view.py render TRACE [-o OUT.html] [--title T]     one trace (validated first; problems are shown, never hidden)
-    view.py index DIR [-o OUT.html] [--render-all]     every trace under DIR (*.jsonl, recursive), linked to
-                                                       <trace>.html where it exists (--render-all writes them)
+    view.py render TRACE [-o OUT.html] [--title T] [--decisions DIR]
+                                                       one trace (validated first; problems are shown, never hidden);
+                                                       with --decisions, the decisions naming its pull requests
+    view.py index DIR [DIR ...] [-o OUT.html|OUTDIR] [--render] [--no-git]
+                                                       the cross-run explorer (A6): every trace under the DIRs
+                                                       (*.jsonl, recursive) with filters by kind, outcome, month and
+                                                       PR/issue/commit; --render writes each run's page and each
+                                                       decision's page beside the index and links them both ways
+    view.py decision --decision adr:NNNN -o OUT.html [--archive D] [--traces D] [--decisions D] [--no-git]
+                                                       one decision (ADR 0088 D5): its events in order by provenance,
+                                                       its gaps as gaps, the pull requests its lineage names
     view.py watch RUN_ID [--repo R] [--kind factory|heal] [-o OUT.html] [--interval 20]
                                                        a near-live view of a running workflow run: read-only gh
                                                        (`run view`, `run download`), re-rendered as jobs finish
@@ -153,13 +161,16 @@ def model(lines, source: str, title=None, running=None, notes=None, watching=Fal
                                                     for r, s in zip(running, starts)],
         "now": now - t0, "patches": patches, "lessons": lessons, "costs": costs,
         "reconstructed": reconstructed, "not_recorded": nrec, "banners": banners, "watching": watching,
-        "events": events,
+        "prs": [], "decisions": None, "decisions_read": 0, "events": events,
     }
 
 
 def page(m: dict, refresh=None) -> str:
     head = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
-    vals = {"TITLE": html.escape(m["title"]), "REFRESH": head, "CSP": CSP, "SOURCE": html.escape(m["source"]),
+    tid, kind = str(m.get("trace_id")), str(m.get("kind"))
+    meta = (f'<meta name="factory-trace-id" content="{tid}" data-kind="{kind}">'
+            if re.fullmatch(r"trc_[0-9a-f]{32}", tid) and re.fullmatch(r"[a-z]*", kind) else "")
+    vals = {"TITLE": html.escape(m["title"]), "REFRESH": head + meta, "CSP": CSP, "SOURCE": html.escape(m["source"]),
             "DATA": embed(m)}
     return re.sub(r"@@([A-Z]+)@@", lambda x: vals[x.group(1)], TEMPLATE)   # one pass: a value is never re-read
 
@@ -177,58 +188,572 @@ def _write(out: str, text: str):
     os.replace(tmp, out)
 
 
-def render(trace_path: str, out=None, title=None) -> str:
+def render(trace_path: str, out=None, title=None, decisions_dir=None, archive_dir=None, traces_dir=None) -> str:
+    """One run's page. With `decisions_dir`: the decisions naming its pull requests (each decision trace there is
+    followed by trace.decision_lineage without git; their pages are linked when they sit beside OUT)."""
+    tm = tracemod()
     out = out or trace_path + ".html"
-    lines = tracemod().read_lines(trace_path)
-    _write(out, page(model(lines, _rel(trace_path), title)))
+    lines = tm.read_lines(trace_path)
+    m = model(lines, _rel(trace_path), title)
+    s = tm.summarize(m["trace_id"], [ev for ev in m["events"] if isinstance(ev, dict)])
+    m["prs"] = sorted(s["prs"])
+    if decisions_dir and os.path.isdir(decisions_dir):
+        loaded = load_all([d for d in (archive_dir, traces_dir) if d and os.path.isdir(d)])
+        res = {}
+        for fn in sorted(os.listdir(decisions_dir)):
+            if re.fullmatch(r"adr-[0-9]{4}", fn) and os.path.isfile(os.path.join(decisions_dir, fn, "trace.jsonl")):
+                did = "adr:" + fn[4:]
+                res[did] = tm.decision_lineage(did, decisions_dir=decisions_dir, loaded=loaded)
+        base = os.path.dirname(os.path.abspath(out))
+        m["decisions"] = decisions_naming(res, s["prs"], lambda n: os.path.exists(os.path.join(base, n)))
+        m["decisions_read"] = len(res)
+    _write(out, page(m))
     return out
 
 
-# ---------------------------------------------------------------- index
-def index(directory: str, out=None, render_all=False) -> str:
-    out = out or os.path.join(directory, "index.html")
+# ---------------------------------------------------------------- the explorer (A6): many runs, and decisions
+FRAGMENT_NAMES = ("append.jsonl", "signed.jsonl")   # a person's act appended to a run's trace, not a run of its own
+PAGE_RX = re.compile(r"^[A-Za-z0-9._-]+\.html$")
+GH_REPO_RX = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/")
+
+
+def page_name(label: str) -> str:
+    """The file name of a run's page in the explorer's directory: its path below the listed directory, flattened."""
+    return re.sub(r"[^A-Za-z0-9._-]", "_", label.replace(os.sep, "__").replace("/", "__")) + ".html"
+
+
+def decision_page_name(did: str) -> str:
+    """adr:0084 -> adr-0084.html; adr:0084/A1 -> adr-0084-A1.html."""
+    return re.sub(r"[^A-Za-z0-9._-]", "-", did) + ".html"
+
+
+def trace_files(dirs) -> tuple:
+    """([(label, path)] of every *.jsonl that may be a trace, [(label, path)] of fragments) under the directories:
+    any depth, never a symlink, never a stored artifact (`files/`) nor the archive's weekly index files."""
     tm = tracemod()
+    multi = len(dirs) > 1
+    runs, frags, seen = [], [], set()
+    for d in dirs:
+        top = os.path.basename(os.path.normpath(os.path.abspath(d)))
+        for dp, dns, fns in os.walk(d):
+            dns[:] = sorted(x for x in dns if x != tm.FILES_DIR and not os.path.islink(os.path.join(dp, x)))
+            for fn in sorted(fns):
+                path = os.path.join(dp, fn)
+                if not fn.endswith(".jsonl") or fn.startswith("index") or os.path.islink(path):
+                    continue
+                if os.path.realpath(path) in seen:
+                    continue
+                seen.add(os.path.realpath(path))
+                rel = os.path.relpath(path, d)
+                label = os.path.join(top, rel) if multi else rel
+                (frags if fn in FRAGMENT_NAMES else runs).append((label, path))
+    return runs, frags
+
+
+def load_all(dirs) -> dict:
+    """{trace id: [events]} over every directory (trace.load_traces at any depth), an event id counted once."""
+    tm = tracemod()
+    out, seen = {}, set()
+    for d in dirs:
+        for tid, evs in tm.load_traces(archive_dir=d).items():
+            for ev in evs:
+                if ev.get("event_id") not in seen:
+                    seen.add(ev.get("event_id"))
+                    out.setdefault(tid, []).append(ev)
+    return out
+
+
+def provenance_of(ev: dict) -> str:
+    """Per event: the provenance it states (ADR 0088 D2), else `not recorded` for a not_recorded hop, else
+    `reconstructed` for an event a reconstruction wrote, else `observed` (emitted by the run itself, ADR 0085)."""
+    p = _get(ev, "attrs", "provenance")
+    if p in tracemod().PROVENANCES:
+        return p
+    if _get(ev, "op", "status") == "not_recorded":
+        return "not recorded"
+    return "reconstructed" if ev.get("producer") == "reconstruct" else "observed"
+
+
+def provenance_mix(events) -> dict:
+    out = {}
+    for ev in events:
+        if isinstance(ev, dict):
+            k = provenance_of(ev)
+            out[k] = out.get(k, 0) + 1
+    return dict(sorted(out.items()))
+
+
+def outcome_of(m: dict) -> str:
+    """run.ended's state; for a decision, its last governance event; never a guess."""
+    if m["state"] != "not ended" or m["kind"] != "decision":
+        return f'{m["state"]} ({m["state_status"]})' if m["state_status"] else str(m["state"])
+    gov = [_get(ev, "op", "name") for ev in m["events"] if isinstance(ev, dict)
+           and _get(ev, "op", "name") in tracemod().GOVERNANCE_EVENTS]
+    return gov[-1].split(".", 1)[1] if gov else "no acceptance recorded"
+
+
+def _decision_dir_of(path: str):
+    """The decisions directory of a committed reconstruction <DIR>/adr-NNNN/trace.jsonl, else None."""
+    parent = os.path.dirname(os.path.abspath(path))
+    if os.path.basename(path) == "trace.jsonl" and re.fullmatch(r"adr-[0-9]{4}", os.path.basename(parent)):
+        return os.path.dirname(parent)
+    return None
+
+
+def decisions_naming(res_by_did: dict, prs, has_page=lambda name: True) -> list:
+    """The decisions whose lineage names one of these pull requests, with the roles it gives them; `href` the
+    decision's page when `has_page` says it exists (or will), else None."""
+    out = []
+    for did, res in sorted(res_by_did.items()):
+        roles = sorted({f"#{p['pr']}: {r}" for p in res["prs"] if p["pr"] in prs for r in p["roles"]})
+        if roles:
+            name = decision_page_name(did)
+            out.append({"decision_id": did, "roles": roles, "href": name if has_page(name) else None})
+    return out
+
+
+def index(dirs, out=None, render=False, git=None, render_all=None) -> str:
+    """The cross-run explorer (ADR 0087 D5, gap A6): one page listing every trace under the directories, with
+    client-side filters; invalid traces and fragments listed apart, never hidden. `render`: each run's page and each
+    decision's page are written into the output directory and linked."""
+    dirs = [dirs] if isinstance(dirs, str) else list(dirs)
+    render = render or bool(render_all)
+    out = out or os.path.join(dirs[0], "index.html")
+    base = os.path.dirname(os.path.abspath(out))
+    tm = tracemod()
+    runs, frags = trace_files(dirs)
+    loaded = load_all(dirs)
     rows, rejected = [], []
-    paths = sorted(os.path.join(dp, f) for dp, _, fs in os.walk(directory) for f in fs if f.endswith(".jsonl"))
-    for p in paths:
+    for label, p in runs:
         try:
             lines = tm.read_lines(p)
             m = model(lines, _rel(p))
         except Exception as e:  # noqa: BLE001 — listed as unreadable, never dropped silently
-            rejected.append((p, f"unreadable ({type(e).__name__})"))
+            rejected.append((label, [f"unreadable ({type(e).__name__})"]))
             continue
         if not m["valid"]:
-            rejected.append((p, "; ".join(m["problems"][:3])))
+            rejected.append((label, m["problems"]))
             continue
-        if render_all:
-            _write(p + ".html", page(m))
-        rows.append((p, m))
-    base = os.path.dirname(os.path.abspath(out))
-    cells = []
-    for p, m in rows:
-        name = html.escape(os.path.relpath(p, directory))
-        target = p + ".html"
-        link = (f'<a href="{html.escape(os.path.relpath(target, base))}">{name}</a>'
-                if os.path.exists(target) else name)
+        s = tm.summarize(m["trace_id"], [ev for ev in m["events"] if isinstance(ev, dict)])
+        rows.append({"label": label, "path": p, "m": m, "s": s})
+    # the decisions among them, each followed once (trace.decision_lineage over what was read)
+    decisions, dec_lines = {}, {}
+    for r in rows:
+        did = r["m"]["correlation"]
+        if r["m"]["kind"] == "decision" and isinstance(did, str) and did not in decisions:
+            try:
+                decisions[did] = tm.decision_lineage(did, decisions_dir=_decision_dir_of(r["path"]), loaded=loaded,
+                                                     git=git)
+            except ValueError:
+                continue
+    for r in rows:
+        r["m"]["prs"] = sorted(r["s"]["prs"])
+        r["m"]["decisions"] = decisions_naming(
+            decisions, r["s"]["prs"], lambda n: render or os.path.exists(os.path.join(base, n))) \
+            if r["m"]["kind"] != "decision" else []
+        r["m"]["decisions_read"] = len(decisions)
+        r["page"] = page_name(r["label"])
+    pages = {}
+    for r in rows:
+        pages.setdefault(r["m"]["trace_id"], []).append({"href": r["page"], "kind": r["m"]["kind"],
+                                                         "label": r["label"]})
+    if render:
+        for r in rows:
+            _write(os.path.join(base, r["page"]), page(r["m"]))
+        for did, res in decisions.items():
+            _write(os.path.join(base, decision_page_name(did)),
+                   decision_page(res, *_decision_record(res, rows), pages=pages, index_href=os.path.basename(out)))
+    _write(out, explorer_page(rows, rejected, frags, dirs, base, decisions))
+    return out
+
+
+def _decision_record(res: dict, rows: list) -> tuple:
+    """(lines, source) of the decision trace decision_lineage chose: the file of that trace id among the rows."""
+    dt = res.get("decision_trace") or {}
+    for r in rows:
+        if r["m"]["trace_id"] == dt.get("trace_id") and r["m"]["kind"] == "decision":
+            return tracemod().read_lines(r["path"]), _rel(r["path"])
+    return [], str(dt.get("source"))
+
+
+def _opts(name: str, label: str, values) -> str:
+    return (f'<label>{html.escape(label)} <select id="f-{name}" data-filter="{name}"><option value="">all</option>'
+            + "".join(f'<option value="{html.escape(v)}">{html.escape(v)}</option>' for v in sorted(set(values)))
+            + "</select></label>")
+
+
+def explorer_page(rows, rejected, frags, dirs, base, decisions) -> str:
+    cells, kinds, outcomes, months = [], [], [], []
+    for r in rows:
+        m, s = r["m"], r["s"]
+        target = os.path.join(base, r["page"])
+        legacy = r["path"] + ".html"
+        name = html.escape(r["label"])
+        if os.path.exists(target):
+            link = f'<a href="{html.escape(r["page"])}">{name}</a>'
+        elif os.path.exists(legacy):
+            link = f'<a href="{html.escape(os.path.relpath(legacy, base))}">{name}</a>'
+        else:
+            link = name
+        if m["kind"] == "decision" and os.path.exists(os.path.join(base, decision_page_name(str(m["correlation"])))):
+            link += f' (<a href="{html.escape(decision_page_name(str(m["correlation"])))}">decision page</a>)'
+        outcome = outcome_of(m)
+        month = str(m["start"] or "")[:7] or "unknown"
+        commits = sorted(s["commits"])
+        subject = ", ".join([f"#{n}" for n in sorted(s["prs"])] + [c[:9] for c in commits[:3]]
+                            + ([f"+{len(commits) - 3} more"] if len(commits) > 3 else [])) or "none recorded"
+        named = [p["pr"] for p in (decisions.get(m["correlation"]) or {}).get("prs") or []] \
+            if m["kind"] == "decision" else []
+        if named:
+            subject = f"{len(named)} pull request(s) named (see its decision page)"
+        mix = ", ".join(f"{k} {v}" for k, v in provenance_mix(m["events"]).items())
         done = "complete" if m["complete"] else "incomplete: " + "; ".join(m["incomplete"][:2])
-        cells.append("<tr>" + "".join(f"<td>{c}</td>" for c in (
-            link, html.escape(str(m["kind"])), html.escape(str(m["type"])), html.escape(str(m["correlation"])),
-            html.escape(str(m["start"])), html.escape(f'{m["state"]} ({m["state_status"]})'), html.escape(done),
+        search = " ".join([r["label"], str(m["correlation"]), str(m["trace_id"])]
+                          + [f"#{n}" for n in sorted(set(s["prs"]) | set(named))] + commits).lower()
+        wf = os.path.basename(s["workflow"]) if isinstance(s["workflow"], str) else None
+        wtype = str(m["type"]) + (f" ({wf})" if wf and wf != m["type"] else "")
+        kinds.append(str(m["kind"]))
+        outcomes.append(outcome)
+        months.append(month)
+        attrs = (f' data-kind="{html.escape(str(m["kind"]))}" data-outcome="{html.escape(outcome)}"'
+                 f' data-month="{html.escape(month)}" data-search="{html.escape(search)}"')
+        cells.append(f"<tr{attrs}>" + "".join(f"<td>{c}</td>" for c in (
+            link, html.escape(str(m["kind"])), html.escape(wtype),
+            html.escape(str(m["correlation"])), html.escape(subject), html.escape(outcome),
+            html.escape(str(m["start"])), html.escape(str(m["count"])), html.escape(mix), html.escape(done),
             f'<code title="{html.escape(str(m["head"]))}">{html.escape(str(m["head"])[:19])}…</code>')) + "</tr>")
-    bad = "".join(f"<li><code>{html.escape(os.path.relpath(p, directory))}</code>: {html.escape(why)}</li>"
-                  for p, why in rejected)
-    body = (f"<h1>Factory traces in {html.escape(_rel(directory))}</h1><p>{len(rows)} trace(s).</p>"
-            "<table><thead><tr><th>Trace</th><th>Kind</th><th>Type</th><th>Correlation</th><th>Start</th>"
-            "<th>State</th><th>Complete?</th><th>Head digest</th></tr></thead><tbody>" + "".join(cells) +
-            "</tbody></table>" + (f'<div class="banner error"><p>Not listed: these files are not valid traces.</p>'
-                                  f"<ul>{bad}</ul></div>" if bad else ""))
-    doc = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
-           f'<meta http-equiv="Content-Security-Policy" content="{CSP}">'
-           f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>Factory traces</title>'
-           f"<style>{CSS}</style></head><body><main>{body}</main><footer>Generated from "
-           f"{html.escape(_rel(directory))} by tools/factory/view.py; this page makes no network request."
-           f"</footer></body></html>\n")
-    _write(out, doc)
+    bad = "".join(f"<li><code>{html.escape(label)}</code><ul>"
+                  + "".join(f"<li>{html.escape(str(x))}</li>" for x in why[:20])
+                  + (f"<li>and {len(why) - 20} more</li>" if len(why) > 20 else "") + "</ul></li>"
+                  for label, why in rejected)
+    frag = "".join(f"<li><code>{html.escape(label)}</code></li>" for label, _ in frags)
+    where = ", ".join(_rel(d) for d in dirs)
+    filters = ('<div class="controls" role="group" aria-label="Filters">'
+               + _opts("kind", "Kind", kinds) + _opts("outcome", "Outcome", outcomes) + _opts("month", "Month", months)
+               + '<label>PR, issue or commit <input id="f-text" type="search" data-filter="text" '
+               'placeholder="#2337, issue:2404, 83e158b"></label><span id="shown" aria-live="polite"></span></div>')
+    body = (f"<h1>Factory runs and decisions in {html.escape(where)}</h1>"
+            f"<p>{len(rows)} valid trace(s); {len(rejected)} invalid; {len(frags)} fragment(s); "
+            f"{len(decisions)} decision(s) followed. Each row is one trace file; a row links to its page when one "
+            "was rendered beside this index (<code>view.py index --render</code>).</p>" + filters +
+            '<table id="runs"><thead><tr><th>Trace</th><th>Kind</th><th>Workflow or type</th><th>Correlation</th>'
+            "<th>Subject (PRs, commits)</th><th>Outcome</th><th>Start</th><th>Events</th><th>Provenance</th>"
+            "<th>Complete?</th><th>Head digest</th></tr></thead><tbody>" + "".join(cells) + "</tbody></table>"
+            + (f'<div class="banner error" role="alert"><p>Not listed as runs: {len(rejected)} file(s) that are not '
+               f"valid traces, each with its problems.</p><ul>{bad}</ul></div>" if bad else "")
+            + (f'<div class="banner info"><p>Fragments, not runs of their own: a person\'s act appended to a run '
+               f"(append.jsonl) or a release signature (signed.jsonl). <code>trace.py lineage</code> joins them to "
+               f"their run by trace id.</p><ul>{frag}</ul></div>" if frag else ""))
+    return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta http-equiv="Content-Security-Policy" content="{CSP}"><meta name="referrer" content="no-referrer">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>Factory traces</title>'
+            f"<style>{CSS}</style></head><body><main>{body}</main><footer>Generated from "
+            f"{html.escape(where)} by tools/factory/view.py; this page makes no network request.</footer>"
+            f"<script>{INDEX_JS}</script></body></html>\n")
+
+
+INDEX_JS = """
+"use strict";
+(function () {
+  const sel = Array.from(document.querySelectorAll("[data-filter]"));
+  const rows = Array.from(document.querySelectorAll("#runs tbody tr"));
+  function apply() {
+    const want = {}; sel.forEach((s) => { want[s.dataset.filter] = s.value.trim().toLowerCase(); });
+    let n = 0;
+    rows.forEach((r) => {
+      const ok = (!want.kind || r.dataset.kind.toLowerCase() === want.kind) &&
+        (!want.outcome || r.dataset.outcome.toLowerCase() === want.outcome) &&
+        (!want.month || r.dataset.month.toLowerCase() === want.month) &&
+        (!want.text || want.text.split(/\\s+/).every((w) => r.dataset.search.includes(w)));
+      r.hidden = !ok; if (ok) n++; });
+    document.getElementById("shown").textContent = n + " of " + rows.length + " shown";
+  }
+  sel.forEach((s) => s.addEventListener("input", apply)); apply();
+})();
+"""
+
+
+# ---------------------------------------------------------------- the decision page (ADR 0088 D5)
+STAGES = (("opened", ("decision.opened",)), ("alternatives", ("alternative.proposed",)),
+          ("evidence", ("evidence.admitted",)), ("experiments", ("experiment.completed",)),
+          ("objections", ("objection.raised",)), ("revisions", ("decision.revised",)),
+          ("acceptance", ("decision.accepted", "decision.rejected")), ("supersession", ("decision.superseded",)))
+NR = "not recorded"
+
+
+def _gap(text: str) -> str:
+    return f'<span class="gap">{html.escape(text)}</span>'
+
+
+def _a(url, text=None) -> str:
+    """A plain anchor to github.com (never a loaded resource), else the text."""
+    u = str(url)
+    if re.fullmatch(r"https://github\.com/[\w./#-]+", u):
+        return f'<a href="{html.escape(u)}" rel="noreferrer noopener">{html.escape(text or u)}</a>'
+    return html.escape(text or u)
+
+
+def _event_lines(ev: dict, repo) -> list:
+    """What the record holds for one decision event, as escaped HTML fragments; what it lacks, as gaps."""
+    a = ev.get("attrs") if isinstance(ev.get("attrs"), dict) else {}
+    name = _get(ev, "op", "name")
+    actor = ev.get("actor") if isinstance(ev.get("actor"), dict) else {}
+    out = []
+
+    def pr_ref(v, what="pull request"):
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+            return _a(f"https://github.com/{repo}/pull/{v}", f"#{v}") if repo else f"#{v}"
+        return _gap(f"{what}: {NR}")
+    if name in ("decision.opened", "decision.revised"):
+        out.append(f"commit <code>{html.escape(str(a.get('commit') or '')[:12]) or _gap('commit: ' + NR)}</code>, "
+                   f"{pr_ref(a.get('pr'))}, status line <q>{html.escape(str(a.get('status_line')))}</q>")
+        out.append(f"why: {html.escape(str(a.get('why') or ''))}" if a.get("why") else _gap(f"why: {NR}"))
+        out.append(f"by {html.escape(str(actor.get('kind')))}:{html.escape(str(actor.get('id')))} "
+                   "(the commit's author identity, not necessarily who wrote the words)")
+    elif name in tracemod().GOVERNANCE_EVENTS:
+        act = a.get("by_act") if isinstance(a.get("by_act"), dict) else {}
+        out.append(f"by {html.escape(str(actor.get('kind')))}:{html.escape(str(actor.get('id')))}"
+                   if actor.get("kind") == "person" else _gap(f"who: {NR}"))
+        if act:
+            out.append(f"by act: {html.escape(str(act.get('kind')))} of {pr_ref(act.get('pr'))} by "
+                       f"{html.escape(str(act.get('by')))}"
+                       + (f", commit <code>{html.escape(str(act.get('commit'))[:12])}</code>" if act.get("commit")
+                          else "")
+                       + (f" (GitHub merge commit <code>{html.escape(str(act['github_merge_commit'])[:12])}</code>)"
+                          if act.get("github_merge_commit") and act.get("github_merge_commit") != act.get("commit")
+                          else ""))
+        else:
+            out.append(_gap(f"the person's act (by_act): {NR}"))
+        if a.get("superseded_by"):
+            out.append(f"superseded by {html.escape(str(a['superseded_by']))}")
+        if isinstance(a.get("by_act_candidates"), list) and a["by_act_candidates"]:
+            out.append(f"{len(a['by_act_candidates'])} approving review(s) kept as candidates")
+    elif name == "evidence.admitted":
+        if a.get("kind") == "relationship":
+            out.append(f"{html.escape(str(a.get('label')))} ({html.escape(str(a.get('ref')))}, {pr_ref(a.get('pr'))})")
+        else:
+            out.append(f"{html.escape(str(a.get('kind')))} <code>{html.escape(str(a.get('ref')))}</code>"
+                       + (f" ({html.escape(str(a.get('label')))})" if a.get("label") and a.get("label") != a.get("ref")
+                          else ""))
+        if a.get("added_by"):
+            out.append(f"cited in the ADR text by {html.escape(str(a.get('added_by')))}")
+    elif name == "trace.incomplete":
+        out += [_gap(str(x)) for x in (a.get("reasons") or [])] or [_gap("incomplete; no reason recorded")]
+    else:
+        for k in ("label", "summary", "why", "text", "ref"):
+            if a.get(k):
+                out.append(f"{html.escape(k)}: {html.escape(str(a[k]))}")
+        if "pr" in a:
+            out.append(pr_ref(a.get("pr")))
+    src = a.get("source")
+    out.append(f"source: <code>{html.escape(str(src))}</code>" if src else _gap(f"source: {NR}"))
+    ev_urls = [u for u in (ev.get("evidence") or []) if isinstance(u, str)]
+    if ev_urls:
+        short = (lambda u: u[len(f"https://github.com/{repo}/"):] if repo and u.startswith(f"https://github.com/{repo}/")
+                 else u)
+        out.append("evidence: " + ", ".join(_a(u, short(u)) for u in ev_urls[:6]) + (f" (+{len(ev_urls) - 6})" if len(ev_urls) > 6
+                                                                            else ""))
+    return out
+
+
+def decision_page(res: dict, lines: list, source: str, pages=None, index_href=None) -> str:
+    """One decision as a page: its events in order, each drawn by provenance; its gaps as gaps; then the pull
+    requests its lineage names, each linked to its run page in the explorer when one exists. Server-rendered and
+    escaped; a short inline script only steps through the timeline."""
+    tm = tracemod()
+    pages = pages or {}
+    did = res["decision_id"]
+    parsed, _ = tm.parse_lines(lines)
+    evs = [ev for _, _, ev in parsed if isinstance(ev, dict)]
+    problems = [p for p in (tm.validate(lines) if lines else ["no decision trace"]) if not p.startswith("incomplete:")]
+    order = sorted(range(len(evs)), key=lambda i: (str(_get(evs[i], "time", "occurred_at")), i))
+    repo = next((GH_REPO_RX.match(u).group(1) for ev in evs for u in (ev.get("evidence") or [])
+                 if isinstance(u, str) and GH_REPO_RX.match(u)), None)
+    mix = provenance_mix(evs)
+    names = [_get(ev, "op", "name") for ev in evs]
+    gaps = [str(r) for ev in evs if _get(ev, "op", "name") == "trace.incomplete"
+            for r in (_get(ev, "attrs", "reasons") or [])]
+    banners = []
+    if res.get("decision_trace") is None:
+        banners.append(("error", "No decision trace of this decision was found.", res.get("notes") or []))
+    if problems and lines:
+        banners.append(("error", f"This decision trace does not validate ({len(problems)} problem(s)). It is shown "
+                                 "as read, not repaired.", problems[:20]))
+    if evs and set(mix) == {"reconstructed"}:
+        banners.append(("warn", "Reconstructed: every event below was written after the fact from git and GitHub "
+                                "records, not observed as it happened (ADR 0088 D4).", []))
+    if mix.get("inferred"):
+        banners.append(("warn", f"{mix['inferred']} event(s) are inferred from prose, drawn dotted and labelled "
+                                "inferred.", []))
+    if gaps:
+        banners.append(("warn", "The reconstruction recorded gaps (trace.incomplete): shown as gaps, not filled.",
+                        gaps))
+    # the stages: what the record holds, and "not recorded" where it holds nothing
+    stage_rows = []
+    for stage, ops in STAGES:
+        n = sum(names.count(o) for o in ops)
+        if stage == "acceptance" and n == 0:
+            cell = _gap("who accepted: not recorded") + (f" ({html.escape('; '.join(gaps[:3]))})" if gaps else "")
+        elif n == 0:
+            cell = _gap(f"none recorded")
+        else:
+            cell = html.escape(str(n))
+        stage_rows.append(f"<tr><td>{html.escape(stage)}</td><td>{cell}</td></tr>")
+    items = []
+    for k, i in enumerate(order):
+        ev = evs[i]
+        prov = provenance_of(ev)
+        name = str(_get(ev, "op", "name"))
+        cls = "prov-" + re.sub(r"[^a-z]", "-", prov)
+        stated = _get(ev, "attrs", "provenance")
+        plabel = prov if stated or prov in ("observed", "not recorded") else f"{prov} (no provenance stated)"
+        items.append(f'<li class="dev {cls}" data-step="{k}"><div class="dhead"><span class="plabel">'
+                     f'{html.escape(plabel)}</span> <b>{html.escape(name)}</b> <span class="mute">'
+                     f'{html.escape(str(_get(ev, "time", "occurred_at")))}</span></div><ul>'
+                     + "".join(f"<li>{x}</li>" for x in _event_lines(ev, repo)) + "</ul></li>")
+    # the pull requests its lineage names
+    link_cls = {tm.OBSERVED: "lab-observed", tm.RECONSTRUCTED: "lab-reconstructed", tm.REFERENCED: "lab-referenced",
+                tm.MISSING: "lab-missing"}
+    pr_rows = []
+    for p in res.get("prs") or []:
+        labs = "".join(f'<span class="lab {link_cls.get(p["links"][k], "lab-missing")}" title="'
+                       f'{html.escape(str(p["details"].get(k)))}">{html.escape(tm.LINK_TITLE[k])}: '
+                       f'{html.escape(p["links"][k])}</span> ' for k in tm.LINKS)
+        runs = [pg for t in p["traces"] for pg in pages.get(t, [])]
+        run_links = ", ".join(f'<a href="{html.escape(pg["href"])}">{html.escape(pg["kind"] or "run")} page</a>'
+                              for pg in runs if PAGE_RX.match(pg["href"])) or _gap("no run page in this explorer")
+        prn = _a(f"https://github.com/{repo}/pull/{p['pr']}", f"#{p['pr']}") if repo else f"#{p['pr']}"
+        pr_rows.append(f"<tr><td>{prn}</td><td>{html.escape(', '.join(p['roles']))}</td><td>{labs}</td>"
+                       f"<td>{run_links}</td></tr>")
+    t = res.get("totals") or {}
+    totals = (f"Over {t.get('prs', 0)} pull request(s): named by a trace {t.get('named_by_a_trace', 0)}; CI (host) "
+              f"observed {t.get('ci_host_observed', 0)}; QEMU observed {t.get('ci_qemu_observed', 0)}; merge observed "
+              f"{t.get('merge_observed', 0)}, reconstructed {t.get('merge_reconstructed', 0)}; metal "
+              f"{t.get('metal_observed', 0)}; release artifacts {t.get('release_artifacts_observed', 0)}, signed "
+              f"{t.get('release_signature_observed', 0)}.")
+    dt = res.get("decision_trace") or {}
+    facts = [("Decision", did), ("Trace id", dt.get("trace_id")), ("Source", dt.get("source")),
+             ("Head digest", tm.head_digest(lines) if lines else None), ("Events", len(evs)),
+             ("Provenance", ", ".join(f"{k} {v}" for k, v in mix.items()) or "none"),
+             ("Validation", "valid" if not problems else f"{len(problems)} problem(s)"),
+             ("Other decision traces of it", max(len(res.get("candidates") or []) - 1, 0)),
+             ("Traces read", res.get("traces_read"))]
+    body = (f"<h1>Decision {html.escape(did)}</h1>"
+            + (f'<p><a href="{html.escape(index_href)}">Back to the explorer</a></p>'
+               if index_href and PAGE_RX.match(index_href) else "")
+            + "".join(f'<div class="banner {lv}"><p>{html.escape(tx)}</p>'
+                      + (("<ul>" + "".join(f"<li>{html.escape(str(x))}</li>" for x in it) + "</ul>") if it else "")
+                      + "</div>" for lv, tx, it in banners)
+            + '<div class="facts">' + "".join(f"<div><span>{html.escape(k)}: </span><code>"
+                                              f"{html.escape(str(v if v is not None else 'none'))}</code></div>"
+                                              for k, v in facts) + "</div>"
+            + '<h2>What the record holds, by stage</h2><table class="stages">' + "".join(stage_rows) + "</table>"
+            + '<h2>Timeline</h2><p class="legend"><span class="lgd prov-observed"><span class="plabel">observed'
+              '</span></span> <span class="lgd prov-reconstructed"><span class="plabel">reconstructed</span></span> '
+              '<span class="lgd prov-inferred"><span class="plabel">inferred</span></span> '
+              f'{_gap("not recorded")}</p>'
+            + '<div class="controls" role="group" aria-label="Replay"><button id="dstep" type="button">Step</button>'
+              '<button id="dback" type="button">Step back</button><button id="dplay" type="button">Play</button>'
+              '<button id="dall" type="button">Show all</button><span id="dpos" aria-live="polite"></span></div>'
+            + '<ol class="dtimeline" id="timeline">' + "".join(items) + "</ol>"
+            + f"<h2>Pull requests it names ({len(res.get('prs') or [])} followed"
+              f"{', ' + str(len(res.get('not_followed') or [])) + ' not followed' if res.get('not_followed') else ''})"
+              "</h2><p>Each change's lineage (trace.py lineage): every link observed, reconstructed, referenced or "
+              "missing, never inferred. Hover a label for its detail.</p>"
+            + '<table><thead><tr><th>PR</th><th>Roles in the decision</th><th>Lineage</th><th>Run page</th></tr>'
+              "</thead><tbody>" + "".join(pr_rows) + "</tbody></table>"
+            + f"<p>{html.escape(totals)}</p>"
+            + ("<h2>Notes</h2><ul>" + "".join(f"<li>{html.escape(str(n))}</li>" for n in res.get("notes") or [])
+               + "</ul>" if res.get("notes") else ""))
+    data = {"decision_id": did, "lineage": res, "events": evs}
+    return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta http-equiv="Content-Security-Policy" content="{CSP}"><meta name="referrer" content="no-referrer">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f"<title>Decision {html.escape(did)}</title><style>{CSS}{DECISION_CSS}</style></head><body><main>{body}"
+            f"</main><footer>Generated from {html.escape(source)} by tools/factory/view.py; this page makes no network "
+            f'request.</footer><script type="application/json" id="decision-data">{embed(data)}</script>'
+            f"<script>{DECISION_JS}</script></body></html>\n")
+
+
+DECISION_CSS = """
+.dtimeline{list-style:none;padding:0;margin:0}.dtimeline>li{margin:6px 0;padding:6px 10px;background:var(--panel);
+border:1px solid var(--line);border-left-width:6px}.dtimeline>li[hidden]{display:none}.dtimeline ul{margin:2px 0 0 18px;padding:0}
+.prov-observed{border-left-style:solid!important;border-left-color:var(--ok)!important}
+.prov-reconstructed{border-left-style:dashed!important;border-left-color:var(--blocked)!important}
+.prov-inferred{border-left-style:dotted!important;border-left-color:var(--unknown)!important;font-style:italic}
+.prov-not-recorded{border-left-style:double!important;border-left-color:var(--nr)!important}
+.plabel{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border:1px solid currentColor;
+border-radius:3px;padding:0 4px}.lgd{border-left:6px solid;padding-left:4px;margin-right:10px}
+.gap{border:1px dashed var(--nr);color:var(--mute);padding:0 4px;border-radius:3px}.gap::before{content:"\\2205  "}
+.mute{color:var(--mute)}.lab{display:inline-block;font-size:12px;border-radius:3px;padding:0 4px;margin:1px 0;
+border:1px solid var(--line)}.lab-observed{border-style:solid;border-color:var(--ok)}.lab-reconstructed{border-style:dashed;
+border-color:var(--blocked)}.lab-referenced{border-style:dotted}.lab-missing{border-style:dashed;color:var(--mute)}
+.stages{width:auto}
+"""
+
+DECISION_JS = """
+"use strict";
+(function () {
+  const items = Array.from(document.querySelectorAll("#timeline > li"));
+  const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let cur = -1, timer = null;
+  const $ = (id) => document.getElementById(id);
+  function show(k) { cur = k; items.forEach((li, i) => { li.hidden = k >= 0 && i > k; });
+    $("dpos").textContent = k >= 0 ? "event " + (k + 1) + " of " + items.length : ""; }
+  function step(d) { show(Math.max(0, Math.min(items.length - 1, cur + d))); if (cur >= items.length - 1) pause(); }
+  function pause() { if (timer) clearInterval(timer); timer = null; $("dplay").textContent = "Play"; }
+  function play() { if (reduced || !items.length) return; if (cur >= items.length - 1) show(-1);
+    $("dplay").textContent = "Pause"; timer = setInterval(() => step(1), 700); }
+  if (reduced) { $("dplay").disabled = true; $("dplay").title = "reduced motion: use Step"; }
+  $("dstep").onclick = () => { pause(); step(1); }; $("dback").onclick = () => { pause(); step(-1); };
+  $("dall").onclick = () => { pause(); show(-1); }; $("dplay").onclick = () => (timer === null ? play() : pause());
+})();
+"""
+
+
+def decision(did, out, archive_dir=None, traces_dir=None, decisions_dir=None, git=None) -> str:
+    """`view.py decision`: the decision page alone, its run links to the pages found beside OUT (the explorer's
+    output directory, when `view.py index --render` wrote it there)."""
+    tm = tracemod()
+    did = tm.decision_arg(did)
+    dirs = [d for d in (archive_dir, traces_dir, decisions_dir) if d and os.path.isdir(d)]
+    loaded = load_all([d for d in (archive_dir, traces_dir) if d and os.path.isdir(d)])
+    res = tm.decision_lineage(did, decisions_dir=decisions_dir, loaded=loaded, git=git)
+    lines, source = [], str((res.get("decision_trace") or {}).get("source"))
+    tid = (res.get("decision_trace") or {}).get("trace_id")
+    for label, p in trace_files(dirs)[0]:
+        try:
+            ls = tm.read_lines(p)
+            first = json.loads(ls[0]) if ls else {}
+        except Exception:  # noqa: BLE001
+            continue
+        if _get(first, "trace", "trace_id") == tid and _get(first, "run", "kind") == "decision":
+            lines, source = ls, _rel(p)
+            break
+    base = os.path.dirname(os.path.abspath(out))
+    pages = pages_in(base)
+    idx = "index.html" if os.path.exists(os.path.join(base, "index.html")) else None
+    _write(out, decision_page(res, lines, source, pages=pages, index_href=idx))
+    return out
+
+
+TRACE_META_RX = re.compile(r'<meta name="factory-trace-id" content="(trc_[0-9a-f]{32})" data-kind="([a-z]*)">')
+
+
+def pages_in(directory: str) -> dict:
+    """{trace id: [page]} of the run pages already rendered into a directory (their factory-trace-id meta)."""
+    out = {}
+    for fn in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+        if not PAGE_RX.match(fn):
+            continue
+        try:
+            with open(os.path.join(directory, fn), encoding="utf-8", errors="replace") as f:
+                head = f.read(4096)
+        except OSError:
+            continue
+        m = TRACE_META_RX.search(head)
+        if m:
+            out.setdefault(m.group(1), []).append({"href": fn, "kind": m.group(2), "label": fn})
     return out
 
 
@@ -342,7 +867,7 @@ TEMPLATE = """<!DOCTYPE html>
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">@@REFRESH@@
 <title>@@TITLE@@</title><style>""" + CSS + """</style></head><body><main>
-<h1 id="title"></h1><div id="banners"></div><div class="facts" id="facts"></div>
+<h1 id="title"></h1><div id="banners"></div><div class="facts" id="facts"></div><p id="decisions"></p>
 <noscript><p class="banner warn">This page draws the run with JavaScript; the trace is embedded below as JSON.</p></noscript>
 <h2>Run</h2>
 <div class="controls" role="group" aria-label="Replay">
@@ -397,6 +922,14 @@ function header() {
   for (const [k, v] of facts) { const d = el("div"); d.append(el("span", k + ": ")); d.append(el("code", v ?? "none")); $("facts").append(d); }
   for (const s of Object.keys(GLYPH)) { const sp = el("span"); sp.append(el("span", GLYPH[s] + " ", "s-" + s)); sp.append(el("span", LABEL[s] || s)); $("legend").append(sp); }
   $("ax0").textContent = M.start || ""; $("ax1").textContent = fmtS(M.span_ms);
+  const dn = $("decisions"); dn.append(el("span", "Decisions naming this change: "));
+  if (M.decisions === null) dn.append(el("span", "not looked up (rendered without decision traces: view.py index over the decisions, or render --decisions)", "mute"));
+  else if (!M.decisions.length) dn.append(el("span", "none of the " + M.decisions_read + " decision(s) read names " +
+    (M.prs.length ? M.prs.map((n) => "#" + n).join(", ") : "a pull request of this run"), "mute"));
+  else M.decisions.forEach((d, k) => { if (k) dn.append(el("span", "; "));
+    if (typeof d.href === "string" && /^[A-Za-z0-9._-]+\\.html$/.test(d.href)) { const a = el("a", d.decision_id); a.href = d.href; dn.append(a); }
+    else dn.append(el("span", d.decision_id + " (no page beside this one)"));
+    dn.append(el("span", " (" + d.roles.join("; ") + ")")); });
 }
 
 function lanes() {
@@ -503,10 +1036,23 @@ def main(argv=None) -> int:
     r.add_argument("trace")
     r.add_argument("-o", "--out")
     r.add_argument("--title")
-    i = sub.add_parser("index")
-    i.add_argument("dir")
+    r.add_argument("--decisions", help="decision traces (<adr-NNNN>/trace.jsonl): list the decisions naming this run's "
+                                       "pull requests")
+    r.add_argument("--archive", help="archived traces, for the decisions' lineage")
+    r.add_argument("--traces", help="committed traces, for the decisions' lineage")
+    i = sub.add_parser("index", help="the cross-run explorer over one or more directories")
+    i.add_argument("dir", nargs="+")
     i.add_argument("-o", "--out")
-    i.add_argument("--render-all", action="store_true")
+    i.add_argument("--render", "--render-all", dest="render", action="store_true",
+                   help="render every run's page and every decision's page into the output directory")
+    i.add_argument("--no-git", action="store_true", help="no squash-merge join through git in the decisions' lineage")
+    dp = sub.add_parser("decision", help="one decision's page (ADR 0088 D5)")
+    dp.add_argument("--decision", required=True, help="adr:NNNN")
+    dp.add_argument("-o", "--out", required=True)
+    dp.add_argument("--archive", default=None, help="archived traces (default: docs/factory/traces/archive)")
+    dp.add_argument("--traces", default=None, help="committed traces (default: docs/factory/traces)")
+    dp.add_argument("--decisions", default=None, help="committed decision traces (default: docs/factory/decisions)")
+    dp.add_argument("--no-git", action="store_true", help="no squash-merge join through git")
     w = sub.add_parser("watch")
     w.add_argument("run_id", type=int)
     w.add_argument("--repo", default="hookprobe/hookprobe")
@@ -518,12 +1064,25 @@ def main(argv=None) -> int:
         if not os.path.isfile(a.trace):
             print(f"view.py: no such trace: {a.trace}", file=sys.stderr)
             return 2
-        print(render(a.trace, a.out, a.title))
+        print(render(a.trace, a.out, a.title, a.decisions, a.archive, a.traces))
     elif a.cmd == "index":
-        if not os.path.isdir(a.dir):
-            print(f"view.py: no such directory: {a.dir}", file=sys.stderr)
+        missing = [d for d in a.dir if not os.path.isdir(d)]
+        if missing:
+            print(f"view.py: no such directory: {missing[0]}", file=sys.stderr)
             return 2
-        print(index(a.dir, a.out, a.render_all))
+        out = a.out
+        if out and (os.path.isdir(out) or out.endswith(os.sep)):
+            out = os.path.join(out, "index.html")
+        print(index(a.dir, out, a.render, git=None if a.no_git else tracemod()._git_default))
+    elif a.cmd == "decision":
+        tm = tracemod()
+        try:
+            did = tm.decision_arg(a.decision)
+        except ValueError as e:
+            print(f"view.py: {e}", file=sys.stderr)
+            return 2
+        print(decision(did, a.out, a.archive or tm.ARCHIVE_DIR, a.traces or tm.TRACES_DIR,
+                       a.decisions or tm.DECISIONS_DIR, git=None if a.no_git else tm._git_default))
     else:
         if a.interval < 5:
             print("view.py: --interval must be at least 5 seconds", file=sys.stderr)
