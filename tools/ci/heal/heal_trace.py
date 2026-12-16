@@ -107,6 +107,9 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
     if facts.get("dry_run"):
         return "dry_run", "dry run: classified only"
     if out.get("is_default_branch") != "true":
+        c = facts.get("canary") or {}
+        if c and not c.get("admitted"):   # a canary/heal-* branch that was not admitted (triage_run.canary_decision)
+            return "not_eligible", _one_line("not admitted as the heal canary (phase 15): " + str(c.get("reason") or ""))
         return "not_eligible", ("autofix only for a push or schedule failure of a commit on the default branch; "
                                 "a person owns this one")
     attempts = int(out.get("attempts") or 0)
@@ -152,20 +155,30 @@ def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt:
                          is_default_branch=out.get("is_default_branch") == "true", ids=list(top.get("ids") or [])[:10])
             ev = jt.store(excerpt, "failure_evidence")
             outputs = [ev] if ev else []
+        if facts.get("canary"):   # phase 15: a canary/heal-* branch, admitted or not, and why
+            attrs.update(canary=bool(facts["canary"].get("admitted")),
+                         canary_reason=_one_line(facts["canary"].get("reason"), 300))
+            if attrs["canary"]:
+                attrs.update(canary_branch=_one_line(out.get("canary_branch"), 100),
+                             canary_base_sha=str(out.get("base_sha") or "")[:40])
         claimed = jt.emit("run.claimed", "ok", outputs=outputs, attrs=attrs)
         cause = (claimed or {}).get("event_id")
         why, reason = route(out, top, facts)
         if top is not None and out.get("action") == "autofix" and out.get("is_default_branch") == "true" \
                 and not facts.get("dry_run"):
             b = {"attempts": int(out.get("attempts") or 0), "max_attempts": MAX_ATTEMPTS,
-                 "default_branch_commit": out.get("is_default_branch") == "true",
+                 "default_branch_commit": out.get("is_default_branch") == "true" and out.get("canary") != "true",
                  "model_ok": out.get("model_ok"), "spend_ok": out.get("spend_ok")}
+            if out.get("canary") == "true":
+                b["canary"] = True   # the default branch plus the canary commit, admitted by triage (phase 15)
             b.update(facts.get("budget") or {})
             held = why in ("exhausted", "spend", "gateway", "kill_switch", "concurrency")
             b["reason"] = reason if held else ""
             jt.emit("budget.checked", "blocked" if held else "ok", causation_id=cause, attrs=b)
         if why:
             extra = {"open_pr": int(out["open_pr"])} if why == "already_proposed" else {}
+            if facts.get("canary"):
+                extra["canary"] = bool(facts["canary"].get("admitted"))
             jt.emit("run.blocked", "blocked", causation_id=cause,
                     attrs=dict({"route": why, "reason": _one_line(reason), "stopped_at": "triage"}, **extra))
     except Exception as e:  # noqa: BLE001

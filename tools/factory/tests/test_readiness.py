@@ -430,6 +430,44 @@ class Metrics(Base):
         self.assertIn("## 8. Factory readiness\n- not checked (OSError)", text)
 
 
+class KillSwitch(Base):
+    """`kill-switch` reads liveness rule K1's live evidence; the drill is only named when that is missing."""
+    KILL = ev("run.blocked", "blocked", attrs={"stopped_at": "kill_switch",
+                                               "reason": "kill switch: FACTORY_AGENTS=off (no model was started)"})
+
+    def check(self):
+        return R.check_kill_switch(self.evidence())
+
+    def test_live_block_is_current_and_says_it_is_live(self):
+        b = self.build().job("claim", [self.KILL])
+        self.archived(b)
+        c = self.check()
+        self.assertEqual(c["status"], R.CURRENT, c)
+        self.assertTrue(c["evidence"].startswith("live (liveness K1): "), c)
+        self.assertIn(b.tid, c["evidence"])
+
+    def test_drill_only_is_missing_and_says_so(self):
+        p = os.path.join(self.tmp, "drill.log")
+        with open(p, "w") as f:
+            f.write("DRILL PASS  blocked-kill-switch          final state: blocked\n"
+                    "factory drill: 1 passed, 0 failed (...)\n")
+        self.drill_log = p
+        c = self.check()
+        self.assertEqual(c["status"], R.MISSING, c)
+        self.assertIn("only the drill shows it (blocked-kill-switch PASS", c["note"])
+
+    def test_a_block_followed_by_a_model_is_not_evidence(self):
+        self.archived(self.build().job("claim", [self.KILL]).job("agent", [MODEL_REQ]))
+        c = self.check()
+        self.assertEqual(c["status"], R.MISSING, c)
+        self.assertIn("not counted", c["note"])
+
+    def test_expires(self):
+        self.archived(self.build().job("claim", [self.KILL]))
+        c = R.check_kill_switch(self.evidence(now=NOW + datetime.timedelta(days=R.EXPIRY["kill-switch"] + 3)))
+        self.assertEqual(c["status"], R.EXPIRED, c)
+
+
 class DrillTrace(Base):
     """The drill read from its trace (trace.py drill-emit, nightly.yml `drill`), not from a local log."""
 

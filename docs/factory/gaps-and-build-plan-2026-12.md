@@ -298,7 +298,7 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
 | M3 | Durable, independently verifiable evidence | archive, content-addressed files, hash chains, `checkpoint.py` | the archive running (A3); the checkpoint key (A4, hardened 2026-12-16) | A trace older than 90 days is retrieved from the archive, its files verified, its month's checkpoint verified |
 | M4 | First-class decision history; an AI recommendation is never an acceptance | ADR 0088, the ADR 0084 reconstruction, `lineage --decision`, the decision page; D2: acceptance needs a person's act | **phase 8**: a CM5/heqk decision reconstructed | ADR 0084 and one heqk ADR replay with no invented event |
 | M5 | Substrate and hardware provenance per result | GATE_SUBSTRATE; `metal-emit` with `device`, `board_revision`, `firmware`, `image_digest` (today `not_recorded`) | **phase 9**: kernel commit, image digest, fixture version, operator, times, raw evidence reference; the bench reports them | The explorer shows each metal result's board, firmware, image and kernel; a QEMU pass is never shown as metal |
-| M6 | Explicit stop conditions and a kill switch | turn, tool-call and spend caps; job timeouts; overlap guards; drills `blocked-cap` | **phase 10**: one execution policy document; a global kill switch that stops new agent runs but not CI or release | Each limit exhausted in a drill ends the run without a PR; the kill switch, set live, blocks the next run at the claim |
+| M6 | Explicit stop conditions and a kill switch | turn, tool-call and spend caps; job timeouts; overlap guards; drills `blocked-cap` | **phase 10**: one execution policy document; a global kill switch that stops new agent runs but not CI or release | Each limit exhausted in a drill ends the run without a PR; the kill switch, set live, blocks the next run at the claim (liveness rule **K1**: a `run.blocked` by the switch at factory.yml's claim or factory-probe.yml's gate, no model in that trace; [live-proofs.md](live-proofs.md)) |
 | M7 | Human governance bound to the exact patch | `human.merged` / `human.closed` in the archive (O5) | **phase 10**: approvals recorded with the reviewed commit; merges compared with it; for a single operator, the merge of a head whose required checks passed on it (ADR 0085 A4) | A PR changed after approval shows "approved X, merged Y": the approval is never shown as covering Y |
 | R | Factory readiness (Blocked / Restricted / Ready) | `liveness.py` (seen / not yet) | **phase 12**: `readiness.py`, from recent evidence with expiry | The monthly report and the claim job read the state; an expired or failed check lowers it |
 
@@ -328,6 +328,8 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     [execution-policy.md](execution-policy.md) with its gaps (no daily spend limit, no global concurrency limit, no
     heal monthly run count, four autoheal jobs without a timeout, no cancellation of a run in progress); archive
     `human.approved` and `human.merged.attrs.approved_matches_head`, the lineage `approval` link, liveness rule M7.
+    The live proof of the switch is liveness rule K1 (readiness check `kill-switch` reads the same evidence; the
+    drill is never counted as live), run by the operator as in [live-proofs.md](live-proofs.md), phase 10.
     M7 for a single operator (ADR 0085 A4, proposed 2026-12-16, built, not yet seen live): GitHub forbids
     approving one's own pull request, so `human.merged` also states `head_checks` and `merged_head_verified` (the
     person's merge of a head whose required check `ci-ok` passed on that commit before the merge); liveness M7 and
@@ -406,12 +408,13 @@ It was written against main after #2535 and is mostly current. Each point, check
 - **The heal loop (its M6).** E1 waits on a real failure. **New: phase 15**, a controlled failure drill run by the
   operator. A disposable branch carries a deliberately failing non-production check. It runs heal end to end
   (signature, lessons, agent repair, judge, isolated gates, review, draft PR, the person's decision, archive)
-  and is kept out of `main`. **Built 2026-12-16, not yet run, and it cannot finish as things stand**
-  ([live-proofs.md](live-proofs.md)): `tools/factory/heal-canary.sh` makes `canary/heal-<date>` with a failing
-  host-only test and dispatches `ci.yml` on it, but autoheal files issues and starts the agent only for the default
-  branch, so it stops after the signature (steps 1-2 of 10). The smallest safe change (a variable-gated
-  `canary/heal-*` allowance whose branch is `main` plus that one file) is written out there, not applied: an
-  operator decision.
+  and is kept out of `main`. **Built 2026-12-16, not yet run** ([live-proofs.md](live-proofs.md)):
+  `tools/factory/heal-canary.sh` makes `canary/heal-<date>` with a failing host-only test and dispatches `ci.yml` on
+  it. autoheal heals it only while `vars.FACTORY_HEAL_CANARY` is `on` (unset: it stops after the signature, steps
+  1-2 of 10, as before), only for a `workflow_dispatch` of `ci` on that branch, and only when triage has verified
+  the branch is the default branch plus one commit adding that test only; the later jobs start from that commit and
+  the draft PR targets the canary branch, never `main`. Gate applied (drills `canary`, `canary-off`,
+  `canary-extra-file`); turning it on is the operator's step.
 - **Change contracts (its new capability).** Accepted as a direction: **phase 16**, a versioned, machine-readable
   contract per change class (documentation, Mission Control UI, heqk kernel, shipping/release, architectural
   decision). It names the evidence required, is attached to the trace, and the explorer shows required against

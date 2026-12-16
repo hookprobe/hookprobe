@@ -366,6 +366,84 @@ class M7Old(Base):
         self.assertNotYet(self.rule("M7"))
 
 
+def probe_blocked_trace(d, rid, reason="kill switch: FACTORY_AGENTS=off", when="2026-12-20T10:00:00Z"):
+    """A factory-probe.yml trace whose `gate` job refused (probe.emit with `blocked`)."""
+    import probe  # noqa: PLC0415
+    env = {"GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": str(rid), "GITHUB_RUN_ATTEMPT": "1",
+           "GITHUB_WORKFLOW": "factory-probe", "GITHUB_SHA": "b" * 40}
+    real = tr.utc_now
+    tr.utc_now = lambda: when
+    try:
+        out = probe.emit(d, None, blocked=reason, env=env, say=lambda s: None)
+    finally:
+        tr.utc_now = real
+    assert out["path"], out
+    return tr.trace_id(REPO, rid)
+
+
+KILL = ev("run.blocked", "blocked", attrs={"state": "blocked", "stopped_at": "kill_switch",
+                                           "reason": "kill switch: FACTORY_AGENTS=off (no model was started)"})
+
+
+class K1(Base):
+    """VAE v1 M6's live proof: the kill switch, set live, blocks the next run before any model starts."""
+
+    def test_factory_claim_block_is_seen(self):
+        b = self.build().job("claim", [ev("run.claimed", "blocked"), KILL])
+        self.archived(b)
+        self.assertSeen(self.rule("K1"), b.tid, "factory.yml claim", "no model event")
+
+    def test_probe_gate_block_is_seen(self):
+        tid = probe_blocked_trace(os.path.join(self.archive, "2026-12", tr.trace_id(REPO, 7)), 7)
+        self.assertSeen(self.rule("K1"), tid, "factory-probe.yml gate")
+
+    def test_a_model_event_in_the_trace_is_not_counted(self):
+        self.archived(self.build().job("claim", [KILL]).job("agent", [MODEL_REQ]))
+        r = self.rule("K1")
+        self.assertNotYet(r)
+        self.assertIn("not counted", r["note"])
+        self.archived(self.build().job("claim", [KILL]).job("agent", [ev("tool.invoked", actor=AGENT,
+                                                                           attrs={"tool": "Read"})]))
+        self.assertNotYet(self.rule("K1"))
+
+    def test_a_later_model_job_is_not_counted(self):
+        self.archived(self.build().job("claim", [KILL]).job("review"))   # job.started / job.ended only
+        self.assertNotYet(self.rule("K1"))
+
+    def test_a_probe_whose_model_ran_is_not_counted(self):
+        tid = probe_trace(os.path.join(self.archive, "2026-12", tr.trace_id(REPO, 8)), 8, CONFINED)
+        self.assertNotYet(self.rule("K1"))
+        self.assertTrue(tid)
+
+    def test_other_blocks_are_not_the_kill_switch(self):
+        self.archived(self.build().job("claim", [ev("run.blocked", "blocked", attrs={
+            "stopped_at": "budget", "reason": "monthly dollar cap reached"})]))
+        # the heal loop's triage, and any job but the claim, are not the two places the rule reads
+        self.archived(self.build(kind="heal", typ="gate-heal", corr="signature:x-0123456789ab").job("triage", [
+            ev("run.blocked", "blocked", attrs={"route": "kill_switch", "stopped_at": "triage",
+                                                "reason": "kill switch: FACTORY_AGENTS=off"})]))
+        self.archived(self.build().job("record", [KILL]))
+        tid = probe_blocked_trace(os.path.join(self.archive, "2026-12", tr.trace_id(REPO, 9)), 9,
+                                  reason="the probe job left no classification")
+        self.assertTrue(tid)
+        r = self.rule("K1")
+        self.assertNotYet(r)
+        self.assertIn("no run.blocked by the kill switch", r["note"])
+
+    def test_nothing_is_not_yet(self):
+        self.assertNotYet(self.rule("K1"))
+
+    def test_newest_clean_block_is_named(self):
+        a = self.build().job("claim", [KILL])
+        self.archived(a)
+        b = self.build()
+        b.t += datetime.timedelta(days=1)
+        self.archived(b.job("claim", [KILL]))
+        r = self.rule("K1")
+        self.assertSeen(r, b.tid)
+        self.assertIn("1 older", r["note"])
+
+
 class O5(Base):
     def test_append_with_merge(self):
         b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},

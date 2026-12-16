@@ -6,7 +6,8 @@ docs/factory/gaps-and-build-plan-2026-12.md). Standard library only.
     liveness.py check [--archive DIR] [--traces DIR] [--since YYYY-MM-DD] [--json] [--offline] [--repo OWNER/NAME]
 
 For each gap of the plan's section 6 table (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1-E5), and requirements M1 (the
-tamper canary) and M7 (approvals bound to the patch; or, ADR 0085 A4, the person's merge of a verified head) of its section 7, one rule prints:
+tamper canary) and M7 (approvals bound to the patch; or, ADR 0085 A4, the person's merge of a verified head) of
+its section 7, and K1 (M6's kill switch, set live), one rule prints:
 
     seen                             with the exact evidence: a trace id and event id, a run id and job, a pull
                                      request or issue number, or a file
@@ -57,7 +58,7 @@ SEEN, NOT_YET, NOT_CHECKED = "seen", "not yet", "not checked"
 UNVERIFIED = "present, not verified here"
 UNOBSERVABLE = "not observable from the record"
 FAILED = "failed"     # S3 and M1 only: the newest decisive live proof contradicts the property
-GAPS = ("S1", "S3", "O2", "O3", "O5", "O6", "A1", "A3", "A4", "E1", "E2", "E3", "E4", "E5", "M1", "M7")
+GAPS = ("S1", "S3", "O2", "O3", "O5", "O6", "A1", "A3", "A4", "E1", "E2", "E3", "E4", "E5", "M1", "M7", "K1")
 
 FILE_CAP = 8 * 1024 * 1024
 SHOW = 3              # evidence items printed per rule (the count of the rest is given)
@@ -415,6 +416,71 @@ def rule_m1(rec: Record, online=None, git=None) -> dict:
     return _result("M1", SEEN, [newest["text"]], closes)
 
 
+# ---------------------------------------------------------------- K1: the kill switch, set live (VAE v1 M6)
+# docs/factory/execution-policy.md, "Setting the kill switch". factory.yml's claim (run.py claim: run.blocked
+# stopped_at kill_switch) and factory-probe.yml's gate (probe.py emit: run.blocked stopped_at gate, the reason
+# run.kill_switch gave) are the two places that record it before any model could start.
+KILL_REASON = "kill switch"                                    # run.KILL_SWITCH_OFF and the other refusal begin so
+MODEL_EVENTS = ("model.request", "model.result", "tool.invoked", "tool.completed")
+MODEL_JOBS = ("agent", "review")                               # the jobs that hold a model credential
+
+
+def _kill_block(e) -> str:
+    """Where a run.blocked event was stopped by the kill switch: "claim" (factory.yml), "gate" (factory-probe.yml),
+    or ""."""
+    if e["op"]["name"] != "run.blocked":
+        return ""
+    a = e.get("attrs") or {}
+    by_reason = str(a.get("reason") or "").strip().lower().startswith(KILL_REASON)
+    if e["run"]["kind"] == "factory" and e["producer"] == "claim" and (a.get("stopped_at") == "kill_switch"
+                                                                       or by_reason):
+        return "claim"
+    if e["run"]["kind"] == "ci" and e["run"]["type"] == PROBE_TYPE and a.get("stopped_at") == "gate" and by_reason:
+        return "gate"
+    return ""
+
+
+def kill_switch_blocks(rec: Record) -> list:
+    """[{at, occurred_at, tid, where, clean, text}] of every live run.blocked by the kill switch, oldest first.
+    clean: the trace holds no model.request / model.result / tool.invoked / tool.completed at all, and no event of a
+    model job (agent, review) or a probe path class (the probe's model ran) at or after the block."""
+    out = []
+    for tid, evs in rec.each():
+        for e, p in evs:
+            where = _kill_block(e)
+            if not where:
+                continue
+            at = _t(e)
+            model = [x for x, _ in evs if x["op"]["name"] in MODEL_EVENTS
+                     or (x["producer"] in MODEL_JOBS and _t(x) >= at)
+                     or (x["op"]["name"] == "gate.ran" and str(x["actor"].get("id") or "").startswith("probe:"))]
+            text = (f"{_ev(e, p)}: {'factory.yml claim' if where == 'claim' else 'factory-probe.yml gate'}, "
+                    f"reason {str((e.get('attrs') or {}).get('reason') or '')[:80]!r}")
+            if model:
+                text += f"; but {model[0]['op']['name']} {model[0]['event_id']} by {model[0]['producer']} in the trace"
+            else:
+                text += "; no model event and no model job in the trace"
+            out.append({"at": at, "occurred_at": e["time"]["occurred_at"], "tid": tid, "where": where,
+                        "clean": not model, "text": text})
+    return sorted(out, key=lambda r: r["at"])
+
+
+def rule_k1(rec: Record, online=None) -> dict:
+    """VAE v1 M6's acceptance: the kill switch, set live, blocks the next run before any model starts."""
+    closes = ("an archived factory.yml claim or factory-probe.yml gate trace holding run.blocked by the kill switch "
+              "(`gh variable set FACTORY_AGENTS --body off`, then label an issue or dispatch the probe), with no "
+              "model.request / tool.invoked and no later agent or review job in that trace")
+    blocks = kill_switch_blocks(rec)
+    clean = [r for r in blocks if r["clean"]]
+    dirty = len(blocks) - len(clean)
+    note = (f"{dirty} kill-switch block(s) in a trace that also holds a model event or job, not counted"
+            if dirty else "")
+    if clean:
+        return _result("K1", SEEN, [clean[-1]["text"]], closes,
+                       "; ".join(x for x in (note, f"{len(clean) - 1} older" if len(clean) > 1 else "") if x))
+    return _result("K1", NOT_YET, (), closes, note or "no run.blocked by the kill switch in the record")
+
+
 def rule_o2(rec: Record, online=None) -> dict:
     found = []
     for tid, evs in rec.each():
@@ -656,7 +722,8 @@ def rule_e5(rec: Record, online=None) -> dict:
 
 
 RULES = {"S1": rule_s1, "S3": rule_s3, "O2": rule_o2, "O3": rule_o3, "O5": rule_o5, "O6": rule_o6, "A1": rule_a1,
-         "A3": rule_a3, "A4": rule_a4, "E1": rule_e1, "E2": rule_e2, "E3": rule_e3, "E4": rule_e4, "E5": rule_e5, "M1": rule_m1, "M7": rule_m7}
+         "A3": rule_a3, "A4": rule_a4, "E1": rule_e1, "E2": rule_e2, "E3": rule_e3, "E4": rule_e4, "E5": rule_e5, "M1": rule_m1, "M7": rule_m7,
+         "K1": rule_k1}
 
 
 # ---------------------------------------------------------------- the rules (online part: read-only GitHub)
