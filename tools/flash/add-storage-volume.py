@@ -195,15 +195,16 @@ def plan(f, replace):
     return mbr, i, start, size, total
 
 
-def check_written(f, start, size, vid=None):
-    """The label and the zeroed run, read from the card (cache dropped)."""
+def check_written(f, start, size, vid=None, zeroed=True):
+    """The label, and (right after a write) the zeroed run, read from the card (cache dropped). After the engine has
+    used the volume its blocks are no longer zero: --verify checks the label only (metal 2026-12-16)."""
     drop_cache(f)
     lab = read_at(f, start, 1)
     if lab[:8] != LABEL or struct.unpack_from("<QQ", lab, 24) != (FIRST, (size - FIRST) // 8):
         fail("the label read back is not the one written")
     if vid is not None and struct.unpack_from("<Q", lab, 8)[0] != vid:
         fail("the label id read back differs")
-    z = read_at(f, start + 1, ZERO_SECT - 1)
+    z = read_at(f, start + 1, ZERO_SECT - 1) if zeroed else b""
     if z.count(0) != len(z):
         fail(f"sectors 1..{ZERO_SECT} of the volume are not all zero")
     return struct.unpack_from("<Q", lab, 8)[0]
@@ -239,12 +240,12 @@ def main():
             st = [e for e in entries(mbr) if e[1] == TYPE_STORE]
             if len(st) != 1 or st[0][2] != o["expect_store"]:
                 fail(f"expected one storage volume at LBA {o['expect_store']}, found {st}")
-            vid = check_written(f, st[0][2], st[0][3])
+            vid = check_written(f, st[0][2], st[0][3], zeroed=False)
             h = hash_range(f, 1, st[0][2])
             if h != o["expect_hash"]:
                 fail(f"sha256 LBA 1..{st[0][2]} is {h}, expected {o['expect_hash']}: CHECK THE CARD")
             print(f"PASS (verify, cache dropped): one storage volume at LBA {st[0][2]} ({st[0][3]} sectors), label id "
-                  f"{vid:#018x}, first {ZERO_SECT} sectors as written, p1/p2/p3 present, sha256 LBA 1..{st[0][2]} = {h} (unchanged)")
+                  f"{vid:#018x}, p1/p2/p3 present, sha256 LBA 1..{st[0][2]} = {h} (unchanged)")
             return
         if o["relabel"]:
             mbr = read_at(f, 0, 1)
