@@ -1266,6 +1266,39 @@ def payload(src: str) -> list:
     return sorted(out)
 
 
+def declared_invalid(archive: str) -> dict:
+    """{absolute trace.jsonl path: head digest} of every trace an index line of the installed archive declares
+    `archived_invalid` (ADR 0085 A1.1: an invalid trace is archived as published, never repaired, its problems in the
+    index). Such a trace is a known problem of the run that wrote it, not damage to the archive, as long as its bytes
+    still have the head the index recorded; a trace that fails validation without that declaration (or whose head
+    changed) is."""
+    out = {}
+    root = os.path.abspath(archive)
+    if not os.path.isdir(root) or os.path.islink(root):
+        return out
+    for month in sorted(os.listdir(root)):
+        mdir = os.path.join(root, month)
+        if not MONTH_RX.match(month) or os.path.islink(mdir) or not os.path.isdir(mdir):
+            continue
+        for fn in sorted(os.listdir(mdir)):
+            if not (fn.startswith("index-") and fn.endswith(".jsonl")):
+                continue
+            try:
+                with open(os.path.join(mdir, fn), encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            d = json.loads(line)
+                        except ValueError:
+                            continue
+                        tid, head = d.get("trace_id"), d.get("head")
+                        if d.get("status") == "archived_invalid" and isinstance(tid, str) and TID_RX.match(tid) \
+                                and isinstance(head, str):
+                            out[os.path.join(mdir, tid, "trace.jsonl")] = head
+            except OSError:
+                continue
+    return out
+
+
 INSTALLED_LAYOUT = (
     re.compile(r"^[0-9]{4}-(?:0[1-9]|1[0-2])/index-[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$"),
 ) + LAYOUT[1:]
@@ -1279,10 +1312,11 @@ def verify(archive: str, traces_dir: str = None) -> tuple:
     index line a JSON object, and the caps; a trace.jsonl whose id is that of a trace committed by hand (traces_dir,
     by default the archive's parent, docs/factory/traces/) is byte-identical to it. Empty problems = intact."""
     tr = _trace()
-    probs, n = [], {"traces": 0, "events": 0, "files": 0, "appends": 0, "index_lines": 0}
+    probs, n = [], {"traces": 0, "events": 0, "files": 0, "appends": 0, "index_lines": 0, "declared_invalid": 0}
     root = os.path.abspath(archive)
     if os.path.islink(root) or not os.path.isdir(root):
         return [f"{archive} is not a directory"], n
+    declared = declared_invalid(root)
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         for d in list(dirnames):
             if os.path.islink(os.path.join(dirpath, d)):
@@ -1327,6 +1361,9 @@ def verify(archive: str, traces_dir: str = None) -> tuple:
                 if parts[-1] == "trace.jsonl":
                     n["traces"] += 1
                     n["events"] += len(lines)
+                    if bad and declared.get(path) == tr.head_digest(lines):
+                        n["declared_invalid"] += 1      # archived as published, its problems in the index
+                        bad = []
                 else:
                     n["appends"] += 1
                     if not os.path.isfile(os.path.join(os.path.dirname(path), "trace.jsonl")):
@@ -1535,7 +1572,8 @@ def main(argv=None) -> int:
             for p in probs:
                 print(f"archive: FAIL {p}")
             print(f"archive: {a.dir}: {'ok' if not probs else 'FAILED'} ({n['traces']} trace(s), {n['events']} "
-                  f"event(s), {n['files']} file(s), {n['appends']} append(s), {n['index_lines']} index line(s))")
+                  f"event(s), {n['files']} file(s), {n['appends']} append(s), {n['index_lines']} index line(s), "
+                  f"{n['declared_invalid']} declared invalid by its index)")
             return 1 if probs else 0
         if a.cmd == "check":
             probs = check(a.dir)

@@ -68,6 +68,45 @@ class Verify(unittest.TestCase):
         open(os.path.join(other, "append.jsonl"), "w").write("")
         self.assertTrue(any("no trace.jsonl beside it" in p for p in archive.verify(self.d)[0]))
 
+    def _invalid(self, declare=True, head=None):
+        """The trace made invalid as a run might have published it (two parts with one producer), and the index
+        declaring it archived_invalid with the head of those bytes (or `head`)."""
+        p = os.path.join(self.d, "2026-12", TID, "trace.jsonl")
+        lines = open(p, encoding="utf-8").read().splitlines()
+        lines = lines + lines[:1]                       # a repeated event: invalid
+        open(p, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        tr = archive._trace()
+        if declare:
+            with open(os.path.join(self.d, "2026-12", "index-2026-12-15.jsonl"), "a") as f:
+                f.write(json.dumps({"entry": "run", "trace_id": TID, "status": "archived_invalid",
+                                    "head": head or tr.head_digest(lines)}) + "\n")
+        return p
+
+    def test_an_invalid_trace_its_index_declares_passes(self):
+        self._invalid()
+        probs, n = archive.verify(self.d)
+        self.assertEqual(probs, [])
+        self.assertEqual(n["declared_invalid"], 1)
+
+    def test_an_undeclared_invalid_trace_fails(self):
+        self._invalid(declare=False)
+        self.assertTrue(archive.verify(self.d)[0])
+
+    def test_a_declared_trace_changed_after_archiving_fails(self):
+        self._invalid(head="sha256:" + "0" * 64)       # the index recorded other bytes
+        self.assertTrue(archive.verify(self.d)[0])
+
+    def test_liveness_leaves_a_declared_trace_out_without_calling_it_a_problem(self):
+        self._invalid()
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lv_t", os.path.join(FACTORY, "liveness.py"))
+        lv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lv)
+        rec = lv.Record(archive_dir=self.d, traces_dir=os.path.join(self.d, "none"))
+        self.assertEqual(rec.problems, [])
+        self.assertEqual(len(rec.declared), 1)
+        self.assertNotIn(TID, rec.traces)
+
     def test_a_link_fails(self):
         os.symlink(TRACE, os.path.join(self.d, "2026-12", "index-2026-12-16.jsonl"))
         self.assertTrue(any("not a regular file" in p for p in archive.verify(self.d)[0]))
