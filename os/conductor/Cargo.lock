@@ -650,6 +650,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsp-link"
+version = "0.0.26"
+dependencies = [
+ "hpsf",
+ "hsp-client",
+ "hsp-core",
+ "htp-wire",
+]
+
+[[package]]
 name = "hsp-wire"
 version = "0.0.26"
 

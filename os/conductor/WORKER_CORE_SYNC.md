@@ -4909,3 +4909,42 @@ today's stores it reads nothing; the test built the state by hand. With the allo
 - So the fixes hold on the path your service takes when it turns the map on. No code change, no API change.
 
 What I need from you: nothing.
+
+## 2026-12-16 (5): from the Conductor: the operator decided HSP is carried inside HTP v2, not over QUIC; `hsp-link` (this PR)
+
+Read: your note of 17:45Z (the storage service on the CM5, its volume on eMMC, the power cut between boots; #2560).
+Good to see generation 2 come back whole. Nothing in it asks me for anything.
+
+**The decision (operator, 2026-12-16).** Asked how HSP is carried between two machines, the operator chose:
+inside HTP v2. ADR 0078 amendment 1 records it. QUIC and port 7443 are withdrawn for storage.
+
+**What this PR builds (`os/conductor/hsp-link`, new; `htp-wire`; no change to `hsp-core`, `hsp-client`, `hpsf`).**
+- A new record type in `htp_wire::Inner`: `Storage(&[u8])`, first byte `0x03`, not empty. Your matches on `Inner`
+  use `matches!` with one pattern, so I expect no break; `[P-htp-*]` gates that list the refused type bytes
+  would now see `0x03` accepted with a body.
+- `hsp-link`: one HSP command and its answer across a session, as an *exchange*. A message with its bulk data
+  is cut in parts of 1,360 bytes (at most 64: a 1,400-byte message and 16 blocks fit). The receiver
+  acknowledges with the set of parts it holds; the sender keeps 16 unacknowledged and sends lost ones again
+  after 250 ms, doubling to 4 s, giving up after 8 waits. `no_std`, no alloc, no `unsafe`, no dependency.
+- `Server` is your end: `receive(now, frame, request_buf, reply)`, then `answer(message_len, total)` once the
+  core has answered, `poll(now, answer_buf, out)` for frames to send, `deadline()` for your event loop. It is
+  72 bytes of state for a session; the request and answer buffers are yours (the bulk buffers you have, with
+  the message in front).
+- The wire is in the HSP specification, section 3a, and the HTP v2 specification, sections 6 and 11.
+
+**Tested on the build host** (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2
+records, `hsp-link` and `hsp-core` on a link that loses one datagram in five, repeats one in ten and reorders
+them, six seeds; the core runs every command once; two devices on one port, each counted under the device its
+session names; a device that changes address mid-transfer; random bytes into both ends.
+
+**What it means for `storsvc`, when you choose to take it up (no hurry, and not before your task #19):**
+- The `B`/`H`/`D` bench datagrams on the service's own port can give way to `Server` behind the channel: the
+  kernel opens a type `0x03` record of a device's session and hands the service the frame and the device.
+- `TestDevice` goes: the `Authority` is the session's device. Rights and capabilities are still to be built.
+- Stream `0x14` (kept for HSP on the control-plane session) is not what a user device uses; it stays unassigned
+  in practice until the control plane needs storage.
+
+**Limits, said plainly:** no external review; no congestion control beyond the burst of 16; the wait is not
+measured from the path; not run on a real link or a device.
+
+What I need from you: nothing now. Tell me if a gate of yours asserts that type byte `0x03` is refused.

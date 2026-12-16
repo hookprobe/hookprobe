@@ -442,6 +442,9 @@ pub enum Inner<'a> {
     Ip(&'a [u8]),
     /// A control message in deterministic CBOR (read by the caller).
     Control(&'a [u8]),
+    /// One frame of an HSP exchange (`hsp-link`): storage commands of the session's device, which this crate
+    /// does not read. The session says who the device is; HSP's own rights apply to what it asks.
+    Storage(&'a [u8]),
     /// A record of one of the node's own streams to its control plane ([`stream`]): the stream's number and its
     /// bytes, which this crate does not read. The number is inside the sealed record, so a record of one stream
     /// cannot be made into a record of another, and nobody on the path sees which stream it is.
@@ -476,6 +479,7 @@ impl<'a> Inner<'a> {
             0 if rest.is_empty() => Ok(Inner::Keepalive),
             1 if ip_ok(rest) => Ok(Inner::Ip(rest)),
             2 if !rest.is_empty() => Ok(Inner::Control(rest)),
+            3 if !rest.is_empty() => Ok(Inner::Storage(rest)),
             stream::FIRST..=stream::LAST => Ok(Inner::Stream(t, rest)),
             _ => Err(Error::Malformed),
         }
@@ -487,6 +491,7 @@ impl<'a> Inner<'a> {
             Inner::Keepalive => (0, &[]),
             Inner::Ip(b) => (1, b),
             Inner::Control(b) => (2, b),
+            Inner::Storage(b) => (3, b),
             Inner::Stream(n @ stream::FIRST..=stream::LAST, b) => (*n, b),
             Inner::Stream(..) => return Err(Error::Malformed),
         };

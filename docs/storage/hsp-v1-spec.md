@@ -3,15 +3,19 @@
 
 Status: specification for review, **not frozen** until the threat model (`threat-model.md`) has been reviewed.
 Published: its security does not depend on secrecy. What exists: the control-message encoding (`os/conductor/hsp-wire`)
-and the first slice of the transport-independent core (`os/conductor/hsp-core`, 2026-12-12, section 6a). No
-session layer, QUIC, authentication or capabilities yet.
+and the first slice of the transport-independent core (`os/conductor/hsp-core`, 2026-12-12, section 6a), and
+how a command crosses an HTP v2 session (`os/conductor/hsp-link`, 2026-12-16, section 3a). No capabilities yet;
+the kernel's storage service is not on a session yet.
+
+**Transport (operator, 2026-12-16; ADR 0078 amendment 1): HSP is carried inside HTP v2, not over QUIC.** Where
+this document still says QUIC or TLS in passing, read the device's HTP v2 session.
 
 ## 1. Summary
 
 | Attribute | v1 |
 |---|---|
-| Transport | QUIC v1 (RFC 9000) with TLS 1.3 (RFC 9001) |
-| Port | UDP 7443 by default |
+| Transport | The device's HTP v2 session (ADR 0083), record type `0x03`; parts and resending by `hsp-link` (section 3a) |
+| Port | The node's one HTP v2 port; none of its own |
 | Encoding of control messages | Deterministic CBOR (RFC 8949, section 4.2) |
 | Object model | Encrypted immutable objects in namespaces |
 | Authentication | Device public-key identity, both ways |
@@ -20,7 +24,8 @@ session layer, QUIC, authentication or capabilities yet.
 | Protocol version | 1.0 |
 
 HSP has five layers: control (sessions, namespaces, devices, permissions), data (object transfer), security
-(identity, capabilities, the end-to-end layer), QUIC, and IP over any interface. QUIC encrypts the connection.
+(identity, capabilities, the end-to-end layer), the HTP v2 session, and IP over any interface. The session
+encrypts the connection.
 It does not protect data from the storage node; the end-to-end layer does that, and the node carries only
 ciphertext (ADR 0076).
 
@@ -36,13 +41,54 @@ ciphertext (ADR 0076).
 ## 3. Connection
 
 1. The client finds a node (local discovery, or a stored address).
-2. It opens a QUIC connection; TLS 1.3 completes.
-3. The client checks the node's identity against the one it enrolled with. The first connection ever is the
-   pairing of section 4 and nothing else.
-4. The client proves possession of its device key (`AUTH_DEVICE`, a signed challenge bound to the TLS exporter of
-   this connection, so that the proof cannot be replayed on another).
-5. The node checks the device's status and loads its capabilities.
-6. Operations are accepted, each checked against a capability.
+2. It makes the HTP v2 handshake (HTP v2 specification, section 3). The handshake proves the node's identity
+   to the device and the device's enrolled key to the node. The first connection ever is the pairing of section 4
+   and nothing else.
+3. The node checks the device's status and loads its capabilities. The device is the session's: no message
+   says who it is.
+4. Operations are accepted, each checked against a capability.
+
+## 3a. An exchange: one command and its answer across the session (`hsp-link`, 2026-12-16; not frozen)
+
+A command is a control message and its bulk data; its answer is a message and bulk data. Neither fits one
+record, and records are lost, repeated and reordered. An exchange carries one command and its answer.
+
+```text
+device                                   node
+  REQUEST parts  ───────────────────────▶   message ‖ bulk data, in parts of 1,360 bytes
+  ◀─────────────────────── REQUEST_ACK      the parts it holds, as bits
+                                             the node runs the command
+  ◀──────────────────────── ANSWER parts    message ‖ bulk data
+  ANSWER_ACK     ───────────────────────▶
+```
+
+A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
+
+| Frame | Bytes |
+|---|---|
+| Part (kind 1 request, 3 answer) | kind u8, exchange u32 LE, index u8, count u8, message length u16 LE, then the part |
+| Acknowledgement (kind 2 of a request, 4 of an answer) | kind u8, exchange u32 LE, parts held u64 LE (bit i is part i) |
+
+- **Parts.** Every part but the last is 1,360 bytes; the last is 1 to 1,360. At most 64 parts: a message with
+  its bulk data is at most 87,040 bytes, which holds a 1,400-byte message and 16 blocks. The message is the
+  first `message length` bytes of the whole.
+- **One at a time.** A session runs one exchange at a time, numbered from 1 upward by the device. A part of a
+  higher number ends the one before it; a part of a lower one is dropped.
+- **Loss.** The receiver acknowledges every part with the set it holds. The sender keeps at most 16 parts
+  unacknowledged. When nothing was acknowledged for 250 ms it sends the unacknowledged parts again, and doubles
+  the wait each time up to 4 s. After 8 waits in a row it gives up.
+- **Repeats.** A part already held is acknowledged and not written again. A request that is whole is
+  acknowledged again and never run twice.
+- **Giving up.** A device that gives up on an exchange sends the command again in a new exchange, with the same
+  HSP request number. HSP answers a repeated request as section 7 says.
+- **An answer is sent only when it is true.** The service gives an answer to this layer once the commit it names
+  is on the disk (section 8).
+- **What this layer does not do.** Secrecy, authenticity and replay are the record's. It has no congestion
+  control beyond the burst of 16, and its wait is not measured from the path.
+
+Tested (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2 records and `hsp-core` on
+a link that loses one datagram in five, repeats one in ten and reorders them; two devices on one port; a device
+that changes address mid-transfer; no input makes either end panic.
 
 ## 4. Pairing
 
@@ -256,8 +302,8 @@ and only then answers. **An object is visible only after its commit; a partial u
 | Idle time-out | 60 s |
 | Data in flight | Per hardware profile |
 
-Interruption: the node keeps the staged chunks and their indices. The client reconnects (QUIC migration where the
-path allows, otherwise a new connection), authenticates again, presents the transfer token, receives the missing
+Interruption: the node keeps the staged chunks and their indices. The client carries on in its session (HTP v2
+roaming where the path allows, otherwise a new handshake), presents the transfer token, receives the missing
 ranges and sends only those. A transfer token is short-lived, for one object, and bound to the device and the
 namespace.
 
@@ -288,16 +334,11 @@ packet rings that never pass through a call (`kernel-interface-requirements.md` 
 drives the same core. Any QUIC implementation chosen (section 10) must fit this shape: it may not own a socket or
 a clock.
 
-## 10. Implementation of QUIC: open
+## 10. Implementation of QUIC: withdrawn
 
-Two paths exist in Rust: a mature ecosystem whose high-level interface assumes an asynchronous runtime, and
-early `no_std` implementations that are not independently audited. This baseline decides only the order:
-
-1. a transport-independent HSP core, tested with a mature QUIC library on an ordinary computer;
-2. an evaluation of candidates against RFC 9000, 9001 and 9002 and against heqk's event model;
-3. interoperability and security testing before any is chosen for the node.
-
-An unaudited QUIC implementation must not become a production security dependency.
+Withdrawn on 2026-12-16 (ADR 0078 amendment 1): HSP is carried inside HTP v2 (section 3a) and no QUIC
+implementation is chosen or needed. The rule this section ended with still holds for what replaced it: the
+resend layer of section 3a must not ship without an external review.
 
 ## 11. Browser
 
