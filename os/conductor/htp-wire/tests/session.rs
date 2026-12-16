@@ -204,7 +204,7 @@ fn the_tunnel_carries_only_whole_ip_packets_and_control() {
     let mut v6 = [0u8; 48];
     v6[0] = 0x60;
     v6[4..6].copy_from_slice(&8u16.to_be_bytes());
-    for (inner, ok) in [(Inner::Ip(&v4), true), (Inner::Ip(&v6), true), (Inner::Keepalive, true), (Inner::Control(&[0xa0]), true)] {
+    for (inner, ok) in [(Inner::Ip(&v4), true), (Inner::Ip(&v6), true), (Inner::Keepalive, true), (Inner::Control(&[0xa0]), true), (Inner::Storage(&[1, 2, 3]), true)] {
         let mut b = [0u8; 64];
         let n = inner.write(&mut b).unwrap();
         assert_eq!(Inner::parse(&b[..n]).is_ok(), ok);
@@ -215,7 +215,7 @@ fn the_tunnel_carries_only_whole_ip_packets_and_control() {
     bad4[2..4].copy_from_slice(&29u16.to_be_bytes());
     let mut short_ihl = v4;
     short_ihl[0] = 0x44;
-    for p in [&[1u8][..], &[0, 0], &[2], &[3, 1], &[0x0f, 1], &[0x20, 1]] {
+    for p in [&[1u8][..], &[0, 0], &[2], &[3], &[4, 1], &[0x0f, 1], &[0x20, 1]] {
         assert!(Inner::parse(p).is_err(), "{p:?}");
     }
     // The node's streams, 0x10 to 0x1f: the number and the bytes come back as written, an empty one too; a number

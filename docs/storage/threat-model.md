@@ -190,7 +190,7 @@ separately, never designed here.
 
 | Holds | Because |
 |---|---|
-| Nothing readable on the wire | QUIC/TLS 1.3, and inside it ciphertext only |
+| Nothing readable on the wire | The HTP v2 session's records (ADR 0078 amendment 1; QUIC/TLS 1.3 before 2026-12-16), and inside them ciphertext only |
 | No impersonation of the node | Clients pin the node's identity at pairing; a discovery announcement is never trusted |
 | No replay | AUTH_DEVICE is bound to the TLS exporter of the connection; requests carry ids |
 | Floods are bounded | E6 |

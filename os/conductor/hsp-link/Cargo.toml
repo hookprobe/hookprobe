@@ -1,0 +1,23 @@
+# hsp-link: how one HSP command and its answer cross an HTP v2 session (docs/storage/hsp-v1-spec.md, section 3a;
+# operator decision 2026-12-16: HSP is carried inside HTP v2, not over QUIC). A command is a control message and
+# its bulk data, more than one record holds, so it is cut in parts; a part that is lost is sent again. Sans-IO:
+# it reads and writes the bytes of a record's plaintext and is told the time. No alloc, no unsafe. It does not
+# encrypt or authenticate: the HTP v2 session under it does. Shared by the node and the client core. A draft: it
+# has had no external review and has no congestion control beyond a fixed burst.
+[package]
+name = "hsp-link"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+hsp-client = { path = "../hsp-client", default-features = false }
+hsp-core = { path = "../hsp-core" }
+hpsf = { path = "../hpsf", features = ["sim"] }
+htp-wire = { path = "../htp-wire", default-features = false }
