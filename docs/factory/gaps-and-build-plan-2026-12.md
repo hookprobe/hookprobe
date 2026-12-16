@@ -257,6 +257,11 @@ or that changed the ADR, each followed by the existing change lineage (CI, QEMU,
 observed, reconstructed or missing. The weekly archive also reconstructs the decision trace of every ADR changed in
 the week (ADR 0088 D3.2; still `reconstructed`, since it is written after the fact). Exit: ADR 0084's chain from
 decision to the runs that implemented it, from the repository alone.
+**Built 2026-12-16, not yet seen live** (the archive part waits for a weekly run): `trace.py lineage --decision`
+and `archive.py collect --decisions` (one trace per ADR revision; the collect checkout fetches the full history);
+see [README](README.md#from-a-decision-to-its-changes-phase-5a-adr-0088-d32). Run on ADR 0084 from the repository
+alone it names 49 pull requests: 7 named by a trace, merges reconstructed from git for 39, no CI, QEMU, metal or
+release trace yet (the CI archive has not run).
 
 ### Phase 5b — the explorer (A6, ADR 0088 D5)
 `view.py`: an index over many runs (filter by kind, workflow, outcome, month) and a decision page per

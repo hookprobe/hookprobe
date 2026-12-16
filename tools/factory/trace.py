@@ -30,6 +30,10 @@ the schema-1 projection, and a read-only reconstruction of a past run from GitHu
                   [--json]                               read-only: the chain of one change (A2.5), each link
                                                          observed, reconstructed or missing (the session link:
                                                          referenced unless --sessions holds a matching trace)
+    trace.py lineage --decision adr:NNNN [--decisions DIR] [--archive DIR] [--traces DIR] [--no-git] [--json]
+                                                         read-only: a decision (ADR 0088) in short, then the change
+                                                         lineage of every pull request it names, one line each (at
+                                                         most 200), then totals; exits 1 when no decision trace
     trace.py session-ref --session-dir .claude/cortex/sessions (--latest | --trace-id T)
                                                          the `Session trace: session:<id> sha256:<head>` line of a
                                                          local session trace (A2.4), for a pull request body
@@ -2474,13 +2478,14 @@ def _short(tid: str) -> str:
 
 
 def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=None, git=None, ref="origin/main",
-            sessions_dir=None) -> dict:
+            sessions_dir=None, traces=None) -> dict:
     """The chain of one change (A2.5), each link observed, reconstructed or missing, from the traces alone plus
     git for the squash-merge join (`git` None: no git). Nothing is inferred to fill a gap: a link no record shows
     is `missing`, with what was looked for. The session link (A2.4) is `referenced` when the pull request body
     names a session and no session trace confirms it; `observed` only when `sessions_dir` holds that session's
     trace and a valid prefix of it has the head the line states."""
-    traces = {tid: summarize(tid, evs) for tid, evs in load_traces(archive_dir, traces_dir).items()}
+    if traces is None:     # `traces`: {trace id: summarize(...)} already read (decision_lineage reads them once)
+        traces = {tid: summarize(tid, evs) for tid, evs in load_traces(archive_dir, traces_dir).items()}
     notes, joins = [], []
     commit = commit.lower() if commit else None
     merge_commits = set()
@@ -2673,6 +2678,192 @@ def lineage_text(res: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+# ---------------------------------------------------------------- decision lineage (ADR 0088 D3.2, phase 5a): read-only
+DECISIONS_DIR = os.path.join(ROOT_DIR, "docs", "factory", "decisions")
+DECISION_PRS_MAX = 200       # pull requests followed per decision; the rest are named as not followed
+DECISION_SHORT = {"decision.opened": "opened", "decision.revised": "revised", "decision.accepted": "accepted",
+                  "decision.rejected": "rejected", "decision.superseded": "superseded"}
+
+
+def decision_arg(text: str) -> str:
+    """`adr:NNNN` (or NNNN, adr-NNNN), `adr:NNNN/<amendment>` or `decision:<issue>`; ValueError otherwise."""
+    t = str(text or "").strip()
+    m = re.fullmatch(r"(?:adr[:-])?([0-9]{4})", t)
+    did = f"adr:{m.group(1)}" if m else t
+    if not DECISION_ID_RX.match(did):
+        raise ValueError(f"not a decision id (adr:NNNN, adr:NNNN/A1 or decision:N): {t[:40]!r}")
+    return did
+
+
+def _decision_candidates(did: str, decisions_dir, archive_dir, loaded: dict) -> list:
+    """[(source, trace id, events)] of every decision trace of `did`: decisions_dir/<adr-NNNN>/trace.jsonl (the
+    committed reconstruction) and each archived decision trace (run kind `decision`, correlation `did`)."""
+    out = []
+    m = re.match(r"^adr:([0-9]{4})", did)
+    if m and decisions_dir:
+        p = os.path.join(decisions_dir, f"adr-{m.group(1)}", "trace.jsonl")
+        if os.path.isfile(p) and not os.path.islink(p):
+            evs = [e for e in _jsonl_events(p) if (e.get("run") or {}).get("correlation_id") == did]
+            if evs:
+                out.append((os.path.relpath(p, ROOT_DIR) if p.startswith(ROOT_DIR + os.sep) else p,
+                            evs[0]["trace"]["trace_id"], evs))
+    for tid, evs in sorted(loaded.items()):
+        run = next((e.get("run") for e in evs if isinstance(e.get("run"), dict)), {}) or {}
+        if run.get("kind") == "decision" and run.get("correlation_id") == did \
+                and tid not in {c[1] for c in out}:
+            out.append((f"archive {tid}", tid, evs))
+    return out
+
+
+def _revision_time(evs: list) -> str:
+    return max((str((e.get("time") or {}).get("occurred_at")) for e in evs
+                if (e.get("op") or {}).get("name") in ("decision.opened", "decision.revised")), default="")
+
+
+def decision_lineage(did, decisions_dir=None, archive_dir=None, traces_dir=None, git=None, ref="origin/main",
+                     max_prs=DECISION_PRS_MAX) -> dict:
+    """From a decision trace (ADR 0088): the decision's own events in short, then every pull request it names (the
+    ones that changed the ADR, the ones it admits as evidence, the one whose merge is the acceptance), each followed
+    by the change lineage of `lineage` (one line per pull request), then totals. Nothing is inferred: a pull request
+    no trace names has every link missing (with git, the squash-merge join may still reconstruct its merge)."""
+    did = decision_arg(did)
+    loaded = load_traces(archive_dir, traces_dir)
+    cands = _decision_candidates(did, decisions_dir, archive_dir, loaded)
+    res = {"decision_id": did, "decision_trace": None, "candidates": [], "events": [], "evidence": {},
+           "gaps": [], "prs": [], "not_followed": [], "totals": {}, "notes": [], "traces_read": len(loaded)}
+    for src, tid, evs in cands:
+        res["candidates"].append({"source": src, "trace_id": tid, "events": len(evs), "last_revision": _revision_time(evs)})
+    if not cands:
+        res["notes"].append(f"no decision trace of {did} (looked in {decisions_dir or 'no --decisions'} and the "
+                            "archive's decision traces)")
+        return res
+    # the latest revision wins; on a tie, the first found (the committed reconstruction)
+    best = max(range(len(cands)), key=lambda i: (_revision_time(cands[i][2]), -i))
+    src, tid, evs = cands[best]
+    res["decision_trace"] = {"source": src, "trace_id": tid, "events": len(evs)}
+    evs = sorted(evs, key=lambda e: (str((e.get("time") or {}).get("occurred_at")), e.get("seq") if _is_int(e.get("seq")) else 0))
+    prov, roles = {}, {}
+
+    def role(n, r):
+        if _is_int(n) and n > 0:
+            roles.setdefault(n, [])
+            if r not in roles[n]:
+                roles[n].append(r)
+    ev_counts = {}
+    cited_traces = []
+    for e in evs:
+        name = (e.get("op") or {}).get("name")
+        a = e.get("attrs") if isinstance(e.get("attrs"), dict) else {}
+        actor = e.get("actor") or {}
+        when = (e.get("time") or {}).get("occurred_at")
+        prov[a.get("provenance", "none")] = prov.get(a.get("provenance", "none"), 0) + 1
+        if name in ("decision.opened", "decision.revised"):
+            res["events"].append({"event": DECISION_SHORT[name], "at": when, "commit": a.get("commit"),
+                                  "pr": a.get("pr") if _is_int(a.get("pr")) else None,
+                                  "status_line": a.get("status_line"), "provenance": a.get("provenance")})
+            role(a.get("pr"), DECISION_SHORT[name])
+        elif name in GOVERNANCE_EVENTS:
+            act = a.get("by_act") if isinstance(a.get("by_act"), dict) else {}
+            res["events"].append({"event": DECISION_SHORT[name], "at": when,
+                                  "by": f"{actor.get('kind')}:{actor.get('id')}", "by_act": act,
+                                  "superseded_by": a.get("superseded_by"), "provenance": a.get("provenance")})
+            role(act.get("pr"), DECISION_SHORT[name] + " (by_act)")
+        elif name == "evidence.admitted":
+            kind = a.get("kind")
+            ev_counts[kind] = ev_counts.get(kind, 0) + 1
+            if kind == "pull_request":
+                ref_txt = str(a.get("ref") or "")
+                role(int(ref_txt[1:]) if re.fullmatch(r"#[1-9][0-9]{0,8}", ref_txt) else None, "evidence")
+            elif kind == "relationship":
+                role(a.get("pr"), f"{a.get('related_decision')} {a.get('relation')}")
+            elif kind == "trace":
+                cited_traces.append(a.get("trace_id"))
+        elif name == "objection.raised":
+            ev_counts["objection"] = ev_counts.get("objection", 0) + 1
+            role(a.get("pr"), "objection")
+        elif name == "trace.incomplete":
+            res["gaps"] += [str(r)[:300] for r in a.get("reasons") or []]
+    res["provenance"] = prov
+    res["evidence"] = dict(sorted(ev_counts.items(), key=lambda kv: str(kv[0])))
+    res["cited_traces"] = {"cited": len(cited_traces),
+                           "in_store": sum(1 for t in cited_traces if isinstance(t, str) and t in loaded)}
+    summaries = {t: summarize(t, e) for t, e in loaded.items()}
+    numbers = sorted(roles)
+    res["not_followed"] = numbers[max_prs:]
+    totals = {"prs": 0, "named_by_a_trace": 0, "ci_host_observed": 0, "ci_qemu_observed": 0, "merge_observed": 0,
+              "merge_reconstructed": 0, "metal_observed": 0, "release_artifacts_observed": 0,
+              "release_signature_observed": 0}
+    notes = set()
+    for n in numbers[:max_prs]:
+        one = lineage(pr=n, git=git, ref=ref, traces=summaries)
+        labels = {ln["link"]: ln["label"] for ln in one["links"]}
+        res["prs"].append({"pr": n, "roles": roles[n], "links": labels, "merge_commits": one["merge_commits"],
+                           "traces": sorted({t for ln in one["links"] for t in ln["traces"]}),
+                           "details": {ln["link"]: ln["detail"] for ln in one["links"]}})
+        notes.update(one["notes"])
+        totals["prs"] += 1
+        totals["named_by_a_trace"] += labels["pr"] != MISSING
+        totals["ci_host_observed"] += labels["ci-host"] == OBSERVED
+        totals["ci_qemu_observed"] += labels["ci-qemu"] == OBSERVED
+        totals["merge_observed"] += labels["merge"] == OBSERVED
+        totals["merge_reconstructed"] += labels["merge"] == RECONSTRUCTED
+        totals["metal_observed"] += labels["metal"] == OBSERVED
+        totals["release_artifacts_observed"] += labels["release-artifacts"] == OBSERVED
+        totals["release_signature_observed"] += labels["release-signature"] == OBSERVED
+    res["totals"] = totals
+    res["notes"] += sorted(notes)
+    if res["not_followed"]:
+        res["notes"].append(f"{len(res['not_followed'])} pull request(s) over the cap of {max_prs} not followed: "
+                            + ", ".join(f"#{n}" for n in res["not_followed"][:20]))
+    if git is None:
+        res["notes"].append("no git (--no-git): no squash-merge join; a merge only a commit subject shows is missing")
+    return res
+
+
+def decision_lineage_text(res: dict) -> str:
+    out = [f"decision lineage of {res['decision_id']}"]
+    dt = res["decision_trace"]
+    if dt is None:
+        return "\n".join(out + [f"  note: {n}" for n in res["notes"]]) + "\n"
+    others = len(res["candidates"]) - 1
+    out.append(f"  decision trace {_short(dt['trace_id'])} ({dt['source']}), {dt['events']} event(s); provenance: "
+               + ", ".join(f"{k} {v}" for k, v in sorted(res["provenance"].items()))
+               + (f"; {others} other decision trace(s) of it not used" if others else ""))
+    for e in res["events"]:
+        mark = "" if e.get("provenance") == RECONSTRUCTED else f" [{e.get('provenance')}]"
+        if e["event"] in ("opened", "revised"):
+            out.append(f"  {e['at']} {e['event']:<10} {str(e.get('commit') or '')[:9]} "
+                       f"{'#' + str(e['pr']) if e['pr'] else 'PR not recorded'} status={e.get('status_line')}{mark}")
+        else:
+            act = e.get("by_act") or {}
+            s = f"  {e['at']} {e['event']:<10} by {e['by']}, by_act {act.get('kind')} of #{act.get('pr')} " \
+                f"by {act.get('by')} commit {str(act.get('commit') or '')[:9]}"
+            if e.get("superseded_by"):
+                s += f"; superseded by {e['superseded_by']}"
+            out.append(s + mark)
+    ev = res["evidence"]
+    out.append("  evidence admitted: " + (", ".join(f"{k} {v}" for k, v in ev.items()) or "none")
+               + f"; cited traces in the store: {res['cited_traces']['in_store']} of {res['cited_traces']['cited']}")
+    if res["gaps"]:
+        out.append(f"  gaps the reconstruction recorded: {len(res['gaps'])} (decisions.py show lists them)")
+    out.append(f"  pull requests it names: {len(res['prs']) + len(res['not_followed'])} "
+               f"(followed {len(res['prs'])}; traces read: {res['traces_read']})")
+    for p in res["prs"]:
+        by = {}
+        for k in LINKS:
+            by.setdefault(p["links"][k], []).append(k)
+        parts = [f"{lab}: {', '.join(by[lab])}" for lab in (OBSERVED, RECONSTRUCTED, REFERENCED, MISSING) if lab in by]
+        out.append(f"  #{p['pr']:<6} [{', '.join(p['roles'])}] " + "; ".join(parts))
+    t = res["totals"]
+    out.append(f"  totals over {t['prs']} PR(s): named by a trace {t['named_by_a_trace']}; CI (host) observed "
+               f"{t['ci_host_observed']}; QEMU observed {t['ci_qemu_observed']}; merge observed {t['merge_observed']}, "
+               f"reconstructed {t['merge_reconstructed']}; metal {t['metal_observed']}; release artifacts "
+               f"{t['release_artifacts_observed']}, signed {t['release_signature_observed']}")
+    for n in res["notes"]:
+        out.append(f"  note: {n}")
+    return "\n".join(out) + "\n"
+
+
 # ---------------------------------------------------------------- CLI
 def _pairs(items, what: str) -> list:
     out = []
@@ -2855,6 +3046,10 @@ def main(argv=None) -> int:
     lq = lp.add_mutually_exclusive_group(required=True)
     lq.add_argument("--commit")
     lq.add_argument("--pr", type=int)
+    lq.add_argument("--decision", help="adr:NNNN: the decision's events, then the lineage of every pull request it "
+                                       "names (ADR 0088, phase 5a)")
+    lp.add_argument("--decisions", default=DECISIONS_DIR, help="the committed decision traces, <adr-NNNN>/trace.jsonl "
+                                                               "(default: %(default)s)")
     lp.add_argument("--archive", default=ARCHIVE_DIR, help="archived traces, any depth (default: %(default)s)")
     lp.add_argument("--traces", default=TRACES_DIR, help="hand-committed traces, top level (default: %(default)s)")
     lp.add_argument("--pr-body", help="the pull request body, for its `Session trace:` line")
@@ -2898,6 +3093,15 @@ def main(argv=None) -> int:
         print(f"trace: artifact.signed by person:{a.login} -> {res['path']} ({res['events']} event(s), trace "
               f"{res['trace_id']}, head {res['head']}); commit it by pull request")
         return 0
+    if a.cmd == "lineage" and a.decision:
+        try:
+            res = decision_lineage(a.decision, decisions_dir=a.decisions, archive_dir=a.archive, traces_dir=a.traces,
+                                   git=None if a.no_git else _git_default, ref=a.ref)
+        except ValueError as e:
+            print(f"FAIL: lineage: {e}", file=sys.stderr)
+            return 2
+        sys.stdout.write(json.dumps(res, indent=1, sort_keys=True) + "\n" if a.json else decision_lineage_text(res))
+        return 0 if res["decision_trace"] else 1
     if a.cmd == "lineage":
         commit = (a.commit or "").strip().lower() or None
         if commit and not SHA_RX.match(commit):

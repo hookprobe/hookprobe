@@ -374,8 +374,8 @@ class Reconstruction:
                 self.add(first["committed"], {"name": "evidence.admitted", "actor": actor, "attrs": attrs,
                                               "evidence": [self.url_commit(first["sha"])]})
 
-    def write(self, out_path):
-        tid = "trc_" + hashlib.sha256(f"decision:{self.repo}:{self.did}".encode()).hexdigest()[:32]
+    def write(self, out_path, tid=None):
+        tid = tid or decision_trace_id(self.repo, self.did)
         root = tr.attempt_span_id(tid, 1)
         if os.path.exists(out_path):
             os.unlink(out_path)
@@ -399,7 +399,17 @@ class Reconstruction:
         return tid
 
 
-def reconstruct(cwd, ref, number, out_dir, repo=None, offline=False, gh_fn=None, deny=None) -> dict:
+def decision_trace_id(repo: str, did: str, head_commit: str = None) -> str:
+    """The trace id of a decision trace: from the repository and the decision id; with `head_commit` (the last
+    commit that changed the ADR), one id per revision, the form the weekly archive keeps (ADR 0088 D3.2), so a new
+    revision is a new trace beside the older one."""
+    key = f"decision:{repo}:{did}" + (f"@{head_commit}" if head_commit else "")
+    return "trc_" + hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+def reconstruct(cwd, ref, number, out_dir, repo=None, offline=False, gh_fn=None, deny=None,
+                per_revision=False) -> dict:
+    """per_revision: the trace id names the ADR's head commit too (decision_trace_id), as the archive keeps it."""
     if not ADR_RX.match(str(number)):
         raise ValueError(f"not an ADR number: {number!r}")
     repo = repo or repo_from_origin(cwd) or "hookprobe/hookprobe"
@@ -409,10 +419,11 @@ def reconstruct(cwd, ref, number, out_dir, repo=None, offline=False, gh_fn=None,
     path, commits = rec.run()
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, "trace.jsonl")
-    tid = rec.write(out)
+    tid = rec.write(out, decision_trace_id(repo, rec.did, commits[-1]["sha"]) if per_revision else None)
     lines = tr.read_lines(out)
     return {"path": path, "commits": len(commits), "events": len(lines), "trace_id": tid, "out": out,
             "head": tr.head_digest(lines), "gaps": list(rec.gaps), "withheld": rec.withheld,
+            "head_commit": commits[-1]["sha"], "head_revision": commits[-1]["blob"],
             "problems": tr.validate(lines, deny=deny), "ref_commit": git(cwd, "rev-parse", ref).strip()}
 
 

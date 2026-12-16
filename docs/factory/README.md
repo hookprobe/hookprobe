@@ -1099,6 +1099,30 @@ request that changed the status line, it writes no acceptance and the trace ends
 first reconstruction, ADR 0084, is in [`decisions/adr-0084/`](decisions/adr-0084/README.md). Tests:
 `tools/factory/tests/test_decisions.py`.
 
+### From a decision to its changes (phase 5a, ADR 0088 D3.2)
+
+    python3 -I tools/factory/trace.py lineage --decision adr:0084 [--decisions DIR] [--archive DIR] [--traces DIR] [--no-git] [--json]
+
+Read-only. It reads the decision trace (`docs/factory/decisions/adr-NNNN/trace.jsonl` and every archived decision
+trace of the same `decision_id`; the one with the latest revision is used, the others are counted), lists the
+decision's own events in short (opened, each revision with its commit and pull request, the acceptance with its
+`by_act`, any supersession), the evidence it admits, then every pull request it names (the ones that changed the
+ADR, the ones admitted as evidence, the one whose merge is the acceptance or supersession, the related ADRs'), each
+on one line with the `lineage --pr` links grouped by label (`observed`, `reconstructed`, `referenced`, `missing`),
+then totals (CI on the host and in QEMU observed, merges observed or reconstructed, metal, release). Nothing is
+inferred: a pull request no trace names has every link missing, except that with git the squash-merge join can
+still reconstruct its merge (`--no-git` turns that off). At most 200 pull requests; the rest are named. No PR body
+is read, so the session link is `missing` here. `--json` holds the same content, with each link's detail. Exit 1
+when no decision trace is found.
+
+The weekly archive (`archive.py collect --decisions`, the default in the CLI, off in the Python default, like
+`--ci`) reconstructs the decision trace of every ADR file a commit on `--ref` changed in the window and archives it
+like a run: `<YYYY-MM>/<trace id>/trace.jsonl` in the month of the ADR's last commit, index line `kind: decision`.
+That trace id names the ADR's head commit (`decisions.decision_trace_id`), so a revision already archived is
+skipped and a new revision is archived beside the older one, which stays. It is still `reconstructed` (written
+after the fact). The workflow's collect checkout fetches the full history for it (`fetch-depth: 0`). The monthly
+metrics do not count a decision trace as a run. Tests: `tools/factory/tests/test_decision_lineage.py`.
+
 ## Lessons (`lessons/`)
 
 One file per lesson, named `NNNN-short-slug.md`. A lesson is something a past run or review showed, with the

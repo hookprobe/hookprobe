@@ -12,6 +12,9 @@
 #            keeps: ci.yml and build-heqk.yml pushes to main, the last run of each of them for each pull request
 #            merged in the window, every nightly, arm-gates, release and metal run, the parts of each run merged
 #            into one trace (no files/).
+#            With --decisions (the default), also the decision trace of every ADR changed in the window (ADR 0088
+#            D3.2): tools/factory/decisions.py reconstructs it from git (hence the full-history checkout) and gh pr
+#            view, one trace per revision of the ADR; a revision already archived is not archived again.
 #            Read-only: GITHUB_TOKEN with contents, actions and pull-requests read; the checkout keeps no credential.
 #   propose  only when collect found something new. A trusted copy of archive.py (from this default-branch
 #            checkout, not from the artifact) checks the artifact again: every path in the layout under
@@ -65,7 +68,7 @@ jobs:
       date: ${{ steps.collect.outputs.date }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }   # full history: the ADRs changed in the week (ADR 0088 D3.2)
       - id: collect
         name: Collect the window's traces and the decisions on their pull requests (read-only, no model)
         env:

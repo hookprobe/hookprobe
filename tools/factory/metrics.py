@@ -126,6 +126,13 @@ def summarise(lines) -> dict:
     return s
 
 
+def _is_decision(first_line: str) -> bool:
+    try:
+        return json.loads(first_line)["run"]["kind"] == "decision"
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def load(paths) -> tuple:
     """({trace_id: run summary}, [(path, problem)]). An invalid trace is reported, never counted."""
     tr = tracemod()
@@ -133,6 +140,8 @@ def load(paths) -> tuple:
     for path in trace_files(paths):
         try:
             lines = tr.read_lines(path)
+            if lines and _is_decision(lines[0]):
+                continue      # a decision trace (ADR 0088, archived weekly) is the history of an ADR, not a run
             probs = tr.validate(lines)
         except (OSError, ValueError) as e:
             probs = [f"cannot read: {type(e).__name__}"]
