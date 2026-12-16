@@ -428,6 +428,145 @@ class Decisions(Base):
         self.assertEqual(self.decide(gh), [])
 
 
+# ---------------------------------------------------------------- decisions on the traces committed by hand (gap O5)
+def committed_trace(path: str, rid: int, pr: int, stated_rid: int = None) -> str:
+    """A trace as a person commits it under docs/factory/traces/: the run's workflow_run_id in its attrs (as every
+    live job writes it), pr.opened naming the pull request. Returns the trace id."""
+    tid = tr.trace_id(REPO, rid)
+    root = tr.attempt_span_id(tid, 1)
+    em = tr.Emitter(path, "propose", tid, RUN_TYPE, {"kind": "job", "id": "propose"}, env={})
+    span = "spn_" + "b2" * 8
+    em.emit("job.started", "started", span_id=span, parent_span_id=root,
+            attrs={"job": "propose", "workflow_run_id": str(stated_rid or rid)})
+    em.emit("pr.opened", "ok", span_id=span, parent_span_id=root, actor={"kind": "bot", "id": "github-actions"},
+            attrs={"url": f"https://github.com/{REPO}/pull/{pr}"})
+    em.emit("job.ended", "ok", span_id=span, parent_span_id=root)
+    return tid
+
+
+class CommittedTraces(Base):
+    """A trace a person committed (docs/factory/traces/NNNN-*.jsonl) is skipped by collect, so its run's decision
+    used to be lost. decisions(traces_dir=...) archives it as a run's: <month>/<tid>/trace.jsonl, the committed
+    bytes unchanged, beside the append.jsonl."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfile = os.path.join(self.hand, "0009-issue-5.jsonl")
+        self.tid = committed_trace(self.cfile, 4242, 2464)
+        with open(self.cfile, "rb") as f:
+            self.cbytes = f.read()
+        self.gh = StandIn(prs={2464: merged(2464)})
+
+    def decide(self, out):
+        return archive.decisions(out, REPO, self.gh, archive_dir=self.arch, env={}, say=lambda *_: None,
+                                 traces_dir=self.hand)
+
+    def test_a_committed_traces_merge_is_appended_once_beside_its_byte_copy(self):
+        got = self.decide(self.out)
+        self.assertEqual([(d["trace_id"], d["event"], d["actor"], d["committed_trace"]) for d in got],
+                         [(self.tid, "human.merged", "person:homepods", "0009-issue-5.jsonl")])
+        base = os.path.join(self.out, "2026-12", self.tid)
+        self.assertEqual(sorted(os.listdir(base)), ["append.jsonl", "trace.jsonl"])
+        with open(os.path.join(base, "trace.jsonl"), "rb") as f:
+            self.assertEqual(f.read(), self.cbytes)                           # the committed bytes, unchanged
+        with open(self.cfile, "rb") as f:
+            self.assertEqual(f.read(), self.cbytes)                           # the committed file never edited
+        ap = tr.read_lines(os.path.join(base, "append.jsonl"))
+        self.assertEqual(len(ap), 1)
+        ev = json.loads(ap[0])
+        self.assertEqual((ev["op"]["name"], ev["producer"], ev["trace"]["trace_id"]),
+                         ("human.merged", "archive", self.tid))
+        self.assertEqual(tr.validate(tr.read_lines(self.cfile) + ap), [])
+        # the month is the run's creation, read from GitHub for the run id the trace states
+        self.assertIn(["gh", "api", f"repos/{REPO}/actions/runs/4242", "-q", archive.RUN_JQ], self.gh.calls)
+        # once: again in the same collection, and after install from a later week
+        self.assertEqual(self.decide(self.out), [])
+        self.assertEqual(archive.check(self.out), [])
+        self.assertEqual(archive.install(self.out, self.arch, "2026-12-15")[0], 0)
+        self.assertEqual(archive.verify(self.arch), ([], {"traces": 1, "events": 3, "files": 0, "appends": 1,
+                                                          "index_lines": 1}))
+        out2 = os.path.join(self.t, "out2")
+        self.assertEqual(self.decide(out2), [])
+        self.assertEqual(archive.payload(out2), [])
+        # collect still skips the run (now already archived)
+        self.assertIn(self.tid, archive.archived_ids(self.arch))
+        # a checkpoint covers the trace with its decision, as any archived run's
+        doc = checkpoint.build_doc("2026-12", self.arch, None)
+        entry = next(t for t in doc["traces"] if t["trace_id"] == self.tid)
+        self.assertEqual(entry["head"], tr.head_digest(tr.read_lines(self.cfile)))
+        self.assertTrue(entry["append_sha256"])
+
+    def test_open_waits_and_a_reconstructed_decision_is_not_appended(self):
+        self.gh.prs[2464] = dict(merged(2464), state="OPEN")
+        self.assertEqual(self.decide(self.out), [])
+        self.assertFalse(os.path.exists(os.path.join(self.out, "2026-12")))  # no copy without a decision
+        # 0001 holds its (reconstructed) merge already: nothing is appended to it, and no gh call is made for it
+        shutil.copy(os.path.join(ROOT, "docs", "factory", "traces", "0001-issue-2361.jsonl"), self.hand)
+        os.unlink(self.cfile)
+        gh = StandIn()
+        self.assertEqual(archive.decisions(self.out, REPO, gh, archive_dir=self.arch, env={}, say=lambda *_: None,
+                                           traces_dir=self.hand), [])
+        self.assertEqual(gh.calls, [])
+
+    def test_a_trace_whose_run_id_does_not_derive_its_id_is_not_decided(self):
+        os.unlink(self.cfile)
+        tid = committed_trace(os.path.join(self.hand, "0010-x.jsonl"), 5151, 2464, stated_rid=5152)
+        said = []
+        got = archive.decisions(self.out, REPO, self.gh, archive_dir=self.arch, env={}, say=said.append,
+                                traces_dir=self.hand)
+        self.assertEqual(got, [])
+        self.assertTrue(any(tid in s and "no workflow_run_id in the committed trace derives its trace id" in s
+                            for s in said), said)
+        self.assertEqual(archive.payload(self.out), [])
+
+    def test_install_and_verify_refuse_a_copy_that_differs_and_an_orphan_append(self):
+        self.decide(self.out)
+        tpath = os.path.join(self.out, "2026-12", self.tid, "trace.jsonl")
+        with open(tpath, "ab") as f:
+            f.write(b"\n")                                                     # one byte more than committed
+        code, msg = archive.install(self.out, self.arch, "2026-12-15")
+        self.assertEqual(code, 1)
+        self.assertIn("not byte-identical to the committed trace 0009-issue-5.jsonl", msg)
+        self.assertEqual(os.listdir(self.arch), [])
+        with open(tpath, "wb") as f:
+            f.write(self.cbytes)
+        self.assertEqual(archive.install(self.out, self.arch, "2026-12-15")[0], 0)
+        installed = os.path.join(self.arch, "2026-12", self.tid, "trace.jsonl")
+        with open(installed, "ab") as f:
+            f.write(b"\n")
+        self.assertTrue(any("not byte-identical" in p for p in archive.verify(self.arch)[0]))
+        with open(installed, "wb") as f:
+            f.write(self.cbytes)
+        # an append with no trace.jsonl beside it is still refused, even for a committed trace's id
+        os.unlink(installed)
+        self.assertTrue(any("no trace.jsonl beside it" in p for p in archive.verify(self.arch)[0]))
+        orphan = os.path.join(self.t, "orphan")
+        os.makedirs(os.path.join(orphan, "2026-12", self.tid))
+        shutil.copy(os.path.join(self.arch, "2026-12", self.tid, "append.jsonl"),
+                    os.path.join(orphan, "2026-12", self.tid, "append.jsonl"))
+        shutil.rmtree(os.path.join(self.arch, "2026-12"))
+        code, msg = archive.install(orphan, self.arch, "2026-12-16")
+        self.assertEqual(code, 1)
+        self.assertIn("no trace.jsonl beside it", msg)
+
+    def test_lineage_and_liveness_see_the_merge_as_observed(self):
+        import liveness  # noqa: PLC0415
+        self.decide(self.out)
+        self.assertEqual(archive.install(self.out, self.arch, "2026-12-15")[0], 0)
+        res = tr.lineage(pr=2464, archive_dir=self.arch, traces_dir=self.hand)
+        link = {ln["link"]: ln for ln in res["links"]}
+        self.assertEqual(link["merge"]["label"], "observed")
+        self.assertIn("person:homepods", link["merge"]["detail"])
+        self.assertIn("archive", link["merge"]["detail"])
+        self.assertEqual(link["run"]["traces"], [self.tid])
+        # the committed file and its archived copy join by event id: the trace is read once
+        self.assertEqual(len(tr.load_traces(self.arch, self.hand)[self.tid]), 4)
+        (o5,), rec = liveness.check(self.arch, self.hand, gaps=("O5",))
+        self.assertFalse(rec.problems, rec.problems)
+        self.assertEqual(o5["status"], liveness.SEEN, o5)
+        self.assertIn("PR #2464 by person:homepods", " ".join(o5["evidence"]))
+
+
 # ---------------------------------------------------------------- check and install (the propose job's trusted copy)
 class Install(Base):
     def good(self):

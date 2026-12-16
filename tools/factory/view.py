@@ -27,6 +27,7 @@ reconstruction, an invalid or an incomplete trace says so in a banner; in watch 
 with GitHub's start time only, never with invented events.
 """
 import argparse
+import hashlib
 import html
 import importlib.util
 import json
@@ -240,10 +241,12 @@ def decision_page_name(did: str) -> str:
 
 def trace_files(dirs) -> tuple:
     """([(label, path)] of every *.jsonl that may be a trace, [(label, path)] of fragments) under the directories:
-    any depth, never a symlink, never a stored artifact (`files/`) nor the archive's weekly index files."""
+    any depth, never a symlink, never a stored artifact (`files/`) nor the archive's weekly index files. A run file
+    byte-identical to one already listed (the archive's copy of a trace committed by hand, kept beside its decision:
+    tools/factory/archive.py decisions) is the same run and is listed once, at the first path found."""
     tm = tracemod()
     multi = len(dirs) > 1
-    runs, frags, seen = [], [], set()
+    runs, frags, seen, digests = [], [], set(), set()
     for d in dirs:
         top = os.path.basename(os.path.normpath(os.path.abspath(d)))
         for dp, dns, fns in os.walk(d):
@@ -257,6 +260,15 @@ def trace_files(dirs) -> tuple:
                 seen.add(os.path.realpath(path))
                 rel = os.path.relpath(path, d)
                 label = os.path.join(top, rel) if multi else rel
+                if fn not in FRAGMENT_NAMES:
+                    try:
+                        with open(path, "rb") as f:
+                            h = hashlib.sha256(f.read()).hexdigest()
+                    except OSError:
+                        h = None
+                    if h is not None and h in digests:
+                        continue
+                    digests.add(h)
                 (frags if fn in FRAGMENT_NAMES else runs).append((label, path))
     return runs, frags
 

@@ -40,6 +40,7 @@ class Tmp(unittest.TestCase):
 
     def write(self, name, lines):
         p = os.path.join(self.tmp, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as f:
             f.write("".join(ln + "\n" for ln in lines))
         return p
@@ -292,6 +293,16 @@ class Explorer(Tmp):
         self.assertRegex(banner, r"<li>[^<]*status[^<]*</li>")   # the problem itself, not only the file
         self.assertIn("traces/append.jsonl", page.split("Fragments")[1])
         self.assertFalse(os.path.exists(os.path.join(out, "traces__bad.jsonl.html")))
+
+    def test_the_archived_copy_of_a_committed_trace_is_listed_once(self):
+        tid = json.loads(lines_of(T4)[0])["trace"]["trace_id"]
+        lines = lines_of(T4)
+        out = self.build({f"archive/2026-12/{tid}/trace.jsonl": lines,
+                          f"archive/2026-12/{tid}/append.jsonl": lines[:1]})
+        page = self.read(out, "index.html")
+        self.assertEqual(len(re.findall(r"<tr data-", page)), 4)            # without the dedupe: 5; the copy is the same run, listed once
+        self.assertIn("0004-issue-2426.jsonl", page)
+        self.assertIn(f"archive/2026-12/{tid}/append.jsonl", page.split("Fragments")[1])
 
 
 class Decision(Tmp):
