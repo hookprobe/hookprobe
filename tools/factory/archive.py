@@ -1077,6 +1077,74 @@ def payload(src: str) -> list:
     return sorted(out)
 
 
+INSTALLED_LAYOUT = (
+    re.compile(r"^[0-9]{4}-(?:0[1-9]|1[0-2])/index-[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$"),
+) + LAYOUT[1:]
+
+
+def verify(archive: str) -> tuple:
+    """(problems, counts): the INSTALLED archive (docs/factory/traces/archive) checked end to end, read-only. `check`
+    is for a collection before install (its index.jsonl at the root); this is for what install produced: every path
+    in the installed layout, no link, every trace.jsonl valid (trace.validate; `incomplete:` notes are not
+    problems), every files/<sha256> matching its bytes, every append.jsonl valid and beside a trace.jsonl, every
+    index line a JSON object, and the caps. Empty problems = the archive is intact."""
+    tr = _trace()
+    probs, n = [], {"traces": 0, "events": 0, "files": 0, "appends": 0, "index_lines": 0}
+    root = os.path.abspath(archive)
+    if os.path.islink(root) or not os.path.isdir(root):
+        return [f"{archive} is not a directory"], n
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for d in list(dirnames):
+            if os.path.islink(os.path.join(dirpath, d)):
+                probs.append(f"{os.path.relpath(os.path.join(dirpath, d), root)}: a link")
+                dirnames.remove(d)
+        for fn in filenames:
+            path = os.path.join(dirpath, fn)
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode):
+                probs.append(f"{rel}: not a regular file")
+                continue
+            if fn == "README.md" and dirpath == root:
+                continue
+            if not any(rx.match(rel) for rx in INSTALLED_LAYOUT):
+                probs.append(f"{rel}: not a path of the installed archive")
+                continue
+            parts = rel.split("/")
+            cap = INDEX_CAP if parts[-1].startswith("index-") else APPEND_CAP if parts[-1] == "append.jsonl" else \
+                TRACE_CAP if parts[-1] == "trace.jsonl" else FILES_PER_RUN
+            if st.st_size > cap:
+                probs.append(f"{rel}: {st.st_size} bytes, over its cap of {cap}")
+                continue
+            with open(path, "rb") as f:
+                data = f.read()
+            if parts[-1].startswith("index-"):
+                for i, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+                    try:
+                        ok = isinstance(json.loads(line), dict)
+                    except ValueError:
+                        ok = False
+                    if not ok:
+                        probs.append(f"{rel}: line {i} is not a JSON object")
+                    n["index_lines"] += 1
+            elif parts[-2] == "files":
+                n["files"] += 1
+                if hashlib.sha256(data).hexdigest() != parts[-1]:
+                    probs.append(f"{rel}: its bytes do not match its name")
+            else:
+                lines = data.decode("utf-8", "replace").splitlines()
+                bad = [p for p in tr.validate(lines) if not p.startswith("incomplete:")]
+                if parts[-1] == "trace.jsonl":
+                    n["traces"] += 1
+                    n["events"] += len(lines)
+                else:
+                    n["appends"] += 1
+                    if not os.path.isfile(os.path.join(os.path.dirname(path), "trace.jsonl")):
+                        bad.append("no trace.jsonl beside it")
+                probs += [f"{rel}: {p}" for p in bad[:3]]
+    return probs, n
+
+
 def index_name(date: str) -> str:
     """Where a week's index.jsonl is installed: a file of the month directory, which checkpoint.py covers."""
     return f"{date[:7]}/index-{date}.jsonl"
@@ -1223,6 +1291,8 @@ def main(argv=None) -> int:
     dp.add_argument("--out", required=True)
     dp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
     sub.add_parser("check").add_argument("--dir", required=True)
+    vp = sub.add_parser("verify")
+    vp.add_argument("--dir", default=ARCHIVE)
     sub.add_parser("new").add_argument("--dir", required=True)
     ip = sub.add_parser("install")
     ip.add_argument("--from", dest="src", required=True)
@@ -1267,6 +1337,13 @@ def main(argv=None) -> int:
                 print(f"archive: {d['trace_id']}: {d['event']} by {d['actor']} (PR #{d['pr']})")
             print(f"archive: {len(got)} decision(s) written")
             return 0
+        if a.cmd == "verify":
+            probs, n = verify(a.dir)
+            for p in probs:
+                print(f"archive: FAIL {p}")
+            print(f"archive: {a.dir}: {'ok' if not probs else 'FAILED'} ({n['traces']} trace(s), {n['events']} "
+                  f"event(s), {n['files']} file(s), {n['appends']} append(s), {n['index_lines']} index line(s))")
+            return 1 if probs else 0
         if a.cmd == "check":
             probs = check(a.dir)
             for p in probs:

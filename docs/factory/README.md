@@ -951,6 +951,75 @@ trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `tu
 The monthly report carries the offline result as section 7, "Gaps seen live". Tests:
 `tools/factory/tests/test_liveness.py`.
 
+## Factory readiness (phase 12)
+
+**Built 2026-12-16, not wired into any workflow.** `tools/factory/readiness.py` says whether the factory may run,
+from recent evidence with an expiry (row R of [gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md),
+section 7). There is no status field anyone maintains: every check is computed on each run.
+
+    python3 -I tools/factory/readiness.py check --offline                        # files only
+    python3 -I tools/factory/readiness.py check                                  # adds read-only gh (issues, runs)
+    tools/factory/drill.sh > /tmp/drill.log
+    python3 -I tools/factory/readiness.py check --drill-log /tmp/drill.log [--json] [--now 2026-12-22T12:00:00Z]
+
+**Statuses.** `current`: the evidence is named (a trace id and event, a run, an issue, a file) and younger than
+its expiry. `expired`: the newest evidence is older than its expiry. `missing`: nothing in the record shows it (or
+it needs GitHub and `--offline` was given). `failed`: the record contradicts it. A check that is a property of the
+store (`checked now`) has no age. Evidence is read as `liveness.py` reads it: reconstructed and `not_recorded`
+events never count, and a trace file that does not validate is never read (it fails `trace-store-valid`).
+
+**States and exit codes.** **Blocked** (exit 20): a `failed` check in *security* or *evidence*: the evidence
+itself cannot be trusted; no task type runs. **Restricted** (exit 10): any check `missing` or `expired`, or
+`failed` in another dimension; only the task types whose own evidence is current may run: `docs-fix`,
+`mc-ui-fix` and `cleanup` each need a live `gate.ran` of their trusted evaluation fixture (`gate:eval:<type>`,
+a verdict either way: a rejection also shows the fixture judging) younger than `type-eval`, and their type file
+and fixture on disk; `heal` has no evaluation fixture and never runs under Restricted. With nothing qualifying the
+output says "none". **Ready** (exit 0): every check current; every task type may run. Exit 2: bad arguments.
+
+Merged pull requests alone never make anything current: the person's decision is read from the archive
+(`human.merged`/`human.closed` in `append.jsonl`), and the archive's freshness and integrity are their own checks
+(a history of merges with an 8-day-old archive is Restricted; an archive file whose bytes do not match its name is
+Blocked; both are tests).
+
+| Dimension | Check | Expiry (days) | Evidence |
+|---|---|---|---|
+| security | `evaluator-isolation` | 30 | a `judge` job's eval `gate.ran`, the judge ended before `regate` started (S1). Failed: `regate` started first, or after 2026-12-15 the fixture ran in another job |
+| security | `tamper-drills` | 14 | drill log: `gate-tampers-fixture`, `gate-tampers-late` PASS. Failed: either FAIL |
+| security | `trace-store-valid` | checked now | every trace file (archive, committed, decisions) validates. Failed: one does not |
+| credentials | `credential-drills` | 14 | drill log: `blocked-no-key`, `gateway-no-token`, `gateway-token-leak`, `blocked-unauthorised` |
+| credentials | `checkpoint-keys` | checked now | `traces/checkpoints/keys/checkpoint_ed.pk` and `checkpoint_slh.pk` committed (A4) |
+| execution | `factory-run` | 30 | a live factory `run.ended` |
+| execution | `limit-drills` | 14 | drill log: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend` |
+| execution | `kill-switch` | 90 | a live `run.blocked` whose reason names the kill switch (phase 10) |
+| traceability | `factory-trace-archived` | 14 | an archived factory or heal trace (A3) |
+| traceability | `ci-trace` | 14 | a trace of kind `ci` (A1) |
+| evidence | `archive-fresh` | 8 | the newest `archive/<YYYY-MM>/index-<date>.jsonl` (by its date) |
+| evidence | `archive-check` | checked now | `archive.py verify` over the installed archive: every trace valid, every file matching its digest, index lines JSON, appends beside their trace |
+| evidence | `checkpoint-verify` | 45 | `checkpoint.py verify` exit 0 on the newest checkpoint, counted from the end of its month. Failed: exit 1; unsigned or not verifiable here: missing |
+| governance | `human-decision` | 30 | `human.merged`/`human.closed` in an archived `append.jsonl` (O5) |
+| governance | `approval-binding` | 30 | `human.approved` with its `commit_id` (phase 10, M7) |
+| governance | `metrics-report` | 45 | online: the newest `factory-metrics` issue written by `github-actions[bot]`, from its creation (E5) |
+| recovery | `heal-loop` | 90 | a heal trace with `model.request`, then `pr.opened` (E1) |
+| recovery | `recovery-drills` | 14 | drill log: `trace-upload-lost`, `review-crash`, `claim-issue-unreadable`, `blocked-overlap-unreadable` |
+| reliability | `drill-suite` | 14 | drill log: "N passed, 0 failed" and the self-test noticing every broken workflow. Failed: otherwise |
+| reliability | `scheduled-cleanup` | 8 | online: the newest completed scheduled `factory-cleanup.yml` run succeeded (E4). Failed: it did not |
+| hardware | `metal-trace` | 30 | a metal `gate.ran` (`metal-emit`) |
+| hardware | `metal-provenance` | 30 | that event with `device`, `board_revision`, `firmware`, `image_digest` recorded (phase 9, M5) |
+| decisions | `decision-trace` | 90 | a valid decision trace (ADR 0088), from its newest event |
+| decisions | `heqk-decision` | checked now | ADR 0047's decision trace (phase 8, M4) |
+| (per type) | `type-eval` | 30 | the type's newest live eval `gate.ran` (Restricted allowance) |
+
+The table is `EXPIRY` at the top of `readiness.py`; `tests/test_readiness.py` fails when the two differ. A drill
+log is dated by its file's modification time and is `expired` once `.github/workflows/factory.yml` changed after
+it (git). The drill is local, so the monthly report (which has no drill log) always shows the drill checks missing.
+
+**How a claim job would read it (not wired yet; a later, reviewed workflow change):** run
+`python3 -I tools/factory/readiness.py check --offline --json` from the trusted checkout before the run is
+claimed; exit 20: refuse every run (`run.blocked`, reason "factory Blocked: " and the failed checks); exit 10:
+refuse unless `task_types[<type>].allowed` is true; exit 0: proceed; any other exit: refuse. The monthly report
+carries the offline result as section 8, "Factory readiness" (`- not checked (<Error>)` when it cannot be
+computed). Tests: `tools/factory/tests/test_readiness.py`.
+
 ## Signed checkpoints (ADR 0085 A1.2)
 
 **Built 2026-12-15; not yet signed by the operator.** A monthly checkpoint names every archived trace of the month

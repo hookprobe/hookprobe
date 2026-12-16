@@ -26,6 +26,8 @@ What D9 asks for, and what is reported:
   lessons (section 6)              the lesson lifecycle changes of the month, and the lessons runs were given
   gaps seen live (section 7)       tools/factory/liveness.py, offline over the archive and the committed traces:
                                    each built gap `seen` with its evidence, or `not yet`
+  factory readiness (section 8)    tools/factory/readiness.py, offline (no drill log): Blocked, Restricted or
+                                   Ready, the task types that may run, and every check with its status and expiry
 """
 import argparse
 import datetime
@@ -368,6 +370,32 @@ def liveness_section(results=None, compute=None) -> list:
     return out
 
 
+def readiness_mod():
+    mod = sys.modules.get("factory_readiness")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("factory_readiness", os.path.join(FACTORY, "readiness.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["factory_readiness"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def readiness_section(compute=None) -> list:
+    """Section 8 (phase 12 of docs/factory/gaps-and-build-plan-2026-12.md): the factory's readiness from
+    tools/factory/readiness.py OFFLINE at report time (no gh call, no drill log: those checks say `missing`)."""
+    out = ["## 8. Factory readiness"]
+    try:
+        if compute is None:
+            rd = readiness_mod()
+            result = rd.check(rd.Evidence())
+        else:
+            result = compute()
+        out += readiness_mod().summary_lines(result, "offline, no drill log: the drill checks say missing")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        out.append(f"- not checked ({type(e).__name__})")
+    return out
+
+
 def rate(n: int, d: int) -> str:
     if d == 0:
         return "no run reached it"
@@ -389,7 +417,7 @@ def spend(costs: list) -> tuple:
 
 
 def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None, git=None,
-           lessons_list=None, git_ref: str = "origin/main", incomplete=(), liveness=None) -> str:
+           lessons_list=None, git_ref: str = "origin/main", incomplete=(), liveness=None, readiness=None) -> str:
     in_month = sorted((s for s in runs.values() if s["started"].startswith(month)), key=lambda s: s["started"])
     out = [f"# Factory metrics, {month} (ADR 0084 D9, from traces: ADR 0085 T5)", ""]
     for p in incomplete:
@@ -501,6 +529,8 @@ def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None,
     out += lessons_section(month, in_month, git, git_ref)
     out.append("")
     out += liveness_section(liveness)
+    out.append("")
+    out += readiness_section(readiness)
     out.append("")
     out.append("Not measured (D9): the number of agents, lines of code, PR counts on their own.")
     return "\n".join(out) + "\n"

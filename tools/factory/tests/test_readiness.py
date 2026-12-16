@@ -1,0 +1,389 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""Phase 12 (docs/factory/gaps-and-build-plan-2026-12.md section 7, row R): tools/factory/readiness.py. Each state
+(Blocked, Restricted, Ready), each status (current, expired, missing, failed) and the per-type allowance, on
+synthetic valid traces (test_liveness.Builder); gh and checkpoint verify are stand-ins; nothing reaches GitHub."""
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, FACTORY)
+import metrics  # noqa: E402
+import readiness as R  # noqa: E402
+from tests.test_liveness import (AGENT, G0, GUARD, MODEL_REQ, PATCH, REPO, Builder, ev,  # noqa: E402
+                                 write_append)
+
+tr = R.tracemod()
+NOW = datetime.datetime(2026, 12, 22, 12, 0, 0)
+EVAL = {t: ev("gate.ran", actor={"kind": "gate", "id": f"eval:{t}"},
+              attrs={"gate": f"eval:{t}", "substrate": "host", "verdict": "pass"}, ins=[PATCH])
+        for t in R.EVAL_TYPES}
+ALL_SCENARIOS = sorted({n for names in R.DRILL_SETS.values() for n in names} | {"success"})
+REAL_DECISION = os.path.join(R.DECISIONS, "adr-0084", "trace.jsonl")
+
+
+class FakeGh:
+    def __init__(self, issues=(), runs=()):
+        self.issues, self.runs, self.calls = list(issues), list(runs), []
+
+    def __call__(self, args):
+        self.calls.append(args)
+        assert args[:2] == ["gh", "api"], args       # read-only: GETs only
+        assert "-X" not in args and "--method" not in args, args
+        rows = self.runs if "factory-cleanup.yml" in " ".join(args) else self.issues
+        return "".join(json.dumps(r) + "\n" for r in rows).encode()
+
+
+def bot_issue(month="2026-11", created="2026-12-01T06:00:00Z"):
+    return {"number": 7, "login": R.BOT, "created_at": created, "head": f"<!-- factory-metrics {month} -->\nx"}
+
+
+def cleanup_run(conclusion="success", created="2026-12-21T06:17:00Z"):
+    return {"id": 99, "status": "completed", "conclusion": conclusion, "created_at": created}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.archive = os.path.join(self.tmp, "traces", "archive")
+        self.traces = os.path.join(self.tmp, "traces")
+        self.decisions = os.path.join(self.tmp, "decisions")
+        self.types = os.path.join(self.tmp, "types")
+        self.evals = os.path.join(self.tmp, "eval")
+        for d in (self.archive, self.decisions, self.types, self.evals):
+            os.makedirs(d)
+        for t in R.EVAL_TYPES:
+            open(os.path.join(self.types, f"{t}.json"), "w").close()
+            open(os.path.join(self.evals, t.replace("-", "_") + ".py"), "w").close()
+        self.n = 100
+        self.drill_log = None
+        self.verify_rc = None
+        self.wf_changed = None
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def build(self, **kw):
+        self.n += 1
+        return Builder(os.path.join(self.tmp, f"b{self.n}"), rid=self.n, **kw)
+
+    def archived(self, b, month="2026-12"):
+        d = os.path.join(self.archive, month, b.tid)
+        b.write(d)
+        return d
+
+    def index(self, date="2026-12-21"):
+        d = os.path.join(self.archive, date[:7])
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"index-{date}.jsonl"), "w") as f:
+            f.write("{}\n")
+
+    def drill(self, fail=(), summary=True, mtime=NOW - datetime.timedelta(days=1)):
+        p = os.path.join(self.tmp, "drill.log")
+        with open(p, "w") as f:
+            for n in ALL_SCENARIOS:
+                f.write(f"DRILL {'FAIL' if n in fail else 'PASS'}  {n:<28} final state: x\n")
+            if summary:
+                f.write("factory drill self-test: 40 of 40 broken workflows noticed\n")
+                f.write(f"factory drill: {len(ALL_SCENARIOS) - len(fail)} passed, {len(fail)} failed (...)\n")
+        t = mtime.replace(tzinfo=datetime.timezone.utc).timestamp()
+        os.utime(p, (t, t))
+        self.drill_log = p
+
+    def checkpoint(self, rc=0, month="2026-11"):
+        d = os.path.join(self.traces, "checkpoints")
+        os.makedirs(os.path.join(d, "keys"), exist_ok=True)
+        with open(os.path.join(d, f"{month}.json"), "w") as f:
+            f.write("{}")
+        for k in ("checkpoint_ed.pk", "checkpoint_slh.pk"):
+            open(os.path.join(d, "keys", k), "w").close()
+        self.verify_rc = rc
+
+    def git(self, args):
+        return (self.wf_changed or "").encode()
+
+    def evidence(self, now=NOW, online=None):
+        verify = (lambda p, a: (self.verify_rc, "stub")) if self.verify_rc is not None else (lambda p, a: (2, "none"))
+        return R.Evidence(self.archive, self.traces, self.decisions, now=now, drill_log=self.drill_log,
+                          online=online, verify=verify, git=self.git, types_dir=self.types, eval_dir=self.evals)
+
+    def result(self, now=NOW, online=None, checks=R.CHECKS):
+        return R.check(self.evidence(now, online), checks)
+
+    def status(self, res, cid):
+        return next(c for d in res["dimensions"] for c in d["checks"] if c["id"] == cid)
+
+    # -- a store where every check has its evidence
+    def full(self):
+        for t in R.EVAL_TYPES:
+            self.archived(self.build(typ=t).job("judge", [GUARD, EVAL[t]]).job("regate", [G0])
+                          .job("record", [ev("run.ended", attrs={"reason": "draft pull request opened"})]))
+        b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
+                                            attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
+        write_append(self.archived(b), b)
+        self.archived(self.build().job("claim", [ev("run.blocked", "blocked",
+                                                    attrs={"reason": "kill switch: FACTORY_STOP is set"})]))
+        self.archived(self.build(kind="heal", typ="gate-heal", corr="signature:build-0123456789ab")
+                      .job("agent", [MODEL_REQ]).job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "gh"},
+                                                                    attrs={"url": "https://x/pull/77"}, ins=[PATCH])]))
+        res = os.path.join(self.tmp, "gate-results.json")
+        with open(res, "w") as f:
+            json.dump({"schema": 1, "overall": "pass", "gates": [{"gate": "g0", "status": "pass", "desc": "g0"}]}, f)
+        got = tr.ci_emit(res, os.path.join(self.archive, "2026-12", tr.trace_id(REPO, 555)), env={},
+                         say=lambda *_: None, sha="a" * 40, repo=REPO, run_id="555", workflow="ci.yml")
+        self.assertEqual(got["problems"], [])
+        self.metal()
+        self.index()
+        self.checkpoint(0)
+        self.drill()
+        os.makedirs(os.path.join(self.decisions, "adr-0084"))
+        shutil.copy(REAL_DECISION, os.path.join(self.decisions, "adr-0084", "trace.jsonl"))
+
+    def metal(self, **fields):
+        bench = os.path.join(self.tmp, "bench.json")
+        doc = {"device": "cm5", "board_revision": "1.0", "firmware": "2026-11", "image_digest": "a" * 64,
+               "result": "pass"}
+        doc.update(fields)
+        with open(bench, "w") as f:
+            json.dump({k: v for k, v in doc.items() if v is not None}, f)
+        got = tr.metal_emit(bench, os.path.join(self.archive, "2026-12", tr.trace_id(REPO, 556)), env={},
+                            say=lambda *_: None, sha="b" * 40, repo=REPO, run_id="556", workflow="metal.yml")
+        self.assertEqual(got["problems"], [])
+
+    def online(self, **kw):
+        return R.Online(REPO, gh=FakeGh(**kw))
+
+    def ready_checks(self):
+        """approval-binding needs human.approved (phase 10, not yet in the trace vocabulary): stubbed here only."""
+        return dict(R.CHECKS, **{"approval-binding": lambda ev: R._res(
+            "approval-binding", R.CURRENT, "stub: human.approved, commit abc", NOW, NOW)})
+
+
+class States(Base):
+    def test_empty_store_is_restricted_and_no_type_runs(self):
+        r = self.result()
+        self.assertEqual((r["state"], r["exit"]), (R.RESTRICTED, 10))
+        self.assertFalse(any(v["allowed"] for v in r["task_types"].values()))
+        self.assertIn("none", R.text(r))
+        self.assertEqual(self.status(r, "archive-fresh")["status"], R.MISSING)
+
+    def test_ready_when_every_check_is_current(self):
+        self.full()
+        old = R.HEQK_ADR
+        R.HEQK_ADR = "adr:0084"     # phase 8 commits ADR 0047's trace; the committed ADR 0084 one stands in
+        try:
+            r = self.result(online=self.online(issues=[bot_issue()], runs=[cleanup_run()]), checks=self.ready_checks())
+        finally:
+            R.HEQK_ADR = old
+        bad = [(c["id"], c["status"], c["note"]) for d in r["dimensions"] for c in d["checks"] if c["status"] != R.CURRENT]
+        self.assertEqual(bad, [])
+        self.assertEqual((r["state"], r["exit"]), (R.READY, 0))
+        self.assertTrue(all(v["allowed"] for v in r["task_types"].values()))
+        for d in r["dimensions"]:
+            for c in d["checks"]:
+                self.assertTrue(c["evidence"], c)
+                self.assertTrue(c["expires"], c)
+
+    def test_successful_merges_with_a_stale_archive_is_restricted(self):
+        """The record holds many merged factory changes, but the newest weekly archive is older than 8 days."""
+        for i in range(5):
+            b = self.build().job("judge", [GUARD, EVAL["docs-fix"]]).job("regate", [G0]) \
+                .job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
+                                    attrs={"url": f"https://github.com/o/r/pull/{20 + i}"}, ins=[PATCH])])
+            write_append(self.archived(b), b)
+        self.index("2026-12-01")
+        r = self.result()
+        self.assertEqual(self.status(r, "human-decision")["status"], R.CURRENT)
+        fresh = self.status(r, "archive-fresh")
+        self.assertEqual(fresh["status"], R.EXPIRED)
+        self.assertEqual(fresh["expires"], "2026-12-09T00:00:00Z")
+        self.assertEqual(r["state"], R.RESTRICTED)
+        self.assertIn("expired: evidence/archive-fresh", r["why"])
+
+    def test_failed_archive_check_is_blocked(self):
+        self.full()
+        b = self.build().job("judge", [GUARD])
+        d = self.archived(b)
+        os.makedirs(os.path.join(d, "files"))
+        with open(os.path.join(d, "files", "0" * 64), "w") as f:
+            f.write("not the bytes its name says")
+        r = self.result()
+        self.assertEqual(self.status(r, "archive-check")["status"], R.FAILED)
+        self.assertIn("do not match its name", self.status(r, "archive-check")["evidence"])
+        self.assertEqual((r["state"], r["exit"]), (R.BLOCKED, 20))
+        self.assertFalse(any(v["allowed"] for v in r["task_types"].values()))
+
+    def test_installed_index_names_are_not_archive_problems(self):
+        self.full()
+        self.assertEqual(self.status(self.result(), "archive-check")["status"], R.CURRENT)
+
+    def test_checkpoint_that_does_not_verify_is_blocked(self):
+        self.full()
+        self.verify_rc = 1
+        r = self.result()
+        self.assertEqual(self.status(r, "checkpoint-verify")["status"], R.FAILED)
+        self.assertEqual(r["state"], R.BLOCKED)
+
+    def test_failed_tamper_drill_is_blocked(self):
+        self.full()
+        self.drill(fail=("gate-tampers-late",))
+        r = self.result()
+        self.assertEqual(self.status(r, "tamper-drills")["status"], R.FAILED)
+        self.assertEqual(r["state"], R.BLOCKED)
+
+    def test_invalid_trace_in_the_store_is_blocked(self):
+        self.full()
+        with open(os.path.join(self.traces, "0099-bad.jsonl"), "w") as f:
+            f.write('{"not": "an event"}\n')
+        r = self.result()
+        self.assertEqual(self.status(r, "trace-store-valid")["status"], R.FAILED)
+        self.assertEqual(r["state"], R.BLOCKED)
+        self.assertTrue(r["left_out"])
+
+    def test_failed_reliability_check_is_restricted_not_blocked(self):
+        self.full()
+        self.drill(fail=("success",))
+        r = self.result()
+        self.assertEqual(self.status(r, "drill-suite")["status"], R.FAILED)
+        self.assertEqual(r["state"], R.RESTRICTED)
+
+    def test_failed_scheduled_cleanup_online(self):
+        r = self.result(online=self.online(runs=[cleanup_run("failure")]))
+        self.assertEqual(self.status(r, "scheduled-cleanup")["status"], R.FAILED)
+        self.assertEqual(r["state"], R.RESTRICTED)
+
+
+class Expiry(Base):
+    def test_checkpoint_expires_45_days_after_its_month(self):
+        self.checkpoint(0, "2026-10")    # month ends 2026-11-01: expires 2026-12-16
+        c = self.status(self.result(), "checkpoint-verify")
+        self.assertEqual((c["status"], c["expires"]), (R.EXPIRED, "2026-12-16T00:00:00Z"))
+        self.checkpoint(0, "2026-11")
+        c = self.status(self.result(), "checkpoint-verify")
+        self.assertEqual((c["status"], c["expires"]), (R.CURRENT, "2027-01-15T00:00:00Z"))
+
+    def test_unsigned_checkpoint_is_missing(self):
+        self.checkpoint(3)
+        self.assertEqual(self.status(self.result(), "checkpoint-verify")["status"], R.MISSING)
+
+    def test_evaluator_isolation_expires_after_30_days(self):
+        self.archived(self.build().job("judge", [GUARD, EVAL["docs-fix"]]).job("regate", [G0]))
+        self.assertEqual(self.status(self.result(), "evaluator-isolation")["status"], R.CURRENT)
+        later = NOW + datetime.timedelta(days=30)
+        c = self.status(self.result(now=later), "evaluator-isolation")
+        self.assertEqual(c["status"], R.EXPIRED)
+        self.assertTrue(c["evidence"])
+
+    def test_regate_before_judge_is_failed_and_blocked(self):
+        self.archived(self.build().job("regate", [G0]).job("judge", [GUARD, EVAL["docs-fix"]]))
+        r = self.result()
+        self.assertEqual(self.status(r, "evaluator-isolation")["status"], R.FAILED)
+        self.assertEqual(r["state"], R.BLOCKED)
+
+    def test_fixture_outside_judge_after_s1_is_failed(self):
+        self.archived(self.build().job("regate", [GUARD, EVAL["docs-fix"]]))   # Builder's clock: 2026-12-20
+        self.assertEqual(self.status(self.result(), "evaluator-isolation")["status"], R.FAILED)
+
+    def test_committed_pre_s1_traces_are_not_a_contradiction(self):
+        for f in sorted(os.listdir(R.TRACES)):
+            if f.endswith(".jsonl"):
+                shutil.copy(os.path.join(R.TRACES, f), self.traces)
+        r = self.result(now=datetime.datetime(2026, 12, 16))
+        self.assertEqual(self.status(r, "evaluator-isolation")["status"], R.MISSING)
+        types = r["task_types"]
+        self.assertEqual([t for t, v in types.items() if v["allowed"]], ["docs-fix", "mc-ui-fix", "cleanup"])
+        self.assertIn("no trusted evaluation fixture", types["heal"]["why"])
+
+    def test_drill_log_expires_after_14_days(self):
+        self.drill(mtime=NOW - datetime.timedelta(days=15))
+        c = self.status(self.result(), "limit-drills")
+        self.assertEqual(c["status"], R.EXPIRED)
+
+    def test_drill_older_than_the_workflow_is_expired(self):
+        self.drill()
+        self.wf_changed = (NOW - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        c = self.status(self.result(), "tamper-drills")
+        self.assertEqual(c["status"], R.EXPIRED)
+        self.assertIn("changed after the drill", c["note"])
+
+    def test_partial_drill_log_is_missing(self):
+        self.drill(summary=False)
+        self.assertEqual(self.status(self.result(), "drill-suite")["status"], R.MISSING)
+
+    def test_type_allowance_expires(self):
+        self.archived(self.build(typ="docs-fix").job("judge", [GUARD, EVAL["docs-fix"]]))
+        r = self.result()
+        self.assertTrue(r["task_types"]["docs-fix"]["allowed"])
+        self.assertFalse(r["task_types"]["mc-ui-fix"]["allowed"])
+        r = self.result(now=NOW + datetime.timedelta(days=31))
+        self.assertFalse(r["task_types"]["docs-fix"]["allowed"])
+        self.assertIn("expired", r["task_types"]["docs-fix"]["why"])
+
+    def test_type_without_its_fixture_on_disk_never_runs(self):
+        self.archived(self.build(typ="cleanup").job("judge", [GUARD, EVAL["cleanup"]]))
+        os.unlink(os.path.join(self.evals, "cleanup.py"))
+        self.assertFalse(self.result()["task_types"]["cleanup"]["allowed"])
+
+    def test_metal_without_provenance_is_missing(self):
+        self.metal(firmware=None, image_digest=None)
+        r = self.result()
+        self.assertEqual(self.status(r, "metal-trace")["status"], R.CURRENT)
+        c = self.status(r, "metal-provenance")
+        self.assertEqual(c["status"], R.MISSING)
+        self.assertIn("firmware, image_digest", c["note"])
+
+    def test_metrics_issue_online_and_expiry(self):
+        c = self.status(self.result(online=self.online(issues=[bot_issue()])), "metrics-report")
+        self.assertEqual((c["status"], c["expires"]), (R.CURRENT, "2027-01-15T06:00:00Z"))
+        forged = dict(bot_issue(), login="someone")
+        self.assertEqual(self.status(self.result(online=self.online(issues=[forged])), "metrics-report")["status"],
+                         R.MISSING)
+        self.assertEqual(self.status(self.result(), "metrics-report")["status"], R.MISSING)   # offline
+
+
+class Cli(Base):
+    def test_exit_codes_and_json(self):
+        import io
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = R.main(["check", "--offline", "--json", "--now", "2026-12-22T12:00:00Z", "--archive", self.archive,
+                         "--traces", self.traces, "--decisions", self.decisions])
+        self.assertEqual(rc, 10)
+        doc = json.loads(out.getvalue())
+        self.assertEqual((doc["state"], doc["mode"]), (R.RESTRICTED, "offline"))
+        self.assertEqual([d["dimension"] for d in doc["dimensions"]], [d for d, _ in R.DIMENSIONS])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(R.main(["check", "--now", "yesterday"]), 2)
+            self.assertEqual(R.main(["check", "--bogus"]), 2)
+
+    def test_thresholds_are_in_the_docs(self):
+        with open(os.path.join(R.ROOT, "docs", "factory", "README.md"), encoding="utf-8") as f:
+            doc = f.read()
+        for cid, days in R.EXPIRY.items():
+            self.assertIn(f"`{cid}`", doc)
+            self.assertIn(f"| `{cid}` | {days if days is not None else 'checked now'} |", doc)
+
+
+class Metrics(Base):
+    def test_section_after_gaps_seen_live(self):
+        text = metrics.report("2026-12", {}, [], [], REPO, liveness=[],
+                              readiness=lambda: R.check(self.evidence()))
+        self.assertIn("## 8. Factory readiness", text)
+        self.assertLess(text.index("## 7. Gaps seen live"), text.index("## 8. Factory readiness"))
+        self.assertIn("state: **Restricted**", text)
+
+    def test_error_says_not_checked(self):
+        def boom():
+            raise OSError("x")
+        text = metrics.report("2026-12", {}, [], [], REPO, liveness=[], readiness=boom)
+        self.assertIn("## 8. Factory readiness\n- not checked (OSError)", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
