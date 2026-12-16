@@ -316,6 +316,38 @@ signature. Each link is marked observed, reconstructed or missing (ADR 0085 D8);
 merge and a metal run on that commit, with every link observed; and a session-written change shows its session
 reference without any session content in the repository.
 
+## Amendment A3: approvals bound to the patch, and evidence that outlives a history rewrite (🟡 Proposed 2026-12-16)
+
+Two changes the operator's VAE v1 acceptance list (2026-12-16) asked to be recorded as decisions rather than left
+in code and runbooks.
+
+**A3.1 `human.approved`.** The closed event list gains `human.approved`: one per pull-request review whose state is
+`APPROVED`, written by the archive's `decisions` step before the `human.merged` of that pull request. Actor
+`person:<login>` (`bot:<login>` for a bot account), `occurred_at` the review's time, `attrs` `{pr, review_id,
+commit}`, where `commit` is the commit the review was given on. `human.merged` then also states `head_commit`,
+`approved_commit` (the newest approval's commit, or null) and `approved_matches_head` (true only when the approved
+commit is the one merged; false when the pull request changed after approval; null when nobody approved). A
+review list that cannot be read writes nothing for that pull request, so a missing approval never reads as
+"merged without approval". An approval is a person's act on a patch; it is never a `decision.accepted` (ADR 0088
+D2). Built in #2548 (VAE v1 M7); this amendment puts the name where D2 requires it.
+
+**A3.2 Recorded evidence is immutable, including across history rewrites.** A trace, an archived `append.jsonl`,
+an archive index and a signed checkpoint record what was observed at the time, with the commit ids that existed at
+the time. A rewrite of the repository's history (as on 2026-12-14, ADR 0086) **never** authorises editing any of
+them: their bytes and hash chains stay as written. Instead:
+- the rewrite publishes a mapping from each recorded commit id that changed to its new id, beside the traces
+  (`docs/factory/traces/README.md`, "Commit IDs from before the 2026-12-14 history rewrite", is the first);
+- the rewritten history is the current source of truth for the code; the traces stay the source of truth for what
+  happened;
+- a tool that follows a recorded commit id (`trace.py lineage`, the archive, liveness) must report a recorded id
+  that no longer exists as missing, never as invalid, and must never substitute a mapped id silently (a
+  requirement on those tools; not yet checked against them);
+- whether to rewrite history at all stays an operator decision (Red), taken on its own merits; this amendment only
+  fixes what a rewrite may not touch.
+
+**Done when:** the operator merges this amendment. The test that reads the closed list
+(`tools/factory/tests/test_trace.py`) then reads `human.approved` from A3.1 instead of an "awaiting the ADR" list.
+
 ## Consequences
 
 - **+** Every run becomes explainable from its own records: inputs, outputs, checks, provider transfers, cost
