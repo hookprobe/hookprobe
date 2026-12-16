@@ -3,9 +3,11 @@
 
 A **checkpoint** is one file per month, `<YYYY-MM>.json`, that names every trace archived for that month under
 `docs/factory/traces/archive/<YYYY-MM>/` (the store of ADR 0085 A1.1): each trace id, its head digest (ADR 0085 D7), the sha256 of its
-`trace.jsonl`, of every file under its `files/` and of any `append.jsonl`, plus the sha256 of the previous month's
-checkpoint (`prev`, `null` for the first), so the checkpoints form a chain. It is canonical JSON (sorted keys, no
-optional whitespace), schema `hookprobe.factory.checkpoint/1`, written by
+`trace.jsonl`, of every file under its `files/` and of any `append.jsonl`, the sha256 of every other file of the
+month directory (the weekly indexes), the repository, the id of the key that signs it (`key_id`), plus the sha256 of
+the previous month's checkpoint (`prev`, `null` for the first), so the checkpoints form a chain. It is canonical
+JSON (sorted keys, no optional whitespace, ASCII), schema `hookprobe.factory.checkpoint/2` (schema 1 had no
+repository, key id or trace path; none was ever committed and it is not verified), written by
 [`tools/factory/checkpoint.py`](../../../../tools/factory/checkpoint.py).
 
 The operator signs each checkpoint **offline** with the project's hybrid scheme (Ed25519 + SLH-DSA-SHA2-128s), and
@@ -25,47 +27,21 @@ That the archive is what the operator saw and signed that month: a replaced trac
 checkpoint fails. It does not prove a trace was true when it was emitted (ADR 0085 D7's chain and the producers'
 own honesty carry that), and nothing between a run and the monthly signature is signed.
 
+## Keys
+
+`keys/<key id>/checkpoint_ed.pk` and `keys/<key id>/checkpoint_slh.pk` are the public keys; the key id is
+`sha256("hookprobe.factory.checkpoint-key/1\0" || checkpoint_ed.pk || checkpoint_slh.pk)` in hex
+(`checkpoint.py key-id DIR`). `keys/revoked.json` lists revoked keys and the month each stops counting from. No
+private key is ever here.
+
 ## Making a checkpoint (the operator, offline)
 
-The private keys **never** enter this repository, CI, or a GitHub secret. A key in CI could sign anything,
-including a forged archive.
-
-Once, on an offline machine:
-
-```sh
-# build the signer from a reviewed checkout
-cd os/build/heqk-sign && cargo +stable build --release --locked
-# write the key pair into a directory of its own (never a boot keydir), on offline storage
-./target/release/heqk-sign checkpoint-keygen /media/offline/factory-checkpoint-key
-```
-
-Commit only the two public keys, `checkpoint_ed.pk` and `checkpoint_slh.pk`, to `keys/` here, in a reviewed pull
-request. The `.sk` files stay on the offline storage.
-
-Each month, after that month's archive pull requests are merged (and, ideally, its runs' pull requests decided: the
-archive never changes a checkpointed month, so a decision that comes later is named in the archive's index, not
-appended; [../README.md](../README.md#the-archive-archive)):
-
-```sh
-# on a checkout of main, online: build the checkpoint and check the chain
-python3 -I tools/factory/checkpoint.py build --month 2026-12 \
-    --archive docs/factory/traces/archive \
-    --prev none \
-    --out docs/factory/traces/checkpoints/2026-12.json      # later months: --prev <the previous month's .json>
-python3 -I tools/factory/checkpoint.py chain docs/factory/traces/checkpoints
-
-# carry 2026-12.json to the offline machine, read it, and sign it there
-heqk-sign checkpoint-sign /media/offline/factory-checkpoint-key 2026-12.json 2026-12.ed.sig 2026-12.pq.sig
-
-# carry the two .sig files back, then verify against the committed public keys
-python3 -I tools/factory/checkpoint.py verify --checkpoint docs/factory/traces/checkpoints/2026-12.json \
-    --archive docs/factory/traces/archive --heqk-sign os/build/heqk-sign/target/release/heqk-sign
-```
-
-Commit `<YYYY-MM>.json` and its two `.sig` files in a reviewed pull request. `verify` exits 0 only when the archive
-rebuilds to the same bytes **and** both signatures verify; 1 on a mismatch or a bad or half-present signature; 2
-when it cannot check (no `heqk-sign`, no public keys); 3 (`UNSIGNED`) when the archive matches but there is no
-signature. `verify` checks a checkpoint's contents and signatures; `chain` checks the `prev` links.
+The runbook (generate the key offline, commit the public keys, sign, verify, rotate, revoke) is in
+[../../README.md](../../README.md#runbook-the-checkpoint-key-the-operator). `verify` exits 0 only when the archive
+rebuilds to the same bytes **and** both signatures verify with the key the checkpoint names; 1 on any mismatch or
+an unknown, mismatched or revoked key; 2 when it cannot check here (no `heqk-sign`, no key directory); 3
+(`UNSIGNED`) when the archive matches but there is no signature. `verify` checks a checkpoint's contents and
+signatures; `chain` checks the `prev` links.
 
 Note: ADR 0085 A1.2 names the verifier `trace.py verify --checkpoint`. It is `tools/factory/checkpoint.py` so that
 it could be built beside the other trace work; the behaviour is the one the amendment describes.

@@ -951,18 +951,150 @@ trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `tu
 The monthly report carries the offline result as section 7, "Gaps seen live". Tests:
 `tools/factory/tests/test_liveness.py`.
 
+## Factory readiness (phase 12)
+
+**Built 2026-12-16, not wired into any workflow.** `tools/factory/readiness.py` says whether the factory may run,
+from recent evidence with an expiry (row R of [gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md),
+section 7). There is no status field anyone maintains: every check is computed on each run.
+
+    python3 -I tools/factory/readiness.py check --offline                        # files only
+    python3 -I tools/factory/readiness.py check                                  # adds read-only gh (issues, runs)
+    tools/factory/drill.sh > /tmp/drill.log
+    python3 -I tools/factory/readiness.py check --drill-log /tmp/drill.log [--json] [--now 2026-12-22T12:00:00Z]
+
+**Statuses.** `current`: the evidence is named (a trace id and event, a run, an issue, a file) and younger than
+its expiry. `expired`: the newest evidence is older than its expiry. `missing`: nothing in the record shows it (or
+it needs GitHub and `--offline` was given). `failed`: the record contradicts it. A check that is a property of the
+store (`checked now`) has no age. Evidence is read as `liveness.py` reads it: reconstructed and `not_recorded`
+events never count, and a trace file that does not validate is never read (it fails `trace-store-valid`).
+
+**States and exit codes.** **Blocked** (exit 20): a `failed` check in *security* or *evidence*: the evidence
+itself cannot be trusted; no task type runs. **Restricted** (exit 10): any check `missing` or `expired`, or
+`failed` in another dimension; only the task types whose own evidence is current may run: `docs-fix`,
+`mc-ui-fix` and `cleanup` each need a live `gate.ran` of their trusted evaluation fixture (`gate:eval:<type>`,
+a verdict either way: a rejection also shows the fixture judging) younger than `type-eval`, and their type file
+and fixture on disk; `heal` has no evaluation fixture and never runs under Restricted. With nothing qualifying the
+output says "none". **Ready** (exit 0): every check current; every task type may run. Exit 2: bad arguments.
+
+Merged pull requests alone never make anything current: the person's decision is read from the archive
+(`human.merged`/`human.closed` in `append.jsonl`), and the archive's freshness and integrity are their own checks
+(a history of merges with an 8-day-old archive is Restricted; an archive file whose bytes do not match its name is
+Blocked; both are tests).
+
+| Dimension | Check | Expiry (days) | Evidence |
+|---|---|---|---|
+| security | `evaluator-isolation` | 30 | a `judge` job's eval `gate.ran`, the judge ended before `regate` started (S1). Failed: `regate` started first, or after 2026-12-15 the fixture ran in another job |
+| security | `tamper-drills` | 14 | drill log: `gate-tampers-fixture`, `gate-tampers-late` PASS. Failed: either FAIL |
+| security | `trace-store-valid` | checked now | every trace file (archive, committed, decisions) validates. Failed: one does not |
+| credentials | `credential-drills` | 14 | drill log: `blocked-no-key`, `gateway-no-token`, `gateway-token-leak`, `blocked-unauthorised` |
+| credentials | `checkpoint-keys` | checked now | `traces/checkpoints/keys/checkpoint_ed.pk` and `checkpoint_slh.pk` committed (A4) |
+| execution | `factory-run` | 30 | a live factory `run.ended` |
+| execution | `limit-drills` | 14 | drill log: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend` |
+| execution | `kill-switch` | 90 | a live `run.blocked` whose reason names the kill switch (phase 10) |
+| traceability | `factory-trace-archived` | 14 | an archived factory or heal trace (A3) |
+| traceability | `ci-trace` | 14 | a trace of kind `ci` (A1) |
+| evidence | `archive-fresh` | 8 | the newest `archive/<YYYY-MM>/index-<date>.jsonl` (by its date) |
+| evidence | `archive-check` | checked now | `archive.py verify` over the installed archive: every trace valid, every file matching its digest, index lines JSON, appends beside their trace |
+| evidence | `checkpoint-verify` | 45 | `checkpoint.py verify` exit 0 on the newest checkpoint, counted from the end of its month. Failed: exit 1; unsigned or not verifiable here: missing |
+| governance | `human-decision` | 30 | `human.merged`/`human.closed` in an archived `append.jsonl` (O5) |
+| governance | `approval-binding` | 30 | `human.approved` with its `commit_id` (phase 10, M7) |
+| governance | `metrics-report` | 45 | online: the newest `factory-metrics` issue written by `github-actions[bot]`, from its creation (E5) |
+| recovery | `heal-loop` | 90 | a heal trace with `model.request`, then `pr.opened` (E1) |
+| recovery | `recovery-drills` | 14 | drill log: `trace-upload-lost`, `review-crash`, `claim-issue-unreadable`, `blocked-overlap-unreadable` |
+| reliability | `drill-suite` | 14 | drill log: "N passed, 0 failed" and the self-test noticing every broken workflow. Failed: otherwise |
+| reliability | `scheduled-cleanup` | 8 | online: the newest completed scheduled `factory-cleanup.yml` run succeeded (E4). Failed: it did not |
+| hardware | `metal-trace` | 30 | a metal `gate.ran` (`metal-emit`) |
+| hardware | `metal-provenance` | 30 | that event with `device`, `board_revision`, `firmware`, `image_digest` recorded (phase 9, M5) |
+| decisions | `decision-trace` | 90 | a valid decision trace (ADR 0088), from its newest event |
+| decisions | `heqk-decision` | checked now | ADR 0047's decision trace (phase 8, M4) |
+| (per type) | `type-eval` | 30 | the type's newest live eval `gate.ran` (Restricted allowance) |
+
+The table is `EXPIRY` at the top of `readiness.py`; `tests/test_readiness.py` fails when the two differ. A drill
+log is dated by its file's modification time and is `expired` once `.github/workflows/factory.yml` changed after
+it (git). The drill is local, so the monthly report (which has no drill log) always shows the drill checks missing.
+
+**How a claim job would read it (not wired yet; a later, reviewed workflow change):** run
+`python3 -I tools/factory/readiness.py check --offline --json` from the trusted checkout before the run is
+claimed; exit 20: refuse every run (`run.blocked`, reason "factory Blocked: " and the failed checks); exit 10:
+refuse unless `task_types[<type>].allowed` is true; exit 0: proceed; any other exit: refuse. The monthly report
+carries the offline result as section 8, "Factory readiness" (`- not checked (<Error>)` when it cannot be
+computed). Tests: `tools/factory/tests/test_readiness.py`.
+
 ## Signed checkpoints (ADR 0085 A1.2)
 
-**Built 2026-12-15; not yet signed by the operator.** A monthly checkpoint names every archived trace of the month
-(its id, head digest, and the sha256 of its `trace.jsonl`, `files/` and `append.jsonl`) and the sha256 of the
-previous checkpoint, so a wholesale replacement of a trace and its digest (gap A4) fails. The operator signs it
-offline with `heqk-sign checkpoint-sign`: Ed25519 + SLH-DSA-SHA2-128s under the context
-`HOOKPROBE-FACTORY-CHECKPOINT-v1`, with a key pair of its own (`checkpoint_ed.*`, `checkpoint_slh.*`), never the boot
-key or `HEQK-BOOT-v1`. `tools/factory/checkpoint.py` builds (`build`), checks (`verify`: rebuild, byte compare, then
-`heqk-sign checkpoint-verify`) and chains (`chain`) them; a checkpoint without signatures is reported `UNSIGNED`
-(exit 3), never valid. The checkpoint key has not been generated and no checkpoint is committed yet; the offline
-procedure is in [traces/checkpoints/README.md](traces/checkpoints/README.md). The archive it reads
-is `docs/factory/traces/archive/` (ADR 0085 A1.1, below).
+**Built 2026-12-15, hardened 2026-12-16; not yet signed by the operator.** A monthly checkpoint names every archived
+trace of the month (its id, path, head digest, and the sha256 of its `trace.jsonl`, `files/` and `append.jsonl`),
+the sha256 of every other file of the month directory (the weekly indexes), the repository, the id of the key that
+signs it and the sha256 of the previous checkpoint, so a wholesale replacement of a trace and its digest (gap A4)
+fails. It is canonical JSON, schema `hookprobe.factory.checkpoint/2`, with nothing of the host in it (no time, no
+absolute path, ASCII names only): the same archive month always gives the same bytes. The operator signs it offline
+with `heqk-sign checkpoint-sign`: Ed25519 + SLH-DSA-SHA2-128s under the context `HOOKPROBE-FACTORY-CHECKPOINT-v1`,
+with a key pair of its own (`checkpoint_ed.*`, `checkpoint_slh.*`), never the boot key or `HEQK-BOOT-v1`.
+`tools/factory/checkpoint.py` builds (`build`), checks (`verify`: rebuild, byte compare, file name's month,
+repository, key, then `heqk-sign checkpoint-verify`), chains (`chain`) and names keys (`key-id`). The checkpoint key
+has not been generated and no checkpoint is committed yet. The archive it reads is `docs/factory/traces/archive/`
+(ADR 0085 A1.1, below); the format is in [traces/checkpoints/README.md](traces/checkpoints/README.md).
+
+**Keys.** A key id is `sha256("hookprobe.factory.checkpoint-key/1\0" || checkpoint_ed.pk || checkpoint_slh.pk)` in
+hex, so it names the two public keys and two key pairs never share one. The public keys live at
+`docs/factory/traces/checkpoints/keys/<key id>/`; a signed checkpoint names its key, and `verify` uses that key
+only: an id with no directory, a directory whose keys do not hash to its name, and a key revoked for that month
+(`keys/revoked.json`) all FAIL. Old public keys are never removed, so old checkpoints keep verifying after a
+rotation.
+
+**`verify` exit codes** (liveness.py rule A4 reads them): 0 the archive matches and both signatures verify; 1 FAIL
+(a mismatch, a bad or half-present signature, an unknown, mismatched or revoked key, a checkpoint under another
+month's name or of another repository, an unknown schema); 2 present but not verifiable here (no `heqk-sign`, no
+key directory); 3 `UNSIGNED`, never valid.
+
+### Runbook: the checkpoint key (the operator)
+
+The private keys **never** enter this repository, a pull request, CI or a GitHub secret: a key CI can use signs a
+forged archive as readily as a real one (ADR 0085 A1.2 rejects it). If the operator ever decides signing should run
+in CI, that is a new decision with its own review, not a change to this runbook.
+
+1. **Generate, once, offline.** On a machine with no network, from a reviewed checkout:
+
+       cd os/build/heqk-sign && cargo +stable build --release --locked
+       ./target/release/heqk-sign checkpoint-keygen /media/offline/factory-checkpoint-key-1
+       python3 -I tools/factory/checkpoint.py key-id /media/offline/factory-checkpoint-key-1    # prints the id
+
+   The directory must be new and of its own (keygen refuses an existing key and a boot or attestation key
+   directory). The two `.sk` files (mode 0600) stay on the offline medium; keep a second copy on another offline
+   medium. Write the key id down with the medium.
+2. **Commit only the public keys.** Copy `checkpoint_ed.pk` and `checkpoint_slh.pk` (never a `.sk`) to
+   `docs/factory/traces/checkpoints/keys/<key id>/`, check `checkpoint.py key-id` on that directory prints the same
+   id, and merge it in a reviewed pull request.
+3. **Sign a month** (the first: December 2026), once the month's archive pull requests are merged:
+
+       python3 -I tools/factory/checkpoint.py build --month 2026-12 --archive docs/factory/traces/archive \
+           --prev none --key-id <key id> --out docs/factory/traces/checkpoints/2026-12.json
+       python3 -I tools/factory/checkpoint.py chain docs/factory/traces/checkpoints
+       # carry 2026-12.json to the offline machine, read it, sign it there:
+       heqk-sign checkpoint-sign /media/offline/factory-checkpoint-key-1 2026-12.json 2026-12.ed.sig 2026-12.pq.sig
+
+   Later months pass `--prev docs/factory/traces/checkpoints/<the previous month>.json`. `build` refuses an existing
+   checkpoint with different bytes unless `--force`, and never replaces a signed one.
+4. **Verify** (exit 0 and `OK` only), then commit the `.json` and its two `.sig` files in a reviewed pull request:
+
+       python3 -I tools/factory/checkpoint.py verify --checkpoint docs/factory/traces/checkpoints/2026-12.json \
+           --archive docs/factory/traces/archive --heqk-sign os/build/heqk-sign/target/release/heqk-sign
+       python3 -I tools/factory/liveness.py check --offline        # A4 reads "seen"
+
+5. **Rotate** (planned, e.g. yearly or when the medium changes): generate a new key as in step 1 into a new
+   directory, commit its public keys under their own id (step 2), and sign the **next** month with `--key-id <new
+   id>`. Leave the old key directory in the repository; the old checkpoints keep verifying with it. Destroy the old
+   `.sk` files once the new key has signed a month that verifies.
+6. **Revoke** (a `.sk` lost, copied or suspected): stop signing with it, rotate (step 5), and add to
+   `docs/factory/traces/checkpoints/keys/revoked.json`
+
+       {"revoked": [{"key_id": "<id>", "from_month": "YYYY-MM", "reason": "..."}]}
+
+   where `from_month` is the first month the key can no longer be trusted for (the month of the suspected exposure,
+   or earlier if unsure). Every checkpoint of that month or later that names the key then FAILs; re-sign those
+   months with the new key (remove the old `.sig` files yourself in the same reviewed pull request: `build` never
+   replaces a signed file). Earlier checkpoints stay valid because git history shows they were committed before the
+   exposure; if that is in doubt, set `from_month` to the key's first month and re-sign everything.
 
 ## The trace archive (ADR 0085 A1.1, A1.3, A2.2)
 
@@ -1037,8 +1169,9 @@ with `lineage` observing the CI gates and the run on the merge commit from an ar
 **Tools built 2026-12-15; wired 2026-12-16** (a step that never fails its job, after the gates):
 `ci.yml` (g0, g1, g3, g4: `out/ci/trace/` in each job's `gates-*` artifact), `release.yml` (the gates job),
 `arm-gates.yml` (one trace per results file), `nightly.yml` (the `cortex` job, artifact `nightly-traces`) and
-`metal.yml` (`metal-emit`: the bench does not report device, board revision, firmware or image digest yet, so each is
-`not_recorded`). Also wired: `build-heqk.yml`'s QEMU job (after `validate.sh`, a step writes a one-gate
+`metal.yml` (`metal-emit`: the runner fills the kernel commit, g6's window, the log digest and the fixture; the bench
+does not report device, board revision, firmware, image digest, operator or substrate yet, so each is `not_recorded`;
+see "Metal provenance" below). Also wired: `build-heqk.yml`'s QEMU job (after `validate.sh`, a step writes a one-gate
 `gate-results.json` from the validate step's outcome, then `ci-emit`; artifact `heqk-qemu-trace`) and the release
 candidate (`release-emit`; artifact `release-trace`). The weekly archive collects these traces (see "The trace
 archive" above, built 2026-12-16), so `lineage` reads them once an archive pull request is merged.
@@ -1078,7 +1211,7 @@ request (the workflow is path-filtered, so a merged pull request it never ran on
 | Command | What it does |
 |---|---|
 | `trace.py ci-emit --results out/ci/gate-results.json --out DIR [--workflow W --run-id N --repo R --sha S --pr N]` | A2.2: a run of kind `ci` in `DIR/trace.jsonl`: `run.claimed` with `attrs.subject` (`{commits, pr}`, A2.1), one `gate.ran` per gate with the substrate from `GATE_SUBSTRATE` (a gate in no map, such as g6, claims none and says so in `attrs.substrate_unclaimed`, D9), and `run.ended`. Defaults come from GitHub's variables (`GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_WORKFLOW`, `GITHUB_SHA`, `GITHUB_REF`, the event file: a pull request run is about its head commit). Correlated `change:<pr>`, else `commit:<sha>`. Writes only a trace that validates; always exits 0 |
-| `trace.py metal-emit --bench FILE --out DIR [same options]` | A2.3: a run of kind `metal` whose `gate.ran` has `substrate: metal` and the bench's `device`, `board_revision`, `firmware`, `image_digest` (and `result`, optional `gate`, default g6). A field the bench does not report is `not_recorded` for that field and listed in `attrs.not_recorded`, never guessed. Always exits 0 |
+| `trace.py metal-emit --bench FILE --out DIR [same options] [--results F --log F --artifact NAME --fixture F]` | A2.3 with phase 9: a run of kind `metal` whose `gate.ran` has `substrate: metal` and every `METAL_FIELDS` key (`device`, `board_revision`, `firmware`, `image_digest`, `kernel_commit`, `fixture`, `operator`, `started_at`, `ended_at`, `raw_evidence`, `metal_substrate`, `hardware_id`) from the bench's report, else from what the runner knows (`--results`, `--log`, `--artifact`, `--fixture`, the subject commit), with `attrs.recorded_by`. A field nobody reported is `not_recorded` and listed in `attrs.not_recorded`, never guessed. A bench that says QEMU gets nothing written. Always exits 0 |
 | `trace.py session-ref --session-dir .claude/cortex/sessions (--latest \| --trace-id T)` | A2.4: prints `Session trace: session:<id> sha256:<head>` for a local session trace that validates, for pasting into a pull request body. Exit 2 and a reason when there is none or it does not validate |
 | `trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo --sha --tag]` | A2.3: the candidate as a run of kind `release` (above). Writes only a trace that validates; always exits 0 |
 | `trace.py release-signed --name N --sha256 H --key-id K... --signature-digest sha256:H... --login L --run-id N --repo R --sha S [--tag T] --out FILE` | A2.3: the operator's signing as one `artifact.signed` (above). Exit 2 and a reason on refused input |
@@ -1090,6 +1223,23 @@ commit); `artifact.built` (`name`, `sha256`, `size`) and `artifact.signed` (acto
 `sha256`, `key_ids`, `signatures` as sha256 digests: it records the operator's signing, it does not perform it).
 The factory's own `run.claimed` sets no subject yet (it knows no pull request at the claim; its `pr.opened` already
 names the pull request). Tests: `tools/factory/tests/test_trace_identity.py`.
+
+### Metal provenance (phase 9, M5)
+
+**Built 2026-12-16, not yet seen live** (the metal bench runner is opt-in, `METAL_BENCH_RUNNER`). Every metal result
+states where it ran: substrate (`metal:cm5`), board and revision, firmware, image digest, kernel commit, fixture,
+operator, start and end, the raw evidence's digest and location, and a salted hash of the board's identifier (never
+a serial number or MAC in clear). A value nobody reported is `not_recorded`. `metal.yml` fills the kernel commit,
+g6's window, the g6 log's digest and the fixture; the rest waits on the bench, a kernel-side change. Fields, rules,
+the hashing and the request to forward to the kernel/metal session:
+[metal-provenance.md](metal-provenance.md).
+
+QEMU never stands in for metal: `validate` refuses a `gate.ran` on substrate `qemu` or by a QEMU actor inside a metal
+run, and any metal claim naming QEMU; `metal-emit` writes nothing when the bench says QEMU. The run page draws a
+"Substrate and hardware" table per metal result with each unrecorded field as a gap; the explorer has a "Substrate
+and hardware" column (for a metal result: substrate, board, revision, firmware, image and kernel in short, gaps
+drawn; for any other run only the substrate each gate claims, `host: g0`, `qemu: g2`); `lineage`'s metal link prints
+the same short form and the unrecorded fields. Tests: `tools/factory/tests/test_metal_provenance.py`.
 
 ### The session trace (A2.4, decision D12 option a)
 
@@ -1125,10 +1275,17 @@ operator's Claude Code session created, in this envelope, on the operator's mach
   a prefix of it that validates has the stated head (the trace grows after the line is written; an edited trace no
   longer matches and stays `referenced`).
 
-**Not part of the session trace:** the older Product Cortex hook (`.claude/hooks/cortex-emit.sh` and
-`cortex_emit.py`, ADR 0013) is unchanged. Its `intent` mode (`UserPromptSubmit`) still writes the prompt text, and
-its `gate`/`redgate` modes parts of command lines, to the local, git-ignored `.claude/cortex/events.jsonl`. Whether
-to keep it is the operator's call. Tests: `tools/factory/tests/test_session_trace.py`.
+**The older Product Cortex hook** (`.claude/hooks/cortex-emit.sh`, `cortex_emit.py`, ADR 0013) was cut down on
+2026-12-16 to its `redgate` mode, the observe-only red-action notice ADR 0084 keeps:
+- When a Bash command matches a high-impact pattern (writing a block device, bootc install/upgrade, flashing), it
+  prints a notice. It appends one event naming the **pattern**, never the command text, to the local, git-ignored
+  `.claude/cortex/events.jsonl`.
+- **Retired:** its `intent` (prompt text), `change`, `gate` and `ingest` modes and their four settings entries.
+  Nothing read their log, and `ingest` called an evidence binary that no longer exists; the session trace covers
+  commits and pull requests.
+- **Not touched:** the existing local log. Delete it by hand if wanted.
+
+Tests: `tools/factory/tests/test_session_trace.py`.
 
 ## Decision provenance (ADR 0088)
 

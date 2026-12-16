@@ -176,8 +176,11 @@ fn a_device_that_rewrites_and_deletes_everything_loses_to_the_scheduled_snapshot
     let seen = n.core.mass_change(n.now, MASS_CHANGE).expect("a mass change");
     assert_eq!((seen.device, seen.created, seen.replaced, seen.deleted), (2, 0, OBJECTS, OBJECTS / 2));
     assert!((100..=OBJECTS).contains(&seen.objects), "{} different objects", seen.objects);
-    // The next hour is a new window.
-    assert_eq!(n.core.mass_change(n.now + 3600, MASS_CHANGE), None);
+    // It fades over the next hour, and after that hour it is gone.
+    assert_eq!(n.core.mass_change(n.now + 3600, MASS_CHANGE).map(|a| (a.device, a.objects)), Some((2, seen.objects)));
+    assert_eq!(n.core.mass_change(n.now + 3600 + 1800, seen.objects / 2).map(|a| a.objects), Some(seen.objects / 2));
+    assert_eq!(n.core.mass_change(n.now + 3600 + 1800, seen.objects / 2 + 1), None);
+    assert_eq!(n.core.mass_change(n.now + 2 * 3600, 1), None);
 
     // Then the history. The node's snapshot cannot be deleted before its time, replaced, or restored over.
     let mut c = Client::new(1);
@@ -305,4 +308,52 @@ fn one_object_saved_again_and_again_is_not_a_mass_change() {
     n.now += hsp_core::ACTIVITY_WINDOW;
     assert_eq!(put(&mut n, bad, 5, 2, 1), Ok(3));
     assert_eq!(n.core.activity(n.now).collect::<Vec<_>>(), [Activity { device: 2, created: 0, replaced: 1, deleted: 0, objects: 1 }]);
+}
+
+#[test]
+fn a_mass_change_across_the_full_hour_is_seen() {
+    // 90 objects in the last minute of an hour and 90 in the first minute of the next: no hour holds 100.
+    let run = |second: u64| {
+        let mut n = Node::new();
+        let (family, bad) = (Who(1, Volume::default()), Who(2, Volume::default()));
+        for o in 0..180 {
+            assert_eq!(put(&mut n, family, o, 0, 0), Ok(1));
+        }
+        n.now = 5 * 3600 - 60;
+        for o in 0..90 {
+            assert_eq!(put(&mut n, bad, o, 1, 9), Ok(2));
+        }
+        assert_eq!(n.core.mass_change(n.now, MASS_CHANGE), None);
+        // Before anything is counted in the new hour, the hour before still counts, less with each minute.
+        let early = n.core.mass_change(5 * 3600, 70).expect("the hour before, whole");
+        assert_eq!((early.device, early.changed()), (2, 0));
+        assert_eq!(n.core.mass_change(5 * 3600 + 1800, 50), None);
+        n.now = 5 * 3600 + second;
+        for o in 90..180 {
+            assert_eq!(put(&mut n, bad, o, 1, 9), Ok(2));
+        }
+        // What the hour shows by itself is unchanged: 90 changes, about 90 objects.
+        let a = n.core.activity(n.now).find(|a| a.device == 2).unwrap();
+        assert!(a.changed() == 90 && (75..=90).contains(&a.objects), "{a:?}");
+        (n.core.mass_change(n.now, MASS_CHANGE), a)
+    };
+    // In the first minute: both halves count, and the answer names the device with this hour's changes.
+    let (seen, a) = run(30);
+    let seen = seen.expect("a mass change across the hour");
+    assert_eq!((seen.device, seen.changed()), (2, 90));
+    assert!(seen.objects > a.objects && seen.objects <= 180, "{seen:?}");
+    // Fifty minutes later the first half has all but faded: two runs most of an hour apart are not one.
+    assert_eq!(run(50 * 60).0, None);
+
+    // A device that was busy two hours ago and not since counts for nothing.
+    let mut n = Node::new();
+    let bad = Who(2, Volume::default());
+    for o in 0..150 {
+        assert_eq!(put(&mut n, bad, o, 0, 0), Ok(1));
+        assert_eq!(put(&mut n, bad, o, 1, 9), Ok(2));
+    }
+    assert!(n.core.mass_change(n.now, MASS_CHANGE).is_some());
+    n.now = 2 * 3600 + 5;
+    assert_eq!(put(&mut n, bad, 0, 2, 7), Ok(3));
+    assert_eq!(n.core.mass_change(n.now, 2), None);
 }

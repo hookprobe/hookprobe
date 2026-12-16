@@ -131,6 +131,17 @@ def model(lines, source: str, title=None, running=None, notes=None, watching=Fal
     patches = [o.get("digest") for ev in dicts if _get(ev, "op", "name") == "patch.created"   # the patch, not its notes
                for o in (ev.get("outputs") or []) if isinstance(o, dict) and
                any(w in str(o.get("role")) for w in ("patch", "diff"))]
+    # phase 9 (M5): where each gate ran. A metal result's provenance in short, its unrecorded fields as gaps; any
+    # other gate only its D9 substrate claim, so a QEMU pass is never drawn as metal.
+    metal, substrates = [], []
+    for ev in dicts:
+        if _get(ev, "op", "name") != "gate.ran":
+            continue
+        at = ev.get("attrs") if isinstance(ev.get("attrs"), dict) else {}
+        gate = at.get("gate") or _get(ev, "actor", "id")
+        if at.get("substrate") == "metal":
+            metal.append(dict(tm.metal_brief(at), gate=gate, status=_get(ev, "op", "status")))
+        substrates.append({"gate": gate, "substrate": at.get("substrate") or "no claim (D9)"})
     reconstructed = any(ev.get("producer") == "reconstruct" for ev in dicts)
     nrec = sum(1 for ev in dicts if _get(ev, "op", "status") == "not_recorded")
     banners = []
@@ -161,7 +172,7 @@ def model(lines, source: str, title=None, running=None, notes=None, watching=Fal
                                                     for r, s in zip(running, starts)],
         "now": now - t0, "patches": patches, "lessons": lessons, "costs": costs,
         "reconstructed": reconstructed, "not_recorded": nrec, "banners": banners, "watching": watching,
-        "prs": [], "decisions": None, "decisions_read": 0, "events": events,
+        "prs": [], "decisions": None, "decisions_read": 0, "events": events, "metal": metal, "substrates": substrates,
     }
 
 
@@ -382,6 +393,34 @@ def _opts(name: str, label: str, values) -> str:
             + "</select></label>")
 
 
+METAL_CELL = (("substrate", "substrate"), ("board", "board"), ("board_revision", "rev"), ("firmware", "firmware"),
+              ("image", "image"), ("kernel", "kernel"))
+
+
+def substrate_cell(m: dict) -> str:
+    """The explorer's substrate column (phase 9, M5), escaped HTML: for each metal result its substrate, board and
+    revision, firmware, image digest (short) and kernel commit (short), every unrecorded one drawn as a gap; for any
+    other gate only the substrate it claims (host, qemu), so a QEMU pass is never shown as metal."""
+    parts = []
+    for b in m.get("metal") or []:
+        bits = [f'{html.escape(str(b.get("gate")))} metal:']
+        for k, label in METAL_CELL:
+            v = b.get(k)
+            bits.append(f"{label} <code>{html.escape(str(v))}{'…' if k == 'image' else ''}</code>" if v
+                        else _gap(f"{label} not recorded"))
+        rest = [g for g in b.get("gaps") or [] if g not in ("metal_substrate", "device", "board_revision", "firmware",
+                                                              "image_digest", "kernel_commit")]
+        if rest:
+            bits.append(_gap("not recorded: " + ", ".join(rest)))
+        parts.append(" ".join(bits))
+    other = {}
+    for x in m.get("substrates") or []:
+        if x["substrate"] != "metal":
+            other.setdefault(str(x["substrate"]), []).append(str(x["gate"]))
+    parts += [f"{html.escape(sub)}: {html.escape(', '.join(gs))}" for sub, gs in sorted(other.items())]
+    return "<br>".join(parts) if parts else '<span class="mute">no gate</span>'
+
+
 def explorer_page(rows, rejected, frags, dirs, base, decisions) -> str:
     cells, kinds, outcomes, months = [], [], [], []
     for r in rows:
@@ -407,6 +446,7 @@ def explorer_page(rows, rejected, frags, dirs, base, decisions) -> str:
         if named:
             subject = f"{len(named)} pull request(s) named (see its decision page)"
         mix = ", ".join(f"{k} {v}" for k, v in provenance_mix(m["events"]).items())
+        where_ran = substrate_cell(m)
         done = "complete" if m["complete"] else "incomplete: " + "; ".join(m["incomplete"][:2])
         search = " ".join([r["label"], str(m["correlation"]), str(m["trace_id"])]
                           + [f"#{n}" for n in sorted(set(s["prs"]) | set(named))] + commits).lower()
@@ -419,7 +459,7 @@ def explorer_page(rows, rejected, frags, dirs, base, decisions) -> str:
                  f' data-month="{html.escape(month)}" data-search="{html.escape(search)}"')
         cells.append(f"<tr{attrs}>" + "".join(f"<td>{c}</td>" for c in (
             link, html.escape(str(m["kind"])), html.escape(wtype),
-            html.escape(str(m["correlation"])), html.escape(subject), html.escape(outcome),
+            html.escape(str(m["correlation"])), html.escape(subject), where_ran, html.escape(outcome),
             html.escape(str(m["start"])), html.escape(str(m["count"])), html.escape(mix), html.escape(done),
             f'<code title="{html.escape(str(m["head"]))}">{html.escape(str(m["head"])[:19])}…</code>')) + "</tr>")
     bad = "".join(f"<li><code>{html.escape(label)}</code><ul>"
@@ -437,7 +477,8 @@ def explorer_page(rows, rejected, frags, dirs, base, decisions) -> str:
             f"{len(decisions)} decision(s) followed. Each row is one trace file; a row links to its page when one "
             "was rendered beside this index (<code>view.py index --render</code>).</p>" + filters +
             '<table id="runs"><thead><tr><th>Trace</th><th>Kind</th><th>Workflow or type</th><th>Correlation</th>'
-            "<th>Subject (PRs, commits)</th><th>Outcome</th><th>Start</th><th>Events</th><th>Provenance</th>"
+            "<th>Subject (PRs, commits)</th><th>Substrate and hardware</th><th>Outcome</th><th>Start</th><th>Events</th>"
+            "<th>Provenance</th>"
             "<th>Complete?</th><th>Head digest</th></tr></thead><tbody>" + "".join(cells) + "</tbody></table>"
             + (f'<div class="banner error" role="alert"><p>Not listed as runs: {len(rejected)} file(s) that are not '
                f"valid traces, each with its problems.</p><ul>{bad}</ul></div>" if bad else "")
@@ -822,6 +863,8 @@ def watch(run_id, repo, kind, out, interval=20, gh=gh_run, sleep=time.sleep, wor
 
 # ---------------------------------------------------------------- the page
 CSS = """
+.gap{border:1px dashed var(--nr);color:var(--mute);padding:0 4px;border-radius:3px}.gap::before{content:"\\2205  "}
+.mute{color:var(--mute)}
 :root{--bg:#fff;--fg:#1b1f24;--mute:#59636e;--line:#d0d7de;--panel:#f6f8fa;--ok:#1a7f37;--failed:#cf222e;
 --blocked:#9a6700;--started:#0969da;--skipped:#6e7781;--unknown:#8250df;--nr:#8c959f;--hi:#fff8c5;--focus:#0969da}
 @media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mute:#9198a1;--line:#30363d;--panel:#161b22;
@@ -868,6 +911,7 @@ TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">@@REFRESH@@
 <title>@@TITLE@@</title><style>""" + CSS + """</style></head><body><main>
 <h1 id="title"></h1><div id="banners"></div><div class="facts" id="facts"></div><p id="decisions"></p>
+<div id="where"></div>
 <noscript><p class="banner warn">This page draws the run with JavaScript; the trace is embedded below as JSON.</p></noscript>
 <h2>Run</h2>
 <div class="controls" role="group" aria-label="Replay">
@@ -930,6 +974,26 @@ function header() {
     if (typeof d.href === "string" && /^[A-Za-z0-9._-]+\\.html$/.test(d.href)) { const a = el("a", d.decision_id); a.href = d.href; dn.append(a); }
     else dn.append(el("span", d.decision_id + " (no page beside this one)"));
     dn.append(el("span", " (" + d.roles.join("; ") + ")")); });
+}
+
+function gapEl(text) { return el("span", text, "gap"); }
+function where() {
+  // phase 9 (M5): each metal result's substrate and hardware, unrecorded fields drawn as gaps; any other gate only
+  // its substrate claim, so a QEMU pass is never shown as metal
+  const box = $("where"); if (!M.metal.length && !M.substrates.length) return;
+  box.append(el("h2", "Substrate and hardware"));
+  const F = [["substrate", "Substrate"], ["board", "Board"], ["board_revision", "Revision"], ["firmware", "Firmware"],
+    ["image", "Image digest"], ["kernel", "Kernel commit"], ["fixture", "Fixture"], ["operator", "Operator"],
+    ["started_at", "Started"], ["ended_at", "Ended"], ["raw_evidence", "Raw evidence"],
+    ["hardware_id", "Hardware id (salted hash)"]];
+  for (const b of M.metal) { const t = el("table"); t.className = "metal";
+    kv(t, "Gate", b.gate + " (" + (LABEL[b.status] || b.status) + "), substrate metal");
+    for (const [k, label] of F) { const v = b[k];
+      kv(t, label, v ? el("code", k === "image" ? v + "\\u2026" : v) : gapEl("not recorded")); }
+    kv(t, "Not recorded", b.gaps.length ? b.gaps.join(", ") : "none"); box.append(t); }
+  const other = M.substrates.filter((x) => x.substrate !== "metal");
+  if (other.length) box.append(el("p", "Other gates (not metal): " +
+    other.map((x) => x.gate + " on " + x.substrate).join(", ")));
 }
 
 function lanes() {
@@ -1024,7 +1088,7 @@ function controls() {
     else if (e.key === "ArrowRight") { e.preventDefault(); pause(); step(1); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); pause(); step(-1); } });
 }
-header(); lanes(); lists(); controls();
+header(); where(); lanes(); lists(); controls();
 </script></body></html>
 """
 
