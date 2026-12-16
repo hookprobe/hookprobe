@@ -734,6 +734,116 @@ class Lineage(Dir):
 
 
 
+DRILL_LOG = """DRILL PASS  success                      final state: draft-pr-opened
+DRILL FAIL  gate-tampers-late            final state: regate-red
+    the regate job did not refuse the tampered gate
+    jobs and steps: claim ok; agent ok
+DRILL PASS  blocked-no-key               final state: blocked
+SELF-TEST PASS  broken workflow noticed: judge skipped
+SELF-TEST FAIL  broken workflow noticed: regate trusts the patch
+    the drill said: (nothing: it passed)
+factory drill self-test: 1 of 2 broken workflows noticed
+factory drill: 2 passed, 1 failed (the workflow's own run: scripts, stand-ins for gh, npm and the model; ...)
+"""
+HEAL_LOG = """HEAL TRACE DRILL PASS  heal-proposes
+HEAL TRACE DRILL PASS  heal-review-rejects
+SELF-TEST PASS  broken workflow noticed: record drops the trace
+heal trace drill: 2 passed, 0 failed
+"""
+
+
+class DrillEmit(Dir):
+    """`trace.py drill-emit`: a drill run's output as a `ci` run's trace, producer drill (phase 12 readiness)."""
+
+    def emit(self, log=DRILL_LOG, heal=HEAL_LOG, **kw):
+        kw.setdefault("sha", HEAD)
+        kw.setdefault("root", self.dir)   # not a git checkout: the blobs are not_recorded
+        return tr.drill_emit(self.write("drill.log", log), os.path.join(self.dir, "out"),
+                             heal_log=self.write("heal.log", heal) if heal is not None else None, env=ENV,
+                             say=self.say, repo=REPO, run_id="901", workflow="nightly", **kw)
+
+    def test_shape(self):
+        res = self.emit()
+        self.assertEqual(res["problems"], [])
+        self.assertEqual(tr.validate(tr.read_lines(res["path"])), [])
+        evs = events(res["path"])
+        self.assertEqual({e["producer"] for e in evs}, {"drill"})
+        self.assertEqual({e["trace"]["trace_id"] for e in evs}, {tr.trace_id(REPO, "901")})
+        self.assertEqual(evs[0]["run"], {"kind": "ci", "type": "nightly", "attempt": 1, "correlation_id": f"commit:{HEAD}"})
+        self.assertEqual(evs[0]["attrs"]["subject"], {"commits": [HEAD], "pr": None})
+        self.assertEqual(set(evs[0]["attrs"]["drilled_blobs"]), set(tr.DRILL_WATCHED))
+        self.assertEqual({e["attrs"]["provenance"] for e in evs}, {"observed"})
+        ran = [(e["actor"]["id"], e["op"]["status"]) for e in evs if e["op"]["name"] == "gate.ran"]
+        self.assertEqual(ran, [("drill:success", "ok"), ("drill:gate-tampers-late", "failed"),
+                               ("drill:blocked-no-key", "ok"), ("drill:self-test", "failed"),
+                               ("drill:heal/heal-proposes", "ok"), ("drill:heal/heal-review-rejects", "ok"),
+                               ("drill:heal/self-test", "ok")])
+        for e in evs:
+            if e["op"]["name"] == "gate.ran":
+                self.assertEqual((e["actor"]["kind"], e["attrs"]["substrate"]), ("gate", "host"))
+                self.assertEqual(e["causation_id"], evs[0]["event_id"])
+        by = {e["actor"]["id"]: e["attrs"] for e in evs if e["op"]["name"] == "gate.ran"}
+        self.assertEqual(by["drill:success"]["final_state"], "draft-pr-opened")
+        self.assertEqual((by["drill:self-test"]["noticed"], by["drill:self-test"]["tested"],
+                          by["drill:self-test"]["missed"]), (1, 2, ["regate trusts the patch"]))
+        self.assertEqual((by["drill:heal/self-test"]["noticed"], by["drill:heal/self-test"]["tested"]), (1, 1))
+        end = evs[-1]
+        self.assertEqual((end["op"]["name"], end["op"]["status"]), ("run.ended", "failed"))
+        self.assertEqual(end["attrs"]["drills"], {
+            "factory": {"passed": 2, "failed": 1, "summary": [2, 1], "selftest": [1, 2]},
+            "heal": {"passed": 2, "failed": 0, "summary": [2, 0], "selftest": [1, 1]}})
+
+    def test_a_clean_run_ends_ok(self):
+        log = "\n".join(l.replace("DRILL FAIL", "DRILL PASS").replace("SELF-TEST FAIL", "SELF-TEST PASS")
+                        .replace("1 of 2", "2 of 2").replace("2 passed, 1 failed", "3 passed, 0 failed")
+                        for l in DRILL_LOG.splitlines())
+        res = self.emit(log=log, heal=None)
+        evs = events(res["path"])
+        self.assertEqual(evs[-1]["op"]["status"], "ok")
+        self.assertNotIn("heal", evs[-1]["attrs"]["drills"])
+
+    def test_a_partial_log_never_ends_ok(self):
+        res = self.emit(log="DRILL PASS  success   final state: x\n", heal=None)
+        evs = events(res["path"])
+        self.assertEqual([e["op"]["name"] for e in evs], ["run.claimed", "gate.ran", "run.ended"])
+        self.assertEqual(evs[-1]["op"]["status"], "failed")
+        self.assertIsNone(evs[-1]["attrs"]["drills"]["factory"]["summary"])
+
+    def test_the_blobs_of_a_checkout(self):
+        import subprocess
+        repo = os.path.join(self.dir, "repo")
+        os.makedirs(os.path.join(repo, ".github", "workflows"))
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        with open(os.path.join(repo, ".github", "workflows", "factory.yml"), "w") as f:
+            f.write("name: factory\n")
+        res = self.emit(root=repo)
+        blobs = events(res["path"])[0]["attrs"]["drilled_blobs"]
+        want = subprocess.run(["git", "-C", repo, "hash-object", ".github/workflows/factory.yml"], check=True,
+                              capture_output=True).stdout.decode().strip()
+        self.assertEqual(blobs, {".github/workflows/factory.yml": want, ".github/workflows/autoheal.yml": tr.NOT_RECORDED})
+
+    def test_bad_input_writes_nothing_and_never_fails(self):
+        out = os.path.join(self.dir, "out")
+        for log in ("", "nothing a drill prints\n", "DRILL PASS  ../../etc  final state: x\n"):
+            self.assertIsNone(self.emit(log=log, heal=None)["path"])
+        self.assertIsNone(tr.drill_emit(os.path.join(self.dir, "missing.log"), out, env=ENV, say=self.say,
+                                        sha=HEAD)["path"])
+        self.assertIsNone(self.emit(sha="not-a-sha", root=self.dir)["path"])   # no commit known: no subject
+        self.assertFalse(os.path.exists(os.path.join(out, "trace.jsonl")))
+        with quiet():
+            self.assertEqual(tr.main(["drill-emit", "--log", os.path.join(self.dir, "missing.log"), "--out", out]), 0)
+
+    def test_merges_with_the_nightly_gates_of_the_same_run(self):
+        drill = self.emit()["path"]
+        doc = {"gates": [dict(RESULTS["gates"][0])]}
+        ci = tr.ci_emit(self.write("g.json", doc), os.path.join(self.dir, "ci"), env=ENV, say=self.say, sha=HEAD,
+                        repo=REPO, run_id="901", workflow="nightly")["path"]
+        merged = os.path.join(self.dir, "merged.jsonl")
+        with quiet():
+            tr.main(["merge", "--out", merged, ci, drill])
+        self.assertEqual(tr.validate(tr.read_lines(merged)), [])
+
+
 class Wiring(unittest.TestCase):
     """ADR 0085 A2.2/A2.3 as wired (2026-12-16): every emit step is a record that can never fail its job, and runs
     before the upload that carries out/ci."""
@@ -763,6 +873,35 @@ class Wiring(unittest.TestCase):
         self.check("arm-gates.yml", "gates", "trace.py ci-emit")
         self.check("nightly.yml", "cortex", "trace.py ci-emit")
         self.check("metal.yml", "g6", "trace.py metal-emit")
+
+    def test_nightly_drill(self):
+        """The drill job runs both drills (stand-ins: no model, no secret, no write permission) and the traces job
+        turns its logs into the drill's trace, inside the nightly-traces artifact the archive collects."""
+        import yaml
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, ".github", "workflows", "nightly.yml"), encoding="utf-8") as f:
+            doc = yaml.safe_load(f)
+        job = doc["jobs"]["drill"]
+        self.assertTrue(0 < job["timeout-minutes"] <= 90)
+        self.assertNotIn("permissions", job)          # the workflow's: contents read
+        self.assertEqual(doc["permissions"], {"contents": "read"})
+        text = yaml.safe_dump(job)
+        self.assertNotIn("secrets.", text)
+        self.assertNotIn("${{", text)
+        self.assertNotIn("env", job)
+        runs = "\n".join(str(st.get("run", "")) for st in job["steps"])
+        self.assertIn("tools/factory/drill.sh", runs)
+        self.assertIn("python3 -I tools/ci/heal/trace_drill.py", runs)
+        for line in runs.splitlines():                # no model: `claude` is only ever the drill's stand-in
+            self.assertNotRegex(line.strip(), r"^(npx\s+)?claude\b")
+            self.assertNotIn("ANTHROPIC", line)
+        up = [st for st in job["steps"] if "upload-artifact" in str(st.get("uses", ""))]
+        self.assertEqual([st["with"]["name"] for st in up], ["nightly-drill"])
+        self.assertIn("drill", doc["jobs"]["cortex"]["needs"])
+        self.check("nightly.yml", "cortex", "trace.py drill-emit")
+        sys.path.insert(0, FACTORY)
+        import archive
+        self.assertIn("nightly-traces", archive.CI_WORKFLOWS["nightly.yml"])
 
     def test_release_candidate_and_heqk_qemu(self):
         self.check("release.yml", "candidate", "trace.py release-emit")
