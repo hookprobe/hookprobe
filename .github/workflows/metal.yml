@@ -57,8 +57,9 @@ jobs:
         if: inputs.gate_r
         working-directory: os/kernel
         run: ./tools/gate-r-matrix.sh | tee ../../out/ci/gate-r.log
-      # ADR 0085 A2.3: the run as a `metal` trace. The bench does not report device, board revision, firmware or
-      # image digest yet, so the trace records each as not_recorded (never a guess). A record only.
+      # ADR 0085 A2.3: the run as a `metal` trace. The runner fills kernel commit, g6's window, the log's digest and
+      # the fixture (phase 9); the bench does not report device, board, firmware, image, operator or substrate yet,
+      # so each is not_recorded (never a guess; docs/factory/metal-provenance.md). A record only.
       - if: always()
         continue-on-error: true
         run: |
@@ -71,7 +72,9 @@ jobs:
           g6 = [g for g in gates if g.get("gate") == "g6"]
           json.dump({"gate": "g6", "result": g6[0].get("status", "") if g6 else ""}, open("out/ci/bench.json", "w"))
           PY
-          python3 -I tools/factory/trace.py metal-emit --bench out/ci/bench.json --out out/ci/trace
+          python3 -I tools/factory/trace.py metal-emit --bench out/ci/bench.json --out out/ci/trace \
+            --results out/ci/gate-results.json --log out/ci/logs/g6.log --artifact metal-g6 \
+            --fixture os/kernel/tools/mc-e2e-metal.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: metal-g6, path: out/ci, if-no-files-found: ignore }

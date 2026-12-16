@@ -1169,8 +1169,9 @@ with `lineage` observing the CI gates and the run on the merge commit from an ar
 **Tools built 2026-12-15; wired 2026-12-16** (a step that never fails its job, after the gates):
 `ci.yml` (g0, g1, g3, g4: `out/ci/trace/` in each job's `gates-*` artifact), `release.yml` (the gates job),
 `arm-gates.yml` (one trace per results file), `nightly.yml` (the `cortex` job, artifact `nightly-traces`) and
-`metal.yml` (`metal-emit`: the bench does not report device, board revision, firmware or image digest yet, so each is
-`not_recorded`). Also wired: `build-heqk.yml`'s QEMU job (after `validate.sh`, a step writes a one-gate
+`metal.yml` (`metal-emit`: the runner fills the kernel commit, g6's window, the log digest and the fixture; the bench
+does not report device, board revision, firmware, image digest, operator or substrate yet, so each is `not_recorded`;
+see "Metal provenance" below). Also wired: `build-heqk.yml`'s QEMU job (after `validate.sh`, a step writes a one-gate
 `gate-results.json` from the validate step's outcome, then `ci-emit`; artifact `heqk-qemu-trace`) and the release
 candidate (`release-emit`; artifact `release-trace`). The weekly archive collects these traces (see "The trace
 archive" above, built 2026-12-16), so `lineage` reads them once an archive pull request is merged.
@@ -1210,7 +1211,7 @@ request (the workflow is path-filtered, so a merged pull request it never ran on
 | Command | What it does |
 |---|---|
 | `trace.py ci-emit --results out/ci/gate-results.json --out DIR [--workflow W --run-id N --repo R --sha S --pr N]` | A2.2: a run of kind `ci` in `DIR/trace.jsonl`: `run.claimed` with `attrs.subject` (`{commits, pr}`, A2.1), one `gate.ran` per gate with the substrate from `GATE_SUBSTRATE` (a gate in no map, such as g6, claims none and says so in `attrs.substrate_unclaimed`, D9), and `run.ended`. Defaults come from GitHub's variables (`GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_WORKFLOW`, `GITHUB_SHA`, `GITHUB_REF`, the event file: a pull request run is about its head commit). Correlated `change:<pr>`, else `commit:<sha>`. Writes only a trace that validates; always exits 0 |
-| `trace.py metal-emit --bench FILE --out DIR [same options]` | A2.3: a run of kind `metal` whose `gate.ran` has `substrate: metal` and the bench's `device`, `board_revision`, `firmware`, `image_digest` (and `result`, optional `gate`, default g6). A field the bench does not report is `not_recorded` for that field and listed in `attrs.not_recorded`, never guessed. Always exits 0 |
+| `trace.py metal-emit --bench FILE --out DIR [same options] [--results F --log F --artifact NAME --fixture F]` | A2.3 with phase 9: a run of kind `metal` whose `gate.ran` has `substrate: metal` and every `METAL_FIELDS` key (`device`, `board_revision`, `firmware`, `image_digest`, `kernel_commit`, `fixture`, `operator`, `started_at`, `ended_at`, `raw_evidence`, `metal_substrate`, `hardware_id`) from the bench's report, else from what the runner knows (`--results`, `--log`, `--artifact`, `--fixture`, the subject commit), with `attrs.recorded_by`. A field nobody reported is `not_recorded` and listed in `attrs.not_recorded`, never guessed. A bench that says QEMU gets nothing written. Always exits 0 |
 | `trace.py session-ref --session-dir .claude/cortex/sessions (--latest \| --trace-id T)` | A2.4: prints `Session trace: session:<id> sha256:<head>` for a local session trace that validates, for pasting into a pull request body. Exit 2 and a reason when there is none or it does not validate |
 | `trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo --sha --tag]` | A2.3: the candidate as a run of kind `release` (above). Writes only a trace that validates; always exits 0 |
 | `trace.py release-signed --name N --sha256 H --key-id K... --signature-digest sha256:H... --login L --run-id N --repo R --sha S [--tag T] --out FILE` | A2.3: the operator's signing as one `artifact.signed` (above). Exit 2 and a reason on refused input |
@@ -1222,6 +1223,23 @@ commit); `artifact.built` (`name`, `sha256`, `size`) and `artifact.signed` (acto
 `sha256`, `key_ids`, `signatures` as sha256 digests: it records the operator's signing, it does not perform it).
 The factory's own `run.claimed` sets no subject yet (it knows no pull request at the claim; its `pr.opened` already
 names the pull request). Tests: `tools/factory/tests/test_trace_identity.py`.
+
+### Metal provenance (phase 9, M5)
+
+**Built 2026-12-16, not yet seen live** (the metal bench runner is opt-in, `METAL_BENCH_RUNNER`). Every metal result
+states where it ran: substrate (`metal:cm5`), board and revision, firmware, image digest, kernel commit, fixture,
+operator, start and end, the raw evidence's digest and location, and a salted hash of the board's identifier (never
+a serial number or MAC in clear). A value nobody reported is `not_recorded`. `metal.yml` fills the kernel commit,
+g6's window, the g6 log's digest and the fixture; the rest waits on the bench, a kernel-side change. Fields, rules,
+the hashing and the request to forward to the kernel/metal session:
+[metal-provenance.md](metal-provenance.md).
+
+QEMU never stands in for metal: `validate` refuses a `gate.ran` on substrate `qemu` or by a QEMU actor inside a metal
+run, and any metal claim naming QEMU; `metal-emit` writes nothing when the bench says QEMU. The run page draws a
+"Substrate and hardware" table per metal result with each unrecorded field as a gap; the explorer has a "Substrate
+and hardware" column (for a metal result: substrate, board, revision, firmware, image and kernel in short, gaps
+drawn; for any other run only the substrate each gate claims, `host: g0`, `qemu: g2`); `lineage`'s metal link prints
+the same short form and the unrecorded fields. Tests: `tools/factory/tests/test_metal_provenance.py`.
 
 ### The session trace (A2.4, decision D12 option a)
 

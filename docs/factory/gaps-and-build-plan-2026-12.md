@@ -309,6 +309,12 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     and path), each `not_recorded` when the bench does not give it.
   - The explorer shows substrate and hardware per result.
   - Filling the values is the bench's part, a kernel-side change for the metal session.
+  - **Built 2026-12-16, not yet seen live** ([metal-provenance.md](metal-provenance.md)): `metal-emit` records
+    every field (`kernel_commit`, `fixture`, `operator`, `started_at`/`ended_at`, `raw_evidence`, `metal_substrate`,
+    `hardware_id` beside the four device fields), `not_recorded` when nobody reported it; `metal.yml` fills kernel
+    commit, g6's window, the log digest and the fixture; `validate` refuses QEMU inside a metal run; the run page,
+    the explorer and `lineage` show substrate and hardware with gaps drawn. Left: the bench reports the rest (the
+    request in metal-provenance.md), then a live metal run shows them.
 - **Phase 10 (M6, M7).**
   - The kill switch: a repository variable read by every claim job, refusing the run, with a `run.blocked` event
     and reason. CI and release workflows don't read it.

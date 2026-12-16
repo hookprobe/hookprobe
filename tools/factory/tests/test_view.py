@@ -162,7 +162,8 @@ class Index(Tmp):
             page = f.read()
         rows = re.findall(r"<tr data-[^>]*>(.*?)</tr>", page.split("<tbody>")[1], re.S)
         self.assertEqual(len(rows), len(ALL), "one row per committed trace; the junk file is not one")
-        states = {re.search(r">([^<>]+\.jsonl)</a>", r).group(1): re.findall(r"<td>(.*?)</td>", r)[5] for r in rows}
+        # column 5 is the substrate and hardware (phase 9), 6 the outcome
+        states = {re.search(r">([^<>]+\.jsonl)</a>", r).group(1): re.findall(r"<td>(.*?)</td>", r)[6] for r in rows}
         known = {"0001-issue-2361.jsonl": "success (ok)", "0002-issue-2404.jsonl": "success (ok)",
                  "0003-heal-run-49268757878.jsonl": "nothing (blocked)"}
         self.assertEqual({k: states.get(k) for k in known}, known)
