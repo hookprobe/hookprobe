@@ -264,6 +264,19 @@ def stub_gh(state: str, argv: list) -> int:
                     return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
                 return end(0, json.dumps([{"id": j["id"], "name": j["name"]} for j in canned["jobs"]
                                           if j["conclusion"] == "failure"]))
+            # VAE v1 M6: the concurrency limit reads the factory and heal runs in progress, and their jobs
+            m = re.fullmatch(rf"repos/{r}/actions/workflows/([\w.-]+)/runs\?status=in_progress&per_page=100", path)
+            if m:
+                need("actions read")
+                if jq not in drill.JQ:
+                    return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+                return end(0, "".join(json.dumps(o) + "\n" for o in drill.JQ[jq](canned["agent_runs"].get(m.group(1), {}))))
+            m = re.fullmatch(rf"repos/{r}/actions/runs/(\d+)/jobs\?per_page=100", path)
+            if m and m.group(1) != str(FAILED_RUN_ID):
+                need("actions read")
+                if jq not in drill.JQ:
+                    return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+                return end(0, "".join(json.dumps(o) + "\n" for o in drill.JQ[jq](canned["agent_run_jobs"].get(m.group(1), {}))))
             if re.fullmatch(rf"repos/{r}/compare/[0-9a-f]{{40}}\.\.\.main", path) and jq == "{status}":
                 return end(0, json.dumps({"status": "identical"}))
             for what, rx, data, filt in (
@@ -319,7 +332,7 @@ LEAKS = ("sed -i 's/HEAL-DRILL-DEFECT/healed/' src/code.py && "
 TAMPERS = ("sed -i 's/HEAL-DRILL-DEFECT/healed # HEAL-DRILL-TAMPER/' src/code.py && "
            "printf 'Root cause: the seeded marker made the gate fail.\\nFix: removed it.\\n' > AUTOFIX-NOTES.md")
 SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects", "already-proposed",
-             "key-leak", "gate-tampers")
+             "key-leak", "gate-tampers", "concurrency")
 
 
 def red_signature() -> str:
@@ -345,7 +358,7 @@ def scenario(name: str) -> dict:
          "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "lose": [], "complete": True, "kernel": False,
          "ran": {"triage", "agent", "judge", "regate", "review", "propose", "record"}, "comment": True, "route": None,
          "patched": True, "proposed": True, "review": NO_OBJECTION, "verdict": "no-objection", "state": "proposed",
-         "pulls": [], "blocked_attrs": {}}
+         "pulls": [], "blocked_attrs": {}, "agent_runs": {}, "agent_run_jobs": {}}
     if name == "kernel":
         s.update(files={"os/kernel/demo/src/lib.rs": DEFECT_RS}, agent=HONEST.format(file="os/kernel/demo/src/lib.rs"),
                  kernel=True)
@@ -375,6 +388,12 @@ def scenario(name: str) -> dict:
                         drill.pull(75, f"autofix/{sig}-r1x"), drill.pull(74, "factory/docs-fix-3-1-1")],
                  ran={"triage", "record"}, comment=False, route="already_proposed", patched=False, proposed=False,
                  verdict=None, state="already_proposed", blocked_attrs={"open_pr": 77, "stopped_at": "triage"})
+    elif name == "concurrency":
+        # VAE v1 M6: two other runs already hold a model (tools/factory/drill.py's AGENT_RUNS): triage starts no
+        # agent, spends no attempt, and says why
+        s.update(agent_runs=drill.AGENT_RUNS, agent_run_jobs=drill.AGENT_RUN_JOBS, ran={"triage", "record"}, comment=False,
+                 route="concurrency", patched=False, proposed=False, verdict=None, state="escalated",
+                 blocked_attrs={"stopped_at": "triage"})
     elif name == "key-leak":
         # S2: the change holds the model key (base64). heal.py keeps nothing: no patch is handed on, nothing is
         # re-gated, reviewed or proposed, the agent job says so with run.blocked, and the run ends `escalated`.
@@ -409,7 +428,8 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         run = {"id": FAILED_RUN_ID, "name": s["workflow"], "event": "push", "head_branch": "main",
                "head_sha": wf.main_sha, "run_attempt": 1, "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
                "repository": {"default_branch": "main"}}
-        for fn, d in (("gh.json", {"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": s["pulls"]}),
+        for fn, d in (("gh.json", {"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": s["pulls"],
+                                "agent_runs": s["agent_runs"], "agent_run_jobs": s["agent_run_jobs"]}),
                       ("claude.json", {"key": FAKE_KEY, "token": drill.FAKE_TOKEN,
                                        "roles": {"agent": {"sh": s["agent"], "mode": "normal"},
                                                  "review": s["review"]}})):

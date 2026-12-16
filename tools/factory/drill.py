@@ -330,12 +330,21 @@ def issues_filter(items):
             for i in items if (i.get("body") or "").startswith("<!-- factory-finding ")]
 
 
+def runs_filter(doc):
+    return [{"id": r.get("id"), "status": r.get("status")} for r in (doc or {}).get("workflow_runs", [])]
+
+
+def jobs_filter(doc):
+    return [{"name": j.get("name"), "status": j.get("status")} for j in (doc or {}).get("jobs", [])]
+
+
 JQ = {run.COMMENTS_JQ: comments_filter, run.PULLS_JQ: pulls_filter, run.PULL_FILES_JQ: files_filter,
-      find.ISSUES_JQ: issues_filter}
+      find.ISSUES_JQ: issues_filter, run.RUNS_JQ: runs_filter, run.JOBS_JQ: jobs_filter}
 # What a call needs from the job's `permissions:` block. A model of GitHub's rule, not GitHub.
 NEEDS_PERMISSION = {"comments": ("issues", ("read", "write")), "issues": ("issues", ("read", "write")),
                     "issue create": ("issues", ("write",)), "pulls": ("pull-requests", ("read", "write")),
-                    "pr create": ("pull-requests", ("write",)), "issue comment": ("issues", ("write",))}
+                    "pr create": ("pull-requests", ("write",)), "issue comment": ("issues", ("write",)),
+                    "actions": ("actions", ("read", "write"))}
 
 
 def _record(state: str, entry: dict) -> None:
@@ -387,6 +396,10 @@ def stub_gh(state: str, argv: list) -> int:
             return end(0, json.dumps({"permission": perm, "role_name": perm, "user": {"login": m.group(1)}}))
         for what, rx, data in (
                 ("comments", rf"repos/{re.escape(REPO)}/issues/comments\?since=[0-9TZ:-]+&per_page=100", "comments"),
+                ("comments", rf"repos/{re.escape(REPO)}/issues/({ISSUE})/comments\?per_page=100", "issue_comments"),
+                ("actions", rf"repos/{re.escape(REPO)}/actions/workflows/([\w.-]+)/runs\?status=in_progress&per_page=100",
+                 "runs"),
+                ("actions", rf"repos/{re.escape(REPO)}/actions/runs/(\d+)/jobs\?per_page=100", "run_jobs"),
                 ("pulls", rf"repos/{re.escape(REPO)}/pulls\?state=open&per_page=100", "pulls"),
                 ("pulls", rf"repos/{re.escape(REPO)}/pulls/(\d+)/files\?per_page=100", "pull_files")):
             m = re.fullmatch(rx, path)
@@ -396,7 +409,10 @@ def stub_gh(state: str, argv: list) -> int:
                 return end(1, err=f"gh: HTTP 403 (drill: job `{job['id']}` declares no permission to read {what})")
             if jq not in JQ:
                 return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
-            items = canned[data].get(m.group(1), []) if data == "pull_files" else canned[data]
+            if data in ("runs", "run_jobs"):   # one API document per workflow or run, as GitHub returns it
+                items = canned[data].get(m.group(1), {})
+            else:
+                items = canned[data].get(m.group(1), []) if data == "pull_files" else canned[data]
             return end(0, "".join(json.dumps(o) + "\n" for o in JQ[jq](items)))
         return end(1, err=f"gh: drill: unknown API path {path!r}")
     for what in ("pr create", "issue comment", "issue create"):
@@ -999,12 +1015,30 @@ def cleanup(s: dict, **kw) -> dict:
     return s
 
 
+# VAE v1 M6, the concurrency scenario: the runs of factory.yml and autoheal.yml in progress, and their jobs.
+AGENT_RUNS = {"factory.yml": {"workflow_runs": [{"id": int(RUN_ID), "status": "in_progress"}, {"id": 501, "status": "in_progress"},
+                                                {"id": 503, "status": "in_progress"}]},
+              "autoheal.yml": {"workflow_runs": [{"id": 601, "status": "in_progress"}, {"id": 602, "status": "in_progress"}]}}
+AGENT_RUN_JOBS = {
+    "501": {"jobs": [{"name": "claim", "status": "completed"}, {"name": "agent", "status": "in_progress"}]},
+    "503": {"jobs": [{"name": "claim", "status": "completed"}, {"name": "agent", "status": "completed"},
+                     {"name": "review", "status": "completed"}, {"name": "propose", "status": "in_progress"}]},
+    "601": {"jobs": [{"name": "triage", "status": "completed"}, {"name": "agent", "status": "completed"},
+                     {"name": "regate", "status": "in_progress"}, {"name": "review", "status": "queued"}]},
+    "602": {"jobs": [{"name": "triage", "status": "in_progress"}, {"name": "agent", "status": "queued"}]}}
+# The record comment of a run that stopped at its turn limit, as run.py writes it.
+EXHAUSTED_RECORD = bot_comment(run.record_comment(
+    "blocked", "turn limit (25): the agent used its 25 turns without finishing; nothing it produced was kept",
+    "docs-fix", counted=True, cost_raw="0.4000"))
+
+
 def scenario(name: str, work: str) -> dict:
     """The inputs and the expected end of one scenario."""
     s = {"type": "docs-fix", "label": "factory:docs-fix", "sender": "maintainer", "title": "docs/guide.md has a dead link",
          "body": "The link to tools/ci/READ.md is dead: the file is tools/ci/README.md.",
          "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "vars": {}, "permissions": {"maintainer": "write"},
          "comments": [], "pulls": [], "pull_files": {}, "fail": [], "fail_in": {}, "agent": f"{FIX} && {NOTES}",
+         "issue_comments": [], "issue_labels": [], "runs": {}, "run_jobs": {},
          "review": NO_OBJECTION, "gateway": False, "agent_mode": "normal", "author_cost": STAND_IN_COST,
          "state": "success", "counted": True, "reason": [], "models": 2, "canaries": [], "pr": False,
          "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": [], "lose": [], "trace_complete": True,
@@ -1072,6 +1106,28 @@ def scenario(name: str, work: str) -> dict:
                  comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 2.5000 -->\nrun"),
                            bot_comment(run.HEAL_MARK + "\n<!-- factory-cost 2.5000 -->\nheal")],
                  reason=["monthly dollar cap reached: $5.00"])
+    elif name == "blocked-daily-cap":
+        # VAE v1 M6: today's recorded cost, heal and factory together, is at run.MAX_USD_PER_DAY; the month's is under
+        # its cap (default 300): stopped at the claim, no model, not counted
+        s.update(state="blocked", counted=False, models=0,
+                 comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 30.0000 -->\nrun"),
+                           bot_comment(run.HEAL_MARK + "\n<!-- factory-cost 20.0000 -->\nheal")],
+                 reason=["daily dollar cap reached: $50.00", "no model was started"],
+                 blocked_attrs={"stopped_at": "budget"})
+    elif name == "blocked-concurrency":
+        # VAE v1 M6: two other runs hold a model (factory #501 in its agent job; heal #601 waits for its review);
+        # heal #602 is still in triage and factory #503 finished its model jobs: neither counts
+        s.update(state="blocked", counted=False, models=0, runs=AGENT_RUNS, run_jobs=AGENT_RUN_JOBS,
+                 reason=["concurrency limit reached: 2", "factory.yml#501", "autoheal.yml#601", "no model was started"],
+                 blocked_attrs={"stopped_at": "concurrency", "agent_runs_busy": ["factory.yml#501", "autoheal.yml#601"]})
+    elif name == "blocked-exhausted":
+        # VAE v1 M6: the issue's last run stopped at its turn limit; re-applying the label does not restart it
+        s.update(state="blocked", counted=False, models=0, issue_comments=[EXHAUSTED_RECORD],
+                 reason=["its last factory run stopped at a limit", "turn limit (25)", run.EXHAUSTED_OVERRIDE_LABEL],
+                 blocked_attrs={"stopped_at": "exhausted"})
+    elif name == "exhausted-override":
+        # ... unless a person added the override label: the run proceeds (and counts) as any other
+        s.update(pr=True, issue_comments=[EXHAUSTED_RECORD], issue_labels=[run.EXHAUSTED_OVERRIDE_LABEL])
     elif name == "blocked-unauthorised":
         s.update(sender="visitor", permissions={"visitor": "read"}, state="blocked", counted=False, models=0,
                  reason=["not authorised", "visitor has permission `read`"])
@@ -1238,7 +1294,8 @@ def scenario(name: str, work: str) -> dict:
 
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "gate-tampers-fixture",
              "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap", "blocked-kill-switch",
-             "blocked-spend", "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
+             "blocked-spend", "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted", "exhausted-override",
+             "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "claim-overlap", "claim-overlap-unreadable", "claim-no-paths", "second-run-same-issue",
              "claim-issue-unreadable", "undeclared-file",
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
@@ -1808,11 +1865,13 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
     try:
         s = scenario(name, work)
         event = {"action": "labeled", "label": {"name": s["label"]}, "sender": {"login": s["sender"], "type": "User"},
-                 "issue": {"number": ISSUE, "state": "open", "title": s["title"], "body": s["body"]},
+                 "issue": {"number": ISSUE, "state": "open", "title": s["title"], "body": s["body"],
+                           "labels": [{"name": s["label"]}] + [{"name": n} for n in s["issue_labels"]]},
                  "repository": {"full_name": REPO, "default_branch": "main"}}
         wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose, source)
         wf.lose = set(s["lose"])
-        for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail", "fail_in")}),
+        for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail", "fail_in",
+                                                       "issue_comments", "runs", "run_jobs")}),
                         ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
                                          "roles": {"agent": {"sh": s["agent"], "mode": s["agent_mode"],
                                                              "cost": s["author_cost"]},
@@ -2084,6 +2143,10 @@ MUTATIONS = {
     "the claim is not given the kill switch": ("blocked-kill-switch", _swap(
         "          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent\n",
         ""), "model stand-in call(s), expected 0"),
+    # VAE v1 M6: the concurrency limit fails closed: a claim that may not read the runs in progress starts nothing
+    "the claim may not read the runs in progress": ("success", _swap(
+        "      actions: read         # the concurrency limit (execution-policy.md): factory and heal runs in progress, read only\n",
+        ""), "final state 'blocked', expected 'success'"),
     "an expression inside a run script": ("success", _swap(
         'run.py record --repo "$GITHUB_REPOSITORY"', 'run.py record --repo "${{ github.repository }}"'), "`run:`"),
     # ADR 0085 T1: the trace
@@ -2131,6 +2194,13 @@ SOURCE_MUTATIONS = {
     "claim allows a second proposal per issue": ("second-run-same-issue", "tools/factory/run.py", _swap(
         '        mine = issue_proposals(heads, issue["number"], t["name"])\n',
         '        mine = []\n'), "model stand-in call(s), expected 0"),
+    # VAE v1 M6: each limit's enforcement removed: a model would start
+    "the claim ignores the daily cap": ("blocked-daily-cap", "tools/factory/run.py", _swap(
+        "        over = day_cap_reason(today)\n", "        over = \"\"\n"), "model stand-in call(s), expected 0"),
+    "the claim ignores the runs in progress": ("blocked-concurrency", "tools/factory/run.py", _swap(
+        "    over = concurrency_reason(busy)\n", "    over = \"\"\n"), "model stand-in call(s), expected 0"),
+    "the claim restarts an exhausted task": ("blocked-exhausted", "tools/factory/run.py", _swap(
+        "        if not facts[\"exhausted_override\"]:\n", "        if False:\n"), "model stand-in call(s), expected 0"),
     # ADR 0084 D8: the cleanup run
     "the finder's issue gets a factory label": ("cleanup-files-one", "tools/factory/find.py", _swap(
         '"--body-file", body_file)', '"--body-file", body_file, "--label", LABEL)'), "carries a label"),

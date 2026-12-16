@@ -88,6 +88,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read   # the early overlap check (D3): the open pull requests and their files, read only
+      actions: read         # the concurrency limit (execution-policy.md): factory and heal runs in progress, read only
     outputs:
       proceed: ${{ steps.c.outputs.proceed }}
       type: ${{ steps.c.outputs.type }}       # empty = the label is not a task type: the run says nothing

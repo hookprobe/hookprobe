@@ -150,7 +150,8 @@ def should_file_issues(run, default_branch):
 
 
 def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
-    """(ok, reason). The monthly dollar cap on model spend, heal and factory runs together (ADR 0084 D9):
+    """(ok, reason). The monthly and the daily dollar caps on model spend, heal and factory runs together (ADR 0084
+    D9; the daily one VAE v1 M6, tools/factory/run.py MAX_USD_PER_DAY):
     tools/factory/run.py sums what each run's record comment says it cost, and a run that reported no cost is
     counted at its per-run cap. The limit is vars.FACTORY_MAX_USD_PER_MONTH (default 300).
 
@@ -166,15 +167,21 @@ def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
             sys.path.insert(0, fdir)
         import run as factory_run
         since = factory_run.month_start()
-        spend = factory_run.month_spend(factory_run.fetch_comments(repo, since, gh_fn or gh), since, None,
-                                        factory_run.run_caps(env))
+        comments = factory_run.fetch_comments(repo, since, gh_fn or gh)
+        spend = factory_run.month_spend(comments, since, None, factory_run.run_caps(env))
         limit = factory_run.max_usd(env.get("FACTORY_MAX_USD_PER_MONTH", ""))
         why = factory_run.usd_cap_reason(spend, limit)
+        # VAE v1 M6: the daily cap (run.MAX_USD_PER_DAY), from the same comments: the month's hold today's.
+        day = factory_run.day_start()
+        today = factory_run.month_spend(comments, day, None, factory_run.run_caps(env))
+        why = why or factory_run.day_cap_reason(today)
         if facts is not None:
             facts.update(since=since, usd_reported=round(spend["usd"], 4), usd_capped=round(spend["usd_capped"], 4),
                          usd_cap=limit, per_run_caps=spend["caps"],
                          unreported_runs={k: spend[k]["unreported"] for k in ("heal", "factory")},
-                         runs_this_month={k: spend[k]["runs"] for k in ("heal", "factory")})
+                         runs_this_month={k: spend[k]["runs"] for k in ("heal", "factory")},
+                         day_since=day, usd_today_capped=round(today["usd_capped"], 4),
+                         usd_day_cap=factory_run.MAX_USD_PER_DAY)
         return (not why), why
     except Exception as e:  # noqa: BLE001
         return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"
@@ -193,6 +200,23 @@ def agents_allowed(env=None) -> tuple:
         return (not why), why
     except Exception as e:  # noqa: BLE001
         return False, f"the kill switch could not be read ({type(e).__name__}: {str(e)[:200]})"
+
+
+def concurrency_allows(repo: str, gh_fn=None, env=None) -> tuple:
+    """(ok, reason). VAE v1 M6: at most tools/factory/run.py MAX_AGENT_RUNS_AT_ONCE factory and heal runs hold a
+    model at once (run.agent_runs_busy: other runs in progress, past their claim or triage, with an agent or review
+    job not yet finished). The same check as the factory claim's. FAIL CLOSED: runs that cannot be counted are a
+    refusal."""
+    env = os.environ if env is None else env
+    fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+    try:
+        if fdir not in sys.path:
+            sys.path.insert(0, fdir)
+        import run as factory_run
+        why = factory_run.concurrency_reason(factory_run.agent_runs_busy(repo, gh_fn or gh, env.get("GITHUB_RUN_ID", "")))
+        return (not why), why
+    except Exception as e:  # noqa: BLE001
+        return False, f"the runs in progress could not be counted ({type(e).__name__}: {str(e)[:200]})"
 
 
 def gateway_allows(env=None) -> tuple:
@@ -350,6 +374,10 @@ def main() -> int:
         if ok:
             ok, why, open_pr = proposal_allows(a.repo, top["signature"])
             proposal_ok = "true" if ok else "false"
+        if ok:   # VAE v1 M6: the global concurrency limit; a refusal holds the agent as the kill switch does
+            ok, why = concurrency_allows(a.repo)
+            if not ok:
+                model_ok, facts["concurrency"] = "false", True
         if ok:
             ok, why = gateway_allows()
             model_ok = "true" if ok else "false"

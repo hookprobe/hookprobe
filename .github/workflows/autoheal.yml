@@ -69,6 +69,7 @@ jobs:
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
+    timeout-minutes: 15   # observed at most 50 s over 300 runs to 2026-12-16
     permissions:
       actions: read
       issues: write
@@ -126,6 +127,7 @@ jobs:
     needs: triage
     if: needs.triage.outputs.action == 'rerun' && needs.triage.outputs.run_attempt == '1'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10   # one API call; not yet run on GitHub
     permissions:
       actions: write
     env:
@@ -514,6 +516,7 @@ jobs:
     # that did not run: nothing is proposed.
     if: needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15   # as factory.yml's propose; not yet run on GitHub
     permissions:
       contents: write
       pull-requests: write
@@ -624,6 +627,7 @@ jobs:
     # refused gateway configuration or a gate heal.py found already green must not spend the 2-attempt budget.
     if: always() && needs.triage.result != 'skipped'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10   # observed at most 19 s over 38 runs to 2026-12-16
     permissions:
       issues: write
     env:

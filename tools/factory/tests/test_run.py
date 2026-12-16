@@ -379,6 +379,8 @@ class FakeGh:
             return "\n".join(json.dumps(c) for c in self.comments)
         if "/pulls?state=open" in args[2]:   # gap O2: the claim reads the open pull requests; none here
             return ""
+        if "/issues/7/comments" in args[2] or "/actions/" in args[2]:   # M6: no earlier run of #7; no run in progress
+            return ""
         raise AssertionError(args)
 
 
@@ -1904,7 +1906,8 @@ class Workflow(unittest.TestCase):
             self.assertEqual(perms.get("contents") == "write", jid == "propose", jid)
             self.assertEqual(perms.get("pull-requests") == "write", jid == "propose", jid)
             self.assertEqual(perms.get("issues") == "write", jid == "record", jid)
-            self.assertNotIn("actions", perms)
+            # VAE v1 M6: only the claim reads the runs in progress (the concurrency limit), read only
+            self.assertEqual(perms.get("actions"), "read" if jid == "claim" else None, jid)
             self.assertNotIn("id-token", perms)
 
     def test_record_always_runs_and_reads_what_final_state_needs(self):

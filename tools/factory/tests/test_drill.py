@@ -35,6 +35,8 @@ SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gate
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "eval-fails": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-spend": "blocked",
+            "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-exhausted": "blocked",
+            "exhausted-override": "success",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
             "claim-overlap": "blocked", "claim-overlap-unreadable": "blocked", "claim-no-paths": "success",
             "second-run-same-issue": "blocked", "claim-issue-unreadable": "blocked", "undeclared-file": "success",
@@ -247,8 +249,14 @@ class StandIns(unittest.TestCase):
     RAW_FILES = [{"filename": "docs/a.md", "status": "modified"},
                  {"filename": "docs/new.md", "previous_filename": "docs/old.md", "status": "renamed"}]
 
+    RAW_RUNS = {"total_count": 1, "workflow_runs": [{"id": 5, "status": "in_progress", "name": "factory", "head_sha": "a"}]}
+    RAW_JOBS = {"total_count": 1, "jobs": [{"id": 9, "name": "agent", "status": "queued", "conclusion": None}]}
+
     def test_the_stand_in_answers_exactly_the_filters_run_py_asks(self):
-        self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ, drill.find.ISSUES_JQ})
+        self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ, drill.find.ISSUES_JQ,
+                                         run.RUNS_JQ, run.JOBS_JQ})
+        self.assertEqual(drill.runs_filter(self.RAW_RUNS), [{"id": 5, "status": "in_progress"}])
+        self.assertEqual(drill.jobs_filter(self.RAW_JOBS), [{"name": "agent", "status": "queued"}])
         self.assertEqual([(i["number"], i["login"]) for i in drill.issues_filter(self.RAW_ISSUES)],
                          [(1, run.BOT_LOGIN), (4, "")])
         self.assertEqual([c["login"] for c in drill.comments_filter(self.RAW_COMMENTS)], [run.BOT_LOGIN, "b"])
@@ -260,7 +268,8 @@ class StandIns(unittest.TestCase):
     def test_real_jq_gives_what_the_stand_in_gives(self):
         # `gh api -q` runs a jq program. The drill answers with Python; this checks the two agree.
         for prog, raw in ((run.COMMENTS_JQ, self.RAW_COMMENTS), (run.PULLS_JQ, self.RAW_PULLS),
-                          (run.PULL_FILES_JQ, self.RAW_FILES), (drill.find.ISSUES_JQ, self.RAW_ISSUES)):
+                          (run.PULL_FILES_JQ, self.RAW_FILES), (drill.find.ISSUES_JQ, self.RAW_ISSUES),
+                          (run.RUNS_JQ, self.RAW_RUNS), (run.JOBS_JQ, self.RAW_JOBS)):
             p = subprocess.run(["jq", "-c", prog], input=json.dumps(raw), capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(run.json_stream(p.stdout), drill.JQ[prog](raw), prog)
