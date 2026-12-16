@@ -180,6 +180,21 @@ def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
         return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"
 
 
+def agents_allowed(env=None) -> tuple:
+    """(ok, reason). The global kill switch, vars.FACTORY_AGENTS (tools/factory/run.py kill_switch, VAE v1 M6):
+    unset or `on` = an agent may start; `off` (or a value that is neither) = none does. FAIL CLOSED: a switch
+    that cannot be read is a refusal."""
+    fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+    try:
+        if fdir not in sys.path:
+            sys.path.insert(0, fdir)
+        import run as factory_run
+        why = factory_run.kill_switch(os.environ if env is None else env)
+        return (not why), why
+    except Exception as e:  # noqa: BLE001
+        return False, f"the kill switch could not be read ({type(e).__name__}: {str(e)[:200]})"
+
+
 def gateway_allows(env=None) -> tuple:
     """(ok, reason). The optional model gateway (tools/factory/gateway.py). This job holds no secret, so it
     checks the two repository variables only: both unset, or both set and valid (an allow-listed base URL, a
@@ -327,8 +342,14 @@ def main() -> int:
     open_pr = ""
     facts = {"dry_run": a.dry_run}
     if action == "autofix" and is_default and attempts < 2 and not a.dry_run:
-        ok, why, open_pr = proposal_allows(a.repo, top["signature"])
-        proposal_ok = "true" if ok else "false"
+        # VAE v1 M6: the kill switch first. `off` (vars.FACTORY_AGENTS) and no model may start: model_ok is
+        # 'false' (the agent job's `if:` reads it), nothing else is read. Detection, the issue and rerun go on.
+        ok, why = agents_allowed()
+        if not ok:
+            model_ok, facts["kill_switch"] = "false", True
+        if ok:
+            ok, why, open_pr = proposal_allows(a.repo, top["signature"])
+            proposal_ok = "true" if ok else "false"
         if ok:
             ok, why = gateway_allows()
             model_ok = "true" if ok else "false"

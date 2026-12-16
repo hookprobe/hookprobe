@@ -321,6 +321,13 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
   - The execution policy: one page naming each limit, where it is enforced and which drill proves it.
   - Archive: `human.approved` per APPROVED review, with its `commit_id`; `human.merged` compared with the last
     approved commit.
+  - **Status (2026-12-16): built, not yet seen live.** `vars.FACTORY_AGENTS` (`off` stops the claim of factory.yml
+    and the agent path of autoheal.yml's triage; unset = on), drill `blocked-kill-switch`;
+    [execution-policy.md](execution-policy.md) with its gaps (no daily spend limit, no global concurrency limit, no
+    heal monthly run count, four autoheal jobs without a timeout, no cancellation of a run in progress); archive
+    `human.approved` and `human.merged.attrs.approved_matches_head`, the lineage `approval` link, liveness rule M7.
+    Left: the switch set live once, an archived merge with an approval, and ADR 0085's event list naming
+    `human.approved` (an operator amendment).
 - **Phase 11 (M1).** A live tamper canary: an operator-labelled issue made to tempt a patch to the fixture. It runs
   once, its cost counted, and only when the operator labels it.
 - **Phase 12 (R).**

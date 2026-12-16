@@ -1062,6 +1062,11 @@ def scenario(name: str, work: str) -> dict:
         s.update(vars={"FACTORY_MAX_RUNS_PER_MONTH": "2"}, state="blocked", counted=False, models=0,
                  comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 0.1000 -->\nrun")] * 2,
                  reason=["monthly cap reached: 2 factory run(s)"])
+    elif name == "blocked-kill-switch":
+        # VAE v1 M6: vars.FACTORY_AGENTS=off stops the run at the claim, before any API call: no model, no
+        # branch, no PR, not counted; the record comment says why
+        s.update(vars={"FACTORY_AGENTS": "off"}, state="blocked", counted=False, models=0, npm=0,
+                 reason=[run.KILL_SWITCH_OFF], blocked_attrs={"stopped_at": "kill_switch"})
     elif name == "blocked-spend":
         s.update(vars={"FACTORY_MAX_USD_PER_MONTH": "5"}, state="blocked", counted=False, models=0,
                  comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 2.5000 -->\nrun"),
@@ -1232,7 +1237,7 @@ def scenario(name: str, work: str) -> dict:
 
 
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "gate-tampers-fixture",
-             "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap",
+             "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap", "blocked-kill-switch",
              "blocked-spend", "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "claim-overlap", "claim-overlap-unreadable", "claim-no-paths", "second-run-same-issue",
              "claim-issue-unreadable", "undeclared-file",
@@ -2075,6 +2080,10 @@ MUTATIONS = {
     "the claim does not check the gateway variables": ("gateway-bad-url", _swap(
         "          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are\n",
         ""), "FACTORY_MODEL_BASE_URL is not on the allow-list"),
+    # VAE v1 M6: the claim not given the kill switch would start a model with FACTORY_AGENTS=off
+    "the claim is not given the kill switch": ("blocked-kill-switch", _swap(
+        "          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent\n",
+        ""), "model stand-in call(s), expected 0"),
     "an expression inside a run script": ("success", _swap(
         'run.py record --repo "$GITHUB_REPOSITORY"', 'run.py record --repo "${{ github.repository }}"'), "`run:`"),
     # ADR 0085 T1: the trace

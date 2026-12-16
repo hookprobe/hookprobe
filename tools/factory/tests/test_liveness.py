@@ -201,6 +201,38 @@ def write_append(trace_dir, b, name="human.merged", actor=None):
             attrs={"pr": 9, "url": "https://github.com/o/r/pull/9", "source": "github-pull-request"})
 
 
+class M7(Base):
+    def merged(self, **attrs):
+        b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
+                                            attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
+        d = self.archived(b)
+        em = tr.Emitter(os.path.join(d, "append.jsonl"), "archive", b.tid, b.run, {"kind": "job", "id": "archive"},
+                        env={})
+        em.emit("human.merged", "ok", parent_span_id=b.root, actor={"kind": "person", "id": "someone"},
+                occurred_at="2026-12-21T09:00:00Z", evidence=["https://github.com/o/r/pull/9"],
+                attrs=dict({"pr": 9, "url": "https://github.com/o/r/pull/9", "source": "github-pull-request"}, **attrs))
+
+    def test_a_merge_after_a_change_is_seen_with_both_commits(self):
+        self.merged(head_commit="a" * 40, approved_commit="b" * 40, approved_matches_head=False)
+        self.assertSeen(self.rule("M7"), "PR #9 approved bbbbbbbbb, merged aaaaaaaaa", "approved_matches_head false")
+
+    def test_a_covered_merge_is_seen(self):
+        self.merged(head_commit="a" * 40, approved_commit="a" * 40, approved_matches_head=True)
+        self.assertSeen(self.rule("M7"), "approved_matches_head true")
+
+    def test_no_approval_or_a_merge_before_m7_is_not_yet(self):
+        self.merged(head_commit="a" * 40, approved_commit=None, approved_matches_head=None)
+        self.assertNotYet(self.rule("M7"))
+
+
+class M7Old(Base):
+    def test_a_merge_archived_before_m7_is_not_yet(self):
+        b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
+                                            attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
+        write_append(self.archived(b), b)
+        self.assertNotYet(self.rule("M7"))
+
+
 class O5(Base):
     def test_append_with_merge(self):
         b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},

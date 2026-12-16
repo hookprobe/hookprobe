@@ -87,6 +87,8 @@ EVENT_NAMES = (
     "tool.invoked", "tool.completed",
     "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
     "pr.opened", "human.merged", "human.closed",
+    # VAE v1 M7: a person's approval of a pull request, bound to the commit the review was given on
+    "human.approved",
     "budget.checked", "lesson.proposed", "trace.incomplete",
     "artifact.built", "artifact.signed",
     # A2.4 (D12 option a): an operator's Claude Code session, recorded on the operator's machine only
@@ -178,6 +180,11 @@ SUBSTRATE_UNCLAIMED = "substrate_unclaimed"
 ARTIFACT_BUILT_FIELDS = ("name", "sha256", "size")
 ARTIFACT_SIGNED_FIELDS = ("name", "sha256", "key_ids", "signatures")
 HEX64_RX = re.compile(r"^[0-9a-f]{64}$")
+# VAE v1 M7: human.approved names the pull request, the review and the commit it approved (the review's commit_id);
+# a human.merged that states an approval states both: the newest approval's commit (or null: none) and whether it is
+# the head commit that was merged (null when there was no approval).
+APPROVED_FIELDS = ("pr", "review_id", "commit")
+MERGED_APPROVAL_FIELDS = ("approved_commit", "approved_matches_head")
 # A2.4: the session events. What they may hold is closed: ids, shas, paths, pull request numbers, counts (times are
 # the envelope's). Never a prompt, the conversation, tool output, a command line, a diff or file contents.
 SESSION_EVENTS = ("session.started", "session.changed", "session.ended")
@@ -514,6 +521,46 @@ def _artifact_signed(where: str, attrs: dict, actor: dict) -> list:
     return out
 
 
+def _human_approved(where: str, attrs: dict, actor: dict) -> list:
+    out = []
+    if actor.get("kind") not in ("person", "bot"):
+        out.append(f"{where}: human.approved must have the reviewer as its actor (person:<login>, or bot:<login>)")
+    miss = [k for k in APPROVED_FIELDS if k not in attrs]
+    if miss:
+        return out + [f"{where}: human.approved without attrs.{', attrs.'.join(miss)} (VAE v1 M7)"]
+    for k in ("pr", "review_id"):
+        if not _is_int(attrs[k]) or attrs[k] <= 0:
+            out.append(f"{where}.attrs.{k}: must be a positive integer")
+    if not isinstance(attrs["commit"], str) or not SHA_RX.match(attrs["commit"]):
+        out.append(f"{where}.attrs.commit: must be the 40-hex commit the review was given on")
+    return out
+
+
+def _human_merged(where: str, attrs: dict) -> list:
+    """VAE v1 M7: optional on human.merged (a merge archived before M7 has neither), both or none."""
+    have = [k for k in MERGED_APPROVAL_FIELDS if k in attrs]
+    if not have:
+        return []
+    if len(have) != len(MERGED_APPROVAL_FIELDS):
+        return [f"{where}: human.merged states attrs.approved_commit and attrs.approved_matches_head together"]
+    out = []
+    c, m = attrs["approved_commit"], attrs["approved_matches_head"]
+    if c is not None and not (isinstance(c, str) and SHA_RX.match(c)):
+        out.append(f"{where}.attrs.approved_commit: must be a 40-hex commit or null")
+    if m is not None and not isinstance(m, bool):
+        out.append(f"{where}.attrs.approved_matches_head: must be true, false or null")
+    if (c is None) != (m is None):
+        out.append(f"{where}: attrs.approved_matches_head is null exactly when attrs.approved_commit is (no approval)")
+    h = attrs.get("head_commit")
+    if h is not None and not (isinstance(h, str) and SHA_RX.match(h)):
+        out.append(f"{where}.attrs.head_commit: must be a 40-hex commit or null")
+    elif m is True and h is not None and c != h:
+        out.append(f"{where}: attrs.approved_matches_head is true, but the approved commit is not attrs.head_commit")
+    elif m is False and h is not None and c == h:
+        out.append(f"{where}: attrs.approved_matches_head is false, but the approved commit is attrs.head_commit")
+    return out
+
+
 def _session_event(where: str, name: str, run: dict, attrs: dict) -> list:
     """A2.4: a session run holds only session events, each with its closed set of attrs."""
     if run["kind"] != "session":
@@ -784,6 +831,10 @@ def event_problems(ev, where: str = "event", deny=None) -> list:
         out += _artifact_built(where, attrs)
     if name == "artifact.signed":
         out += _artifact_signed(where, attrs, a)
+    if name == "human.approved":
+        out += _human_approved(where, attrs, a)
+    if name == "human.merged":
+        out += _human_merged(where, attrs)
     if name == "model.request":
         miss = [f"attrs.{k}" for k in ("provider", "endpoint_host") if not attrs.get(k)]
         miss += [f"actor.{k}" for k in ACTOR_OPTIONAL if not a.get(k)]
@@ -2538,10 +2589,10 @@ SESSION_LINE_RX = re.compile(r"^\s*(?:[-*]\s*)?Session trace:\s*(session:[A-Za-z
 SQUASH_RX = re.compile(r"\(#([1-9][0-9]{0,8})\)\s*$")
 OBSERVED, RECONSTRUCTED, MISSING = "observed", "reconstructed", "missing"
 REFERENCED = "referenced"    # A2.4: the pull request body names a session, and no session trace was read to check it
-LINKS = ("session", "run", "pr", "ci-host", "ci-qemu", "merge", "post-merge", "metal", "release-artifacts",
+LINKS = ("session", "run", "pr", "ci-host", "ci-qemu", "approval", "merge", "post-merge", "metal", "release-artifacts",
          "release-signature")
 LINK_TITLE = {"session": "session", "run": "factory or heal run", "pr": "pull request", "ci-host": "CI gates (host)",
-              "ci-qemu": "CI gates (QEMU)", "merge": "merge (human.merged)", "post-merge": "runs on the merge commit",
+              "ci-qemu": "CI gates (QEMU)", "approval": "approval (human.approved)", "merge": "merge (human.merged)", "post-merge": "runs on the merge commit",
               "metal": "metal runs", "release-artifacts": "release artifacts", "release-signature": "release signature"}
 
 
@@ -2701,7 +2752,7 @@ def summarize(tid: str, events: list) -> dict:
     run = next((e.get("run") for e in evs if isinstance(e.get("run"), dict)), {}) or {}
     s = {"trace_id": tid, "kind": run.get("kind"), "type": run.get("type"), "correlation_id": run.get("correlation_id"),
          "kinds": {(e.get("run") or {}).get("kind") for e in evs if isinstance(e.get("run"), dict)},
-         "subject": None, "prs": set(), "commits": set(), "opened_prs": set(), "merges": [], "gates": [],
+         "subject": None, "prs": set(), "commits": set(), "opened_prs": set(), "merges": [], "approvals": [], "gates": [],
          "built": [], "signed": [], "workflow": None, "when": None, "reconstructed": False}
     for e in evs:
         op = e.get("op") or {}
@@ -2734,8 +2785,18 @@ def summarize(tid: str, events: list) -> dict:
             s["merges"].append({"event": name, "pr": n, "actor": f"{a.get('kind')}:{a.get('id')}",
                                 "at": (e.get("time") or {}).get("occurred_at"), "merge_commit": attrs.get("merge_commit"),
                                 "producer": e.get("producer"),
+                                # VAE v1 M7 (absent on a merge archived before it: then "stated" is False)
+                                "approval_stated": all(k in attrs for k in MERGED_APPROVAL_FIELDS),
+                                "approved_commit": attrs.get("approved_commit"),
+                                "approved_matches_head": attrs.get("approved_matches_head"),
+                                "head_commit": attrs.get("head_commit"),
                                 "label": RECONSTRUCTED if e.get("producer") == "reconstruct" or status == NOT_RECORDED
                                 else OBSERVED})
+        elif name == "human.approved" and status == "ok":
+            a = e.get("actor") or {}
+            s["approvals"].append({"pr": _pr_of(attrs), "actor": f"{a.get('kind')}:{a.get('id')}",
+                                   "at": (e.get("time") or {}).get("occurred_at"), "commit": attrs.get("commit"),
+                                   "review_id": attrs.get("review_id")})
         elif name == "gate.ran":
             s["gates"].append({"gate": attrs.get("gate") or (e.get("actor") or {}).get("id"), "status": status,
                                "substrate": attrs.get("substrate"),
@@ -2893,9 +2954,35 @@ def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=Non
     unclaimed = sorted({x["gate"] for t in ci for x in t["gates"] if not x["substrate"]})
     if unclaimed:
         notes.append(f"gates with no substrate claim (D9): {', '.join(map(str, unclaimed))}")
-    # the merge
+    # the approval (VAE v1 M7): each APPROVED review, with the commit it was given on, against the head merged
     merged = [(t, mm) for t in traces.values() for mm in t["merges"] if mm["event"] == "human.merged"
               and pr is not None and mm["pr"] == pr]
+    approvals = sorted(((t, ap) for t in traces.values() for ap in t.get("approvals", []) if pr is not None
+                        and ap["pr"] == pr), key=lambda x: (str(x[1]["at"]), str(x[1]["review_id"])))
+    stated = [mm for _, mm in merged if mm.get("approval_stated")]
+    flags = []
+    for mm in stated:
+        if mm["approved_matches_head"] is False:
+            flags.append(f"approved {str(mm['approved_commit'])[:9]}, merged {str(mm['head_commit'] or '?')[:9]}: "
+                         "the approval does not cover the commit that was merged")
+    if flags:
+        notes.extend(f"PR #{pr}: {f}" for f in flags)
+    if approvals:
+        detail = "; ".join(f"{ap['actor']} approved {str(ap['commit'])[:9]} at {ap['at']} (review {ap['review_id']})"
+                           for _, ap in approvals)
+        if flags:
+            detail += "; " + "; ".join(flags)
+        elif any(mm["approved_matches_head"] is True for mm in stated):
+            detail += "; the approved commit is the head that was merged"
+        elif not stated:
+            detail += "; the merge does not state which commit was merged, so the approval is not shown as covering it"
+        put("approval", OBSERVED, detail, sorted({t["trace_id"] for t, _ in approvals}))
+    elif stated and all(mm["approved_commit"] is None for mm in stated):
+        put("approval", MISSING, f"PR #{pr} was merged with no APPROVED review (the archived merge states none)",
+            sorted({t["trace_id"] for t, mm in merged if mm.get("approval_stated")}))
+    else:
+        put("approval", MISSING, "no human.approved event" + (f" for PR #{pr}" if pr is not None else ""))
+    # the merge
     if merged:
         lab = OBSERVED if any(mm["label"] == OBSERVED for _, mm in merged) else RECONSTRUCTED
         put("merge", lab, "; ".join(f"{mm['actor']} at {mm['at']}" + (f", merge commit {mm['merge_commit'][:9]}"
