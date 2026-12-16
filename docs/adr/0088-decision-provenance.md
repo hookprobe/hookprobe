@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0088 — Decision provenance: how a decision was made, as events a person can replay
 
-**Status:** ✅ **Accepted by the operator 2026-12-15** (#2510). Open items 1 and 2 below are answered by **Amendment A1 (🟡 Proposed 2026-12-16)**, pending the operator's
-merge; the
+**Status:** ✅ **Accepted by the operator 2026-12-15** (#2510). Open items 1 and 2 below are answered by **Amendment A1 (✅ Accepted by the operator 2026-12-16, merged in
+#2538)**; the
 proof of concept (D4) does not depend on them. It extends
 [ADR 0085](0085-factory-trace-contract.md) (the trace contract, with amendments A1 and A2) and
 [ADR 0087](0087-factory-run-view.md) (the run view); it replaces neither. It is phase 4 of
@@ -105,7 +105,7 @@ validation event to its execution trace. It never fills a gap to make the story 
    repository and passed to the validator.
 2. Whether issues labelled `decision` are decision records (D1), or only ADRs.
 
-## Amendment A1 — the two open items closed (🟡 Proposed 2026-12-16)
+## Amendment A1 — the two open items closed (✅ Accepted 2026-12-16, #2538)
 
 Each answer below names what can go wrong with each choice, whether it can be undone, and where the boundary is.
 
@@ -151,5 +151,5 @@ reserved and unused, so the choice can be reversed by a later amendment without 
 
 **Reversible:** yes, by such an amendment, once issues gain a reviewed act to bind to.
 
-**Done when:** the operator merges this amendment.
+**Done when:** the operator merges this amendment. Done 2026-12-16 (#2538).
 
