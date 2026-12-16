@@ -43,11 +43,17 @@ const POLLS: u32 = 1_000_000;
 const RCT_CUTOFF: u32 = 4;
 
 fn rd(off: usize) -> u32 {
+    #[cfg(feature = "rngfault")]
+    if let Some(v) = fault::rd(off) {
+        return v;
+    }
     // SAFETY: BASE+off is the rng200 register block, Device memory in HBoot's EL2 identity map (module doc).
     unsafe { read_volatile((BASE + off) as *const u32) }
 }
 
 fn wr(off: usize, v: u32) {
+    #[cfg(feature = "rngfault")]
+    fault::wr(off, v);
     // SAFETY: as `rd`.
     unsafe { write_volatile((BASE + off) as *mut u32, v) }
 }
@@ -136,7 +142,91 @@ pub fn fill(dest: &mut [u8]) -> u32 {
 /// A fresh 32-byte attestation nonce for this boot, plus the count of genuine
 /// TRNG words that backed it (8 = fully hardware-random).
 pub fn hw_nonce() -> ([u8; 32], u32) {
+    #[cfg(feature = "rngfault")]
+    fault::selftest();
     let mut n = [0u8; 32];
     let live = fill(&mut n);
     (n, live)
+}
+
+/// BENCH ONLY (`HBOOT_FEATURES=cleanroom-drivers,rngfault`, never in a shipped HBoot): fault injection at the register
+/// boundary. [`selftest`] runs [`fill`] under each fault and prints `[P-hb-rng-fault]` rows, then leaves the bus
+/// DEAD, so the real boot nonce of this boot is taken with no generator at all: the boot must go on (counter-derived
+/// nonce, `hw-trng words=0`) and reach the kernel.
+#[cfg(feature = "rngfault")]
+mod fault {
+    use super::{cntpct, fill, CTRL, FIFO_COUNT, FIFO_DATA, RBGEN_FIELD};
+    use crate::{puthex, puts};
+
+    const NONE: u8 = 0;
+    const STALL_ONCE: u8 = 1;
+    const STALL: u8 = 2;
+    const STUCK: u8 = 3;
+    const DEAD: u8 = 4;
+    // HBoot runs on one core with no concurrency here: a plain static is enough.
+    static mut MODE: u8 = NONE;
+
+    fn mode() -> u8 {
+        // SAFETY: single core, no interrupts (module doc).
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(MODE)) }
+    }
+    fn set(m: u8) {
+        // SAFETY: as `mode`.
+        unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(MODE), m) }
+    }
+
+    pub(super) fn rd(off: usize) -> Option<u32> {
+        match (mode(), off) {
+            (STALL_ONCE | STALL, FIFO_COUNT) => Some(0),
+            (STUCK, FIFO_DATA) => Some(0x5A5A_5A5A),
+            (DEAD, _) => Some(u32::MAX),
+            _ => None,
+        }
+    }
+
+    pub(super) fn wr(off: usize, v: u32) {
+        if off == CTRL && v & RBGEN_FIELD == 0 && mode() == STALL_ONCE {
+            set(NONE);
+        }
+    }
+
+    fn freq() -> u64 {
+        let f: u64;
+        // SAFETY: reading the counter frequency has no side effects.
+        unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack)) };
+        f.max(1)
+    }
+
+    /// One row: fill 32 bytes under `m`; print the genuine words, the time, and whether the bytes are all-zero or
+    /// equal to the previous row's.
+    fn row(name: &str, m: u8, prev: &mut [u8; 32]) {
+        set(m);
+        let mut b = [0u8; 32];
+        let t0 = cntpct();
+        let live = fill(&mut b);
+        let us = (cntpct() - t0) * 1_000_000 / freq();
+        let zero = b.iter().all(|&x| x == 0);
+        let same = b == *prev;
+        *prev = b;
+        puts(" [P-hb-rng-fault] ");
+        puts(name);
+        puts(" live=");
+        puthex(live as u64);
+        puts(" us=");
+        puthex(us);
+        puts(if zero { " ALL-ZERO" } else { " nonzero" });
+        puts(if same { " SAME-AS-PREV\n" } else { " fresh\n" });
+    }
+
+    pub(super) fn selftest() {
+        let mut prev = [0u8; 32];
+        row("clean", NONE, &mut prev);
+        row("stall-once", STALL_ONCE, &mut prev);
+        row("stall", STALL, &mut prev);
+        row("stuck", STUCK, &mut prev);
+        row("dead-bus", DEAD, &mut prev);
+        puts(" [P-hb-rng-fault] expect: clean 8, stall-once 8, stall 0 (two bounded waits), stuck 3, dead-bus 0; all nonzero and fresh\n");
+        puts(" [P-hb-rng-fault] this boot's real nonce is taken with the bus DEAD: the boot must go on\n");
+        set(DEAD);
+    }
 }

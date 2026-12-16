@@ -796,7 +796,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     kprint!(" [P7b] W^X {} (kernel .text RO+X, data RW+PXN, SCTLR.WXN on)\n",
         if ap(td) == 0b10 && pxn(td) == 0 && ap(dd) == 0 && pxn(dd) == 1 { "PASS" } else { "FAIL" });
 
-    kprint!(" [CM5-BOOT] PASS — HEQK boots, MMU on, prints on real hardware\n");
+    kprint!(" [CM5-BOOT] PASS — HEQK boots, MMU on, prints on real hardware\n"); #[cfg(feature = "rngfault")] p_rng_fault();
 
     // --- ADR 0060 P3 metal batch 1 (bench feature `smpmetal`, never shipped): cores 1..3 started by HBoot (S0b,
     // hvc #4) as worker cores, then the shared SMP gates on the A76. Here, on the kernel's own tables and before any
@@ -23995,5 +23995,23 @@ fn eth1_rx_beat() {
         let (e, o, f, isr, head, sw, cr, rms) = arch_aarch64::rtl8111::rx_diag();
         kprint!("   [ETH1 rx] link={} errors={} overrun_acked={} fifo_acked={} isr=0x{:04x} head={} sw_owned={} cr=0x{:02x} rms={}\n",
             arch_aarch64::rtl8111::link_up(), e, o, f, isr, head, sw, cr, rms);
+    }
+}
+
+/// BENCH ONLY (`rngfault`): `[P-rng-fault]`, the cleanroom TRNG leaf through stall, stuck and dead-bus faults at early
+/// boot (before any other consumer), then the real generator. At the end of the file so the shipping build's line
+/// numbers (panic locations) do not move.
+#[cfg(feature = "rngfault")]
+fn p_rng_fault() {
+    match arch_aarch64::rng200::fault::gate() {
+        None => kprint!(" [P-rng-fault] FAIL — the TRNG leaf was already failed or busy before the gate; nothing injected\n"),
+        Some(st) => {
+            let names = ["stall-once", "stall", "stuck", "dead-bus", "clean"];
+            for (n, x) in names.iter().zip(st.iter()) {
+                kprint!(" [P-rng-fault] {} {} {} us detail={}\n", n, if x.ok { "ok" } else { "BAD" }, x.us, x.detail);
+            }
+            kprint!(" [P-rng-fault] {} — stall recovers once then latches; stuck and dead-bus refused; clean reads after\n",
+                if st.iter().all(|x| x.ok) { "PASS" } else { "FAIL" });
+        }
     }
 }

@@ -36,6 +36,9 @@ path = "src/main.rs"
 # BENCH only (HBOOT_FEATURES=cleanroom-drivers): rng and the watchdog disarm rewritten from permissively licensed
 # references (src/rng_clean.rs, watchdog.rs). Off in every normal build; the default HBoot is byte-identical.
 cleanroom-drivers = []
+# BENCH only (HBOOT_FEATURES=cleanroom-drivers,rngfault): TRNG fault rows [P-hb-rng-fault], then this boot's nonce
+# taken with the generator dead (the boot must go on). Never in a shipped HBoot.
+rngfault = ["cleanroom-drivers"]
 # FACTORY-ONLY: burn the per-device customer-OTP secret on a blank unit's first boot (IRREVERSIBLE).
 # Off in every normal build (operator 2026-11-09: no OTP writes outside an approved provisioning step);
 # a default image never contains the OTP write and uses the software AK on a blank unit.
