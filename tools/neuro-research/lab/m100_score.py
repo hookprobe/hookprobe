@@ -25,7 +25,7 @@ def day(s):
 
 def load(path, go):
     first, last = go + datetime.timedelta(days=1), go + datetime.timedelta(days=MAX_DAYS)
-    rows, seen = [], set()
+    rows, excl, seen = [], [], set()
     for ln in open(path, "rb"):
         r = json.loads(ln)
         d = day(r["day"])
@@ -34,14 +34,18 @@ def load(path, go):
         if d in seen:
             sys.exit(f"STOP: day {d} twice")
         seen.add(d)
+        if r.get("excluded"):          # §9f: a reboot-or-flash day. Audit record only: hash-verified, never scored.
+            excl.append((d, ln.rstrip(b"\n"), r))   # the lens check is skipped (the day may have run a trial image)
+            continue
         if r["lens"] != LENS:
             sys.exit(f"STOP: day {d} lens {r['lens']} is not {LENS} (section 3: re-run parity, restart the window)")
         rows.append((d, ln.rstrip(b"\n"), r))
-    rows.sort(key=lambda x: x[0])
-    for (a, _, _), (b, _, _) in zip(rows, rows[1:]):
+    rows.sort(key=lambda x: x[0]); excl.sort(key=lambda x: x[0])
+    alld = sorted(seen)
+    for a, b in zip(alld, alld[1:]):
         if (b - a).days != 1:
             print(f"note: no line for {a + datetime.timedelta(days=1)}..{b - datetime.timedelta(days=1)}")
-    return rows
+    return rows, excl
 
 
 def look_day(rows):
@@ -59,8 +63,11 @@ def main():
     vol_only = "--volume-only" in a
     a = [x for x in a if x != "--volume-only"]
     path, comm, go = a[0], a[1], day(a[2])
-    rows = load(path, go)
+    rows, excl = load(path, go)
     last = go + datetime.timedelta(days=MAX_DAYS)
+    if excl:
+        print(f"excluded days (§9f, audit-only, not scored): "
+              + ", ".join(f"{d} [{r.get('excluded')}]" for d, _, r in excl))
     ld = look_day(rows)
     dd = sum(r["device_days"] for _, _, r in rows); req = sum(r["private_requests"] for _, _, r in rows)
     print(f"window {go + datetime.timedelta(days=1)}..{last}; {len(rows)} day lines; "
@@ -74,8 +81,9 @@ def main():
         sys.exit("STOP: minimums not met and the window is still open; alert fields stay closed")
     end = ld or last
     use = [x for x in rows if x[0] <= end]
+    use_excl = [x for x in excl if x[0] <= end]   # §9f: audit records, hash-checked but not scored
     hashes = dict(l.split("\t")[:2] for l in open(comm).read().split("\n") if l.strip())
-    bad = [str(d) for d, ln, _ in use if hashes.get(str(d)) != hashlib.sha256(ln).hexdigest()]
+    bad = [str(d) for d, ln, _ in use + use_excl if hashes.get(str(d)) != hashlib.sha256(ln).hexdigest()]
     if bad:
         sys.exit(f"STOP: {len(bad)} day lines differ from their posted hashes: {', '.join(bad[:5])}")
 
