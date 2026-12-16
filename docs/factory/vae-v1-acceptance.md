@@ -11,11 +11,11 @@ this page does not replace them.
 
 | # | Item | Who | Status (2026-12-16) | Closed by |
 |---|---|---|---|---|
-| 1 | Generate the checkpoint key offline, publish the public keys | operator, offline | not done | `keys/<id>/` merged; `checkpoint.py key-id` prints that id |
+| 1 | Generate the checkpoint key offline, publish the public keys | operator, offline | **public keys in this PR** (key `xprobe001`, id `2d10e525…49cf1`); generated 2026-12-17 on the operator's development machine, not offline (operator's choice); the private keys were copied to offline media by the operator and shredded from that machine the same day | `keys/<id>/` merged; `checkpoint.py key-id` prints that id |
 | 2 | Collect and settle the December archive | factory | weekly runs on main | the archive pull request for the week ending 2026-12-31 merged; no December PR still undecided |
 | 3 | Sign and verify the December checkpoint | operator, offline | blocked on 1 and 2 | `checkpoint.py verify` exit 0 `OK`; `chain` ok; liveness A4 seen |
 | 4 | `FACTORY_DENYLIST` secret, if CI writes decision records | operator, GitHub settings | not set | the secret exists and the collect step passes it (one workflow line, in #2554's body) |
-| 5 | Kill switch: one controlled blocked run, then restore | operator | not done | an archived `factory-probe.yml` trace with `run.blocked` (kill switch) and no model call |
+| 5 | Kill switch: one controlled blocked run, then restore | operator | **run 2026-12-16** (factory-probe.yml run 49880717146: `gate` refused, `probe` skipped, trace `run.blocked` "kill switch: FACTORY_AGENTS=off", no model call; switch restored to `on`); closes when the weekly archive collects it | an archived `factory-probe.yml` trace with `run.blocked` (kill switch) and no model call |
 | 6 | S4 token permissions and expiry | operator, GitHub settings | not confirmed | the operator's confirmation recorded in the plan's S4 row |
 | 7 | Immutable-history decision | operator (ADR) | proposed: ADR 0085 A3.2 | A3 merged |
 | 8 | Phase 13: tool-permission probe | operator | not run | liveness S3 **seen**; readiness `tool-confinement` current |
@@ -35,6 +35,12 @@ Follow the runbook in [README.md](README.md#runbook-the-checkpoint-key-the-opera
   disagree. `build` refuses to replace a signed checkpoint.
 - **What counts as done:** `checkpoint.py verify` prints `OK` (exit 0); exit 2 means "cannot check here", which
   is not a pass. Then `checkpoint.py chain` must pass.
+
+**The key in use: `xprobe001`**, id `2d10e5257309a3679379fab193e4466597626a3698e175ca2ccaf0b5f1549cf1`, public keys in
+[traces/checkpoints/keys/](traces/checkpoints/keys/). The operator chose to generate it on the development machine
+rather than offline (2026-12-17). A sign-and-verify round trip passed, and a changed file was refused. The two `.sk`
+files were copied to offline media by the operator and shredded from that machine on 2026-12-17. If the key is ever
+suspected, revoke it in `keys/revoked.json` from the affected month.
 
 ## 4. The confidential-topics list
 
