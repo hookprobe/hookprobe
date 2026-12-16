@@ -581,7 +581,8 @@ class Lineage(Dir):
         self.release_run()
         body = "Fixes the docs.\n\nSession trace: session:a1b2c3d4e5 sha256:" + "8" * 64 + "\n"
         res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, pr_body=body, git=None)
-        self.assertEqual(self.links(res), {k: "observed" for k in tr.LINKS})
+        # A2.4: a session named in the body, with no session trace read, is referenced, not observed
+        self.assertEqual(self.links(res), dict({k: "observed" for k in tr.LINKS}, session="referenced"))
         self.assertEqual(res["merge_commits"], [MERGE])
         text = tr.lineage_text(res)
         self.assertIn("session:a1b2c3d4e5", text)
