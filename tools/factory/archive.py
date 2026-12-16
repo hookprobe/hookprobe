@@ -3,11 +3,14 @@
 """The factory trace archive (ADR 0085 Amendment A1.1) and the person's merge (A1.3, gap O5).
 
     archive.py window [--since D] [--until D]           the week to collect (default: the seven days before today)
-    archive.py collect --since D --until D --out DIR [--repo R] [--ci/--no-ci]
+    archive.py collect --since D --until D --out DIR [--repo R] [--ci/--no-ci] [--decisions/--no-decisions]
+                       [--ref origin/main]
                                                          read-only: every completed factory.yml / autoheal.yml run
                                                          created in [since, until] (UTC days), its published trace
-                                                         checked and copied into DIR, one index line per run; and
-                                                         (--ci, the default) the CI traces A2.2 keeps (below)
+                                                         checked and copied into DIR, one index line per run;
+                                                         (--ci, the default) the CI traces A2.2 keeps (below); and
+                                                         (--decisions, the default) the decision trace of every ADR
+                                                         changed in the window (below)
     archive.py decisions --out DIR [--repo R]            read-only: for each archived run whose pull request was
                                                          merged or closed, one human.merged / human.closed event in
                                                          an append.jsonl beside the trace (written once per trace)
@@ -49,6 +52,13 @@ parts of one run (one trace.jsonl per job or results file, all with the run's tr
 artifacts (regular files only, no link, PART_DEPTH deep, TRACE_CAP) and merged as `trace.py merge` does into one
 trace.jsonl, with no files/; a run whose parts do not merge into a valid trace is archived as it is, its problems
 named. At most CI_PER_WEEK CI traces per collection; the rest are listed `not_archived` (cap).
+
+Decision traces (ADR 0088 D3.2): every ADR file (docs/adr/NNNN-*.md) that a commit on --ref committed in the window
+changed is reconstructed by tools/factory/decisions.py (git, and `gh pr view`, read-only) and archived like a run,
+<YYYY-MM>/<trace id>/trace.jsonl in the month of the ADR's last commit, with an index line of kind `decision`. The
+trace id names the ADR's head commit, so a revision already archived is skipped, and a new revision is archived as
+a new trace beside the older one, which stays. Every event is still `reconstructed` (written after the fact); an
+ADR that cannot be reconstructed is named in the index, never guessed. At most DECISIONS_PER_WEEK per collection.
 
 Read-only towards GitHub: `gh api` GETs, `gh pr list` (merged pull requests), `gh run download` and `gh pr view`, through tools/factory/metrics.py's
 exhaustive listing (list_runs). No model, no write; the pull request is opened by the workflow
@@ -382,9 +392,12 @@ def run_facts(repo: str, rid, gh) -> dict:
 
 def collect(since: str, until: str, out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE,
             traces_dir: str = HAND_TRACES, env=None, say=print, checkpoints_dir: str = None, ci: bool = False,
-            ci_cap: int = None) -> dict:
+            ci_cap: int = None, decisions: bool = False, repo_dir: str = ROOT, ref: str = "origin/main",
+            git=None) -> dict:
     """List, download, check and copy. Returns {"index": [lines], "skipped": [...], "listing": [problems]}.
-    ci: also the CI traces (collect_ci, A2.2's retention rule); the CLI turns it on by default (--ci/--no-ci)."""
+    ci: also the CI traces (collect_ci, A2.2's retention rule); the CLI turns it on by default (--ci/--no-ci).
+    decisions: also the decision trace of every ADR changed in the window (collect_decisions, ADR 0088 D3.2), from
+    git at `ref` in repo_dir; the CLI turns it on by default (--decisions/--no-decisions)."""
     m = _metrics()
     tr = _trace()
     gh = gh or m.run_cmd
@@ -445,6 +458,9 @@ def collect(since: str, until: str, out_dir: str, repo: str, gh=None, archive_di
         if ci:
             collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing,
                        known_archived | known_hand, sealed, env, say, CI_PER_WEEK if ci_cap is None else ci_cap)
+        if decisions:
+            collect_decisions(repo, since, until, out_dir, tmp, gh, index, skipped, known_archived | known_hand,
+                              sealed, env, say, budget, repo_dir=repo_dir, ref=ref, git=git)
     for p in listing:
         index.append({"entry": "listing", "problem": p[:300]})
     _write_index(out_dir, index)
@@ -711,6 +727,112 @@ def collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing, know
         index.append(line)
         shutil.rmtree(dl, ignore_errors=True)
     say(f"archive: {taken} CI trace(s) archived (cap {cap})")
+
+
+# ---------------------------------------------------------------- decision traces (ADR 0088 D3.2)
+# Every ADR whose file changed in the window is reconstructed (tools/factory/decisions.py, git and `gh pr view`,
+# read-only) and archived like a run: <YYYY-MM>/<trace id>/trace.jsonl, the month of the ADR's last commit. The trace
+# id names the ADR's head commit (decisions.decision_trace_id), so the same revision is archived once and a new
+# revision is a new trace beside the older one, which stays. Still `reconstructed`: written after the fact.
+ADR_PATH_RX = re.compile(r"^docs/adr/([0-9]{4})-[^/]+\.md$")
+DECISIONS_PER_WEEK = 50                # ADRs reconstructed per collection; beyond it, `not_archived: cap`
+
+
+def _decisions_mod():
+    mod = sys.modules.get("factory_decisions")
+    if mod is None:
+        import importlib.util  # noqa: PLC0415
+        _trace()           # decisions.py loads trace.py under the same name metrics does
+        spec = importlib.util.spec_from_file_location("factory_decisions", os.path.join(HERE, "decisions.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["factory_decisions"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def _git_in(repo_dir: str):
+    def run(args) -> str:
+        return subprocess.run(["git", "-C", repo_dir, *args], check=True, capture_output=True, text=True,
+                              timeout=120).stdout
+    return run
+
+
+def changed_adrs(since: str, until: str, ref: str, git) -> list:
+    """[(number, path at ref)] of every ADR file a commit on `ref` committed in [since, until] (UTC days) changed,
+    that still exists at `ref`."""
+    window(since, until)
+    out = git(["log", ref, f"--since={since}T00:00:00Z", f"--until={until}T23:59:59Z", "--format=",
+               "--name-only", "--", "docs/adr/"])
+    at_ref = set(git(["ls-tree", "--name-only", ref, "docs/adr/"]).splitlines())
+    seen = {}
+    for p in out.splitlines():
+        m = ADR_PATH_RX.match(p.strip())
+        if m and p.strip() in at_ref:
+            seen.setdefault(m.group(1), p.strip())
+    return sorted(seen.items())
+
+
+def collect_decisions(repo, since, until, out_dir, tmp, gh, index, skipped, known, sealed, env, say, budget,
+                      repo_dir: str = ROOT, ref: str = "origin/main", git=None, cap: int = DECISIONS_PER_WEEK) -> None:
+    dm = _decisions_mod()
+    git = git or _git_in(repo_dir)
+    try:
+        adrs = changed_adrs(since, until, ref, git)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+        index.append({"entry": "listing", "problem": f"decisions: the ADRs changed in the window could not be listed "
+                                                     f"from git at {ref} ({type(e).__name__})"})
+        return
+    done = 0
+    for number, path in adrs:
+        did = f"adr:{number}"
+        line = {"entry": "run", "kind": "decision", "decision_id": did, "adr": path, "run": None,
+                "workflow": "decisions.py reconstruct", "status": None, "problems": [], "not_archived": []}
+        try:
+            head, committed = git(["log", "-1", "--format=%H%x09%cI", ref, "--", path]).strip().split("\t")
+            month = dm.utc(committed)[:7]
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+            line.update(status="no_run_facts", problems=[f"the ADR's last commit could not be read ({type(e).__name__})"])
+            index.append(line)
+            continue
+        tid = dm.decision_trace_id(repo, did, head)
+        line.update(trace_id=tid, head_commit=head, created_at=dm.utc(committed), month=month)
+        if tid in known:
+            skipped.append({"trace_id": tid, "run": did, "workflow": "decisions.py reconstruct",
+                            "why": f"this revision (head {head[:12]}) is already archived"})
+            continue
+        if month in sealed:
+            line.update(status="not_archived", problems=[CHECKPOINTED.format(month)])
+            index.append(line)
+            continue
+        if done >= cap:
+            line.update(status="not_archived", problems=[f"cap: at most {cap} decision traces per collection"])
+            index.append(line)
+            continue
+        done += 1
+        dest = os.path.join(tmp, f"decision-{number}")
+        try:
+            res = dm.reconstruct(repo_dir, ref, number, dest, repo=repo, per_revision=True,
+                                 gh_fn=lambda args: gh(["gh", *args]))
+        except Exception as e:  # noqa: BLE001 — named in the index, never guessed around
+            line.update(status="not_reconstructed", problems=[f"decisions.py reconstruct failed ({type(e).__name__}: "
+                                                              f"{str(e)[:160]})"])
+            index.append(line)
+            shutil.rmtree(dest, ignore_errors=True)
+            continue
+        if res["trace_id"] != tid:
+            line.update(status="not_archived", problems=["the reconstruction's trace id is not its revision's"])
+            index.append(line)
+            shutil.rmtree(dest, ignore_errors=True)
+            continue
+        line.update(archive_run(dest, out_dir, tid, month, budget, env))
+        line["gaps"] = len(res["gaps"])
+        if line["status"] in ("archived", "archived_invalid"):
+            line["path"] = f"{ARCHIVE_REL}/{month}/{tid}/"
+            known.add(tid)
+        index.append(line)
+        shutil.rmtree(dest, ignore_errors=True)
+        say(f"archive: {did} ({path}) head {head[:12]}: {line['status']}, {line.get('events', 0)} event(s), "
+            f"{line['gaps']} gap(s)")
 
 
 def _write_index(out_dir: str, lines: list) -> None:
@@ -1048,7 +1170,8 @@ def pr_body(src: str, date: str) -> str:
            f"Runs: {len(runs)} listed ({len(ci)} CI); {sum(1 for d in runs if d.get('status') == 'archived')} archived "
            f"valid, {sum(1 for d in runs if d.get('status') == 'archived_invalid')} archived with problems, "
            f"{sum(1 for d in runs if d.get('status') not in ('archived', 'archived_invalid'))} not archived. "
-           f"Decisions: {len(decs)}.", ""]
+           f"Decisions: {len(decs)}. Decision traces (ADR 0088 D3.2, reconstructed from git and the pull requests): "
+           f"{sum(1 for d in runs if d.get('kind') == 'decision')}.", ""]
     if runs:
         out += ["| Run | Workflow | Trace | Status | Files | Not archived | Problems |", "|---|---|---|---|---|---|---|"]
         for d in runs:
@@ -1058,7 +1181,7 @@ def pr_body(src: str, date: str) -> str:
                 shown += f" (+{len(na) - 3})"
             probs = "; ".join(str(p) for p in d.get("problems") or [])
             wf = d.get("workflow") if not d.get("event") else f"{d.get('workflow')} ({d.get('event')})"
-            out.append(f"| {_cell(d.get('run'))} | {_cell(wf)} | `{_cell(d.get('trace_id'), 40)}` | "
+            out.append(f"| {_cell(d.get('run') if d.get('run') is not None else d.get('decision_id'))} | {_cell(wf)} | `{_cell(d.get('trace_id'), 40)}` | "
                        f"{_cell(d.get('status'))} | {_cell(d.get('files', 0))} ({_cell(d.get('files_bytes', 0))} B) | "
                        f"{_cell(shown, 200) or 'none'} | {_cell(probs, 200) or 'none'} |")
         out.append("")
@@ -1093,6 +1216,9 @@ def main(argv=None) -> int:
     cp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
     cp.add_argument("--ci", action=argparse.BooleanOptionalAction, default=True,
                     help="also the CI, QEMU, nightly, arm-gates, release and metal traces (A2.2's retention rule)")
+    cp.add_argument("--decisions", action=argparse.BooleanOptionalAction, default=True,
+                    help="also the decision trace of every ADR changed in the window (ADR 0088 D3.2)")
+    cp.add_argument("--ref", default="origin/main", help="where the ADRs' history is read (default: %(default)s)")
     dp = sub.add_parser("decisions")
     dp.add_argument("--out", required=True)
     dp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
@@ -1114,11 +1240,12 @@ def main(argv=None) -> int:
             print(f"{since} {until}")
             return 0
         if a.cmd == "collect":
-            res = collect(a.since, a.until, a.out, a.repo, ci=a.ci)
+            res = collect(a.since, a.until, a.out, a.repo, ci=a.ci, decisions=a.decisions, ref=a.ref)
             runs = [d for d in res["index"] if d["entry"] == "run"]
             for d in runs:
-                print(f"archive: run {d['run']} ({d['workflow']}{' ' + d['event'] if d.get('event') else ''}) "
-                      f"{d['trace_id']}: {d['status']}"
+                print(f"archive: run {d['run'] if d.get('run') is not None else d.get('decision_id')} "
+                      f"({d['workflow']}{' ' + d['event'] if d.get('event') else ''}) "
+                      f"{d.get('trace_id')}: {d['status']}"
                       + (f", {d.get('files', 0)} file(s), {len(d['not_archived'])} not archived" if 'files' in d else "")
                       + (f"; {d['problems'][0]}" if d["problems"] else ""))
             for p in res["listing"]:
@@ -1127,6 +1254,9 @@ def main(argv=None) -> int:
                 if d["entry"] == "ci_missing":
                     print(f"archive: merged PR #{d['pr']}: {d['reason']}")
             ci_runs = [d for d in runs if d.get("kind") in ("ci", "metal")]
+            dec = [d for d in runs if d.get("kind") == "decision"]
+            print(f"archive: {len(dec)} decision trace(s) in the index, "
+                  f"{sum(d['status'] in ('archived', 'archived_invalid') for d in dec)} archived")
             print(f"archive: {len(runs)} run(s) in the index ({len(ci_runs)} CI, "
                   f"{sum(d['status'] in ('archived', 'archived_invalid') for d in ci_runs)} CI trace(s) archived), "
                   f"{len(res['skipped'])} skipped as already kept")

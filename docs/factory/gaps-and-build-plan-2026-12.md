@@ -234,7 +234,7 @@ left, re-checked against `main` on 2026-12-16:
 | Built, not yet seen live | S1, S3, O2, O3, O5, O6, A1 (the CI traces), A3, A4 | code on `main`, drilled or tested | a real event; **phase 6** detects it instead of a person reading logs |
 | Waits on an event | E1–E5 | nothing to build | the event; phase 6 records when it happened |
 | Buildable now | B3 (the schema-1 Cortex feed `ci_to_cortex.py` still runs in `ci.yml` g1 and `nightly.yml`; ADR 0085 A2.2 says `ci-emit` replaces it) | open | **phase 7** |
-| Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | open | **phase 5a, 5b** below |
+| Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | A5 built 2026-12-16 (phase 5a: `trace.py lineage --decision`, decision traces archived weekly), not yet seen live; A6 and D5 open | **phase 5a, 5b** below |
 | Operator | S4 (token scope), ADR 0088 open items 1–2, O4's live proof (re-label an issue that has an open proposal), the checkpoint key and first signature (A4), the history rewrite of three co-author lines, the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
 
 ### Phase 6 — liveness: detect "seen live" from the record (S1 … A4, E1–E5)
@@ -259,6 +259,11 @@ or that changed the ADR, each followed by the existing change lineage (CI, QEMU,
 observed, reconstructed or missing. The weekly archive also reconstructs the decision trace of every ADR changed in
 the week (ADR 0088 D3.2; still `reconstructed`, since it is written after the fact). Exit: ADR 0084's chain from
 decision to the runs that implemented it, from the repository alone.
+**Built 2026-12-16, not yet seen live** (the archive part waits for a weekly run): `trace.py lineage --decision`
+and `archive.py collect --decisions` (one trace per ADR revision; the collect checkout fetches the full history);
+see [README](README.md#from-a-decision-to-its-changes-phase-5a-adr-0088-d32). Run on ADR 0084 from the repository
+alone it names 49 pull requests: 7 named by a trace, merges reconstructed from git for 39, no CI, QEMU, metal or
+release trace yet (the CI archive has not run).
 
 ### Phase 5b — the explorer (A6, ADR 0088 D5)
 `view.py`: an index over many runs (filter by kind, workflow, outcome, month) and a decision page per
