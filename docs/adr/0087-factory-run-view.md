@@ -2,7 +2,8 @@
 # ADR 0087 — Factory run view: a self-contained page per trace, outside Mission Control
 
 **Status:** ✅ **Accepted by the operator 2026-12-15** (proposed 2026-12-14; V0 and V1 live, a page published with
-each run since trace 0004). **Scope of acceptance:** execution replay of one run. Decision replay (proposal,
+each run since trace 0004). **Amendment A1 (below): 🟡 Proposed 2026-12-16**, widening the scope to what phases 5a
+and 5b built. **Scope of acceptance:** execution replay of one run. Decision replay (proposal,
 alternatives, evidence, objections, revisions, a person's acceptance) and a cross-run history are outside it
 (gaps A2, A5, A6 in `docs/factory/gaps-and-build-plan-2026-12.md`). It decides the question
 [ADR 0085](0085-factory-trace-contract.md) D10 left open ("where the live view lives") and follows the operator's
@@ -93,3 +94,34 @@ links to each run's page. This is the cross-run view until a store exists.
   (the head digest is on the page).
 - **−** "Live" is job-granular, and only while someone runs `watch`.
 - **−** No cross-run query beyond the index; traces still expire after 90 days unless committed.
+
+## Amendment A1 — the explorer, decision replay and links both ways (🟡 Proposed 2026-12-16)
+
+**Why.** The acceptance above covers one run's replay; it puts decision replay and cross-run history outside its
+scope (gaps A5, A6). Phases 5a and 5b built both (#2534, #2535, merged 2026-12-16), so the code now does more than
+this ADR decides. This amendment records what was built, so the ADR and the implementation say the same thing.
+
+**A1.1 · The explorer replaces D5's index.** `view.py index DIR...` reads several directories (the archive and the
+committed traces) and lists every valid trace of any run kind (factory, heal, ci, metal, release, session,
+decision). Columns: kind, workflow or type, correlation, subject (commits, pull request), outcome, start, events,
+provenance mix, complete, head. Client-side filters (kind, outcome, month, and a text filter on pull request, issue
+or commit) are inline JavaScript with no external resource (D1 unchanged). Invalid traces are listed apart with
+their problems; `append.jsonl` and `signed.jsonl` are listed as fragments of a run, never as runs.
+
+**A1.2 · Decision mode (ADR 0088 D5).** `view.py decision --decision adr:NNNN` renders one decision as a timeline
+(opened, alternatives, evidence, objections, revisions, acceptance with its `by_act`, supersession). Observed,
+reconstructed and inferred events are drawn with distinct borders **and** a text label (D3: never colour alone);
+a gap is shown as a gap ("who accepted: not recorded", "none recorded"). Below it, the pull requests the decision
+names, with their lineage labels (`trace.py lineage --decision`).
+
+**A1.3 · Links both ways.** A run page whose pull request a decision names shows "Decisions naming this change";
+the decision page links to each run page that exists in the same output. Rendered without decision traces, the
+line says "not looked up" rather than "none".
+
+**A1.4 · Unchanged.** One self-contained page per trace (D1), honesty in the view (D3), job-granular "live" (D4),
+and no hosted service (V2 still open). The explorer cannot show more than the traces hold.
+
+**Done when** (met on the committed traces, 2026-12-16): from ADR 0084's page a reader reaches an implementing
+run's page and back, checked in a headless browser. Seen live when the explorer is rendered over the first weekly
+archive (gap A3).
+

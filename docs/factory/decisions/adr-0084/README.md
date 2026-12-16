@@ -12,8 +12,12 @@ event has `provenance: reconstructed` and names its source (a commit or a pull r
 `trc_a26e9fe0dbf68be3d2037334079711ad`, 59 events, head
 `sha256:2766c1da983f613e51baf98e174a899f4bfa920bd8f688a5de54d5f6ded14117`.
 
-**Status: awaiting the operator's review (ADR 0088 D4).** No further producer (`decisions.py emit`, the run
-view's decision mode) is built before that review.
+**Status: reviewed and merged by the operator (#2516, 2026-12-15), as ADR 0088 D4 required before any further
+producer.** Built on it since, each in a pull request the operator merged:
+- `trace.py lineage --decision`, and decision traces in the weekly archive (#2534, ADR 0088 D3.2);
+- the decision page `view.py decision` (#2535, ADR 0088 D5; ADR 0087 Amendment A1).
+
+`decisions.py emit` (D3.2's observed producer) is not built yet.
 
 ## What it holds
 
