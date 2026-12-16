@@ -303,24 +303,47 @@ class O3(Base):
         self.assertNotYet(self.rule("O3"))
 
 
-def write_append(trace_dir, b, name="human.merged", actor=None):
+def write_append(trace_dir, b, name="human.merged", actor=None, at="2026-12-21T09:00:00Z", **extra):
     em = tr.Emitter(os.path.join(trace_dir, "append.jsonl"), "archive", b.tid, b.run, {"kind": "job", "id": "archive"},
                     env={})
     em.emit(name, "ok", parent_span_id=b.root, actor=actor or {"kind": "person", "id": "someone"},
-            occurred_at="2026-12-21T09:00:00Z", evidence=["https://github.com/o/r/pull/9"],
-            attrs={"pr": 9, "url": "https://github.com/o/r/pull/9", "source": "github-pull-request"})
+            occurred_at=at, evidence=["https://github.com/o/r/pull/9"],
+            attrs=dict({"pr": 9, "url": "https://github.com/o/r/pull/9", "source": "github-pull-request"}, **extra))
 
 
 class M7(Base):
-    def merged(self, **attrs):
+    def merged(self, actor=None, **attrs):
         b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
                                             attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
         d = self.archived(b)
         em = tr.Emitter(os.path.join(d, "append.jsonl"), "archive", b.tid, b.run, {"kind": "job", "id": "archive"},
                         env={})
-        em.emit("human.merged", "ok", parent_span_id=b.root, actor={"kind": "person", "id": "someone"},
+        em.emit("human.merged", "ok", parent_span_id=b.root, actor=actor or {"kind": "person", "id": "someone"},
                 occurred_at="2026-12-21T09:00:00Z", evidence=["https://github.com/o/r/pull/9"],
                 attrs=dict({"pr": 9, "url": "https://github.com/o/r/pull/9", "source": "github-pull-request"}, **attrs))
+
+    # ADR 0085 A4: the person's merge of a verified head
+    def test_a_merge_of_a_verified_head_is_seen(self):
+        self.merged(head_commit="a" * 40, approved_commit=None, approved_matches_head=None,
+                    head_checks={"ci-ok": "success"}, merged_head_verified=True)
+        self.assertSeen(self.rule("M7"), "merged aaaaaaaaa with ci-ok success: merged_head_verified true",
+                        "the person's merge of a verified head, ADR 0085 A4")
+
+    def test_a_merge_of_an_unverified_head_is_seen_as_false(self):
+        self.merged(head_commit="a" * 40, approved_commit=None, approved_matches_head=None,
+                    head_checks={"ci-ok": "failure"}, merged_head_verified=False)
+        self.assertSeen(self.rule("M7"), "ci-ok failure: merged_head_verified false")
+
+    def test_unread_checks_and_a_bot_merge_are_not_yet(self):
+        self.merged(head_commit=None, approved_commit=None, approved_matches_head=None, head_checks=None,
+                    merged_head_verified=None)
+        self.assertNotYet(self.rule("M7"))
+
+    def test_a_bot_merge_is_not_a_persons_binding(self):
+        self.merged(actor={"kind": "bot", "id": "github-actions[bot]"}, head_commit="a" * 40,
+                    approved_commit="a" * 40, approved_matches_head=True,
+                    head_checks={"ci-ok": "success"}, merged_head_verified=True)
+        self.assertNotYet(self.rule("M7"))
 
     def test_a_merge_after_a_change_is_seen_with_both_commits(self):
         self.merged(head_commit="a" * 40, approved_commit="b" * 40, approved_matches_head=False)

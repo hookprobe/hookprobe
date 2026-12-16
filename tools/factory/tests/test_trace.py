@@ -391,6 +391,10 @@ class SchemaFile(unittest.TestCase):
             r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")] + session), sorted(execution))
         a31 = adr[adr.index("**A3.1 `human.approved`"):adr.index("**A3.2 ")]
         self.assertEqual(sorted(set(re.findall(r"`(human\.[a-z]+)`", a31)) - {"human.merged"}), pending_adr)
+        # Amendment A4 (a single operator's binding) names the human.merged attributes trace.py validates
+        a4 = adr[adr.index("**A4.1 What is recorded"):adr.index("**A4.2 ")]
+        for k in tr.MERGED_CHECK_FIELDS:
+            self.assertIn(f"`{k}`", a4)
         with open(os.path.join(ROOT, "docs", "adr", "0088-decision-provenance.md"), encoding="utf-8") as f:
             adr88 = f.read()
         table = adr88[adr88.index("| Event | Meaning |"):adr88.index("`decision_id` is")]

@@ -6,7 +6,7 @@ docs/factory/gaps-and-build-plan-2026-12.md). Standard library only.
     liveness.py check [--archive DIR] [--traces DIR] [--since YYYY-MM-DD] [--json] [--offline] [--repo OWNER/NAME]
 
 For each gap of the plan's section 6 table (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1-E5), and requirements M1 (the
-tamper canary) and M7 (approvals bound to the patch) of its section 7, one rule prints:
+tamper canary) and M7 (approvals bound to the patch; or, ADR 0085 A4, the person's merge of a verified head) of its section 7, one rule prints:
 
     seen                             with the exact evidence: a trace id and event id, a run id and job, a pull
                                      request or issue number, or a file
@@ -449,21 +449,50 @@ def rule_o5(rec: Record, online=None) -> dict:
                         "human.merged or human.closed, merged to main")
 
 
+def m7_binding(e) -> tuple:
+    """ADR 0085 A3.1 / A4: how an archived human.merged by a person binds the merge to the patch, as (state, text):
+    state True (bound: a person's approval of the merged head, or the person's merge of a head whose required checks
+    passed on it before the merge), False (stated and not bound: approved X, merged Y; or a required check that
+    failed, is missing or finished after the merge on the merged head), None (nothing stated: no approval and no
+    check result, or a merge archived before M7/A4, or a merge by a bot account)."""
+    a = e.get("attrs") or {}
+    if (e.get("actor") or {}).get("kind") != "person":
+        return None, ""
+    parts, states = [], []
+    m = a.get("approved_matches_head")
+    if isinstance(m, bool):
+        states.append(m)
+        parts.append(f"approved {str(a.get('approved_commit'))[:9]}, merged {str(a.get('head_commit'))[:9]}: "
+                     f"approved_matches_head {str(m).lower()}")
+    v, c = a.get("merged_head_verified"), a.get("head_checks")
+    if isinstance(v, bool) and isinstance(c, dict):
+        states.append(v)
+        parts.append(f"merged {str(a.get('head_commit'))[:9]} with "
+                     + ", ".join(f"{k} {x}" for k, x in sorted(c.items())) + f": merged_head_verified {str(v).lower()}"
+                     + (" (the person's merge of a verified head, ADR 0085 A4)" if v else ""))
+    if not states:
+        return None, ""
+    return any(states), "; ".join(parts)
+
+
 def rule_m7(rec: Record, online=None) -> dict:
-    """VAE v1 M7: an archived human.merged that states whether its approval covered the merged head (true or
-    false; null, no approval, is not evidence that the comparison works)."""
+    """VAE v1 M7: an archived human.merged by a person that states how the merge is bound to the patch: its
+    approval against the merged head (approved_matches_head) or the required checks on exactly the merged head
+    (merged_head_verified, ADR 0085 A4, a single operator's binding). True or false both count: the rule asks
+    whether the comparison has run on a real merge, and a false is that comparison saying no (approved X, merged Y;
+    a red or missing required check), which is what M7's acceptance needs shown. Null (no approval and no check
+    result, or a merge archived before M7/A4) is not evidence; a bot's merge is not a person's act."""
     found = []
     for tid, evs in rec.each():
         for e, p in evs:
             if os.path.basename(p) != "append.jsonl" or e["op"]["name"] != "human.merged":
                 continue
-            a = e.get("attrs") or {}
-            m = a.get("approved_matches_head")
-            if isinstance(m, bool):
-                found.append(f"{_ev(e, p)}: PR #{a.get('pr')} approved {str(a.get('approved_commit'))[:9]}, merged "
-                             f"{str(a.get('head_commit'))[:9]}: approved_matches_head {str(m).lower()}")
-    return _seen_or_not("M7", found, "an archived append.jsonl whose human.merged states approved_matches_head true "
-                        "or false (archive.py decisions on a merged pull request with an APPROVED review)")
+            state, text = m7_binding(e)
+            if state is not None:
+                found.append(f"{_ev(e, p)}: PR #{(e.get('attrs') or {}).get('pr')} {text}")
+    return _seen_or_not("M7", found, "an archived append.jsonl whose human.merged by a person states "
+                        "approved_matches_head or merged_head_verified, true or false (archive.py decisions on a "
+                        "merged pull request: an APPROVED review, or the required checks on its head, ADR 0085 A4)")
 
 
 def rule_o6(rec: Record, online=None) -> dict:
