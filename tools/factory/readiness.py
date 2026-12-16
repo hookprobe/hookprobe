@@ -10,8 +10,9 @@ Ten dimensions (security, credentials, execution, traceability, evidence, govern
 hardware, decisions), each a few named checks. Every check is computed from evidence: the live events of the
 archived and committed traces (read as tools/factory/liveness.py reads them: reconstructed events never count, a
 trace file that does not validate is never read), `archive.py verify` over the installed archive, `checkpoint.py
-verify` of the newest checkpoint, a drill log (`tools/factory/drill.sh > FILE`, given with --drill-log), the
-decision traces, and online (read-only gh) the monthly metrics issue and the scheduled cleanup runs. There is no
+verify` of the newest checkpoint, the drill (the newest drill trace in the store: nightly.yml's `drill` job,
+`trace.py drill-emit`, producer drill; or a drill log, `tools/factory/drill.sh > FILE` given with --drill-log, when
+there is no drill trace or the log is newer), the decision traces, and online (read-only gh) the monthly metrics issue and the scheduled cleanup runs. There is no
 status field anyone maintains: a check is
 
     current    its evidence is named (trace id and event, run, issue, file) and younger than its expiry
@@ -56,18 +57,19 @@ DECISIONS = os.path.join(ROOT, "docs", "factory", "decisions")
 TYPES_DIR = os.path.join(HERE, "types")
 EVAL_DIR = os.path.join(HERE, "eval")
 WORKFLOW_REL = ".github/workflows/factory.yml"
+DRILL_WATCHED = (WORKFLOW_REL, ".github/workflows/autoheal.yml")   # = trace.DRILL_WATCHED (tests keep them equal)
 
 # ---------------------------------------------------------------- the thresholds (days; None = checked now)
 # One table; docs/factory/README.md "Factory readiness" repeats it. Change both together.
 EXPIRY = {
     "evaluator-isolation": 30,     # a judge job's eval gate.ran, before regate (gap S1)
-    "tamper-drills": 14,           # drill log: gate-tampers-fixture, gate-tampers-late
+    "tamper-drills": 14,           # drill: gate-tampers-fixture, gate-tampers-late
     "trace-store-valid": None,     # every trace file in the store validates
-    "credential-drills": 14,       # drill log: blocked-no-key, gateway-no-token, gateway-token-leak,
+    "credential-drills": 14,       # drill: blocked-no-key, gateway-no-token, gateway-token-leak,
     #                                blocked-unauthorised
     "checkpoint-keys": None,       # the checkpoint public keys are committed
     "factory-run": 30,             # a live factory run that reached run.ended
-    "limit-drills": 14,            # drill log: turn-limit, tool-call-limit, blocked-cap, blocked-spend
+    "limit-drills": 14,            # drill: turn-limit, tool-call-limit, blocked-cap, blocked-spend
     "kill-switch": 90,             # a live run.blocked by the kill switch (phase 10)
     "factory-trace-archived": 14,  # an archived factory or heal trace
     "ci-trace": 14,                # a CI trace (gap A1)
@@ -78,9 +80,11 @@ EXPIRY = {
     "approval-binding": 30,        # human.approved with the reviewed commit (phase 10, M7)
     "metrics-report": 45,          # the monthly factory-metrics issue (gap E5), from its creation
     "heal-loop": 90,               # a heal trace: model.request, then pr.opened (gap E1)
-    "recovery-drills": 14,         # drill log: trace-upload-lost, review-crash, claim-issue-unreadable,
+    "recovery-drills": 14,         # drill: trace-upload-lost, review-crash, claim-issue-unreadable,
     #                                blocked-overlap-unreadable
-    "drill-suite": 14,             # drill log: every scenario and the self-test
+    "drill-suite": 14,             # drill: every scenario and the self-test (and the heal trace drill's)
+    # A drill result also expires when factory.yml or autoheal.yml at HEAD is not the blob the drill trace names
+    # (a drill log: when factory.yml's last commit is newer than the log).
     "scheduled-cleanup": 8,        # a scheduled factory-cleanup.yml run that succeeded (gap E4)
     "metal-trace": 30,             # a metal trace (gate.ran substrate metal)
     "metal-provenance": 30,        # that trace with device, board, firmware, image recorded (phase 9, M5)
@@ -214,8 +218,86 @@ class Evidence:
         self.online, self.git = online, git
         self.verify = verify or lv._verify_checkpoint
         self.decisions, self.decision_problems = self._decisions()
-        self.drill = self._drill(drill_log) if drill_log else None
         self.drill_log = drill_log
+        logged = self._drill(drill_log) if drill_log else None
+        traced = self._drill_trace()
+        # The newest drill trace in the store first; a drill log given with --drill-log only when there is no
+        # drill trace or the log is newer (an unreadable log never hides a trace).
+        if traced and not (logged and "error" not in logged and logged["at"] > traced["at"]):
+            self.drill = traced
+        else:
+            self.drill = logged
+
+    # -- the drill, from its trace (trace.py drill-emit: producer drill, run kind ci)
+    def _drill_trace(self):
+        """The newest drill run in the store, in the drill log's form plus where it came from, or None. A run is the
+        live events of producer `drill` in one trace and attempt, opened by its run.claimed."""
+        tr = tracemod()
+        runs = {}
+        for tid, evs in self.rec.each():
+            for e, p in evs:
+                if e["producer"] == tr.DRILL_PRODUCER:
+                    runs.setdefault((tid, e["run"]["attempt"]), []).append((e, p))
+        best = None
+        for (tid, _), evs in runs.items():
+            claimed = [(e, p) for e, p in evs if e["op"]["name"] == "run.claimed"]
+            if not claimed:
+                continue
+            at = _when(claimed[-1][0]["time"]["occurred_at"]).replace(microsecond=0)
+            if not best or at > best[0]:
+                best = (at, tid, claimed[-1], evs)
+        if not best:
+            return None
+        at, tid, (ce, cp), evs = best
+        out = {"at": at, "source": "trace", "trace_id": tid, "path": cp,
+               "where": f"drill trace {tid} (run.claimed {ce['event_id']}, {_iso(at)}, {_rel(cp)})",
+               "blobs": (ce.get("attrs") or {}).get("drilled_blobs") or {}, "scenarios": {}, "events": {},
+               "heal": {}, "summary": None, "selftest": None, "selftest_fail": [], "heal_summary": None,
+               "heal_selftest": None}
+        for e, p in evs:
+            a, aid = e.get("attrs") or {}, str(e["actor"].get("id") or "")
+            if e["op"]["name"] == "gate.ran" and aid.startswith(tr.DRILL_ACTOR):
+                res = "PASS" if e["op"]["status"] == "ok" else "FAIL"
+                if aid in (tr.DRILL_SELFTEST, tr.DRILL_HEAL_SELFTEST):
+                    if res == "FAIL":
+                        out["selftest_fail"].append(f"{aid} {e['event_id']}: missed " + ", ".join(
+                            map(str, a.get("missed") or []))[:120])
+                elif aid.startswith(tr.DRILL_HEAL_ACTOR):
+                    out["heal"][aid[len(tr.DRILL_HEAL_ACTOR):]] = res
+                else:
+                    name = aid[len(tr.DRILL_ACTOR):]
+                    out["scenarios"][name] = res
+                    out["events"][name] = e["event_id"]
+            elif e["op"]["name"] == "run.ended":
+                d = a.get("drills") if isinstance(a.get("drills"), dict) else {}
+                for key, sk, tk in (("factory", "summary", "selftest"), ("heal", "heal_summary", "heal_selftest")):
+                    part = d.get(key) if isinstance(d.get(key), dict) else {}
+                    for src, dst in (("summary", sk), ("selftest", tk)):
+                        v = part.get(src)
+                        if isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) for x in v):
+                            out[dst] = tuple(v)
+        return out
+
+    def blobs_changed(self, blobs: dict):
+        """The drilled files whose blob at HEAD differs from the drilled one ([] none), or None when no blob is
+        known on either side (then the commit-date rule decides)."""
+        if not self.git or not isinstance(blobs, dict):
+            return None
+        changed, known = [], False
+        for rel in DRILL_WATCHED:
+            was = blobs.get(rel)
+            if not (isinstance(was, str) and re.match(r"^[0-9a-f]{40}$", was)):
+                continue
+            try:
+                now = self.git(["git", "-C", ROOT, "rev-parse", "--verify", "-q", f"HEAD:{rel}"]).decode().strip()
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
+                continue
+            if not re.match(r"^[0-9a-f]{40}$", now):
+                continue
+            known = True
+            if now != was:
+                changed.append(rel)
+        return changed if known else None
 
     # -- traces
     def live(self):
@@ -280,7 +362,8 @@ class Evidence:
             if ln.startswith("SELF-TEST FAIL"):
                 st_fail.append(ln[:120])
         at = datetime.datetime.fromtimestamp(st.st_mtime, datetime.timezone.utc).replace(microsecond=0, tzinfo=None)
-        return {"at": at, "scenarios": scen, "summary": summary, "selftest": selftest, "selftest_fail": st_fail}
+        return {"at": at, "scenarios": scen, "summary": summary, "selftest": selftest, "selftest_fail": st_fail,
+                "source": "log", "where": f"drill log {_rel(path)} (written {_iso(at)})"}
 
     def workflow_changed(self):
         """When factory.yml last changed on the checkout (git), or None."""
@@ -332,21 +415,33 @@ def check_evaluator_isolation(ev: Evidence) -> dict:
 def _drill_check(ev: Evidence, cid: str, names) -> dict:
     d = ev.drill
     if d is None:
-        return _res(cid, MISSING, note="no drill log: run `tools/factory/drill.sh > FILE` and pass --drill-log FILE")
+        return _res(cid, MISSING, note="no drill trace in the store (nightly.yml `drill`, trace.py drill-emit) and "
+                    "no drill log: run `tools/factory/drill.sh > FILE` and pass --drill-log FILE")
     if "error" in d:
         return _res(cid, MISSING, note=f"drill log not read ({d['error']})")
     absent = [n for n in names if n not in d["scenarios"]]
     failed = [n for n in names if d["scenarios"].get(n) == "FAIL"]
-    where = f"drill log {_rel(ev.drill_log)} (written {_iso(d['at'])})"
+    where = d["where"]
+    ids = d.get("events") or {}
+
+    def named(ns):
+        return ", ".join(n + (f" {ids[n]}" if n in ids else "") for n in ns)
+
     if failed:
-        return _res(cid, FAILED, where + ": DRILL FAIL " + ", ".join(failed), d["at"], ev.now)
+        return _res(cid, FAILED, where + ": DRILL FAIL " + named(failed), d["at"], ev.now)
     if absent:
         return _res(cid, MISSING, note=f"{where} does not hold: " + ", ".join(absent))
-    wf = ev.workflow_changed()
-    if wf and wf > d["at"]:
-        return _res(cid, EXPIRED, where + ": DRILL PASS " + ", ".join(names), d["at"], ev.now,
-                    note=f"{WORKFLOW_REL} changed after the drill ({_iso(wf)})")
-    return _res(cid, CURRENT, where + ": DRILL PASS " + ", ".join(names), d["at"], ev.now)
+    said = where + ": DRILL PASS " + named(names)
+    changed = ev.blobs_changed(d.get("blobs")) if d.get("source") == "trace" else None
+    if changed:
+        return _res(cid, EXPIRED, said, d["at"], ev.now,
+                    note=f"{', '.join(changed)} at HEAD is not the drilled blob (changed since the drill)")
+    if changed is None:
+        wf = ev.workflow_changed()
+        if wf and wf > d["at"]:
+            return _res(cid, EXPIRED, said, d["at"], ev.now,
+                        note=f"{WORKFLOW_REL} changed after the drill ({_iso(wf)})")
+    return _res(cid, CURRENT, said, d["at"], ev.now)
 
 
 def check_trace_store(ev: Evidence) -> dict:
@@ -504,17 +599,25 @@ def check_drill_suite(ev: Evidence) -> dict:
     d = ev.drill
     if d is None or "error" in d:
         return _drill_check(ev, "drill-suite", ())
-    where = f"drill log {_rel(ev.drill_log)} (written {_iso(d['at'])})"
+    where = d["where"]
     if not d["summary"] or not d["selftest"]:
         return _res("drill-suite", MISSING, note=f"{where} has no summary or no self-test line (a partial run)")
     passed, failed = d["summary"]
     noticed, tested = d["selftest"]
+    heal = ""
+    if d.get("heal_summary"):   # the trace also holds tools/ci/heal/trace_drill.py (autoheal.yml's trace)
+        hp, hf = d["heal_summary"]
+        hn, ht = d.get("heal_selftest") or (0, 0)
+        heal = f"; heal trace drill {hp} passed, {hf} failed, self-test {hn} of {ht}"
+        failed += hf
+        noticed, tested = noticed + hn, tested + ht
     if failed or noticed != tested or d["selftest_fail"]:
-        return _res("drill-suite", FAILED, f"{where}: {passed} passed, {failed} failed; self-test {noticed} of "
-                    f"{tested}", d["at"], ev.now)
+        return _res("drill-suite", FAILED, f"{where}: {d['summary'][0]} passed, {d['summary'][1]} failed; self-test "
+                    f"{d['selftest'][0]} of {d['selftest'][1]}{heal}", d["at"], ev.now)
     res = _drill_check(ev, "drill-suite", ())
     if res["status"] in (CURRENT, EXPIRED):
-        res["evidence"] = f"{where}: {passed} passed, 0 failed; self-test {noticed} of {tested} noticed"
+        res["evidence"] = (f"{where}: {d['summary'][0]} passed, 0 failed; self-test {d['selftest'][0]} of "
+                           f"{d['selftest'][1]} noticed{heal}")
     return res
 
 

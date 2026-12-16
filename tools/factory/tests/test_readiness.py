@@ -105,6 +105,8 @@ class Base(unittest.TestCase):
         self.verify_rc = rc
 
     def git(self, args):
+        if "rev-parse" in args:   # the blob of a drilled file at HEAD (readiness.Evidence.blobs_changed)
+            return (getattr(self, "head_blobs", {}) or {}).get(args[-1].split(":", 1)[1], "").encode()
         return (self.wf_changed or "").encode()
 
     def evidence(self, now=NOW, online=None):
@@ -399,6 +401,83 @@ class Metrics(Base):
             raise OSError("x")
         text = metrics.report("2026-12", {}, [], [], REPO, liveness=[], readiness=boom)
         self.assertIn("## 8. Factory readiness\n- not checked (OSError)", text)
+
+
+class DrillTrace(Base):
+    """The drill read from its trace (trace.py drill-emit, nightly.yml `drill`), not from a local log."""
+
+    def drill_trace(self, fail=(), run_id=700):
+        import subprocess
+        repo = os.path.join(self.tmp, "repo")   # a checkout holding the two drilled workflow files
+        os.makedirs(os.path.join(repo, ".github", "workflows"), exist_ok=True)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        for rel in R.DRILL_WATCHED:
+            with open(os.path.join(repo, rel), "w") as f:
+                f.write(f"# {rel}\n")
+        log = os.path.join(self.tmp, f"drill-{run_id}.log")
+        with open(log, "w") as f:
+            for n in ALL_SCENARIOS:
+                f.write(f"DRILL {'FAIL' if n in fail else 'PASS'}  {n:<28} final state: x\n")
+            f.write("SELF-TEST PASS  broken workflow noticed: one\n")
+            f.write("factory drill self-test: 1 of 1 broken workflows noticed\n")
+            f.write(f"factory drill: {len(ALL_SCENARIOS) - len(fail)} passed, {len(fail)} failed (...)\n")
+        got = tr.drill_emit(log, os.path.join(self.archive, "2026-12", tr.trace_id(REPO, run_id)), env={},
+                            say=lambda *_: None, root=repo, sha="c" * 40, repo=REPO, run_id=str(run_id),
+                            workflow="nightly")
+        self.assertEqual(got["problems"], [])
+        with open(got["path"]) as f:
+            blobs = json.loads(f.readline())["attrs"]["drilled_blobs"]
+        self.head_blobs = dict(blobs)
+        return got, blobs
+
+    def now(self):
+        return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(days=1)
+
+    def test_watched_files_agree(self):
+        self.assertEqual(R.DRILL_WATCHED, tr.DRILL_WATCHED)
+
+    def test_a_drill_trace_is_current_without_a_log(self):
+        got, blobs = self.drill_trace()
+        self.assertTrue(all(len(b) == 40 for b in blobs.values()), blobs)
+        r = self.result(now=self.now())
+        tid = tr.trace_id(REPO, 700)
+        for cid in ("tamper-drills", "credential-drills", "limit-drills", "recovery-drills", "drill-suite"):
+            c = self.status(r, cid)
+            self.assertEqual(c["status"], R.CURRENT, c)
+            self.assertIn(f"drill trace {tid}", c["evidence"])
+        self.assertIn("gate-tampers-late evt_", self.status(r, "tamper-drills")["evidence"])
+
+    def test_a_workflow_changed_since_the_drill_expires_it(self):
+        self.drill_trace()
+        self.head_blobs[".github/workflows/autoheal.yml"] = "f" * 40
+        c = self.status(self.result(now=self.now()), "limit-drills")
+        self.assertEqual(c["status"], R.EXPIRED)
+        self.assertIn("autoheal.yml at HEAD is not the drilled blob", c["note"])
+
+    def test_it_still_expires_after_14_days(self):
+        self.drill_trace()
+        c = self.status(self.result(now=self.now() + datetime.timedelta(days=15)), "tamper-drills")
+        self.assertEqual(c["status"], R.EXPIRED)
+
+    def test_a_failed_tamper_scenario_in_the_trace_is_blocked(self):
+        self.full()
+        self.drill_log = None
+        self.drill_trace(fail=("gate-tampers-fixture",))
+        r = self.result(now=self.now())
+        c = self.status(r, "tamper-drills")
+        self.assertEqual(c["status"], R.FAILED)
+        self.assertIn("DRILL FAIL gate-tampers-fixture evt_", c["evidence"])
+        self.assertEqual(r["state"], R.BLOCKED)
+
+    def test_the_newest_drill_wins_trace_or_log(self):
+        self.drill_trace(fail=("blocked-cap",))
+        self.drill(mtime=self.now())          # a passing log written after the trace
+        self.assertEqual(self.status(self.result(now=self.now()), "limit-drills")["status"], R.CURRENT)
+        self.drill(fail=("blocked-cap",), mtime=self.now() - datetime.timedelta(days=5))   # an older log
+        self.drill_trace(run_id=701)
+        c = self.status(self.result(now=self.now()), "limit-drills")
+        self.assertEqual(c["status"], R.CURRENT)
+        self.assertIn("drill trace", c["evidence"])
 
 
 if __name__ == "__main__":

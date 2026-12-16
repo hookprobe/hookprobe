@@ -10,6 +10,8 @@
 #              (replaces os/kernel/.github/workflows/validation-matrix.yml, which was inert
 #              after the merge AND pushed straight to main, bypassing every gate)
 #   cortex     one envelope trace per gate result (ADR 0085 A2.2; the schema-1 Cortex feed it ran before is retired)
+#   drill      tools/factory/drill.sh + tools/ci/heal/trace_drill.py (stand-ins, no model, no secret); its
+#              results become a trace of this run (trace.py drill-emit) that readiness.py reads
 #
 # Any red job → autoheal.yml triages it (default branch → autofix eligible).
 # =============================================================================
@@ -159,10 +161,29 @@ jobs:
         uses: actions/upload-artifact@v7
         with: { name: nightly-g4r, path: out/ci, if-no-files-found: ignore }
 
+  drill:
+    name: "drill · factory.yml + autoheal.yml with stand-ins (no model, no secret)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # The workflows' own run: scripts in scratch clones; gh, npm and `claude` are stand-ins (drill.py refuses to
+      # run if a real one is reachable). The logs become the drill's trace in the traces job (trace.py drill-emit).
+      - run: |
+          mkdir -p out/drill
+          rc=0
+          tools/factory/drill.sh > out/drill/drill.log 2>&1 || rc=1
+          python3 -I tools/ci/heal/trace_drill.py > out/drill/trace-drill.log 2>&1 || rc=1
+          cat out/drill/drill.log out/drill/trace-drill.log
+          exit "$rc"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: nightly-drill, path: out/drill, if-no-files-found: ignore }
+
   cortex:
     name: "traces · one envelope trace per nightly gate (ADR 0085 A2.2)"
     if: always()
-    needs: [g0, g1, g2, g3, g4, g4r]
+    needs: [g0, g1, g2, g3, g4, g4r, drill]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -175,5 +196,13 @@ jobs:
           for r in in/*/gate-results.json; do
             [ -f "$r" ] && python3 -I tools/factory/trace.py ci-emit --results "$r" --out "out/ci/trace/$(basename "$(dirname "$r")")"
           done
+      # The drill's results as a trace of this run (producer drill), read by tools/factory/readiness.py.
+      - continue-on-error: true
+        run: |
+          d=in/nightly-drill
+          if [ -f "$d/drill.log" ]; then
+            heal=(); [ -f "$d/trace-drill.log" ] && heal=(--heal-log "$d/trace-drill.log")
+            python3 -I tools/factory/trace.py drill-emit --log "$d/drill.log" "${heal[@]}" --out out/ci/trace/nightly-drill
+          fi
       - uses: actions/upload-artifact@v7
         with: { name: nightly-traces, path: out/ci/trace, if-no-files-found: ignore }

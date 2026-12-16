@@ -20,6 +20,10 @@ the schema-1 projection, and a read-only reconstruction of a past run from GitHu
                                                          a `metal` run's gate.ran from the bench's report and what
                                                          the runner knows (A2.3, phase 9: METAL_FIELDS); a field
                                                          nobody reported is `not_recorded`; exits 0
+    trace.py drill-emit --log drill.log [--heal-log trace-drill.log] --out DIR [--workflow --run-id --repo --sha]
+                                                         a drill run (drill.sh, trace_drill.py) as a `ci` run's trace,
+                                                         producer drill: one gate.ran per scenario (drill:<name>) and
+                                                         per self-test, the blobs of factory.yml / autoheal.yml; exits 0
     trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo
                   --sha --tag]                           a `release` run's trace (A2.3): run.claimed (the commit,
                                                          attrs.tag), one artifact.built per SHA256SUMS line whose file
@@ -2169,6 +2173,167 @@ def ci_emit(results_path: str, out_dir: str, env=None, say=print, **given) -> di
         return {"path": None, "events": 0, "problems": [type(e).__name__], "head": None}
 
 
+# ---------------------------------------------------------------- drill results (phase 12: readiness reads them)
+# `tools/factory/drill.sh` (factory.yml) and `tools/ci/heal/trace_drill.py` (autoheal.yml's trace) as the gate.ran
+# events of a `ci` run: a drill is a CI result on one commit (the nightly job that runs it), so it joins that run's
+# trace and the archive's CI collection unchanged. Producer `drill`; every scenario's actor is `drill:<scenario>`
+# (`drill:heal/<scenario>` for the heal trace drill), the self-tests `drill:self-test` / `drill:heal/self-test`.
+DRILL_PRODUCER = "drill"
+DRILL_ACTOR, DRILL_HEAL_ACTOR = "drill:", "drill:heal/"
+DRILL_SELFTEST, DRILL_HEAL_SELFTEST = "drill:self-test", "drill:heal/self-test"
+# The files whose blob at the drilled commit decides whether a drill result still describes HEAD (readiness.py).
+DRILL_WATCHED = (".github/workflows/factory.yml", ".github/workflows/autoheal.yml")
+DRILL_SUBSTRATE = ("host", "drill.py / trace_drill.py run the workflow's own run: scripts on the runner, in scratch "
+                   "clones, with stand-ins for gh, npm and the model; no QEMU, no model, no GitHub")
+DRILL_LINE_RX = re.compile(r"^DRILL (PASS|FAIL)\s+(\S+)(?:\s+final state: (\S+))?")
+HEAL_DRILL_LINE_RX = re.compile(r"^HEAL TRACE DRILL (PASS|FAIL)\s+(\S+)")
+DRILL_SUMMARY_RX = re.compile(r"^factory drill: ([0-9]+) passed, ([0-9]+) failed")
+HEAL_DRILL_SUMMARY_RX = re.compile(r"^heal trace drill: ([0-9]+) passed, ([0-9]+) failed")
+DRILL_SELFTEST_RX = re.compile(r"^factory drill self-test: ([0-9]+) of ([0-9]+) broken workflows noticed")
+SELFTEST_LINE_RX = re.compile(r"^SELF-TEST (PASS|FAIL)\s+broken workflow noticed: (.+)$")
+DRILL_NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+DRILL_LOG_CAP = 8 * 1024 * 1024
+
+
+def parse_drill_log(text: str, heal: bool = False) -> dict:
+    """One drill's printed output: {scenarios: [(name, PASS|FAIL, final state or None)], summary: (passed, failed)
+    or None, selftest: (noticed, tested) or None, selftest_missed: [names]}. The factory drill prints its
+    self-test count; the heal trace drill's is counted from its SELF-TEST lines (only when it printed a summary)."""
+    line_rx, sum_rx = (HEAL_DRILL_LINE_RX, HEAL_DRILL_SUMMARY_RX) if heal else (DRILL_LINE_RX, DRILL_SUMMARY_RX)
+    scen, summary, stated, st = [], None, None, []
+    for ln in text.splitlines():
+        m = line_rx.match(ln)
+        if m and DRILL_NAME_RX.match(m.group(2)):
+            scen.append((m.group(2), m.group(1), (m.group(3) if not heal else None)))
+            continue
+        m = SELFTEST_LINE_RX.match(ln)
+        if m:
+            st.append((m.group(1), _cut(m.group(2), 80)))
+            continue
+        m = sum_rx.match(ln)
+        if m:
+            summary = (int(m.group(1)), int(m.group(2)))
+        m = None if heal else DRILL_SELFTEST_RX.match(ln)
+        if m:
+            stated = (int(m.group(1)), int(m.group(2)))
+    selftest = stated
+    if heal and st:
+        selftest = (sum(1 for r, _ in st if r == "PASS"), len(st))
+    return {"scenarios": scen, "summary": summary, "selftest": selftest,
+            "selftest_missed": [n for r, n in st if r == "FAIL"]}
+
+
+def _git_out(args, cwd):
+    try:
+        return subprocess.run(["git", "-C", cwd] + args, check=True, capture_output=True, timeout=60).stdout.decode().strip()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
+        return None
+
+
+def drill_blobs(root: str, sha) -> tuple:
+    """({path: git blob id of the file the drill read}, notes) for DRILL_WATCHED: the working copy's blob
+    (`git hash-object`, what the drill really ran against), checked against the blob at the drilled commit. A file
+    that cannot be hashed is `not_recorded`; readiness then falls back to the commit date."""
+    blobs, notes = {}, []
+    for rel in DRILL_WATCHED:
+        disk = _git_out(["hash-object", "--", rel], root)
+        at = _git_out(["rev-parse", "--verify", "-q", f"{sha}:{rel}"], root) if sha else None
+        if disk and SHA_RX.match(disk):
+            blobs[rel] = disk
+            if at and at != disk:
+                notes.append(f"{rel}: the working copy differs from the drilled commit; its own blob is recorded")
+        else:
+            blobs[rel] = NOT_RECORDED
+    return blobs, notes
+
+
+def drill_emit(log_path: str, out_dir: str, heal_log=None, env=None, say=print, root=None, **given) -> dict:
+    """A drill run (tools/factory/drill.sh, optionally tools/ci/heal/trace_drill.py) as an envelope trace of a `ci`
+    run, producer `drill`: run.claimed (the subject: the drilled commit; attrs.drilled_blobs: the git blob ids of
+    DRILL_WATCHED), one gate.ran per scenario (actor drill:<scenario>, ok / failed, substrate host), one gate.ran per
+    self-test (caught N of M), run.ended (ok only when every scenario passed, every summary line is there and every
+    broken workflow was noticed). Every event is attrs.provenance observed: it is read from the drill's own output.
+    Writes out_dir/trace.jsonl only if the trace validates. Never raises; returns {path, events, problems, head}."""
+    root = root or os.path.dirname(os.path.dirname(HERE))
+    try:
+        logs = []
+        for path, heal in ((log_path, False), (heal_log, True)):
+            if not path:
+                continue
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read(DRILL_LOG_CAP + 1)
+            except OSError as e:
+                say(f"trace: drill-emit: {path} could not be read ({type(e).__name__}); nothing written")
+                return {"path": None, "events": 0, "problems": ["unreadable log"], "head": None}
+            if len(raw) > DRILL_LOG_CAP:
+                say(f"trace: drill-emit: {path} is over {DRILL_LOG_CAP} bytes; nothing written")
+                return {"path": None, "events": 0, "problems": ["log too large"], "head": None}
+            logs.append((heal, parse_drill_log(raw.decode("utf-8", errors="replace"), heal), digest(raw)))
+        if not logs or not any(p["scenarios"] for _, p, _ in logs):
+            say("trace: drill-emit: no `DRILL PASS|FAIL` line in the log; nothing written")
+            return {"path": None, "events": 0, "problems": ["no scenario"], "head": None}
+        env = os.environ if env is None else env
+        if not given.get("sha") and not env.get("GITHUB_SHA"):
+            given["sha"] = _git_out(["rev-parse", "HEAD"], root)
+        ctx = change_context(env, **given)
+        corr = _correlation(ctx)
+        if corr is None:
+            say("trace: drill-emit: no commit is known (give --sha); nothing written")
+            return {"path": None, "events": 0, "problems": ["no subject"], "head": None}
+        blobs, bnotes = drill_blobs(root, ctx["commits"][0] if ctx["commits"] else None)
+        tid = trace_id(ctx["repo"], ctx["run_id"])
+        tmp = _new_trace_file(out_dir)
+        em = Emitter(tmp, DRILL_PRODUCER, tid, {"kind": "ci", "type": ctx["workflow"], "attempt": ctx["attempt"],
+                                                "correlation_id": corr}, {"kind": "job", "id": DRILL_PRODUCER}, env=env)
+        span = new_span_id()
+        obs = {"provenance": "observed"}
+        base = {"workflow": ctx["workflow"], "workflow_run_id": ctx["run_id"], "repository": ctx["repo"]}
+        claimed = em.emit("run.claimed", "ok", span_id=span, parent_span_id=attempt_span_id(tid, ctx["attempt"]),
+                          attrs=dict(base, subject=_subject(ctx), source="drill", drilled_blobs=blobs,
+                                     logs={("heal" if h else "factory"): d for h, _, d in logs},
+                                     notes=(ctx["notes"] + bnotes)[:10], **obs))
+        cause = (claimed or {}).get("event_id")
+        sub = {"substrate": DRILL_SUBSTRATE[0], "substrate_basis": DRILL_SUBSTRATE[1]}
+        ok, totals = True, {}
+        for heal, p, _ in logs:
+            prefix, st_actor = (DRILL_HEAL_ACTOR, DRILL_HEAL_SELFTEST) if heal else (DRILL_ACTOR, DRILL_SELFTEST)
+            drilled = "autoheal.yml" if heal else "factory.yml"
+            for name, res, final in p["scenarios"]:
+                a = dict(gate=prefix + name, scenario=name, drilled=drilled, result=res.lower(), **sub, **obs)
+                if final:
+                    a["final_state"] = _cut(final, 60)
+                em.emit("gate.ran", "ok" if res == "PASS" else "failed", parent_span_id=span, causation_id=cause,
+                        actor={"kind": "gate", "id": prefix + name}, attrs=a)
+            if p["selftest"]:
+                noticed, tested = p["selftest"]
+                good = noticed == tested and not p["selftest_missed"]
+                em.emit("gate.ran", "ok" if good else "failed", parent_span_id=span, causation_id=cause,
+                        actor={"kind": "gate", "id": st_actor},
+                        attrs=dict(gate=st_actor, drilled=drilled, noticed=noticed, tested=tested,
+                                   missed=p["selftest_missed"][:20], result="pass" if good else "fail", **sub, **obs))
+            else:
+                good = False
+            passed = sum(1 for _, r, _ in p["scenarios"] if r == "PASS")
+            failed = len(p["scenarios"]) - passed
+            totals["heal" if heal else "factory"] = {
+                "passed": passed, "failed": failed,
+                "summary": list(p["summary"]) if p["summary"] else None,
+                "selftest": list(p["selftest"]) if p["selftest"] else None}
+            ok = ok and good and not failed and p["summary"] is not None and p["summary"][1] == 0
+        em.emit("run.ended", "ok" if ok else "failed", parent_span_id=span, causation_id=cause,
+                attrs=dict(base, drills=totals, **obs))
+        if not em.ok:
+            say("trace: drill-emit: the trace could not be written; nothing published")
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            return {"path": None, "events": 0, "problems": ["write failed"], "head": None}
+        return _publish(tmp, out_dir, say)
+    except Exception as e:  # noqa: BLE001 — never fails the job
+        say(f"trace: drill-emit: nothing written ({type(e).__name__})")
+        return {"path": None, "events": 0, "problems": [type(e).__name__], "head": None}
+
+
 def _bench_field(doc: dict, k: str):
     """One field of the bench's report in its recorded form, or None (not reported, or in no usable form)."""
     v = doc.get(k)
@@ -3396,6 +3561,15 @@ def main(argv=None) -> int:
             ep.add_argument("--log", help="the gate's log: raw_evidence is its sha256 and its path in the artifact")
             ep.add_argument("--artifact", help="the name of the artifact the log is uploaded in")
             ep.add_argument("--fixture", help="the test script: fixture is its repository path and git blob id")
+    dp = sub.add_parser("drill-emit", help="a drill run's output (tools/factory/drill.sh, and tools/ci/heal/"
+                                           "trace_drill.py) as a `ci` run's trace, producer drill; always exits 0")
+    dp.add_argument("--log", required=True, help="the output of tools/factory/drill.sh, saved to a file")
+    dp.add_argument("--heal-log", help="the output of python3 -I tools/ci/heal/trace_drill.py, saved to a file")
+    dp.add_argument("--out", required=True, help="the directory trace.jsonl is written to (only if it validates)")
+    dp.add_argument("--workflow", help="default: $GITHUB_WORKFLOW")
+    dp.add_argument("--run-id", help="default: $GITHUB_RUN_ID")
+    dp.add_argument("--repo", help="default: $GITHUB_REPOSITORY")
+    dp.add_argument("--sha", help="the drilled commit (default: $GITHUB_SHA, else git HEAD)")
     rp2 = sub.add_parser("release-emit", help="the release candidate's SHA256SUMS, checked against the files, as a "
                                               "`release` run's artifact.built events (A2.3); always exits 0")
     rp2.add_argument("--sums", required=True, help="dist-release/SHA256SUMS")
@@ -3455,6 +3629,9 @@ def main(argv=None) -> int:
         extra = {k: getattr(a, k) for k in ("results", "log", "artifact", "fixture")} if a.cmd == "metal-emit" else {}
         fn = ci_emit if a.cmd == "ci-emit" else metal_emit
         fn(a.src, a.out, repo=a.repo, run_id=a.run_id, sha=a.sha, pr=a.pr, workflow=a.workflow, **extra)
+        return 0
+    if a.cmd == "drill-emit":
+        drill_emit(a.log, a.out, heal_log=a.heal_log, repo=a.repo, run_id=a.run_id, sha=a.sha, workflow=a.workflow)
         return 0
     if a.cmd == "release-emit":
         if os.path.realpath(a.out) == os.path.realpath(a.dir) or \
