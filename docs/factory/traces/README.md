@@ -39,15 +39,19 @@ how it works, its caps and what it refuses: "The trace archive" in [../README.md
 2026-12-15; no archive pull request has been opened yet, so the directory does not exist until the first is merged.
 
     archive/<YYYY-MM>/<trace id>/trace.jsonl       the run's published trace, byte for byte (never repaired; an
-                                                   invalid one is kept as it is and named in the index)
+                                                   invalid one is kept as it is and named in the index); for a CI
+                                                   run (ci.yml, nightly, arm-gates, release, metal: ADR 0085 A2.2)
+                                                   its parts, one per job, merged as `trace.py merge` does
     archive/<YYYY-MM>/<trace id>/files/<sha256>    each stored artifact an event names, its bytes checked against
                                                    the name; at most 2 MiB per run and 50 MiB per pull request
+                                                   (a CI trace has none)
     archive/<YYYY-MM>/<trace id>/append.jsonl      one event, `human.merged` or `human.closed` (producer `archive`,
                                                    `attrs.source: github-pull-request`): the person's decision on the
                                                    run's pull request, written once, possibly in a later week
     archive/<YYYY-MM>/index-<YYYY-MM-DD>.jsonl     the week's index, in the month of its last day: one line per
                                                    run collected (`trace_id`, `run`, `workflow`, `status`,
-                                                   `problems`, `not_archived`, the head digest) and per decision
+                                                   `problems`, `not_archived`, the head digest; for a CI run also
+                                                   `kind`, `event`, `subject`, `parts`) and per decision
 
 `<YYYY-MM>` is the month the run was created; `<trace id>` is derived from the repository and the run id
 (`trace.py trace_id`), never taken from the trace. Every file is added once and never changed: a decision goes in
@@ -63,6 +67,9 @@ This is the layout `tools/factory/checkpoint.py` builds a month's checkpoint ove
 traces. A month that has a checkpoint is never changed by the archive: a run of that month collected late is listed
 `not_archived`, and a decision that arrives after the checkpoint is named in the index (`decision_not_written`), not
 appended. Sign a month once its pull requests are decided.
+
+Which CI runs are kept (A2.2): pushes to `main`, the last CI run of each merged pull request, and every nightly,
+arm-gates, release and metal run; the CI runs of unmerged pull requests are not.
 
 The traces committed by hand above stay where they are; the archive skips their runs.
 
