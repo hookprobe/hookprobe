@@ -234,7 +234,7 @@ left, re-checked against `main` on 2026-12-16:
 | Built, not yet seen live | S1, S3, O2, O3, O5, O6, A1 (the CI traces), A3, A4 | code on `main`, drilled or tested | a real event; **phase 6** detects it instead of a person reading logs |
 | Waits on an event | E1–E5 | nothing to build | the event; phase 6 records when it happened |
 | Buildable now | B3 (the schema-1 Cortex feed `ci_to_cortex.py` still runs in `ci.yml` g1 and `nightly.yml`; ADR 0085 A2.2 says `ci-emit` replaces it) | open | **phase 7** |
-| Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | A5 built 2026-12-16 (phase 5a: `trace.py lineage --decision`, decision traces archived weekly), not yet seen live; A6 and D5 open | **phase 5a, 5b** below |
+| Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | A5 built 2026-12-16 (phase 5a: `trace.py lineage --decision`, decision traces archived weekly), not yet seen live; A6 and D5 built 2026-12-16 (phase 5b: `view.py index DIR... --render`, `view.py decision`), checked on the committed traces in headless Chromium | **phase 5a, 5b** below |
 | Operator | S4 (token scope), ADR 0088 open items 1–2, O4's live proof (re-label an issue that has an open proposal), the checkpoint key and first signature (A4), the history rewrite of three co-author lines, the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
 
 ### Phase 6 — liveness: detect "seen live" from the record (S1 … A4, E1–E5)
@@ -270,6 +270,14 @@ release trace yet (the CI archive has not run).
 `decision_id` that plays its events in order, draws observed / reconstructed / inferred differently, shows gaps as
 gaps and links each implementing pull request to its execution and change lineage. Self-contained HTML (ADR 0087).
 Exit: from ADR 0084's page, reach an implementing run's page and back.
+**Built 2026-12-16** (`view.py index DIR... --render`, `view.py decision --decision adr:NNNN`; see
+[README](README.md#reading-a-runs-trace)). On the committed traces the explorer lists 9 traces (8 runs and ADR
+0084's reconstruction) with filters by kind, outcome, month and PR/issue/commit; ADR 0084's page shows its 59
+events (all reconstructed; 1 opened, 26 revisions, 31 evidence, 1 acceptance; alternatives, experiments,
+objections and supersession "none recorded"; one revision's pull request "not recorded") and its 49 pull
+requests, 7 of them linked to the run page of the factory run that opened them, and each of those run pages links
+back ("decisions naming this change"). The exit is met on the committed traces; the archive's traces join once
+the weekly archive has run.
 
 Order: 6 and 7 first (small, independent), then 5a, then 5b. Nothing here needs a new operator decision; phase 7
 and the archive part of 5a change workflows and so are reviewed pull requests.
