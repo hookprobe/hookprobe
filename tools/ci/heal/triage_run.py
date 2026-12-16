@@ -13,7 +13,8 @@ Called by .github/workflows/autoheal.yml on `workflow_run: completed` (failure).
      attempts / issue / is_default_branch / proposal_ok + open_pr (no OPEN heal pull request for this
      signature already exists, ADR 0084 D3 before any model: an `autofix/<signature>-r<run id>` branch of this
      repository) / spend_ok (the monthly dollar cap, ADR 0084 D9) / model_ok (the optional model gateway's
-     two repository variables are unset, or both valid),
+     two repository variables are unset, or both valid) / canary + canary_branch + base_sha (an admitted heal
+     canary, canary_decision: the later jobs use that commit as their base and propose against that branch),
   6. with --trace FILE, writes the triage job's events (ADR 0085 T3, tools/ci/heal/heal_trace.py): the failure
      it claimed, the budget arithmetic, and why no agent starts when none does. A trace problem never changes
      the decision.
@@ -114,6 +115,82 @@ def autofix_eligible(run: dict, default_branch: str, repo: str, compare=None) ->
         return compare(sha) in ("identical", "ahead")   # default branch == or is ahead of head_sha
     except Exception:
         return False   # fail-closed
+
+
+# ---------------------------------------------------------------- the heal canary (VAE v1 phase 15)
+# docs/factory/live-proofs.md "Phase 15". A disposable branch canary/heal-<YYYYMMDD> made by tools/factory/heal-canary.sh:
+# the default branch plus ONE commit that adds CANARY_FILE (a deliberately failing host-only test) and nothing else.
+# It is healed only when the operator has set vars.FACTORY_HEAL_CANARY to exactly `on`, for a workflow_dispatch of
+# ci on that branch, and only when the trusted triage job has checked the branch's shape through the read-only
+# compare API. Anything else, an unreadable answer included, is a refusal (fail closed) and today's decision.
+CANARY_VAR = "FACTORY_HEAL_CANARY"
+CANARY_RX = re.compile(r"canary/heal-[0-9]{8}")    # fullmatch
+CANARY_FILE = "onboarding/enrollment/responder-sim/tests/heal_canary.rs"
+CANARY_WORKFLOW = "ci"
+CANARY_JQ = ("{status, ahead_by, behind_by, merge_base: .merge_base_commit.sha, "
+             "commits: [.commits[] | {sha, parents: [.parents[].sha]}], files: [.files[] | {filename, status}]}")
+
+
+def canary_named(run: dict) -> bool:
+    """Pure: the failed run's branch is named as a heal canary's (nothing more is implied)."""
+    return CANARY_RX.fullmatch(str(run.get("head_branch") or "")) is not None
+
+
+def canary_shape(cmp: dict, head_sha: str) -> str:
+    """Pure: "" when the compare answer (default branch ... head_sha) shows exactly the default branch plus ONE
+    commit, head_sha itself, whose only parent is the merge base, that adds CANARY_FILE and changes nothing else.
+    Otherwise the reason it is not. The parent may be an older default-branch commit (the branch was made before
+    the tip moved): it is still reviewed code, and it is the merge base."""
+    if not isinstance(cmp, dict):
+        return "the compare answer is not an object"
+    if cmp.get("ahead_by") != 1:
+        return f"the branch is {cmp.get('ahead_by')!r} commit(s) ahead of the default branch, not exactly 1"
+    commits, mb = cmp.get("commits"), cmp.get("merge_base")
+    if not isinstance(commits, list) or len(commits) != 1 or not isinstance(commits[0], dict):
+        return "the compare answer does not list exactly one commit"
+    c = commits[0]
+    if c.get("sha") != head_sha:
+        return "the one commit ahead is not the failed run's head commit"
+    if not (isinstance(mb, str) and re.fullmatch(r"[0-9a-f]{40}", mb)) or c.get("parents") != [mb]:
+        return "the commit's only parent is not the merge base with the default branch"
+    files = cmp.get("files")
+    if files != [{"filename": CANARY_FILE, "status": "added"}]:
+        names = [str((f or {}).get("filename"))[:120] for f in files] if isinstance(files, list) else "?"
+        return f"the commit does not add {CANARY_FILE} and nothing else (files: {names})"
+    return ""
+
+
+def canary_decision(run: dict, default_branch: str, repo: str, env=None, compare=None) -> tuple:
+    """(admitted, reason). Is this failed run the operator's heal canary (live-proofs.md, phase 15)?
+
+    Checked in this order, each a refusal when it fails: vars.FACTORY_HEAL_CANARY is exactly `on` (unset, empty or
+    anything else: no canary is ever healed, and no API call is made); the run is a `workflow_dispatch` of the `ci`
+    workflow; its branch is canary/heal-<8 digits>; its head is a full commit id; and (one read-only compare call)
+    the branch is the default branch plus ONE commit adding CANARY_FILE only. FAIL CLOSED: an answer that cannot be
+    read is a refusal. The model never takes part in this."""
+    env = os.environ if env is None else env
+    if (env.get(CANARY_VAR) or "") != "on":
+        return False, f"vars.{CANARY_VAR} is not 'on'"
+    if run.get("event") != "workflow_dispatch":
+        return False, f"the run's event is {str(run.get('event'))[:40]!r}, not workflow_dispatch"
+    if run.get("name") != CANARY_WORKFLOW:
+        return False, f"the failed workflow is {str(run.get('name'))[:60]!r}, not {CANARY_WORKFLOW!r}"
+    if not canary_named(run):
+        return False, f"the branch {sanitize(str(run.get('head_branch'))[:100])!r} is not canary/heal-<YYYYMMDD>"
+    sha = str(run.get("head_sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return False, "the run's head is not a full commit id"
+    if compare is None:
+        def compare(s):
+            return json.loads(gh("api", f"repos/{repo}/compare/{default_branch}...{s}", "-q", CANARY_JQ))
+    try:
+        why = canary_shape(compare(sha), sha)
+    except Exception as e:  # noqa: BLE001
+        why = f"the branch could not be compared with the default branch ({type(e).__name__}: {str(e)[:200]})"
+    if why:
+        return False, why
+    return True, (f"admitted: {run.get('head_branch')} is the default branch plus one commit adding {CANARY_FILE} "
+                  f"only, and vars.{CANARY_VAR} is 'on'")
 
 
 MAX_NEW_ISSUES_PER_RUN = 3
@@ -321,10 +398,20 @@ def main() -> int:
     top = pick(decisions)
     run_url = run.get("html_url", "")
     is_default = autofix_eligible(run, default_branch, a.repo)
+    facts = {"dry_run": a.dry_run}
+    # The heal canary (phase 15): considered only for a branch named canary/heal-<YYYYMMDD>; admitted only by
+    # canary_decision (the variable, the event, the workflow, the branch's shape). Every other run: today's decision.
+    canary = False
+    if canary_named(run):
+        canary, why_canary = canary_decision(run, default_branch, a.repo)
+        facts["canary"] = {"admitted": canary, "reason": why_canary}
+        print(f"heal canary {'ADMITTED' if canary else 'refused'}: {why_canary}")
+    is_default = is_default or canary
     issue, attempts = "", 0
-    # Issues are for failures of code ON the default branch only. A PR / Dependabot failure is already
-    # visible on the PR itself; filing issues for it flooded the tracker (42 issues in 35 min, 2026-11-08).
-    file_issues = should_file_issues(run, default_branch) and not a.dry_run
+    # Issues are for failures of code ON the default branch only (and an admitted heal canary, whose attempt
+    # comment carries its cost into the monthly tally). A PR / Dependabot failure is already visible on the PR
+    # itself; filing issues for it flooded the tracker (42 issues in 35 min, 2026-11-08).
+    file_issues = (should_file_issues(run, default_branch) or canary) and not a.dry_run
     if not file_issues:
         print(f"not filing issues for event={run.get('event')} branch={run.get('head_branch')} (default-branch failures only)")
     if file_issues:
@@ -364,7 +451,6 @@ def main() -> int:
     # pull request)? Then the gateway check (no API call), then the dollar cap.
     spend_ok = model_ok = proposal_ok = "not-checked"
     open_pr = ""
-    facts = {"dry_run": a.dry_run}
     if action == "autofix" and is_default and attempts < 2 and not a.dry_run:
         # VAE v1 M6: the kill switch first. `off` (vars.FACTORY_AGENTS) and no model may start: model_ok is
         # 'false' (the agent job's `if:` reads it), nothing else is read. Detection, the issue and rerun go on.
@@ -397,7 +483,10 @@ def main() -> int:
     out = {"action": action, "gate": top["gate"], "category": top["category"],
            "signature": top["signature"], "attempts": str(attempts), "issue": issue,
            "is_default_branch": "true" if is_default else "false", "run_attempt": str(run.get("run_attempt", 1)),
-           "proposal_ok": proposal_ok, "open_pr": open_pr, "spend_ok": spend_ok, "model_ok": model_ok}
+           "proposal_ok": proposal_ok, "open_pr": open_pr, "spend_ok": spend_ok, "model_ok": model_ok,
+           # an admitted heal canary: the later jobs work on its commit and propose against its branch, never main
+           "canary": "true" if canary else "false", "canary_branch": run["head_branch"] if canary else "",
+           "base_sha": run["head_sha"] if canary else ""}
     for d in decisions:
         print(f"[{d['gate']}] {d.get('job')}: {d['category']} -> {d['action']} ({d['signature']})")
     print("decision:", json.dumps(out))
