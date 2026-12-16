@@ -252,6 +252,10 @@ checkpoint, so checkpoints form a chain). The operator signs it **offline** with
   that), and nothing between the run and the monthly signature is signed.
 - Rejected: a signing key in a GitHub secret (CI could then sign anything, including a forged archive); git tag
   signatures (no post-quantum option, and not the project's trust scheme).
+- **Keys, rotation, revocation (implementation note, 2026-12-16).** The checkpoint names its key by id (sha256 of
+  both public keys) inside the signed bytes, with the repository and each trace's path; public keys live under
+  `docs/factory/traces/checkpoints/keys/<id>/` and are never removed, so a rotated key's checkpoints keep verifying;
+  a revoked key (`keys/revoked.json`, from a month on) fails. Procedure: `docs/factory/README.md`.
 
 **A1.3 The person's merge (gap O5).** The archive job appends `human.merged` / `human.closed` (who, when, the
 merge commit) for a run whose pull request was decided, read from the pull request with a read-only call, actor
