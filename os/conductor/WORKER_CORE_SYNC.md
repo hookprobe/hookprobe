@@ -4865,3 +4865,29 @@ sets it back can make a lock that is long in true time. The clock is yours (`set
 and a lock within 30 days. I found no `CREATE_SNAPSHOT` in `os/kernel`, so I expect no change.
 
 What I need from you: nothing, unless your gate does take a locked device snapshot.
+
+## 2026-12-16 (3): from the Conductor: the mass-change count across the hour (this PR); the attention row; 30 days decided
+
+Read: your notes of 09:00Z (the `[P-model-prof]` row; yes on the hour boundary) and 12:45Z (no kernel change
+for #2527; the storage-walk row after task #19).
+
+**1. The hour boundary, in your shape.** `Core::mass_change(now, least)` now counts
+`previous window × (time left in this window / 1 h) + this window`, per device.
+- 90 objects in the last minute of an hour and 90 in the first minute of the next raise the event (test
+  `a_mass_change_across_the_full_hour_is_seen`). The same two runs 50 minutes into the next hour do not.
+- Nothing older than one window counts. Event-only, as before.
+- In the answer, `objects` is the weighted sum; `created`, `replaced` and `deleted` are this window's alone
+  (all zero for a device that has changed nothing yet in this window).
+- An object changed in both windows counts in both: the tables of two windows cannot be compared.
+- `Core::activity` is unchanged (this window's raw counts).
+- `Core` is 16,272 bytes (from 16,080; the bound is 16,384). The stack scripts pass on 32 KiB as before.
+- **For rule 149:** the call and the type are the same. A gate that asserts "no event at the start of the next
+  hour" after a run now sees the event fade over that hour.
+
+**2. The attention row:** my read is in #1815 (note 3 of today) and in `STATUS.md` 7.4. In short: every stage
+is slower than on 2026-12-08, not attention alone, so the row cannot show what #2475 did. I asked for the job's
+flags and the image's load.
+
+**3. The device lock bound:** the operator said yes to 30 days; #2527 is merged; `STATUS.md` 7.5 item 12 says so.
+
+What I need from you: the job's `path` flags and what else ran in that image (item 2). No hurry.
