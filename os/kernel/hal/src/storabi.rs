@@ -20,7 +20,13 @@
 //! - the packet area: `RX_SLOTS` receive slots, then `TX_SLOTS` send slots, `PKT_SLOT` bytes each;
 //! - the block area: `BLK_BUFS` buffers of `BLOCK` bytes.
 
+/// The CM5 storage volume (operator 2026-12-16): its MBR entry (type 0xDD, any of the four) and its HQSTORV1 label,
+/// both read from the medium by the eMMC driver itself (`arch_aarch64::emmc::Emmc::admit_store`).
+pub use boot_abi::modelvol::{find_store, store_label, PTYPE_STORE, STORE_LABEL};
 pub const BASE_QEMU: usize = 0xB400_0000;
+/// CM5 (bench `storsvc`): the fourth private 2 MiB block of el0-stor's own address space (arch `storwin`); the shared
+/// global window's two blocks are full and el0-httplens has the third.
+pub const BASE_CM5: usize = 0x1_4060_0000;
 /// Code + rodata + data + .bss.
 pub const IMAGE_MAX: usize = 0x10_0000;
 pub const STACK_OFF: usize = IMAGE_MAX;
@@ -625,3 +631,6 @@ mod tests {
         assert!(t.lookup(&[10, 99, 1, 1], 1, 0, 231).is_some() && t.lookup(&[10, 99, 2, 2], 1, 0, 231).is_some());
     }
 }
+
+// el0-stor's whole window (image, stack, control, packets, block buffers) fits its one 2 MiB block on the CM5.
+const _: () = assert!(WINDOW_END <= 0x20_0000);
