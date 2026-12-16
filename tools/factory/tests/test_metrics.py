@@ -140,27 +140,42 @@ class Summaries(unittest.TestCase):
 class Report(unittest.TestCase):
     def test_offline_asks_github_nothing_and_says_so(self):
         found, bad = metrics.load([TRACES])
-        self.assertEqual(bad, [], "every committed trace is valid")
+        # A trace the archive's index declares archived_invalid (ADR 0085 A1.1: archived as published, never repaired)
+        # is a known problem of the run that wrote it: metrics reports it and leaves it out, and that is right. Any
+        # other invalid trace, or a declared one whose bytes no longer have the head its index line recorded, is not.
+        import archive   # noqa: E402  (on sys.path with metrics)
+        tr = metrics.tracemod()
+        declared = archive.declared_invalid(os.path.join(TRACES, "archive"))
+        undeclared = [(p, why) for p, why in bad
+                      if declared.get(os.path.abspath(p)) != tr.head_digest(tr.read_lines(p))]
+        self.assertEqual(undeclared, [], "every committed trace is valid, or declared archived_invalid by its index")
         text = metrics.report("2026-12", found, bad, [], REPO)
-        # Counted here from the files, independently of metrics.py, so a new committed trace does not break it.
+        # Counted here from the files, independently of metrics.py, so a new committed trace does not break it: every
+        # valid trace under docs/factory/traces/, the archive included (an archived copy of a trace committed by hand
+        # has the same trace id and is counted once), the invalid ones left out as the report leaves them out.
         ok = {}   # successful live factory runs, by task type
         reconstructed, gated, first_pass = 0, 0, 0   # December 2026 runs
-        for name in os.listdir(TRACES):
-            if name.endswith(".jsonl"):
-                with open(os.path.join(TRACES, name), encoding="utf-8") as f:
-                    evs = [json.loads(x) for x in f if x.strip()]
-                for e in evs:
-                    if (e["run"]["kind"] == "factory" and e["op"]["name"] == "run.ended"
-                            and (e.get("attrs") or {}).get("state") == "success" and e["op"]["status"] != "not_recorded"):
-                        ok[e["run"]["type"]] = ok.get(e["run"]["type"], 0) + 1
-                        break
-                if not min(e["time"]["occurred_at"] for e in evs).startswith("2026-12"):
-                    continue
-                reconstructed += any(e["op"]["status"] == "not_recorded" for e in evs)
-                gates = [e["op"]["status"] for e in evs if e["op"]["name"] == "gate.ran" and e["op"]["status"] != "not_recorded"]
-                if gates:
-                    gated += 1
-                    first_pass += max(e["run"]["attempt"] for e in evs) == 1 and all(g == "ok" for g in gates)
+        left_out, seen = {os.path.abspath(p) for p, _ in bad}, set()
+        for path in metrics.trace_files([TRACES]):
+            if os.path.abspath(path) in left_out:
+                continue
+            with open(path, encoding="utf-8") as f:
+                evs = [json.loads(x) for x in f if x.strip()]
+            if not evs or evs[0]["trace"]["trace_id"] in seen:
+                continue
+            seen.add(evs[0]["trace"]["trace_id"])
+            for e in evs:
+                if (e["run"]["kind"] == "factory" and e["op"]["name"] == "run.ended"
+                        and (e.get("attrs") or {}).get("state") == "success" and e["op"]["status"] != "not_recorded"):
+                    ok[e["run"]["type"]] = ok.get(e["run"]["type"], 0) + 1
+                    break
+            if not min(e["time"]["occurred_at"] for e in evs).startswith("2026-12"):
+                continue
+            reconstructed += any(e["op"]["status"] == "not_recorded" for e in evs)
+            gates = [e["op"]["status"] for e in evs if e["op"]["name"] == "gate.ran" and e["op"]["status"] != "not_recorded"]
+            if gates:
+                gated += 1
+                first_pass += max(e["run"]["attempt"] for e in evs) == 1 and all(g == "ok" for g in gates)
         self.assertGreaterEqual(ok.get("docs-fix", 0), 1)
         for t, n in ok.items():
             self.assertIn(f"factory {t}: success {n}", text)
