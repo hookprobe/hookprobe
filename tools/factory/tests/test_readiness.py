@@ -146,8 +146,12 @@ class Base(unittest.TestCase):
 
     def metal(self, **fields):
         bench = os.path.join(self.tmp, "bench.json")
-        doc = {"device": "cm5", "board_revision": "1.0", "firmware": "2026-11", "image_digest": "a" * 64,
-               "result": "pass"}
+        # every METAL_FIELDS value the bench can report (phase 9, M5), so a full record is current
+        doc = {"device": "cm5", "board_revision": "1.0", "firmware": "2026-11", "image_digest": "sha256:" + "a" * 64,
+               "kernel_commit": "c" * 40, "fixture": {"name": "mc-e2e-metal", "version": "1"},
+               "operator": "person:homepods", "started_at": "2026-12-16T10:00:00Z",
+               "ended_at": "2026-12-16T10:05:00Z", "raw_evidence": {"digest": "sha256:" + "d" * 64, "path": "g6.log"},
+               "substrate": "metal:cm5", "serial": "10000000abcdef12", "result": "pass"}
         doc.update(fields)
         with open(bench, "w") as f:
             json.dump({k: v for k, v in doc.items() if v is not None}, f)
