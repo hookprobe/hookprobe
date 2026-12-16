@@ -15,6 +15,14 @@ license = "LicenseRef-HookProbe-HRL-1.0"
 path = "src/lib.rs"
 
 [dependencies]
+htp-wire = { path = "../htp-wire", default-features = false, optional = true }
+
+# `remote`: the device's end of a storage session (src/remote.rs): exchanges sealed into the records of an HTP v2
+# session, keepalives, what else the tunnel carries handed on. The node's kernel has its own channel and takes
+# the frames only, so it builds without this and links no cipher from here.
+[features]
+default = ["remote"]
+remote = ["dep:htp-wire"]
 
 [dev-dependencies]
 hsp-client = { path = "../hsp-client", default-features = false }

@@ -50,6 +50,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+/// The device's end of a storage session over HTP v2 records. Behind the feature `remote`.
+#[cfg(feature = "remote")]
+pub mod remote;
+
 /// Bytes of a part, except the last of a stream.
 pub const PART: usize = 1360;
 /// Most parts of a message with its bulk data.

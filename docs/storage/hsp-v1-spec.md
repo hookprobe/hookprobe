@@ -91,8 +91,8 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
   is on the disk (section 8).
 - **What this layer does not do.** Secrecy, authenticity and replay are the record's. Its window is a simple
   rule and not a studied congestion control: it has not run beside other traffic on a real link.
-- **What the window is worth (simulated, 5 ms each way, no loss):** 1 MiB up takes 708 ms with the window held
-  at 16 and 235 ms with it grown to 64. A 16-block part of a chunk then crosses in one round trip, and its
+- **What the window is worth (simulated, 5 ms each way, no loss):** 1 MiB up takes 660 ms with the window held
+  at 16 and 230 ms with it grown to 64. A 16-block part of a chunk then crosses in one round trip, and its
   answer in another.
 
 Tested (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2 records and `hsp-core` on
