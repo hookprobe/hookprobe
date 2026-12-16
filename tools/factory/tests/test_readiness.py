@@ -249,6 +249,18 @@ class States(Base):
         self.assertEqual(r["state"], R.BLOCKED)
         self.assertTrue(r["left_out"])
 
+    def test_an_honest_gap_is_not_an_invalid_trace(self):
+        """ADR 0047's reconstruction says who accepted it is unknown (a trace.incomplete event): a valid trace with a
+        gap, never a security failure. It also counts as the heqk decision."""
+        self.full()
+        os.makedirs(os.path.join(self.decisions, "adr-0047"))
+        shutil.copy(os.path.join(R.DECISIONS, "adr-0047", "trace.jsonl"),
+                    os.path.join(self.decisions, "adr-0047", "trace.jsonl"))
+        r = self.result()
+        self.assertEqual(self.status(r, "trace-store-valid")["status"], R.CURRENT)
+        self.assertEqual(self.status(r, "heqk-decision")["status"], R.CURRENT)
+        self.assertNotEqual(r["state"], R.BLOCKED)
+
     def test_failed_reliability_check_is_restricted_not_blocked(self):
         self.full()
         self.drill(fail=("success",))
