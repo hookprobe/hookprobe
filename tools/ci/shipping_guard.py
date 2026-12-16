@@ -35,6 +35,7 @@ FORBIDDEN = {
     "p15-bench": "eMMC write self-tests that clobber production LBAs",
     "crashtest": "deliberate kernel panic (metal test J10)",
     "wdtest": "deliberate watchdog hang (PS-36 metal: the journal across a watchdog reset)",
+    "rngfault": "TRNG fault injection (cleanroom rng200 leaf; returns None or a predictable word while a fault is set)",
     "otaflip": "self-rebooting tryboot proof",
     "rollback-test": "self-rebooting rollback proof",
     "abcommit-metal": "rewrites config.txt/tryboot.txt every boot",

@@ -62,11 +62,17 @@ static LAST: AtomicU32 = AtomicU32::new(0);
 static RUN: AtomicU32 = AtomicU32::new(0);
 
 fn rd(off: usize) -> u32 {
+    #[cfg(feature = "rngfault")]
+    if let Some(v) = fault::rd(off) {
+        return v;
+    }
     // SAFETY: BASE+off is the rng200 register block, Device memory identity-mapped on cm5 (module doc).
     unsafe { read_volatile((BASE + off) as *const u32) }
 }
 
 fn wr(off: usize, v: u32) {
+    #[cfg(feature = "rngfault")]
+    fault::wr(off, v);
     // SAFETY: as `rd`.
     unsafe { write_volatile((BASE + off) as *mut u32, v) }
 }
@@ -160,4 +166,126 @@ pub fn next_word_strict() -> Option<u64> {
     let lo = word()?;
     let hi = word()?;
     Some(u64::from(lo) | (u64::from(hi) << 32))
+}
+
+/// BENCH ONLY (kernel feature `rngfault`, forbidden in shipping): fault injection at the register boundary, and the
+/// `[P-rng-fault]` boot gate that drives the strict leaf through each failure. The faults replace what the driver
+/// reads; the real block is still read and written underneath.
+#[cfg(feature = "rngfault")]
+pub mod fault {
+    use super::{BUSY, CTRL, FIFO_COUNT, FIFO_DATA, LAST, OFF, ON, FAILED, RBGEN_FIELD, RUN, STATE};
+    use core::sync::atomic::{AtomicU8, Ordering};
+
+    /// No fault.
+    pub const NONE: u8 = 0;
+    /// The FIFO reads empty until the generator is restarted (one disable write clears it).
+    pub const STALL_ONCE: u8 = 1;
+    /// The FIFO reads empty for good.
+    pub const STALL: u8 = 2;
+    /// Every data word is the same value.
+    pub const STUCK: u8 = 3;
+    /// The bus reads all-ones (no device answering).
+    pub const DEAD: u8 = 4;
+    const STUCK_WORD: u32 = 0x5A5A_5A5A;
+
+    static MODE: AtomicU8 = AtomicU8::new(NONE);
+
+    pub(super) fn rd(off: usize) -> Option<u32> {
+        match (MODE.load(Ordering::Relaxed), off) {
+            (STALL_ONCE | STALL, FIFO_COUNT) => Some(0),
+            (STUCK, FIFO_DATA) => Some(STUCK_WORD),
+            (DEAD, _) => Some(u32::MAX),
+            _ => None,
+        }
+    }
+
+    pub(super) fn wr(off: usize, v: u32) {
+        if off == CTRL && v & RBGEN_FIELD == 0 && MODE.load(Ordering::Relaxed) == STALL_ONCE {
+            MODE.store(NONE, Ordering::Relaxed);
+        }
+    }
+
+    fn ticks() -> (u64, u64) {
+        let (c, f): (u64, u64);
+        // SAFETY: reading the counter and its frequency has no side effects.
+        unsafe {
+            core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nostack));
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack));
+        }
+        (c, f.max(1))
+    }
+
+    fn us_since(t0: u64) -> u64 {
+        let (c, f) = ticks();
+        (c - t0) * 1_000_000 / f
+    }
+
+    fn reset(mode: u8) {
+        MODE.store(mode, Ordering::Relaxed);
+        LAST.store(0, Ordering::Relaxed);
+        RUN.store(0, Ordering::Relaxed);
+        STATE.store(OFF, Ordering::Release);
+    }
+
+    /// One gate step: what the reads returned and how long they took.
+    #[derive(Clone, Copy, Default)]
+    pub struct Step {
+        pub ok: bool,
+        pub us: u64,
+        pub detail: u32,
+    }
+
+    /// Run the gate. Must run before any other consumer of the leaf (single core, early boot): while a fault is
+    /// injected the leaf returns `None` or, under `STUCK`, a predictable word. Returns the steps in order:
+    /// stall-once (recovers through the restart), stall (latches, the second read does not wait), stuck (the
+    /// repetition count test latches within 4 words), dead bus (refused at once), clean (4 distinct words).
+    /// If the leaf was already failed before the gate, nothing is injected and `None` is returned: a real
+    /// failure is never cleared by a test.
+    pub fn gate() -> Option<[Step; 5]> {
+        if STATE.load(Ordering::Acquire) == FAILED || BUSY.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut out = [Step::default(); 5];
+        // 1. stall once: the restart recovers it.
+        reset(STALL_ONCE);
+        let (t0, _) = ticks();
+        let w = super::next_word_strict();
+        out[0] = Step { ok: w.is_some() && STATE.load(Ordering::Acquire) == ON, us: us_since(t0), detail: 0 };
+        // 2. stall for good: latched; the second read must not wait again.
+        reset(STALL);
+        let (t0, _) = ticks();
+        let a = super::next_word_strict();
+        let first = us_since(t0);
+        let (t1, _) = ticks();
+        let b = super::next_word_strict();
+        let second = us_since(t1);
+        out[1] = Step { ok: a.is_none() && b.is_none() && STATE.load(Ordering::Acquire) == FAILED && second < 1_000, us: first, detail: second as u32 };
+        // 3. stuck words: the repetition count test latches; count the 64-bit reads that got through first.
+        reset(STUCK);
+        let (t0, _) = ticks();
+        let mut through = 0u32;
+        while through < 8 && super::next_word_strict().is_some() {
+            through += 1;
+        }
+        out[2] = Step { ok: through <= 1 && STATE.load(Ordering::Acquire) == FAILED, us: us_since(t0), detail: through };
+        // 4. dead bus: refused at once.
+        reset(DEAD);
+        let (t0, _) = ticks();
+        let d = super::next_word_strict();
+        out[3] = Step { ok: d.is_none() && STATE.load(Ordering::Acquire) == FAILED, us: us_since(t0), detail: 0 };
+        // 5. clean again: the real generator, four distinct words.
+        reset(NONE);
+        let (t0, _) = ticks();
+        let mut w = [0u64; 4];
+        let mut got = 0u32;
+        for x in w.iter_mut() {
+            if let Some(v) = super::next_word_strict() {
+                *x = v;
+                got += 1;
+            }
+        }
+        let distinct = (0..4).all(|i| (i + 1..4).all(|j| w[i] != w[j]));
+        out[4] = Step { ok: got == 4 && distinct && STATE.load(Ordering::Acquire) == ON, us: us_since(t0), detail: got };
+        Some(out)
+    }
 }
