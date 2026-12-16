@@ -37,6 +37,9 @@ virtio-rng = []
 # Storage step 3 (bench, QEMU): the virtio-blk write cache flush and a sector write for the storage volume.
 storvol = []
 fwcon-fast = []
+# BENCH (kernel `eth1-rx-ack`, on with `lanbridge`): the wired port clears a latched receive overrun when its ring
+# is drained and reports its receive health each beat (C6 stall on metal 2026-12-15). Without it rtl8111 is unchanged.
+eth1-rx-ack = []
 # BENCH ONLY (WPA3 AP feasibility probe, 2026-11-10): the AP asks the firmware for WPA3-SAE + PMF required, tries
 # in-firmware SAE (sae_password), enables every firmware event (incl. event_msgs_ext) and logs each one with its
 # payload head, so a WPA3 client's join shows whether SAE is done by the firmware, handed to the host, or refused.
