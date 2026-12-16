@@ -11,7 +11,7 @@ this page does not replace them.
 
 | # | Item | Who | Status (2026-12-16) | Closed by |
 |---|---|---|---|---|
-| 1 | Generate the checkpoint key offline, publish the public keys | operator, offline | **public keys in this PR** (key `xprobe001`, id `2d10e525…49cf1`); generated 2026-12-17 on the operator's development machine, not offline (operator's choice); the private keys move to offline media and are deleted there | `keys/<id>/` merged; `checkpoint.py key-id` prints that id |
+| 1 | Generate the checkpoint key offline, publish the public keys | operator, offline | **public keys in this PR** (key `xprobe001`, id `2d10e525…49cf1`); generated 2026-12-17 on the operator's development machine, not offline (operator's choice); the private keys were copied to offline media by the operator and shredded from that machine the same day | `keys/<id>/` merged; `checkpoint.py key-id` prints that id |
 | 2 | Collect and settle the December archive | factory | weekly runs on main | the archive pull request for the week ending 2026-12-31 merged; no December PR still undecided |
 | 3 | Sign and verify the December checkpoint | operator, offline | blocked on 1 and 2 | `checkpoint.py verify` exit 0 `OK`; `chain` ok; liveness A4 seen |
 | 4 | `FACTORY_DENYLIST` secret, if CI writes decision records | operator, GitHub settings | not set | the secret exists and the collect step passes it (one workflow line, in #2554's body) |
@@ -39,9 +39,8 @@ Follow the runbook in [README.md](README.md#runbook-the-checkpoint-key-the-opera
 **The key in use: `xprobe001`**, id `2d10e5257309a3679379fab193e4466597626a3698e175ca2ccaf0b5f1549cf1`, public keys in
 [traces/checkpoints/keys/](traces/checkpoints/keys/). The operator chose to generate it on the development machine
 rather than offline (2026-12-17). A sign-and-verify round trip passed, and a changed file was refused. The two `.sk`
-files are moved to two encrypted offline media and then deleted from that machine. Until they are deleted, a process
-on that machine could sign a forged archive. If that ever happens, revoke the key in `keys/revoked.json` from the
-affected month.
+files were copied to offline media by the operator and shredded from that machine on 2026-12-17. If the key is ever
+suspected, revoke it in `keys/revoked.json` from the affected month.
 
 ## 4. The confidential-topics list
 
