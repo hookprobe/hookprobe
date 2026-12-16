@@ -1283,10 +1283,34 @@ impl Looped {
     }
 }
 
+/// [`looped`], with the allocation map and the ledger kept on disk: every commit then reads map blocks, so a
+/// device that is away can refuse the commit itself and not only the step before it.
+fn looped_with_a_map() -> Looped {
+    let mut l = looped();
+    let events = Box::leak(vec![hpsf::ledger::Event::default(); 2048].into_boxed_slice());
+    let dead = Box::leak(vec![hpsf::ledger::Dead::default(); 1024].into_boxed_slice());
+    let scratch = Box::leak(Box::new([[0u8; BLOCK]; 3]));
+    let leaves = Box::leak(vec![0u64; hpsf::map::words(DISK as u64)].into_boxed_slice());
+    let bufs = Box::leak(vec![[0u8; BLOCK]; hpsf::map::buffers(DISK as u64)].into_boxed_slice());
+    l.fs.keep_ledger(events, dead, scratch);
+    l.fs.keep_map(leaves, bufs).unwrap();
+    l
+}
+
 /// A read the device did not answer for, at every place in a delete and in a commit: the command is refused
 /// `UNAVAILABLE`, the client sends it again, and what it is then told is what the disk holds.
 #[test]
 fn a_command_refused_half_way_and_sent_again_answers_what_the_disk_holds() {
+    refused_and_sent_again(looped);
+}
+
+/// The same with the map kept on disk, where the engine's commit reads and so can be the step refused.
+#[test]
+fn with_a_map_on_disk_a_command_refused_in_its_commit_answers_what_the_disk_holds() {
+    refused_and_sent_again(looped_with_a_map);
+}
+
+fn refused_and_sent_again(looped: fn() -> Looped) {
     let who = dev(1);
     // A delete.
     let mut refused = 0;
