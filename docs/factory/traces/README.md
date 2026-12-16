@@ -71,7 +71,13 @@ appended. Sign a month once its pull requests are decided.
 Which CI runs are kept (A2.2): pushes to `main`, the last CI run of each merged pull request, and every nightly,
 arm-gates, release and metal run; the CI runs of unmerged pull requests are not.
 
-The traces committed by hand above stay where they are; the archive skips their runs.
+The traces committed by hand above stay where they are, never edited; the archive skips their runs. When the pull
+request one of them opened is merged or closed, `archive.py decisions` archives that trace like a run's:
+`archive/<YYYY-MM>/<trace id>/trace.jsonl`, a byte-for-byte copy of the committed file (`install` and `verify`
+refuse one that differs), beside the `append.jsonl` holding the decision. So every decision sits beside its
+trace in the archive, the checkpoint signs both, and `trace.py lineage` reads the committed file and the copy as
+one trace (the same event ids). 0001 already holds its (reconstructed) merge and 0003 opened no pull request,
+so neither gets one.
 
 ## Commit IDs from before the 2026-12-14 history rewrite
 
