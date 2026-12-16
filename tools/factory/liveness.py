@@ -113,7 +113,8 @@ class Record:
                     self.problems.append((_rel(path), f"over {FILE_CAP} bytes; not read"))
                     continue
                 lines = tr.read_lines(path)
-                probs = tr.validate(lines)
+                # an `incomplete:` note is an honest gap (ADR 0085 D8), not an invalid trace
+                probs = [x for x in tr.validate(lines) if not str(x).startswith("incomplete:")]
             except (OSError, ValueError, UnicodeDecodeError) as e:
                 probs = [f"cannot read: {type(e).__name__}"]
             if probs:
