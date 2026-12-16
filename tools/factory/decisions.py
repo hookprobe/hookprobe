@@ -17,10 +17,20 @@
             commit that first added the citation);
           - another ADR whose status paragraph says it supersedes this one is decision.superseded (by the person who
             merged that change); one that extends or amends it is evidence.admitted with the relationship.
+    decisions.py emit --adr NNNN --record FILE --deny FILE --out DIR [--pr N] [--commit SHA] [--ref REF]
+        The observed producer (ADR 0088 D3.2): the decision record the ADR's pull request carries
+        (docs/factory/decisions/adr-NNNN/record.json, schema RECORD_SCHEMA) as observed events, appended to the
+        revision's decision trace in an archive-shaped DIR (<YYYY-MM>/<trace id>/trace.jsonl, the trace id of
+        decision_trace_id with the ADR's head commit, so the reconstruction of the same revision is the same trace):
+        decision.revised (who changed it and why), alternative.proposed, objection.raised, experiment.completed,
+        evidence.admitted. It never writes decision.accepted, .rejected or .superseded: those are a person's merge
+        or APPROVED review, read only by reconstruction (D2); a record that asks for one is refused. Without a
+        deny-list it writes nothing (exit 2, Amendment A1.1); a record that matches it is refused with a count, never
+        the keyword (exit 1).
     decisions.py show --trace FILE
         A plain-text timeline, one line per event, its provenance marked on each line.
 
-Standard library only. Reads git and gh; writes only DIR/trace.jsonl.
+Standard library only. Reads git and gh; writes only DIR/trace.jsonl (reconstruct) or the one trace file (emit).
 """
 import argparse
 import datetime
@@ -31,6 +41,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 FACTORY = os.path.dirname(os.path.abspath(__file__))
 
@@ -430,6 +441,345 @@ def reconstruct(cwd, ref, number, out_dir, repo=None, offline=False, gh_fn=None,
             "problems": tr.validate(lines, deny=deny), "ref_commit": git(cwd, "rev-parse", ref).strip()}
 
 
+# ---------------------------------------------------------------- emit: the observed producer (ADR 0088 D3.2)
+# The record a pull request that changes an ADR carries, beside the ADR's committed reconstruction (a file rather
+# than a fenced block in the ADR: the ADR stays prose a person reads; the record is data a tool parses, checked as
+# a whole against a closed schema, and its own git history says when it changed).
+EMIT_PRODUCER = "emit"
+RECORD_SCHEMA = "hookprobe.factory.decision-record/1"
+RECORD_REL = "docs/factory/decisions/adr-{number}/record.json"
+RECORD_CAP = 256 * 1024
+RECORD_KEYS = ("schema", "decision_id", "revision", "alternatives", "objections", "experiments", "evidence")
+ENTRY_KEYS = {
+    "revision": (("by", "why"), ()),
+    "alternatives": (("id", "summary", "by"), ("recommended", "at")),
+    "objections": (("by", "against"), ("text", "digest", "label", "at")),
+    "experiments": (("what", "result", "by"), ("ref", "at")),
+    "evidence": (("by",), ("link", "digest", "label", "at")),
+}
+# Who may be named, per part (ADR 0088 D1's table): gates run experiments and admit evidence; they never propose.
+ACTOR_KINDS_FOR = {"revision": ("person", "agent"), "alternatives": ("person", "agent"),
+                   "objections": ("person", "agent"), "experiments": ("person", "agent", "gate"),
+                   "evidence": ("person", "agent", "gate")}
+ENTRIES_MAX = 50
+TEXT_CAP = {"why": 500, "summary": 500, "text": 500, "what": 500, "result": 200, "label": 120}
+# A governance act is a person's merge or APPROVED review, never a line in a record (ADR 0088 D2).
+GOVERNANCE_WORDS = ("accepted", "acceptance", "accept", "accepted_by", "rejected", "rejection", "reject",
+                    "superseded", "supersession", "superseded_by", "by_act", "approved", "approval", "decided",
+                    "decision", "verdict", "status")
+GOVERNANCE_REASON = ("acceptance, rejection and supersession are a person's own act (the merge of the pull request "
+                     "or an APPROVED review, ADR 0088 D2); a record cannot carry one")
+ALT_ID_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+AGENT_ID_RX = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+LINK_RX = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~%!$&'()*+,;=:@/?#-]*)?$")
+EXPERIMENT_REF_RX = re.compile(r"^(trace:trc_[0-9a-f]{32}|run:[0-9]{1,20}|https://github\.com/[\w./#?=&-]+)$")
+AGAINST_RX = re.compile(r"^(alternative:[A-Za-z0-9][A-Za-z0-9._-]{0,31}|commit:[0-9a-f]{40}|revision)$")
+
+
+class Refused(ValueError):
+    """emit writes nothing: the record or its inputs are refused. `code` is the exit code (1, or 2 for no
+    deny-list). The message never holds a deny-list keyword."""
+
+    def __init__(self, msg, code=1):
+        super().__init__(msg)
+        self.code = code
+
+
+def parse_actor(text, allowed) -> dict:
+    """`person:<login>`, `agent:<id>` or `gate:<id>` as an envelope actor, or ValueError."""
+    kind, _, ident = str(text or "").partition(":")
+    if kind not in allowed:
+        raise ValueError(f"must be {' or '.join(k + ':<id>' for k in allowed)}")
+    if kind == "person" and not tr.PERSON_LOGIN_RX.match(ident):
+        raise ValueError("person:<login> needs a GitHub login (no [bot])")
+    if kind in ("agent", "gate") and not AGENT_ID_RX.match(ident):
+        raise ValueError(f"{kind}:<id> needs a lower-case id")
+    return {"kind": kind, "id": ident}
+
+
+def _governance_asked(obj, where="record"):
+    """Where the record names a governance act: a key from GOVERNANCE_WORDS, or a governance event name."""
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if str(k).lower() in GOVERNANCE_WORDS:
+                out.append(f"{where}.{k}")
+            out += _governance_asked(v, f"{where}.{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out += _governance_asked(v, f"{where}[{i}]")
+    elif isinstance(obj, str) and obj.strip().lower() in tr.GOVERNANCE_EVENTS:
+        out.append(where)
+    return out
+
+
+def check_record(rec, number: str) -> list:
+    """Every reason the record is not a valid RECORD_SCHEMA record for ADR `number`. Field paths only, never a
+    value (a value may hold what the deny-list exists to keep out)."""
+    if not isinstance(rec, dict):
+        return ["the record must be a JSON object"]
+    gov = _governance_asked(rec)
+    if gov:
+        return [f"{GOVERNANCE_REASON} (asked at {', '.join(gov[:5])})"]
+    out = [f"unknown field `{k}`" for k in rec if k not in RECORD_KEYS]
+    if rec.get("schema") != RECORD_SCHEMA:
+        out.append(f"schema must be {RECORD_SCHEMA}")
+    did = rec.get("decision_id")
+    if not (isinstance(did, str) and re.match(rf"^adr:{number}(/[A-Za-z0-9][A-Za-z0-9.-]{{0,15}})?$", did)):
+        out.append(f"decision_id must be adr:{number} or adr:{number}/<amendment> (ADR 0088 A1.2: ADRs only)")
+    if not isinstance(rec.get("revision"), dict):
+        out.append("revision must be an object: who changed the ADR in this pull request, and why")
+    alt_ids = set()
+    for part, (req, opt) in ENTRY_KEYS.items():
+        items = [rec.get(part)] if part == "revision" else rec.get(part, [])
+        if part == "revision" and not isinstance(items[0], dict):
+            continue
+        if not isinstance(items, list) or len(items) > ENTRIES_MAX:
+            out.append(f"{part} must be a list of at most {ENTRIES_MAX}")
+            continue
+        for i, e in enumerate(items):
+            where = part if part == "revision" else f"{part}[{i}]"
+            if not isinstance(e, dict):
+                out.append(f"{where} must be an object")
+                continue
+            out += [f"{where}: missing `{k}`" for k in req if k not in e]
+            out += [f"{where}: unknown field `{k}`" for k in e if k not in req + opt]
+            try:
+                parse_actor(e.get("by"), ACTOR_KINDS_FOR[part])
+            except ValueError as x:
+                out.append(f"{where}.by: {x}")
+            for k, cap in TEXT_CAP.items():
+                if k in e and not (isinstance(e[k], str) and e[k].strip() and len(e[k]) <= cap):
+                    out.append(f"{where}.{k}: a non-empty string of at most {cap} characters")
+            if "at" in e and not (isinstance(e["at"], str) and tr.UTC_RX.match(e["at"])):
+                out.append(f"{where}.at: RFC 3339 UTC (…Z)")
+            if "digest" in e and not (isinstance(e["digest"], str) and tr.DIGEST_RX.match(e["digest"])):
+                out.append(f"{where}.digest: sha256:<64 hex>")
+            if part == "alternatives":
+                if not (isinstance(e.get("id"), str) and ALT_ID_RX.match(e["id"])):
+                    out.append(f"{where}.id: letters, digits, . _ - (at most 32)")
+                elif e["id"] in alt_ids:
+                    out.append(f"{where}.id: used twice")
+                else:
+                    alt_ids.add(e["id"])
+                if "recommended" in e and not isinstance(e["recommended"], bool):
+                    out.append(f"{where}.recommended: true or false")
+            if part == "objections":
+                if ("text" in e) == ("digest" in e):
+                    out.append(f"{where}: exactly one of `text` or `digest` (+ `label`)")
+                if "digest" in e and "label" not in e:
+                    out.append(f"{where}: an objection cited by digest needs a neutral `label`")
+                ag = e.get("against")
+                if not (isinstance(ag, str) and AGAINST_RX.match(ag)):
+                    out.append(f"{where}.against: alternative:<id>, commit:<40 hex> or revision")
+                elif ag.startswith("alternative:") and ag.split(":", 1)[1] not in alt_ids:
+                    out.append(f"{where}.against: names no alternative of this record")
+            if part == "experiments" and "ref" in e and not (isinstance(e["ref"], str)
+                                                            and EXPERIMENT_REF_RX.match(e["ref"])):
+                out.append(f"{where}.ref: trace:trc_<32 hex>, run:<id> or a https://github.com/ link")
+            if part == "evidence":
+                if ("link" in e) == ("digest" in e):
+                    out.append(f"{where}: exactly one of `link` or `digest` (+ `label`)")
+                if "link" in e and not (isinstance(e["link"], str) and LINK_RX.match(e["link"])):
+                    out.append(f"{where}.link: a https:// URL")
+                if "digest" in e and "label" not in e:
+                    out.append(f"{where}: evidence cited by digest needs a neutral `label` (ADR 0088 D2)")
+    return out
+
+
+def _keys_and_strings(obj):
+    """Every string of a parsed record, its field names too (a refusal may name a field)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield str(k)
+            yield from _keys_and_strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _keys_and_strings(v)
+    elif isinstance(obj, str):
+        yield obj
+
+
+def deny_hits(rec, deny) -> int:
+    """How many deny-list keywords the record's text (values and field names) matches. A count, never which."""
+    return len({w for t in _keys_and_strings(rec) for w in tr.denied(t, deny)})
+
+
+def load_deny_checked(path) -> list:
+    """The deny-list, or Refused(code 2): none given, unreadable or empty means no new text is written (A1.1)."""
+    if not path:
+        raise Refused("no deny-list: new text is not written (ADR 0088 A1.1); pass --deny FILE", code=2)
+    try:
+        deny = tr.load_deny(path)
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refused(f"no deny-list: it could not be read ({type(e).__name__}); new text is not written", code=2)
+    if not deny:
+        raise Refused("no deny-list: the file holds no keyword; new text is not written (ADR 0088 A1.1)", code=2)
+    return deny
+
+
+def revision_facts(cwd: str, ref: str, number: str, commit=None, run=None) -> dict:
+    """The ADR's path at `ref`, its head commit (`commit` when given: it must have touched the file), the file's
+    blob there and at the commit before, the commit's time and its `(#N)`. `run(args) -> stdout`: how git is run
+    (default: git -C cwd; the archive passes its own)."""
+    run = run or (lambda args: git(cwd, *args))
+    names = [n for n in run(["ls-tree", "--name-only", ref, "docs/adr/"]).splitlines()
+             if re.match(rf"^docs/adr/{number}-[^/]+\.md$", n)]
+    if len(names) != 1:
+        raise Refused(f"ADR {number}: {len(names)} files docs/adr/{number}-*.md at {ref}")
+    path = names[0]
+    head = commit or run(["log", "-1", "--format=%H", ref, "--", path]).strip()
+    if not tr.SHA_RX.match(head or ""):
+        raise Refused(f"ADR {number}: no commit of {path} at {ref}" if not commit else "--commit must be 40 hex")
+    touched = run(["log", "-2", "--format=%H%x00%cI%x00%s", head, "--", path]).splitlines()
+    if not touched or touched[0].split("\x00")[0] != head:
+        raise Refused(f"commit {head[:12]} did not change {path}")
+    _sha, committed, subject = touched[0].split("\x00", 2)
+    facts = {"path": path, "commit": head, "committed": utc(committed), "subject": subject,
+             "blob": run(["rev-parse", f"{head}:{path}"]).strip()}
+    if len(touched) > 1:
+        try:
+            facts["previous"] = run(["rev-parse", f"{touched[1].split(chr(0))[0]}:{path}"]).strip()
+        except subprocess.CalledProcessError:
+            pass
+    return facts
+
+
+def record_events(rec, facts, repo, pr, record_rel, record_digest) -> list:
+    """The observed events of one record, in order: (name, actor, attrs, evidence, occurred_at). No governance."""
+    did = rec["decision_id"]
+    base = {"decision_id": did, "provenance": "observed", "record": record_rel, "record_digest": record_digest,
+            "revision": facts["blob"], "commit": facts["commit"]}
+    pr_url = [f"https://github.com/{repo}/pull/{pr}"] if pr else []
+    when = lambda e: e.get("at") or facts["committed"]   # noqa: E731
+    rv = rec["revision"]
+    attrs = dict(base, pr=pr if pr else NOT_RECORDED, why=rv["why"], path=facts["path"])
+    if facts.get("previous"):
+        attrs["previous_revision"] = facts["previous"]
+    out = [("decision.revised", parse_actor(rv["by"], ACTOR_KINDS_FOR["revision"]), attrs,
+            [f"https://github.com/{repo}/commit/{facts['commit']}"] + pr_url, facts["committed"])]
+    for e in rec.get("alternatives") or []:
+        a = dict(base, alternative=e["id"], summary=e["summary"])
+        if "recommended" in e:
+            a["recommended"] = e["recommended"]     # a recommendation, never an acceptance (ADR 0088 rule 1)
+        out.append(("alternative.proposed", parse_actor(e["by"], ACTOR_KINDS_FOR["alternatives"]), a, pr_url,
+                    when(e)))
+    for e in rec.get("objections") or []:
+        a = dict(base, objects_to=e["against"] if e["against"] != "revision" else f"revision:{facts['blob']}")
+        a.update({k: e[k] for k in ("text", "digest", "label") if k in e})
+        out.append(("objection.raised", parse_actor(e["by"], ACTOR_KINDS_FOR["objections"]), a, pr_url, when(e)))
+    for e in rec.get("experiments") or []:
+        a = dict(base, what=e["what"], result=e["result"])
+        ev = list(pr_url)
+        if "ref" in e:
+            a["ref"] = e["ref"]
+            ev = ([e["ref"]] if e["ref"].startswith("https://") else []) + ev
+        out.append(("experiment.completed", parse_actor(e["by"], ACTOR_KINDS_FOR["experiments"]), a, ev, when(e)))
+    for e in rec.get("evidence") or []:
+        if "link" in e:
+            a = dict(base, kind="link", ref=e["link"], label=e.get("label") or e["link"])
+            ev = [e["link"]]
+        else:
+            a = dict(base, kind="digest", ref=e["digest"], digest=e["digest"], label=e["label"])
+            ev = []
+        out.append(("evidence.admitted", parse_actor(e["by"], ACTOR_KINDS_FOR["evidence"]), a, ev, when(e)))
+    return out
+
+
+def emit_into(trace_path: str, record_bytes: bytes, deny, number: str, facts: dict, repo: str, pr=None,
+              record_rel=None) -> dict:
+    """Append the record's observed events to the revision's decision trace at `trace_path` (created when absent;
+    a reconstruction already there is kept byte for byte, the two merged in (occurred_at, producer, seq) order).
+    Refused (nothing written) without a deny-list, on a deny-list hit, on a governance ask, on an invalid record,
+    when this revision already holds emitted events, or when the result would not validate."""
+    if not deny:
+        raise Refused("no deny-list: new text is not written (ADR 0088 A1.1)", code=2)
+    if len(record_bytes) > RECORD_CAP:
+        raise Refused(f"the record is larger than {RECORD_CAP} bytes")
+    try:
+        rec = json.loads(record_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise Refused("the record is not JSON (UTF-8)")
+    n = deny_hits(rec, deny)
+    if n:
+        raise Refused(f"the record matches the deny-list ({n} keyword(s)); nothing was written. Confidential "
+                      "material enters only by digest and a neutral label (ADR 0088 D2)")
+    problems = check_record(rec, number)
+    if problems:
+        raise Refused("the record is refused: " + "; ".join(problems[:10])
+                      + (f"; … {len(problems) - 10} more" if len(problems) > 10 else ""))
+    did_run = f"adr:{number}"
+    tid = decision_trace_id(repo, did_run, facts["commit"])
+    existing = tr.read_lines(trace_path) if os.path.exists(trace_path) else []
+    for raw in existing:
+        try:
+            ev = json.loads(raw)
+        except ValueError:
+            raise Refused(f"{os.path.basename(trace_path)} holds a line that is not JSON; not appended to")
+        if ev.get("trace", {}).get("trace_id") != tid:
+            raise Refused("the existing trace is not this revision's decision trace")
+        if ev.get("producer") == EMIT_PRODUCER:
+            raise Refused(f"this revision ({facts['commit'][:12]}) already holds emitted events; a new revision of "
+                          "the ADR is a new trace")
+    record_rel = record_rel or RECORD_REL.format(number=number)
+    specs = record_events(rec, facts, repo, pr, record_rel, tr.digest(record_bytes))
+    root = tr.attempt_span_id(tid, 1)
+    with tempfile.TemporaryDirectory(prefix="decisions-emit-") as tmp:
+        scratch = os.path.join(tmp, "emit.jsonl")
+        em = tr.Emitter(scratch, EMIT_PRODUCER, tid,
+                        {"kind": "decision", "type": RUN_TYPE, "attempt": 1, "correlation_id": did_run},
+                        {"kind": "job", "id": EMIT_PRODUCER}, env=None)
+        cause = None
+        for name, actor, attrs, ev_urls, when in specs:
+            if name in tr.GOVERNANCE_EVENTS:      # unreachable by construction; kept as the last line of defence
+                raise Refused(GOVERNANCE_REASON)
+            ev = em.emit(name, "ok", span_id=tr.new_span_id(), parent_span_id=root, causation_id=cause,
+                         attrs=attrs, evidence=ev_urls, occurred_at=when, actor=actor)
+            if ev is None:
+                raise Refused(f"{name} could not be written (a credential value in the record, or a write error)")
+            if name == "decision.revised":
+                cause = ev["event_id"]
+        new = tr.read_lines(scratch)
+    lines = tr.merge_lines([existing, new])
+    hard = [p for p in tr.validate(lines, deny=deny) if not p.startswith("incomplete:")]
+    if hard:
+        raise Refused("the trace would not validate: " + "; ".join(hard[:5]))
+    os.makedirs(os.path.dirname(os.path.abspath(trace_path)), exist_ok=True)
+    tmp_path = trace_path + ".emit-tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp_path, trace_path)
+    return {"trace_id": tid, "events": len(new), "total": len(lines), "path": trace_path,
+            "head": tr.head_digest(lines), "names": [s[0] for s in specs]}
+
+
+def emit(cwd, number, record_path, deny_path, out_dir, ref="HEAD", repo=None, pr=None, commit=None) -> dict:
+    """The CLI's emit: the deny-list first (no list, nothing is read further), then the record, the revision
+    facts from git, and the trace at out_dir/<YYYY-MM>/<trace id>/trace.jsonl."""
+    deny = load_deny_checked(deny_path)
+    if not ADR_RX.match(str(number)):
+        raise Refused(f"not an ADR number: {str(number)[:12]!r}")
+    repo = repo or repo_from_origin(cwd) or "hookprobe/hookprobe"
+    if not tr.REPO_RX.match(repo):
+        raise Refused("--repo must be OWNER/NAME")
+    try:
+        with open(record_path, "rb") as f:
+            data = f.read(RECORD_CAP + 1)
+    except OSError as e:
+        raise Refused(f"the record could not be read ({type(e).__name__})")
+    try:
+        facts = revision_facts(cwd, ref, str(number), commit)
+    except (subprocess.CalledProcessError, ValueError) as e:
+        if isinstance(e, Refused):
+            raise
+        raise Refused(f"the ADR's revision could not be read from git ({type(e).__name__})")
+    if pr is None:
+        pr = pr_number(facts["subject"])
+    tid = decision_trace_id(repo, f"adr:{number}", facts["commit"])
+    path = os.path.join(out_dir, facts["committed"][:7], tid, "trace.jsonl")
+    return emit_into(path, data, deny, str(number), facts, repo, pr)
+
+
 # ---------------------------------------------------------------- show
 MARK = {"observed": "[observed]", "reconstructed": "[reconstructed]", "inferred": "[INFERRED]"}
 
@@ -453,11 +803,20 @@ def _describe(ev) -> str:
             s += f"; {len(a['by_act_candidates'])} approving review(s)"
         return s
     if name == "evidence.admitted":
+        if a.get("kind") in ("link", "digest"):
+            return f"{a.get('kind')} {a.get('ref')} ({a.get('label')})"
         if a.get("kind") == "relationship":
             return f"{a.get('label')} ({a.get('ref')}, {('#' + str(pr)) if isinstance(pr, int) else 'PR not_recorded'})"
         return f"{a.get('kind')} {a.get('ref')} (added in {str(a.get('source', ''))[7:16]})"
     if name == "objection.raised":
+        if a.get("provenance") == "observed":
+            what = a.get("text") or f"{a.get('label')} ({str(a.get('digest'))[:19]}…)"
+            return f"against {a.get('objects_to')}: {what}"
         return f"changes requested on #{pr} ({a.get('source')})"
+    if name == "alternative.proposed":
+        return f"{a.get('alternative')}: {a.get('summary')}" + (" (recommended)" if a.get("recommended") else "")
+    if name == "experiment.completed":
+        return f"{a.get('what')}: {a.get('result')}" + (f" ({a['ref']})" if a.get("ref") else "")
     if name == "trace.incomplete":
         return "GAPS: " + " | ".join(a.get("reasons") or [])
     return json.dumps(a, ensure_ascii=False)[:120]
@@ -499,9 +858,29 @@ def main(argv=None) -> int:
     rp.add_argument("--repo-dir", default=".", help=argparse.SUPPRESS)
     sp = sub.add_parser("show")
     sp.add_argument("--trace", required=True)
+    ep = sub.add_parser("emit", help="the decision record as observed events (ADR 0088 D3.2); never an acceptance")
+    ep.add_argument("--adr", required=True, help="the ADR number, NNNN")
+    ep.add_argument("--record", required=True, help="the decision record (docs/factory/decisions/adr-NNNN/record.json)")
+    ep.add_argument("--deny", metavar="FILE", help="the operator's keyword file, kept outside the repository; "
+                                                   "without it nothing is written (ADR 0088 A1.1)")
+    ep.add_argument("--out", required=True, help="an archive-shaped directory: <YYYY-MM>/<trace id>/trace.jsonl")
+    ep.add_argument("--pr", type=int, help="the pull request (default: the (#N) of the ADR's head commit)")
+    ep.add_argument("--commit", help="the ADR's head commit (default: the last commit of the file at --ref)")
+    ep.add_argument("--ref", default="HEAD")
+    ep.add_argument("--repo", help="OWNER/NAME (default: from the origin remote)")
+    ep.add_argument("--repo-dir", default=".", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.cmd == "show":
         sys.stdout.write(show(a.trace))
+        return 0
+    if a.cmd == "emit":
+        try:
+            res = emit(a.repo_dir, a.adr, a.record, a.deny, a.out, ref=a.ref, repo=a.repo, pr=a.pr, commit=a.commit)
+        except Refused as e:
+            print(f"REFUSED: emit ADR {str(a.adr)[:12]}: {e}", file=sys.stderr)
+            return e.code
+        print(f"decisions: emit ADR {a.adr}: {res['events']} observed event(s) ({', '.join(res['names'])}) -> "
+              f"{res['path']}, trace {res['trace_id']}, {res['total']} event(s), head {res['head']}")
         return 0
     try:
         deny = tr.load_deny(a.deny) if a.deny else None

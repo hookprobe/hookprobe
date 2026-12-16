@@ -11,11 +11,14 @@
                                                          (--ci, the default) the CI traces A2.2 keeps (below); and
                                                          (--decisions, the default) the decision trace of every ADR
                                                          changed in the window (below)
-    archive.py decisions --out DIR [--repo R]            read-only: for each archived run whose pull request was
+    archive.py decisions --out DIR [--repo R] [--traces D]
+                                                         read-only: for each archived run whose pull request was
                                                          merged or closed, one human.merged / human.closed event in
                                                          an append.jsonl beside the trace (written once per trace),
                                                          after a merge preceded by one human.approved per APPROVED
-                                                         review (the commit it was given on; VAE v1 M7)
+                                                         review (the commit it was given on; VAE v1 M7);
+                                                         a trace committed by hand under D (docs/factory/traces/) is
+                                                         decided too, copied byte for byte beside its append
     archive.py check --dir DIR                           the layout, names, digests, caps and no links: exit 1 on
                                                          any problem (the propose job runs a trusted copy)
     archive.py new --dir DIR                             prints true when DIR holds a trace or an append to add
@@ -42,7 +45,9 @@ hex digest the file's bytes were checked against; nothing a downloaded artifact 
 does not validate is archived as it is, with its problems in the index. A stored file is copied only when its
 bytes match its name, it is one an event names, and it fits the caps (FILES_PER_RUN, FILES_TOTAL); anything else
 is listed as `not_archived` with the reason. Runs already archived (by trace id, under ARCHIVE) and the traces a
-person committed by hand under docs/factory/traces/ are skipped.
+person committed by hand under docs/factory/traces/ are skipped. Once the pull request a committed trace opened is
+decided, `decisions` archives that trace (its committed bytes, never its artifact, never edited) with the decision's
+append.jsonl under <YYYY-MM>/<trace id>/, so every decision sits beside a trace.jsonl in the archive.
 
 CI traces (ADR 0085 A2.2, A2.3): the traces `trace.py ci-emit` / `metal-emit` / `release-emit` publish from ci.yml,
 nightly.yml, arm-gates.yml, build-heqk.yml (the QEMU gate), release.yml and metal.yml (CI_WORKFLOWS). The retention
@@ -61,6 +66,10 @@ changed is reconstructed by tools/factory/decisions.py (git, and `gh pr view`, r
 trace id names the ADR's head commit, so a revision already archived is skipped, and a new revision is archived as
 a new trace beside the older one, which stays. Every event is still `reconstructed` (written after the fact); an
 ADR that cannot be reconstructed is named in the index, never guessed. At most DECISIONS_PER_WEEK per collection.
+When the ADR's decision record (docs/factory/decisions/adr-NNNN/record.json) also changed in the window, its
+`observed` events (`decisions.py emit`: alternatives, objections, experiments, evidence, the revision's why; never
+an acceptance) are merged into the same trace, with the deny-list named by FACTORY_DENYLIST_FILE; without it the
+index line says `emit: skipped, no deny-list: emit skipped` and only the reconstruction is archived.
 
 Read-only towards GitHub: `gh api` GETs, `gh pr list` (merged pull requests), `gh run download` and `gh pr view`, through tools/factory/metrics.py's
 exhaustive listing (list_runs). No model, no write; the pull request is opened by the workflow
@@ -235,14 +244,15 @@ def checkpointed_months(checkpoints_dir: str = None) -> set:
 CHECKPOINTED = "the month {} already has a checkpoint; the archive never changes a checkpointed month"
 
 
-def hand_ids(traces_dir: str = HAND_TRACES) -> set:
-    """The trace ids of the traces a person committed under docs/factory/traces/ (top level, *.jsonl)."""
-    out = set()
-    if not os.path.isdir(traces_dir):
+def hand_traces(traces_dir: str = HAND_TRACES) -> list:
+    """[(trace id, path)] of the traces a person committed under docs/factory/traces/ (top level, *.jsonl, regular
+    files, no link), the id read from the first line."""
+    out = []
+    if not traces_dir or not os.path.isdir(traces_dir):
         return out
     for fn in sorted(os.listdir(traces_dir)):
         p = os.path.join(traces_dir, fn)
-        if not fn.endswith(".jsonl") or not os.path.isfile(p):
+        if not fn.endswith(".jsonl") or os.path.islink(p) or not os.path.isfile(p):
             continue
         with open(p, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -251,8 +261,32 @@ def hand_ids(traces_dir: str = HAND_TRACES) -> set:
                 except (ValueError, KeyError, TypeError):
                     continue
                 if isinstance(tid, str) and TID_RX.match(tid):
-                    out.add(tid)
+                    out.append((tid, p))
                 break
+    return out
+
+
+def hand_ids(traces_dir: str = HAND_TRACES) -> set:
+    """The trace ids of the traces a person committed under docs/factory/traces/ (top level, *.jsonl)."""
+    return {tid for tid, _ in hand_traces(traces_dir)}
+
+
+def copy_problems(root: str, traces_dir: str) -> list:
+    """Every archived <month>/<tid>/trace.jsonl under root whose trace id is that of a trace committed by hand in
+    traces_dir and whose bytes differ from it: the archive copies a committed trace (to hold its decision, A1.3)
+    byte for byte, never another version of it."""
+    out = []
+    hand = {}
+    for tid, p in hand_traces(traces_dir):
+        hand.setdefault(tid, p)
+    if not hand:
+        return out
+    for month, tid, path in _traces_in(root):
+        if tid in hand:
+            with open(path, "rb") as a, open(hand[tid], "rb") as b:
+                if a.read() != b.read():
+                    out.append(f"{month}/{tid}/trace.jsonl: not byte-identical to the committed trace "
+                               f"{os.path.basename(hand[tid])} of the same id")
     return out
 
 
@@ -742,6 +776,7 @@ def collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing, know
 # revision is a new trace beside the older one, which stays. Still `reconstructed`: written after the fact.
 ADR_PATH_RX = re.compile(r"^docs/adr/([0-9]{4})-[^/]+\.md$")
 DECISIONS_PER_WEEK = 50                # ADRs reconstructed per collection; beyond it, `not_archived: cap`
+DENYLIST_ENV = "FACTORY_DENYLIST_FILE"  # the operator's deny-list (ADR 0088 A1.1), a path outside the workspace
 
 
 def _decisions_mod():
@@ -830,6 +865,8 @@ def collect_decisions(repo, since, until, out_dir, tmp, gh, index, skipped, know
             index.append(line)
             shutil.rmtree(dest, ignore_errors=True)
             continue
+        line["emit"] = emit_record(dm, git, repo, repo_dir, ref, since, until, number, head,
+                                   os.path.join(dest, "trace.jsonl"), env)
         line.update(archive_run(dest, out_dir, tid, month, budget, env))
         line["gaps"] = len(res["gaps"])
         if line["status"] in ("archived", "archived_invalid"):
@@ -838,7 +875,38 @@ def collect_decisions(repo, since, until, out_dir, tmp, gh, index, skipped, know
         index.append(line)
         shutil.rmtree(dest, ignore_errors=True)
         say(f"archive: {did} ({path}) head {head[:12]}: {line['status']}, {line.get('events', 0)} event(s), "
-            f"{line['gaps']} gap(s)")
+            f"{line['gaps']} gap(s); record: {line['emit']['status']}"
+            + (f" ({line['emit']['reason']})" if line["emit"].get("reason") and line["emit"]["status"] != "none"
+               else ""))
+
+
+def emit_record(dm, git, repo, repo_dir, ref, since, until, number, head, trace_path, env) -> dict:
+    """ADR 0088 D3.2: when the ADR's decision record (docs/factory/decisions/adr-NNNN/record.json) changed in the
+    window too, its observed events are appended to the revision's reconstructed trace (decisions.emit_into), with
+    the deny-list from FACTORY_DENYLIST_FILE (A1.1: kept outside the repository; in CI a secret written to the
+    runner's temporary directory). Without it nothing is emitted and the index says so. The index line's `emit`:
+    {"status": none | skipped | emitted | refused, ...}; a refusal names a count, never a keyword."""
+    rel = dm.RECORD_REL.format(number=number)
+    try:
+        changed = git(["log", ref, f"--since={since}T00:00:00Z", f"--until={until}T23:59:59Z", "--format=%H",
+                       "--", rel]).strip()
+        data = git(["show", f"{ref}:{rel}"]).encode("utf-8") if changed else None
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        return {"status": "none", "reason": "no decision record at the ref"}
+    if not changed:
+        return {"status": "none", "reason": "the decision record did not change in the window"}
+    deny_path = (os.environ if env is None else env).get(DENYLIST_ENV) or ""
+    if not deny_path:
+        return {"status": "skipped", "reason": "no deny-list: emit skipped"}
+    try:
+        deny = dm.load_deny_checked(deny_path)
+        facts = dm.revision_facts(repo_dir, ref, number, head, run=git)
+        res = dm.emit_into(trace_path, data, deny, number, facts, repo, dm.pr_number(facts["subject"]))
+    except dm.Refused as e:
+        return {"status": "skipped" if e.code == 2 else "refused", "reason": str(e)[:300]}
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+        return {"status": "refused", "reason": f"emit failed ({type(e).__name__})"}
+    return {"status": "emitted", "events": res["events"]}
 
 
 def _write_index(out_dir: str, lines: list) -> None:
@@ -986,11 +1054,47 @@ def _utc(ts) -> bool:
     return isinstance(ts, str) and re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$", ts)
 
 
+def _append_exists(tid: str, bases) -> bool:
+    """An append.jsonl of trace tid already in any month of any of the bases."""
+    for b in bases:
+        if b and os.path.isdir(b):
+            for month in os.listdir(b):
+                if MONTH_RX.match(month) and os.path.lexists(os.path.join(b, month, tid, "append.jsonl")):
+                    return True
+    return False
+
+
+def _hand_month(events: list, tid: str, repo: str, gh):
+    """(month, None) of the run a committed trace records: the month GitHub states its workflow run was created
+    (run_facts, as collect files a run), the run id read from the trace's attrs.workflow_run_id and accepted only
+    when it derives the trace's id; else (None, why)."""
+    tr = _trace()
+    rids = set()
+    for ev in events:
+        v = (ev.get("attrs") or {}).get("workflow_run_id") if isinstance(ev.get("attrs"), dict) else None
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and re.match(r"^[1-9][0-9]{0,19}$", str(v)):
+            rids.add(int(v))
+    rid = next((r for r in sorted(rids) if tr.trace_id(repo, r) == tid), None)
+    if rid is None:
+        return None, "no workflow_run_id in the committed trace derives its trace id"
+    try:
+        return run_facts(repo, rid, gh)["month"], None
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, TypeError) as e:
+        return None, f"run {rid} could not be read ({type(e).__name__})"
+
+
 def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=None, say=print,
-              checkpoints_dir: str = None) -> list:
+              checkpoints_dir: str = None, traces_dir: str = None) -> list:
     """For each archived trace (in out_dir and in archive_dir) with a pr.opened and no decision yet: read the pull
     request (read-only) and, when it was merged or closed, write out_dir/<month>/<tid>/append.jsonl holding ONE
-    human.merged / human.closed event. trace.jsonl is never touched. Returns the index lines written."""
+    human.merged / human.closed event. trace.jsonl is never touched. Returns the index lines written.
+
+    traces_dir (the CLI passes docs/factory/traces/): the traces a person committed by hand there are decided too
+    (gap O5 for runs whose artifact collect skips). Such a decision is archived as a run's is, under
+    <month>/<tid>/ (month: the run's creation, run_facts): the committed trace.jsonl copied byte for byte (it is
+    never edited; install and verify refuse a copy that differs) beside the new append.jsonl, so install's rule
+    (an append only beside a trace.jsonl), verify and checkpoint.py's coverage are unchanged, and the committed
+    file and its copy join by trace id (the same event ids) in trace.load_traces."""
     m = _metrics()
     tr = _trace()
     gh = gh or m.run_cmd
@@ -999,13 +1103,16 @@ def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=
     os.makedirs(out_dir, exist_ok=True)
     done, written = set(), []
     sealed = checkpointed_months(checkpoints_dir)
-    for base in (out_dir, archive_dir):
-        for month, tid, path in _traces_in(base):
+    # the collection's traces, the archive's, then the committed ones (hand: their month is read from GitHub)
+    sources = [[(month, tid, path, False) for month, tid, path in _traces_in(base)]
+               for base in (out_dir, archive_dir)]
+    sources.append([(None, tid, path, True) for tid, path in hand_traces(traces_dir)])
+    for source in sources:
+        for month, tid, path, hand in source:
             if tid in done:
                 continue
             done.add(tid)
-            rel = f"{month}/{tid}/append.jsonl"
-            if any(os.path.lexists(os.path.join(b, month, tid, "append.jsonl")) for b in (out_dir, archive_dir)):
+            if _append_exists(tid, (out_dir, archive_dir)):
                 continue          # written once: a decision already archived (or written this run) stays the only one
             events = _events(path)
             if any((ev.get("op") or {}).get("name") in ("human.merged", "human.closed") for ev in events):
@@ -1013,6 +1120,25 @@ def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=
             opened, number = _opened(events, tid)
             if not opened:
                 continue
+            copy = None
+            if hand:
+                try:
+                    copy = _read_regular(path, TRACE_CAP)
+                except (Refused, OSError) as e:
+                    say(f"archive: {tid}: the committed trace {os.path.basename(path)} not read ({e}); no decision")
+                    continue
+                cl = [ln for ln in copy.decode("utf-8", "replace").split("\n") if ln.strip()]
+                if [p for p in tr.validate(cl) if not p.startswith("incomplete:")] or foreign_spdx(copy) \
+                        or tr.holds_secret(copy, env):
+                    say(f"archive: {tid}: the committed trace {os.path.basename(path)} is not one the archive copies "
+                        "(it does not validate, starts with another SPDX identifier or holds a credential); "
+                        "no decision")
+                    continue
+                month, why = _hand_month(events, tid, repo, gh)
+                if not month or not MONTH_RX.match(month):
+                    say(f"archive: {tid}: PR #{number}: the committed trace's month is not known ({why}); no decision")
+                    continue
+            rel = f"{month}/{tid}/append.jsonl"
             if month in sealed:
                 say(f"archive: {tid}: PR #{number}: {CHECKPOINTED.format(month)}; no decision is appended")
                 written.append({"entry": "decision_not_written", "trace_id": tid, "month": month, "pr": number,
@@ -1053,12 +1179,21 @@ def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=
                     os.unlink(target)
                 say(f"archive: {tid}: {name} not written: {'; '.join(probs)[:300]}")
                 continue
+            if copy is not None:      # the committed trace beside its decision, byte for byte (the append's trace)
+                try:
+                    _write_new(out_dir, f"{month}/{tid}/trace.jsonl", copy)
+                except (Refused, OSError) as e:
+                    os.unlink(target)
+                    say(f"archive: {tid}: the committed trace not copied ({e}); {name} not written")
+                    continue
             line = {"entry": "decision", "trace_id": tid, "month": month, "pr": number, "event": name,
                     "actor": f"{actor['kind']}:{actor['id']}", "at": at, "merge_commit": attrs.get("merge_commit"),
                     "source": SOURCE, "path": f"{ARCHIVE_REL}/{rel}"}
             if name == "human.merged":
                 line.update(approvals=len(approvals), approved_commit=attrs["approved_commit"],
                             approved_matches_head=attrs["approved_matches_head"])
+            if copy is not None:
+                line["committed_trace"] = os.path.basename(path)
             if actor["kind"] == "bot":
                 line["note"] = attrs["note"]
                 say(f"archive: {tid}: PR #{number} was decided by a bot account ({actor['id']}); recorded as bot:, "
@@ -1136,12 +1271,13 @@ INSTALLED_LAYOUT = (
 ) + LAYOUT[1:]
 
 
-def verify(archive: str) -> tuple:
+def verify(archive: str, traces_dir: str = None) -> tuple:
     """(problems, counts): the INSTALLED archive (docs/factory/traces/archive) checked end to end, read-only. `check`
     is for a collection before install (its index.jsonl at the root); this is for what install produced: every path
     in the installed layout, no link, every trace.jsonl valid (trace.validate; `incomplete:` notes are not
     problems), every files/<sha256> matching its bytes, every append.jsonl valid and beside a trace.jsonl, every
-    index line a JSON object, and the caps. Empty problems = the archive is intact."""
+    index line a JSON object, and the caps; a trace.jsonl whose id is that of a trace committed by hand (traces_dir,
+    by default the archive's parent, docs/factory/traces/) is byte-identical to it. Empty problems = intact."""
     tr = _trace()
     probs, n = [], {"traces": 0, "events": 0, "files": 0, "appends": 0, "index_lines": 0}
     root = os.path.abspath(archive)
@@ -1196,6 +1332,7 @@ def verify(archive: str) -> tuple:
                     if not os.path.isfile(os.path.join(os.path.dirname(path), "trace.jsonl")):
                         bad.append("no trace.jsonl beside it")
                 probs += [f"{rel}: {p}" for p in bad[:3]]
+    probs += copy_problems(root, os.path.dirname(root) if traces_dir is None else traces_dir)
     return probs, n
 
 
@@ -1216,7 +1353,7 @@ def install(src: str, dest: str, date: str, checkpoints_dir: str = None) -> tupl
     if dest_abs.replace(os.sep, "/").rstrip("/").split("/")[-4:] != ARCHIVE_REL.split("/") \
             or os.path.realpath(dest_abs) != dest_abs:
         return 1, f"the destination must be {ARCHIVE_REL}, reached through no link"
-    probs = check(src)
+    probs = check(src) or copy_problems(src, os.path.dirname(dest_abs))
     if probs:
         return 1, "refused: " + "; ".join(probs[:20])
     new = payload(src)
@@ -1344,6 +1481,8 @@ def main(argv=None) -> int:
     dp = sub.add_parser("decisions")
     dp.add_argument("--out", required=True)
     dp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
+    dp.add_argument("--traces", default=HAND_TRACES,
+                    help="the traces committed by hand, decided too (default: %(default)s)")
     sub.add_parser("check").add_argument("--dir", required=True)
     vp = sub.add_parser("verify")
     vp.add_argument("--dir", default=ARCHIVE)
@@ -1386,7 +1525,7 @@ def main(argv=None) -> int:
                   f"{len(res['skipped'])} skipped as already kept")
             return 0
         if a.cmd == "decisions":
-            got = decisions(a.out, a.repo)
+            got = decisions(a.out, a.repo, traces_dir=a.traces)
             for d in got:
                 print(f"archive: {d['trace_id']}: {d['event']} by {d['actor']} (PR #{d['pr']})")
             print(f"archive: {len(got)} decision(s) written")

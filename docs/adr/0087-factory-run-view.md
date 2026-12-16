@@ -2,7 +2,7 @@
 # ADR 0087 — Factory run view: a self-contained page per trace, outside Mission Control
 
 **Status:** ✅ **Accepted by the operator 2026-12-15** (proposed 2026-12-14; V0 and V1 live, a page published with
-each run since trace 0004). **Amendment A1 (below): 🟡 Proposed 2026-12-16**, widening the scope to what phases 5a
+each run since trace 0004). **Amendment A1 (below): ✅ Accepted by the operator 2026-12-16** (merged in #2538), widening the scope to what phases 5a
 and 5b built. **Scope of acceptance:** execution replay of one run. Decision replay (proposal,
 alternatives, evidence, objections, revisions, a person's acceptance) and a cross-run history are outside it
 (gaps A2, A5, A6 in `docs/factory/gaps-and-build-plan-2026-12.md`). It decides the question
@@ -95,7 +95,7 @@ links to each run's page. This is the cross-run view until a store exists.
 - **−** "Live" is job-granular, and only while someone runs `watch`.
 - **−** No cross-run query beyond the index; traces still expire after 90 days unless committed.
 
-## Amendment A1 — the explorer, decision replay and links both ways (🟡 Proposed 2026-12-16)
+## Amendment A1 — the explorer, decision replay and links both ways (✅ Accepted 2026-12-16, #2538)
 
 **Why.** The acceptance above covers one run's replay; it puts decision replay and cross-run history outside its
 scope (gaps A5, A6). Phases 5a and 5b built both (#2534, #2535, merged 2026-12-16), so the code now does more than

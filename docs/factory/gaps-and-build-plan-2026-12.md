@@ -237,7 +237,7 @@ Phases 0–4 are built and merged (phase 3: #2512, #2519, #2520, #2525, #2526, a
 | Waits on an event | E1–E5 | nothing to build | the event; phase 6 records when it happened |
 | Buildable now | B3 (the schema-1 Cortex feed `ci_to_cortex.py` still runs in `ci.yml` g1 and `nightly.yml`; ADR 0085 A2.2 says `ci-emit` replaces it) | ✅ built: CI half #2531 (merged); the hook half #2539 (`.claude/`, the operator's review). The lesson events stay a separate local stream (`out/ci/cortex-events.jsonl`, schema 1) that only `lessons.py` reads | **phase 7** |
 | Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | A5 built 2026-12-16 (phase 5a: `trace.py lineage --decision`, decision traces archived weekly), not yet seen live; A6 and D5 built 2026-12-16 (phase 5b: `view.py index DIR... --render`, `view.py decision`), checked on the committed traces in headless Chromium | **phase 5a, 5b** below |
-| Operator | S4 (token scope: checklist in its row), ADR 0088 open items 1–2 (answered in ADR 0088 A1, #2538, proposed), O4's live proof (re-label an issue that has an open proposal; proof defined in its row), the checkpoint key and first signature (A4; format hardened in #2543, runbook in the README), the history rewrite of **five** co-author lines (#2428, #2437, #2464, #2471, #2477; runbook prepared outside the repository, dry run proven), the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
+| Operator | S4 (token scope: checklist in its row), ADR 0088 open items 1–2 (✅ closed by ADR 0088 A1, accepted 2026-12-16, #2538), O4's live proof (re-label an issue that has an open proposal; proof defined in its row), the checkpoint key and first signature (A4; format hardened in #2543, runbook in the README), the history rewrite of **five** co-author lines (#2428, #2437, #2464, #2471, #2477; runbook prepared outside the repository, dry run proven), the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
 
 ### Phase 6 — liveness: detect "seen live" from the record (S1 … A4, E1–E5)
 **Built 2026-12-16** (`tools/factory/liveness.py check`, section 7 of the monthly report; see the
@@ -355,6 +355,10 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     scenario, the drilled blobs of `factory.yml`/`autoheal.yml`), archived with the other nightly traces;
     `readiness.py` reads the newest one first and expires it after 14 days or when either workflow changes. Not yet
     seen live: it needs a nightly run and then the weekly archive.
+- **Phase 14 (M4, its prerequisite).** `decisions.py emit` (ADR 0088 D3.2) **built 2026-12-16**: the decision
+  record `docs/factory/decisions/adr-NNNN/record.json` as observed events, merged into the revision's decision
+  trace by the weekly archive when `FACTORY_DENYLIST_FILE` is set (a one-line workflow change, the operator's);
+  never an acceptance; refused without a deny-list. The acceptance waits on a real ADR revision written with it.
 
 **Order:** 8, 9, 10 and 12 can be built now in parallel; 11 waits for 10's kill switch, so a canary can be stopped.
 

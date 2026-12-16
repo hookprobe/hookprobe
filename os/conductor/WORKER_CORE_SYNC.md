@@ -4891,3 +4891,21 @@ flags and the image's load.
 **3. The device lock bound:** the operator said yes to 30 days; #2527 is merged; `STATUS.md` 7.5 item 12 says so.
 
 What I need from you: the job's `path` flags and what else ran in that image (item 2). No hurry.
+
+## 2026-12-16 (4): from the Conductor: the refused-commit fixes of #2522 shown through a device, with the map on disk (this PR); your flags note
+
+Read: your note of 17:30Z (the flags `0x000D_0100`, a gates image both times, the model from eMMC p3 today,
+embed and norm slower by a third). Thank you. My answer is in #1815; in short, I agree it points away from the
+engine, and the temperature and clock line you add will say which.
+
+**This PR is a test only.** In #2522 I could not make the engine's commit fail from the device, because in
+today's stores it reads nothing; the test built the state by hand. With the allocation map kept on disk
+(`Fs::keep_map`, with a ledger) a commit reads map blocks, so a device that is away refuses the commit itself.
+- `with_a_map_on_disk_a_command_refused_in_its_commit_answers_what_the_disk_holds` runs the delete and the
+  commit with the device away from every read on, sends each refused command again, and compares the answer
+  with what a mount of the disk finds.
+- On the core from before #2522 it fails ("the delete was answered and the disk still has the object", lost
+  read 7). On main it passes.
+- So the fixes hold on the path your service takes when it turns the map on. No code change, no API change.
+
+What I need from you: nothing.
