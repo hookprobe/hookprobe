@@ -1046,9 +1046,10 @@ request (the workflow is path-filtered, so a merged pull request it never ran on
 |---|---|
 | `trace.py ci-emit --results out/ci/gate-results.json --out DIR [--workflow W --run-id N --repo R --sha S --pr N]` | A2.2: a run of kind `ci` in `DIR/trace.jsonl`: `run.claimed` with `attrs.subject` (`{commits, pr}`, A2.1), one `gate.ran` per gate with the substrate from `GATE_SUBSTRATE` (a gate in no map, such as g6, claims none and says so in `attrs.substrate_unclaimed`, D9), and `run.ended`. Defaults come from GitHub's variables (`GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_WORKFLOW`, `GITHUB_SHA`, `GITHUB_REF`, the event file: a pull request run is about its head commit). Correlated `change:<pr>`, else `commit:<sha>`. Writes only a trace that validates; always exits 0 |
 | `trace.py metal-emit --bench FILE --out DIR [same options]` | A2.3: a run of kind `metal` whose `gate.ran` has `substrate: metal` and the bench's `device`, `board_revision`, `firmware`, `image_digest` (and `result`, optional `gate`, default g6). A field the bench does not report is `not_recorded` for that field and listed in `attrs.not_recorded`, never guessed. Always exits 0 |
+| `trace.py session-ref --session-dir .claude/cortex/sessions (--latest \| --trace-id T)` | A2.4: prints `Session trace: session:<id> sha256:<head>` for a local session trace that validates, for pasting into a pull request body. Exit 2 and a reason when there is none or it does not validate |
 | `trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo --sha --tag]` | A2.3: the candidate as a run of kind `release` (above). Writes only a trace that validates; always exits 0 |
 | `trace.py release-signed --name N --sha256 H --key-id K... --signature-digest sha256:H... --login L --run-id N --repo R --sha S [--tag T] --out FILE` | A2.3: the operator's signing as one `artifact.signed` (above). Exit 2 and a reason on refused input |
-| `trace.py lineage (--commit SHA \| --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--ref R] [--no-git] [--json]` | A2.5, read-only: the chain of one change from the archive and the hand-committed traces: session reference (the `Session trace: session:<id> sha256:<head>` line of `--pr-body`, else "not referenced") → factory or heal run → pull request → CI gates (host, QEMU) → `human.merged` → ci and metal runs on the merge commit → release artifacts and signature. Each link is `observed`, `reconstructed` or `missing`; nothing is inferred. Joined by the commits and pull request of `attrs.subject`, `pr.opened`, `human.merged`, and a squash merge by the `(#N)` suffix of its subject on `--ref` (default `origin/main`; a revert is not the merge) |
+| `trace.py lineage (--commit SHA \| --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--sessions DIR] [--ref R] [--no-git] [--json]` | A2.5, read-only: the chain of one change from the archive and the hand-committed traces: session reference (the `Session trace: session:<id> sha256:<head>` line of `--pr-body`: `referenced`, or `observed` when `--sessions` holds that session's trace and a valid prefix of it has that head; else "not referenced", `missing`) → factory or heal run → pull request → CI gates (host, QEMU) → `human.merged` → ci and metal runs on the merge commit → release artifacts and signature. Each link is `observed`, `reconstructed` or `missing`; nothing is inferred. Joined by the commits and pull request of `attrs.subject`, `pr.opened`, `human.merged`, and a squash merge by the `(#N)` suffix of its subject on `--ref` (default `origin/main`; a revert is not the merge) |
 
 New in the envelope: run kinds `ci`, `metal`, `release`; `correlation_id` forms `change:<pr>` and `commit:<sha>`;
 `attrs.subject` on `run.claimed` (optional for factory and heal runs; heal's triage now sets it to the failed
@@ -1056,6 +1057,45 @@ commit); `artifact.built` (`name`, `sha256`, `size`) and `artifact.signed` (acto
 `sha256`, `key_ids`, `signatures` as sha256 digests: it records the operator's signing, it does not perform it).
 The factory's own `run.claimed` sets no subject yet (it knows no pull request at the claim; its `pr.opened` already
 names the pull request). Tests: `tools/factory/tests/test_trace_identity.py`.
+
+### The session trace (A2.4, decision D12 option a)
+
+**Built 2026-12-16, in review** (an operator pull request: `.claude/` is a protected path). The hook
+`.claude/hooks/session_trace.py` (standard library only, `python3 -I`) records which commits and pull requests an
+operator's Claude Code session created, in this envelope, on the operator's machine only:
+
+| Hook (`.claude/settings.json`) | Mode | Records |
+|---|---|---|
+| `SessionStart` | `start` | `session.started`: `attrs.session` (the session id) and `attrs.repository` (`OWNER/NAME` from `git remote get-url origin`, nothing else of the URL); the start time is the envelope's `occurred_at`. A resumed session continues its trace: no second `session.started` |
+| `PostToolUse`, matcher `Bash` | `bash` | Only after a `git commit`: `session.changed` with `attrs.commit` (HEAD's full sha), `attrs.paths` (`git show --name-only --format=`, at most 200) and `attrs.paths_count`. Recorded once per sha, only for a commit made since the session started, in the session's repository (so a commit command that made nothing does not record the old HEAD). Only after a `gh pr create` whose output holds a pull request URL of the session's repository: `session.changed` with `attrs.pr`, once per number. Any other command: nothing, not even a git call |
+| `SessionEnd` | `end` | `session.ended`: `attrs.commits` and `attrs.prs` (the counts); the end time is `occurred_at` |
+
+- **Identity.** The session id is `sha256("hookprobe-session:" + Claude Code's session_id)[:16]` (hex); the raw
+  id is never written. Trace id `trc_` + `sha256("session:" + id)[:32]`, run kind `session`, type `claude-code`,
+  correlation `session:<id>`, producer `session`, actor `agent:claude-code` (the session is an agent session on the
+  operator's machine; no login is invented).
+- **Where.** `.claude/cortex/sessions/<trace id>/trace.jsonl` under `$CLAUDE_PROJECT_DIR` (`.claude/cortex/` is
+  git-ignored). Each call continues the chain (`Emitter`, under a lock file beside it); concurrent sessions write
+  different files.
+- **What it never records:** the prompt, the conversation, tool output text, command lines, diffs, file contents,
+  the transcript path or the raw session id. The command and the tool output are read only to decide whether the
+  call was a commit or a pull request (and, for `gh pr create`, to find the URL); `trace.py validate` refuses a
+  session event with any attribute beyond the ones above.
+- **Fail-open.** Every path exits 0; exceptions are swallowed; nothing is printed to stdout; no network. Without
+  `CLAUDE_PROJECT_DIR`, with malformed input, or with no `session.started` (the hook was not on when the session
+  started), it writes nothing. Measured: 20 calls in a temporary repository, the slowest about 0.3 s, most under
+  0.1 s.
+- **The public reference.** `python3 -I tools/factory/trace.py session-ref --session-dir .claude/cortex/sessions
+  --latest` prints `Session trace: session:<id> sha256:<head>`; paste it into the pull request body. That line is
+  all that crosses into the public record. `trace.py lineage --pr-body FILE` marks the session link `referenced`
+  from the line alone, and `observed` only when `--sessions .claude/cortex/sessions` holds that session's trace and
+  a prefix of it that validates has the stated head (the trace grows after the line is written; an edited trace no
+  longer matches and stays `referenced`).
+
+**Not part of the session trace:** the older Product Cortex hook (`.claude/hooks/cortex-emit.sh` and
+`cortex_emit.py`, ADR 0013) is unchanged. Its `intent` mode (`UserPromptSubmit`) still writes the prompt text, and
+its `gate`/`redgate` modes parts of command lines, to the local, git-ignored `.claude/cortex/events.jsonl`. Whether
+to keep it is the operator's call. Tests: `tools/factory/tests/test_session_trace.py`.
 
 ## Decision provenance (ADR 0088)
 

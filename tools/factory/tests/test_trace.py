@@ -345,7 +345,8 @@ class SchemaFile(unittest.TestCase):
         corr = re.compile(p["run"]["properties"]["correlation_id"]["pattern"])
         for ok in ("issue:3", "signature:x-1", "change:12", "commit:" + "a" * 40):
             self.assertTrue(corr.match(ok), ok)
-        for bad in ("change:0", "commit:abc", "pr:3"):
+        self.assertTrue(corr.match("session:" + "0a" * 8))
+        for bad in ("change:0", "commit:abc", "pr:3", "session:abc"):
             self.assertFalse(corr.match(bad), bad)
         self.assertIn(tr.SUBSTRATE_UNCLAIMED, p["attrs"]["properties"])
         by_event = {c["if"]["properties"]["op"]["properties"]["name"]["const"]: c for c in self.s["allOf"]}
@@ -371,7 +372,7 @@ class SchemaFile(unittest.TestCase):
                      "trace.incomplete").split()
         # Amendment A2.3 added the release events, "new names in the closed event list"; ADR 0088 D1 added the nine
         # decision events (its table), in the same closed list.
-        a2_names = ["artifact.built", "artifact.signed"]
+        a2_names = ["artifact.built", "artifact.signed", "session.started", "session.changed", "session.ended"]
         execution = [n for n in tr.EVENT_NAMES if n not in tr.DECISION_EVENTS]
         self.assertEqual(sorted(adr_names + a2_names), sorted(execution))
         with open(os.path.join(ROOT, "docs", "adr", "0085-factory-trace-contract.md"), encoding="utf-8") as f:
@@ -379,8 +380,12 @@ class SchemaFile(unittest.TestCase):
         para = adr[adr.index("Event names in v1 are a closed list"):adr.index("A new name is an envelope change")]
         a23 = adr[adr.index("**A2.3 Metal and release"):adr.index("**A2.4 Sessions")]
         self.assertIn("new names in the closed event list", a23)
+        # Amendment A2.4 (D12 option a, accepted 2026-12-15) names the session events in its paragraph
+        a24 = adr[adr.index("**A2.4 Sessions"):adr.index("**A2.5 The query")]
+        session = sorted({n for n in re.findall(r"`([a-z]+\.[a-z]+)`", a24) if n.startswith("session.")})
+        self.assertEqual(session, sorted(tr.SESSION_EVENTS))
         self.assertEqual(sorted(re.findall(r"`([a-z]+\.[a-z]+)`", para) + [n for n in re.findall(
-            r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")]), sorted(execution))
+            r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")] + session), sorted(execution))
         with open(os.path.join(ROOT, "docs", "adr", "0088-decision-provenance.md"), encoding="utf-8") as f:
             adr88 = f.read()
         table = adr88[adr88.index("| Event | Meaning |"):adr88.index("`decision_id` is")]
