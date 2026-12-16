@@ -21105,7 +21105,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "shedmid")] p_model_shed(a, helper, freq); #[cfg(feature = "heatrow")] p_model_heat(a, helper, freq); #[cfg(all(feature = "coarse-bench", not(feature = "aheadbench")))] p_model_coarse(a, helper, freq); #[cfg(feature = "aheadbench")] p_model_ahead(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
+        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "walkrow")] p_model_walk(a, helper, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "shedmid")] p_model_shed(a, helper, freq); #[cfg(feature = "heatrow")] p_model_heat(a, helper, freq); #[cfg(all(feature = "coarse-bench", not(feature = "aheadbench")))] p_model_coarse(a, helper, freq); #[cfg(feature = "aheadbench")] p_model_ahead(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -22123,7 +22123,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
         }
         Err(GoldenPromptError::Other(why)) => fail(why),
     };
-    #[cfg(feature = "modeltwo")]
+    #[cfg(any(feature = "modeltwo", feature = "walkrow"))]
     MODEL_REAL_PROMPT_LEN.store(prompt_len, core::sync::atomic::Ordering::Relaxed);
     let ph = boot_abi::sha256::digest(&bytes[..prompt_len]);
     kprint!(
@@ -22296,8 +22296,8 @@ mod model_inv {
     pub static PROMPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_inv_prompt.bin"));
     pub static ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_inv_answer.bin"));
 }
-/// The explainer prompt's length in the job window, left by [P-model-real] for [P-model-two].
-#[cfg(feature = "modeltwo")]
+/// The explainer prompt's length in the job window, left by [P-model-real] for [P-model-two] and [P-model-walk].
+#[cfg(any(feature = "modeltwo", feature = "walkrow"))]
 static MODEL_REAL_PROMPT_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 /// `[P-model-two]` (KR-6 / multicore plan M1.5, bench `modeltwo`, CM5): two models resident, one arena. After
@@ -22877,6 +22877,135 @@ fn p_model_heat(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
         " [P-model-heat] {} M2.4: {} min of engine jobs on three cores, real SoC sensor, open bench: {} C at the start, peak {}.{} C, {}.{} C at the end; budget sheds {} (shed at {} C), helper stops {} and starts {} mid-job (all clean: {}), fewest cores {}; {} jobs, {} golden; job time {} - {} ms\n",
         if ok { "PASS" } else { "FAIL" }, HEAT_MIN, start_mc / 1000, peak / 1000, (peak % 1000).abs() / 100, end_mc / 1000, (end_mc % 1000).abs() / 100,
         b.sheds, hal::thermal::HIGH_MC / 1000, stops, starts, clean, min_cores, jobs, golden_n, job_ms_min, job_ms_max
+    );
+    if !ok {
+        smp_gate_fail();
+    }
+}
+
+/// `[P-model-walk]` (bench `walkrow`, CM5; the Conductor and Neuro, 2026-12-16 07:49Z): a model job while the storage
+/// service walks the disk. After `[P-model-real]` the explainer's reference job runs three times on three cores (the
+/// answer phase, the prompt kept): idle, while core 0 walks the eMMC storage volume between polls (a reclaim and a
+/// scrub of every block, `storsvc::walk`), and idle again. Beside each: the job's time, the SoC temperature, the ARM
+/// clock as set and as measured, and the firmware's throttle bits; for the walks, their time idle and during the job.
+/// Every answer must be the golden one and every walk must read back every block.
+#[cfg(feature = "walkrow")]
+fn p_model_walk(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::{mailbox, smp::{self, worker::job, RESULT_BYTES}};
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    const IDLE_WALKS: u32 = 3;
+    let ms = |t: u64| t * 1000 / freq;
+    let state = |what: &str| {
+        let t = crate::soctemp::tick().0.unwrap_or(-1);
+        let set = mailbox::get_clock_rate(mailbox::CLK_ARM).unwrap_or(0) / 1_000_000;
+        let real = mailbox::get_clock_measured(mailbox::CLK_ARM).unwrap_or(0) / 1_000_000;
+        let thr = mailbox::get_throttled().unwrap_or(u32::MAX);
+        kprint!(" model-walk: {}: soc {}.{} C, ARM clock set {} MHz measured {} MHz, throttle bits {:#07x}\n", what, t / 1000, (t % 1000).abs() / 100, set, real, thr);
+        (t, real, thr)
+    };
+    let golden = model_real::ANSWER;
+    let prompt_len = MODEL_REAL_PROMPT_LEN.load(core::sync::atomic::Ordering::Relaxed);
+    let Some(r) = a.result() else {
+        kprint!(" [P-model-walk] SKIP no result region\n");
+        return;
+    };
+    let mut third = smp_deferred_port(smp::helpers()[1]);
+    if prompt_len == 0 || third.is_none() {
+        kprint!(" [P-model-walk] SKIP needs the prompt of [P-model-real] and two helpers\n");
+        return;
+    }
+    let t_fill = now();
+    let mut w = match crate::storsvc::walk::Walk::open() {
+        Ok(w) => w,
+        Err(why) => {
+            kprint!(" [P-model-walk] FAIL the storage volume: {}\n", why);
+            smp_gate_fail();
+            return;
+        }
+    };
+    kprint!(" model-walk: the storage volume formatted and filled with {} blocks in {} ms\n", crate::storsvc::walk::KEYS, ms(now().wrapping_sub(t_fill)));
+    let mut walks_ok = true;
+    let (mut idle_walk_ms, mut idle_reads) = (0u64, 0u32);
+    for _ in 0..IDLE_WALKS {
+        let t = now();
+        let (ok, n) = w.once();
+        walks_ok &= ok;
+        idle_walk_ms += ms(now().wrapping_sub(t));
+        idle_reads += n;
+    }
+    let idle_walk_ms = idle_walk_ms / u64::from(IDLE_WALKS);
+    kprint!(" model-walk: one walk idle (reclaim + scrub of {} blocks): {} ms, {} block reads\n", crate::storsvc::walk::KEYS, idle_walk_ms, idle_reads / IDLE_WALKS);
+    // (job ms, golden, walks done during it, their total ms, soc mC at the end, measured MHz at the end, throttle bits)
+    let mut rows = [(0u64, false, 0u32, 0u64, 0i32, 0u32, 0u32); 3];
+    let mut clean = true;
+    for (i, row) in rows.iter_mut().enumerate() {
+        let walking = i == 1;
+        let _ = state(if walking { "before the job with walks" } else { "before an idle job" });
+        r.fill(0);
+        a.set_cancel(false);
+        smp::mate_reset();
+        let mut on = (model_pair_start(a, helper), false);
+        on.1 = on.0 && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+        let op = job::op::ENGINE_INFER | job::op::AHEAD_DEFAULT | if on.1 { job::op::LONE2 } else { 0 };
+        if !a.submit(job::Job { id: 980 + i as u32, op, a: 0, b: prompt_len as u64 }) {
+            kprint!(" [P-model-walk] FAIL job ring full\n");
+            smp_gate_fail();
+            return;
+        }
+        a.doorbell();
+        let tj = now();
+        let (mut nw, mut wms) = (0u32, 0u64);
+        let d = loop {
+            if let Some(d) = a.poll() {
+                break d;
+            }
+            if walking {
+                let t = now();
+                walks_ok &= w.once().0;
+                wms += ms(now().wrapping_sub(t));
+                nw += 1;
+            }
+            if now().wrapping_sub(tj) > freq * 15 * 60 {
+                a.set_cancel(true);
+            }
+        };
+        let j_ms = ms(now().wrapping_sub(tj));
+        a.set_cancel(false);
+        if on.0 {
+            clean &= model_pair_stop(helper, true, freq).0;
+        }
+        if on.1 {
+            clean &= third.as_deref_mut().is_some_and(|h3| model_pair_stop(h3, true, freq).0);
+        }
+        let n = d.value as usize;
+        let good = d.status == job::status::OK && n <= RESULT_BYTES - HEADER && &r[HEADER..HEADER + n] == golden;
+        let (t, real, thr) = state("after it");
+        *row = (j_ms, good, nw, wms, t, real, thr);
+        kprint!(
+            " model-walk: job {} ({}): {} ms on {} core(s), golden answer {}{}\n",
+            i + 1, if walking { "with walks" } else { "idle" }, j_ms, 1 + usize::from(on.0) + usize::from(on.1), good,
+            if walking { " (walks below)" } else { "" }
+        );
+        if walking {
+            kprint!(" model-walk: {} walks during the job, {} ms each on average (idle {} ms)\n", nw, wms / u64::from(nw.max(1)), idle_walk_ms);
+        }
+    }
+    w.close();
+    let base = (rows[0].0 + rows[2].0) / 2;
+    let ok = rows.iter().all(|x| x.1) && walks_ok && clean && rows[1].2 > 0;
+    let pct = |x: u64, b: u64| (x as i64 - b as i64) * 1000 / b.max(1) as i64;
+    let (jp, wp) = (pct(rows[1].0, base), pct(rows[1].3 / u64::from(rows[1].2.max(1)), idle_walk_ms));
+    kprint!(
+        " [P-model-walk] {} a model job while the storage service walks the disk (eMMC volume, {} blocks, reclaim + scrub): job idle {} ms then {} ms, with walks {} ms ({}{}.{} % against the idle mean); a walk idle {} ms, during the job {} ms ({}{}.{} %, {} walks); every answer golden {}, every block read back {}, helpers stopped cleanly {}; throttle bits at the ends {:#07x} {:#07x} {:#07x}\n",
+        if ok { "PASS" } else { "FAIL" }, crate::storsvc::walk::KEYS, rows[0].0, rows[2].0, rows[1].0,
+        if jp < 0 { "-" } else { "+" }, jp.abs() / 10, jp.abs() % 10, idle_walk_ms, rows[1].3 / u64::from(rows[1].2.max(1)),
+        if wp < 0 { "-" } else { "+" }, wp.abs() / 10, wp.abs() % 10, rows[1].2,
+        rows.iter().all(|x| x.1), walks_ok, clean, rows[0].6, rows[1].6, rows[2].6
     );
     if !ok {
         smp_gate_fail();

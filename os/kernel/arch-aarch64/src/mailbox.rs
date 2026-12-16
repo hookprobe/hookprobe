@@ -127,6 +127,38 @@ pub fn get_clock_rate(clock_id: u32) -> Option<u32> {
     }
 }
 
+/// GET_CLOCK_MEASURED (0x00030047): the rate `clock_id` really runs at, as the firmware measures it (Hz). Below
+/// `get_clock_rate` when the firmware has capped the clock (heat, power).
+pub fn get_clock_measured(clock_id: u32) -> Option<u32> {
+    unsafe {
+        let buf = core::ptr::addr_of_mut!(MBOX_BUF) as *mut u32;
+        let req = [0x20u32, 0, 0x0003_0047, 8, 0, clock_id, 0, 0];
+        for (i, &v) in req.iter().enumerate() {
+            write_volatile(buf.add(i), v);
+        }
+        if !transact(8) {
+            return None;
+        }
+        Some(read_volatile(buf.add(6)))
+    }
+}
+
+/// GET_THROTTLED (0x00030046): bit 0 under-voltage now, bit 1 ARM frequency capped now, bit 2 throttled now, bit 3
+/// soft temperature limit now; bits 16..19 the same conditions at any time since boot.
+pub fn get_throttled() -> Option<u32> {
+    unsafe {
+        let buf = core::ptr::addr_of_mut!(MBOX_BUF) as *mut u32;
+        let req = [0x1Cu32, 0, 0x0003_0046, 4, 0, 0, 0];
+        for (i, &v) in req.iter().enumerate() {
+            write_volatile(buf.add(i), v);
+        }
+        if !transact(7) {
+            return None;
+        }
+        Some(read_volatile(buf.add(5)))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Reboot flags — the ON-DEVICE `tryboot` mechanism (M1 criterion 4 / M3 OTA).
 //
