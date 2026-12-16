@@ -13,7 +13,9 @@
                                                          changed in the window (below)
     archive.py decisions --out DIR [--repo R]            read-only: for each archived run whose pull request was
                                                          merged or closed, one human.merged / human.closed event in
-                                                         an append.jsonl beside the trace (written once per trace)
+                                                         an append.jsonl beside the trace (written once per trace),
+                                                         after a merge preceded by one human.approved per APPROVED
+                                                         review (the commit it was given on; VAE v1 M7)
     archive.py check --dir DIR                           the layout, names, digests, caps and no links: exit 1 on
                                                          any problem (the propose job runs a trusted copy)
     archive.py new --dir DIR                             prints true when DIR holds a trace or an append to add
@@ -108,7 +110,11 @@ SPDX_RX = re.compile(r"SPDX-License-Identifier:\s*(\S+)")
 SPDX_WANT = "LicenseRef-HookProbe-HRL-1.0"
 PRODUCER = "archive"
 SOURCE = "github-pull-request"
-PR_JSON = "number,url,state,mergedAt,mergedBy,mergeCommit,closedAt,headRefName"
+PR_JSON = "number,url,state,mergedAt,mergedBy,mergeCommit,closedAt,headRefName,headRefOid"
+# VAE v1 M7: the APPROVED reviews of a merged pull request, each with the commit it was given on (read-only).
+REVIEWS_JQ = ('.[] | select(.state == "APPROVED") | {id, login: .user.login, type: .user.type, commit_id, '
+              'submitted_at}')
+APPROVALS_CAP = 50
 CLOSED_JQ = '.[] | select(.event == "closed") | {created_at, login: .actor.login, type: .actor.type}'
 RUN_JQ = "{created_at, conclusion, status, path}"
 
@@ -917,7 +923,16 @@ def decide(pr: dict, repo: str, number: int, gh):
                  "merge_commit": commit if isinstance(commit, str) and SHA_RX.match(commit) else None}
         if actor["kind"] == "bot":
             attrs["note"] = "merged by a bot account, not a person"
-        return ("human.merged", actor, at, attrs), None
+        # VAE v1 M7: the approvals, bound to the commit each was given on, against the head that was merged
+        approvals, why = approvals_of(repo, number, gh)
+        if approvals is None:
+            return None, why
+        head = pr.get("headRefOid")
+        head = head if isinstance(head, str) and SHA_RX.match(head) else None
+        newest = approvals[-1]["commit"] if approvals else None
+        attrs.update(head_commit=head, approved_commit=newest,
+                     approved_matches_head=None if newest is None else (head is not None and newest == head))
+        return ("human.merged", actor, at, attrs, approvals), None
     if state == "CLOSED":
         raw = gh(["gh", "api", f"repos/{repo}/issues/{number}/events", "--paginate", "-q", CLOSED_JQ])
         closes = []
@@ -936,6 +951,35 @@ def decide(pr: dict, repo: str, number: int, gh):
             attrs["note"] = "closed by a bot account, not a person"
         return ("human.closed", actor, at, attrs), None
     return None, f"PR #{number}: state {str(state)[:20]} is not one the archive records"
+
+
+def approvals_of(repo: str, number: int, gh) -> tuple:
+    """([approval], None) or (None, why). Each APPROVED review of the pull request, oldest first, as
+    {"actor", "at", "review_id", "commit"}: who approved, when, and the commit the review was given on (its
+    commit_id). Read-only (`gh api .../pulls/N/reviews`). A list that cannot be read, or an approval without its
+    reviewer, time or commit, is (None, why): the decision then waits for a later archive, because a missing
+    approval would read as "merged without approval"."""
+    try:
+        raw = gh(["gh", "api", f"repos/{repo}/pulls/{int(number)}/reviews", "--paginate", "-q", REVIEWS_JQ])
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+        return None, f"PR #{number}: its reviews could not be read ({type(e).__name__}); nothing is written"
+    out = []
+    for ln in raw.decode("utf-8", "replace").splitlines():
+        if not ln.strip():
+            continue
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            return None, f"PR #{number}: a review GitHub returned is not JSON; nothing is written"
+        actor = _actor(r.get("login"), r.get("type") == "Bot") if isinstance(r, dict) else None
+        rid, commit, at = (r.get("id"), r.get("commit_id"), r.get("submitted_at")) if isinstance(r, dict) else (None,) * 3
+        if not actor or type(rid) is not int or rid <= 0 or not (isinstance(commit, str) and SHA_RX.match(commit)) \
+                or not _utc(at):
+            return None, f"PR #{number}: an approval without its reviewer, id, commit or time; nothing is written"
+        out.append({"actor": actor, "at": at, "review_id": rid, "commit": commit})
+    if len(out) > APPROVALS_CAP:
+        return None, f"PR #{number}: {len(out)} approvals, over the cap of {APPROVALS_CAP}; nothing is written"
+    return sorted(out, key=lambda a: (a["at"], a["review_id"])), None
 
 
 def _utc(ts) -> bool:
@@ -984,7 +1028,8 @@ def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=
             if not got:
                 say(f"archive: {tid}: {why}")
                 continue
-            name, actor, at, attrs = got
+            name, actor, at, attrs = got[:4]
+            approvals = got[4] if len(got) > 4 else []
             target = safe_path(out_dir, rel)
             run = opened.get("run")
             if not isinstance(run, dict):
@@ -992,12 +1037,18 @@ def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=
             root = tr.attempt_span_id(tid, run.get("attempt") or 1)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             em = tr.Emitter(target, PRODUCER, tid, run, {"kind": "job", "id": PRODUCER}, env=env)
-            ev = em.emit(name, "ok", parent_span_id=root, actor=actor, occurred_at=at,
-                         causation_id=opened.get("event_id") if isinstance(opened.get("event_id"), str) else None,
+            cause = opened.get("event_id") if isinstance(opened.get("event_id"), str) else None
+            ok = True
+            for ap in approvals:   # VAE v1 M7: one human.approved per APPROVED review, before the merge
+                ok = bool(em.emit("human.approved", "ok", parent_span_id=root, actor=ap["actor"], occurred_at=ap["at"],
+                                  causation_id=cause, evidence=[attrs["url"]],
+                                  attrs={"pr": number, "review_id": ap["review_id"], "commit": ap["commit"],
+                                         "source": SOURCE})) and ok
+            ev = em.emit(name, "ok", parent_span_id=root, actor=actor, occurred_at=at, causation_id=cause,
                          evidence=[attrs["url"]], attrs=attrs)
             lines = tr.read_lines(target) if os.path.exists(target) else []
-            probs = tr.validate(lines) if ev else ["the event could not be written"]
-            if probs or len(lines) != 1:
+            probs = tr.validate(lines) if ev and ok else ["the event could not be written"]
+            if probs or len(lines) != 1 + len(approvals):
                 if os.path.exists(target):
                     os.unlink(target)
                 say(f"archive: {tid}: {name} not written: {'; '.join(probs)[:300]}")
@@ -1005,6 +1056,9 @@ def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=
             line = {"entry": "decision", "trace_id": tid, "month": month, "pr": number, "event": name,
                     "actor": f"{actor['kind']}:{actor['id']}", "at": at, "merge_commit": attrs.get("merge_commit"),
                     "source": SOURCE, "path": f"{ARCHIVE_REL}/{rel}"}
+            if name == "human.merged":
+                line.update(approvals=len(approvals), approved_commit=attrs["approved_commit"],
+                            approved_matches_head=attrs["approved_matches_head"])
             if actor["kind"] == "bot":
                 line["note"] = attrs["note"]
                 say(f"archive: {tid}: PR #{number} was decided by a bot account ({actor['id']}); recorded as bot:, "

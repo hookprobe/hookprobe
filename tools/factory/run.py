@@ -883,6 +883,25 @@ def max_runs(raw) -> int:
     return int(raw)
 
 
+KILL_SWITCH_VAR = "FACTORY_AGENTS"
+KILL_SWITCH_OFF = "kill switch: FACTORY_AGENTS=off"
+
+
+def kill_switch(env=None) -> str:
+    """The global kill switch (VAE v1 M6, docs/factory/execution-policy.md): the repository variable
+    FACTORY_AGENTS, read by every claim that could start a model (factory.yml claim, autoheal.yml triage) and by
+    nothing in CI. Unset or empty or `on` = agents may run (nothing changes until the operator sets it); `off` =
+    the reason the run stops at the claim. Any other value also stops it: a mistyped switch must not become an
+    open one (fail closed). Returns "" when agents may run, else the reason."""
+    env = os.environ if env is None else env
+    raw = str(env.get(KILL_SWITCH_VAR) or "").strip().lower()
+    if raw in ("", "on"):
+        return ""
+    if raw == "off":
+        return KILL_SWITCH_OFF
+    return f"kill switch: FACTORY_AGENTS is neither on nor off ({public(raw, 20)!r}); no agent starts until it is"
+
+
 def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types_dir: str = TYPES_DIR,
           root: str = ROOT, usd_raw: str = "", env=None, facts: dict = None, tracked=None) -> dict:
     """Decide whether this label event starts a run. `type` empty = the label is not a factory type: say
@@ -908,6 +927,11 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         facts.setdefault("stopped_at", at)
         return res
 
+    # VAE v1 M6: the kill switch is the first check, before any API call: `off` ends the run here, nothing is
+    # read, no model is started, nothing is counted.
+    off = kill_switch(env)
+    if off:
+        return stop("blocked", off + " (no model was started)", "kill_switch")
     if not REPO_RX.match(repo or ""):
         return stop("blocked", "the repository name could not be read")
     if issue.get("state") != "open":

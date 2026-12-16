@@ -55,6 +55,7 @@ class StandIn:
         self.artifacts = artifacts or {}  # run id -> directory (missing = no artifact)
         self.prs = prs or {}              # number -> gh pr view JSON
         self.closes = closes or {}        # number -> [{"created_at", "login", "type"}]
+        self.reviews = {}                 # number -> [APPROVED review as REVIEWS_JQ gives it], or an exception
         self.calls = []
 
     def __call__(self, args):
@@ -72,6 +73,12 @@ class StandIn:
             return str(len(ids)).encode()
         if a[0] == "api" and re.match(r"^repos/[^/]+/[^/]+/actions/runs/\d+$", a[1]):
             return json.dumps({"created_at": "2026-12-14T10:00:00Z", "conclusion": "success"}).encode()
+        if a[0] == "api" and a[1].endswith("/reviews"):
+            assert a[1].startswith(f"repos/{REPO}/pulls/") and "--paginate" in a and "-X" not in a, a
+            got = self.reviews.get(int(a[1].split("/")[-2]), [])
+            if isinstance(got, Exception):
+                raise got
+            return "".join(json.dumps(r) + "\n" for r in got).encode()
         if a[0] == "api" and a[1].endswith("/events"):
             n = int(a[1].split("/")[-2])
             return "".join(json.dumps(c) + "\n" for c in self.closes.get(n, [])).encode()
@@ -90,7 +97,15 @@ def merged(n, login="homepods", is_bot=False):
     return {"number": n, "url": f"https://github.com/{REPO}/pull/{n}", "state": "MERGED",
             "mergedAt": "2026-12-15T09:29:03Z", "mergedBy": {"login": login, "is_bot": is_bot},
             "mergeCommit": {"oid": "4fc8f461493de156c8b5ee819dda3c7b1ee15ab1"}, "closedAt": "2026-12-15T09:29:03Z",
-            "headRefName": "factory/docs-fix-5-1-1"}
+            "headRefName": "factory/docs-fix-5-1-1", "headRefOid": HEAD}
+
+
+HEAD = "a" * 40
+EARLIER = "b" * 40
+
+
+def review(rid, commit, login="homepods", at="2026-12-15T09:00:00Z", kind="User"):
+    return {"id": rid, "login": login, "type": kind, "commit_id": commit, "submitted_at": at}
 
 
 class Base(unittest.TestCase):
@@ -347,6 +362,65 @@ class Decisions(Base):
         self.assertEqual(archive.decisions(out_open, REPO, gh3, archive_dir=self.arch, env={}, say=lambda *_: None), [])
         gh3.prs[2700] = dict(merged(2700), state="CLOSED", mergedBy=None)
         self.assertEqual(archive.decisions(out_open, REPO, gh3, archive_dir=self.arch, env={}, say=lambda *_: None), [])
+
+    # VAE v1 M7: approvals bound to the patch
+    def approved(self, rid, pr, reviews):
+        gh, tid = self.collected(rid, pr, {pr: merged(pr)})
+        gh.reviews[pr] = reviews
+        got = self.decide(gh)
+        ap = os.path.join(self.out, "2026-12", tid, "append.jsonl")
+        evs = [json.loads(x) for x in tr.read_lines(ap)] if os.path.exists(ap) else []
+        return got, evs, gh, tid
+
+    def test_an_approval_of_the_merged_head_matches(self):
+        got, evs, gh, tid = self.approved(811, 2911, [review(70, HEAD)])
+        self.assertEqual([e["op"]["name"] for e in evs], ["human.approved", "human.merged"])
+        a, m = evs
+        self.assertEqual(a["actor"], {"kind": "person", "id": "homepods"})
+        self.assertEqual(a["attrs"]["pr"], 2911)
+        self.assertEqual((a["attrs"]["review_id"], a["attrs"]["commit"]), (70, HEAD))
+        self.assertEqual(a["time"]["occurred_at"], "2026-12-15T09:00:00Z")
+        self.assertEqual((m["attrs"]["approved_commit"], m["attrs"]["approved_matches_head"], m["attrs"]["head_commit"]),
+                         (HEAD, True, HEAD))
+        self.assertEqual((got[0]["approvals"], got[0]["approved_matches_head"]), (1, True))
+        self.assertEqual(tr.validate(tr.read_lines(os.path.join(self.out, "2026-12", tid, "append.jsonl"))), [])
+        self.assertTrue(any(c[2].endswith("/pulls/2911/reviews") for c in gh.calls if c[1] == "api"))
+        self.assertEqual(archive.check(self.out), [])
+
+    def test_a_pr_changed_after_approval_is_approved_x_merged_y(self):
+        # approved at EARLIER, then a push: the newest approval is still EARLIER, the merged head is HEAD
+        got, evs, _, _ = self.approved(812, 2912, [review(71, EARLIER, "alice"),
+                                                   review(72, EARLIER, "homepods", at="2026-12-15T09:10:00Z")])
+        self.assertEqual([e["op"]["name"] for e in evs], ["human.approved", "human.approved", "human.merged"])
+        self.assertEqual(evs[-1]["attrs"]["approved_commit"], EARLIER)
+        self.assertIs(evs[-1]["attrs"]["approved_matches_head"], False)
+        self.assertIs(got[0]["approved_matches_head"], False)
+
+    def test_the_newest_approval_decides(self):
+        # a later approval of the head covers it
+        _, evs, _, _ = self.approved(813, 2913, [review(73, EARLIER, at="2026-12-15T08:00:00Z"),
+                                                 review(74, HEAD, "alice", at="2026-12-15T09:20:00Z")])
+        self.assertIs(evs[-1]["attrs"]["approved_matches_head"], True)
+
+    def test_no_approval_is_null_never_false(self):
+        got, evs, _, _ = self.approved(814, 2914, [])
+        self.assertEqual([e["op"]["name"] for e in evs], ["human.merged"])
+        self.assertEqual((evs[0]["attrs"]["approved_commit"], evs[0]["attrs"]["approved_matches_head"]), (None, None))
+        self.assertEqual(got[0]["approvals"], 0)
+
+    def test_unreadable_reviews_write_nothing_and_wait(self):
+        got, evs, gh, tid = self.approved(815, 2915, subprocess.CalledProcessError(1, ["gh"]))
+        self.assertEqual((got, evs), ([], []))
+        for bad in ([dict(review(75, HEAD), commit_id="short")], [dict(review(76, HEAD), login=None)],
+                    [dict(review(77, HEAD), id="x")]):
+            gh.reviews[2915] = bad
+            self.assertEqual(self.decide(gh), [])
+        gh.reviews[2915] = [review(78, HEAD)]
+        self.assertEqual(len(self.decide(gh)), 1)    # a later archive writes it
+
+    def test_a_bot_approval_is_a_bot(self):
+        _, evs, _, _ = self.approved(816, 2916, [review(79, HEAD, "dependabot[bot]", kind="Bot")])
+        self.assertEqual(evs[0]["actor"], {"kind": "bot", "id": "dependabot[bot]"})
 
     def test_a_pull_request_of_another_repository_is_not_trusted(self):
         pr = dict(merged(2800), url="https://github.com/evil/repo/pull/2800")

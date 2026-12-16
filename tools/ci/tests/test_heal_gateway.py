@@ -277,6 +277,33 @@ class Triage(unittest.TestCase):
         for word in ("autofix-attempt", "factory-cost", "<!--"):
             self.assertNotIn(word, body)                             # a refusal is not an attempt and carries no cost
 
+    def test_the_kill_switch_stops_the_agent_before_anything_is_read(self):
+        # VAE v1 M6: vars.FACTORY_AGENTS=off. Detection and the issue go on; no agent starts (model_ok false),
+        # the open pull requests and the month's spend are not read, and the issue says why.
+        for value in ("off", "OFF ", "maybe"):
+            out, calls = self.main({"FACTORY_AGENTS": value})
+            self.assertEqual((out["action"], out["model_ok"], out["proposal_ok"], out["spend_ok"], out["issue"]),
+                             ("autofix", "false", "not-checked", "not-checked", "10"), value)
+            self.assertFalse([c for c in calls if "issues/comments" in " ".join(c) or "pulls?" in " ".join(c)])
+            posted = [c for c in calls if c[:2] == ("issue", "comment")]
+            body = posted[-1][posted[-1].index("--body") + 1]
+            self.assertIn("Autofix not attempted (no model was started, no attempt counted): kill switch", body)
+        self.assertIn("FACTORY_AGENTS=off", self.main({"FACTORY_AGENTS": "off"})[1][-1][-1])
+        for value in ("", "on", " On"):
+            out, _ = self.main({"FACTORY_AGENTS": value})
+            self.assertEqual((out["model_ok"], out["spend_ok"]), ("true", "true"), value)
+        with patch.dict(sys.modules, {"run": None}):   # the switch cannot be read: no agent
+            self.assertFalse(triage_run.agents_allowed({})[0])
+
+    def test_the_kill_switch_route_in_the_trace(self):
+        import heal_trace
+        top = {"action": "autofix", "gate": "g1", "category": "test_failure"}
+        out = {"action": "autofix", "is_default_branch": "true", "attempts": "0", "model_ok": "false",
+               "proposal_ok": "not-checked", "spend_ok": "not-checked"}
+        self.assertEqual(heal_trace.route(out, top, {"kill_switch": True, "refusal": "kill switch: FACTORY_AGENTS=off"}),
+                         ("kill_switch", "kill switch: FACTORY_AGENTS=off"))
+        self.assertEqual(heal_trace.route(out, top, {})[0], "gateway")
+
 
 # ---------------------------------------------------------------- autoheal.yml, as text and as a script
 class Workflow(unittest.TestCase):
@@ -299,6 +326,12 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("secrets.", json.dumps(self.jobs["triage"]))
         self.assertEqual({jid for jid, job in self.jobs.items() if "vars.FACTORY_MODEL" in json.dumps(job)},
                          {"triage", "agent", "review"})
+
+    def test_only_triage_reads_the_kill_switch(self):
+        # VAE v1 M6: the switch is read where the model path is decided (triage), nowhere else in this file
+        self.assertEqual({jid for jid, job in self.jobs.items() if "FACTORY_AGENTS" in json.dumps(job)}, {"triage"})
+        step = next(st for st in self.jobs["triage"]["steps"] if st.get("id") == "t")
+        self.assertEqual(step["env"]["FACTORY_AGENTS"], "${{ vars.FACTORY_AGENTS }}")
 
     def test_the_agent_starts_only_when_triage_accepted_the_gateway_variables(self):
         self.assertEqual(self.jobs["triage"]["outputs"]["model_ok"], "${{ steps.t.outputs.model_ok }}")
