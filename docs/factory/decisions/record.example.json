@@ -1,0 +1,23 @@
+{
+  "schema": "hookprobe.factory.decision-record/1",
+  "decision_id": "adr:0000",
+  "revision": {
+    "by": "person:your-login",
+    "why": "What this pull request changes in the ADR, and why, in one or two sentences."
+  },
+  "alternatives": [
+    {"id": "A", "summary": "The option the ADR now takes.", "by": "person:your-login"},
+    {"id": "B", "summary": "The option an agent recommended instead.", "by": "agent:claude-code", "recommended": true}
+  ],
+  "objections": [
+    {"by": "person:a-reviewer", "against": "alternative:A", "text": "A concern, in words that may be public."},
+    {"by": "person:a-reviewer", "against": "revision", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "label": "an external review (held privately)"}
+  ],
+  "experiments": [
+    {"what": "The drill that compared A and B.", "result": "A passed, B failed one row", "ref": "trace:trc_00000000000000000000000000000000", "by": "gate:drill"}
+  ],
+  "evidence": [
+    {"link": "https://github.com/hookprobe/hookprobe/pull/1", "label": "the pull request that measured it", "by": "person:your-login"},
+    {"digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "label": "a confidential source (by digest only)", "by": "person:your-login", "at": "2026-12-16T00:00:00Z"}
+  ]
+}

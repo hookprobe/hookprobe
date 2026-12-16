@@ -66,6 +66,10 @@ changed is reconstructed by tools/factory/decisions.py (git, and `gh pr view`, r
 trace id names the ADR's head commit, so a revision already archived is skipped, and a new revision is archived as
 a new trace beside the older one, which stays. Every event is still `reconstructed` (written after the fact); an
 ADR that cannot be reconstructed is named in the index, never guessed. At most DECISIONS_PER_WEEK per collection.
+When the ADR's decision record (docs/factory/decisions/adr-NNNN/record.json) also changed in the window, its
+`observed` events (`decisions.py emit`: alternatives, objections, experiments, evidence, the revision's why; never
+an acceptance) are merged into the same trace, with the deny-list named by FACTORY_DENYLIST_FILE; without it the
+index line says `emit: skipped, no deny-list: emit skipped` and only the reconstruction is archived.
 
 Read-only towards GitHub: `gh api` GETs, `gh pr list` (merged pull requests), `gh run download` and `gh pr view`, through tools/factory/metrics.py's
 exhaustive listing (list_runs). No model, no write; the pull request is opened by the workflow
@@ -772,6 +776,7 @@ def collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing, know
 # revision is a new trace beside the older one, which stays. Still `reconstructed`: written after the fact.
 ADR_PATH_RX = re.compile(r"^docs/adr/([0-9]{4})-[^/]+\.md$")
 DECISIONS_PER_WEEK = 50                # ADRs reconstructed per collection; beyond it, `not_archived: cap`
+DENYLIST_ENV = "FACTORY_DENYLIST_FILE"  # the operator's deny-list (ADR 0088 A1.1), a path outside the workspace
 
 
 def _decisions_mod():
@@ -860,6 +865,8 @@ def collect_decisions(repo, since, until, out_dir, tmp, gh, index, skipped, know
             index.append(line)
             shutil.rmtree(dest, ignore_errors=True)
             continue
+        line["emit"] = emit_record(dm, git, repo, repo_dir, ref, since, until, number, head,
+                                   os.path.join(dest, "trace.jsonl"), env)
         line.update(archive_run(dest, out_dir, tid, month, budget, env))
         line["gaps"] = len(res["gaps"])
         if line["status"] in ("archived", "archived_invalid"):
@@ -868,7 +875,38 @@ def collect_decisions(repo, since, until, out_dir, tmp, gh, index, skipped, know
         index.append(line)
         shutil.rmtree(dest, ignore_errors=True)
         say(f"archive: {did} ({path}) head {head[:12]}: {line['status']}, {line.get('events', 0)} event(s), "
-            f"{line['gaps']} gap(s)")
+            f"{line['gaps']} gap(s); record: {line['emit']['status']}"
+            + (f" ({line['emit']['reason']})" if line["emit"].get("reason") and line["emit"]["status"] != "none"
+               else ""))
+
+
+def emit_record(dm, git, repo, repo_dir, ref, since, until, number, head, trace_path, env) -> dict:
+    """ADR 0088 D3.2: when the ADR's decision record (docs/factory/decisions/adr-NNNN/record.json) changed in the
+    window too, its observed events are appended to the revision's reconstructed trace (decisions.emit_into), with
+    the deny-list from FACTORY_DENYLIST_FILE (A1.1: kept outside the repository; in CI a secret written to the
+    runner's temporary directory). Without it nothing is emitted and the index says so. The index line's `emit`:
+    {"status": none | skipped | emitted | refused, ...}; a refusal names a count, never a keyword."""
+    rel = dm.RECORD_REL.format(number=number)
+    try:
+        changed = git(["log", ref, f"--since={since}T00:00:00Z", f"--until={until}T23:59:59Z", "--format=%H",
+                       "--", rel]).strip()
+        data = git(["show", f"{ref}:{rel}"]).encode("utf-8") if changed else None
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        return {"status": "none", "reason": "no decision record at the ref"}
+    if not changed:
+        return {"status": "none", "reason": "the decision record did not change in the window"}
+    deny_path = (os.environ if env is None else env).get(DENYLIST_ENV) or ""
+    if not deny_path:
+        return {"status": "skipped", "reason": "no deny-list: emit skipped"}
+    try:
+        deny = dm.load_deny_checked(deny_path)
+        facts = dm.revision_facts(repo_dir, ref, number, head, run=git)
+        res = dm.emit_into(trace_path, data, deny, number, facts, repo, dm.pr_number(facts["subject"]))
+    except dm.Refused as e:
+        return {"status": "skipped" if e.code == 2 else "refused", "reason": str(e)[:300]}
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+        return {"status": "refused", "reason": f"emit failed ({type(e).__name__})"}
+    return {"status": "emitted", "events": res["events"]}
 
 
 def _write_index(out_dir: str, lines: list) -> None:
