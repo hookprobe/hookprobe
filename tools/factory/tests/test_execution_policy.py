@@ -314,7 +314,11 @@ class Workflows(unittest.TestCase):
                 self.assertRegex(body, r"\n    timeout-minutes: [1-9][0-9]*", f"{name}: job {job}")
 
     def test_the_claims_may_read_the_runs_in_progress(self):
+        # The operator-dispatched probe (factory-probe.yml) is not counted against the limit: a person starts it,
+        # one at a time, with its own small caps (live-proofs.md); its gate reads only the kill switch.
         for name, job in MODEL_WORKFLOWS.items():
+            if name == "factory-probe.yml":
+                continue
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as f:
                 self.assertRegex(jobs_of(f.read())[job], r"\n      actions: read\b", name)
 
