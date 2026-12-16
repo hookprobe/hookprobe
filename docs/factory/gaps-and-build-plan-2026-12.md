@@ -220,3 +220,49 @@ Nothing to build. Record each in the trace store and ADR rows when it happens; E
 The order puts safety and the January report first, then the factory's own loose ends, then durability (without
 it nothing later is worth recording), then breadth (A1) and depth (A2), and the explorer last, so it draws
 records that exist rather than inventing them.
+
+---
+
+## 6. Status and remaining plan (2026-12-16)
+
+Phases 0–4 are built and merged (phase 3: #2512, #2519, #2520, #2525, #2526; the session hook is the last piece and
+is a `.claude/` pull request for the operator; phase 4: ADR 0088 and its proof of concept, #2510, #2516). What is
+left, re-checked against `main` on 2026-12-16:
+
+| Group | Gaps | State | What closes them |
+|---|---|---|---|
+| Built, not yet seen live | S1, S3, O2, O3, O5, O6, A1 (the CI traces), A3, A4 | code on `main`, drilled or tested | a real event; **phase 6** detects it instead of a person reading logs |
+| Waits on an event | E1–E5 | nothing to build | the event; phase 6 records when it happened |
+| Buildable now | B3 (the schema-1 Cortex feed `ci_to_cortex.py` still runs in `ci.yml` g1 and `nightly.yml`; ADR 0085 A2.2 says `ci-emit` replaces it) | open | **phase 7** |
+| Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | open | **phase 5a, 5b** below |
+| Operator | S4 (token scope), ADR 0088 open items 1–2, O4's live proof (re-label an issue that has an open proposal), the checkpoint key and first signature (A4), the history rewrite of three co-author lines, the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
+
+### Phase 6 — liveness: detect "seen live" from the record (S1 … A4, E1–E5)
+`tools/factory/liveness.py`: for each gap that is built but not seen live, a rule over the archived and committed
+traces and the read-only run history that names the evidence that would close it (for example S1: a `factory.yml`
+run whose `judge` job emitted its events; O3: a `guard.checked` event with actor `guard:overlap`; A3: a merged
+archive pull request; A4: a `checkpoints/<YYYY-MM>.json` that verifies). It prints, per gap, `seen` with the run or
+trace that shows it, or `not yet`, and never infers. The monthly report gains a section from it. Exit: the report
+lists every row of this table with its evidence or `not yet`.
+
+### Phase 7 — retire the schema-1 Cortex feed (B3)
+`ci.yml` g1 and `nightly.yml` stop calling `tools/ci/cortex/ci_to_cortex.py` (its consumer, `hookprobe-evidence
+--ingest-lifecycle`, was removed); the lesson events it shares a file with move to the envelope or keep their own
+file; the tests that import it are moved to `ci-emit`. A workflow pull request. The `.claude/hooks/cortex-emit.sh`
+`ingest` mode that calls the removed binary is the operator's (protected path).
+
+### Phase 5a — cross-trace lineage (A5)
+`trace.py lineage --decision adr:NNNN`: from a decision trace (ADR 0088), every pull request it admits as evidence
+or that changed the ADR, each followed by the existing change lineage (CI, QEMU, merge, metal, release), each link
+observed, reconstructed or missing. The weekly archive also reconstructs the decision trace of every ADR changed in
+the week (ADR 0088 D3.2; still `reconstructed`, since it is written after the fact). Exit: ADR 0084's chain from
+decision to the runs that implemented it, from the repository alone.
+
+### Phase 5b — the explorer (A6, ADR 0088 D5)
+`view.py`: an index over many runs (filter by kind, workflow, outcome, month) and a decision page per
+`decision_id` that plays its events in order, draws observed / reconstructed / inferred differently, shows gaps as
+gaps and links each implementing pull request to its execution and change lineage. Self-contained HTML (ADR 0087).
+Exit: from ADR 0084's page, reach an implementing run's page and back.
+
+Order: 6 and 7 first (small, independent), then 5a, then 5b. Nothing here needs a new operator decision; phase 7
+and the archive part of 5a change workflows and so are reviewed pull requests.
