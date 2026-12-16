@@ -274,8 +274,8 @@ class ValidatorTest(Scratch):
         lines = self.merged()
         idx = [json.loads(l)["op"]["name"] for l in lines].index("gate.ran")
         self.assertProblem(self.mutate(lines, idx, lambda e: e["attrs"].update(substrate="metal")), "substrate metal")
-        full = {"substrate": "metal", "device": "cm5-bench", "board_revision": "1.0", "firmware": "2026-11",
-                "image_digest": tr.digest(b"img")}
+        full = dict({k: "not_recorded" for k in tr.METAL_FIELDS}, substrate="metal", device="cm5-bench",
+                    board_revision="1.0", firmware="2026-11", image_digest=tr.digest(b"img"))
         self.assertEqual(tr.validate(rechain(self.mutate(lines, idx, lambda e: e["attrs"].update(full)))), [])
         self.assertProblem(self.mutate(lines, idx, lambda e: e["attrs"].pop("substrate")), "substrate")
         self.assertProblem(self.mutate(lines, idx, lambda e: e["attrs"].update(substrate="sim")), "attrs.substrate")
