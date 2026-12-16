@@ -373,10 +373,7 @@ class SchemaFile(unittest.TestCase):
         # Amendment A2.3 added the release events, "new names in the closed event list"; ADR 0088 D1 added the nine
         # decision events (its table), in the same closed list.
         a2_names = ["artifact.built", "artifact.signed", "session.started", "session.changed", "session.ended"]
-        # OPERATOR: names implemented and in the schema but NOT yet in ADR 0085's closed list. VAE v1 M7 (phase 10)
-        # added human.approved; the ADR is the operator's to amend ("a new name is an envelope change: it is added
-        # here and in the schema, in one reviewed PR"). When the amendment lands, move the name into the ADR text
-        # this test reads and delete it here: until then this test passes WITHOUT the ADR naming it.
+        # Amendment A3.1 added human.approved to the closed list.
         pending_adr = ["human.approved"]
         self.assertLessEqual(set(pending_adr), set(tr.EVENT_NAMES))
         execution = [n for n in tr.EVENT_NAMES if n not in tr.DECISION_EVENTS and n not in pending_adr]
@@ -392,6 +389,8 @@ class SchemaFile(unittest.TestCase):
         self.assertEqual(session, sorted(tr.SESSION_EVENTS))
         self.assertEqual(sorted(re.findall(r"`([a-z]+\.[a-z]+)`", para) + [n for n in re.findall(
             r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")] + session), sorted(execution))
+        a31 = adr[adr.index("**A3.1 `human.approved`"):adr.index("**A3.2 ")]
+        self.assertEqual(sorted(set(re.findall(r"`(human\.[a-z]+)`", a31)) - {"human.merged"}), pending_adr)
         with open(os.path.join(ROOT, "docs", "adr", "0088-decision-provenance.md"), encoding="utf-8") as f:
             adr88 = f.read()
         table = adr88[adr88.index("| Event | Meaning |"):adr88.index("`decision_id` is")]
