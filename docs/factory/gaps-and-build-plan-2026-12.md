@@ -349,6 +349,12 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     scheduled cleanup run, metal trace and provenance (phase 9), and ADR 0047's decision trace (phase 8). Task
     types that may run under Restricted: docs-fix, mc-ui-fix, cleanup (each fixture's last live result,
     2026-12-14/15, within 30 days); heal may not (it has no evaluation fixture).
+  - **The drill as evidence (2026-12-16).** The drill checks were current only with a local drill log, so the
+    monthly report showed them missing. The nightly workflow now runs both drills (stand-ins, no model, no secret)
+    and `trace.py drill-emit` records them as a trace of the nightly run (producer `drill`, one `gate.ran` per
+    scenario, the drilled blobs of `factory.yml`/`autoheal.yml`), archived with the other nightly traces;
+    `readiness.py` reads the newest one first and expires it after 14 days or when either workflow changes. Not yet
+    seen live: it needs a nightly run and then the weekly archive.
 
 **Order:** 8, 9, 10 and 12 can be built now in parallel; 11 waits for 10's kill switch, so a canary can be stopped.
 

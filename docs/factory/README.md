@@ -989,12 +989,12 @@ Blocked; both are tests).
 | Dimension | Check | Expiry (days) | Evidence |
 |---|---|---|---|
 | security | `evaluator-isolation` | 30 | a `judge` job's eval `gate.ran`, the judge ended before `regate` started (S1). Failed: `regate` started first, or after 2026-12-15 the fixture ran in another job |
-| security | `tamper-drills` | 14 | drill log: `gate-tampers-fixture`, `gate-tampers-late` PASS. Failed: either FAIL |
+| security | `tamper-drills` | 14 | drill: `gate-tampers-fixture`, `gate-tampers-late` PASS. Failed: either FAIL |
 | security | `trace-store-valid` | checked now | every trace file (archive, committed, decisions) validates. Failed: one does not |
-| credentials | `credential-drills` | 14 | drill log: `blocked-no-key`, `gateway-no-token`, `gateway-token-leak`, `blocked-unauthorised` |
+| credentials | `credential-drills` | 14 | drill: `blocked-no-key`, `gateway-no-token`, `gateway-token-leak`, `blocked-unauthorised` |
 | credentials | `checkpoint-keys` | checked now | `traces/checkpoints/keys/checkpoint_ed.pk` and `checkpoint_slh.pk` committed (A4) |
 | execution | `factory-run` | 30 | a live factory `run.ended` |
-| execution | `limit-drills` | 14 | drill log: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend` |
+| execution | `limit-drills` | 14 | drill: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend` |
 | execution | `kill-switch` | 90 | a live `run.blocked` whose reason names the kill switch (phase 10) |
 | traceability | `factory-trace-archived` | 14 | an archived factory or heal trace (A3) |
 | traceability | `ci-trace` | 14 | a trace of kind `ci` (A1) |
@@ -1005,8 +1005,8 @@ Blocked; both are tests).
 | governance | `approval-binding` | 30 | `human.approved` with its `commit_id` (phase 10, M7) |
 | governance | `metrics-report` | 45 | online: the newest `factory-metrics` issue written by `github-actions[bot]`, from its creation (E5) |
 | recovery | `heal-loop` | 90 | a heal trace with `model.request`, then `pr.opened` (E1) |
-| recovery | `recovery-drills` | 14 | drill log: `trace-upload-lost`, `review-crash`, `claim-issue-unreadable`, `blocked-overlap-unreadable` |
-| reliability | `drill-suite` | 14 | drill log: "N passed, 0 failed" and the self-test noticing every broken workflow. Failed: otherwise |
+| recovery | `recovery-drills` | 14 | drill: `trace-upload-lost`, `review-crash`, `claim-issue-unreadable`, `blocked-overlap-unreadable` |
+| reliability | `drill-suite` | 14 | drill: "N passed, 0 failed" and the self-test noticing every broken workflow (in a drill trace, the heal trace drill's too). Failed: otherwise |
 | reliability | `scheduled-cleanup` | 8 | online: the newest completed scheduled `factory-cleanup.yml` run succeeded (E4). Failed: it did not |
 | hardware | `metal-trace` | 30 | a metal `gate.ran` (`metal-emit`) |
 | hardware | `metal-provenance` | 30 | that event with `device`, `board_revision`, `firmware`, `image_digest` recorded (phase 9, M5) |
@@ -1014,9 +1014,23 @@ Blocked; both are tests).
 | decisions | `heqk-decision` | checked now | ADR 0047's decision trace (phase 8, M4) |
 | (per type) | `type-eval` | 30 | the type's newest live eval `gate.ran` (Restricted allowance) |
 
-The table is `EXPIRY` at the top of `readiness.py`; `tests/test_readiness.py` fails when the two differ. A drill
-log is dated by its file's modification time and is `expired` once `.github/workflows/factory.yml` changed after
-it (git). The drill is local, so the monthly report (which has no drill log) always shows the drill checks missing.
+The table is `EXPIRY` at the top of `readiness.py`; `tests/test_readiness.py` fails when the two differ.
+
+**Where the drill checks read the drill (built 2026-12-16).** First the newest **drill trace** in the store: the
+nightly workflow's `drill` job runs `tools/factory/drill.sh` and `python3 -I tools/ci/heal/trace_drill.py` (the
+stand-ins for `gh`, `npm` and `claude`; no model, no secret, read-only token; 60-minute limit) and uploads the two
+logs as `nightly-drill`; the `traces` job turns them into a trace of that nightly run with
+`trace.py drill-emit --log drill.log --heal-log trace-drill.log --out DIR`, inside the `nightly-traces` artifact the
+weekly archive already collects. The trace is a `ci` run (correlation `commit:<sha>`, the drilled commit as the
+subject), producer `drill`, every event `provenance: observed`: `run.claimed` with `attrs.drilled_blobs` (the git
+blob ids of `factory.yml` and `autoheal.yml` the drill read), one `gate.ran` per scenario (actor
+`gate:drill:<scenario>`, or `gate:drill:heal/<scenario>`; `ok`/`failed`; substrate `host`), one per self-test
+(`drill:self-test`, `drill:heal/self-test`, with `noticed`/`tested`/`missed`), and `run.ended` (`ok` only when every
+scenario passed, both summaries were printed and every broken workflow was noticed). The evidence names the trace
+id and the scenario events. A drill trace is `expired` after 14 days, or as soon as `factory.yml` or
+`autoheal.yml` at HEAD is not the blob it names. A drill log given with `--drill-log` is read when there is no
+drill trace or the log is newer; it is dated by its file's modification time and is `expired` once
+`.github/workflows/factory.yml` changed after it (git).
 
 **How a claim job would read it (not wired yet; a later, reviewed workflow change):** run
 `python3 -I tools/factory/readiness.py check --offline --json` from the trusted checkout before the run is
