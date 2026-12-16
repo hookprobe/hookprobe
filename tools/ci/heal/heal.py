@@ -200,6 +200,16 @@ def render_prompt(decision, log_text, parts=None):
     return t
 
 
+def kill_switch_reason(env=None) -> str:
+    """tools/factory/run.py kill_switch: "" = an agent may start. If that module could not be loaded, a switch that
+    is set to anything but `on` is a refusal (fail closed)."""
+    env = os.environ if env is None else env
+    if FACTORY_RUN is not None:
+        return FACTORY_RUN.kill_switch(env)
+    raw = str(env.get("FACTORY_AGENTS") or "").strip().lower()
+    return "" if raw in ("", "on") else "kill switch: FACTORY_AGENTS is not on (tools/factory/run.py could not be loaded)"
+
+
 def gateway_config(env=None):
     """The optional model gateway, as tools/factory/gateway.py resolves it: {"on", "problem", ...}.
 
@@ -307,6 +317,12 @@ def autofix(decision, log_text, args, state, outdir):
     sent, made_from = heal_trace.context(jt, decision, parts, pf)
     if args.agent == "none":
         return {"status": "dry_run", "detail": f"prompt rendered: {pf}"}   # a dry run spends no attempt
+    # VAE v1 M6: the kill switch (vars.FACTORY_AGENTS), read again here, past triage, before an attempt is spent
+    # or a model is started. main() records the run.blocked (stopped_at kill_switch).
+    off = kill_switch_reason()
+    if off:
+        return {"status": "kill_switch", "detail": off + " (read again in the agent job, past triage: no model was "
+                                                         "started, no attempt spent)"}
     # The optional model gateway, checked before an attempt is spent: a configuration that is incomplete or
     # not valid starts no agent. It is never a reason to use the API key instead.
     gw = gateway_config() if args.agent == "claude" else {"on": False, "problem": ""}
@@ -531,7 +547,7 @@ def emit_gateway():
 
 # Outcomes in which no model was started: the agent job's trace says so with run.blocked.
 NO_MODEL = ("transient_cleared", "rerun_still_red_escalate", "escalated_to_human", "budget_exhausted",
-            "gateway_misconfigured", "dry_run")
+            "gateway_misconfigured", "dry_run", "kill_switch")
 
 
 def emit_status(statuses):
@@ -608,7 +624,8 @@ def main() -> int:
         else:
             r = {"status": "escalated_to_human", "detail": "classified as a decision, not a defect"}
         if r["status"] in NO_MODEL:
-            heal_trace.blocked(a.jt, r["status"], r.get("detail", ""), gate=d["gate"], local_signature=d["signature"])
+            heal_trace.blocked(a.jt, r["status"], r.get("detail", ""), gate=d["gate"], local_signature=d["signature"],
+                               **({"stopped_at": "kill_switch"} if r["status"] == "kill_switch" else {}))
         r.update(decision=d, ts=now())
         state.setdefault(d["signature"], {"attempts": 0, "history": []})["history"].append(
             {"ts": r["ts"], "status": r["status"]})
