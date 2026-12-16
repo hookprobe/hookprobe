@@ -26,10 +26,11 @@ A check marked "checked now" (EXPIRY None) is a property of the store computed o
 The state:
     Blocked     a `failed` check in security or evidence (the evidence itself cannot be trusted). No task type runs.
     Restricted  any check `missing`, `expired`, or `failed` elsewhere. Only the task types whose OWN evidence is
-                current may run: docs-fix, mc-ui-fix and cleanup each need a live gate.ran of their trusted
-                evaluation fixture (actor gate:eval:<type>, a verdict either way) younger than EXPIRY["type-eval"],
-                and their type file and fixture on disk; heal has no evaluation fixture, so never. "none" when
-                nothing qualifies.
+                current may run: docs-fix, mc-ui-fix, cleanup and heal each need a live gate.ran of their trusted
+                evaluation fixture (actor gate:eval:<type>, a verdict either way; `error` is none) younger than
+                EXPIRY["type-eval"],
+                and their files on disk (type_files: the type file and the fixture; heal, which is autoheal.yml's
+                and has no type file, its fixture and its seeded case). "none" when nothing qualifies.
     Ready       every check current. Every task type may run.
 
 Exit code: 0 Ready, 10 Restricted, 20 Blocked; 2 on bad arguments. A claim job would run `readiness.py check
@@ -116,7 +117,7 @@ DRILL_SETS = {
     "recovery-drills": ("trace-upload-lost", "review-crash", "claim-issue-unreadable", "blocked-overlap-unreadable"),
 }
 TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "heal")
-EVAL_TYPES = ("docs-fix", "mc-ui-fix", "cleanup")   # heal has no trusted evaluation fixture
+EVAL_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "heal")   # every type has a trusted evaluation fixture
 CURRENT, EXPIRED, MISSING, FAILED = "current", "expired", "missing", "failed"
 READY, RESTRICTED, BLOCKED = "Ready", "Restricted", "Blocked"
 EXIT = {READY: 0, RESTRICTED: 10, BLOCKED: 20}
@@ -754,16 +755,26 @@ CHECKS = {
 
 
 # ---------------------------------------------------------------- task types under Restricted
+def type_files(ev: Evidence, t: str) -> list:
+    """The files a task type's evidence needs on disk. A factory.yml type: its type file and its fixture. heal is
+    autoheal.yml's and has no type file (a types/heal.json would make `factory:heal` a label factory.yml claims): its
+    fixture (eval/heal.py) and the seeded case it judges (eval/heal_case/case.json)."""
+    fixture = os.path.join(ev.eval_dir, t.replace("-", "_") + ".py")
+    if t == "heal":
+        return [fixture, os.path.join(ev.eval_dir, "heal_case", "case.json")]
+    return [os.path.join(ev.types_dir, f"{t}.json"), fixture]
+
+
 def type_evidence(ev: Evidence) -> dict:
     """Per task type: may it run under Restricted, and why. Its own evidence: the newest live gate.ran of its
     trusted evaluation fixture (actor gate:eval:<type>, status ok or failed: a verdict either way shows the fixture
-    judging), younger than EXPIRY["type-eval"], and its type file and fixture on disk."""
+    judging; attrs.verdict `error`, a fixture that reached no verdict, never counts), younger than EXPIRY["type-eval"], and its files on disk (type_files)."""
     out = {}
     for t in TASK_TYPES:
         if t not in EVAL_TYPES:
             out[t] = {"allowed": False, "why": "no trusted evaluation fixture (autoheal.yml has none)"}
             continue
-        files = [os.path.join(ev.types_dir, f"{t}.json"), os.path.join(ev.eval_dir, t.replace("-", "_") + ".py")]
+        files = type_files(ev, t)
         absent = [_rel(f) for f in files if not os.path.isfile(f)]
         if absent:
             out[t] = {"allowed": False, "why": "not on disk: " + ", ".join(absent)}
@@ -771,6 +782,7 @@ def type_evidence(ev: Evidence) -> dict:
         gate = f"eval:{t}"
         best = _newest_live(ev, lambda e, p, tid: e["op"]["name"] == "gate.ran"
                             and e["op"]["status"] in ("ok", "failed")
+                            and (e.get("attrs") or {}).get("verdict") != "error"   # no verdict: the fixture crashed
                             and gate in (str((e.get("attrs") or {}).get("gate") or ""),
                                          str(e["actor"].get("id") or "")),
                             lambda e, p, tid: f"{_ev(e, p)}: {e['op']['status']} (job {e['producer']})")
