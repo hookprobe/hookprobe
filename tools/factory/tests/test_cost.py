@@ -392,6 +392,8 @@ class FakeGh:
             raise RuntimeError("gh api: HTTP 502")
         if "/pulls?state=open" in " ".join(args):   # gap O2: the claim reads the open pull requests; none here
             return ""
+        if "/actions/" in " ".join(args):   # M6: no factory or heal run in progress
+            return ""
         return "\n".join(json.dumps(c) for c in self.comments)
 
 
@@ -733,8 +735,9 @@ class Workflow(unittest.TestCase):
         env = next(st for st in j["steps"] if st.get("id") == "c")["env"]
         self.assertEqual(env["FACTORY_MAX_USD_PER_MONTH"], "${{ vars.FACTORY_MAX_USD_PER_MONTH }}")
         self.assertEqual(env["FACTORY_MAX_BUDGET_USD"], "${{ vars.FACTORY_MAX_BUDGET_USD }}")
-        # ADR 0084 P1: the claim also reads the open pull requests (the early overlap check), and nothing more
-        self.assertEqual(j["permissions"], {"contents": "read", "issues": "read", "pull-requests": "read"})
+        # ADR 0084 P1: the claim also reads the open pull requests (the early overlap check), and (VAE v1 M6) the
+        # runs in progress (the concurrency limit), and nothing more
+        self.assertEqual(j["permissions"], {"contents": "read", "issues": "read", "pull-requests": "read", "actions": "read"})
         self.assertNotIn("secrets.", json.dumps(j))
         self.assertIn("FACTORY_MAX_USD_PER_MONTH", self.text.split("\nname: factory", 1)[0])    # documented in the header
 

@@ -41,7 +41,7 @@ class Gh:
             raise RuntimeError("gh api: HTTP 502")
         if "/collaborators/" in path:
             return json.dumps({"permission": "write", "role_name": "write"})
-        if "issues/comments" in path:
+        if "issues/comments" in path or re.search(r"/issues/\d+/comments|/actions/", path):   # M6: none
             return ""
         if path.startswith("repos/o/r/pulls?state=open"):
             return "\n".join(json.dumps(p) for p in self.pulls)
@@ -331,7 +331,8 @@ class Permissions(unittest.TestCase):
 
     def test_the_claim_gains_exactly_pull_requests_read(self):
         j = self.doc["jobs"]["claim"]
-        self.assertEqual(j["permissions"], {"contents": "read", "issues": "read", "pull-requests": "read"})
+        # VAE v1 M6: and actions read, to count the factory and heal runs in progress (the concurrency limit)
+        self.assertEqual(j["permissions"], {"contents": "read", "issues": "read", "pull-requests": "read", "actions": "read"})
         env = next(st for st in j["steps"] if st.get("id") == "c")["env"]
         self.assertEqual(env["GH_TOKEN"], "${{ github.token }}")      # read-only scopes; never AUTOFIX_TOKEN
         self.assertNotIn("secrets.", json.dumps(j))

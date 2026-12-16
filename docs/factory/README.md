@@ -525,6 +525,10 @@ nothing leaves the machine.
 | `blocked-cap` | `blocked` | the run cap, read from earlier comments: no model call |
 | `blocked-kill-switch` | `blocked` | `vars.FACTORY_AGENTS=off`: stopped at `claim` before any API call (`run.blocked` `stopped_at: kill_switch`), no model call, no `npm`, no branch, no pull request, not counted |
 | `blocked-spend` | `blocked` | the dollar cap, heal and factory comments together: no model call |
+| `blocked-daily-cap` | `blocked` | today's recorded cost, heal and factory together, at `MAX_USD_PER_DAY` (50) while the month is under its cap: stopped at `claim` (`stopped_at: budget`), no model call, not counted (docs/factory/execution-policy.md) |
+| `blocked-concurrency` | `blocked` | two other runs hold a model (a factory run in its agent job, a heal run waiting for its review; one still in triage and one past its model jobs do not count): stopped at `claim` (`stopped_at: concurrency`), no model call, not counted |
+| `blocked-exhausted` | `blocked` | the issue's last counted run stopped at its turn limit: re-applying the label is refused at `claim` (`stopped_at: exhausted`), the comment names the override label `factory-rerun-exhausted`, no model call |
+| `exhausted-override` | `success` | the same issue with `factory-rerun-exhausted` added by a person: the run proceeds as `success` does |
 | `blocked-unauthorised` | `blocked` | a labeller with `read`: no model call |
 | `blocked-overlap` | `blocked` | the issue names no path; an open `factory/*` pull request on the file the patch changes: the late check, nothing pushed, the comment names it; the trace's `guard.checked` from `guard:overlap` is `blocked` with `prs: [41]` and the file (gap O3; in `success` it is `ok`, `result: pass`) |
 | `blocked-overlap-unreadable` | `blocked` | the issue names no path; the claim reads the pull request list, the late check's read of it fails: nothing pushed, `guard:overlap` says `unreadable` |

@@ -89,6 +89,13 @@ MAX_BUDGET_USD = 20.0
 HEAL_BUDGET_USD = 5.0                  # autoheal.yml HEAL_MAX_BUDGET_USD, the cap of one heal agent run (kept in step by a test)
 DEFAULT_MAX_USD_PER_MONTH = 300.0      # docs/factory/spend-estimate-2026-12.md, recommendation 1
 MAX_USD_PER_MONTH = 5000.0
+# VAE v1 M6 (docs/factory/execution-policy.md): the limits below are constants, set here and nowhere else.
+MAX_USD_PER_DAY = 50.0                 # recorded model cost of heal and factory runs together, per UTC day
+MAX_AGENT_RUNS_AT_ONCE = 2             # factory and heal runs past their claim with a model job not yet finished
+EXHAUSTED_OVERRIDE_LABEL = "factory-rerun-exhausted"   # a person's explicit "run it again" after a turn/tool-call limit
+AGENT_WORKFLOWS = ("factory.yml", "autoheal.yml")      # the workflows that start a model
+MODEL_JOBS = ("agent", "review")       # their jobs that hold a model credential
+GATE_JOBS = {"factory.yml": "claim", "autoheal.yml": "triage"}   # the job of each that decides whether a model starts
 # The words a comment must hold to be fetched at all; which comments COUNT is decided by exact lines.
 COMMENT_WORDS = ("factory-run", "autofix-attempt", "factory-cost")
 
@@ -97,6 +104,8 @@ COMMENTS_JQ = ('.[] | select((.body // "") | (' + " or ".join(f'contains("{w}")'
                "| {body, created_at, login: .user.login, type: .user.type}")
 PULLS_JQ = '.[] | {number, ref: .head.ref, repo: (.head.repo.full_name // "")}'
 PULL_FILES_JQ = ".[] | {filename, previous_filename}"
+RUNS_JQ = ".workflow_runs[] | {id, status}"
+JOBS_JQ = ".jobs[] | {name, status}"
 
 # Path overlap between open proposals (ADR 0084 D3). The branches the factory and the heal loop push.
 OVERLAP_PREFIXES = ("factory/", "autofix/")
@@ -730,6 +739,11 @@ def month_start(now: datetime.datetime = None) -> str:
     return now.strftime("%Y-%m-01T00:00:00Z")
 
 
+def day_start(now: datetime.datetime = None) -> str:
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return now.strftime("%Y-%m-%dT00:00:00Z")
+
+
 def count_runs(comments: list, since: str) -> int:
     """Pure. Runs started since `since` (ISO 8601, UTC): comments that the Actions bot wrote, created in the
     window, with the run marker alone on a line. A marker quoted inside other text, a longer marker that
@@ -857,6 +871,93 @@ def usd_cap_reason(spend: dict, limit: float) -> str:
             f"limit is the one set on the model key")
 
 
+def day_cap_reason(spend: dict, limit: float = MAX_USD_PER_DAY) -> str:
+    """"" while today's (UTC) recorded dollars are under `limit`; otherwise the reason a run is refused. `spend` is
+    month_spend over [day_start, now): the same recorded costs and the same rule for an unreported run as the
+    monthly cap."""
+    if spend["usd_capped"] < limit:
+        return ""
+    unrep = spend["heal"]["unreported"] + spend["factory"]["unreported"]
+    return (f"daily dollar cap reached: ${spend['usd_capped']:.2f} recorded today (UTC) across heal and factory "
+            f"runs ({unrep} run(s) reported no cost and are counted at their per-run cap), cap ${limit:.2f} "
+            f"(MAX_USD_PER_DAY in tools/factory/run.py); no model was started")
+
+
+# ---------------------------------------------------------------- an exhausted task is not re-run silently (M6)
+LIMIT_LINE_RX = re.compile(r"(?:turn limit|tool-call limit) \(\d+\):")
+STATE_LINE_RX = re.compile(r"\*\*Factory run `[^`]*`: (success|flawed|blocked|manual)\*\*")
+
+
+def fetch_issue_comments(repo: str, issue: int, gh_fn=None) -> list:
+    """The comments of issue `issue` that mention a marker word (as fetch_comments), all time. Read only."""
+    return json_stream((gh_fn or gh)("api", "--paginate", f"repos/{repo}/issues/{int(issue)}/comments?per_page=100",
+                                     "-q", COMMENTS_JQ))
+
+
+def exhausted_line(comments: list) -> str:
+    """Pure. The reason line of the issue's LAST counted factory run (a record comment the Actions bot wrote, the
+    run marker alone on a line) when that run ended `blocked` at its turn or tool-call limit; "" otherwise. A later
+    run (an override, say) that ended any other way clears it."""
+    last = None
+    for c in comments:
+        if c.get("login") != BOT_LOGIN or str(c.get("type")) != "Bot":
+            continue
+        lines = [ln.strip() for ln in str(c.get("body") or "").splitlines()]
+        if RUN_MARK in lines and (last is None or str(c.get("created_at") or "") >= str(last.get("created_at") or "")):
+            last = dict(c, lines=lines)
+    if last is None:
+        return ""
+    state = next((m.group(1) for m in map(STATE_LINE_RX.fullmatch, last["lines"]) if m), "")
+    hit = next((ln for ln in last["lines"] if LIMIT_LINE_RX.match(ln)), "")
+    return hit if state == "blocked" and hit else ""
+
+
+def issue_labels(issue: dict) -> set:
+    return {str((lb or {}).get("name") or "") for lb in (issue.get("labels") or []) if isinstance(lb, dict)}
+
+
+def exhausted_reason(issue: int, line: str) -> str:
+    return (f"issue #{int(issue)}: its last factory run stopped at a limit ({public(line, 160)}). Re-applying the "
+            f"label does not restart an exhausted task: narrow the issue, or add the label "
+            f"`{EXHAUSTED_OVERRIDE_LABEL}` to run it again as it is; no model was started")
+
+
+# ---------------------------------------------------------------- one limit across issues and signatures (M6)
+def agent_runs_busy(repo: str, gh_fn=None, own_run_id: str = "") -> list:
+    """Read only. ["<workflow>#<run id>"] of the OTHER runs of factory.yml and autoheal.yml that are in progress,
+    whose deciding job (claim, triage) has finished, and that have a model job (agent, review) not yet finished:
+    a run that holds, or is about to hold, a model. Raises when anything cannot be read or is not the expected
+    shape (the caller fails closed)."""
+    g, busy = gh_fn or gh, []
+    for wf in AGENT_WORKFLOWS:
+        for r in json_stream(g("api", "--paginate",
+                               f"repos/{repo}/actions/workflows/{wf}/runs?status=in_progress&per_page=100",
+                               "-q", RUNS_JQ)):
+            if not isinstance(r, dict) or type(r.get("id")) is not int or r["id"] <= 0:
+                raise ValueError("the workflow run list is not in the expected shape")
+            if str(r["id"]) == str(own_run_id or ""):
+                continue
+            jobs = json_stream(g("api", "--paginate", f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100",
+                                 "-q", JOBS_JQ))
+            if not all(isinstance(j, dict) and isinstance(j.get("name"), str) for j in jobs):
+                raise ValueError("the job list is not in the expected shape")
+            by = {j["name"]: str(j.get("status") or "") for j in jobs}
+            if by.get(GATE_JOBS[wf]) != "completed":
+                continue   # still deciding: its own claim counts this run when it does
+            if any(by.get(m, "completed") != "completed" for m in MODEL_JOBS):
+                busy.append(f"{wf}#{r['id']}")
+    return busy
+
+
+def concurrency_reason(busy: list, limit: int = MAX_AGENT_RUNS_AT_ONCE) -> str:
+    """"" while fewer than `limit` other agent runs are busy; otherwise the reason a run is refused."""
+    if len(busy) < limit:
+        return ""
+    return (f"concurrency limit reached: {len(busy)} factory/heal run(s) already hold or are about to hold a model "
+            f"({', '.join(busy[:5])}), at most {limit} at once (MAX_AGENT_RUNS_AT_ONCE in tools/factory/run.py); "
+            f"no model was started")
+
+
 def sender_may_run(repo: str, login: str, gh_fn=None) -> tuple:
     """(allowed, reason). The person who applied the label must hold write, maintain or admin on the
     repository. Anything else, an unreadable answer included, is a refusal."""
@@ -972,6 +1073,35 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         return stop("blocked", f"the monthly spend could not be established: {public(str(e), 200)}", "budget")
     if over:
         return stop("blocked", over, "budget")
+    # VAE v1 M6: the daily dollar cap, from the same recorded costs (the month's comments hold today's).
+    try:
+        today = month_spend(comments, day_start(now), None, run_caps(env))
+        budget.update(day_since=day_start(now), usd_today_capped=round(today["usd_capped"], 4),
+                      usd_day_cap=MAX_USD_PER_DAY)
+        over = day_cap_reason(today)
+    except Exception as e:  # noqa: BLE001
+        return stop("blocked", f"today's spend could not be established: {public(str(e), 200)}", "budget")
+    if over:
+        return stop("blocked", over, "budget")
+    # VAE v1 M6: a task whose last run stopped at its turn or tool-call limit is not restarted by re-applying the
+    # label, unless a person added EXHAUSTED_OVERRIDE_LABEL. Fail closed: unreadable comments are a refusal.
+    try:
+        line = exhausted_line(fetch_issue_comments(repo, issue["number"], gh_fn))
+    except Exception as e:  # noqa: BLE001
+        return stop("blocked", f"the issue's earlier runs could not be read: {public(str(e), 200)}", "exhausted")
+    if line:
+        facts.update(exhausted=line[:160], exhausted_override=EXHAUSTED_OVERRIDE_LABEL in issue_labels(issue))
+        if not facts["exhausted_override"]:
+            return stop("blocked", exhausted_reason(issue["number"], line), "exhausted")
+    # VAE v1 M6: at most MAX_AGENT_RUNS_AT_ONCE factory and heal runs hold a model at once. Fail closed.
+    try:
+        busy = agent_runs_busy(repo, gh_fn, (os.environ if env is None else env).get("GITHUB_RUN_ID", ""))
+    except Exception as e:  # noqa: BLE001
+        return stop("blocked", f"the runs in progress could not be counted: {public(str(e), 200)}", "concurrency")
+    facts.update(agent_runs_busy=busy, agent_runs_limit=MAX_AGENT_RUNS_AT_ONCE)
+    over = concurrency_reason(busy)
+    if over:
+        return stop("blocked", over, "concurrency")
     # Gap O2: one open proposal per issue. The open pull requests are read once, here, and the early overlap
     # check below uses the same list. A run for an issue that already has an open factory/<type>-<issue>-* pull
     # request of this repository stops before any model is started. A list that cannot be read is not "none":
@@ -2310,7 +2440,8 @@ def trace_claim(jt, event: dict, res: dict, facts: dict) -> None:
             jt.emit("budget.checked", "blocked" if at_budget else "ok", causation_id=cause,
                     attrs={**facts["budget"], "reason": res["reason"][:300] if at_budget else ""})
         if blocked:
-            extra = {k: facts[k] for k in ("overlap_pr", "overlap_prs", "overlap_files") if k in facts}
+            extra = {k: facts[k] for k in ("overlap_pr", "overlap_prs", "overlap_files", "exhausted",
+                                           "exhausted_override", "agent_runs_busy", "agent_runs_limit") if k in facts}
             if facts.get("issue_pr"):
                 extra.update(issue_pr=facts["issue_pr"], issue_prs=list(facts.get("issue_proposals") or []))
             if facts.get("early_overlap") in ("overlap", "unreadable"):

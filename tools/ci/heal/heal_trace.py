@@ -118,6 +118,8 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
         if str(out.get("open_pr") or "").isdigit():
             return "already_proposed", f"an open heal proposal for this signature exists: #{out['open_pr']}"
         return "proposals_unreadable", facts.get("refusal") or "the open pull requests could not be read"
+    if facts.get("concurrency"):   # triage_run.concurrency_allows (VAE v1 M6)
+        return "concurrency", facts.get("refusal") or "the concurrency limit does not allow an agent"
     if out.get("model_ok") != "true":
         return "gateway", facts.get("refusal") or "the model gateway variables were refused"
     if out.get("spend_ok") != "true":
@@ -159,7 +161,7 @@ def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt:
                  "default_branch_commit": out.get("is_default_branch") == "true",
                  "model_ok": out.get("model_ok"), "spend_ok": out.get("spend_ok")}
             b.update(facts.get("budget") or {})
-            held = why in ("exhausted", "spend", "gateway", "kill_switch")
+            held = why in ("exhausted", "spend", "gateway", "kill_switch", "concurrency")
             b["reason"] = reason if held else ""
             jt.emit("budget.checked", "blocked" if held else "ok", causation_id=cause, attrs=b)
         if why:
@@ -293,8 +295,9 @@ def heal_state(f: dict) -> tuple:
         if f.get("proposal_ok") == "false":
             return "escalated", "blocked", ("no agent: the open pull requests could not be read, so an open heal "
                                             "proposal for this signature could not be ruled out")
-        return "escalated", "blocked", ("no agent: the kill switch, the attempt budget, the commit, the monthly "
-                                        "dollar cap or the gateway variables (the triage events say which)")
+        return "escalated", "blocked", ("no agent: the kill switch, the attempt budget, the commit, the concurrency "
+                                        "limit, the monthly or daily dollar cap or the gateway variables (the triage "
+                                        "events say which)")
     if f.get("key_ok") != "true":
         return "escalated", "blocked", "no model credential: the heal loop stays triage and rerun"
     status = _one_line(f.get("heal_status"), 120) or "not reported"
