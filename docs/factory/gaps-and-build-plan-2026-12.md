@@ -51,7 +51,7 @@ Ids are stable; the plan in section 4 refers to them. "Buildable" means no event
 
 | Id | Gap | Evidence | Fix |
 |---|---|---|---|
-| B1 | **`metrics.py` undercounts heal runs.** It lists the newest 500 runs, then drops skipped ones. December already has 2,500 autoheal runs (132 successful), so the 2027-01-01 report would miss most of the month. | `metrics.py fetch` (`--limit 500`) | List per conclusion (or per day window) and paginate; test with a stand-in of more than 1,000 runs. **Must land before 2027-01-01.** |
+| B1 | ✅ **Fixed (#2491), proven 2026-12-16** against GitHub: autoheal runs 2026-12-01..16 listed = `total_count` for each conclusion (success 146/146, failure 0/0, cancelled 4/4; no duplicates, no problems; skipped runs are excluded by design). Was: **`metrics.py` undercounts heal runs.** It lists the newest 500 runs, then drops skipped ones. December already has 2,500 autoheal runs (132 successful), so the 2027-01-01 report would miss most of the month. | `metrics.py fetch` (`--limit 500`) | List per conclusion (or per day window) and paginate; test with a stand-in of more than 1,000 runs. **Must land before 2027-01-01.** |
 | B2 | Two tests break when a flawed, second-attempt or reconstructed trace is committed. | `test_metrics.py` asserts "Reconstructed traces: 1" and "N of N (100%)" | Compute both expectations from the files. |
 | B3 | 🟡 **CI half fixed 2026-12-16 (phase 7)**: `ci_to_cortex.py` removed; `ci.yml` and `nightly.yml` no longer run it (gate results are `trace.py ci-emit` traces). The `.claude/hooks/cortex-emit.sh` `ingest` half is the operator's (protected path). Was: stale consumer references: `ci_to_cortex.py` and `.claude/hooks/cortex-emit.sh` point at the removed `hookprobe-evidence` binary. | ADR 0085 context | Point them at the trace contract (phase 3) or say plainly that nothing consumes them. The `.claude/` half is a protected path: operator PR. |
 
@@ -111,11 +111,11 @@ The evidence shows these happened; the text says they have not:
 | Id | Gap |
 |---|---|
 | A1 | 🟡 **Partly built 2026-12-15; CI, nightly, arm-gates, build-heqk (QEMU), release and metal emit traces from 2026-12-16** (ADR 0085 A2.1, A2.2, A2.3, A2.5): `attrs.subject` and the `change:`/`commit:` correlations, `trace.py ci-emit`, `trace.py metal-emit`, `trace.py release-emit` (the candidate's `artifact.built`, each hash checked against its file), `trace.py release-signed` (the operator's offline `artifact.signed`, committed as `docs/factory/traces/releases/<tag>/signed.jsonl`) and `trace.py lineage` (see [README](README.md#one-trace-identity-adr-0085-a2)). build-heqk's QEMU job is recorded as gate `g2v` with no substrate claim (it runs `validate.sh` without g2's performance ratchet, D9). CI traces archived weekly from 2026-12-16 (`archive.py collect --ci` in `factory-archive.yml`: pushes to main, the last ci.yml and build-heqk.yml run of each merged pull request, every nightly, arm-gates, release and metal run, parts merged into one trace per run; not yet seen live). The session hook (A2.4, decision D12 option a) **built 2026-12-16, in review as an operator pull request**: `.claude/hooks/session_trace.py` on `SessionStart`, `PostToolUse` Bash and `SessionEnd` writes `session.started`/`session.changed`/`session.ended` (ids, shas, paths, pull request numbers and times only) to the git-ignored `.claude/cortex/sessions/`, and `trace.py session-ref` prints the `Session trace:` line a pull request body carries (`lineage` marks it `referenced`, or `observed` with `--sessions`). Still to come: a real release and signing seen end to end, a real session-written change followed by `lineage`, and the retirement of `ci_to_cortex.py` (B3). Was: no common trace identity across sessions, ordinary CI, nightly, QEMU, metal, release and signing (review gap A/B) |
-| A2 | 🟡 **ADR 0088 accepted 2026-12-15 (#2510); proof of concept (D4) merged 2026-12-16 (#2516); the operator's review of the reconstruction is D4's gate**: `tools/factory/decisions.py reconstruct --adr 0084` → [`decisions/adr-0084/`](decisions/adr-0084/README.md) (59 events, valid; the acceptance names `person:homepods` and the merge of #2337). No decision provenance: proposal, alternatives, evidence, objections, revisions, the person's acceptance, supersession (review P0) |
+| A2 | 🟡 **ADR 0088 accepted 2026-12-15 (#2510); proof of concept (D4) merged 2026-12-16 (#2516); the operator's review of the reconstruction (D4's gate) was the merge of #2516; producers built on it since: #2534, #2535; a heqk decision (ADR 0047) reconstructed in #2541**: `tools/factory/decisions.py reconstruct --adr 0084` → [`decisions/adr-0084/`](decisions/adr-0084/README.md) (59 events, valid; the acceptance names `person:homepods` and the merge of #2337). No decision provenance: proposal, alternatives, evidence, objections, revisions, the person's acceptance, supersession (review P0) |
 | A3 | 🟡 **Built 2026-12-15, not yet live**: the weekly archive pull request (`.github/workflows/factory-archive.yml`, `tools/factory/archive.py`, ADR 0085 A1.1) keeps `trace.jsonl` and `files/` under `docs/factory/traces/archive/`. Was: no durable evidence: traces and `files/` expire after 90 days; long-term copies are hand-committed and lack `files/` |
 | A4 | No signed checkpoints: a hash chain detects edits, not a wholesale replacement of both trace and digest. **Built 2026-12-15** (ADR 0085 A1.2): `heqk-sign checkpoint-keygen/-sign/-verify` (own key, context `HOOKPROBE-FACTORY-CHECKPOINT-v1`) and `tools/factory/checkpoint.py build/verify/chain`; see [traces/checkpoints/README.md](traces/checkpoints/README.md). Still to come: the operator's offline key (public keys committed to `traces/checkpoints/keys/`) and the first signed checkpoint |
-| A5 | No cross-trace lineage: decision → implementation → test → release is not queryable |
-| A6 | No cross-run explorer: the view is one run at a time |
+| A5 | 🟡 **Built 2026-12-16 (#2534)**: `trace.py lineage --decision`, decision traces archived weekly; not yet seen live. Was: no cross-trace lineage: decision → implementation → test → release is not queryable |
+| A6 | 🟡 **Built 2026-12-16 (#2535)**: `view.py index DIR... --render` and `view.py decision`, checked on the committed traces; seen live once rendered over the archive. Was: no cross-run explorer: the view is one run at a time |
 
 ---
 
@@ -225,17 +225,19 @@ records that exist rather than inventing them.
 
 ## 6. Status and remaining plan (2026-12-16)
 
-Phases 0–4 are built and merged (phase 3: #2512, #2519, #2520, #2525, #2526; the session hook is the last piece and
-is a `.claude/` pull request for the operator; phase 4: ADR 0088 and its proof of concept, #2510, #2516). What is
-left, re-checked against `main` on 2026-12-16:
+Phases 0–4 are built and merged (phase 3: #2512, #2519, #2520, #2525, #2526, and the session hook #2532 with its fix
+#2536; phase 4: ADR 0088 and its proof of concept, #2510, #2516). Phases 5a, 5b, 6 and 7 are built and merged too
+(#2534, #2535, #2533, #2531; reconciled 2026-12-16, below). A session trace is local and git-ignored: it is
+**not** an archived execution trace, and counts only when a PR body's `Session trace:` line is confirmed with
+`lineage --sessions` (`referenced` otherwise). What is left, re-checked against `main` on 2026-12-16:
 
 | Group | Gaps | State | What closes them |
 |---|---|---|---|
 | Built, not yet seen live | S1, S3, O2, O3, O5, O6, A1 (the CI traces), A3, A4 | code on `main`, drilled or tested | a real event; **phase 6** detects it instead of a person reading logs |
 | Waits on an event | E1–E5 | nothing to build | the event; phase 6 records when it happened |
-| Buildable now | B3 (the schema-1 Cortex feed `ci_to_cortex.py` still runs in `ci.yml` g1 and `nightly.yml`; ADR 0085 A2.2 says `ci-emit` replaces it) | open | **phase 7** |
+| Buildable now | B3 (the schema-1 Cortex feed `ci_to_cortex.py` still runs in `ci.yml` g1 and `nightly.yml`; ADR 0085 A2.2 says `ci-emit` replaces it) | ✅ built: CI half #2531 (merged); the hook half #2539 (`.claude/`, the operator's review). The lesson events stay a separate local stream (`out/ci/cortex-events.jsonl`, schema 1) that only `lessons.py` reads | **phase 7** |
 | Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | A5 built 2026-12-16 (phase 5a: `trace.py lineage --decision`, decision traces archived weekly), not yet seen live; A6 and D5 built 2026-12-16 (phase 5b: `view.py index DIR... --render`, `view.py decision`), checked on the committed traces in headless Chromium | **phase 5a, 5b** below |
-| Operator | S4 (token scope), ADR 0088 open items 1–2, O4's live proof (re-label an issue that has an open proposal), the checkpoint key and first signature (A4), the history rewrite of three co-author lines, the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
+| Operator | S4 (token scope: checklist in its row), ADR 0088 open items 1–2 (answered in ADR 0088 A1, #2538, proposed), O4's live proof (re-label an issue that has an open proposal; proof defined in its row), the checkpoint key and first signature (A4; format hardened in #2543, runbook in the README), the history rewrite of **five** co-author lines (#2428, #2437, #2464, #2471, #2477; runbook prepared outside the repository, dry run proven), the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
 
 ### Phase 6 — liveness: detect "seen live" from the record (S1 … A4, E1–E5)
 **Built 2026-12-16** (`tools/factory/liveness.py check`, section 7 of the monthly report; see the
@@ -325,3 +327,50 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
   - The monthly report shows it. The claim job reading it is a later, reviewed workflow change.
 
 **Order:** 8, 9, 10 and 12 can be built now in parallel; 11 waits for 10's kill switch, so a canary can be stopped.
+
+### The second assessment (2026-12-16, at `c61e3577e`), checked
+
+It was written against main after #2535 and is mostly current. Each point, checked against main:
+
+- **The archive has never run (its M1).** True until 2026-12-16. It was then run by hand for 2026-12-14..15
+  (run 49809300444), rather than waiting for the schedule. Its PR is the operator's to merge; the explorer is then
+  rendered over it, and the first checkpoint signed (#2543, runbook).
+- **One complete change, end to end (its M2).** This is M2's acceptance in the table above. It needs the archive
+  merged, then one session-made PR (with its `Session trace:` line) through CI, QEMU and merge, and then
+  `lineage --pr N --sessions`.
+- **S1, S3, S4 (its M3).**
+  - **S1:** its residual stays explicit (row S1): the judge protects the evaluation verdict, not the gate job's
+    own result.
+  - **S3:** liveness reports "not observable from the record". **New: phase 13**, an independent tool-permission
+    probe. A dedicated job runs the factory author's exact tool settings and asks for paths outside the
+    worktree (`/proc/self/environ`, `$HOME`, `..`). It records each attempt as `{path class, allowed or denied,
+    mechanism}`, never contents. It starts the real model, so it runs only when the operator triggers it; its cost
+    is counted.
+  - **S4:** the operator's check (row S4).
+- **Decision provenance (its M4).**
+  - Its recommendations match ADR 0088 A1 (#2538): the deny-list stays outside the repository; decisions are ADR
+    only.
+  - Alternatives and objections are not inferred from prose (unchanged).
+  - **New acceptance, phase 14:** a real ADR revision is written with two alternatives, an objection, admitted
+    evidence and the operator's acceptance by merge. Its decision page must show each, with the right provenance.
+    This needs `decisions.py emit` (ADR 0088 D3.2), which is not built yet.
+- **B1, B3 (its M5).** Both are done: B1 is proven against `total_count` (row B1), and B3's CI half is merged with
+  its hook half in #2539.
+- **The heal loop (its M6).** E1 waits on a real failure. **New: phase 15**, a controlled failure drill run by the
+  operator. A disposable branch carries a deliberately failing non-production check. It runs heal end to end
+  (signature, lessons, agent repair, judge, isolated gates, review, draft PR, the person's decision, archive)
+  and is kept out of `main`.
+- **Change contracts (its new capability).** Accepted as a direction: **phase 16**, a versioned, machine-readable
+  contract per change class (documentation, Mission Control UI, heqk kernel, shipping/release, architectural
+  decision). It names the evidence required, is attached to the trace, and the explorer shows required against
+  shown. The specification is written after the archive, the signature and the end-to-end proofs, as the
+  assessment says, so it does not displace them.
+
+**Order now:**
+1. The archive PR merged.
+2. The checkpoint key and first signature.
+3. One end-to-end change.
+4. Phases 13 and 15 (operator-triggered, cost counted).
+5. Phases 9, 10 and 12 (being built).
+6. Phases 14 and 16.
+
