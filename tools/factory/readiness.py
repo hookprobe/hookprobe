@@ -243,7 +243,8 @@ class Evidence:
         for p in paths:
             try:
                 lines = tr.read_lines(p)
-                bad = tr.validate(lines)
+                # an `incomplete:` note is an honest gap (ADR 0085 D8), not an invalid trace
+                bad = [x for x in tr.validate(lines) if not str(x).startswith("incomplete:")]
             except (OSError, ValueError, UnicodeDecodeError) as e:
                 bad = [f"cannot read: {type(e).__name__}"]
             if bad:
