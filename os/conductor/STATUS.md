@@ -150,9 +150,14 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 - A reference job on the CM5 under the `kqf` kernels, three cores: about 71 s for the explainer and 58 s for
   an investigation, about 125 ms per answer token (before #2475).
 - #2475 (2026-12-15) puts an answer token's attention on every serving core, exact. Expected on the CM5:
-  attention about 20 ms per answer token (from 27.4), an answer token about 118 ms. **Not measured on the
-  device yet.** HomePods runs the `[P-model-prof]` row on three cores; the two model headers it needs are on
-  fortress001 since 2026-12-15 18:52Z (KR-12).
+  attention about 20 ms per answer token (from 27.4), an answer token about 118 ms. **Measured 2026-12-16
+  (HomePods, `[P-model-prof]`, three cores, HRL model, answer byte-identical): not met.** Attention 32.5 ms
+  per answer token, an answer token 146.7 ms, the job 93.1 s. Every stage is slower than the row of
+  2026-12-08 (the matrix stages 98.6 ms against 87.6, a prompt pass 918.5 ms against 669), so the two rows
+  were not taken under the same conditions and this one cannot show what #2475 did. Open: the job's flags and
+  the image's load (asked of HomePods), then one-core and three-core rows in one image.
+- **The 71 s and 58 s above are from an idle bench image.** No job has been timed while the storage service
+  walks the disk; HomePods runs that row after their task #19 (the engine in the shipping start path).
 - Model files are packed and accepted under the HRL label only (#2449, #2455, #2461).
 
 ### 7.5 Decisions that wait for the operator, added since section 5
@@ -161,7 +166,6 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 9. A cryptographic review of `seal`.
 10. An owner command to change the snapshot schedule (a new stored field).
 11. The decisions the client application waits for (ADR 0083).
-12. The longest lock a device may put on a snapshot it takes. Proposed and built in a draft PR (2026-12-16):
-    30 days from the node's clock (`hsp_core::DEVICE_LOCK_MAX`), the lock of a scheduled snapshot. The value is
-    the operator's; the PR is merged when the operator names it.
+12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
+    (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.
 
