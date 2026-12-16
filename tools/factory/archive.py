@@ -3,10 +3,11 @@
 """The factory trace archive (ADR 0085 Amendment A1.1) and the person's merge (A1.3, gap O5).
 
     archive.py window [--since D] [--until D]           the week to collect (default: the seven days before today)
-    archive.py collect --since D --until D --out DIR [--repo R]
+    archive.py collect --since D --until D --out DIR [--repo R] [--ci/--no-ci]
                                                          read-only: every completed factory.yml / autoheal.yml run
                                                          created in [since, until] (UTC days), its published trace
-                                                         checked and copied into DIR, one index line per run
+                                                         checked and copied into DIR, one index line per run; and
+                                                         (--ci, the default) the CI traces A2.2 keeps (below)
     archive.py decisions --out DIR [--repo R]            read-only: for each archived run whose pull request was
                                                          merged or closed, one human.merged / human.closed event in
                                                          an append.jsonl beside the trace (written once per trace)
@@ -38,7 +39,17 @@ bytes match its name, it is one an event names, and it fits the caps (FILES_PER_
 is listed as `not_archived` with the reason. Runs already archived (by trace id, under ARCHIVE) and the traces a
 person committed by hand under docs/factory/traces/ are skipped.
 
-Read-only towards GitHub: `gh api` GETs, `gh run download` and `gh pr view`, through tools/factory/metrics.py's
+CI traces (ADR 0085 A2.2, A2.3): the traces `trace.py ci-emit` / `metal-emit` publish from ci.yml, nightly.yml,
+arm-gates.yml, release.yml and metal.yml (CI_WORKFLOWS). The retention rule: every completed release, metal,
+nightly and arm-gates run created in the window; ci.yml runs of event `push` on main created in the window; and,
+for each pull request merged in the window, only the LAST completed ci.yml `pull_request` run on its head commit.
+The CI runs of an unmerged pull request are never archived (they expire after 90 days with their artifacts). The
+parts of one run (one trace.jsonl per job or results file, all with the run's trace id) are read from its
+artifacts (regular files only, no link, PART_DEPTH deep, TRACE_CAP) and merged as `trace.py merge` does into one
+trace.jsonl, with no files/; a run whose parts do not merge into a valid trace is archived as it is, its problems
+named. At most CI_PER_WEEK CI traces per collection; the rest are listed `not_archived` (cap).
+
+Read-only towards GitHub: `gh api` GETs, `gh pr list` (merged pull requests), `gh run download` and `gh pr view`, through tools/factory/metrics.py's
 exhaustive listing (list_runs). No model, no write; the pull request is opened by the workflow
 (.github/workflows/factory-archive.yml), not here.
 """
@@ -369,8 +380,10 @@ def run_facts(repo: str, rid, gh) -> dict:
 
 
 def collect(since: str, until: str, out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE,
-            traces_dir: str = HAND_TRACES, env=None, say=print, checkpoints_dir: str = None) -> dict:
-    """List, download, check and copy. Returns {"index": [lines], "skipped": [...], "listing": [problems]}."""
+            traces_dir: str = HAND_TRACES, env=None, say=print, checkpoints_dir: str = None, ci: bool = False,
+            ci_cap: int = None) -> dict:
+    """List, download, check and copy. Returns {"index": [lines], "skipped": [...], "listing": [problems]}.
+    ci: also the CI traces (collect_ci, A2.2's retention rule); the CLI turns it on by default (--ci/--no-ci)."""
     m = _metrics()
     tr = _trace()
     gh = gh or m.run_cmd
@@ -428,12 +441,261 @@ def collect(since: str, until: str, out_dir: str, repo: str, gh=None, archive_di
                     line["path"] = f"{ARCHIVE_REL}/{facts['month']}/{tid}/"
                 index.append(line)
                 shutil.rmtree(dest, ignore_errors=True)
+        if ci:
+            collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing,
+                       known_archived | known_hand, sealed, env, say, CI_PER_WEEK if ci_cap is None else ci_cap)
     for p in listing:
         index.append({"entry": "listing", "problem": p[:300]})
     _write_index(out_dir, index)
     for s in skipped:
         say(f"archive: skipped run {s['run']} ({s['workflow']}): {s['why']} ({s['trace_id']})")
     return {"index": index, "skipped": skipped, "listing": listing}
+
+
+# ---------------------------------------------------------------- CI traces (A2.2, A2.3)
+# The workflows whose runs publish envelope traces written by `trace.py ci-emit` / `metal-emit`, and the artifacts
+# that hold them (each artifact may hold several trace.jsonl, one per job or results file: the parts of one run).
+CI_WORKFLOWS = {
+    "release.yml": ("release-gates",),
+    "metal.yml": ("metal-g6",),
+    "ci.yml": ("gates-g0", "gates-g1", "gates-g3", "gates-g4-sbom"),
+    "nightly.yml": ("nightly-traces",),
+    "arm-gates.yml": ("arm-gates",),
+}
+CI_KIND = {"metal.yml": "metal"}       # every other one is a `ci` run (release.yml's gates are ci-emit too)
+CI_PR_WORKFLOW = "ci.yml"              # pushes to main, and the last run of each merged pull request
+CI_MAIN = "main"
+CI_PER_WEEK = 400                      # CI traces archived per collection; beyond it, `not_archived: cap`
+PART_DEPTH = 4                         # how deep under an artifact a trace.jsonl is looked for
+PARTS_MAX = 32                         # trace.jsonl files read per run
+CI_RUNS_JQ = ('{total: .total_count, runs: [.workflow_runs[] | {id, status, conclusion, event, head_sha, head_branch, '
+              'created_at, pull_requests: [.pull_requests[]?.number]}]}')
+ARTS_JQ = "[.artifacts[] | {name, expired}]"
+MERGED_JSON = "number,headRefOid,mergedAt"
+MERGED_LIMIT = 1000
+TS_RX = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+
+
+def list_ci_runs(repo: str, wf: str, query: str, start, end, gh, problems: list) -> list:
+    """Every completed run of `wf` matching `query` (extra &key=value filters), created in [start, end] when they
+    are given: [{id, event, head_sha, head_branch, created_at, conclusion, pull_requests}]. As metrics.list_runs:
+    a window at the listing cap is halved, and a listing that does not match total_count is a problem, never a
+    silent undercount."""
+    m = _metrics()
+    created = f"&created={start.strftime(m.STAMP)}..{end.strftime(m.STAMP)}" if start is not None else ""
+    q = f"repos/{repo}/actions/workflows/{wf}/runs?status=completed{query}{created}&per_page="
+    where = f"{wf}{query}{created}"
+    try:
+        total = int(json.loads(gh(["gh", "api", q + "1", "-q", ".total_count"]) or b"null"))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, TypeError) as e:
+        problems.append(f"{where}: total_count not read ({type(e).__name__})")
+        return []
+    if total == 0:
+        return []
+    if total >= m.LIST_CAP:
+        if start is None or end <= start:
+            problems.append(f"{where}: total_count {total} reaches the listing cap of {m.LIST_CAP}")
+            return []
+        mid = (start + (end - start) // 2).replace(microsecond=0)
+        return (list_ci_runs(repo, wf, query, start, mid, gh, problems)
+                + list_ci_runs(repo, wf, query, mid + datetime.timedelta(seconds=1), end, gh, problems))
+    try:
+        pages = m._pages(gh(["gh", "api", "--paginate", q + "100", "-q", CI_RUNS_JQ]).decode("utf-8", "replace"))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+        problems.append(f"{where}: listing failed ({type(e).__name__}); total_count {total}")
+        return []
+    out, got = [], set()
+    for page in pages:
+        for r in (page.get("runs") or []) if isinstance(page, dict) else []:
+            if not isinstance(r, dict) or r.get("status") != "completed" or r.get("id") in got:
+                continue
+            got.add(r.get("id"))
+            out.append(r)
+    if len(out) != total:
+        problems.append(f"{where}: listed {len(out)} of total_count {total}")
+    return out
+
+
+def merged_prs(repo: str, since: str, until: str, gh, problems: list) -> list:
+    """[(number, head sha)] of the pull requests merged in [since, until] (read-only search)."""
+    try:
+        raw = gh(["gh", "pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:{since}..{until}",
+                  "--json", MERGED_JSON, "--limit", str(MERGED_LIMIT)])
+        prs = json.loads(raw)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, TypeError) as e:
+        problems.append(f"merged pull requests {since}..{until}: not listed ({type(e).__name__})")
+        return []
+    if not isinstance(prs, list):
+        problems.append(f"merged pull requests {since}..{until}: not a list")
+        return []
+    if len(prs) >= MERGED_LIMIT:
+        problems.append(f"merged pull requests {since}..{until}: {len(prs)} reach the listing limit of {MERGED_LIMIT}")
+    out = []
+    for p in prs:
+        n = p.get("number") if isinstance(p, dict) else None
+        sha = p.get("headRefOid") if isinstance(p, dict) else None
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0 or not isinstance(sha, str) or not SHA_RX.match(sha):
+            problems.append("a merged pull request without a usable number or head commit was listed; ignored")
+            continue
+        out.append((n, sha))
+    return sorted(set(out))
+
+
+def ci_candidates(repo: str, start, end, gh, listing: list, index: list) -> list:
+    """A2.2's retention rule, as [(workflow, run, subject)]: every completed release / metal / nightly / arm-gates
+    run created in the window; ci.yml runs of event `push` on main created in the window; and, for each pull request
+    merged in the window, only the LAST completed ci.yml `pull_request` run on its head commit (whenever it ran).
+    The CI runs of a pull request that was not merged are never kept (they expire with their artifacts).
+    In the order the cap (CI_PER_WEEK) spends: release, metal, nightly, the merged pull requests' runs (the CI gates
+    of a change), ci.yml pushes to main, then arm-gates (one run per push to main, as ci.yml)."""
+    def every(wf, query=""):
+        return [(wf, r, {"commits": [r["head_sha"]] if SHA_RX.match(str(r.get("head_sha"))) else [], "pr": None})
+                for r in list_ci_runs(repo, wf, query, start, end, gh, listing)
+                if not query or (r.get("event") == "push" and r.get("head_branch") == CI_MAIN)]
+    res = every("release.yml") + every("metal.yml") + every("nightly.yml")
+    for n, sha in merged_prs(repo, start.date().isoformat(), end.date().isoformat(), gh, listing):
+        runs = [r for r in list_ci_runs(repo, CI_PR_WORKFLOW, f"&event=pull_request&head_sha={sha}", None, None, gh,
+                                        listing)
+                if r.get("event") == "pull_request" and r.get("head_sha") == sha
+                and (not r.get("pull_requests") or n in r["pull_requests"])]
+        if not runs:
+            index.append({"entry": "ci_missing", "pr": n, "head_sha": sha,
+                          "reason": "no completed ci.yml pull_request run on its head commit"})
+            continue
+        last = max(runs, key=lambda r: (str(r.get("created_at")), r.get("id") if isinstance(r.get("id"), int) else 0))
+        res.append((CI_PR_WORKFLOW, last, {"commits": [sha], "pr": n}))
+    return res + every(CI_PR_WORKFLOW, f"&event=push&branch={CI_MAIN}") + every("arm-gates.yml")
+
+
+def trace_parts(root: str) -> tuple:
+    """([(relative path, lines)], [{"name", "reason"}]): every trace.jsonl under root (at most PART_DEPTH deep,
+    PARTS_MAX of them), regular files only, no link, each under TRACE_CAP and all together under TRACE_CAP."""
+    parts, refused, total = [], [], 0
+    if os.path.islink(root) or not os.path.isdir(root):
+        return parts, refused
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        rel_dir = os.path.relpath(dirpath, root)
+        depth = 0 if rel_dir == "." else len(rel_dir.split(os.sep))
+        for d in sorted(dirnames):
+            if os.path.islink(os.path.join(dirpath, d)):
+                refused.append({"name": os.path.relpath(os.path.join(dirpath, d), root).replace(os.sep, "/")[:120],
+                                "reason": "a link; not followed"})
+        dirnames[:] = sorted(d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))) \
+            if depth < PART_DEPTH else []
+        for fn in sorted(filenames):
+            if fn != "trace.jsonl":
+                continue
+            p = os.path.join(dirpath, fn)
+            rel = os.path.relpath(p, root).replace(os.sep, "/")[:120]
+            if len(parts) >= PARTS_MAX:
+                refused.append({"name": rel, "reason": f"more than {PARTS_MAX} parts"})
+                continue
+            try:
+                data = _read_regular(p, TRACE_CAP)
+            except (Refused, OSError) as e:
+                refused.append({"name": rel, "reason": f"not read: {e}"})
+                continue
+            if total + len(data) > TRACE_CAP:
+                refused.append({"name": rel, "reason": f"the parts together are over the {TRACE_CAP}-byte cap"})
+                continue
+            total += len(data)
+            parts.append((rel, [ln for ln in data.decode("utf-8", "replace").split("\n") if ln.strip()]))
+    return sorted(parts, key=lambda x: x[0]), refused
+
+
+def archive_ci_run(dl: str, out_dir: str, tid: str, month: str, budget: dict, env=None) -> dict:
+    """The parts of one CI run (every trace.jsonl under dl), merged as `trace.py merge` does into one trace and
+    archived through archive_run (validated, its trace id checked, never repaired; no files/: a CI trace names no
+    stored artifact). A part that was refused leaves the trace incomplete: archived_invalid, the part named."""
+    tr = _trace()
+    parts, refused = trace_parts(dl)
+    if not parts:
+        return {"status": "no_trace", "parts": 0, "not_archived": refused,
+                "problems": ["no trace.jsonl in the run's artifacts (before tracing, expired, or none published)"]
+                + [f"{r['name']}: {r['reason']}" for r in refused]}
+    merged = tr.merge_lines(lines for _, lines in parts)
+    src = os.path.join(dl, ".merged")
+    os.makedirs(src)
+    with open(os.path.join(src, "trace.jsonl"), "wb") as f:
+        f.write(("\n".join(merged) + "\n").encode("utf-8"))
+    rec = archive_run(src, out_dir, tid, month, budget, env)
+    rec["parts"] = len(parts)
+    rec["not_archived"] = refused + rec["not_archived"]
+    if refused and rec["status"] in ("archived", "archived_invalid"):
+        rec["status"] = "archived_invalid"
+        rec["problems"] = [f"incomplete: part {r['name']} not read ({r['reason']})" for r in refused] + rec["problems"]
+    return rec
+
+
+def run_artifacts(repo: str, rid: int, gh):
+    """The names of a run's unexpired artifacts (one read-only listing, so a run that published none costs one call,
+    not one download attempt per name), or None when the listing could not be read (then every name is tried)."""
+    try:
+        raw = gh(["gh", "api", f"repos/{repo}/actions/runs/{int(rid)}/artifacts?per_page=100", "-q", ARTS_JQ])
+        arts = json.loads(raw)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, TypeError):
+        return None
+    if not isinstance(arts, list):
+        return None
+    return {a["name"] for a in arts if isinstance(a, dict) and isinstance(a.get("name"), str) and not a.get("expired")}
+
+
+def collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing, known, sealed, env, say, cap) -> None:
+    """The CI traces of the window (ci_candidates), downloaded artifact by artifact (read-only), merged per run and
+    archived under <YYYY-MM>/<trace id>/trace.jsonl with an index line of kind `ci` or `metal`."""
+    tr = _trace()
+    budget, taken, done = {"total": 0}, 0, set()
+    for wf, r, subject in ci_candidates(repo, start, end, gh, listing, index):
+        rid = r.get("id")
+        if not isinstance(rid, int) or isinstance(rid, bool) or rid <= 0:
+            listing.append(f"{wf}: a run id that is not a positive integer was listed; ignored")
+            continue
+        tid = tr.trace_id(repo, rid)
+        if tid in done:
+            continue
+        done.add(tid)
+        if tid in known:
+            skipped.append({"trace_id": tid, "run": rid, "workflow": wf, "why": "already archived"})
+            continue
+        created = str(r.get("created_at") or "")
+        line = {"entry": "run", "kind": CI_KIND.get(wf, "ci"), "trace_id": tid, "run": rid, "workflow": wf,
+                "event": str(r.get("event") or "")[:40], "subject": subject, "artifact": list(CI_WORKFLOWS[wf]),
+                "status": None, "problems": [], "not_archived": []}
+        if not TS_RX.match(created):
+            line.update(status="no_run_facts", problems=["created_at is not a time"])
+            index.append(line)
+            continue
+        month = created[:7]
+        line.update(month=month, created_at=created,
+                    conclusion=r.get("conclusion") if isinstance(r.get("conclusion"), str) else None)
+        if month in sealed:
+            line.update(status="not_archived", problems=[CHECKPOINTED.format(month)])
+            index.append(line)
+            continue
+        if taken >= cap:
+            line.update(status="not_archived", problems=[f"over the cap of {cap} CI traces per collection"],
+                        not_archived=[{"name": "trace.jsonl", "reason": "cap"}])
+            index.append(line)
+            continue
+        dl = os.path.join(tmp, f"ci-{rid}")
+        missing = []
+        present = run_artifacts(repo, rid, gh)
+        for i, name in enumerate(CI_WORKFLOWS[wf]):
+            if present is not None and name not in present:
+                missing.append(name)      # not published, or expired: no download is tried
+                continue
+            try:
+                gh(["gh", "run", "download", str(rid), "--repo", repo, "-n", name, "-D", os.path.join(dl, str(i))])
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+                missing.append(name)
+        line["artifacts_missing"] = missing
+        line.update(archive_ci_run(dl, out_dir, tid, month, budget, env))
+        if line["status"] in ("archived", "archived_invalid"):
+            taken += 1
+            line["path"] = f"{ARCHIVE_REL}/{month}/{tid}/"
+        index.append(line)
+        shutil.rmtree(dl, ignore_errors=True)
+    say(f"archive: {taken} CI trace(s) archived (cap {cap})")
 
 
 def _write_index(out_dir: str, lines: list) -> None:
@@ -760,12 +1022,16 @@ def pr_body(src: str, date: str) -> str:
     decs = [d for d in idx if d.get("entry") == "decision"]
     lst = [d for d in idx if d.get("entry") == "listing"]
     held = [d for d in idx if d.get("entry") == "decision_not_written"]
-    out = [f"Factory trace archive for the week ending {_cell(date, 10)} (ADR 0085 Amendment A1.1, A1.3), written by "
-           "`.github/workflows/factory-archive.yml` from the runs' published `factory-trace` / `heal-trace` artifacts. "
+    no_ci = [d for d in idx if d.get("entry") == "ci_missing"]
+    ci = [d for d in runs if d.get("kind") in ("ci", "metal")]
+    out = [f"Factory trace archive for the week ending {_cell(date, 10)} (ADR 0085 Amendment A1.1, A1.3, A2.2), written "
+           "by `.github/workflows/factory-archive.yml` from the runs' published `factory-trace` / `heal-trace` artifacts "
+           "and the CI, nightly, arm-gates, release and metal trace artifacts (pushes to main, the last CI run of each "
+           "merged pull request, every nightly, arm-gates, release and metal run). "
            "Read-only collection; checked again by a trusted copy of `tools/factory/archive.py` before this commit. "
            "Not auto-merged: a person reviews and merges it.", "",
-           f"Runs: {len(runs)} listed; {sum(1 for d in runs if d.get('status') == 'archived')} archived valid, "
-           f"{sum(1 for d in runs if d.get('status') == 'archived_invalid')} archived with problems, "
+           f"Runs: {len(runs)} listed ({len(ci)} CI); {sum(1 for d in runs if d.get('status') == 'archived')} archived "
+           f"valid, {sum(1 for d in runs if d.get('status') == 'archived_invalid')} archived with problems, "
            f"{sum(1 for d in runs if d.get('status') not in ('archived', 'archived_invalid'))} not archived. "
            f"Decisions: {len(decs)}.", ""]
     if runs:
@@ -776,7 +1042,8 @@ def pr_body(src: str, date: str) -> str:
             if len(na) > 3:
                 shown += f" (+{len(na) - 3})"
             probs = "; ".join(str(p) for p in d.get("problems") or [])
-            out.append(f"| {_cell(d.get('run'))} | {_cell(d.get('workflow'))} | `{_cell(d.get('trace_id'), 40)}` | "
+            wf = d.get("workflow") if not d.get("event") else f"{d.get('workflow')} ({d.get('event')})"
+            out.append(f"| {_cell(d.get('run'))} | {_cell(wf)} | `{_cell(d.get('trace_id'), 40)}` | "
                        f"{_cell(d.get('status'))} | {_cell(d.get('files', 0))} ({_cell(d.get('files_bytes', 0))} B) | "
                        f"{_cell(shown, 200) or 'none'} | {_cell(probs, 200) or 'none'} |")
         out.append("")
@@ -789,6 +1056,9 @@ def pr_body(src: str, date: str) -> str:
     if held:
         out += ["Decisions not appended:", ""] + [f"- `{_cell(d.get('trace_id'), 40)}` (PR #{_cell(d.get('pr'))}): "
                                                   f"{_cell(d.get('reason'), 200)}" for d in held] + [""]
+    if no_ci:
+        out += ["Merged pull requests with no CI run to keep:", ""] + [
+            f"- PR #{_cell(d.get('pr'))}: {_cell(d.get('reason'), 200)}" for d in no_ci] + [""]
     if lst:
         out += ["Listing problems (the listing may be incomplete):", ""] + [f"- {_cell(d.get('problem'), 300)}" for d in lst] + [""]
     return "\n".join(out)[:60000] + "\n"
@@ -806,6 +1076,8 @@ def main(argv=None) -> int:
     cp.add_argument("--until", required=True)
     cp.add_argument("--out", required=True)
     cp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
+    cp.add_argument("--ci", action=argparse.BooleanOptionalAction, default=True,
+                    help="also the CI, nightly, arm-gates, release and metal traces (A2.2's retention rule)")
     dp = sub.add_parser("decisions")
     dp.add_argument("--out", required=True)
     dp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
@@ -827,15 +1099,22 @@ def main(argv=None) -> int:
             print(f"{since} {until}")
             return 0
         if a.cmd == "collect":
-            res = collect(a.since, a.until, a.out, a.repo)
+            res = collect(a.since, a.until, a.out, a.repo, ci=a.ci)
             runs = [d for d in res["index"] if d["entry"] == "run"]
             for d in runs:
-                print(f"archive: run {d['run']} ({d['workflow']}) {d['trace_id']}: {d['status']}"
+                print(f"archive: run {d['run']} ({d['workflow']}{' ' + d['event'] if d.get('event') else ''}) "
+                      f"{d['trace_id']}: {d['status']}"
                       + (f", {d.get('files', 0)} file(s), {len(d['not_archived'])} not archived" if 'files' in d else "")
                       + (f"; {d['problems'][0]}" if d["problems"] else ""))
             for p in res["listing"]:
                 print(f"archive: incomplete listing: {p}")
-            print(f"archive: {len(runs)} run(s) in the index, {len(res['skipped'])} skipped as already kept")
+            for d in res["index"]:
+                if d["entry"] == "ci_missing":
+                    print(f"archive: merged PR #{d['pr']}: {d['reason']}")
+            ci_runs = [d for d in runs if d.get("kind") in ("ci", "metal")]
+            print(f"archive: {len(runs)} run(s) in the index ({len(ci_runs)} CI, "
+                  f"{sum(d['status'] in ('archived', 'archived_invalid') for d in ci_runs)} CI trace(s) archived), "
+                  f"{len(res['skipped'])} skipped as already kept")
             return 0
         if a.cmd == "decisions":
             got = decisions(a.out, a.repo)

@@ -845,9 +845,15 @@ def merge(files) -> list:
     """The lines of several producer files as one trace, ordered by (occurred_at, producer, seq), duplicate
     event ids dropped (the first copy is kept). Lines are kept byte for byte so every chain still verifies. A line
     that is not a readable event is kept, at the end, for the validator to report: nothing is dropped silently."""
+    return merge_lines(read_lines(path) for path in files)
+
+
+def merge_lines(parts) -> list:
+    """merge(), over lines already read: one list of lines per producer file (tools/factory/archive.py reads the
+    parts itself, refusing links and oversize files)."""
     good, bad, seen = [], [], set()
-    for path in files:
-        for raw in read_lines(path):
+    for lines in parts:
+        for raw in lines:
             try:
                 ev = json.loads(raw)
                 key = _merge_key(ev)
