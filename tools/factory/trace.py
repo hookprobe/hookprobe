@@ -26,9 +26,13 @@ the schema-1 projection, and a read-only reconstruction of a past run from GitHu
     trace.py release-signed --name N --sha256 H --key-id K... --signature-digest sha256:H... --login L --run-id N
                   --repo R --sha S [--tag T] --out FILE  the operator, offline, after signing: one artifact.signed
                                                          (person:<login>) in the release run's trace; signs nothing
-    trace.py lineage (--commit SHA | --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--json]
-                                                         read-only: the chain of one change (A2.5), each link
-                                                         observed, reconstructed or missing
+    trace.py lineage (--commit SHA | --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--sessions DIR]
+                  [--json]                               read-only: the chain of one change (A2.5), each link
+                                                         observed, reconstructed or missing (the session link:
+                                                         referenced unless --sessions holds a matching trace)
+    trace.py session-ref --session-dir .claude/cortex/sessions (--latest | --trace-id T)
+                                                         the `Session trace: session:<id> sha256:<head>` line of a
+                                                         local session trace (A2.4), for a pull request body
 
 What a job of a live run uses (T1: .github/workflows/factory.yml). Each writes `<dir>/<job>.jsonl`, the job's
 span id in `<dir>/<job>.span`, any problem in `<dir>/<job>.problems`, and stored artifacts in `<dir>/files/`
@@ -80,13 +84,15 @@ EVENT_NAMES = (
     "pr.opened", "human.merged", "human.closed",
     "budget.checked", "lesson.proposed", "trace.incomplete",
     "artifact.built", "artifact.signed",
+    # A2.4 (D12 option a): an operator's Claude Code session, recorded on the operator's machine only
+    "session.started", "session.changed", "session.ended",
     # ADR 0088 D1: decision provenance (how a decision was made), all with attrs.decision_id and attrs.provenance
     "decision.opened", "alternative.proposed", "evidence.admitted", "experiment.completed", "objection.raised",
     "decision.revised", "decision.accepted", "decision.rejected", "decision.superseded",
 )
 OP_STATUSES = ("started", "ok", "failed", "blocked", "skipped", "unknown", "not_recorded")
 ACTOR_KINDS = ("job", "agent", "reviewer", "guard", "gate", "person", "bot")
-RUN_KINDS = ("factory", "heal", "ci", "metal", "release", "decision")
+RUN_KINDS = ("factory", "heal", "ci", "metal", "release", "decision", "session")
 JOB_KINDS = ("factory", "heal")   # the kinds a factory.yml / autoheal.yml job (JobTrace) is
 JOB_RUN_KINDS = JOB_KINDS         # the same: the kinds a workflow job emits (job-start / emit / job-end)
 CREDENTIAL_SCOPES = ("api_key", "gateway")
@@ -126,12 +132,16 @@ PRODUCER_RX = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 UTC_RX = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$")
 # A2.1: a pull request run is `change:<pr>`, a push run `commit:<full sha>` (ci, metal and release runs).
 CHANGE_RX = re.compile(r"^(change:[1-9][0-9]{0,8}|commit:[0-9a-f]{40})$")
+# A2.4: a session is `session:<16 hex>`, the first 16 hex of sha256("hookprobe-session:" + Claude Code's session id)
+# (.claude/hooks/session_trace.py): the raw session id never leaves the hook.
+SESSION_CORR_RX = re.compile(r"^session:[0-9a-f]{16}$")
 DECISION_ID_RX = re.compile(r"^(adr:[0-9]{4}(/[A-Za-z0-9][A-Za-z0-9.-]{0,15})?|decision:[0-9]+)$")
 CORRELATION_RX = {"factory": re.compile(r"^issue:[0-9]+$"), "heal": re.compile(r"^signature:\S+$"),
-                  "ci": CHANGE_RX, "metal": CHANGE_RX, "release": CHANGE_RX, "decision": DECISION_ID_RX}
+                  "ci": CHANGE_RX, "metal": CHANGE_RX, "release": CHANGE_RX, "decision": DECISION_ID_RX,
+                  "session": SESSION_CORR_RX}
 CORRELATION_FORM = {"factory": "issue:<n>", "heal": "signature:<s>", "ci": "change:<pr> or commit:<sha>",
                     "metal": "change:<pr> or commit:<sha>", "release": "change:<pr> or commit:<sha>",
-                    "decision": "adr:<NNNN>, adr:<NNNN>/<amendment> or decision:<issue>"}
+                    "decision": "adr:<NNNN>, adr:<NNNN>/<amendment> or decision:<issue>", "session": "session:<16 hex>"}
 # A2.1 the join key: attrs.subject of run.claimed, {commits: [full sha, at most SUBJECT_MAX], pr: int >= 1 | null}.
 # Optional on a factory or heal run, required on the kinds A2 added (their run.claimed says what they are about).
 SUBJECT_FIELDS = ("commits", "pr")
@@ -145,6 +155,15 @@ SUBSTRATE_UNCLAIMED = "substrate_unclaimed"
 ARTIFACT_BUILT_FIELDS = ("name", "sha256", "size")
 ARTIFACT_SIGNED_FIELDS = ("name", "sha256", "key_ids", "signatures")
 HEX64_RX = re.compile(r"^[0-9a-f]{64}$")
+# A2.4: the session events. What they may hold is closed: ids, shas, paths, pull request numbers, counts (times are
+# the envelope's). Never a prompt, the conversation, tool output, a command line, a diff or file contents.
+SESSION_EVENTS = ("session.started", "session.changed", "session.ended")
+SESSION_ATTRS = {"session.started": ("session", "repository"),
+                 "session.changed": ("commit", "paths", "paths_count", "pr"),
+                 "session.ended": ("commits", "prs")}
+SESSION_PATHS_MAX = 200
+SESSION_PATH_CAP = 400
+REPO_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 LOGIN_RX = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 # A heal run (T3, .github/workflows/autoheal.yml): its type, and the failure signature it is correlated by
 # (tools/ci/heal/classify.py: `<category>-<12 hex>`, or `unknown-<gate>`).
@@ -472,6 +491,48 @@ def _artifact_signed(where: str, attrs: dict, actor: dict) -> list:
     return out
 
 
+def _session_event(where: str, name: str, run: dict, attrs: dict) -> list:
+    """A2.4: a session run holds only session events, each with its closed set of attrs."""
+    if run["kind"] != "session":
+        return [f"{where}: {name} belongs to a run of kind session (A2.4)"] if name in SESSION_EVENTS else []
+    if name not in SESSION_EVENTS:
+        return [f"{where}: a session run holds only {', '.join(SESSION_EVENTS)} (A2.4)"]
+    extra = sorted(set(attrs) - set(SESSION_ATTRS[name]))
+    if extra:
+        return [f"{where}: {name} may hold only attrs.{', attrs.'.join(SESSION_ATTRS[name])}; not "
+                f"{', '.join(extra)} (A2.4: never the conversation, prompts, tool output or file contents)"]
+    out = []
+    if name == "session.started":
+        if attrs.get("session") != run["correlation_id"].split(":", 1)[1]:
+            out.append(f"{where}: session.started attrs.session must be the id of correlation_id")
+        rp = attrs.get("repository")
+        if not (isinstance(rp, str) and (rp == NOT_RECORDED or REPO_RX.match(rp))):
+            out.append(f"{where}: session.started attrs.repository must be OWNER/NAME or {NOT_RECORDED}")
+    elif name == "session.changed":
+        has_c, has_p = "commit" in attrs, "pr" in attrs
+        if has_c == has_p:
+            out.append(f"{where}: session.changed names one commit (attrs.commit) or one pull request (attrs.pr)")
+        elif has_c:
+            if not isinstance(attrs["commit"], str) or not SHA_RX.match(attrs["commit"]):
+                out.append(f"{where}.attrs.commit: must be a full sha (40 lower-case hex)")
+            ps, n = attrs.get("paths"), attrs.get("paths_count")
+            if not isinstance(ps, list) or len(ps) > SESSION_PATHS_MAX or not all(
+                    isinstance(x, str) and 0 < len(x) <= SESSION_PATH_CAP for x in ps):
+                out.append(f"{where}.attrs.paths: must be a list of at most {SESSION_PATHS_MAX} paths")
+            elif not _is_int(n) or n < len(ps):
+                out.append(f"{where}.attrs.paths_count: must be an integer >= the number of paths listed")
+        else:
+            if "paths" in attrs or "paths_count" in attrs:
+                out.append(f"{where}: session.changed of a pull request names no paths")
+            if not _is_int(attrs["pr"]) or attrs["pr"] < 1:
+                out.append(f"{where}.attrs.pr: must be a positive integer")
+    else:
+        for k in SESSION_ATTRS[name]:
+            if not _is_int(attrs.get(k)) or attrs[k] < 0:
+                out.append(f"{where}.attrs.{k}: must be an integer >= 0")
+    return out
+
+
 def load_deny(path: str) -> list:
     """ADR 0088 D2: the operator's deny-list of confidential topics, keywords only, one per line (`#` comments).
     Where it lives is an open operator item: it is passed in, never committed with the tools."""
@@ -704,6 +765,7 @@ def event_problems(ev, where: str = "event", deny=None) -> list:
         out.append(f"{where}: attrs.substrate and attrs.{SUBSTRATE_UNCLAIMED} together: a claim or none")
     if name == "run.claimed" and r["kind"] in SUBJECT_REQUIRED_KINDS and "subject" not in attrs:
         out.append(f"{where}: run.claimed of a {r['kind']} run without attrs.subject (A2.1)")
+    out += _session_event(where, name, r, attrs)
     if name == "artifact.built":
         out += _artifact_built(where, attrs)
     if name == "artifact.signed":
@@ -2188,11 +2250,90 @@ SESSION_LINE_RX = re.compile(r"^\s*(?:[-*]\s*)?Session trace:\s*(session:[A-Za-z
                              re.M)
 SQUASH_RX = re.compile(r"\(#([1-9][0-9]{0,8})\)\s*$")
 OBSERVED, RECONSTRUCTED, MISSING = "observed", "reconstructed", "missing"
+REFERENCED = "referenced"    # A2.4: the pull request body names a session, and no session trace was read to check it
 LINKS = ("session", "run", "pr", "ci-host", "ci-qemu", "merge", "post-merge", "metal", "release-artifacts",
          "release-signature")
 LINK_TITLE = {"session": "session", "run": "factory or heal run", "pr": "pull request", "ci-host": "CI gates (host)",
               "ci-qemu": "CI gates (QEMU)", "merge": "merge (human.merged)", "post-merge": "runs on the merge commit",
               "metal": "metal runs", "release-artifacts": "release artifacts", "release-signature": "release signature"}
+
+
+# ---------------------------------------------------------------- sessions (ADR 0085 A2.4, D12 option a)
+SESSION_PRODUCER = "session"
+SESSION_TYPE = "claude-code"
+SESSION_ACTOR = {"kind": "agent", "id": "claude-code"}
+SESSION_FILE = "trace.jsonl"
+
+
+def session_id(raw: str) -> str:
+    """The session's id in every record: 16 hex of sha256("hookprobe-session:" + Claude Code's session id). The raw
+    id is never written."""
+    return hashlib.sha256(f"hookprobe-session:{raw}".encode()).hexdigest()[:16]
+
+
+def session_trace_id(sid: str) -> str:
+    return "trc_" + hashlib.sha256(f"session:{sid}".encode()).hexdigest()[:32]
+
+
+def session_run(sid: str) -> dict:
+    return {"kind": "session", "type": SESSION_TYPE, "attempt": 1, "correlation_id": f"session:{sid}"}
+
+
+def _session_files(sessions_dir: str) -> list:
+    """[(trace id, path)] of every <sessions_dir>/trc_*/trace.jsonl (links refused)."""
+    out = []
+    if not sessions_dir or not os.path.isdir(sessions_dir):
+        return out
+    for d in sorted(os.listdir(sessions_dir)):
+        p = os.path.join(sessions_dir, d, SESSION_FILE)
+        if TRACE_ID_RX.match(d) and not os.path.islink(os.path.join(sessions_dir, d)) and os.path.isfile(p) \
+                and not os.path.islink(p):
+            out.append((d, p))
+    return out
+
+
+def session_ref(sessions_dir: str, tid: str = None) -> str:
+    """The line for a pull request body, `Session trace: session:<id> sha256:<head>`, of the latest session trace
+    (by modification time) or of trace `tid`. Raises ValueError when there is none or it does not validate."""
+    files = _session_files(sessions_dir)
+    if tid is not None:
+        files = [(t, p) for t, p in files if t == tid]
+    if not files:
+        raise ValueError("no session trace" + (f" {tid}" if tid else "") + f" under {sessions_dir}")
+    t, path = max(files, key=lambda tp: os.path.getmtime(tp[1]))
+    lines = read_lines(path)
+    probs = validate(lines)
+    if probs:
+        raise ValueError(f"session trace {t} does not validate: {probs[0]}")
+    corr = json.loads(lines[0])["run"]["correlation_id"]
+    if not SESSION_CORR_RX.match(corr):
+        raise ValueError(f"trace {t} is not a session trace")
+    return f"Session trace: {corr} {head_digest(lines)}"
+
+
+def find_session(sessions_dir: str, corr: str, head: str):
+    """The local session trace a `Session trace:` line names: the trace whose correlation is `corr` and one of whose
+    prefixes (its first N lines) has head digest `head` (the trace grows after the line is written). None when no
+    trace has that id; else {trace_id, line (N or None), valid (the prefix validates), commits, prs}."""
+    for t, path in _session_files(sessions_dir):
+        try:
+            lines = read_lines(path)
+            first = json.loads(lines[0]) if lines else {}
+        except (OSError, ValueError):
+            continue
+        if (first.get("run") or {}).get("correlation_id") != corr:
+            continue
+        h, n = hashlib.sha256(), None
+        for i, ln in enumerate(lines, 1):
+            h.update((("\n" if i > 1 else "") + ln).encode("utf-8"))
+            if "sha256:" + h.hexdigest() == head:
+                n = i
+                break
+        evs = [json.loads(x) for x in lines[:n]] if n else []
+        ch = [e.get("attrs") or {} for e in evs if (e.get("op") or {}).get("name") == "session.changed"]
+        return {"trace_id": t, "line": n, "valid": bool(n) and not validate(lines[:n]),
+                "commits": [a["commit"] for a in ch if "commit" in a], "prs": [a["pr"] for a in ch if "pr" in a]}
+    return None
 
 
 def squash_pr(subject: str):
@@ -2332,10 +2473,13 @@ def _short(tid: str) -> str:
     return tid[:16]
 
 
-def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=None, git=None, ref="origin/main") -> dict:
+def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=None, git=None, ref="origin/main",
+            sessions_dir=None) -> dict:
     """The chain of one change (A2.5), each link observed, reconstructed or missing, from the traces alone plus
     git for the squash-merge join (`git` None: no git). Nothing is inferred to fill a gap: a link no record shows
-    is `missing`, with what was looked for."""
+    is `missing`, with what was looked for. The session link (A2.4) is `referenced` when the pull request body
+    names a session and no session trace confirms it; `observed` only when `sessions_dir` holds that session's
+    trace and a valid prefix of it has the head the line states."""
     traces = {tid: summarize(tid, evs) for tid, evs in load_traces(archive_dir, traces_dir).items()}
     notes, joins = [], []
     commit = commit.lower() if commit else None
@@ -2399,8 +2543,26 @@ def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=Non
     # session (A2.4: only the reference in the pull request body crosses into the public record)
     m = SESSION_LINE_RX.search(pr_body or "")
     if m:
-        put("session", OBSERVED, f"{m.group(1)} {m.group(2)[:19]}… (referenced in the pull request body; the "
-                                 "session trace stays on the operator's machine)")
+        ref_txt = f"{m.group(1)} {m.group(2)[:19]}… (referenced in the pull request body"
+        found = find_session(sessions_dir, m.group(1), m.group(2)) if sessions_dir else None
+        if not sessions_dir:
+            put("session", REFERENCED, ref_txt + "; no session trace read (--sessions): the session trace stays on "
+                                                 "the operator's machine)")
+        elif found is None:
+            put("session", REFERENCED, ref_txt + f"; no session trace with that id under {sessions_dir})")
+        elif not found["line"]:
+            put("session", REFERENCED, ref_txt + f"; session trace {_short(found['trace_id'])} has that id, but no "
+                                                 "prefix of it has that head)")
+        elif not found["valid"]:
+            put("session", REFERENCED, ref_txt + f"; session trace {_short(found['trace_id'])}, its first "
+                                                 f"{found['line']} line(s) do not validate)")
+        else:
+            named = (f"; it records PR #{pr}" if pr is not None and pr in found["prs"] else
+                     f"; it does not record PR #{pr}" if pr is not None else "")
+            put("session", OBSERVED, f"{m.group(1)}: session trace {_short(found['trace_id'])}, the head of its "
+                                     f"first {found['line']} line(s), {len(found['commits'])} commit(s) and "
+                                     f"{len(found['prs'])} pull request(s) recorded{named}",
+                [found["trace_id"]])
     else:
         put("session", MISSING, "not referenced" + ("" if pr_body is not None else " (no --pr-body given)"))
     # the factory or heal run that opened the pull request
@@ -2696,10 +2858,25 @@ def main(argv=None) -> int:
     lp.add_argument("--archive", default=ARCHIVE_DIR, help="archived traces, any depth (default: %(default)s)")
     lp.add_argument("--traces", default=TRACES_DIR, help="hand-committed traces, top level (default: %(default)s)")
     lp.add_argument("--pr-body", help="the pull request body, for its `Session trace:` line")
+    lp.add_argument("--sessions", help="the local session traces (.claude/cortex/sessions): a referenced session is "
+                                       "observed only when its trace is here and its head matches")
     lp.add_argument("--ref", default="origin/main", help="where squash merges are looked for (default: %(default)s)")
     lp.add_argument("--no-git", action="store_true", help="no squash-merge join through git")
     lp.add_argument("--json", action="store_true")
+    srp = sub.add_parser("session-ref", help="the `Session trace:` line of a local session trace (A2.4), for a pull "
+                                             "request body")
+    srp.add_argument("--session-dir", required=True, help="the session traces (.claude/cortex/sessions)")
+    sq = srp.add_mutually_exclusive_group(required=True)
+    sq.add_argument("--latest", action="store_true", help="the session trace written last")
+    sq.add_argument("--trace-id")
     a = ap.parse_args(argv)
+    if a.cmd == "session-ref":
+        try:
+            print(session_ref(a.session_dir, None if a.latest else a.trace_id))
+        except (ValueError, OSError) as e:
+            print(f"FAIL: session-ref: {e}", file=sys.stderr)
+            return 2
+        return 0
     if a.cmd in ("ci-emit", "metal-emit"):
         fn = ci_emit if a.cmd == "ci-emit" else metal_emit
         fn(a.src, a.out, repo=a.repo, run_id=a.run_id, sha=a.sha, pr=a.pr, workflow=a.workflow)
@@ -2745,7 +2922,7 @@ def main(argv=None) -> int:
                 print(f"FAIL: lineage: cannot read {a.pr_body}: {e}", file=sys.stderr)
                 return 2
         res = lineage(commit=commit, pr=a.pr, archive_dir=a.archive, traces_dir=a.traces, pr_body=body,
-                      git=None if a.no_git else _git_default, ref=a.ref)
+                      git=None if a.no_git else _git_default, ref=a.ref, sessions_dir=a.sessions)
         sys.stdout.write(json.dumps(res, indent=1, sort_keys=True) + "\n" if a.json else lineage_text(res))
         return 0
     if a.cmd in ("job-start", "job-end", "emit"):
