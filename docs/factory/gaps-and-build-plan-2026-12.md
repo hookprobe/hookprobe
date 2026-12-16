@@ -349,6 +349,10 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     scheduled cleanup run, metal trace and provenance (phase 9), and ADR 0047's decision trace (phase 8). Task
     types that may run under Restricted: docs-fix, mc-ui-fix, cleanup (each fixture's last live result,
     2026-12-14/15, within 30 days); heal may not (it has no evaluation fixture).
+- **Phase 14 (M4, its prerequisite).** `decisions.py emit` (ADR 0088 D3.2) **built 2026-12-16**: the decision
+  record `docs/factory/decisions/adr-NNNN/record.json` as observed events, merged into the revision's decision
+  trace by the weekly archive when `FACTORY_DENYLIST_FILE` is set (a one-line workflow change, the operator's);
+  never an acceptance; refused without a deny-list. The acceptance waits on a real ADR revision written with it.
 
 **Order:** 8, 9, 10 and 12 can be built now in parallel; 11 waits for 10's kill switch, so a canary can be stopped.
 
