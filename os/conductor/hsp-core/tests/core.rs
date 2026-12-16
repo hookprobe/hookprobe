@@ -1232,3 +1232,172 @@ fn a_core_is_started_in_place() {
     let r = n.call(&dev(1), 0, &req(msg::RESUME_TRANSFER, 901, 1, &[(0, V::U(b.u(0))), (1, V::B(b.b(1)))]), &[]).0;
     assert_eq!(r.error, code::BAD_TRANSFER);
 }
+
+impl Looped {
+    /// As [`Node::call`], but from the `fail`-th block the engine misses in this call on, the device does not
+    /// answer (a metadata block has two copies, so one lost read is not seen; a device that is away is).
+    /// Returns the answer and how many blocks the call missed.
+    fn call_with_a_read_lost(&mut self, who: &Who, msg: &[u8], fail: usize) -> (Ans, usize) {
+        let (mut out, mut data_out) = (vec![0u8; 65_536], vec![0u8; 4 << 20]);
+        let mut misses = 0;
+        let r = loop {
+            match self.core.handle(&mut self.fs, who, 0, msg, &[], &mut out, &mut data_out) {
+                Ok(r) => break r,
+                Err(Wait) => {
+                    let cache = self.fs.dev_mut();
+                    while let Some(q) = cache.next_request() {
+                        match q {
+                            Request::Write(n, d) => {
+                                let d = *d;
+                                self.disk.write(n, &d).unwrap()
+                            }
+                            Request::Flush(_) => self.disk.flush().unwrap(),
+                        }
+                        cache.done();
+                    }
+                    let missing: Vec<u64> = cache.missing().iter().copied().filter(|m| *m != u64::MAX).collect();
+                    for n in missing {
+                        if misses >= fail {
+                            cache.fail(n, hpsf::IoError::Unavailable);
+                        } else {
+                            let mut b = [0u8; BLOCK];
+                            self.disk.read(n, &mut b).unwrap();
+                            cache.fill(n, &b);
+                        }
+                        misses += 1;
+                    }
+                }
+            }
+        };
+        self.serve();
+        (parse(&out[..r.len]), misses)
+    }
+
+    /// The generation of object `id` of namespace 1 as a node finds it after losing power now (0: none).
+    fn on_disk(&mut self, id: u64) -> u64 {
+        self.serve();
+        let bitmap = Box::leak(vec![0u64; hpsf::Space::words(DISK as u64)].into_boxed_slice());
+        let node = Box::leak(Box::new([0u8; BLOCK]));
+        let mut fs = Fs::mount(self.disk.clone(), bitmap, node).unwrap();
+        fs.object((1 << 32) | id).unwrap().map_or(0, |i| i.generation)
+    }
+}
+
+/// A read the device did not answer for, at every place in a delete and in a commit: the command is refused
+/// `UNAVAILABLE`, the client sends it again, and what it is then told is what the disk holds.
+#[test]
+fn a_command_refused_half_way_and_sent_again_answers_what_the_disk_holds() {
+    let who = dev(1);
+    // A delete.
+    let mut refused = 0;
+    for fail in 0.. {
+        let mut l = looped();
+        for id in 1..=12 {
+            assert_eq!(upload(&mut l, &who, 1, id, 0, &[chunk(2, id as u8)], b"m").error, 0);
+        }
+        l.serve();
+        l.fs.dev_mut().forget();
+        let del = req(msg::DELETE_OBJECT, 9, 1, &[(0, V::U(5)), (1, V::U(1))]);
+        let (a, misses) = l.call_with_a_read_lost(&who, &del, fail);
+        if fail >= misses {
+            assert!(refused > 0, "no read was lost in any run: the test shows nothing");
+            break;
+        }
+        if a.error != 0 {
+            assert_eq!(a.error, code::UNAVAILABLE, "lost read {fail}");
+            refused += 1;
+            let (again, _) = l.call_with_a_read_lost(&who, &del, usize::MAX);
+            assert_eq!(again.error, 0, "lost read {fail}: sent again");
+        }
+        assert_eq!(l.on_disk(5), 0, "lost read {fail}: the delete was answered and the disk still has the object");
+    }
+    // A commit.
+    let mut refused = 0;
+    for fail in 0.. {
+        let mut l = looped();
+        for id in 1..=12 {
+            assert_eq!(upload(&mut l, &who, 1, id, 0, &[chunk(2, id as u8)], b"m").error, 0);
+        }
+        let c = chunk(2, 77);
+        let (a, _) = l.call(&who, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(5)), (1, V::U(1)), (2, V::U(1))]), &[]);
+        let (t, token) = (a.u(0), a.b(1));
+        assert_eq!(l.call(&who, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(0))]), &c).0.error, 0);
+        l.serve();
+        l.fs.dev_mut().forget();
+        let commit = req(msg::COMMIT_OBJECT, 3, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::Hashes(vec![sha(&c)])), (3, V::B(b"n".to_vec())), (4, V::U(5)), (5, V::U(1))]);
+        let (a, misses) = l.call_with_a_read_lost(&who, &commit, fail);
+        if fail >= misses {
+            assert!(refused > 0, "no read was lost in any run: the test shows nothing");
+            break;
+        }
+        let a = if a.error != 0 {
+            assert_eq!(a.error, code::UNAVAILABLE, "lost read {fail}");
+            refused += 1;
+            l.call_with_a_read_lost(&who, &commit, usize::MAX).0
+        } else {
+            a
+        };
+        assert_eq!((a.error, a.u(1)), (0, 2), "lost read {fail}: the commit sent again");
+        assert_eq!(l.on_disk(5), 2, "lost read {fail}: the commit was answered and the disk has the old object");
+    }
+}
+
+/// What a command leaves when its commit is refused before it reaches the device: the change in memory only.
+/// (The engine's commit reads nothing in these stores, so no lost read reaches it; the state is made here by
+/// taking the engine's step and leaving the commit out.) Sent again, the command commits before it answers.
+#[test]
+fn a_change_whose_commit_was_refused_is_committed_before_it_is_answered() {
+    let who = dev(1);
+    let id = (1u64 << 32) | 5;
+    // The generation of object 5 as a node finds it after losing power now (0: none).
+    let on_disk = |d: &mut Direct| {
+        let bitmap = Box::leak(vec![0u64; hpsf::Space::words(DISK as u64)].into_boxed_slice());
+        let node = Box::leak(Box::new([0u8; BLOCK]));
+        let mut fs = Fs::mount(Ram { blocks: d.fs.dev_mut().blocks.clone() }, bitmap, node).unwrap();
+        fs.object(id).unwrap().map_or(0, |i| i.generation)
+    };
+    let del = req(msg::DELETE_OBJECT, 9, 1, &[(0, V::U(5)), (1, V::U(1))]);
+
+    // A delete: gone in memory, there on the disk. Sent again, it is gone on the disk when it is answered.
+    let mut d = direct();
+    assert_eq!(upload(&mut d, &who, 1, 5, 0, &[chunk(2, 1)], b"m").error, 0);
+    d.fs.delete_object(id).unwrap();
+    assert_eq!(on_disk(&mut d), 1);
+    assert_eq!(d.call(&who, 0, &del, &[]).0.error, 0);
+    assert_eq!(on_disk(&mut d), 0, "the delete was answered and the disk still has the object");
+
+    // A commit: built in memory as generation 2, generation 1 on the disk.
+    let built = |d: &mut Direct| {
+        assert_eq!(upload(d, &who, 1, 5, 0, &[chunk(2, 1)], b"m").error, 0);
+        let c = chunk(2, 77);
+        let (a, _) = d.call(&who, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(5)), (1, V::U(1)), (2, V::U(1))]), &[]);
+        let (t, token) = (a.u(0), a.b(1));
+        assert_eq!(d.call(&who, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(0))]), &c).0.error, 0);
+        while d.fs.commit_object_step(id, t as u32, &[sha(&c)], b"n").unwrap().is_none() {}
+        (t, token, sha(&c))
+    };
+    // Sent again while the node has the transfer: not a conflict with itself.
+    let mut d = direct();
+    let (t, token, h) = built(&mut d);
+    assert_eq!(on_disk(&mut d), 1);
+    let a = commit(&mut d, &who, 1, t, &token, 5, 1, &[h], b"n");
+    assert_eq!((a.error, a.u(1)), (0, 2));
+    assert_eq!(on_disk(&mut d), 2, "the commit was answered and the disk has the old object");
+    // And again, the answer lost: the same.
+    let again = commit(&mut d, &who, 1, t, &token, 5, 1, &[h], b"n");
+    assert_eq!((again.error, again.u(1), again.u(3)), (0, 2, a.u(3)));
+    // Another manifest over the same base is a conflict, as before.
+    let mut d = direct();
+    let (t, token, h) = built(&mut d);
+    let a = commit(&mut d, &who, 1, t, &token, 5, 1, &[h], b"other");
+    assert_eq!((a.error, a.detail), (code::CONFLICT, Some(2)));
+
+    // Sent again after the node forgot the transfer (it went idle): committed before it is answered.
+    let mut d = direct();
+    let (t, token, h) = built(&mut d);
+    d.tick(1000);
+    assert_eq!(on_disk(&mut d), 1);
+    let a = commit(&mut d, &who, 1, t, &token, 5, 1, &[h], b"n");
+    assert_eq!((a.error, a.u(1)), (0, 2));
+    assert_eq!(on_disk(&mut d), 2);
+}

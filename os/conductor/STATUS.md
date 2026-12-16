@@ -161,4 +161,6 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 9. A cryptographic review of `seal`.
 10. An owner command to change the snapshot schedule (a new stored field).
 11. The decisions the client application waits for (ADR 0083).
+12. The longest lock a device may put on a snapshot it takes (review of 2026-12-16: there is no bound today; a
+    device with the snapshot right can lock 32 snapshots for ever and the volume then fills for good).
 
