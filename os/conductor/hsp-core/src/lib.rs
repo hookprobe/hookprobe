@@ -342,6 +342,10 @@ pub struct Core<'c> {
     /// at a place the node's secret picks, so a device cannot choose objects that share a bit.
     seen: [[u64; SEEN_WORDS]; WATCHED],
     window: u64,
+    /// The window before `window`: each place's device and its count of different objects (0: none), for
+    /// [`Core::mass_change`] across the boundary. All zero if the window before had no change.
+    before_device: [u64; WATCHED],
+    before_objects: [u32; WATCHED],
 }
 
 /// The fields of a request's envelope.
@@ -468,7 +472,7 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0 }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
     }
 
     /// A core that is not started: for a `static`, so that the core (about 16 KiB) is never built on a stack
@@ -477,7 +481,7 @@ impl<'c> Core<'c> {
     ///
     /// `static mut CORE: Core<'static> = Core::idle();` then, once, `CORE.start(secret, hashes)`.
     pub const fn idle() -> Self {
-        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0 }
+        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
     }
 
     /// Start a core in place, as [`Core::new`] would make it: `secret` and the room for hashes are set, and
@@ -497,6 +501,7 @@ impl<'c> Core<'c> {
         self.activity.iter_mut().for_each(|a| *a = None);
         self.seen.as_flattened_mut().fill(0);
         self.window = 0;
+        (self.before_device, self.before_objects) = ([0; WATCHED], [0; WATCHED]);
     }
 
     /// The time for locks and the schedule: wall-clock seconds since 1970, or `None` while the node does not know
@@ -586,13 +591,45 @@ impl<'c> Core<'c> {
         self.activity.iter().flatten().copied().filter(move |_| live)
     }
 
-    /// The device that replaced or deleted the most different objects in this window, if that is `least`
-    /// objects or more ([`MASS_CHANGE`] is a default). For the service to tell the owner: it stops nothing.
-    /// What was replaced or deleted is still in the node's locked snapshots.
+    /// The device that replaced or deleted the most different objects in about the last hour, if that is
+    /// `least` objects or more ([`MASS_CHANGE`] is a default). For the service to tell the owner: it stops
+    /// nothing. What was replaced or deleted is still in the node's locked snapshots.
     ///
     /// One object saved again and again is not a mass change: it counts once ([`Activity::objects`]).
+    ///
+    /// The count is this window's plus the window before's, weighted by the part of this window still to come
+    /// (all of it at the window's start, none at its end), so a run of changes across the full hour is seen
+    /// and nothing older than one window counts. In the answer `objects` is that sum; `created`, `replaced`
+    /// and `deleted` are this window's alone. An object changed in both windows counts in both.
     pub fn mass_change(&self, now: u64, least: u32) -> Option<Activity> {
-        self.activity(now).max_by_key(|a| a.objects).filter(|a| a.objects >= least.max(1))
+        let window = now / ACTIVITY_WINDOW;
+        let left = ACTIVITY_WINDOW - now % ACTIVITY_WINDOW;
+        let weigh = |objects: u32| u32::try_from(u64::from(objects) * left / ACTIVITY_WINDOW).unwrap_or(u32::MAX);
+        let mut most: Option<Activity> = None;
+        let mut offer = |a: Activity| {
+            if most.is_none_or(|m| a.objects > m.objects) {
+                most = Some(a);
+            }
+        };
+        if window == self.window {
+            let before = || self.before_device.iter().zip(&self.before_objects).filter(|(_, o)| **o > 0);
+            for a in self.activity.iter().flatten() {
+                let old = before().find(|(d, _)| **d == a.device).map_or(0, |(_, o)| weigh(*o));
+                offer(Activity { objects: a.objects.saturating_add(old), ..*a });
+            }
+            // A device that changed nothing yet in this window.
+            for (device, objects) in before() {
+                if !self.activity.iter().flatten().any(|a| a.device == *device) {
+                    offer(Activity { device: *device, objects: weigh(*objects), ..Activity::default() });
+                }
+            }
+        } else if window == self.window.wrapping_add(1) {
+            // Nothing was counted in this window yet, so the table still holds the one before.
+            for a in self.activity.iter().flatten() {
+                offer(Activity { device: a.device, objects: weigh(a.objects), ..Activity::default() });
+            }
+        }
+        most.filter(|a| a.objects >= least.max(1))
     }
 
     /// Count one change by `device` at `now`. `object` is the object it replaced or deleted, as (namespace,
@@ -600,6 +637,11 @@ impl<'c> Core<'c> {
     fn count(&mut self, device: u64, now: u64, object: Option<(u8, u64)>, f: impl Fn(&mut Activity)) {
         let window = now / ACTIVITY_WINDOW;
         if window != self.window {
+            // The window that ends is kept as each device's count, if this one follows it directly.
+            let next = window == self.window.wrapping_add(1);
+            for ((a, device), objects) in self.activity.iter().zip(&mut self.before_device).zip(&mut self.before_objects) {
+                (*device, *objects) = a.filter(|_| next).map_or((0, 0), |a| (a.device, a.objects));
+            }
             // In place: nothing of the table's size on the stack (the service's stack is small).
             self.activity.iter_mut().for_each(|a| *a = None);
             self.seen.as_flattened_mut().fill(0);
