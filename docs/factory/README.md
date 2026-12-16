@@ -1022,16 +1022,79 @@ computed). Tests: `tools/factory/tests/test_readiness.py`.
 
 ## Signed checkpoints (ADR 0085 A1.2)
 
-**Built 2026-12-15; not yet signed by the operator.** A monthly checkpoint names every archived trace of the month
-(its id, head digest, and the sha256 of its `trace.jsonl`, `files/` and `append.jsonl`) and the sha256 of the
-previous checkpoint, so a wholesale replacement of a trace and its digest (gap A4) fails. The operator signs it
-offline with `heqk-sign checkpoint-sign`: Ed25519 + SLH-DSA-SHA2-128s under the context
-`HOOKPROBE-FACTORY-CHECKPOINT-v1`, with a key pair of its own (`checkpoint_ed.*`, `checkpoint_slh.*`), never the boot
-key or `HEQK-BOOT-v1`. `tools/factory/checkpoint.py` builds (`build`), checks (`verify`: rebuild, byte compare, then
-`heqk-sign checkpoint-verify`) and chains (`chain`) them; a checkpoint without signatures is reported `UNSIGNED`
-(exit 3), never valid. The checkpoint key has not been generated and no checkpoint is committed yet; the offline
-procedure is in [traces/checkpoints/README.md](traces/checkpoints/README.md). The archive it reads
-is `docs/factory/traces/archive/` (ADR 0085 A1.1, below).
+**Built 2026-12-15, hardened 2026-12-16; not yet signed by the operator.** A monthly checkpoint names every archived
+trace of the month (its id, path, head digest, and the sha256 of its `trace.jsonl`, `files/` and `append.jsonl`),
+the sha256 of every other file of the month directory (the weekly indexes), the repository, the id of the key that
+signs it and the sha256 of the previous checkpoint, so a wholesale replacement of a trace and its digest (gap A4)
+fails. It is canonical JSON, schema `hookprobe.factory.checkpoint/2`, with nothing of the host in it (no time, no
+absolute path, ASCII names only): the same archive month always gives the same bytes. The operator signs it offline
+with `heqk-sign checkpoint-sign`: Ed25519 + SLH-DSA-SHA2-128s under the context `HOOKPROBE-FACTORY-CHECKPOINT-v1`,
+with a key pair of its own (`checkpoint_ed.*`, `checkpoint_slh.*`), never the boot key or `HEQK-BOOT-v1`.
+`tools/factory/checkpoint.py` builds (`build`), checks (`verify`: rebuild, byte compare, file name's month,
+repository, key, then `heqk-sign checkpoint-verify`), chains (`chain`) and names keys (`key-id`). The checkpoint key
+has not been generated and no checkpoint is committed yet. The archive it reads is `docs/factory/traces/archive/`
+(ADR 0085 A1.1, below); the format is in [traces/checkpoints/README.md](traces/checkpoints/README.md).
+
+**Keys.** A key id is `sha256("hookprobe.factory.checkpoint-key/1\0" || checkpoint_ed.pk || checkpoint_slh.pk)` in
+hex, so it names the two public keys and two key pairs never share one. The public keys live at
+`docs/factory/traces/checkpoints/keys/<key id>/`; a signed checkpoint names its key, and `verify` uses that key
+only: an id with no directory, a directory whose keys do not hash to its name, and a key revoked for that month
+(`keys/revoked.json`) all FAIL. Old public keys are never removed, so old checkpoints keep verifying after a
+rotation.
+
+**`verify` exit codes** (liveness.py rule A4 reads them): 0 the archive matches and both signatures verify; 1 FAIL
+(a mismatch, a bad or half-present signature, an unknown, mismatched or revoked key, a checkpoint under another
+month's name or of another repository, an unknown schema); 2 present but not verifiable here (no `heqk-sign`, no
+key directory); 3 `UNSIGNED`, never valid.
+
+### Runbook: the checkpoint key (the operator)
+
+The private keys **never** enter this repository, a pull request, CI or a GitHub secret: a key CI can use signs a
+forged archive as readily as a real one (ADR 0085 A1.2 rejects it). If the operator ever decides signing should run
+in CI, that is a new decision with its own review, not a change to this runbook.
+
+1. **Generate, once, offline.** On a machine with no network, from a reviewed checkout:
+
+       cd os/build/heqk-sign && cargo +stable build --release --locked
+       ./target/release/heqk-sign checkpoint-keygen /media/offline/factory-checkpoint-key-1
+       python3 -I tools/factory/checkpoint.py key-id /media/offline/factory-checkpoint-key-1    # prints the id
+
+   The directory must be new and of its own (keygen refuses an existing key and a boot or attestation key
+   directory). The two `.sk` files (mode 0600) stay on the offline medium; keep a second copy on another offline
+   medium. Write the key id down with the medium.
+2. **Commit only the public keys.** Copy `checkpoint_ed.pk` and `checkpoint_slh.pk` (never a `.sk`) to
+   `docs/factory/traces/checkpoints/keys/<key id>/`, check `checkpoint.py key-id` on that directory prints the same
+   id, and merge it in a reviewed pull request.
+3. **Sign a month** (the first: December 2026), once the month's archive pull requests are merged:
+
+       python3 -I tools/factory/checkpoint.py build --month 2026-12 --archive docs/factory/traces/archive \
+           --prev none --key-id <key id> --out docs/factory/traces/checkpoints/2026-12.json
+       python3 -I tools/factory/checkpoint.py chain docs/factory/traces/checkpoints
+       # carry 2026-12.json to the offline machine, read it, sign it there:
+       heqk-sign checkpoint-sign /media/offline/factory-checkpoint-key-1 2026-12.json 2026-12.ed.sig 2026-12.pq.sig
+
+   Later months pass `--prev docs/factory/traces/checkpoints/<the previous month>.json`. `build` refuses an existing
+   checkpoint with different bytes unless `--force`, and never replaces a signed one.
+4. **Verify** (exit 0 and `OK` only), then commit the `.json` and its two `.sig` files in a reviewed pull request:
+
+       python3 -I tools/factory/checkpoint.py verify --checkpoint docs/factory/traces/checkpoints/2026-12.json \
+           --archive docs/factory/traces/archive --heqk-sign os/build/heqk-sign/target/release/heqk-sign
+       python3 -I tools/factory/liveness.py check --offline        # A4 reads "seen"
+
+5. **Rotate** (planned, e.g. yearly or when the medium changes): generate a new key as in step 1 into a new
+   directory, commit its public keys under their own id (step 2), and sign the **next** month with `--key-id <new
+   id>`. Leave the old key directory in the repository; the old checkpoints keep verifying with it. Destroy the old
+   `.sk` files once the new key has signed a month that verifies.
+6. **Revoke** (a `.sk` lost, copied or suspected): stop signing with it, rotate (step 5), and add to
+   `docs/factory/traces/checkpoints/keys/revoked.json`
+
+       {"revoked": [{"key_id": "<id>", "from_month": "YYYY-MM", "reason": "..."}]}
+
+   where `from_month` is the first month the key can no longer be trusted for (the month of the suspected exposure,
+   or earlier if unsure). Every checkpoint of that month or later that names the key then FAILs; re-sign those
+   months with the new key (remove the old `.sig` files yourself in the same reviewed pull request: `build` never
+   replaces a signed file). Earlier checkpoints stay valid because git history shows they were committed before the
+   exposure; if that is in doubt, set `from_month` to the key's first month and re-sign everything.
 
 ## The trace archive (ADR 0085 A1.1, A1.3, A2.2)
 

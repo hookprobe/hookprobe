@@ -485,12 +485,24 @@ class Checkpoint(Base):
         self.assertEqual(sorted(doc2["month_files"]), ["index-2026-12-15.jsonl", "index-2026-12-21.jsonl"])
         # and the command itself, as the operator runs it
         cp = os.path.join(self.t, "2026-12.json")
+        pub = os.path.join(self.t, "pubkeys", "incoming")       # public-key-shaped bytes, no signer needed
+        os.makedirs(pub)
+        for name in checkpoint.PUBKEYS:
+            with open(os.path.join(pub, name), "wb") as f:
+                f.write(hashlib.sha256(name.encode()).digest())
+        kid = checkpoint.key_id_of(pub)
+        os.rename(pub, os.path.join(self.t, "pubkeys", kid))
         with contextlib.redirect_stdout(io.StringIO()):
             rc = checkpoint.main(["build", "--month", "2026-12", "--archive", self.arch, "--prev", "none",
-                                  "--out", cp])
+                                  "--key-id", kid, "--pubdir", os.path.join(self.t, "pubkeys"), "--out", cp])
         self.assertEqual(rc, 0)
         with open(cp, "rb") as f:
-            self.assertEqual(f.read(), checkpoint.encode(doc2))
+            self.assertEqual(f.read(), checkpoint.encode(checkpoint.build_doc("2026-12", self.arch, None, kid)))
+        # the key directory and its revocation list beside the checkpoints are not months
+        os.makedirs(os.path.join(self.cps, "keys", kid))
+        with open(os.path.join(self.cps, "keys", "revoked.json"), "w") as f:
+            f.write('{"revoked": []}')
+        self.assertEqual(archive.checkpointed_months(self.cps), set())
 
     def test_a_checkpointed_month_is_never_changed(self):
         d1 = self.art(1101, b"x\n", pr=3101)
