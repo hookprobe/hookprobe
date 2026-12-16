@@ -17,7 +17,7 @@ producer.** Built on it since, each in a pull request the operator merged:
 - `trace.py lineage --decision`, and decision traces in the weekly archive (#2534, ADR 0088 D3.2);
 - the decision page `view.py decision` (#2535, ADR 0088 D5; ADR 0087 Amendment A1).
 
-`decisions.py emit` (D3.2's observed producer) is not built yet.
+`decisions.py emit` (D3.2's observed producer) is built (2026-12-16); this reconstruction does not use it.
 
 ## What it holds
 

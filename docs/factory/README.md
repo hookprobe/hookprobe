@@ -1331,8 +1331,8 @@ What `trace.py validate` enforces (ADR 0088 D2):
   `pr:`, `review:` or `trace:`) or `inferred` (only for `alternative.proposed` and `objection.raised`). A
   reconstruction never marks an event observed.
 - `--deny FILE`: keywords of confidential topics, one per line. An `evidence.admitted` whose text matches is
-  refused; such evidence enters only by digest and a neutral label. Where the operator keeps this file is still
-  open (ADR 0088, open item 1); none is committed.
+  refused; such evidence enters only by digest and a neutral label. The file is kept outside the repository
+  (ADR 0088 Amendment A1.1, proposed); none is committed.
 
 `reconstruct` never guesses who decided: offline (`--offline`), or when `gh` cannot say who merged the pull
 request that changed the status line, it writes no acceptance and the trace ends with `trace.incomplete`. The
@@ -1362,6 +1362,56 @@ That trace id names the ADR's head commit (`decisions.decision_trace_id`), so a 
 skipped and a new revision is archived beside the older one, which stays. It is still `reconstructed` (written
 after the fact). The workflow's collect checkout fetches the full history for it (`fetch-depth: 0`). The monthly
 metrics do not count a decision trace as a run. Tests: `tools/factory/tests/test_decision_lineage.py`.
+
+### The observed producer: `decisions.py emit` (ADR 0088 D3.2, Amendment A1.1)
+
+**Built 2026-12-16; no real ADR revision has used it yet.** Reconstruction reads what git and GitHub already hold;
+it cannot know the alternatives that were weighed, the objections raised outside a review, or the experiments run
+to decide. The pull request that changes an ADR now carries them in a **decision record**,
+`docs/factory/decisions/adr-NNNN/record.json` (template: [`decisions/record.example.json`](decisions/record.example.json)).
+A file, not a fenced block in the ADR: the ADR stays prose a person reads, the record is data checked against a
+closed schema, and its own git history says when it changed.
+
+| Field | Holds | Event |
+|---|---|---|
+| `schema`, `decision_id` | `hookprobe.factory.decision-record/1`; `adr:NNNN` or `adr:NNNN/<amendment>` (ADRs only, A1.2) | — |
+| `revision` | `by`, `why`: who changed the ADR in this pull request, and why | `decision.revised` |
+| `alternatives[]` | `id`, `summary`, `by`, optional `recommended`, `at` | `alternative.proposed` |
+| `objections[]` | `by`, `against` (`alternative:<id>`, `commit:<sha>` or `revision`), `text` **or** `digest` + `label`, `at` | `objection.raised` |
+| `experiments[]` | `what`, `result`, `by`, optional `ref` (`trace:trc_…`, `run:<id>`, a github.com link), `at` | `experiment.completed` |
+| `evidence[]` | `link` (+ `label`) **or** `digest` + neutral `label`, `by`, `at` | `evidence.admitted` |
+
+`by` is `person:<login>` or `agent:<id>` as the author declares it (`gate:<id>` too for experiments and evidence).
+Free text lives only in `why`, `summary`, `text`, `what`, `result` and `label`, all checked against the deny-list.
+
+    python3 -I tools/factory/decisions.py emit --adr NNNN --record docs/factory/decisions/adr-NNNN/record.json \
+        --deny /path/outside/the/repo/deny.txt --out DIR [--pr N] [--commit SHA] [--ref REF]
+
+It appends the record's events, all `provenance: observed`, producer `emit`, to the revision's decision trace in
+an archive-shaped `DIR/<YYYY-MM>/<trace id>/trace.jsonl` (the trace id of `decision_trace_id` with the ADR's head
+commit, the same trace the archive's reconstruction of that revision writes, so both merge into one file, each
+chain intact). Refusals, each writing nothing:
+
+- **No deny-list** (none given, unreadable or empty): exit 2, `no deny-list: new text is not written` (A1.1).
+- **A deny-list hit** in any value or field name: exit 1 with the number of keywords matched, never the keyword.
+- **Any ask for an acceptance:** a field such as `accepted`, `status`, `by_act` or `verdict`, or a value naming
+  `decision.accepted`/`rejected`/`superseded`: exit 1, because acceptance is a person's merge or APPROVED review
+  (D2), which only reconstruction reads. An agent's recommendation is an `alternative.proposed` by that agent with
+  `recommended: true`, never more; the decision page says so.
+- An invalid record, a revision that already holds emitted events, or a trace that would not validate: exit 1.
+
+**In the weekly archive** (`archive.py collect --decisions`), when an ADR changed in the window and its
+`record.json` changed in the window too, emit runs on the reconstructed trace before it is archived, with the
+deny-list from `FACTORY_DENYLIST_FILE`. Unset, the index line says `"emit": {"status": "skipped", "reason":
+"no deny-list: emit skipped"}` and only the reconstruction is archived. The workflow does not set it yet. The
+operator's change to `.github/workflows/factory-archive.yml`, step `collect`: a secret `FACTORY_DENYLIST` (one
+keyword per line) mapped in the step's `env:` as `DENYLIST: ${{ secrets.FACTORY_DENYLIST }}`, and one line before
+`archive.py collect` that writes it to the runner's temporary directory, never the workspace:
+
+    if [ -n "${DENYLIST:-}" ]; then (umask 077; printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/deny.txt"); export FACTORY_DENYLIST_FILE="$RUNNER_TEMP/deny.txt"; fi
+
+The decision page draws the emitted events as `observed` (solid) beside the `reconstructed` ones, shows each one's record and digest, and counts the acceptance only from the person's act.
+Tests: `tools/factory/tests/test_decisions_emit.py`.
 
 ## Lessons (`lessons/`)
 

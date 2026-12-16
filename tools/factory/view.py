@@ -559,10 +559,12 @@ def _event_lines(ev: dict, repo) -> list:
         return _gap(f"{what}: {NR}")
     if name in ("decision.opened", "decision.revised"):
         out.append(f"commit <code>{html.escape(str(a.get('commit') or '')[:12]) or _gap('commit: ' + NR)}</code>, "
-                   f"{pr_ref(a.get('pr'))}, status line <q>{html.escape(str(a.get('status_line')))}</q>")
+                   f"{pr_ref(a.get('pr'))}"
+                   + (f", status line <q>{html.escape(str(a.get('status_line')))}</q>" if "status_line" in a else ""))
         out.append(f"why: {html.escape(str(a.get('why') or ''))}" if a.get("why") else _gap(f"why: {NR}"))
         out.append(f"by {html.escape(str(actor.get('kind')))}:{html.escape(str(actor.get('id')))} "
-                   "(the commit's author identity, not necessarily who wrote the words)")
+                   + ("(as the decision record declares)" if a.get("provenance") == "observed" and a.get("record")
+                      else "(the commit's author identity, not necessarily who wrote the words)"))
     elif name in tracemod().GOVERNANCE_EVENTS:
         act = a.get("by_act") if isinstance(a.get("by_act"), dict) else {}
         out.append(f"by {html.escape(str(actor.get('kind')))}:{html.escape(str(actor.get('id')))}"
@@ -593,13 +595,23 @@ def _event_lines(ev: dict, repo) -> list:
     elif name == "trace.incomplete":
         out += [_gap(str(x)) for x in (a.get("reasons") or [])] or [_gap("incomplete; no reason recorded")]
     else:
-        for k in ("label", "summary", "why", "text", "ref"):
+        for k in ("alternative", "summary", "objects_to", "label", "why", "text", "digest", "what", "result", "ref"):
             if a.get(k):
                 out.append(f"{html.escape(k)}: {html.escape(str(a[k]))}")
+        if a.get("recommended") is True:
+            out.append("recommended by its author: a recommendation, not an acceptance")
+        if name in ("alternative.proposed", "objection.raised", "experiment.completed"):
+            out.append(f"by {html.escape(str(actor.get('kind')))}:{html.escape(str(actor.get('id')))}")
         if "pr" in a:
             out.append(pr_ref(a.get("pr")))
     src = a.get("source")
-    out.append(f"source: <code>{html.escape(str(src))}</code>" if src else _gap(f"source: {NR}"))
+    if src:
+        out.append(f"source: <code>{html.escape(str(src))}</code>")
+    elif a.get("record"):      # observed: written from the decision record of the ADR's pull request (D3.2)
+        out.append(f"record: <code>{html.escape(str(a['record']))}</code> "
+                   f"<code>{html.escape(str(a.get('record_digest') or '')[:19])}</code>")
+    else:
+        out.append(_gap(f"source: {NR}"))
     ev_urls = [u for u in (ev.get("evidence") or []) if isinstance(u, str)]
     if ev_urls:
         short = (lambda u: u[len(f"https://github.com/{repo}/"):] if repo and u.startswith(f"https://github.com/{repo}/")
