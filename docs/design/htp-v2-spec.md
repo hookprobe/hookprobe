@@ -255,6 +255,15 @@ Pairing away from home (through the mesh) is not in v1.
 
 Not here: verifying the device's signature, which belongs to the handshake, in the kernel.
 
+**Built (2026-12-17, `hsp_link::pairing`): the device's side as one flow.** From the QR code's bytes to the
+first handshake, with the enrollment payload in msg1. The node's keys can reach the handshake only through
+the check against the QR code's hash.
+- Tested against a node played in the test, on `pair::Window` and the responder of `htp-noise`.
+- **What a node must do, from that test:** while a window is open, read msg1 with
+  `responder_read_msg1_with`, and enroll only if the payload's key is the key that signed the handshake and
+  the code redeems. The kernel has no such path yet.
+- The device's key is Ed25519 (suite 1) here. Suite 2 (P-256 in hardware) needs the handshake to verify it.
+
 ## 9. The mesh relay (new)
 
 When the device cannot reach the node directly, a HookProbe relay forwards **records**, never plaintext.
