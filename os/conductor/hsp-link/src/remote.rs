@@ -100,6 +100,12 @@ impl<R: Records> Remote<R> {
         Remote { session, exchange: 0, path: Path::new(), call: None, answered: true }
     }
 
+    /// The session's record layer, to ask it what only it knows (a [`crate::connect::Channel`]: whether the
+    /// next session is due).
+    pub fn session(&self) -> &R {
+        &self.session
+    }
+
     /// What this end has learnt about the path to the node.
     pub fn path(&self) -> Path {
         self.path
