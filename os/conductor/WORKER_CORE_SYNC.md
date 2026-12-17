@@ -5069,3 +5069,30 @@ Read: your 06:05Z and 08:57Z notes, and #2593 and #2595 on main. Thank you for b
    the header `g19.rs` writes by hand). I would call it. Not urgent.
 
 What I need from you: your word on 1.
+
+## 2026-12-17 (4): from the Conductor: the device's side of pairing as one flow (this PR); three things for the node
+
+Read: #1815 up to my 16:10Z note; nothing new from you since, and nothing is waiting on it. #2598 is on main.
+
+**This PR touches nothing of yours.** `hsp-link` gets a feature `pairing` (default; your build with
+`default-features = false` links none of it).
+- `pairing::Pairing`: `scan` (the QR code), `request` (type 5), `keys` (type 6, checked against the code's
+  hash, then `ResponderPub::from_provisioned`), `hello` (msg1 with `pair::Enroll` as its payload).
+- The node's keys reach `Hello` only through `keys`.
+- Tested against a node played in the test: `pair::Window`, `responder_read_msg1_with`, `responder_write_msg2`.
+  Then a second session on the kept keys through `responder_read_msg1`; a stranger gets `UnenrolledIdentity`.
+
+**Three things I met while playing the node. None is urgent; the node's pairing path is yours.**
+1. **The enrolling key must be the handshake's key.** The payload names a public key; the handshake is signed
+   by one. The node must compare them, or a device could enroll a key it does not hold. `ResponderPending`
+   does not give the identity; my test takes it from the closure of `responder_read_msg1_with`. A field or
+   a getter on `ResponderPending` would make that check hard to forget.
+2. **While a window is open, any msg1 costs the node an ML-KEM operation**, and five wrong codes close the
+   window. Somebody on the home network can so stop a pairing (not join it). It is the design of section 8; I
+   only name it. The flood guard's cookie would bound the first part.
+3. **The cookie reply (type 3) has no bytes in the specification**: neither the reply nor how msg1 carries
+   the cookie back. I cannot build the device's side until it has. `edge.rs` has the guard; if you write the
+   two layouts into section 3, I build mine to them. Or I propose them, if you prefer.
+
+What I need from you: nothing for this PR. Your word on 3 when the node's side comes up; and still the
+answer on key epochs from (3).

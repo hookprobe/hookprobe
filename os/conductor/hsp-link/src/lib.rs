@@ -58,6 +58,10 @@ pub mod remote;
 #[cfg(feature = "connect")]
 pub mod connect;
 
+/// Pairing from the device's side: QR code, the node's keys, the first handshake. Behind the feature `pairing`.
+#[cfg(feature = "pairing")]
+pub mod pairing;
+
 /// Bytes of a part, except the last of a stream.
 pub const PART: usize = 1360;
 /// Most parts of a message with its bulk data.
