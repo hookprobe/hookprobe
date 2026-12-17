@@ -116,3 +116,37 @@ python3 -I tools/neuro-research/graph_budget.py <pcaps.zip or its directory> --m
 It prints the table and writes the full result. The JSON holds counts and ratios only: no name, address
 or MAC. On this tool's own timing (about 270,000 packets a second to extract, 77,000 events a second to
 replay, one core, synthetic input) the 95.5 million packets should take well under an hour.
+
+## Addendum A — a second recording that can be fetched, fixed before it is opened (2026-12-17)
+
+**Why.** The primary recording is still blocked. A second one from the same laboratory is reachable from a
+cloud session, and it contains what the primary lacks: people's devices.
+
+**Data.** UNSW "IoT traffic traces" (Sivanathan et al., IEEE TMC 2018;
+`https://iotanalytics.unsw.edu.au/iottraces.html`): 20 daily packet captures, 2016-09-23 to 2016-10-12,
+licence MIT-0 as stated on that page. The device list published with it
+(`resources/List_Of_Devices.txt`) has 30 devices on 31 MAC addresses (one camera has a wired and a wireless
+address, so the tool counts 31): 23 IoT devices and **7 that people use** (a tablet, two Android phones, an
+iPhone, a laptop, a MacBook, and one listed as "MacBook/Iphone"). The gateway's line is removed from the
+list; every other line is used as published.
+
+It is the same testbed and partly the same weeks as the primary recording, so it is not independent of it.
+It is not the recording D5's decision was pre-registered on, and it does not replace that run.
+
+**Fixed.** Everything in "Fixed in advance" above, unchanged: the tool at the commit that carries this
+addendum, its constants, the edges, the table, the five sizes, the queries, the pass rule. The device
+multiples are the list as it is (31 addresses) and three times (93). With a 14-day warm-up, 20 days of
+capture leave about five query days; that is stated, not adjusted.
+
+**How it is read.**
+
+- It is **supporting evidence** for D5, reported with the same table. It cannot close D5's open item by
+  itself: it is short (the 14-day window is barely filled), and seven personal devices in a laboratory are
+  not a household.
+- It is also the tool's first run on real packets. If the tool is found wrong on real traffic, it is fixed,
+  the fix is named in the results, and the run is repeated; a change to a constant or to the pass rule is
+  not a fix.
+- One extra figure is reported because this recording allows it: the live seven-day edges of the 7 personal
+  devices and of the 23 IoT devices separately (reference only, by device), so the size of the caveat in
+  "Data" above can be seen. It is descriptive and has no pass rule.
+
