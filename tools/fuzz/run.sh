@@ -41,5 +41,7 @@ for t in http_req dns_wire tls_hello frame_meta cfg_bundle owner_journal p0_node
 done
 # the control channel's record layer (securechannel.rs: rekey epochs, replay windows, key retirement) — W4
 fuzz_one heqk-securechannel record_rx 4096
+# ADR 0089 D7 / KN-7: a client's QUIC Initials (hal::quicinit: header, AEAD, CRYPTO reassembly) into tlshello (JA4 'q')
+fuzz_one heqk-kernel quic_initial 8192
 [ $rc = 0 ] && echo "FUZZ: PASS (${T}s per target)" || echo "FUZZ: FAIL"
 exit $rc

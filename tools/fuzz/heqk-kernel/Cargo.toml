@@ -16,7 +16,7 @@ libfuzzer-sys = "0.4"
 boot-abi = { path = "../../../os/kernel/boot-abi" }
 ed25519-compact = { version = "2", default-features = false }
 arch_aarch64 = { path = "arch-shim", package = "heqk-arch-shim" }
-hal = { path = "../../../os/kernel/hal" }
+hal = { path = "../../../os/kernel/hal", features = ["quicinit"] }
 # p0_node: the Conductor's node (ADR 0071 P0, kernel/src/p0node.rs) on untrusted input; the mock builds a genuine call.
 conductor-core = { path = "../../../os/conductor/conductor-core", features = ["signer"] }
 conductor-worker = { path = "../../../os/conductor/conductor-worker" }
@@ -34,6 +34,13 @@ bench = false
 [[bin]]
 name = "dns_wire"
 path = "fuzz_targets/dns_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quic_initial"
+path = "fuzz_targets/quic_initial.rs"
 test = false
 doc = false
 bench = false

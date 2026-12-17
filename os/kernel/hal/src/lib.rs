@@ -1116,7 +1116,7 @@ pub mod modelsig;
 /// K-NIR KN-1 + KN-3: dependencies between functional probes and "probe what it needs first" (pure). Behind the
 /// `svcdeps` feature (bench); the host tests always build it, the shipping supervisor is unchanged.
 #[cfg(any(test, feature = "svcdeps"))]
-pub mod svcdeps;
+pub mod svcdeps; #[cfg(any(test, feature = "quicinit"))] pub mod quicinit; // + ADR 0089 D7 / KN-7: the QUIC Initial decoder (pure; `quicinit`)
 #[cfg(test)]
 mod fuzzsweep; // PS-38: the index-panic sweep over every peer-fed parser
 #[cfg(test)]

@@ -23,6 +23,8 @@ storsvc = ["boot-abi/model"]  # + the storage volume's finder and label (boot_ab
 modelsig = ["boot-abi/model"]  # P4 phase 2 (bench `modelup` only): hal::modelsig; off = the shipping hal is unchanged
 # K-NIR KN-1/KN-3 (bench only): hal::svcdeps, the probe dependency table and resolver. Off = the shipping hal is unchanged.
 svcdeps = []
+# ADR 0089 D7 / K-NIR KN-7: hal::quicinit, the QUIC Initial decoder (pure, fuzzed). Off = the shipping hal is unchanged.
+quicinit = []
 
 [dependencies]
 # ADR 0050 D4 step 5b: HMAC-SHA256 for the AKM-8 (SAE) PTK KDF in `wpaauth` (boot-abi has no dependencies by default)
