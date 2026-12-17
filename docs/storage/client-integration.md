@@ -57,7 +57,19 @@ node. A client shell uses the platform's own interfaces because the system loads
   - it sends a keepalive after 25 s of silence, and hands on what else the session carries (control messages,
     the tunnel's IP packets);
   - a shell gives it datagrams and the time, and sends what it writes. It owns no socket.
-  - Not there: the handshake that gives the keys, so no shell can reach a node yet.
+- **Opening the session** (`hsp_link::connect`, 2026-12-17). `Hello` makes the HTP v2 handshake as the
+  initiator and gives a `Channel`; `channel.storage()` is the session above on it.
+  - The cryptography is `htp-noise`, the kernel's own crate: both ends run one implementation of the
+    handshake and of the record layer. Nothing of it is written in the client core.
+  - A shell brings four things: the device's Ed25519 identity from the platform's key store, the node's
+    static keys from pairing, randomness that fails rather than degrades, and a random index.
+  - A failed handshake is an error, never a weaker mode. A datagram that is not the node's answer is dropped
+    and does not end a good handshake.
+  - Tested against the responder half of the same crate, with the node's records written by `htp-wire`:
+    the two record layers open each other's records. **Not tested against the kernel's own framing of the
+    handshake datagrams** (`securechannel::htp_hs`), only against the specification; and not on a real link.
+  - Not there: pairing as a flow (how the shell gets the node's keys), the cookie reply of a node under
+    load, the new handshake every 24 hours.
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
   blocks of bulk data a command, answers of 1,400 bytes): a 4-chunk object with a 4 MiB chunk up and down, every
   third answer lost, a bit changed on the way up, a refused commit.
