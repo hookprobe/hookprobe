@@ -256,7 +256,9 @@ pub fn client_hello(p: &[u8]) -> Option<Hello> {
 }
 
 /// ADR 0089 D7 / KN-7: a ClientHello reassembled from a client's QUIC Initials (`hal::quicinit::Assembler::record`).
-/// The same parse; JA4's first letter is `q` (QUIC), not `t`.
+/// The same parse; JA4's first letter is `q` (QUIC), not `t`. Called by `ja4::observe_quic` (bench `quictap`) and
+/// the fuzz crate's `quic_initial` target, which compiles this file by path, so it is not `cfg`-gated (as `net.rs`).
+#[cfg_attr(not(feature = "quictap"), allow(dead_code))]
 pub fn quic_client_hello(record: &[u8]) -> Option<Hello> {
     let mut h = client_hello(record)?;
     h.ja4[0] = b'q';
