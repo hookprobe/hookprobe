@@ -73,8 +73,10 @@ heal-canary: the controlled heal failure drill (phase 15)
   2. add $TEST_REL
      (a host-only test of the responder simulator, never shipped; its helper adds with wrapping_sub)
   3. commit "test(canary): deliberately failing heal canary ($DATE)" and push it as $REMOTE/$BRANCH
-  4. gh workflow run ci.yml --ref $BRANCH        (g1 fails: test result: FAILED -> test_failure -> autofix)
-  5. autoheal.yml triages the failed run. It heals it (agent, judge, regate, review, a DRAFT PR against $BRANCH)
+  4. open a DRAFT pull request "[DO NOT MERGE] heal canary $DATE" from $BRANCH (GitHub never merges a draft;
+     if it cannot be opened, the branch is deleted and nothing is dispatched)
+  5. gh workflow run ci.yml --ref $BRANCH        (g1 fails: test result: FAILED -> test_failure -> autofix)
+  6. autoheal.yml triages the failed run. It heals it (agent, judge, regate, review, a DRAFT PR against $BRANCH)
      only while vars.FACTORY_HEAL_CANARY is 'on'; otherwise it stops after recording the signature.
      See docs/factory/live-proofs.md, "Phase 15", for the eleven steps.
 
@@ -100,6 +102,18 @@ git -C "$WT" add "$TEST_REL"
 git -C "$WT" -c core.hooksPath=/dev/null commit -q -m "test(canary): deliberately failing heal canary ($DATE)" \
   -m "Disposable branch for the controlled heal drill (docs/factory/live-proofs.md, phase 15). Never merge."
 git -C "$WT" -c core.hooksPath=/dev/null push -q "$REMOTE" "HEAD:refs/heads/$BRANCH"
+# A DRAFT pull request from the branch, opened at once: GitHub's "Compare & pull request" banner offered the branch,
+# and twice (#2605, #2620, 2026-12-17) a pull request from it reached main within seconds, putting the failing test
+# on main. GitHub never merges a draft, whatever the bypass rights, until a person first marks it ready for review.
+# If the draft cannot be opened, the branch is deleted and nothing is dispatched.
+if ! PR_URL="$(gh pr create --draft --base main --head "$BRANCH" \
+      --title "[DO NOT MERGE] heal canary $DATE (phase 15 drill, deliberately failing test)" \
+      --body "A disposable branch for the controlled heal drill (docs/factory/live-proofs.md, phase 15). It adds a deliberately failing host test. **Never mark this ready and never merge it:** it would put the failing test on main. It is closed when the drill's clean-up deletes the branch (tools/factory/heal-canary.sh --cleanup --date $DATE).")"; then
+  echo "heal-canary: could not open the guarding draft pull request; deleting $BRANCH, nothing dispatched" >&2
+  git -C "$ROOT" push -q "$REMOTE" --delete "$BRANCH" || true
+  exit 1
+fi
+echo "guard:   draft pull request $PR_URL (never merge it)"
 gh workflow run ci.yml --ref "$BRANCH"
 echo "pushed $BRANCH and dispatched ci.yml on it."
 echo "watch:   gh run list --workflow ci.yml --branch $BRANCH; then gh run list --workflow autoheal.yml"

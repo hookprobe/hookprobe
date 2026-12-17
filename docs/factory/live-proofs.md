@@ -138,8 +138,12 @@ the check current. The trace reaches the record once the weekly archive pull req
 **The script.** `tools/factory/heal-canary.sh` prints its plan and asks before it does anything (`--yes` skips
 the question, `--dry-run` only prints). It makes `canary/heal-<YYYYMMDD>` from `origin/main` in a temporary
 worktree, adds `onboarding/enrollment/responder-sim/tests/heal_canary.rs` (a test of the host-only responder
-simulator, which is never shipped; its helper subtracts where it should add), pushes the branch and runs
-`gh workflow run ci.yml --ref canary/heal-<date>`. g1 fails as a cargo test (`test result: FAILED`), which
+simulator, which is never shipped; its helper subtracts where it should add), pushes the branch, opens a DRAFT
+pull request from it titled `[DO NOT MERGE] heal canary <date>`, and runs `gh workflow run ci.yml --ref
+canary/heal-<date>`. The draft is the guard: on 2026-12-17 GitHub's "Compare & pull request" banner offered the
+branch, and twice a pull request from it reached main within seconds (#2605, #2620), putting the failing test on
+main. GitHub never merges a draft, whatever the bypass rights; if the draft cannot be opened, the script deletes the
+branch and dispatches nothing. Its `pull_request` CI run is not admitted (a canary is a `workflow_dispatch` run only). g1 fails as a cargo test (`test result: FAILED`), which
 `classify.py` routes to `autofix` (`test_failure`); the repair touches no protected path and changes no
 assertion. Cleanup: `tools/factory/heal-canary.sh --cleanup --date <YYYYMMDD>` deletes the branch and lists any
 open heal pull request or `ci-autoheal` issue for a person to close.
