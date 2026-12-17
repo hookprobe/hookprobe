@@ -254,3 +254,11 @@ pub fn client_hello(p: &[u8]) -> Option<Hello> {
     trunc12(&buf[..n], &mut h.ja4[24..36]);
     Some(h)
 }
+
+/// ADR 0089 D7 / KN-7: a ClientHello reassembled from a client's QUIC Initials (`hal::quicinit::Assembler::record`).
+/// The same parse; JA4's first letter is `q` (QUIC), not `t`.
+pub fn quic_client_hello(record: &[u8]) -> Option<Hello> {
+    let mut h = client_hello(record)?;
+    h.ja4[0] = b'q';
+    Some(h)
+}
