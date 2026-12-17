@@ -34,10 +34,10 @@
 
 <!-- readiness:begin (generated nightly by tools/release-gate/score.py; edit score.toml, not this block) -->
 <p align="center">
-  <img src="docs/assets/readiness-slider.svg" alt="Production readiness 59 %: ✓ Bring-Up → ✓ Datapath → ▶ Security / IPS → Hardening → Production" width="880"/>
+  <img src="docs/assets/readiness-slider.svg" alt="Production readiness 63 %: ✓ Bring-Up → ✓ Datapath → ✓ Security / IPS → ▶ Hardening → Production" width="880"/>
 </p>
 
-<p align="center"><code>███████████▊░░░░░░░░ 59 %</code> · last changed 2026-12-16 · recomputed every night from the 37-item release gate
+<p align="center"><code>████████████▋░░░░░░░ 63 %</code> · last changed 2026-12-17 · recomputed every night from the 37-item release gate
 (<a href="tools/release-gate/score.toml"><code>tools/release-gate</code></a>) ·
 <a href="docs/design/heqk-readiness-2026-12-16.md">how the number is made</a></p>
 
@@ -45,8 +45,8 @@
 |---|---|---|---|
 | Kernel & datapath (35 %) | 73 % | OTA update, rollback, watchdog, crash record, RTC, power-loss torture, factory reset, DNS under load, LAN client end to end, WPA3-SAE + PMF | final 72 h soak (½: candidate soak PASS), enclosure thermal, client scale, Wi-Fi TX-stall root cause (½: mitigated), Wi-Fi vendor firmware fix |
 | Security & isolation (30 %) | 57 % | pinned operator key, OS-image verifier, signed WAN config, parser fuzzing, Mission Control e2e (PQ TLS), replay guard + rate limits | signing-key custody, OTP provisioning, secure-boot fuses, RPMB rollback, dedicated workload key (½: interim key), dedicated model key (½: interim key), parsers-in-EL0 sign-off (½: built + metal), G46 config review (½: built) |
-| Detection & test (15 %) | 75 % | rule reload without heap growth, signed alert webhook, QEMU gate green, host unit tests | household false-positive corpus, full AP loop under QEMU (½: G0 steps 1–3c) |
-| Operations & compliance (20 %) | 25 % | supervisor + self-heal, health + recovery APIs | factory provisioning, RED / EN 18031, firmware licence, RED radio + safety, CRA, FCC |
+| Detection & test (15 %) | 83 % | rule reload without heap growth, signed alert webhook, QEMU gate green, host unit tests, full AP loop under QEMU | household false-positive corpus |
+| Operations & compliance (20 %) | 38 % | supervisor + self-heal, health + recovery APIs, factory provisioning | RED / EN 18031, firmware licence, RED radio + safety, CRA, FCC |
 
 Gate-by-gate status: [`heqk-gate-status.md`](docs/design/heqk-gate-status.md) ·
 gap register: [`heqk-parity-gaps.md`](docs/design/heqk-parity-gaps.md).

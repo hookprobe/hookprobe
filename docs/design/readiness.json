@@ -1,11 +1,11 @@
 {
- "changed": "2026-12-16",
- "exact": 59.06,
+ "changed": "2026-12-17",
+ "exact": 62.81,
  "fingerprint": {
   "areas": {
-   "detect": 75,
+   "detect": 83,
    "kernel": 73,
-   "ops": 25,
+   "ops": 38,
    "security": 57
   },
   "items": {
@@ -46,14 +46,14 @@
    "TC-07": 1.0,
    "TC-08": 0.5,
    "TC-09": 0.5,
-   "X-APLOOP": 0.5,
+   "X-APLOOP": 1.0,
    "X-AUTOHEAL": 1.0,
    "X-HEALTH": 1.0,
    "X-HOST": 1.0,
-   "X-PROVISION": 0.0,
+   "X-PROVISION": 1.0,
    "X-QEMU": 1.0
   },
-  "score": 59
+  "score": 63
  },
  "schema": 1,
  "states": {
@@ -94,11 +94,11 @@
   "TC-07": "PASS",
   "TC-08": "BLOCKED",
   "TC-09": "BLOCKED",
-  "X-APLOOP": "MISSING",
+  "X-APLOOP": "PASS",
   "X-AUTOHEAL": "PASS",
   "X-HEALTH": "PASS",
   "X-HOST": "PASS",
-  "X-PROVISION": "BLOCKED",
+  "X-PROVISION": "PASS",
   "X-QEMU": "PASS"
  }
 }
