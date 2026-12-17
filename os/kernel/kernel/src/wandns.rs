@@ -38,6 +38,7 @@ pub fn accept(dns: &[u8], id: u16) -> bool {
 }
 
 /// A good answer to `query(id)` (one NS record, a compressed pointer to the question name) for the self-tests.
+#[cfg(not(feature = "cm5"))]
 pub fn sample_answer(id: u16, out: &mut [u8; 64]) -> usize {
     out[..QUERY_LEN].copy_from_slice(&query(id));
     out[2] = 0x81; // QR + RD
@@ -49,6 +50,7 @@ pub fn sample_answer(id: u16, out: &mut [u8; 64]) -> usize {
 }
 
 /// [P-wandns]: the query's bytes, and the acceptance rule on a good answer and on every way an answer can be wrong.
+#[cfg(not(feature = "cm5"))]
 pub fn selftest() -> bool {
     let q = query(0xbeef);
     let shape = q == [0xbe, 0xef, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1];

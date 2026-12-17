@@ -41,6 +41,7 @@ fn us_since(t0: u64) -> u64 {
 
 /// The probe for node `i` in the self-test: real where the server exists in QEMU; `wan` stands in for the uplink and
 /// `answer`/`id` for the resolver's reply. Wi-Fi and the detection tap are not in this image (they pass).
+#[cfg(not(feature = "cm5"))]
 fn probe(i: u8, wan: bool, lansvc_up: bool, answer: &[u8], id: u16) -> bool {
     match i {
         N_LANSVC_CALL => lansvc_up && crate::lansvc::probe(false) == Some(true),
@@ -55,6 +56,7 @@ fn probe(i: u8, wan: bool, lansvc_up: bool, answer: &[u8], id: u16) -> bool {
 
 /// [P-svcdeps]: the dependency rule on the real servers. Each scenario must leave the recovery journal untouched (a
 /// Blocked node spends no rung) and the TLS host's restart count unchanged.
+#[cfg(not(feature = "cm5"))]
 pub fn selftest() -> bool {
     let wandns_ok = crate::wandns::selftest();
     let Some(r0) = crate::tlshost::host().map(|h| h.restarts) else {
@@ -110,5 +112,220 @@ pub fn selftest() -> bool {
         "   [svcdeps] probe cost (QEMU, not metal; the AP-loop budget is measured on the CM5): lansvc.call {} us, dns.upstream {} us, tlshost.call {} us, tls.hello {} us; a full pass over {} nodes {} us\n",
         each[N_LANSVC_CALL as usize], each[N_DNS_UPSTREAM as usize], each[N_TLSHOST_CALL as usize], each[N_TLS_HELLO as usize], NODES.len(), pass_us
     ));
+    pass
+}
+
+// ---- the live resolver (shadow): one target per beat on the CM5 AP loop, observe only ----
+
+/// The local UDP port of the resolver probe (beside `wanntp::NTP_PORT_LOCAL`).
+pub const DNS_PORT_LOCAL: u16 = 39_153;
+/// One target resolved per period; the four targets cover every chain, so each is seen once a minute.
+pub const PERIOD_MS: u64 = 15_000;
+/// The resolver's last accepted answer counts as fresh for two periods plus slack (one lost reply is tolerated).
+const FRESH_MS: u64 = 2 * PERIOD_MS + 5_000;
+const TARGETS: [u8; 4] = [hal::svcdeps::N_DNS_UPSTREAM, N_TLS_HELLO, hal::svcdeps::N_WIFI_LINK, hal::svcdeps::N_DETECT];
+
+/// Shadow state: what the resolver WOULD do. Nothing here restarts anything; `superv::probe_tick` keeps today's policy.
+pub struct Live {
+    pub resolver: [u8; 4],
+    id: u16,
+    ans: [u8; 512],
+    ans_len: usize,
+    ans_ms: Option<u64>,
+    #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
+    next_ms: u64,
+    cursor: usize,
+    /// The last outcome of `superv::probe_tick` per slot (el0-lansvc, el0-tlshost, el0-hsh, el0-wpa); healthy until asked.
+    call_ok: [bool; 4],
+    /// Per node: 0 not resolved yet, 1 Healthy, 2 Blocked (cause in `cause`), 3 Act.
+    pub state: [u8; NODES.len()],
+    pub cause: [u8; NODES.len()],
+    pub resolves: u64,
+    pub changes: u64,
+    pub sent: u64,
+    pub accepted: u64,
+    pub refused: u64,
+    pub tls_skipped: u64,
+    pub cost_max_us: u64,
+}
+
+static mut LIVE: Live = Live::new();
+
+pub fn live() -> &'static mut Live {
+    unsafe { &mut *core::ptr::addr_of_mut!(LIVE) }
+}
+
+/// Called from `superv::probe_tick` with each probe outcome (slot order of `superv::PROBE_NAMES`).
+pub fn note_call(slot: usize, ok: bool) {
+    if let Some(c) = live().call_ok.get_mut(slot) {
+        *c = ok;
+    }
+}
+
+/// Is `f` an IPv4/UDP frame to `wan_ip`:`DNS_PORT_LOCAL`? (Then it is consumed, never NATed.)
+fn is_ours(f: &[u8], wan_ip: [u8; 4]) -> bool {
+    if f.len() < 42 || f[12..14] != [0x08, 0x00] || f[14] >> 4 != 4 || f[23] != 17 || f[30..34] != wan_ip {
+        return false;
+    }
+    let u = 14 + ((f[14] & 0x0f) as usize) * 4;
+    u + 8 <= f.len() && u16::from_be_bytes([f[u + 2], f[u + 3]]) == DNS_PORT_LOCAL
+}
+
+impl Live {
+    pub const fn new() -> Live {
+        Live { resolver: [0; 4], id: 0, ans: [0; 512], ans_len: 0, ans_ms: None, next_ms: 0, cursor: 0, call_ok: [true; 4],
+            state: [0; NODES.len()], cause: [0; NODES.len()], resolves: 0, changes: 0, sent: 0, accepted: 0, refused: 0,
+            tls_skipped: 0, cost_max_us: 0 }
+    }
+
+    /// An inbound WAN frame. True = it was for the probe's port (consumed); the answer is kept only if it comes from the
+    /// resolver we asked, from port 53, and `wandns::accept` takes it.
+    pub fn on_wan_frame(&mut self, f: &[u8], wan_ip: [u8; 4], now_ms: u64) -> bool {
+        if !is_ours(f, wan_ip) {
+            return false;
+        }
+        let u = 14 + ((f[14] & 0x0f) as usize) * 4;
+        let from = [f[26], f[27], f[28], f[29]];
+        let sport = u16::from_be_bytes([f[u], f[u + 1]]);
+        let ulen = (u16::from_be_bytes([f[u + 4], f[u + 5]]) as usize).min(f.len() - u);
+        let p = f.get(u + 8..u + ulen.max(8)).unwrap_or(&[]);
+        if from == self.resolver && sport == 53 && p.len() <= self.ans.len() && crate::wandns::accept(p, self.id) {
+            self.ans[..p.len()].copy_from_slice(p);
+            self.ans_len = p.len();
+            self.ans_ms = Some(now_ms);
+            self.accepted += 1;
+        } else {
+            self.refused += 1;
+        }
+        true
+    }
+
+    /// The query frame for this beat (None = nothing to send). `id` from the hardware RNG.
+    #[allow(clippy::too_many_arguments)]
+    fn query_frame(&mut self, id: u16, resolver: [u8; 4], wan_ip: [u8; 4], mac: &[u8; 6], gw_mac: &[u8; 6], out: &mut [u8; 128]) -> usize {
+        self.id = id;
+        self.resolver = resolver;
+        self.sent += 1;
+        crate::wanntp::udp4(out, mac, gw_mac, wan_ip, resolver, DNS_PORT_LOCAL, 53, &crate::wandns::query(id))
+    }
+
+    /// Resolve the next target with the live facts. Returns (target, verdict) when a target was resolved.
+    fn resolve_next(&mut self, now_ms: u64, wan_up: bool, tls_idle: bool) -> (u8, Verdict) {
+        let target = TARGETS[self.cursor % TARGETS.len()];
+        self.cursor = self.cursor.wrapping_add(1);
+        let fresh = self.ans_ms.is_some_and(|t| now_ms.saturating_sub(t) <= FRESH_MS);
+        let (call, n) = (self.call_ok, self.ans_len);
+        let ans = self.ans;
+        let mut skipped = false;
+        let t0 = crate::clock::ticks();
+        let v = Resolver::new(&NODES, |i| match i {
+            N_LANSVC_CALL => call[0],
+            N_TLSHOST_CALL => call[1],
+            N_WAN_LINK => wan_up,
+            N_DNS_RESOLVER => fresh,
+            N_DNS_UPSTREAM => call[0] && fresh && dns_upstream(&ans[..n]),
+            N_TLS_HELLO if tls_idle => tls_hello(),
+            N_TLS_HELLO => {
+                skipped = true;
+                true // a client holds the slot: not asked this time
+            }
+            _ => true, // wifi.srv / wifi.link / detect.tap: not wired yet (they pass)
+        })
+        .resolve(target);
+        self.cost_max_us = self.cost_max_us.max(us_since(t0));
+        self.tls_skipped += skipped as u64;
+        self.resolves += 1;
+        (target, v)
+    }
+
+    fn record(&mut self, target: u8, v: Verdict) -> bool {
+        let (s, c) = match v {
+            Verdict::Healthy => (1, 0),
+            Verdict::Blocked { cause } => (2, cause),
+            Verdict::Act => (3, 0),
+        };
+        let t = target as usize;
+        let changed = self.state[t] != s || self.cause[t] != c;
+        if changed {
+            self.state[t] = s;
+            self.cause[t] = c;
+            self.changes += 1;
+        }
+        changed
+    }
+}
+
+/// One AP-loop beat (CM5 bench, `svcdeps`): due once per `PERIOD_MS`. Sends the resolver probe on the WAN, resolves
+/// one target, and prints only when a target's verdict changes. `tls_idle`: the TLS host's last session slot is idle.
+#[cfg(feature = "cm5")]
+pub fn live_beat(up: &arch_aarch64::uplink::UplinkResult, tls_idle: bool, now_ms: u64) {
+    let l = live();
+    if now_ms < l.next_ms {
+        return;
+    }
+    l.next_ms = now_ms + PERIOD_MS;
+    let wan_up = up.usable() && up.gw_mac != [0u8; 6];
+    if wan_up {
+        if let Some(w) = arch_aarch64::rng200::next_word_strict() {
+            let resolver = if up.dhcp.dns != [0u8; 4] { up.dhcp.dns } else { [8, 8, 8, 8] };
+            let mut tb = [0u8; 128];
+            let k = l.query_frame(w as u16, resolver, up.dhcp.yiaddr, &up.mac, &up.gw_mac, &mut tb);
+            let _ = arch_aarch64::uplink::wan_tx(up, &tb[..k]);
+        }
+    }
+    let (target, v) = l.resolve_next(now_ms, wan_up, tls_idle);
+    if l.record(target, v) {
+        let name = hal::svcdeps::node_name(target);
+        match v {
+            Verdict::Healthy => arch_aarch64::_print(format_args!(" [SVCDEPS] {} healthy (shadow)\n", name)),
+            Verdict::Blocked { cause } => arch_aarch64::_print(format_args!(
+                " [SVCDEPS] {} Blocked on {} (shadow: no rung would be spent)\n", name, hal::svcdeps::node_name(cause))),
+            Verdict::Act => arch_aarch64::_print(format_args!(
+                " [SVCDEPS] {} failed with its needs healthy (shadow: would act on {})\n",
+                name, hal::svcdeps::owner(target).map_or("nothing, probe-only: report", hal::superv::component_name))),
+        }
+    }
+}
+
+/// The live resolver driven without the AP loop (QEMU): a reply frame from the resolver is consumed and accepted, one
+/// from elsewhere is consumed and refused, the targets resolve in turn, a stale answer blocks dns.upstream on the
+/// resolver, and a busy TLS slot is skipped, not probed.
+#[cfg(not(feature = "cm5"))]
+pub fn live_selftest() -> bool {
+    let saved = core::mem::replace(live(), Live::new());
+    let l = live();
+    let (wan_ip, res, mac, gw) = ([192, 0, 2, 10], [192, 0, 2, 53], [2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+    let mut q = [0u8; 128];
+    let k = l.query_frame(0x1234, res, wan_ip, &mac, &gw, &mut q);
+    let query_ok = k == 14 + 20 + 8 + crate::wandns::QUERY_LEN && q[36..38] == 53u16.to_be_bytes();
+    // the resolver's answer, framed back to us
+    let mut a = [0u8; 64];
+    let n = crate::wandns::sample_answer(0x1234, &mut a);
+    let mut f = [0u8; 128];
+    let m = crate::wanntp::udp4(&mut f, &gw, &mac, res, wan_ip, 53, DNS_PORT_LOCAL, &a[..n]);
+    let consumed = l.on_wan_frame(&f[..m], wan_ip, 1_000) && l.accepted == 1;
+    let mut g = [0u8; 128];
+    let m2 = crate::wanntp::udp4(&mut g, &gw, &mac, [198, 51, 100, 1], wan_ip, 53, DNS_PORT_LOCAL, &a[..n]);
+    let foreign = l.on_wan_frame(&g[..m2], wan_ip, 1_000) && l.refused == 1 && !l.on_wan_frame(&g[..m2], [192, 0, 2, 11], 1_000);
+    // fresh answer, WAN up: the four targets resolve Healthy in turn
+    let all = (0..4).all(|_| l.resolve_next(2_000, true, true).1 == Verdict::Healthy) && l.cursor == 4;
+    // the answer goes stale: dns.upstream is Blocked on the resolver
+    let stale = l.resolve_next(2_000 + FRESH_MS + 1_000, true, true) == (N_DNS_UPSTREAM, Verdict::Blocked { cause: N_DNS_RESOLVER });
+    // the WAN goes down: the cause moves to the WAN, and record() reports the change once
+    let (t, v) = { l.cursor = 0; l.resolve_next(2_000 + FRESH_MS + 1_000, false, true) };
+    let wan = v == Verdict::Blocked { cause: N_WAN_LINK } && l.record(t, v) && !l.record(t, v);
+    // lansvc's last probe failed: blocked on lansvc
+    l.call_ok[0] = false;
+    l.cursor = 0;
+    let lansvc = l.resolve_next(2_000, true, true).1 == Verdict::Blocked { cause: N_LANSVC_CALL };
+    // a client holds the TLS slot: tls.hello is skipped, never probed
+    l.cursor = 1;
+    let busy = l.resolve_next(2_000, true, false).1 == Verdict::Healthy && l.tls_skipped == 1;
+    let pass = query_ok && consumed && foreign && all && stale && wan && lansvc && busy;
+    arch_aarch64::_print(format_args!(
+        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four targets healthy in turn={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | a busy TLS slot is skipped, not probed={} | worst resolve {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, stale, wan, lansvc, busy, l.cost_max_us
+    ));
+    *live() = saved;
     pass
 }

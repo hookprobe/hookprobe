@@ -152,7 +152,8 @@ grep -qa "\[P-lansvc\] PASS" "$LOG" && ok "Shield DNS parsing in the EL0 LAN-ser
 case ",$FEATX," in
   *,svcdeps,*)
     grep -qa "\[P-wandns\] PASS" "$LOG" && ok "ADR 0089 D3 dns.resolver probe: the root-NS query and its acceptance rule ([P-wandns], bench)" || bad "wandns: $(grep -a 'P-wandns' "$LOG" | head -2)"
-    grep -qa "\[P-svcdeps\] PASS" "$LOG" && ok "ADR 0089 D3 needs between probes on the real EL0 servers: Blocked spends no rung ([P-svcdeps], bench) — $(grep -a '\[svcdeps\] probe cost' "$LOG" | head -1 | sed 's/^ *//')" || bad "svcdeps: $(grep -a 'P-svcdeps' "$LOG" | head -2)" ;;
+    grep -qa "\[P-svcdeps\] PASS" "$LOG" && ok "ADR 0089 D3 needs between probes on the real EL0 servers: Blocked spends no rung ([P-svcdeps], bench) — $(grep -a '\[svcdeps\] probe cost' "$LOG" | head -1 | sed 's/^ *//')" || bad "svcdeps: $(grep -a 'P-svcdeps' "$LOG" | head -2)"
+    grep -qa "\[P-svcdeps-live\] PASS" "$LOG" && ok "ADR 0089 D3 live resolver, shadow: reply consumed, stale answer / WAN down / lansvc failing move the cause, a busy TLS slot is skipped ([P-svcdeps-live], bench)" || bad "svcdeps-live: $(grep -a 'P-svcdeps-live' "$LOG" | head -2)" ;;
 esac
 grep -qa "\[P-lansvc-sae\] PASS" "$LOG" && ok "ADR 0050 D4 step 5c: the WPA3-SAE station-frame walk in el0-lansvc — same PMK as in-kernel, malformed / oversized refused, fault rejects + forgets, no SAE material on the IO page ([P-lansvc-sae])" || bad "lansvc-sae: $(grep -a 'P-lansvc-sae' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv\] PASS" "$LOG" && ok "ADR 0065 step 2: the resident EL0 driver substrate — device grant, RX/TX rings re-checked by the kernel, resident state, fault reset + backoff ([P-el0srv])" || bad "el0srv: $(grep -a 'P-el0srv' "$LOG" | head -2 | cut -c1-400)"
