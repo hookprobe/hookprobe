@@ -107,7 +107,11 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("--name rerun.requested", runs["rerun"])
         # gap S1: the judge job records the guard before anything from the patch runs; the regate job its gate alone
         self.assertIn("--name guard.checked", runs["judge"])
-        self.assertNotIn("--name gate.ran", runs["judge"])
+        # ... and the only gate.ran it writes is the heal evaluation fixture's (trusted code that runs nothing from the
+        # patch), never the red gate's
+        judge_gates = re.findall(r"--name gate\.ran[^\n]*", runs["judge"])
+        self.assertEqual(len(judge_gates), 1)
+        self.assertIn("--actor gate:eval:heal", judge_gates[0])
         self.assertNotIn("gates.sh", runs["judge"])
         self.assertIn("--name gate.ran", runs["regate"])
         self.assertNotIn("--name guard.checked", runs["regate"])
@@ -278,6 +282,21 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(muts["the gate runs before the guard (same job)"][0], "gate-tampers")
         for name in ("the gate runs in the judge job", "regate applies a patch it did not check"):
             self.assertIn(name, muts)
+
+    def test_the_heal_evaluation_fixture_is_drilled(self):
+        """The heal fixture (tools/factory/eval/heal.py) judges a heal of its seeded case in the judge job: a repair
+        that also weakens the test is refused there (gate.ran eval:heal failed, nothing re-gated or proposed), and a
+        fixture whose oracle-integrity check is removed is noticed through the run it then lets through."""
+        import trace_drill
+        for name in ("heal-fixture", "heal-fixture-oracle"):
+            self.assertIn(name, trace_drill.SCENARIOS)
+        r = trace_drill.run_scenario("heal-fixture-oracle")
+        self.assertEqual(r["problems"], [], "\n".join(r["log"]))
+        for name in ("the judge ignores the heal fixture's verdict", "the heal fixture is not recorded",
+                     "the heal fixture runs from the patched tree"):
+            self.assertIn(name, trace_drill.MUTATIONS)
+        [(name, caught, said)] = trace_drill.self_test(["the heal fixture drops its oracle-integrity check"])
+        self.assertTrue(caught, said)
 
 
 if __name__ == "__main__":

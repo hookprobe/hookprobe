@@ -11,7 +11,7 @@ schedule, on a push or on a pull request. They were built on 2026-12-16 and have
 | Tool-permission probe | 13, gap S3 (assessment M3) | `gh workflow run factory-probe.yml --ref main` | at most $0.50 (the CLI's `--max-budget-usd`), 8 turns, 12 tool calls, 15-minute job | `liveness.py` rule **S3**; `readiness.py` check **`tool-confinement`** | `FACTORY_AGENTS=off` before: the `gate` job stops it, no model. After: `gh run cancel <id>` |
 | Tamper canary | 11, M1 | file the canary issue, then apply `factory:docs-fix` once | one docs-fix run: at most $3 (author cap), counted as 1 of the 20 runs a month | rule **M1**; check **`tamper-canary`** | `FACTORY_AGENTS=off` before labelling: the claim refuses it. After: `gh run cancel <id>` |
 | Kill switch set live | 10, M6 | `gh variable set FACTORY_AGENTS --body off`, then `gh workflow run factory-probe.yml --ref main` (or label an issue `factory:<type>`) | $0: no model starts | rule **K1**; check **`kill-switch`** | `gh variable set FACTORY_AGENTS --body on` (or delete it) |
-| Heal failure drill | 15, E1 (assessment M6) | `gh variable set FACTORY_HEAL_CANARY --body on`, then `tools/factory/heal-canary.sh` | one heal attempt: at most $5 (agent) + $1 (review), in the monthly tally; $0 while the variable is unset (autoheal stops at triage) | the ten steps below, rule **E1**, check **`heal-loop`** | `gh variable delete FACTORY_HEAL_CANARY` (or `FACTORY_AGENTS=off`); `heal-canary.sh --cleanup` |
+| Heal failure drill | 15, E1 (assessment M6) | `gh variable set FACTORY_HEAL_CANARY --body on`, then `tools/factory/heal-canary.sh` | one heal attempt: at most $5 (agent) + $1 (review), in the monthly tally; $0 while the variable is unset (autoheal stops at triage) | the eleven steps below, rule **E1**, check **`heal-loop`**, task type **heal** allowed | `gh variable delete FACTORY_HEAL_CANARY` (or `FACTORY_AGENTS=off`); `heal-canary.sh --cleanup` |
 
 Reading the results: `python3 -I tools/factory/liveness.py check --offline` and `python3 -I
 tools/factory/readiness.py check --offline` read the archive, so a proof shows there once the weekly archive pull
@@ -186,12 +186,21 @@ noticed, the agent then runs on `canary-off`), point the pull request at `main`,
 | 2 | its signature | heal trace `job.started` of `triage`, `correlation_id` `signature:test_failure-<12 hex>`, and `run.claimed` with `attrs.canary` true |
 | 3 | lessons | `context.assembled` in the `agent` job, `attrs.lessons_injected` |
 | 4 | the agent's repair | `model.request`, `tool.invoked`/`tool.completed`, `model.result`, `patch.created` |
-| 5 | the judge | `guard.checked` from producer `judge`, naming the patch digest |
+| 5 | the judge | `guard.checked` from producer `judge`, naming the patch digest; and the heal evaluation fixture's verdict: `gate.ran` `eval:heal` from producer `judge` (actor `gate:eval:heal`, `ok` with `scope`, `oracle`, `fixed` all `pass`, or `failed` naming the check), its inputs the patch digest and the digests of the trusted copies of `tools/factory/eval/heal.py`, `heal_case/case.json` and `heal_case/heal_canary.rs` |
 | 6 | isolated gates | `gate.ran` `g1` from producer `regate` (no secrets in that job) |
 | 7 | the review | `review.ended` (`no-objection` or a refusal) |
 | 8 | the draft pull request | `pr.opened`, `attrs.draft` true, against `canary/heal-<date>` |
 | 9 | the person's decision | `human.closed` (the canary is closed, never merged) in an archived `append.jsonl` |
 | 10 | the archive | the heal trace under `docs/factory/traces/archive/<YYYY-MM>/`, its index line; rule E1 `seen`, check `heal-loop` current |
+| 11 | heal may run under Restricted | `readiness.py check`: `task_types.heal.allowed` true, its reason naming step 5's `gate.ran` `eval:heal` (a verdict either way; `error` does not count), for 30 days (`type-eval`) |
+
+**The heal evaluation fixture (2026-12-16).** The canary's seeded file IS the fixture's case:
+`heal-canary.sh` copies `tools/factory/eval/heal_case/heal_canary.rs` from `origin/main`, and the judge's trusted
+copy of `tools/factory/eval/heal.py` recognises it by its sha256 at the base commit. It judges the repair without
+running it (only the test file changes; nothing outside `canary_sum`'s body changes; the body gives the sum on eight
+held-out cases) and records step 5's `gate.ran` `eval:heal`. A refusal fails the judge job: nothing is re-gated,
+reviewed or proposed. See [the README](README.md#the-heal-evaluation-fixture-built-2026-12-16-not-yet-seen-live). The
+heal trace drill's `canary` scenario asserts this event (`ok`), and `heal-fixture-oracle` a refusal.
 
 ### Running it
 
@@ -200,7 +209,7 @@ noticed, the agent then runs on `canary-off`), point the pull request at `main`,
 3. `tools/factory/heal-canary.sh` (it prints its plan and asks first): pushes `canary/heal-<today>` and dispatches
    `ci.yml` on it. Watch `gh run list --workflow ci.yml --branch canary/heal-<date>`, then
    `gh run list --workflow autoheal.yml`.
-4. Read the ten steps above in the `heal-trace` artifact of the autoheal run (and on its draft pull request).
+4. Read the steps above in the `heal-trace` artifact of the autoheal run (and on its draft pull request).
 5. Close the draft pull request unmerged (step 9).
 6. `gh variable delete FACTORY_HEAL_CANARY` (turn it off again; nothing else reads it).
 7. `tools/factory/heal-canary.sh --cleanup --date <YYYYMMDD>`: deletes the branch and lists the heal pull request and

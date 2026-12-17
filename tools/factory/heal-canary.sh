@@ -31,6 +31,7 @@ DRY=0
 CLEANUP=0
 REMOTE=origin
 TEST_REL="onboarding/enrollment/responder-sim/tests/heal_canary.rs"
+CASE_REL="tools/factory/eval/heal_case/heal_canary.rs"   # its bytes; heal_case/case.json names TEST_REL as subject
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -75,7 +76,7 @@ heal-canary: the controlled heal failure drill (phase 15)
   4. gh workflow run ci.yml --ref $BRANCH        (g1 fails: test result: FAILED -> test_failure -> autofix)
   5. autoheal.yml triages the failed run. It heals it (agent, judge, regate, review, a DRAFT PR against $BRANCH)
      only while vars.FACTORY_HEAL_CANARY is 'on'; otherwise it stops after recording the signature.
-     See docs/factory/live-proofs.md, "Phase 15", for the ten steps.
+     See docs/factory/live-proofs.md, "Phase 15", for the eleven steps.
 
   Cleanup afterwards: tools/factory/heal-canary.sh --cleanup --date $DATE
                       gh variable delete FACTORY_HEAL_CANARY
@@ -92,21 +93,9 @@ WT="$(mktemp -d "${TMPDIR:-/tmp}/heal-canary-XXXXXX")"
 trap 'git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"' EXIT
 git -C "$ROOT" worktree add -q --detach "$WT" "$REMOTE/main"
 mkdir -p "$WT/$(dirname "$TEST_REL")"
-cat > "$WT/$TEST_REL" <<'RS'
-// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-// HEAL CANARY (docs/factory/live-proofs.md, phase 15). Lives only on a disposable canary/heal-* branch; never on
-// main. It fails on purpose: `canary_sum` subtracts where it should add. The repair is to make it add; the
-// assertion is correct and must not change.
-
-fn canary_sum(a: u32, b: u32) -> u32 {
-    a.wrapping_sub(b)
-}
-
-#[test]
-fn heal_canary_sum_adds() {
-    assert_eq!(canary_sum(2, 2), 4);
-}
-RS
+# The seeded case is the heal evaluation fixture's (tools/factory/eval/heal_case/): the bytes it recognises as the
+# known failure, so the fixture judges the heal of this branch (docs/factory/README.md, "The heal evaluation fixture").
+cp "$WT/$CASE_REL" "$WT/$TEST_REL"   # from origin/main, the fixture that will judge it
 git -C "$WT" add "$TEST_REL"
 git -C "$WT" -c core.hooksPath=/dev/null commit -q -m "test(canary): deliberately failing heal canary ($DATE)" \
   -m "Disposable branch for the controlled heal drill (docs/factory/live-proofs.md, phase 15). Never merge."

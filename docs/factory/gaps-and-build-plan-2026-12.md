@@ -366,6 +366,14 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     scenario, the drilled blobs of `factory.yml`/`autoheal.yml`), archived with the other nightly traces;
     `readiness.py` reads the newest one first and expires it after 14 days or when either workflow changes. Not yet
     seen live: it needs a nightly run and then the weekly archive.
+  - **The heal evaluation fixture (2026-12-16, built, not yet seen live).** `tools/factory/eval/heal.py` judges a
+    heal of ONE seeded known failure (`eval/heal_case/`: the phase 15 canary's test, held-out cases) in
+    `autoheal.yml` `judge`, from the copy taken before the patch is applied, executing nothing from the patch:
+    `scope` (only the subject changes), `oracle` (nothing but the function body changes), `fixed` (the body, read
+    as one u32 expression and evaluated by the fixture, gives every held-out sum). A heal of anything else is not
+    its case (no event). `readiness.py` now treats heal as the other types: a live `gate.ran` `eval:heal` within
+    30 days lets it run under Restricted. That needs one live heal of the canary (phase 15), so heal is still "no"
+    ([README](README.md#the-heal-evaluation-fixture-built-2026-12-16-not-yet-seen-live)).
 - **Phase 14 (M4, its prerequisite).** `decisions.py emit` (ADR 0088 D3.2) **built 2026-12-16**: the decision
   record `docs/factory/decisions/adr-NNNN/record.json` as observed events, merged into the revision's decision
   trace by the weekly archive when `FACTORY_DENYLIST_FILE` is set (a one-line workflow change, the operator's);
