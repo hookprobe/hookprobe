@@ -34,7 +34,7 @@ TLS 1.3 with X25519MLKEM768 on Mission Control, eMMC at 25 MHz (boot 60 s), G0 a
 | # | Item | Kind | State |
 |---|---|---|---|
 | 2.1 | ADR 0050 D4: HTTP parse, DHCP server, DNS forwarder, PPPoE/DHCP/RA clients, Noise, WPA2 authenticator → EL0 | A | TLS in EL0; the rest EL1 |
-| 2.2 | G0 apcore steps 4–5 (Wi-Fi queue / mgmt / tick) | A | steps 1–3c done (client4 incl. eth1, client6, station_relay) |
+| 2.2 | G0 apcore steps 4–5 (Wi-Fi queue / mgmt / tick) | A | done under QEMU 2026-12-17 (mgmt step 4, tick 5a–5c, the Wi-Fi queue `WifiQ` last); metal throughput re-check owed |
 | 2.3 | Coverage-guided host fuzzing of every parser + the upload / journal / store formats | A | **partly built**: libFuzzer over the host-buildable `hal` parsers (`tools/fuzz/heqk-hal/fuzz_targets`, CI job; 15M+ runs, 0 crashes) + A/B slot derivation (12.2 M) + the OS-image verifier `boot_abi::verify` (1.6 M); kernel-crate parsers still fixed-seed `[P-fuzz]` — host-buildable split of those modules is the next step |
 | 2.4 | Owner-journal compaction (refused after ~1,000 records) | A | **built** (stage B, QEMU) — metal next batch |
 | 2.5 | eMMC multi-block reads (boot time, larger stores) | A+B | **built** (CMD18, self-checked at probe) — metal batch 22 |
