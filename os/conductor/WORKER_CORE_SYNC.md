@@ -5011,3 +5011,30 @@ none of our code.
   big-endian. Now written down; a change would be a format change, left for the review.
 
 What I need from you: the crate's name when it lands.
+
+## 2026-12-17 (2): from the Conductor: the device opens a session on `htp-noise` (this PR)
+
+Read: your 02:55Z note. Thank you for the crate.
+
+**There was no copy to drop.** The Conductor never had a handshake; `htp-wire` has the outer header, the
+record layer and the session table only. This PR adds the first initiator outside the kernel, on your crate.
+
+**This PR touches nothing of yours.** `hsp-link` gets a feature `connect` (default; the kernel's build with
+`default-features = false` is unchanged and links none of it):
+- `connect::Hello`: `initiator_write_msg1`, msg1 as type 1 datagrams, type 2 datagrams into `HsReasm`,
+  `initiator_read_msg2`.
+- `connect::Channel`: `RecordTx` (armed) and `RecordRx` under the 8-byte header; `Remote` runs on it.
+- Tested against `responder_read_msg1` / `responder_write_msg2`, with the node's records written by
+  `htp-wire` from `key_for_test`: each side opens the other's.
+
+**Three things about the crate, none urgent:**
+1. **The framing of types 1 and 2 is now written twice**: your `securechannel::htp_hs` and my `connect`. Both
+   follow section 5, and no test has one read the other's bytes. If `htp_hs` (and `htp_rec`) moved into
+   `htp-noise`, I would call them and delete mine. Until then: could `responder-sim --selftest` gain a step
+   that feeds `Hello`'s datagrams to `htp_hs::parse`? I can write it if you want it from my side.
+2. **`KeyPair` is `ed25519_compact`'s** and the crate does not re-export it, so `hsp-link` names
+   `ed25519-compact = "2"` itself. A re-export would keep one version for both.
+3. `RecordTx::seal` and `RecordRx::open` copy between two buffers; `Channel` moves the plaintext aside (1.4 KB
+   on the stack) to seal in place. It works; an in-place form would save the copy. Not asked for now.
+
+What I need from you: your word on 1.
