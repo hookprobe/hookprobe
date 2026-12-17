@@ -3,8 +3,10 @@
 //! (`docs/design/htp-v2-spec.md` sections 3 and 5), then [`Remote`] on the session it gives.
 //!
 //! **No cryptography is written here.** The handshake and the record layer are `htp-noise`, the kernel's own
-//! crate (`Noise_HTP2hybrid_25519+MLKEM768_ChaChaPoly_SHA256`): both ends run one implementation. This module
-//! is the framing around it (the 8-byte outer header, the fragments of msg1 and msg2) and the order of calls.
+//! crate (`Noise_HTP2hybrid_25519+MLKEM768_ChaChaPoly_SHA256`): both ends run one implementation. The framing
+//! of the handshake's datagrams (types 1 and 2) is that crate's too, `htp_noise::htp_hs`, the same code the
+//! kernel calls. This module is the order of calls, and the transport record (type 4) on the crate's record
+//! layer with key epochs.
 //!
 //! ```text
 //! Hello::new(identity, node's public keys, entropy, own index)
@@ -20,16 +22,15 @@
 //! Not here: the cookie reply (type 3; a node under load answers with one, and this end then waits and tries
 //! again), pairing (types 5 and 6, `htp_wire::pair`), the new handshake every 24 hours (the caller's timer).
 use crate::remote::{Records, Remote};
-use ed25519_compact::KeyPair;
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::{
-    hs_chunk, initiator_read_msg2, initiator_write_msg1, HsMsg, HsReasm, InitiatorPending, InitiatorRandomness, NoiseErr, RecordRx,
-    RecordTx, RekeyPolicy, ResponderPub, Session, HS_DGRAM_MAX,
+    htp_hs, initiator_read_msg2, initiator_write_msg1, HsMsg, HsReasm, InitiatorPending, InitiatorRandomness, KeyPair, NoiseErr,
+    RecordRx, RecordTx, RekeyPolicy, ResponderPub, Session, HS_DGRAM_MAX,
 };
 use htp_wire::{Header, Kind, BODY, HEADER, OVERHEAD};
 
 /// The largest handshake datagram this end writes (type 1): outer header, fragment header, fragment.
-pub const HELLO_DATAGRAM_MAX: usize = HEADER + HS_DGRAM_MAX;
+pub const HELLO_DATAGRAM_MAX: usize = htp_hs::HEADER + HS_DGRAM_MAX;
 /// The largest plaintext of one record here: what [`Remote`] seals at most.
 const PLAIN_MAX: usize = crate::remote::DATAGRAM_MAX - OVERHEAD;
 
@@ -78,15 +79,7 @@ impl Hello {
     /// msg1 as its datagrams, in order, each given to `emit`; `false` from `emit` stops. Call it again to send
     /// msg1 again when no answer came: the bytes are the same, and the node answers a repeated msg1 or drops it.
     pub fn datagrams(&self, mut emit: impl FnMut(&[u8]) -> bool) -> bool {
-        let mut head = [0u8; HEADER];
-        Header { kind: Kind::Init, index: self.index }.encode(&mut head);
-        hs_chunk(self.msg1.as_slice(), |fragment| {
-            let mut d = [0u8; HELLO_DATAGRAM_MAX];
-            let Some(to) = d.get_mut(HEADER..HEADER + fragment.len()) else { return false };
-            to.copy_from_slice(fragment);
-            d[..HEADER].copy_from_slice(&head);
-            emit(&d[..HEADER + fragment.len()])
-        })
+        htp_hs::chunk(htp_hs::INIT, self.index, None, self.msg1.as_slice(), |d| emit(d))
     }
 
     /// Take a datagram. `Ok(None)`: a fragment of msg2, more to come. `Ok(Some(channel))`: the session is
@@ -97,13 +90,10 @@ impl Hello {
         if self.pending.is_none() {
             return Err(Error::Over);
         }
-        let head = Header::decode(d).map_err(|_| Error::NotOurs)?;
-        if head.kind != Kind::Response || head.index != self.index {
+        let Some((htp_hs::RESPONSE, index, Some(node), fragment)) = htp_hs::parse(d) else { return Err(Error::NotOurs) };
+        if index != self.index {
             return Err(Error::NotOurs);
         }
-        let rest = d.get(HEADER..).ok_or(Error::NotOurs)?;
-        let (node, fragment) = rest.split_first_chunk::<4>().ok_or(Error::NotOurs)?;
-        let node = u32::from_le_bytes(*node);
         // The indices are not authenticated (specification section 5): a response naming another node index
         // than the first is dropped, so a forged datagram cannot move the session's address half-way.
         if node == 0 || self.node.is_some_and(|n| n != node) {
