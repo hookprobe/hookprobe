@@ -521,7 +521,7 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
                     }
                 }
             }
-            // Run the signed rule set on a normalized L4 view: R1 = L4 header, so
+            #[cfg(feature = "quictap")] crate::quictap::observe(frame, &m, src); // ADR 0089 D7 (bench). Run the signed rule set on a normalized L4 view: R1 = L4 header, so
             // each rule reads dst-port at a fixed offset regardless of eth/VLAN/IHL.
             let l4 = &frame[m.l4_off..];
             // TCP-flag scan tier (NULL/FIN/Xmas/SYN-FIN) — TCP only.

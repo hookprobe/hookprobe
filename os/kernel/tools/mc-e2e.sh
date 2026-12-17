@@ -155,6 +155,10 @@ case ",$FEATX," in
     grep -qa "\[P-svcdeps\] PASS" "$LOG" && ok "ADR 0089 D3 needs between probes on the real EL0 servers: Blocked spends no rung ([P-svcdeps], bench) — $(grep -a '\[svcdeps\] probe cost' "$LOG" | head -1 | sed 's/^ *//')" || bad "svcdeps: $(grep -a 'P-svcdeps' "$LOG" | head -2)"
     grep -qa "\[P-svcdeps-live\] PASS" "$LOG" && ok "ADR 0089 D3 live resolver, shadow: reply consumed, stale answer / WAN down / lansvc failing move the cause, a busy TLS slot is skipped ([P-svcdeps-live], bench)" || bad "svcdeps-live: $(grep -a 'P-svcdeps-live' "$LOG" | head -2)" ;;
 esac
+case ",$FEATX," in
+  *,quictap,*)
+    grep -qa "\[P-quictap\] PASS" "$LOG" && ok "ADR 0089 D7 / KN-7: a LAN client's QUIC Initials recorded as a q ClientHello, split and tampered first flights ([P-quictap], bench)" || bad "quictap: $(grep -a 'P-quictap' "$LOG" | head -2)" ;;
+esac
 grep -qa "\[P-lansvc-sae\] PASS" "$LOG" && ok "ADR 0050 D4 step 5c: the WPA3-SAE station-frame walk in el0-lansvc — same PMK as in-kernel, malformed / oversized refused, fault rejects + forgets, no SAE material on the IO page ([P-lansvc-sae])" || bad "lansvc-sae: $(grep -a 'P-lansvc-sae' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv\] PASS" "$LOG" && ok "ADR 0065 step 2: the resident EL0 driver substrate — device grant, RX/TX rings re-checked by the kernel, resident state, fault reset + backoff ([P-el0srv])" || bad "el0srv: $(grep -a 'P-el0srv' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv-keyer\] PASS" "$LOG" && ok "ADR 0065 step 3b: the WPA 4-way authenticator in el0-wifi — full handshake vs a simulated station, no key left on the shared page, a fault forgets the handshake ([P-el0srv-keyer])" || bad "el0srv-keyer: $(grep -a 'P-el0srv-keyer' "$LOG" | head -2 | cut -c1-400)"
