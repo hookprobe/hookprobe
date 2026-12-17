@@ -56,12 +56,27 @@ class StandIn:
         self.prs = prs or {}              # number -> gh pr view JSON
         self.closes = closes or {}        # number -> [{"created_at", "login", "type"}]
         self.reviews = {}                 # number -> [APPROVED review as REVIEWS_JQ gives it], or an exception
+        self.head_runs = {}               # head sha -> [ci.yml run {id, head_sha, created_at, jobs: [...]}], or an
+        #                                   exception (ADR 0085 A4); a head not named has no run
         self.calls = []
 
     def __call__(self, args):
         self.calls.append(list(args))
         assert args[0] == "gh"
         a = args[1:]
+        if a[0] == "api" and "/actions/workflows/ci.yml/runs?head_sha=" in a[1]:
+            assert "-X" not in a and "--method" not in a, a
+            got = self.head_runs.get(re.search(r"head_sha=([0-9a-f]+)", a[1]).group(1), [])
+            if isinstance(got, Exception):
+                raise got
+            runs = [{k: r[k] for k in ("id", "head_sha", "created_at")} for r in got]
+            return json.dumps([len(runs), runs]).encode()
+        if a[0] == "api" and re.match(r"^repos/[^/]+/[^/]+/actions/runs/\d+/jobs\?filter=all", a[1]):
+            rid = int(a[1].split("/")[-2])
+            run = next(r for got in self.head_runs.values() if isinstance(got, list) for r in got if r["id"] == rid)
+            if isinstance(run["jobs"], Exception):
+                raise run["jobs"]
+            return json.dumps([len(run["jobs"]), run["jobs"]]).encode()
         if a[0] == "api" and "/actions/workflows/" in " ".join(a):
             q = next(x for x in a if x.startswith("repos/"))
             wf = re.search(r"/workflows/([^/]+)/runs", q).group(1)
@@ -106,6 +121,15 @@ EARLIER = "b" * 40
 
 def review(rid, commit, login="homepods", at="2026-12-15T09:00:00Z", kind="User"):
     return {"id": rid, "login": login, "type": kind, "commit_id": commit, "submitted_at": at}
+
+
+def job(name, conclusion="success", at="2026-12-15T09:10:00Z", sha=HEAD, jid=1):
+    return {"id": jid, "name": name, "head_sha": sha, "status": "completed", "conclusion": conclusion,
+            "completed_at": at}
+
+
+def ci_run(rid, sha, jobs, created="2026-12-15T07:00:00Z"):
+    return {"id": rid, "head_sha": sha, "created_at": created, "jobs": jobs}
 
 
 class Base(unittest.TestCase):
@@ -421,6 +445,103 @@ class Decisions(Base):
     def test_a_bot_approval_is_a_bot(self):
         _, evs, _, _ = self.approved(816, 2916, [review(79, HEAD, "dependabot[bot]", kind="Bot")])
         self.assertEqual(evs[0]["actor"], {"kind": "bot", "id": "dependabot[bot]"})
+
+    # ADR 0085 A4: a single operator's binding, the person's merge of a head whose required checks passed on it
+    def checked(self, rid, pr, runs):
+        self.out = os.path.join(self.t, f"out-{rid}")      # one collection per case
+        gh, tid = self.collected(rid, pr, {pr: merged(pr)})
+        if isinstance(runs, Exception):
+            gh.head_runs[HEAD] = runs
+        else:
+            for r in runs:
+                gh.head_runs.setdefault(r["head_sha"], []).append(r)
+        got = self.decide(gh)
+        ap = os.path.join(self.out, "2026-12", tid, "append.jsonl")
+        evs = [json.loads(x) for x in tr.read_lines(ap)] if os.path.exists(ap) else []
+        return got, evs, gh, tid
+
+    def test_a_verified_head_binds_the_merge(self):
+        got, evs, gh, tid = self.checked(821, 2921, [ci_run(901, HEAD, [job("ci-ok")])])
+        m = evs[-1]["attrs"]
+        self.assertEqual((m["head_checks"], m["merged_head_verified"]), ({"ci-ok": "success"}, True))
+        self.assertEqual((m["approved_commit"], m["approved_matches_head"]), (None, None))   # no approval: as before
+        self.assertEqual((got[0]["head_checks"], got[0]["merged_head_verified"]), ({"ci-ok": "success"}, True))
+        self.assertEqual(tr.validate(tr.read_lines(os.path.join(self.out, "2026-12", tid, "append.jsonl"))), [])
+        asked = [c[2] for c in gh.calls if c[1] == "api"]
+        self.assertIn(f"repos/{REPO}/actions/workflows/ci.yml/runs?head_sha={HEAD}&per_page=100", asked)
+        self.assertIn(f"repos/{REPO}/actions/runs/901/jobs?filter=all&per_page=100", asked)
+        self.assertEqual(archive.check(self.out), [])
+
+    def test_a_failing_required_check_is_false(self):
+        _, evs, _, _ = self.checked(822, 2922, [ci_run(902, HEAD, [job("ci-ok", "failure"), job("g0", jid=2)])])
+        self.assertEqual((evs[-1]["attrs"]["head_checks"], evs[-1]["attrs"]["merged_head_verified"]),
+                         ({"ci-ok": "failure"}, False))
+
+    def test_the_newest_result_before_the_merge_decides(self):
+        # failed, then re-run green before the merge: verified; green only after the merge: not what the merge saw
+        _, evs, _, _ = self.checked(823, 2923, [ci_run(903, HEAD, [job("ci-ok", "failure", at="2026-12-15T08:00:00Z"),
+                                                                   job("ci-ok", at="2026-12-15T09:00:00Z", jid=2)])])
+        self.assertIs(evs[-1]["attrs"]["merged_head_verified"], True)
+        _, evs, _, _ = self.checked(824, 2924, [ci_run(904, HEAD, [job("ci-ok", "failure", at="2026-12-15T08:00:00Z"),
+                                                                   job("ci-ok", at="2026-12-15T10:00:00Z", jid=2)])])
+        self.assertEqual(evs[-1]["attrs"]["head_checks"], {"ci-ok": "failure"})
+        _, evs, _, _ = self.checked(825, 2925, [ci_run(905, HEAD, [job("ci-ok", at="2026-12-15T10:00:00Z")])])
+        self.assertEqual((evs[-1]["attrs"]["head_checks"], evs[-1]["attrs"]["merged_head_verified"]),
+                         ({"ci-ok": archive.NOT_DONE_CHECK}, False))
+
+    def test_a_missing_required_check_is_false(self):
+        # a run on the head without the ci-ok job, and no run at all
+        _, evs, _, _ = self.checked(826, 2926, [ci_run(906, HEAD, [job("g0")])])
+        self.assertEqual((evs[-1]["attrs"]["head_checks"], evs[-1]["attrs"]["merged_head_verified"]),
+                         ({"ci-ok": "missing"}, False))
+        _, evs, _, _ = self.checked(827, 2927, [])
+        self.assertEqual((evs[-1]["attrs"]["head_checks"], evs[-1]["attrs"]["merged_head_verified"]),
+                         ({"ci-ok": "missing"}, False))
+
+    def test_checks_that_passed_on_an_earlier_commit_only_are_false(self):
+        # ci-ok green on EARLIER, then a push: the merged head HEAD has no run, so nothing passed on it
+        _, evs, gh, _ = self.checked(828, 2928, [ci_run(908, EARLIER, [job("ci-ok", sha=EARLIER)])])
+        self.assertEqual((evs[-1]["attrs"]["head_checks"], evs[-1]["attrs"]["merged_head_verified"]),
+                         ({"ci-ok": "missing"}, False))
+        self.assertFalse(any("runs/908/jobs" in c[2] for c in gh.calls if c[1] == "api"))
+        # a job record of another commit inside a run listed for the head is not counted either
+        _, evs, _, _ = self.checked(829, 2929, [ci_run(909, HEAD, [job("ci-ok", sha=EARLIER)])])
+        self.assertIs(evs[-1]["attrs"]["merged_head_verified"], False)
+
+    def test_unreadable_checks_write_nothing_and_wait(self):
+        got, evs, gh, tid = self.checked(830, 2930, subprocess.CalledProcessError(1, ["gh"]))
+        self.assertEqual((got, evs), ([], []))      # never a false: the decision waits, as for unread approvals
+        for bad in ([ci_run(910, HEAD, subprocess.CalledProcessError(1, ["gh"]))],
+                    [ci_run(911, HEAD, [dict(job("ci-ok"), conclusion=None)])],
+                    [dict(ci_run(912, HEAD, []), created_at=None)]):
+            gh.head_runs[HEAD] = bad
+            self.assertEqual(self.decide(gh), [])
+        gh.head_runs[HEAD] = [ci_run(913, HEAD, [job("ci-ok")])]
+        got = self.decide(gh)                        # a later archive writes it
+        self.assertEqual((len(got), got[0]["merged_head_verified"]), (1, True))
+
+    def test_an_unknown_head_is_null_and_written(self):
+        gh, tid = self.collected(831, 2931, {2931: dict(merged(2931), headRefOid=None)})
+        got = self.decide(gh)
+        self.assertEqual((got[0]["head_checks"], got[0]["merged_head_verified"]), (None, None))
+        self.assertFalse(any("head_sha=" in c[2] for c in gh.calls if c[1] == "api"))
+
+    def test_an_approval_and_a_verified_head_are_both_recorded(self):
+        gh, tid = self.collected(832, 2932, {2932: merged(2932)})
+        gh.reviews[2932] = [review(80, HEAD, "alice")]
+        gh.head_runs[HEAD] = [ci_run(914, HEAD, [job("ci-ok")])]
+        self.decide(gh)
+        evs = [json.loads(x) for x in tr.read_lines(os.path.join(self.out, "2026-12", tid, "append.jsonl"))]
+        self.assertEqual([e["op"]["name"] for e in evs], ["human.approved", "human.merged"])
+        self.assertEqual((evs[-1]["attrs"]["approved_matches_head"], evs[-1]["attrs"]["merged_head_verified"]),
+                         (True, True))
+
+    def test_the_required_check_is_ci_yml_final_job(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            ci = f.read()
+        self.assertEqual(archive.REQUIRED_CHECKS, (("ci.yml", "ci-ok"),))
+        self.assertIn("ci-ok           the ONE required status check", ci)
+        self.assertRegex(ci, r"\n  ci-ok:\n    name: ci-ok\n")
 
     def test_a_pull_request_of_another_repository_is_not_trusted(self):
         pr = dict(merged(2800), url="https://github.com/evil/repo/pull/2800")

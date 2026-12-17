@@ -16,7 +16,8 @@
                                                          merged or closed, one human.merged / human.closed event in
                                                          an append.jsonl beside the trace (written once per trace),
                                                          after a merge preceded by one human.approved per APPROVED
-                                                         review (the commit it was given on; VAE v1 M7);
+                                                         review (the commit it was given on; VAE v1 M7), and
+                                                         the required checks on the merged head (ADR 0085 A4);
                                                          a trace committed by hand under D (docs/factory/traces/) is
                                                          decided too, copied byte for byte beside its append
     archive.py check --dir DIR                           the layout, names, digests, caps and no links: exit 1 on
@@ -124,6 +125,17 @@ PR_JSON = "number,url,state,mergedAt,mergedBy,mergeCommit,closedAt,headRefName,h
 REVIEWS_JQ = ('.[] | select(.state == "APPROVED") | {id, login: .user.login, type: .user.type, commit_id, '
               'submitted_at}')
 APPROVALS_CAP = 50
+# ADR 0085 A4 (VAE v1 M7, a single operator's binding): the checks branch protection requires on main, as (workflow
+# file, job name). ci.yml's final job `ci-ok` is "the ONE required status check" (its header). For a merged pull
+# request the archive reads, read-only, the runs of each workflow on the merged head commit and their jobs (the
+# Actions API, which the archive job's `actions: read` already allows; the checks API would need `checks: read`).
+REQUIRED_CHECKS = (("ci.yml", "ci-ok"),)
+HEAD_RUNS_CAP = 100      # runs of one workflow on one head commit: more is unreadable (nothing is written)
+HEAD_RUNS_JQ = "[.total_count, [.workflow_runs[] | {id, head_sha, created_at}]]"
+HEAD_JOBS_JQ = "[.total_count, [.jobs[] | {id, name, head_sha, status, conclusion, completed_at}]]"
+CONCLUSION_RX = re.compile(r"^[a-z_]{1,32}$")
+MISSING_CHECK = "missing"                          # no run of the job on the merged head
+NOT_DONE_CHECK = "not_completed_before_merge"      # the job ran on the head, but finished after the merge or never
 CLOSED_JQ = '.[] | select(.event == "closed") | {created_at, login: .actor.login, type: .actor.type}'
 RUN_JQ = "{created_at, conclusion, status, path}"
 
@@ -1003,6 +1015,12 @@ def decide(pr: dict, repo: str, number: int, gh):
         newest = approvals[-1]["commit"] if approvals else None
         attrs.update(head_commit=head, approved_commit=newest,
                      approved_matches_head=None if newest is None else (head is not None and newest == head))
+        # ADR 0085 A4: the person's merge of the exact head whose required checks passed on that same commit
+        checks, why = head_checks_of(repo, number, head, at, gh)
+        if why:
+            return None, why
+        attrs.update(head_checks=checks,
+                     merged_head_verified=None if checks is None else all(v == "success" for v in checks.values()))
         return ("human.merged", actor, at, attrs, approvals), None
     if state == "CLOSED":
         raw = gh(["gh", "api", f"repos/{repo}/issues/{number}/events", "--paginate", "-q", CLOSED_JQ])
@@ -1051,6 +1069,71 @@ def approvals_of(repo: str, number: int, gh) -> tuple:
     if len(out) > APPROVALS_CAP:
         return None, f"PR #{number}: {len(out)} approvals, over the cap of {APPROVALS_CAP}; nothing is written"
     return sorted(out, key=lambda a: (a["at"], a["review_id"])), None
+
+
+def _gh_json(gh, args):
+    v = json.loads(gh(args))
+    if not (isinstance(v, list) and len(v) == 2 and type(v[0]) is int and isinstance(v[1], list)
+            and all(isinstance(x, dict) for x in v[1])):
+        raise ValueError("not the listing asked for")
+    return v
+
+
+def _t(ts):
+    return datetime.datetime.strptime(ts.split(".")[0].rstrip("Z"), "%Y-%m-%dT%H:%M:%S") if _utc(ts) else None
+
+
+def head_checks_of(repo: str, number: int, head, merged_at: str, gh) -> tuple:
+    """ADR 0085 A4. ({job: conclusion}, None), (None, None) or (None, why).
+
+    For each required check (REQUIRED_CHECKS), read-only: the workflow's runs on exactly the merged head commit
+    (`actions/workflows/<wf>/runs?head_sha=<head>`), created no later than the merge, and every attempt's jobs of
+    those runs (`actions/runs/<id>/jobs?filter=all`). The check's conclusion is the newest such job, of that name,
+    on that head, that completed no later than the merge (what the merge button saw): `success`, `failure`, ...;
+    MISSING_CHECK when no run of the job exists on the head (checks that passed on an earlier commit only are not
+    on this one); NOT_DONE_CHECK when it ran on the head but did not complete before the merge.
+
+    (None, None) when the head commit is not known (nothing to bind; null, written). (None, why) when anything
+    could not be read: as for approvals, nothing is written and a later archive tries again, because an unread
+    check must never read as "merged unverified"."""
+    if head is None:
+        return None, None
+    until = _t(merged_at)
+    out = {}
+    for wf, job in REQUIRED_CHECKS:
+        try:
+            total, runs = _gh_json(gh, ["gh", "api", f"repos/{repo}/actions/workflows/{wf}/runs?head_sha={head}"
+                                        f"&per_page={HEAD_RUNS_CAP}", "-q", HEAD_RUNS_JQ])
+            if total > HEAD_RUNS_CAP or len(runs) != total:
+                return None, (f"PR #{number}: {total} {wf} runs on its head, {len(runs)} listed (cap "
+                              f"{HEAD_RUNS_CAP}); nothing is written")
+            seen, done = False, []
+            for r in runs:
+                rid, rt = r.get("id"), _t(r.get("created_at"))
+                if r.get("head_sha") != head or type(rid) is not int or rid <= 0:
+                    continue
+                if rt is None:
+                    return None, f"PR #{number}: a {wf} run on its head without its time; nothing is written"
+                if rt > until:
+                    seen = True      # a run started after the merge cannot be what the merge saw
+                    continue
+                jt, jobs = _gh_json(gh, ["gh", "api", f"repos/{repo}/actions/runs/{rid}/jobs?filter=all&per_page=100",
+                                         "-q", HEAD_JOBS_JQ])
+                if jt > 100 or len(jobs) != jt:
+                    return None, f"PR #{number}: run {rid}: {jt} jobs, {len(jobs)} listed; nothing is written"
+                for j in jobs:
+                    if j.get("name") != job or j.get("head_sha") != head:
+                        continue
+                    seen = True
+                    ct, c = _t(j.get("completed_at")), j.get("conclusion")
+                    if j.get("status") == "completed" and ct is not None and ct <= until:
+                        if not (isinstance(c, str) and CONCLUSION_RX.match(c)):
+                            return None, f"PR #{number}: a {job} job without its conclusion; nothing is written"
+                        done.append((ct, j.get("id") if type(j.get("id")) is int else 0, c))
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, TypeError) as e:
+            return None, f"PR #{number}: the checks on its head could not be read ({type(e).__name__}); nothing is written"
+        out[job] = max(done)[2] if done else (NOT_DONE_CHECK if seen else MISSING_CHECK)
+    return out, None
 
 
 def _utc(ts) -> bool:
@@ -1194,7 +1277,8 @@ def decisions(out_dir: str, repo: str, gh=None, archive_dir: str = ARCHIVE, env=
                     "source": SOURCE, "path": f"{ARCHIVE_REL}/{rel}"}
             if name == "human.merged":
                 line.update(approvals=len(approvals), approved_commit=attrs["approved_commit"],
-                            approved_matches_head=attrs["approved_matches_head"])
+                            approved_matches_head=attrs["approved_matches_head"], head_checks=attrs["head_checks"],
+                            merged_head_verified=attrs["merged_head_verified"])
             if copy is not None:
                 line["committed_trace"] = os.path.basename(path)
             if actor["kind"] == "bot":

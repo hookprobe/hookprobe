@@ -966,8 +966,9 @@ A3 an archive index file (online: a merged `factory/archive-*` PR; the probe's `
 trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `turns`/`tool_calls`; E3 a failed
 `gate.ran` of `gate:eval:<type>`; E4 a successful scheduled `factory-cleanup.yml` run; E5 the bot's
 `<!-- factory-metrics 2026-12 -->` issue (the first report with traced runs, filed on 2027-01-01); M7 (VAE v1,
-section 7) an archived `human.merged` whose `attrs.approved_matches_head` is `true` or `false` (`null`, no
-approval, is not evidence); K1 (M6, [live-proofs.md](live-proofs.md)) a `run.blocked` by the kill switch from
+section 7) an archived `human.merged` by a person whose `attrs.approved_matches_head` or (ADR 0085 A4)
+`attrs.merged_head_verified` is `true` or `false` (`null`, no approval and no check result, is not evidence; a
+bot's merge never counts); K1 (M6, [live-proofs.md](live-proofs.md)) a `run.blocked` by the kill switch from
 factory.yml's claim (`stopped_at` `kill_switch`) or factory-probe.yml's gate (`stopped_at` `gate`, reason "kill
 switch ..."), in a trace with no `model.request` / `model.result` / `tool.invoked` / `tool.completed`, no `agent` or
 `review` event at or after it and no probe path-class `gate.ran` (a block in a trace that has one is listed as not
@@ -1023,7 +1024,7 @@ Blocked; both are tests).
 | evidence | `archive-check` | checked now | `archive.py verify` over the installed archive: every trace valid, every file matching its digest, index lines JSON, appends beside their trace; a trace its own index line declares `archived_invalid` (published invalid, never repaired) passes only while its bytes keep the head the index recorded, and is left out of the evidence |
 | evidence | `checkpoint-verify` | 45 | `checkpoint.py verify` exit 0 on the newest checkpoint, counted from the end of its month. Failed: exit 1; unsigned or not verifiable here: missing |
 | governance | `human-decision` | 30 | `human.merged`/`human.closed` in an archived `append.jsonl` (O5) |
-| governance | `approval-binding` | 30 | `human.approved` with its `commit_id` (phase 10, M7) |
+| governance | `approval-binding` | 30 | the newest archived `human.merged` by a person that states a binding: current when `approved_matches_head` or `merged_head_verified` is true (M7, ADR 0085 A4), failed when it states neither true |
 | governance | `metrics-report` | 45 | online: the newest `factory-metrics` issue written by `github-actions[bot]`, from its creation (E5) |
 | recovery | `heal-loop` | 90 | a heal trace with `model.request`, then `pr.opened` (E1) |
 | recovery | `recovery-drills` | 14 | drill: `trace-upload-lost`, `review-crash`, `claim-issue-unreadable`, `blocked-overlap-unreadable` |
@@ -1214,6 +1215,22 @@ does not cover the commit that was merged" in the link and in the notes; an appr
 commit it was not given on. A merge archived before M7 states neither attribute and its approval link is
 `missing`. `human.approved` is in `trace.py`'s closed event list and the schema; ADR 0085's list does not name it
 yet (an amendment for the operator; `tools/factory/tests/test_trace.py` marks it pending).
+
+**The person's merge of a verified head (ADR 0085 A4, proposed; built 2026-12-16, not yet seen live).** This
+repository has one operator, and GitHub does not let a pull request's author approve it, so an approval may never
+come. For a merged pull request `decisions` therefore also reads, read-only, the runs of `ci.yml` on exactly the
+merged head commit (`gh api repos/<repo>/actions/workflows/ci.yml/runs?head_sha=<head>`) and their jobs of every
+attempt (`.../actions/runs/<id>/jobs?filter=all`; the Actions API, so the archive job's `actions: read` is
+enough), and `human.merged` states `attrs.head_checks` (`{"ci-ok": <conclusion>}`: the required checks only,
+`archive.REQUIRED_CHECKS`; each the newest result on that head that completed no later than the merge, `missing`
+when no run of it exists on the head, `not_completed_before_merge` when it finished after the merge or never) and
+`attrs.merged_head_verified` (`true` only when every required check concluded `success` on the merged head before
+the merge; `false` otherwise; `null`, with `head_checks` `null`, when the head commit is not known). Checks that
+cannot be read write nothing for that pull request, as unread reviews do: a later week writes it, and an unread
+check never reads as "merged unverified". A second person's approval of the merged head stays the stronger form
+and is recorded beside it. `trace.py lineage` shows the binding in the `approval` link ("bound by the merge:
+person:X merged head Y, ci-ok success on it before the merge") and flags a merged head whose required checks did
+not pass. Liveness M7 and readiness `approval-binding` accept either binding (above).
 
 `metrics.py` reads archived traces with the committed ones (`append.jsonl` and the `index-*.jsonl` files are not
 runs). What is

@@ -25,6 +25,9 @@ EVAL = {t: ev("gate.ran", actor={"kind": "gate", "id": f"eval:{t}"},
         for t in R.EVAL_TYPES}
 ALL_SCENARIOS = sorted({n for names in R.DRILL_SETS.values() for n in names} | {"success"})
 REAL_DECISION = os.path.join(R.DECISIONS, "adr-0084", "trace.jsonl")
+HEAD = "a" * 40
+VERIFIED = {"head_commit": HEAD, "approved_commit": None, "approved_matches_head": None,
+            "head_checks": {"ci-ok": "success"}, "merged_head_verified": True}
 
 
 class FakeGh:
@@ -127,7 +130,8 @@ class Base(unittest.TestCase):
                           .job("record", [ev("run.ended", attrs={"reason": "draft pull request opened"})]))
         b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
                                             attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
-        write_append(self.archived(b), b)
+        # VAE v1 M7 / ADR 0085 A4: the person's merge of a head whose required checks passed on it
+        write_append(self.archived(b), b, **VERIFIED)
         self.archived(self.build().job("claim", [ev("run.blocked", "blocked",
                                                     attrs={"reason": "kill switch: FACTORY_STOP is set"})]))
         self.archived(self.build(kind="heal", typ="gate-heal", corr="signature:build-0123456789ab")
@@ -170,9 +174,8 @@ class Base(unittest.TestCase):
         return R.Online(REPO, gh=FakeGh(**kw))
 
     def ready_checks(self):
-        """approval-binding needs human.approved (phase 10, not yet in the trace vocabulary): stubbed here only."""
-        return dict(R.CHECKS, **{"approval-binding": lambda ev: R._res(
-            "approval-binding", R.CURRENT, "stub: human.approved, commit abc", NOW, NOW)})
+        """Every check as shipped (approval-binding reads the verified merge full() archives; no stub)."""
+        return R.CHECKS
 
 
 class States(Base):
@@ -541,6 +544,52 @@ class DrillTrace(Base):
         self.assertEqual(c["status"], R.CURRENT)
         self.assertIn("drill trace", c["evidence"])
 
+
+
+class ApprovalBinding(Base):
+    """VAE v1 M7, ADR 0085 A4: approval-binding from the newest archived merge by a person that states a binding."""
+    def merge(self, at="2026-12-21T09:00:00Z", actor=None, **attrs):
+        b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
+                                            attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
+        write_append(self.archived(b), b, actor=actor, at=at, **attrs)
+
+    def check(self, now=NOW):
+        return R.check_approval_binding(self.evidence(now))
+
+    def test_a_verified_head_is_current(self):
+        self.merge(**VERIFIED)
+        c = self.check()
+        self.assertEqual(c["status"], R.CURRENT, c)
+        self.assertIn("merged_head_verified true", c["evidence"])
+        self.assertIn("ADR 0085 A4", c["evidence"])
+        self.assertEqual(self.check(NOW + datetime.timedelta(days=31))["status"], R.EXPIRED)
+
+    def test_an_approval_of_the_head_is_current(self):
+        self.merge(head_commit=HEAD, approved_commit=HEAD, approved_matches_head=True)
+        c = self.check()
+        self.assertEqual(c["status"], R.CURRENT, c)
+        self.assertIn("approved_matches_head true", c["evidence"])
+
+    def test_either_binding_is_enough(self):
+        # approved an earlier commit, but the merged head's required checks passed: bound by the merge
+        self.merge(head_commit=HEAD, approved_commit="b" * 40, approved_matches_head=False,
+                   head_checks={"ci-ok": "success"}, merged_head_verified=True)
+        self.assertEqual(self.check()["status"], R.CURRENT)
+
+    def test_the_newest_unbound_merge_fails(self):
+        self.merge(at="2026-12-20T09:00:00Z", **VERIFIED)
+        self.merge(at="2026-12-21T09:00:00Z", **dict(VERIFIED, head_checks={"ci-ok": "failure"},
+                                                     merged_head_verified=False))
+        c = self.check()
+        self.assertEqual(c["status"], R.FAILED, c)
+        self.assertIn("not bound to the patch it merged", c["evidence"])
+
+    def test_nothing_stated_or_a_bot_is_missing(self):
+        self.merge(head_commit=HEAD, approved_commit=None, approved_matches_head=None, head_checks=None,
+                   merged_head_verified=None)
+        self.merge(actor={"kind": "bot", "id": "github-actions[bot]"}, **VERIFIED)
+        self.merge()                                   # a merge archived before M7 and A4
+        self.assertEqual(self.check()["status"], R.MISSING)
 
 if __name__ == "__main__":
     unittest.main()

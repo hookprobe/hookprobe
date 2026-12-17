@@ -348,6 +348,39 @@ them: their bytes and hash chains stay as written. Instead:
 **Done when:** the operator merges this amendment (done 2026-12-16, #2564). The test that reads the closed list
 (`tools/factory/tests/test_trace.py`) then reads `human.approved` from A3.1 instead of an "awaiting the ADR" list.
 
+## Amendment A4: a single operator's binding, the person's merge of a verified head (🟡 Proposed 2026-12-16)
+
+VAE v1 M7 asks that human governance be bound to the exact patch. A3.1 binds it through an `APPROVED` review, but
+this repository has one operator: GitHub does not let the author of a pull request approve it, and none of the
+last 30 merged pull requests has a review. With A3.1 alone M7 could never be seen here. The operator chose
+(2026-12-16) to let the person's own act on the patch be the binding: **the merge of the exact head commit whose
+required checks passed on that same commit.**
+
+**A4.1 What is recorded.** For a merged pull request the archive's `decisions` step also reads, read-only (the
+Actions API, within the archive job's existing `actions: read`), the runs of each required check's workflow on
+exactly the merged head commit and their jobs. Today the required check is `ci.yml`'s final job `ci-ok` ("the ONE
+required status check", its header). `human.merged` then also states:
+- `head_checks`: `{check: conclusion}` for the required checks only, each the newest result on the merged head
+  that completed no later than the merge (what the merge saw); `missing` when no run of it exists on that head
+  (checks that passed on an earlier commit only do not count), `not_completed_before_merge` when it ran on the
+  head but finished after the merge or never;
+- `merged_head_verified`: true only when every required check concluded `success` on exactly the merged head
+  before the merge; false otherwise; null (with `head_checks` null) when the head commit is not known.
+
+Checks that cannot be read write nothing for that pull request, as an unreadable review list does under A3.1: a
+later archive tries again, so a read failure never reads as "merged unverified". A merge archived before A4 states
+neither attribute and stays as written (A3.2).
+
+**A4.2 What it means.** The binding is a person's act (actor `person:<login>`; a bot's merge never binds) on a
+named commit, checked by the gate spine on that commit. It is not a second pair of eyes: an approval by a second
+person (A3.1, `approved_matches_head` true) remains the stronger form and is still recorded beside it. Liveness M7
+is seen when an archived `human.merged` by a person states either comparison, true or false (a false is the
+comparison working on a real merge); readiness `approval-binding` is current when the newest such merge is bound
+by either form, and failed when it is not. `trace.py lineage` shows the merge binding in its `approval` link. An
+approval or a merge is never a `decision.accepted` (ADR 0088 D2).
+
+**Done when:** the operator merges this amendment.
+
 ## Consequences
 
 - **+** Every run becomes explainable from its own records: inputs, outputs, checks, provider transfers, cost

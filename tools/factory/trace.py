@@ -189,6 +189,13 @@ HEX64_RX = re.compile(r"^[0-9a-f]{64}$")
 # the head commit that was merged (null when there was no approval).
 APPROVED_FIELDS = ("pr", "review_id", "commit")
 MERGED_APPROVAL_FIELDS = ("approved_commit", "approved_matches_head")
+# ADR 0085 A4 (a single operator's binding): a human.merged may also state the required checks on the merged head
+# ({job: conclusion}, or null when the head is not known) and merged_head_verified (true only when every one
+# concluded success on exactly that head before the merge; false otherwise; null exactly when head_checks is).
+MERGED_CHECK_FIELDS = ("head_checks", "merged_head_verified")
+HEAD_CHECKS_MAX = 8
+CHECK_NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
+CHECK_CONCLUSION_RX = re.compile(r"^[a-z_]{1,32}$")
 # A2.4: the session events. What they may hold is closed: ids, shas, paths, pull request numbers, counts (times are
 # the envelope's). Never a prompt, the conversation, tool output, a command line, a diff or file contents.
 SESSION_EVENTS = ("session.started", "session.changed", "session.ended")
@@ -540,11 +547,35 @@ def _human_approved(where: str, attrs: dict, actor: dict) -> list:
     return out
 
 
+def _merged_checks(where: str, attrs: dict) -> list:
+    """ADR 0085 A4: optional on human.merged (a merge archived before A4 has neither), both or none."""
+    have = [k for k in MERGED_CHECK_FIELDS if k in attrs]
+    if not have:
+        return []
+    if len(have) != len(MERGED_CHECK_FIELDS):
+        return [f"{where}: human.merged states attrs.head_checks and attrs.merged_head_verified together"]
+    c, v = attrs["head_checks"], attrs["merged_head_verified"]
+    if c is None:
+        return [] if v is None else [f"{where}: attrs.merged_head_verified is null exactly when attrs.head_checks is"]
+    if not isinstance(c, dict) or not c or len(c) > HEAD_CHECKS_MAX or not all(
+            isinstance(k, str) and CHECK_NAME_RX.match(k) and isinstance(x, str) and CHECK_CONCLUSION_RX.match(x)
+            for k, x in c.items()):
+        return [f"{where}.attrs.head_checks: must be null or 1..{HEAD_CHECKS_MAX} check names, each with its "
+                "conclusion"]
+    if not isinstance(v, bool):
+        return [f"{where}.attrs.merged_head_verified: must be true or false when attrs.head_checks is stated"]
+    if v != all(x == "success" for x in c.values()):
+        return [f"{where}: attrs.merged_head_verified is {str(v).lower()}, but the head checks say otherwise"]
+    if v and attrs.get("head_commit") is None:
+        return [f"{where}: attrs.merged_head_verified is true without attrs.head_commit"]
+    return []
+
+
 def _human_merged(where: str, attrs: dict) -> list:
     """VAE v1 M7: optional on human.merged (a merge archived before M7 has neither), both or none."""
     have = [k for k in MERGED_APPROVAL_FIELDS if k in attrs]
     if not have:
-        return []
+        return _merged_checks(where, attrs)
     if len(have) != len(MERGED_APPROVAL_FIELDS):
         return [f"{where}: human.merged states attrs.approved_commit and attrs.approved_matches_head together"]
     out = []
@@ -562,7 +593,7 @@ def _human_merged(where: str, attrs: dict) -> list:
         out.append(f"{where}: attrs.approved_matches_head is true, but the approved commit is not attrs.head_commit")
     elif m is False and h is not None and c == h:
         out.append(f"{where}: attrs.approved_matches_head is false, but the approved commit is attrs.head_commit")
-    return out
+    return out + _merged_checks(where, attrs)
 
 
 def _session_event(where: str, name: str, run: dict, attrs: dict) -> list:
@@ -2757,7 +2788,7 @@ REFERENCED = "referenced"    # A2.4: the pull request body names a session, and 
 LINKS = ("session", "run", "pr", "ci-host", "ci-qemu", "approval", "merge", "post-merge", "metal", "release-artifacts",
          "release-signature")
 LINK_TITLE = {"session": "session", "run": "factory or heal run", "pr": "pull request", "ci-host": "CI gates (host)",
-              "ci-qemu": "CI gates (QEMU)", "approval": "approval (human.approved)", "merge": "merge (human.merged)", "post-merge": "runs on the merge commit",
+              "ci-qemu": "CI gates (QEMU)", "approval": "approval (human.approved, or the person's merge of a verified head)", "merge": "merge (human.merged)", "post-merge": "runs on the merge commit",
               "metal": "metal runs", "release-artifacts": "release artifacts", "release-signature": "release signature"}
 
 
@@ -2955,6 +2986,9 @@ def summarize(tid: str, events: list) -> dict:
                                 "approved_commit": attrs.get("approved_commit"),
                                 "approved_matches_head": attrs.get("approved_matches_head"),
                                 "head_commit": attrs.get("head_commit"),
+                                # ADR 0085 A4 (absent on a merge archived before it)
+                                "head_checks": attrs.get("head_checks"),
+                                "merged_head_verified": attrs.get("merged_head_verified"),
                                 "label": RECONSTRUCTED if e.get("producer") == "reconstruct" or status == NOT_RECORDED
                                 else OBSERVED})
         elif name == "human.approved" and status == "ok":
@@ -3130,6 +3164,17 @@ def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=Non
         if mm["approved_matches_head"] is False:
             flags.append(f"approved {str(mm['approved_commit'])[:9]}, merged {str(mm['head_commit'] or '?')[:9]}: "
                          "the approval does not cover the commit that was merged")
+    # ADR 0085 A4: the person's merge of a head whose required checks passed on that same commit before the merge
+    def checks(mm):
+        return ", ".join(f"{k} {v}" for k, v in sorted((mm.get("head_checks") or {}).items()))
+    verified = [(t, mm) for t, mm in merged if mm.get("merged_head_verified") is True
+                and str(mm["actor"]).startswith("person:") and mm["label"] == OBSERVED]
+    for _, mm in merged:
+        if mm.get("merged_head_verified") is False:
+            flags.append(f"merged {str(mm['head_commit'] or '?')[:9]} with {checks(mm)}: the required checks did not "
+                         "pass on the merged head before the merge")
+    bound = "; ".join(f"{mm['actor']} merged head {str(mm['head_commit'])[:9]}, {checks(mm)} on it before the merge "
+                      "(the person's merge of a verified head, ADR 0085 A4)" for _, mm in verified)
     if flags:
         notes.extend(f"PR #{pr}: {f}" for f in flags)
     if approvals:
@@ -3141,9 +3186,15 @@ def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=Non
             detail += "; the approved commit is the head that was merged"
         elif not stated:
             detail += "; the merge does not state which commit was merged, so the approval is not shown as covering it"
-        put("approval", OBSERVED, detail, sorted({t["trace_id"] for t, _ in approvals}))
+        if bound:
+            detail += "; " + bound
+        put("approval", OBSERVED, detail, sorted({t["trace_id"] for t, _ in approvals} | {t["trace_id"] for t, _ in verified}))
+    elif verified:
+        put("approval", OBSERVED, f"PR #{pr}: no APPROVED review; bound by the merge: {bound}",
+            sorted({t["trace_id"] for t, _ in verified}))
     elif stated and all(mm["approved_commit"] is None for mm in stated):
-        put("approval", MISSING, f"PR #{pr} was merged with no APPROVED review (the archived merge states none)",
+        put("approval", MISSING, f"PR #{pr} was merged with no APPROVED review (the archived merge states none)"
+            + ("; " + "; ".join(flags) if flags else ""),
             sorted({t["trace_id"] for t, mm in merged if mm.get("approval_stated")}))
     else:
         put("approval", MISSING, "no human.approved event" + (f" for PR #{pr}" if pr is not None else ""))
