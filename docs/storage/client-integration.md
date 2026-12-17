@@ -71,6 +71,8 @@ node. A client shell uses the platform's own interfaces because the system loads
     datagrams by hand from the specification, so it is a second reading of `htp_hs`. The node's records are
     written by `htp-wire` in one test and by the kernel's `htp_rec` in another: each opens the device's and
     the device opens theirs. Not on a real link.
+  - The device's records are written and read by `htp_rec::seal_tx` / `open_rx` (2026-12-18), the functions
+    the node calls: one copy of that framing too.
   - **A node must open a device's records with `RecordRx`.** The device changes key after an hour, 1 GiB or
     2^20 records, and the specification makes that mandatory for both ends (section 4; agreed with HomePods
     2026-12-17). The kernel's storage service is not on a session yet.
@@ -78,7 +80,10 @@ node. A client shell uses the platform's own interfaces because the system loads
     keys are used up): a shell then makes a new `Hello` and moves to the new session when it is open. After
     24 hours the old one sends nothing, and a command on it fails with "handshake again". A shell that
     ignores `renew_due` loses nothing stored: an upload resumes on the next session.
-  - Not there: the cookie reply of a node under load (its bytes are not specified yet).
+  - **A busy node may answer with a cookie** instead of reading the first message, to see that the sender
+    is where it says it is. `hello.retry_at()` then gives a time and `hello.resend(now, ..)` sends the
+    first message again with the cookie, at most once a second. A shell needs only to call these two
+    beside its own timeout. A forged cookie costs one wasted retry and nothing else.
 - **Pairing** (`hsp_link::pairing`, 2026-12-17). `Pairing::scan` reads the QR code; `request` and `keys`
   fetch the node's keys; `hello` begins the first handshake with the code, the device's key and its name.
   - A shell cannot get the node's keys any other way than through the check against the QR code. Keys that

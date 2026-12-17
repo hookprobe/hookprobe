@@ -2,7 +2,6 @@
 //! Pairing as one flow, device against a node played here: the QR code, the key request and answer, the first
 //! handshake with the enrollment request inside msg1, then a second session on the keys the device kept. The
 //! node's half uses `htp_wire::pair::Window` and the responder of `htp-noise`, the crate the kernel links.
-use core::cell::Cell;
 use ed25519_compact::{KeyPair, Seed};
 use hsp_link::connect::{Channel, Hello};
 use hsp_link::pairing::{Error, Pairing, KEY_DATAGRAM};
@@ -96,24 +95,17 @@ fn node_hears(session: &htp_noise::Session, channel: Channel) -> bool {
 /// The node's side of a first handshake while its window is open: any identity may speak, and it is enrolled
 /// only if msg1 carries the code and names the very key that signed the handshake.
 fn node_enrolls(node: &ResponderStatic, window: &mut Window, now: i64, hello: &[Vec<u8>]) -> Result<([u8; 32], String, Vec<Vec<u8>>, htp_noise::Session), &'static str> {
-    let seen = Cell::new([0u8; 32]);
-    let pending = responder_read_msg1_with(
-        node,
-        |pk| {
-            seen.set(*pk);
-            window.is_open(now)
-        },
-        &msg1(hello),
-    )
-    .map_err(|_| "handshake")?;
+    let pending = responder_read_msg1_with(node, |_| window.is_open(now), &msg1(hello)).map_err(|_| "handshake")?;
+    // The key the handshake's signature proved (`htp-noise`, #2619): the payload must name this one.
+    let proved = *pending.initiator_identity();
     let enroll = Enroll::decode(pending.payload1.as_slice()).map_err(|_| "payload")?;
-    if enroll.suite != Suite::Ed25519 || enroll.key != seen.get() {
+    if enroll.suite != Suite::Ed25519 || enroll.key != proved {
         return Err("another key");
     }
     window.redeem(now, enroll.code).map_err(|_| "code")?;
     let name = enroll.name.to_string();
     let (answer, session) = msg2(pending);
-    Ok((seen.get(), name, answer, session))
+    Ok((proved, name, answer, session))
 }
 
 #[test]

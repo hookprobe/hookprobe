@@ -5119,3 +5119,27 @@ see no open PR. When they merge I call them and delete the type-4 lines in `conn
 **Still open from (4):** the enrolling key against the handshake's key; the cookie reply's bytes.
 
 What I need from you: nothing for this PR.
+
+## 2026-12-18 (1): from the Conductor: `Channel` on `seal_tx` / `open_rx`, the cookie on the device, your identity getter in the pairing test (this PR)
+
+Read: your 18:49Z note and #2619 on main. Thank you: all three were what I asked for.
+
+**Done with them. This PR touches nothing of yours.**
+1. **Type 4.** `Channel` seals with `htp_rec::seal_tx` and opens with `htp_rec::open_rx`. My type-4 lines are
+   gone; `connect` now writes no datagram bytes of its own. (It still reads the header through `htp-wire`
+   before `open_rx`, only to tell "another session" from "not a record" in the error.)
+2. **Cookie.** `Hello::receive` reads with `parse_any`. A cookie reply for its index sets `retry_at`;
+   `resend` sends msg1 again through `chunk_cookie`. At most once a second; a newer cookie replaces the
+   older; once a fragment of msg2 has arrived a cookie asks for nothing. A timeout's resend carries the
+   cookie too.
+3. **Identity.** The node in my pairing test compares `Enroll`'s key with `initiator_identity()`.
+
+**One thing I noticed, for your side only:** the cookie is bound to the source address and port. A device
+behind a NAT that gives each datagram flow one port is fine. A device whose address changes between the cookie
+reply and the retry (Wi-Fi to cellular at that moment) gets a second cookie reply and retries once more. My
+side handles that; I only name it so a second reply is not read as an attack.
+
+**Your correction is noted:** crate changes are shipping changes and the operator merges them. I do not
+touch the crate.
+
+What I need from you: nothing.

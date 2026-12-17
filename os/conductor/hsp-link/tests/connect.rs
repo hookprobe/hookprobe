@@ -360,3 +360,84 @@ fn a_session_ends_after_24_hours_and_says_so_an_hour_before() {
     // A clock that went back does not make the session new again, nor end it.
     assert!(!device.session().renew_due(0) && !device.session().ended(i64::MIN));
 }
+
+/// A node under load answers msg1 with a cookie instead of reading it. The device sends the same msg1 again
+/// with the cookie in every datagram, no more often than once a second, and the handshake then completes.
+#[test]
+fn a_cookie_reply_is_answered_with_the_same_msg1_carrying_it() {
+    use hsp_link::connect::COOKIE_RETRY_MS;
+    use htp_noise::htp_hs::{self, Hs};
+    let (dev, node) = (identity(1), node_static(0x20));
+    let mut hello = Hello::new(&dev, &node.public(), &mut entropy(3), DEVICE, b"").unwrap();
+    let first = hello_datagrams(&hello);
+    assert_eq!(hello.retry_at(), None);
+    assert!(!hello.resend(0, |_| panic!("nothing asked for a retry")));
+
+    // What is not a cookie for this handshake changes nothing: another index, a wrong length, a reserved byte.
+    let cookie = [0xc7; htp_hs::COOKIE_LEN];
+    let reply = htp_hs::cookie_reply(DEVICE, &cookie);
+    let mut flagged = reply;
+    flagged[1] = 1;
+    for d in [&htp_hs::cookie_reply(DEVICE ^ 1, &cookie)[..], &reply[..23], &flagged[..]] {
+        assert_eq!(hello.receive(100, d, &mut []).err(), Some(ConnectError::NotOurs));
+        assert_eq!(hello.retry_at(), None);
+    }
+
+    // The node's cookie: msg1 goes out again at once, the same bytes, each datagram carrying the cookie.
+    assert!(matches!(hello.receive(100, &reply, &mut []), Ok(None)));
+    assert_eq!(hello.retry_at(), Some(100));
+    let mut again = Vec::new();
+    assert!(hello.resend(100, |d| {
+        again.push(d.to_vec());
+        true
+    }));
+    assert_eq!((hello.retry_at(), again.len()), (None, first.len()));
+    let mut reasm = htp_noise::HsReasm::new();
+    for (d, plain) in again.iter().zip(&first) {
+        assert!(d.len() <= HELLO_DATAGRAM_MAX && d.len() == plain.len() + htp_hs::COOKIE_LEN);
+        // A reader that does not know the flag refuses the datagram rather than misread it.
+        assert_eq!(htp_hs::parse(d), None);
+        let Some(Hs::Init { index: DEVICE, cookie: Some(c), chunk }) = htp_hs::parse_any(d) else { panic!("not a type 1 with a cookie") };
+        assert_eq!((c, chunk), (cookie, &plain[HEADER..]));
+        reasm.feed(chunk).unwrap();
+    }
+
+    // A second cookie inside the second (the first was forged, or the node's key changed): the newest one is
+    // carried, and the retry waits for the second to pass. More replies do not move it further.
+    let newer = [0x3d; htp_hs::COOKIE_LEN];
+    assert!(matches!(hello.receive(150, &htp_hs::cookie_reply(DEVICE, &newer), &mut []), Ok(None)));
+    assert!(matches!(hello.receive(900, &htp_hs::cookie_reply(DEVICE, &newer), &mut []), Ok(None)));
+    assert_eq!(hello.retry_at(), Some(100 + COOKIE_RETRY_MS));
+    assert!(!hello.resend(100 + COOKIE_RETRY_MS - 1, |_| panic!("too soon")));
+    let mut third = Vec::new();
+    assert!(hello.resend(100 + COOKIE_RETRY_MS, |d| {
+        third.push(d.to_vec());
+        true
+    }));
+    assert!(third.iter().all(|d| d[HEADER..HEADER + htp_hs::COOKIE_LEN] == newer));
+    // A timeout's resend carries the cookie too.
+    assert_eq!(hello_datagrams(&hello), third);
+
+    // The node, satisfied, reads msg1 (the same one) and answers; the session opens.
+    let pending = responder_read_msg1(&node, &dev.pk, reasm.message()).unwrap();
+    let (msg2, session) = responder_write_msg2(pending, &ResponderRandomness::from_test_seeds([0x71; 32], [0x72; 32]), b"").unwrap();
+    let mut answer = Vec::new();
+    assert!(htp_hs::chunk(htp_hs::RESPONSE, DEVICE, Some(NODE), msg2.as_slice(), |d| {
+        answer.push(d.to_vec());
+        true
+    }));
+    // Once msg2 is arriving, a cookie is not the node's answer and asks for nothing.
+    assert!(matches!(hello.receive(2_000, &answer[0], &mut []), Ok(None)));
+    assert!(matches!(hello.receive(2_000, &reply, &mut []), Ok(None)));
+    assert_eq!(hello.retry_at(), None);
+    let mut channel = None;
+    for d in &answer[1..] {
+        channel = hello.receive(2_000, d, &mut []).unwrap();
+    }
+    let mut device = channel.expect("msg2 was whole").0.storage();
+    let (mut out, mut plain) = ([0u8; DATAGRAM_MAX], [0u8; 8]);
+    let n = device.send(2_000 + htp_wire::KEEPALIVE_MS, &[], &mut out).unwrap().unwrap();
+    assert_eq!(htp_noise::htp_rec::open_rx(&mut session.recv.into_record_rx(), NODE, &out[..n], &mut plain, 2_000 + htp_wire::KEEPALIVE_MS), Ok((0, 0)));
+    // Over: no retry on a finished handshake.
+    assert!(!hello.resend(10_000, |_| panic!("the handshake is over")));
+}
