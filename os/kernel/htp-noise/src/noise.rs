@@ -1581,7 +1581,16 @@ pub struct ResponderPending {
     ss: SymmetricState,
     e_x_pub: [u8; 32],
     e_k_ek: MlEk,
+    id: [u8; 32],
     pub payload1: HsRec,
+}
+
+impl ResponderPending {
+    /// The initiator's Ed25519 identity, as msg1 carried it and its signature proved. A payload that names a key
+    /// (pairing's `Enroll`) must name this one (Conductor 2026-12-17).
+    pub fn initiator_identity(&self) -> &[u8; 32] {
+        &self.id
+    }
 }
 
 /// Parse msg1, authenticate the device, and derive the shared es key. Aborts
@@ -1671,6 +1680,7 @@ pub fn responder_read_msg1_with(
         ss,
         e_x_pub,
         e_k_ek,
+        id: *id32,
         payload1,
     })
 }
@@ -2085,8 +2095,14 @@ pub mod htp_hs {
     pub const HEADER: usize = 8;
     pub const INIT: u8 = 1;
     pub const RESPONSE: u8 = 2;
-    /// The most a handshake datagram grows by: the header, and the responder's index in a response.
-    pub const EXTRA: usize = HEADER + 4;
+    /// Cookie reply (section 5): header (index = the initiator's, from the type 1 it answers) ‖ cookie.
+    pub const COOKIE: u8 = 3;
+    /// The cookie's length: the first 16 bytes of HMAC-SHA256 (the responder's `edge::Msg1DosGuard`).
+    pub const COOKIE_LEN: usize = 16;
+    /// A type 1 datagram whose reserved byte 1 is this carries the cookie after the header.
+    pub const FLAG_COOKIE: u8 = 1;
+    /// The most a handshake datagram grows by: the header, and the responder's index in a response or the cookie.
+    pub const EXTRA: usize = HEADER + COOKIE_LEN;
 
     /// `msg` as handshake datagrams of `kind` for `index`; `resp` is the responder's own index (type 2 only).
     pub fn chunk(kind: u8, index: u32, resp: Option<u32>, msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
@@ -2125,6 +2141,65 @@ pub mod htp_hs {
             _ => None,
         }
     }
+
+    /// A cookie reply for the initiator whose index is `index` (24 bytes, smaller than any msg1 datagram).
+    pub fn cookie_reply(index: u32, cookie: &[u8; COOKIE_LEN]) -> [u8; HEADER + COOKIE_LEN] {
+        let mut d = [0u8; HEADER + COOKIE_LEN];
+        d[0] = COOKIE;
+        d[4..8].copy_from_slice(&index.to_le_bytes());
+        d[HEADER..].copy_from_slice(cookie);
+        d
+    }
+
+    /// `msg` as type 1 datagrams that each carry `cookie` (the retry after a cookie reply).
+    pub fn chunk_cookie(index: u32, cookie: &[u8; COOKIE_LEN], msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
+        hs_chunk(msg, |framed| {
+            let mut d = [0u8; EXTRA + HS_DGRAM_MAX];
+            d[0] = INIT;
+            d[1] = FLAG_COOKIE;
+            d[4..8].copy_from_slice(&index.to_le_bytes());
+            d[HEADER..HEADER + COOKIE_LEN].copy_from_slice(cookie);
+            let n = HEADER + COOKIE_LEN;
+            let Some(dst) = d.get_mut(n..n + framed.len()) else { return false };
+            dst.copy_from_slice(framed);
+            emit(&d[..n + framed.len()])
+        })
+    }
+
+    /// Every handshake datagram, cookies included.
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Hs<'a> {
+        /// Type 1: the initiator's index, the echoed cookie (if any), the chunk for `HsReasm::feed`.
+        Init { index: u32, cookie: Option<[u8; COOKIE_LEN]>, chunk: &'a [u8] },
+        /// Type 2: the initiator's index, the responder's index, the chunk.
+        Response { index: u32, responder: u32, chunk: &'a [u8] },
+        /// Type 3: the initiator's index and the cookie to echo.
+        Cookie { index: u32, cookie: [u8; COOKIE_LEN] },
+    }
+
+    /// Like `parse`, and also reads cookie replies and type 1 datagrams that echo a cookie. None: not a handshake
+    /// datagram of this format (another type, a reserved byte that is not allowed, short, a cookie reply of the
+    /// wrong length).
+    pub fn parse_any(d: &[u8]) -> Option<Hs<'_>> {
+        let (h, rest) = d.split_first_chunk::<HEADER>()?;
+        if h[2..4] != [0; 2] {
+            return None;
+        }
+        let index = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+        match (h[0], h[1]) {
+            (INIT, 0) => Some(Hs::Init { index, cookie: None, chunk: rest }),
+            (INIT, FLAG_COOKIE) => {
+                let (c, chunk) = rest.split_first_chunk::<COOKIE_LEN>()?;
+                Some(Hs::Init { index, cookie: Some(*c), chunk })
+            }
+            (RESPONSE, 0) => {
+                let (r, chunk) = rest.split_first_chunk::<4>()?;
+                Some(Hs::Response { index, responder: u32::from_le_bytes(*r), chunk })
+            }
+            (COOKIE, 0) if rest.len() == COOKIE_LEN => Some(Hs::Cookie { index, cookie: rest.try_into().ok()? }),
+            _ => None,
+        }
+    }
 }
 
 /// HTP v2 (ADR 0083): a transport record of the session, from the built record layer.
@@ -2134,7 +2209,7 @@ pub mod htp_hs {
 /// The header is the associated data; the first sealed byte names the stream, the rest is the stream's own bytes
 /// as they are today. `[P-htp-rec]` shows this is byte for byte what `htp-wire` writes.
 pub mod htp_rec {
-    use super::{AntiReplayRx, CipherState, NoiseErr, AEAD_TAG_LEN, RECORD_SEQ_LEN};
+    use super::{AntiReplayRx, CipherState, NoiseErr, RecordRx, RecordTx, AEAD_TAG_LEN, RECORD_SEQ_LEN};
     pub const HEADER: usize = 8;
     pub const TRANSPORT: u8 = 4;
     /// What a record adds to the stream's bytes: header, sequence, stream byte, tag.
@@ -2150,8 +2225,36 @@ pub mod htp_rec {
     /// The operator-signed reach policy, both directions (Conductor #2415).
     pub const REACH_POLICY: u8 = 0x15;
 
-    /// Seal `body` of `stream` for the peer whose index is `index`. The datagram's length.
+    /// Seal `body` of `stream` for the peer whose index is `index`, under one fixed key. The datagram's length.
     pub fn seal(send: &mut CipherState, index: u32, stream: u8, body: &[u8], out: &mut [u8]) -> Option<usize> {
+        frame(index, stream, body, out, |h, pt, rest| send.seal_record(h, pt, rest))
+    }
+
+    /// `seal` over the rekey-aware sender (Conductor 2026-12-17): the session's transport records. An ARMED
+    /// `RecordTx` changes key by itself at the section 4 thresholds (2^20 records, 1 GiB, one hour); the record's
+    /// sequence carries the epoch, so `open_rx` follows it.
+    pub fn seal_tx(tx: &mut RecordTx, index: u32, stream: u8, body: &[u8], out: &mut [u8], now_ms: i64) -> Option<usize> {
+        frame(index, stream, body, out, |h, pt, rest| tx.seal(h, pt, rest, now_ms))
+    }
+
+    /// Open a transport record addressed to our index `own`, under one fixed key: the stream and the length of its
+    /// bytes in `out`. Not a transport record, or not for `own`: `Truncated`, and the window is untouched.
+    pub fn open(rx: &mut AntiReplayRx, own: u32, d: &[u8], out: &mut [u8]) -> Result<(u8, usize), NoiseErr> {
+        unframe(own, d, out, |h, rec, pt| rx.open_record(h, rec, pt))
+    }
+
+    /// `open` over the rekey-aware receiver: follows the sender's key epochs (`Stale` for an epoch no longer held).
+    pub fn open_rx(rx: &mut RecordRx, own: u32, d: &[u8], out: &mut [u8], now_ms: i64) -> Result<(u8, usize), NoiseErr> {
+        unframe(own, d, out, |h, rec, pt| rx.open(h, rec, pt, now_ms))
+    }
+
+    fn frame(
+        index: u32,
+        stream: u8,
+        body: &[u8],
+        out: &mut [u8],
+        seal: impl FnOnce(&[u8], &[u8], &mut [u8]) -> Option<usize>,
+    ) -> Option<usize> {
         if body.len() > BODY_MAX {
             return None;
         }
@@ -2162,20 +2265,23 @@ pub mod htp_rec {
         pt[0] = stream;
         pt[1..1 + body.len()].copy_from_slice(body);
         let (head, rest) = out.split_at_mut_checked(HEADER)?;
-        let n = send.seal_record(&h, &pt[..1 + body.len()], rest)?;
+        let n = seal(&h, &pt[..1 + body.len()], rest)?;
         head.copy_from_slice(&h);
         Some(HEADER + n)
     }
 
-    /// Open a transport record addressed to our index `own`: the stream and the length of its bytes in `out`.
-    /// Not a transport record, or not for `own`: `Truncated`, and the window is untouched.
-    pub fn open(rx: &mut AntiReplayRx, own: u32, d: &[u8], out: &mut [u8]) -> Result<(u8, usize), NoiseErr> {
+    fn unframe(
+        own: u32,
+        d: &[u8],
+        out: &mut [u8],
+        open: impl FnOnce(&[u8], &[u8], &mut [u8]) -> Result<usize, NoiseErr>,
+    ) -> Result<(u8, usize), NoiseErr> {
         let Some((h, rec)) = d.split_first_chunk::<HEADER>() else { return Err(NoiseErr::Truncated) };
         if h[0] != TRANSPORT || h[1..4] != [0; 3] || h[4..8] != own.to_le_bytes() {
             return Err(NoiseErr::Truncated);
         }
         let mut pt = [0u8; 1 + BODY_MAX];
-        let n = rx.open_record(h, rec, &mut pt)?;
+        let n = open(h, rec, &mut pt)?;
         // an empty plaintext names no stream
         let (Some(stream), Some(body)) = (pt[..n].first(), pt.get(1..n)) else { return Err(NoiseErr::Truncated) };
         out.get_mut(..body.len()).ok_or(NoiseErr::Truncated)?.copy_from_slice(body);
@@ -2211,6 +2317,27 @@ pub fn htp_framing_selftest() -> bool {
         hs_ok &= sent && !bad && n > 1 && done == msg.len() && re.message() == &msg[..];
     }
     // a response needs the responder's index, an init must not carry one, other types are refused
+    // the cookie path: reply -> parse_any, then the retry carries the cookie in every datagram and reassembles
+    let ck = [0x5Au8; htp_hs::COOKIE_LEN];
+    let cr = htp_hs::cookie_reply(0xA1B2_C3D4, &ck);
+    hs_ok &= cr.len() == 24 && htp_hs::parse_any(&cr) == Some(htp_hs::Hs::Cookie { index: 0xA1B2_C3D4, cookie: ck });
+    hs_ok &= htp_hs::parse(&cr).is_none() && htp_hs::parse_any(&cr[..23]).is_none();
+    let mut re = HsReasm::new();
+    let (mut done, mut bad) = (0usize, false);
+    hs_ok &= htp_hs::chunk_cookie(0xA1B2_C3D4, &ck, &msg, |d| {
+        match htp_hs::parse_any(d) {
+            Some(htp_hs::Hs::Init { index: 0xA1B2_C3D4, cookie: Some(c), chunk }) if c == ck => match re.feed(chunk) {
+                Ok(Some(len)) => done = len,
+                Ok(None) => {}
+                Err(()) => bad = true,
+            },
+            _ => bad = true,
+        }
+        // the older reader refuses a cookie-bearing datagram rather than misread it
+        bad |= htp_hs::parse(d).is_some();
+        true
+    });
+    hs_ok &= !bad && done == msg.len() && re.message() == &msg[..];
     hs_ok &= !htp_hs::chunk(htp_hs::INIT, 1, Some(2), &msg, |_| true)
         && !htp_hs::chunk(htp_hs::RESPONSE, 1, None, &msg, |_| true)
         && !htp_hs::chunk(3, 1, None, &msg, |_| true)
@@ -2227,9 +2354,25 @@ pub fn htp_framing_selftest() -> bool {
     let right = htp_rec::open(&mut rx, 9, &d[..n], &mut out) == Ok((htp_rec::STORAGE, body.len())) && &out[..body.len()] == body;
     let replay = htp_rec::open(&mut rx, 9, &d[..n], &mut out).is_err();
     let big = htp_rec::seal(&mut i.send, 9, htp_rec::STORAGE, &[0u8; htp_rec::BODY_MAX + 1], &mut d).is_none();
-    let rec_ok = n == htp_rec::OVERHEAD + body.len() && wrong && right && replay && big;
+    // the session form across key epochs: an armed sender at max_records = 4 changes key twice in 10 records,
+    // and the rekey-aware receiver opens every one (the fixed-key form cannot after the first change)
+    let tv2 = test_vectors();
+    let Some((i2, r2)) = run_handshake(&tv2) else { return false };
+    let pol = RekeyPolicy { max_records: 4, max_bytes: 1 << 30, max_ms: 60_000 };
+    let mut tx = RecordTx::new(i2.send.clone(), 0, pol);
+    tx.arm();
+    let mut rrx = r2.recv.into_record_rx();
+    let mut fixed = r2.recv.into_anti_replay();
+    let (mut all, mut fixed_failed) = (true, false);
+    for k in 0..10u8 {
+        let m = htp_rec::seal_tx(&mut tx, 9, htp_rec::STORAGE, &[k; 33], &mut d, 10 + k as i64).unwrap_or(0);
+        all &= htp_rec::open_rx(&mut rrx, 9, &d[..m], &mut out, 10 + k as i64) == Ok((htp_rec::STORAGE, 33)) && out[..33] == [k; 33];
+        fixed_failed |= htp_rec::open(&mut fixed, 9, &d[..m], &mut out).is_err();
+    }
+    let epochs_ok = all && tx.epoch() >= 2 && rrx.epoch() == tx.epoch() && fixed_failed;
+    let rec_ok = n == htp_rec::OVERHEAD + body.len() && wrong && right && replay && big && epochs_ok;
     crate::console(format_args!(
-        "  [P-htp-framing] handshake datagrams chunk -> parse -> reassemble (init + response; malformed refused)={} | transport record seal -> open (other index refused, replay refused, oversize refused)={}\n",
+        "  [P-htp-framing] handshake datagrams chunk -> parse -> reassemble (init + response + cookie reply and echo; malformed refused)={} | transport record seal -> open (other index refused, replay refused, oversize refused; across 2 key epochs with seal_tx -> open_rx)={}\n",
         hs_ok, rec_ok
     ));
     hs_ok && rec_ok
