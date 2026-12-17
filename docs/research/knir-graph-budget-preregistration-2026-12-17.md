@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Graph budget: pre-registration of the measurement ADR 0089 D5 asks for (2026-12-17)
 
-**Status: pre-registered, not run.** No number below has been computed on real traffic. Everything in
+**Status: the primary run is pre-registered and not run. Addendum A was run on 2026-12-17: every size
+fails; see [`knir-graph-budget-results-2026-12-17.md`](knir-graph-budget-results-2026-12-17.md), which also
+corrects addendum A's device count (29 devices on 30 addresses, not 30 on 31).** No number below has been computed on real traffic. Everything in
 "Fixed in advance" was written before the recording was opened for this purpose, and the tool's
 constants match it. The measurement is blocked on the data (last section).
 
