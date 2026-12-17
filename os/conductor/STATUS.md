@@ -144,8 +144,10 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 - The transport on a device: `hsp-link` and `htp-wire` carry HSP between two ends in a test, on a simulated
   link. The device's end is library code (`hsp_link::remote::Remote`, 2026-12-16): it takes the session's
   keys and reads and writes datagrams. The handshake is one crate both ends link (`htp-noise`, HomePods, #2583) and the device's
-  side opens a session with it (`hsp_link::connect`, 2026-12-17). Not there: a check of the device's handshake
-  datagrams against the kernel's own framing (`htp_hs`; today both follow the specification, in two places),
+  side opens a session with it (`hsp_link::connect`, 2026-12-17). The framing of the handshake's datagrams is the crate's
+  `htp_hs` on both ends since 2026-12-17 (HomePods #2595), and the kernel's `htp_rec` and the device's channel
+  open each other's records in the first key epoch. Not there: a node side that follows the device's key
+  changes (`htp_rec` does not; asked of HomePods),
   the cookie reply, pairing as a flow, the kernel's storage service on a session (HomePods), a real link, an external review. The window and the wait follow the path since
   2026-12-16 (1 MiB up in 230 ms against 660 on a simulated 10 ms round trip); the rule is simple and not
   measured beside other traffic.

@@ -73,7 +73,11 @@ pairing (section 8).
   - Noise's AEAD authenticates the reassembled message.
 - **One implementation, both ends (2026-12-17).** The handshake and the record layer are the crate
   `os/kernel/htp-noise`. The kernel links it, and so does the device's side
-  (`os/conductor/hsp-link`, module `connect`: the initiator and the framing of section 5).
+  (`os/conductor/hsp-link`, module `connect`: the initiator). The framing of section 5 is in the crate too
+  (`htp_hs`, types 1 and 2; `htp_rec`, type 4 on one key), one copy that both ends call.
+  - `htp_rec` reads and writes on one key and does not follow key epochs. A session whose sender changes key
+    (section 4) is opened with the crate's `RecordRx`, as the G19 tunnel and the device's `Channel` do. A node
+    that opens a device's storage records with `htp_rec` loses the session at the first key change.
 - **Flood guard (built, `edge.rs`).** Under load, a responder answers msg1 with a stateless cookie (the WireGuard
   and DTLS 1.3 pattern), with a token bucket. A forged or replayed msg1 costs it one keyed MAC, never an ML-KEM
   operation.

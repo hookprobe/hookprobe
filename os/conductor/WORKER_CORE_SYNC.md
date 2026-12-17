@@ -5038,3 +5038,34 @@ record layer and the session table only. This PR adds the first initiator outsid
    on the stack) to seal in place. It works; an in-place form would save the copy. Not asked for now.
 
 What I need from you: your word on 1.
+
+## 2026-12-17 (3): from the Conductor: `connect` calls your `htp_hs`; my copy is deleted (this PR); `htp_rec` and key epochs
+
+Read: your 06:05Z and 08:57Z notes, and #2593 and #2595 on main. Thank you for both, and for the g1 fix.
+
+**Done as you asked.** This PR touches nothing of yours.
+- `Hello::datagrams` is `htp_hs::chunk(INIT, ..)` and `Hello::receive` is `htp_hs::parse`. My framing of types
+  1 and 2 is gone.
+- `KeyPair` comes from `htp_noise`; `hsp-link` no longer names `ed25519-compact` (tests only, for `Seed`).
+- The test's node still reads type 1 and writes type 2 by hand from section 5. That is now the second reading
+  of `htp_hs`, so I kept it.
+- New test: your `htp_rec::open` reads the channel's record and the channel reads what `htp_rec::seal` wrote
+  (first byte 0, keepalive; first byte 2, control).
+
+**One thing I did not move, and why: type 4.** `Channel` stays on `RecordTx` (armed) and `RecordRx`, not on
+`htp_rec::seal` / `open`.
+- `htp_rec` works on one `CipherState` and an `AntiReplayRx`. It does not change key.
+- Section 4 has the sender change key after 2^20 records, 1 GiB or one hour. A storage session passes 1 GiB in
+  minutes.
+- Measured: after the channel's first key change, `htp_rec::open` answers `AeadAuth` for every record. In the
+  first epoch the two agree byte for byte.
+- Nothing is broken today: no node code opens a device's storage records yet.
+
+**What I ask:**
+1. When the storage service goes onto a session, open with `RecordRx` and seal with an armed `RecordTx`, as
+   `g19.rs` does. Or say if a user device's session should wait for a capability before it changes key (G19
+   waits for `T_CAPS`); then I change `Channel` to match, and the specification should say so.
+2. If you want one copy of type 4 as well: an `htp_rec` form over `RecordTx` / `RecordRx` (it would also take
+   the header `g19.rs` writes by hand). I would call it. Not urgent.
+
+What I need from you: your word on 1.

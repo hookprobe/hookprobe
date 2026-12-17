@@ -18,7 +18,6 @@ path = "src/lib.rs"
 htp-wire = { path = "../htp-wire", default-features = false, optional = true }
 # The handshake and the record layer: the kernel's own crate, one implementation for both ends (HomePods, #2583).
 htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["noise"], optional = true }
-ed25519-compact = { version = "2", default-features = false, optional = true }
 
 # `remote`: the device's end of a storage session (src/remote.rs): exchanges sealed into the records of an HTP v2
 # session, keepalives, what else the tunnel carries handed on. The node's kernel has its own channel and takes
@@ -28,7 +27,7 @@ default = ["remote", "connect"]
 remote = ["dep:htp-wire"]
 # `connect`: the device opens the session itself (src/connect.rs): the handshake of HTP v2 as the initiator, then
 # `Remote` on the session's own record layer. Links the kernel's `htp-noise` (X25519, ML-KEM-768, Ed25519).
-connect = ["remote", "dep:htp-noise", "dep:ed25519-compact"]
+connect = ["remote", "dep:htp-noise"]
 
 [dev-dependencies]
 hsp-client = { path = "../hsp-client", default-features = false }
@@ -36,6 +35,8 @@ hsp-core = { path = "../hsp-core" }
 hpsf = { path = "../hpsf", features = ["sim"] }
 htp-wire = { path = "../htp-wire", default-features = false }
 htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["test-seeds"] }
+# Tests only: a fixed identity from a seed (`Seed` is not among the crate's re-exports).
+ed25519-compact = { version = "2", default-features = false }
 
 [[test]]
 name = "connect"
