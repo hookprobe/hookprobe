@@ -193,6 +193,18 @@ class TriageDedup(unittest.TestCase):
         self.assertEqual([i["number"] for i in triage_run.same_signature(self.issues(), self.SIG)], [9, 10])
         self.assertEqual(triage_run.same_signature([{"number": 1, "title": None}], self.SIG), [])
 
+    def test_a_heal_canary_counts_only_its_own_drill(self):
+        d = {"gate": "g1", "category": "test_failure", "signature": self.SIG}
+        plain, drill = triage_run.issue_title(d), triage_run.issue_title(d, "canary/heal-20261218")
+        self.assertEqual(drill, plain + " [canary/heal-20261218]")
+        earlier = {"number": 1, "title": triage_run.issue_title(d, "canary/heal-20261217"), "state": "CLOSED"}
+        this = {"number": 2, "title": drill, "state": "CLOSED"}
+        other = {"number": 3, "title": plain, "state": "OPEN"}
+        hist = triage_run.same_signature([earlier, this, other], self.SIG)
+        self.assertEqual(len(hist), 3)                                   # the signature still covers them all
+        self.assertEqual(triage_run.same_drill(hist, drill), [this])      # a closed issue of this drill still counts
+        self.assertEqual(triage_run.same_drill(hist, plain), [other])
+
     def test_main_comments_on_the_right_issue_and_counts_only_its_attempts(self):
         import json
         run = {"name": "ci", "head_branch": "main", "event": "push", "head_sha": "a" * 40, "run_attempt": 1,

@@ -83,8 +83,19 @@ def pick(decisions: list) -> dict:
     return sorted(decisions, key=lambda d: SEVERITY.index(d["category"]) if d["category"] in SEVERITY else 99)[0]
 
 
-def issue_title(d: dict) -> str:
-    return f"[ci-autoheal] {d['gate']} {d['category']} ({d['signature']})"
+def issue_title(d: dict, canary_branch: str = "") -> str:
+    """An admitted heal canary's issue names its branch: its attempt budget is that drill's alone (same_drill)."""
+    return f"[ci-autoheal] {d['gate']} {d['category']} ({d['signature']})" + (f" [{canary_branch}]" if canary_branch else "")
+
+
+def same_drill(issues: list, title: str) -> list:
+    """Pure: an admitted heal canary's own issues, those titled exactly as this drill's. The canary fails with
+    the same signature every time, so a budget counted over every issue of the signature (the L2 rule below)
+    would leave the drill single-use: after one drill's two attempts no later drill could start an agent.
+    Scoped to the drill's branch (canary/heal-<date>), each drill gets the same two attempts, and closing one
+    of its issues still does not reset them. Only an admitted canary is scoped this way; the operator turns
+    the canary on (vars.FACTORY_HEAL_CANARY), and a new drill needs a new branch date."""
+    return [i for i in issues if (i.get("title") or "") == title]
 
 
 def sanitize(line: str) -> str:
@@ -423,11 +434,13 @@ def main() -> int:
             if not needs_issue(d, run):
                 print(f"{d['signature']}: transient on attempt 1 — the rerun job handles it, no issue")
                 continue
-            title = issue_title(d)
+            title = issue_title(d, run["head_branch"] if canary else "")
             # ALL states: closing the issue must not reset the attempt budget (security-auditor L2).
             hist = same_signature(json.loads(gh("issue", "list", "--repo", a.repo, "--state", "all", "--label", "ci-autoheal",
                                                 "--search", d["signature"], "--json", "number,title,state,comments")),
                                   d["signature"])
+            if canary:
+                hist = same_drill(hist, title)
             found = [i for i in hist if i.get("state", "").upper() == "OPEN"]
             body = issue_body(d, run_url, run)
             n_att = sum(1 for i in hist for c in i.get("comments", []) if ATTEMPT_MARK in (c.get("body") or ""))
