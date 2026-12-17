@@ -148,4 +148,4 @@ label = "health + recovery APIs"
 evidence = ["metal:docs/design/heqk-gate-status.md:(?m)^\\| AH-H1 \\|[^\\n]*done\\+metal"]
 [item."X-PROVISION"]
 label = "factory provisioning"
-evidence = ["blocked:per-unit provisioning tool not built (bench scripts only)"]
+evidence = ["metal:docs/design/metal-evidence/20261216-provision-unit-metal.md:\\*\\*`RESULT: SHIPPABLE`\\*\\*"]
