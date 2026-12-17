@@ -2,7 +2,8 @@
 # ADR 0089 — One evidence graph with stated evidence classes, and service contracts in the supervisor
 
 **Status:** 🟡 **Proposed 2026-12-17.** Nothing here is accepted or authorised until the operator merges a
-change to this line. It follows two pieces of evidence, both merged the same day: the K-NIR research report
+change to this line. **Amendment A1 (below): 🟡 Proposed 2026-12-17**; it corrects D3 as HomePods asked and
+adjusts one line of D1. It follows two pieces of evidence, both merged the same day: the K-NIR research report
 ([`docs/research/knir-kernel-network-graph-2026-12-17.md`](../research/knir-kernel-network-graph-2026-12-17.md),
 #2580) and HomePods' answer to it
 ([`docs/research/knir-homepods-response-2026-12-17.md`](../research/knir-homepods-response-2026-12-17.md),
@@ -241,3 +242,54 @@ Gates, QEMU first (`os/kernel/validate.sh`), then in the next metal batch:
 5. **Ownership (D4)** as HomePods proposed, or otherwise.
 6. **Whether KN-1 to KN-4 may start on the bench before this ADR is accepted.** They are bench-gated and
    HomePods has accepted them; the ADR's graph half does not constrain them.
+
+## Amendment A1 — `needs` is between probes; the address is the node (🟡 Proposed 2026-12-17)
+
+### A1.1 · D3: dependencies are declared between probes, not between rows
+
+Asked by HomePods (pull request #2588, and
+[`docs/research/knir-homepods-response-2026-12-17.md`](../research/knir-homepods-response-2026-12-17.md) §5).
+D3 as written puts `needs` on supervisor rows, and at row level the pilot has a cycle: the LAN's DNS answer
+needs the WAN, and the WAN's DHCP, RA and PPPoE parsing runs in `el0-lansvc`. D3's own build-time check
+refuses that table.
+
+D3's first bullet is replaced by:
+
+- `needs` is declared between **probes**. A probe is one functional check. Each probe names the row whose
+  rungs act when it fails with its needs healthy, or none (a probe-only node). The table of probes is checked
+  acyclic when the kernel is built.
+
+Rules 1 and 2 of D3 stand, reading "probe" for "row". The pilot's table is HomePods', built as
+`os/kernel/hal/src/svcdeps.rs` behind the bench feature `svcdeps` (#2590):
+
+| Probe | Owner row | Needs |
+|---|---|---|
+| `lansvc.call` | `el0-lansvc` | none |
+| `wan.link` | none (probe-only) | `lansvc.call` |
+| `dns.upstream` | `el0-lansvc` | `lansvc.call`, `wan.link` |
+| `tlshost.call` | `el0-tlshost` | none |
+| `tls.hello` | `el0-tlshost` | `tlshost.call` |
+| `wifi.srv` | `el0-wifi` | none |
+| `wifi.link` | `wifi` | `wifi.srv` |
+| `detect.tap` | none (probe-only) | none |
+
+Consequences for the rest of this ADR:
+
+- **D1:** the `needs` edge runs probe → probe, and "probe" joins the node kinds. `caused by` points at the
+  deepest failing probe; `restored` still points at the component whose rung ran.
+- **D10:** the gate rows read "for each `needs` edge between probes". One row is added: a probe runs at most
+  once in one resolve, and the count is what the access-point loop's budget is checked against.
+
+### A1.2 · D1: the address is the node; port and protocol ride on the `connected` edge
+
+D1 names a "destination (address and port)" node. The budget measurement
+([pre-registration](../research/knir-graph-budget-preregistration-2026-12-17.md)) found that a 16-byte edge
+entry fits exactly if the address is the node and the `connected` edge carries the port, with the protocol
+folded into the edge kind. Two rows of D1's edge table change:
+
+| Edge kind | From → to |
+|---|---|
+| answered | name → address |
+| connected | device → address, with destination port and protocol (SNI, ALPN, JA4 where seen) |
+
+This holds only if the measurement is accepted in that form. The measurement has not been run.
