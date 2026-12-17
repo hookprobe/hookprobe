@@ -59,7 +59,7 @@ attacker's own edges are in no recall figure.
    from 18,160 to 9,490 at 30 devices, and from 40,682 to 22,346 at 90. The 65,532-port scan in the
    recording is five entries.
 3. **The quota contains the scanner.** It keeps 4,096 entries and the rest are dropped and counted
-   (30,124 to 141,212 depending on table size).
+   (3,134 to 141,212, depending on table size and device count).
 4. **Lazy answers cut the nodes roughly in half**: 4,823 against 9,532 in the first result, with 1,004
    names against 1,200. The 24-hour answer memory held at most 3,444 addresses.
 5. **20,480 entries is too small at 90 devices** (it runs full: 20,302 used as recorded).
