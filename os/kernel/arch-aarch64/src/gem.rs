@@ -548,29 +548,35 @@ pub fn phy_rgmii_id(phy: u32) {
     phy_write(phy, 0x1c, (0x8000 | (0x03 << 10) | ((shd | 0x0200) & 0x3ff)) as u16);
 }
 
-/// Configure the BCM54210PE LEDs to green=link/speed, amber=activity — matching phy1
-/// (RTL8111H) and the schematic wiring of the Waveshare CM5-DUAL-ETH-MINI. Returns
-/// (LED-Selector-1 shadow0x0D before, after, PHY-status reg1) for verification.
+/// The PHY LED control shadow 0x09 before and after `phy0_led_config` (printed by `[P8-led]`).
+pub static mut LED_CTL09: (u16, u16) = (0, 0);
+/// Configure the BCM54210PE LEDs to green = link, amber = link + activity, matching phy1
+/// (RTL8111H) and the usual port look. Returns (LED-Selector-1 shadow 0x0D before, after,
+/// PHY-status reg1) for verification.
 ///
-/// Schematic-verified: PHY LED1 output -> CM5 Ethernet_nLED3 -> GREEN; PHY LED3 output
-/// -> Ethernet_nLED2 -> AMBER. broadcom.c LEDS1 (shadow 0x0D): LED1 source = bits[3:0],
-/// LED3 source = bits[7:4]; sources: LINKSPD1=0x0, ACTIVITYLED=0x3. So green(LED1)=
-/// LINKSPD1(0x0), amber(LED3)=ACTIVITYLED(0x3) => shadow 0x0D = 0x0030. Shadow write via
-/// reg 0x1C: bit15=WRITE | (shadow<<10) | (data & 0x3FF).
+/// LED Selector 1 (shadow 0x0D): LED1 source = bits[3:0], LED3 = bits[7:4]; Selector 2 (shadow
+/// 0x0E): LED0 = bits[3:0], LED2 = bits[7:4]. Sources: ACTIVITY = 0x3, FDX = 0x4. Metal
+/// 2026-12-16 (by eye): PHY LED3 drives the GREEN LED (an earlier schematic reading had it as
+/// amber). Shadow write via reg 0x1C: bit15 = WRITE | (shadow << 10) | (data & 0x3FF).
 pub fn phy0_led_config(phy: u32) -> (u16, u16, u16) {
     w(GEM, NCR, NCR_MPE);
     // read current LED Selector 1 (shadow 0x0D).
     phy_write(phy, 0x1c, 0x0d << 10);
     let before = phy_read(phy, 0x1c) & 0x3ff;
-    // The green pin turned out NOT to be LED1: configuring only LED Selector 1 (shadow 0x0D =
-    // LED1[3:0]+LED3[7:4]) never made green solid (LINKSPD1 dark at 1G, LINKSPD2 flicker, FDX
-    // flicker) while eth1 (solid green) is fixed — so end0's green is LED0 or LED2, which live
-    // in LED Selector 2 (shadow 0x0E = LED0[3:0]+LED2[7:4]) that we never touched (they sat at
-    // their POR "xmas-tree" default). Drive ALL FOUR LED sources = FDXLED(0x4) across BOTH
-    // selectors: solid on for any full-duplex link, so whichever output is the green pin lights
-    // SOLID. (Sources per Linux bcm-phy-lib.h: LINKSPD1=0x0,LINKSPD2=0x1,XMIT=0x2,ACT=0x3,FDX=0x4.)
-    phy_write(phy, 0x1c, 0x8000 | (0x0d << 10) | 0x044); // LED1=FDX, LED3=FDX
-    phy_write(phy, 0x1c, 0x8000 | (0x0e << 10) | 0x044); // LED0=FDX, LED2=FDX (Selector 2)
+    // History: all four sources = FDX (until 2026-12-16) lit both LEDs solid but never blinked; selector 1 alone
+    // (LINKSPD1/LINKSPD2 on LED1) never made green solid, because green is LED3.
+    // 2026-12-16 (operator: both LEDs solid, neither blinks on traffic), metal-checked by eye the same day: LED3 is
+    // the GREEN pin (LED3 = activity made green blink). So LED3 = FDX
+    // (green steady on a link), LED0/LED1/LED2 = ACTIVITY (0x3), amber being one of them, and the LED control shadow
+    // 0x09 bit 4 (the activity LED also shows link): amber steady on a link, blinking with traffic.
+    phy_write(phy, 0x1c, 0x8000 | (0x0d << 10) | 0x043); // LED3=FDX (green), LED1=ACTIVITY
+    phy_write(phy, 0x1c, 0x8000 | (0x0e << 10) | 0x033); // LED2=ACTIVITY, LED0=ACTIVITY
+    phy_write(phy, 0x1c, 0x09 << 10);
+    let ctl = phy_read(phy, 0x1c) & 0x3ff;
+    phy_write(phy, 0x1c, 0x8000 | (0x09 << 10) | ((ctl | 0x10) & 0x3ff));
+    phy_write(phy, 0x1c, 0x09 << 10);
+    let now = phy_read(phy, 0x1c) & 0x3ff;
+    unsafe { LED_CTL09 = (ctl, now) };
     // read back Selector 1.
     phy_write(phy, 0x1c, 0x0d << 10);
     let after = phy_read(phy, 0x1c) & 0x3ff;
