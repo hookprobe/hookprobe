@@ -76,7 +76,7 @@ class Leaked(unittest.TestCase):
         with open(os.path.join(CI, "heal", "heal.py")) as f:
             src = f.read()
         self.assertIn("import agent_safety", src)
-        self.assertEqual(src.count("agent_safety.leaked("), 3)   # output and notes, the patch, the re-gate output
+        self.assertEqual(src.count("agent_safety.leaked("), 4)   # output and notes, the patch, the re-gate output, the API error line
         with open(os.path.join(ROOT, "tools", "factory", "run.py")) as f:
             run_src = f.read()
         self.assertIn("return _safety().leaked(texts, env)", run_src)
