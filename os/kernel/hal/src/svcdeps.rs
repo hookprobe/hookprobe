@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! ADR 0089 D3 (Proposed), K-NIR KN-1 + KN-3 (docs/research/knir-kernel-network-graph-2026-12-17.md §3; HomePods'
+//! ADR 0089 D3 + A1 (Accepted, #2612), K-NIR KN-1 + KN-3 (docs/research/knir-kernel-network-graph-2026-12-17.md §3; HomePods'
 //! answer and the D3 amendment: docs/research/knir-homepods-response-2026-12-17.md §5): what a supervised service
 //! needs, and "probe what it needs first". Pure, no state; bench feature `svcdeps` (the host tests always build
 //! it). The shipping supervisor table, journal record and warm-reset snapshot are untouched until the soak.
@@ -46,8 +46,8 @@ pub const N_WIFI_SRV_CALL: u8 = 6;
 pub const N_WIFI_LINK: u8 = 7;
 pub const N_DETECT: u8 = 8;
 
-/// The K-NIR pilot (five services: WAN, DNS/DHCP, Wi-Fi, the TLS host, detection). Proposed, for HomePods' and the
-/// operator's review; each edge says why it exists.
+/// The K-NIR pilot (five services: WAN, DNS/DHCP, Wi-Fi, the TLS host, detection). Accepted with ADR 0089 A1 (#2612), bench-only until the soak; the
+/// edges are A1.1's table, and each says why it exists.
 pub const NODES: [Node; 9] = [
     // H4a today: an echo of a fixed pattern through the server's full call path (kernel/src/lansvc.rs:303).
     Node { name: "lansvc.call", owner: Some(C_LANSVC), needs: &[] },

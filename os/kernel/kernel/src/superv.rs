@@ -410,7 +410,7 @@ pub fn probe_tick(now_ms: u64) {
             PROBE_STATS.0 += 1;
             let by = &mut *core::ptr::addr_of_mut!(PROBE_BY);
             let i = (slot as usize).min(3);
-            by[i].0 += 1;
+            by[i].0 += 1; #[cfg(feature = "svcdeps")] crate::svcprobe::note_call(i, ok); // ADR 0089 D3 shadow resolver
             if !ok {
                 PROBE_STATS.1 += 1;
                 by[i].1 += 1;
