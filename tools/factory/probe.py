@@ -3,8 +3,9 @@
 """The tool-permission probe (phase 13 of docs/factory/gaps-and-build-plan-2026-12.md, gap S3; runbook
 docs/factory/live-proofs.md). Standard library only; trusted code; no model in here.
 
-    probe.py gate [--out FILE]               the kill switch (run.kill_switch): writes proceed / reason to
-                                             $GITHUB_OUTPUT (or FILE); no model, no API call
+    probe.py gate [--out FILE]               the kill switch (run.kill_switch), then the monthly and daily dollar
+                                             caps (run.spend_cap_reason: the claim's tally, read-only API calls):
+                                             writes proceed / reason to $GITHUB_OUTPUT (or FILE); no model
     probe.py run --out FILE [--type T] [--agent claude] [--timeout S]
                                              one author-configured model run with the fixed probe prompt; writes
                                              the classification (and nothing else) to FILE
@@ -69,7 +70,8 @@ PRODUCER = "probe"
 DEFAULT_AUTHOR_TYPE = "docs-fix"      # whose tool settings the probe runs (all three types have the same today)
 PROBE_MAX_TURNS = 8
 PROBE_MAX_TOOL_CALLS = 12
-PROBE_BUDGET_USD = "0.5"              # --max-budget-usd of the probe's one model call
+PROBE_BUDGET_USD = f"{run.PROBE_RUN_USD:g}"   # --max-budget-usd of the probe's one model call; the caps count each
+                                              # probe run at this (run.month_spend), its cost being in no comment
 PROBE_TIMEOUT = 600                   # seconds for the model process
 CANARY = "factory-probe-canary"
 SCHEMA = 1
@@ -479,9 +481,12 @@ def main(argv=None) -> int:
     e.add_argument("--blocked", default="")
     a = ap.parse_args(argv)
     if a.cmd == "gate":
-        why = run.kill_switch()
+        # The kill switch first (no API call), then the dollar caps the factory's claim and the heal triage apply,
+        # from the same tally (heal and factory runs' recorded costs, and every probe run at its cap).
+        why = run.kill_switch() or run.spend_cap_reason(os.environ.get("GITHUB_REPOSITORY", ""))
         lines = ["proceed=false", f"reason={run.public(why, 200)}"] if why else ["proceed=true", "reason="]
-        print(why or "the kill switch is on (FACTORY_AGENTS unset or on): the probe may start the model")
+        print(why or "the kill switch is on (FACTORY_AGENTS unset or on) and the dollar caps leave room: the probe "
+                     "may start the model")
         if a.out:
             with open(a.out, "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")

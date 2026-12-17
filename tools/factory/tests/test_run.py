@@ -1866,11 +1866,13 @@ class Workflow(unittest.TestCase):
             self.assertNotIn(word, blob(j), word)
         self.assertEqual(j["if"], "needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'")
         self.assertEqual(j["needs"], ["claim", "agent", "regate", "review"])
-        # every python it runs is a trusted copy outside the checkout; the trace steps run trace.py from the
+        # every python it runs is a trusted copy outside the checkout, except the kill switch (VAE v1 M6), read with
+        # the default-branch checkout's run.py BEFORE the patch is applied; the trace steps run trace.py from the
         # default-branch checkout before the patch is applied (job-start), and from the copy job-start took after
         pr = step_running(j, "gh pr create")["run"]
         self.assertEqual(re.findall(r"python3 -I (\S+)", pr),
-                         ['"$T/autofix_guard.py"', '"$T/run.py"', '"$T/run.py"', '"$T/run.py"'])
+                         ["tools/factory/run.py", '"$T/autofix_guard.py"', '"$T/run.py"', '"$T/run.py"', '"$T/run.py"'])
+        self.assertLess(pr.index("tools/factory/run.py kill-switch"), pr.index(" am --no-verify"))
         others = [x for st in j["steps"] if is_trace_step(st) and "run" in st
                   for x in re.findall(r"python3 -I (\S+)", st["run"])]
         self.assertEqual(set(others), {"tools/factory/trace.py", '"$TT"', '"$RUNNER_TEMP/trace-tool/trace.py"'})

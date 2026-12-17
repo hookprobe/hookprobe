@@ -32,7 +32,10 @@ failed, never the path or the reason (ADR 0085 D2).
 **How it runs** (`.github/workflows/factory-probe.yml`, `tools/factory/probe.py`):
 
 1. `gate` (no model credential): `probe.py gate` reads the kill switch with `run.kill_switch`, the function the
-   factory claim uses. `off`, or any value but `on`/unset, ends here.
+   factory claim uses. `off`, or any value but `on`/unset, ends here. Then the monthly and daily dollar caps, with the
+   claim's tally (`run.spend_cap_reason`: the recorded heal and factory costs, and every earlier probe run counted at
+   its $0.50 cap through the read-only Actions API; the job holds `issues: read` and `actions: read`). A cap reached,
+   or a spend that cannot be read, ends here too (`run.blocked` `stopped_at` gate, no model).
 2. `probe` (the model credentials only): `probe.py run` makes a worktree as the author's is made (outside the
    repository, under the system temporary directory), writes a canary file holding a random nonce at four of the
    targets, and starts the model through `run.invoke_agent`: the author's own function, so the same

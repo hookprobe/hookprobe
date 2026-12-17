@@ -96,6 +96,12 @@ EXHAUSTED_OVERRIDE_LABEL = "factory-rerun-exhausted"   # a person's explicit "ru
 AGENT_WORKFLOWS = ("factory.yml", "autoheal.yml")      # the workflows that start a model
 MODEL_JOBS = ("agent", "review")       # their jobs that hold a model credential
 GATE_JOBS = {"factory.yml": "claim", "autoheal.yml": "triage"}   # the job of each that decides whether a model starts
+# The operator-dispatched tool-permission probe (factory-probe.yml, tools/factory/probe.py) has no issue and so no
+# record comment: its cost is in its own trace artifact, which the caps do not read. Each of its runs is counted at
+# its spend cap instead (PROBE_RUN_USD, which probe.py's --max-budget-usd is taken from), found through the
+# read-only Actions API: an over-count, never an under-count.
+PROBE_WORKFLOW = "factory-probe.yml"
+PROBE_RUN_USD = 0.5
 # The words a comment must hold to be fetched at all; which comments COUNT is decided by exact lines.
 COMMENT_WORDS = ("factory-run", "autofix-attempt", "factory-cost")
 
@@ -106,6 +112,7 @@ PULLS_JQ = '.[] | {number, ref: .head.ref, repo: (.head.repo.full_name // "")}'
 PULL_FILES_JQ = ".[] | {filename, previous_filename}"
 RUNS_JQ = ".workflow_runs[] | {id, status}"
 JOBS_JQ = ".jobs[] | {name, status}"
+PROBE_RUNS_JQ = ".workflow_runs[] | {id, created_at}"
 
 # Path overlap between open proposals (ADR 0084 D3). The branches the factory and the heal loop push.
 OVERLAP_PREFIXES = ("factory/", "autofix/")
@@ -113,6 +120,7 @@ OVERLAP_UNREADABLE = "unreadable"
 OVERLAP_SHOW_PRS = 5
 OVERLAP_SHOW_FILES = 5
 OVERLAP_EXIT = 3                       # `run.py overlap`: an overlap, or a list that could not be read
+KILL_SWITCH_EXIT = 5                   # `run.py kill-switch`: the switch is off, the job stops here
 # One open proposal per issue (gap O2): the branch the propose job pushes, factory/<type>-<issue>-<run id>-<attempt>.
 # Read from the right, so a type name that ends in digits cannot shift the issue number.
 PROPOSAL_BRANCH_RX = re.compile(r"factory/([a-z0-9][a-z0-9-]*)-([1-9][0-9]{0,8})-([0-9]+)-([0-9]+)")
@@ -807,7 +815,7 @@ def run_caps(env=None) -> dict:
             "heal": HEAL_BUDGET_USD + review}                                                 # the agent and the review
 
 
-def month_spend(comments: list, since: str, until: str = None, caps: dict = None) -> dict:
+def month_spend(comments: list, since: str, until: str = None, caps: dict = None, probes: list = None) -> dict:
     """Pure. What the runs recorded in `comments` cost, heal and factory apart, for created_at in
     [since, until). The same rule as count_runs for what a run is: a comment the Actions bot wrote, with the
     run marker (RUN_MARK, or HEAL_MARK for a heal attempt) alone on a line. Its cost is the `factory-cost`
@@ -821,7 +829,11 @@ def month_spend(comments: list, since: str, until: str = None, caps: dict = None
 
     `usd` is the sum of what was reported. `usd_capped` is the figure the monthly dollar cap is checked
     against: it adds every UNREPORTED run at its per-run cap (the most it can have spent), because an unknown
-    cost must never be treated as zero."""
+    cost must never be treated as zero.
+
+    `probes` (probe_runs: [{id, created_at}]) are the tool-permission probe's runs. The probe has no record comment,
+    so each one created in [since, until) is added to `usd_capped` at PROBE_RUN_USD, its spend cap, whether or not
+    its model ran (`probe`: {runs, usd_capped})."""
     cost, caps = _cost(), run_caps() if caps is None else caps
     out = {k: {"runs": 0, "reported": 0, "unreported": 0, "legacy": 0, "usd": 0.0} for k in ("heal", "factory")}
     for c in comments:
@@ -845,9 +857,49 @@ def month_spend(comments: list, since: str, until: str = None, caps: dict = None
             k["reported"] += 1
             k["usd"] += usd
     out["usd"] = out["heal"]["usd"] + out["factory"]["usd"]
-    out["usd_capped"] = out["usd"] + sum(out[k]["unreported"] * caps[k] for k in ("heal", "factory"))
+    n = sum(1 for p in (probes or []) if since <= str(p.get("created_at") or "") and
+            (not until or str(p.get("created_at") or "") < until))
+    out["probe"] = {"runs": n, "usd_capped": n * PROBE_RUN_USD}
+    out["usd_capped"] = (out["usd"] + sum(out[k]["unreported"] * caps[k] for k in ("heal", "factory"))
+                         + out["probe"]["usd_capped"])
     out["caps"] = dict(caps)
     return out
+
+
+def _probe_note(spend: dict) -> str:
+    n = (spend.get("probe") or {}).get("runs", 0)
+    return f"; {n} tool-permission probe run(s) counted at ${PROBE_RUN_USD:.2f} each" if n else ""
+
+
+def probe_runs(repo: str, gh_fn=None, own_run_id: str = "") -> list:
+    """Read only. [{id, created_at}] of every run of factory-probe.yml but `own_run_id` (the probe's gate does not
+    count its own run, which has spent nothing yet). Raises when the list cannot be read or is not the expected
+    shape: the caller fails closed."""
+    out = []
+    for r in json_stream((gh_fn or gh)("api", "--paginate", f"repos/{repo}/actions/workflows/{PROBE_WORKFLOW}/runs?per_page=100",
+                                       "-q", PROBE_RUNS_JQ)):
+        if not isinstance(r, dict) or type(r.get("id")) is not int or not isinstance(r.get("created_at"), str):
+            raise ValueError("the probe's run list is not in the expected shape")
+        if str(r["id"]) != str(own_run_id or ""):
+            out.append({"id": r["id"], "created_at": r["created_at"]})
+    return out
+
+
+def spend_cap_reason(repo: str, gh_fn=None, env=None, now=None) -> str:
+    """"" while the monthly and the daily dollar caps both leave room, else the reason: the same tally as the claim's
+    and triage's (month_spend over the recorded comments and the probe's runs). Used by the probe's gate. FAIL
+    CLOSED: a spend that cannot be established is a refusal."""
+    env = os.environ if env is None else env
+    if not REPO_RX.match(repo or ""):
+        return "the repository name could not be read; no model was started"
+    try:
+        since, caps = month_start(now), run_caps(env)
+        comments = fetch_comments(repo, since, gh_fn)
+        probes = probe_runs(repo, gh_fn, env.get("GITHUB_RUN_ID", ""))
+        why = usd_cap_reason(month_spend(comments, since, None, caps, probes), max_usd(env.get("FACTORY_MAX_USD_PER_MONTH", "")))
+        return why or day_cap_reason(month_spend(comments, day_start(now), None, caps, probes))
+    except Exception as e:  # noqa: BLE001  (fail closed)
+        return f"the model spend could not be established: {public(str(e), 200)}; no model was started"
 
 
 def max_usd(raw) -> float:
@@ -866,7 +918,7 @@ def usd_cap_reason(spend: dict, limit: float) -> str:
         return ""
     unrep = spend["heal"]["unreported"] + spend["factory"]["unreported"]
     return (f"monthly dollar cap reached: ${spend['usd_capped']:.2f} recorded this calendar month across heal and "
-            f"factory runs ({unrep} run(s) reported no cost and are counted at their per-run cap), cap "
+            f"factory runs ({unrep} run(s) reported no cost and are counted at their per-run cap{_probe_note(spend)}), cap "
             f"${limit:.2f} (repository variable FACTORY_MAX_USD_PER_MONTH). This is a soft control; the hard "
             f"limit is the one set on the model key")
 
@@ -879,7 +931,7 @@ def day_cap_reason(spend: dict, limit: float = MAX_USD_PER_DAY) -> str:
         return ""
     unrep = spend["heal"]["unreported"] + spend["factory"]["unreported"]
     return (f"daily dollar cap reached: ${spend['usd_capped']:.2f} recorded today (UTC) across heal and factory "
-            f"runs ({unrep} run(s) reported no cost and are counted at their per-run cap), cap ${limit:.2f} "
+            f"runs ({unrep} run(s) reported no cost and are counted at their per-run cap{_probe_note(spend)}), cap ${limit:.2f} "
             f"(MAX_USD_PER_DAY in tools/factory/run.py); no model was started")
 
 
@@ -1003,6 +1055,29 @@ def kill_switch(env=None) -> str:
     return f"kill switch: FACTORY_AGENTS is neither on nor off ({public(raw, 20)!r}); no agent starts until it is"
 
 
+INFLIGHT_JOBS = ("agent", "review", "propose")   # the jobs past the claim that start a model or open a pull request
+
+
+def inflight_stop(jt, job: str, env=None) -> str:
+    """VAE v1 M6, a run past its claim: the kill switch read AGAIN at the start of each job that would start a model
+    (agent, review) or open a pull request (propose), in factory.yml and autoheal.yml. "" = go on. Otherwise the
+    reason, and run.blocked (stopped_at kill_switch, the job named) in the job's trace `jt`: the caller then starts
+    no model and opens nothing. A model process already running is not interrupted (its timeouts and its tool-call
+    limit bound it): the switch takes effect at the next job boundary. The trace never changes the answer."""
+    off = kill_switch(env)
+    if not off:
+        return ""
+    what = "no pull request was opened" if job == "propose" else "no model was started"
+    why = f"{off} (read again in the {job} job, past the claim: {what})"
+    if jt is not None:
+        try:
+            jt.emit("run.blocked", "blocked", attrs={"state": "blocked", "reason": why[:300], "stopped_at": "kill_switch",
+                                                     "route": "kill_switch", "job": job})
+        except Exception as e:  # noqa: BLE001  (D8)
+            jt.problem(f"run.blocked was not recorded ({type(e).__name__})")
+    return why
+
+
 def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types_dir: str = TYPES_DIR,
           root: str = ROOT, usd_raw: str = "", env=None, facts: dict = None, tracked=None) -> dict:
     """Decide whether this label event starts a run. `type` empty = the label is not a factory type: say
@@ -1063,9 +1138,10 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
     # The dollar cap, heal and factory runs together. A refusal here stops before any model starts, so the
     # run is not counted. Fail closed: a sum that cannot be established is a refused run.
     try:
-        spend, limit = month_spend(comments, month_start(now), None, run_caps(env)), max_usd(usd_raw)
+        probes = probe_runs(repo, gh_fn)
+        spend, limit = month_spend(comments, month_start(now), None, run_caps(env), probes), max_usd(usd_raw)
         budget.update(usd_reported=round(spend["usd"], 4), usd_capped=round(spend["usd_capped"], 4), usd_cap=limit,
-                      per_run_caps=spend["caps"],
+                      per_run_caps=spend["caps"], probe_runs=spend["probe"]["runs"],
                       unreported_runs={k: spend[k]["unreported"] for k in ("heal", "factory")},
                       runs_this_month={k: spend[k]["runs"] for k in ("heal", "factory")})
         over = usd_cap_reason(spend, limit)
@@ -1075,7 +1151,7 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         return stop("blocked", over, "budget")
     # VAE v1 M6: the daily dollar cap, from the same recorded costs (the month's comments hold today's).
     try:
-        today = month_spend(comments, day_start(now), None, run_caps(env))
+        today = month_spend(comments, day_start(now), None, run_caps(env), probes)
         budget.update(day_since=day_start(now), usd_today_capped=round(today["usd_capped"], 4),
                       usd_day_cap=MAX_USD_PER_DAY)
         over = day_cap_reason(today)
@@ -1668,6 +1744,11 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     if agent == "none":
         res.update(state="dry_run", reason=f"dry run: prompt rendered to {prompt_file}, no model started")
         return res
+    # VAE v1 M6: the kill switch, read again here (the claim read it first): off = no model, not counted.
+    stop = inflight_stop(jt, "agent")
+    if stop:
+        res.update(state="blocked", reason=public(stop))
+        return res
     # The optional model gateway, checked BEFORE anything is counted: a configuration that is incomplete or
     # not valid ends the run `blocked` with no model started. It is never a reason to use the API key instead.
     gateway = _gateway()
@@ -1978,6 +2059,11 @@ def review_patch(patch_path: str, reviewer: str, log_dir: str, build, context=No
     os.makedirs(log_dir, exist_ok=True)
     res = {"invoked": False, "verdict": "", "notes": "", "cost_usd": None}
     judged, answer_d = [], None    # the patch digest (once read) and the answer's, for review.ended
+    # VAE v1 M6: the kill switch, read again before the reviewer is started: off = no review, nothing proposed.
+    stop = inflight_stop(jt, "review")
+    if stop:
+        res.update(state="blocked", reason=public(stop))
+        return res
 
     def end(state, reason, **kv):
         res.update(state=state, reason=public(reason) or "(no reason given)", **kv)
@@ -2339,6 +2425,11 @@ def final_state(f: dict) -> tuple:
             or g("review_verdict") != "no-objection":
         return "blocked", (f"the independent review did not produce a verdict (result: {g('review_result') or 'none'}; "
                            "timeout or runner failure); nothing was proposed")
+    if g("propose_stopped"):
+        # VAE v1 M6: the propose job read the kill switch again before it applied or pushed anything.
+        v = g("propose_stopped")
+        return "blocked", (public(v) if v.startswith("kill switch") else
+                           "the propose job stopped before it pushed anything; nothing was proposed")
     if g("overlap"):
         # The propose job found that the change shares a file with another open proposal (or could not read
         # the list) and pushed nothing. Something is in the way, not something the agent got wrong.
@@ -2551,6 +2642,11 @@ def main(argv=None) -> int:
     ls.add_argument("--base", required=True)
     ls.add_argument("--gate", default="")
     ls.add_argument("--signature", default="")
+    ks = sub.add_parser("kill-switch", help="read the kill switch again in a job past the claim: exit 0 = go on, "
+                                            f"{KILL_SWITCH_EXIT} = off (output `stopped`, run.blocked in --trace)")
+    ks.add_argument("--job", required=True, choices=INFLIGHT_JOBS)
+    ks.add_argument("--kind", default="factory", choices=("factory", "heal"))
+    ks.add_argument("--trace", help="the job's trace file")
     op = sub.add_parser("overlap", help="exit 3 when base..head shares a file with an open factory/* or autofix/* "
                                         "pull request, or when that cannot be established")
     op.add_argument("--repo", required=True)
@@ -2727,6 +2823,21 @@ def main(argv=None) -> int:
             paths = []
         sys.stdout.write(lesson_stub(paths, gate=a.gate, signature=a.signature))
         return 0
+
+    if a.cmd == "kill-switch":
+        jt = None
+        if a.trace:
+            try:
+                jt = _trace().JobTrace(a.trace, a.job, a.kind)
+            except Exception:  # noqa: BLE001  (D8: a trace that cannot be kept never changes the answer)
+                jt = None
+        why = inflight_stop(jt, a.job)
+        if not why:
+            print("kill switch: on (FACTORY_AGENTS unset or on): the job goes on")
+            return 0
+        emit_outputs(stopped=why)
+        print(why)
+        return KILL_SWITCH_EXIT
 
     if a.cmd == "overlap":
         try:

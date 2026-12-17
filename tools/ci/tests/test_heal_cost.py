@@ -292,13 +292,15 @@ def heal_comment(usd):
 
 
 class FakeGh:
-    def __init__(self, comments=(), fail=False):
-        self.comments, self.fail, self.calls = list(comments), fail, []
+    def __init__(self, comments=(), fail=False, probes=()):
+        self.comments, self.fail, self.calls, self.probes = list(comments), fail, [], list(probes)
 
     def __call__(self, *args, input_text=None):
         self.calls.append(args)
         if self.fail:
             raise RuntimeError("gh api: HTTP 502")
+        if any(f"/actions/workflows/{FRUN.PROBE_WORKFLOW}/runs" in str(a) for a in args):   # the probe's runs (M6)
+            return "\n".join(json.dumps(p) for p in self.probes)
         return "\n".join(json.dumps(c) for c in self.comments)
 
 

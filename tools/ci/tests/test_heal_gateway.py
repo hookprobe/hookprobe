@@ -327,9 +327,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual({jid for jid, job in self.jobs.items() if "vars.FACTORY_MODEL" in json.dumps(job)},
                          {"triage", "agent", "review"})
 
-    def test_only_triage_reads_the_kill_switch(self):
-        # VAE v1 M6: the switch is read where the model path is decided (triage), nowhere else in this file
-        self.assertEqual({jid for jid, job in self.jobs.items() if "FACTORY_AGENTS" in json.dumps(job)}, {"triage"})
+    def test_only_triage_and_the_model_and_pr_jobs_read_the_kill_switch(self):
+        # VAE v1 M6: the switch is read where the model path is decided (triage), and again by the jobs past it that
+        # start a model or open a pull request (agent, review, propose); nowhere else in this file
+        self.assertEqual({jid for jid, job in self.jobs.items() if "FACTORY_AGENTS" in json.dumps(job)},
+                         {"triage", "agent", "review", "propose"})
         step = next(st for st in self.jobs["triage"]["steps"] if st.get("id") == "t")
         self.assertEqual(step["env"]["FACTORY_AGENTS"], "${{ vars.FACTORY_AGENTS }}")
 

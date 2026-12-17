@@ -245,12 +245,13 @@ def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
         import run as factory_run
         since = factory_run.month_start()
         comments = factory_run.fetch_comments(repo, since, gh_fn or gh)
-        spend = factory_run.month_spend(comments, since, None, factory_run.run_caps(env))
+        probes = factory_run.probe_runs(repo, gh_fn or gh)   # the tool-permission probe's runs, each at its cap
+        spend = factory_run.month_spend(comments, since, None, factory_run.run_caps(env), probes)
         limit = factory_run.max_usd(env.get("FACTORY_MAX_USD_PER_MONTH", ""))
         why = factory_run.usd_cap_reason(spend, limit)
         # VAE v1 M6: the daily cap (run.MAX_USD_PER_DAY), from the same comments: the month's hold today's.
         day = factory_run.day_start()
-        today = factory_run.month_spend(comments, day, None, factory_run.run_caps(env))
+        today = factory_run.month_spend(comments, day, None, factory_run.run_caps(env), probes)
         why = why or factory_run.day_cap_reason(today)
         if facts is not None:
             facts.update(since=since, usd_reported=round(spend["usd"], 4), usd_capped=round(spend["usd_capped"], 4),
@@ -258,7 +259,7 @@ def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
                          unreported_runs={k: spend[k]["unreported"] for k in ("heal", "factory")},
                          runs_this_month={k: spend[k]["runs"] for k in ("heal", "factory")},
                          day_since=day, usd_today_capped=round(today["usd_capped"], 4),
-                         usd_day_cap=factory_run.MAX_USD_PER_DAY)
+                         usd_day_cap=factory_run.MAX_USD_PER_DAY, probe_runs=spend["probe"]["runs"])
         return (not why), why
     except Exception as e:  # noqa: BLE001
         return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"
