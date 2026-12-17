@@ -801,7 +801,7 @@ pub fn run() -> ! {
     #[cfg(feature = "mctls")]
     let _ = crate::superv::complain_selftest(); // autoheal harness H4c: the complaint channel (every EL0 server loaded by now)
     #[cfg(all(feature = "hsh", feature = "mctls"))]
-    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); // + ADR 0089 D3 [P-svcdeps] (bench)
+    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live] (bench)
     #[cfg(feature = "neuro")]
     let _ = crate::neuro::selftest(); // HookProbe Neuro N0: el0-neuro hosted (ABI, golden, fault, validation, backpressure)
     #[cfg(feature = "qemu-itest")]
@@ -1606,4 +1606,13 @@ fn model_reply<P: Pipe>(_s: &mut P, c: &mut Conn, head: &mut [u8; http::HEAD_MAX
         if w.overflow { 0 } else { w.len }
     };
     *c = Conn::Sending { hlen, hoff: 0, body: Src::Static(b""), boff: 0, keep, carry: 0, served: served.saturating_add(1) };
+}
+
+/// ADR 0089 D3 (bench `svcdeps`): HTTPS slot `k` has no open TLS session, so the live `tls.hello` probe may use the TLS
+/// host's slot `k` (it opens, sends and closes within one call on core 0).
+#[cfg(feature = "svcdeps")]
+impl McNode {
+    pub fn tls_idle(&self, k: usize) -> bool {
+        !self.tls_open.get(k).copied().unwrap_or(true)
+    }
 }

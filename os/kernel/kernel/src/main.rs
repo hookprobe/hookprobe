@@ -6143,7 +6143,7 @@ fn cm5_p10_probe() {
                                                 }};
                                             }
                                             #[cfg(feature = "mcserve")]
-                                            let ntp_ours = wanntp::is_ours(&wbuf[..n], up.dhcp.yiaddr);
+                                            let ntp_ours = wanntp::is_ours(&wbuf[..n], up.dhcp.yiaddr); #[cfg(feature = "svcdeps")] let ntp_ours = ntp_ours || crate::svcprobe::live().on_wan_frame(&wbuf[..n], up.dhcp.yiaddr, now() / (freq / 1000).max(1));
                                             #[cfg(not(feature = "mcserve"))]
                                             let ntp_ours = false;
                                             let prx = whprobe.on_frame(&wbuf[..n], up.dhcp.yiaddr, &mut whealth, now(), freq);
@@ -6582,7 +6582,7 @@ fn cm5_p10_probe() {
                                                 kprint!("   [SIEM] export {}.{}.{}.{}:{} via {} ({}): sent={} lost={} unrouted beats={}\n", ex.ip[0], ex.ip[1], ex.ip[2], ex.ip[3], ex.port,
                                                     if ex.via == PIf::Mgmt { "mgmt" } else { "wan" }, if ex.json { "OCSF JSON" } else { "RFC 5424" }, siem_sent, siem_lost, siem_unrouted);
                                             }
-                                            // Parity G11: ask for the time over the WAN (retry 15 s until set, then hourly).
+                                            #[cfg(feature = "svcdeps")] crate::svcprobe::live_beat(&up, mcn.as_ref().is_none_or(|m| m.tls_idle(hal::tlsabi::SLOTS - 1)), now() / (freq / 1000).max(1)); // ADR 0089 D3 (shadow). Parity G11: ask for the time over the WAN (retry 15 s until set, then hourly).
                                             if up.usable() && up.gw_mac != [0u8; 6] {
                                                 if let Some(nonce) = arch_aarch64::rng200::next_word_strict() {
                                                     let mut tb = [0u8; 128];
