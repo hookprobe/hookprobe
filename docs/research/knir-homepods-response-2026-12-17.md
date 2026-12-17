@@ -99,3 +99,39 @@ by default. Nothing exists for it today.
    the per-device profile? Or should both become one ADR?
 5. **D3FEND terms.** Who checks whether its class names can appear in the product? The intel-data
    register lists the data as MIT; the K-NIR report says the ontology's terms of use need a check.
+
+## 5. Addendum: ADR 0089 answers the questions; one amendment to D3
+
+hookprobes answered the five questions in ADR 0089 (Proposed, #2588), and HomePods takes it as the answer.
+Every point matches what the kernel side would build, except one line of D3.
+
+**D3 puts `needs` on supervisor rows; at row level the pilot has a cycle.** `dns.upstream` needs the WAN, and
+the WAN's DHCP / RA / PPPoE / CHAP / IPv6CP parsing runs in `el0-lansvc` (`kernel/src/lansvc.rs` `install_dhcp`).
+So `el0-lansvc` needs WAN and WAN needs `el0-lansvc`, and D3's own `const fn` refuses the table.
+**Proposed amendment:** `needs` is on **probes** (one node per functional check), and each probe names the row
+whose rungs act on it, or none (probe-only). Rules 1 and 2 of D3 are unchanged; they read "probe" for "row".
+
+The `needs` list hookprobes asked for, as built in `os/kernel/hal/src/svcdeps.rs` (bench feature `svcdeps`; the
+shipping hal is unchanged):
+
+| Probe | Owner row (rungs act) | Needs | Why |
+|---|---|---|---|
+| `lansvc.call` | `el0-lansvc` | none | today's H4a echo (`lansvc.rs:303`) |
+| `wan.link` | none (probe-only) | `lansvc.call` | WAN control is parsed in `el0-lansvc` |
+| `dns.upstream` | `el0-lansvc` | `lansvc.call`, `wan.link` | KN-2: a LAN query not in the cache is answered |
+| `tlshost.call` | `el0-tlshost` | none | today's H4a echo (`tlshost.rs:408`) |
+| `tls.hello` | `el0-tlshost` | `tlshost.call` | KN-2: a local ClientHello gets a ServerHello; no uplink needed |
+| `wifi.srv` | `el0-wifi` | none | the server's call path |
+| `wifi.link` | `wifi` | `wifi.srv` | the link classifier behind the wifiheal ladder |
+| `detect.tap` | none (probe-only) | none | KN-2: a tap frame reaches `decide()` |
+
+`el0-wpa`, `el0-hsh`, `el0-neuro`, `el0-harness` are not in the pilot; they join with their own edges later.
+
+The resolver answers `Healthy`, `Blocked { cause }` (the deepest failing need; no rung spent) or `Act` (needs
+healthy: the owner's ladder runs, or a probe-only node is reported). Each probe runs at most once per resolve
+and the count is returned, for the AP-loop budget gate. Nine host tests cover the cycle refusal, the WAN-down
+case, lansvc as the root of both, independent chains, one probe per resolve, and out-of-range ids.
+
+**Not yet:** the service-level probes themselves and their measured cost against the 3.9 ms AP-loop pass
+(KN-2; the number hookprobes asked for comes with them), `Outcome::Blocked` and `cause` in the journal (after
+the soak), and the QEMU rows (KN-4).

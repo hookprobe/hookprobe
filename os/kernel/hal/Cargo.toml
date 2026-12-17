@@ -21,6 +21,8 @@ httplens = []
 # Storage K6/K7/K8 (operator go 2026-12-11, bench only): hal::storabi, the EL0 storage service's call ABI.
 storsvc = ["boot-abi/model"]  # + the storage volume's finder and label (boot_abi::modelvol), CM5
 modelsig = ["boot-abi/model"]  # P4 phase 2 (bench `modelup` only): hal::modelsig; off = the shipping hal is unchanged
+# K-NIR KN-1/KN-3 (bench only): hal::svcdeps, the probe dependency table and resolver. Off = the shipping hal is unchanged.
+svcdeps = []
 
 [dependencies]
 # ADR 0050 D4 step 5b: HMAC-SHA256 for the AKM-8 (SAE) PTK KDF in `wpaauth` (boot-abi has no dependencies by default)
