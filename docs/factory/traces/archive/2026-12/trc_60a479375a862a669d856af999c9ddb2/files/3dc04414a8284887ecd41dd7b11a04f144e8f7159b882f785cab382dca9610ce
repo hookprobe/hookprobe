@@ -1,0 +1,12 @@
+e.g. git config user.email <id>+<login>(at)users.noreply.github.com, then rewrite them):
+ece2d19d17 author Claude <noreply(at)anthropic.com>
+ece2d19d17 committer Claude <noreply(at)anthropic.com>
+49955bb28e author Claude <noreply(at)anthropic.com>
+49955bb28e committer Claude <noreply(at)anthropic.com>
+##[error]Process completed with exit code 1.
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/d1556951-1057-40d7-999f-a7de8a092bf8' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+Removing SSH command configuration
+Removing HTTP extra header
+Removing includeIf entries pointing to credentials config files
