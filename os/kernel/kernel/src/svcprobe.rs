@@ -390,3 +390,44 @@ pub fn live_selftest() -> bool {
     *live() = saved;
     pass
 }
+
+/// `GET /api/svcdeps` (bench `svcdeps`, owner session): the shadow resolver's view of the nine probes, for the metal
+/// row and Mission Control. `state` is what it last resolved for a target ("unresolved" until then); `cause` is the
+/// need it was blocked on. Read only; nothing here acts.
+pub fn render(w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let l = live();
+    let _ = write!(w, "{{\"mode\":\"shadow\",\"period_ms\":{},\"nodes\":[", PERIOD_MS);
+    for (i, n) in NODES.iter().enumerate() {
+        w.raw(if i > 0 { ",{\"name\":" } else { "{\"name\":" });
+        w.string(n.name);
+        w.raw(",\"owner\":");
+        match n.owner {
+            Some(o) => w.string(hal::superv::component_name(o)),
+            None => w.raw("null"),
+        }
+        w.raw(",\"needs\":[");
+        for (j, &k) in n.needs.iter().enumerate() {
+            if j > 0 {
+                w.raw(",");
+            }
+            w.string(hal::svcdeps::node_name(k));
+        }
+        w.raw("],\"state\":");
+        w.string(match l.state[i] {
+            1 => "healthy",
+            2 => "blocked",
+            3 => "act",
+            _ => "unresolved",
+        });
+        w.raw(",\"cause\":");
+        if l.state[i] == 2 {
+            w.string(hal::svcdeps::node_name(l.cause[i]));
+        } else {
+            w.raw("null");
+        }
+        w.raw("}");
+    }
+    let _ = write!(w, "],\"resolves\":{},\"changes\":{},\"resolver_queries\":{},\"resolver_answers\":{},\"refused_frames\":{},\"tls_skipped\":{},\"cost_max_us\":{}}}",
+        l.resolves, l.changes, l.sent, l.accepted, l.refused, l.tls_skipped, l.cost_max_us);
+}

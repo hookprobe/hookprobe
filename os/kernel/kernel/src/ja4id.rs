@@ -163,3 +163,13 @@ pub fn selftest() -> bool {
     ));
     pass
 }
+
+/// `[P-quictap]`'s clean-up (bench `quictap`): forget the self-test's device.
+#[cfg(all(feature = "quictap", not(feature = "cm5")))]
+pub fn forget(mac: &[u8; 6]) {
+    for d in unsafe { (*core::ptr::addr_of_mut!(TAB)).iter_mut() } {
+        if d.last_ms != 0 && d.mac == *mac {
+            *d = D0;
+        }
+    }
+}
