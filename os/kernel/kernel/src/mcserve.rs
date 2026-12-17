@@ -801,7 +801,7 @@ pub fn run() -> ! {
     #[cfg(feature = "mctls")]
     let _ = crate::superv::complain_selftest(); // autoheal harness H4c: the complaint channel (every EL0 server loaded by now)
     #[cfg(all(feature = "hsh", feature = "mctls"))]
-    let _ = crate::hsh::probe_selftest(); // D1: the functional probe of el0-hsh
+    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); // + ADR 0089 D3 [P-svcdeps] (bench)
     #[cfg(feature = "neuro")]
     let _ = crate::neuro::selftest(); // HookProbe Neuro N0: el0-neuro hosted (ABI, golden, fault, validation, backpressure)
     #[cfg(feature = "qemu-itest")]

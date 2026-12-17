@@ -118,7 +118,8 @@ shipping hal is unchanged):
 |---|---|---|---|
 | `lansvc.call` | `el0-lansvc` | none | today's H4a echo (`lansvc.rs:303`) |
 | `wan.link` | none (probe-only) | `lansvc.call` | WAN control is parsed in `el0-lansvc` |
-| `dns.upstream` | `el0-lansvc` | `lansvc.call`, `wan.link` | KN-2: a LAN query not in the cache is answered |
+| `dns.resolver` | none (probe-only) | `wan.link` | the resolver answers the device's own `. IN NS` query (added in KN-2, §6) |
+| `dns.upstream` | `el0-lansvc` | `lansvc.call`, `dns.resolver` | the resolver's answer walks through `el0-lansvc` to the in-kernel facts |
 | `tlshost.call` | `el0-tlshost` | none | today's H4a echo (`tlshost.rs:408`) |
 | `tls.hello` | `el0-tlshost` | `tlshost.call` | KN-2: a local ClientHello gets a ServerHello; no uplink needed |
 | `wifi.srv` | `el0-wifi` | none | the server's call path |
@@ -135,3 +136,48 @@ case, lansvc as the root of both, independent chains, one probe per resolve, and
 **Not yet:** the service-level probes themselves and their measured cost against the 3.9 ms AP-loop pass
 (KN-2; the number hookprobes asked for comes with them), `Outcome::Blocked` and `cause` in the journal (after
 the soak), and the QEMU rows (KN-4).
+
+## 6. KN-2 and KN-4, first step: the probes on the real servers (QEMU)
+
+**heqk does not resolve names.** A LAN query to the AP is forwarded to the upstream resolver
+(`arch-aarch64/src/nat.rs`), and `el0-lansvc` only parses it for Shield. So "a LAN DNS query is answered" is two
+checks:
+- `dns.resolver` (probe-only, needs `wan.link`): the resolver accepts and answers the device's own `. IN NS` query
+  (`kernel/src/wandns.rs`). The question names no third party. Restarting lansvc cannot fix a resolver, so this node
+  never spends a rung.
+- `dns.upstream` (owned by `el0-lansvc`): that answer walks through `el0-lansvc` (`CMD_DNS_WALK`, the Shield path) to the
+  same facts as the in-kernel parser.
+
+`tls.hello` is a TLS 1.3 ClientHello that must get a ServerHello and encrypted records from `el0-tlshost`. With no
+certificate, HTTPS is off and the probe passes.
+
+**[P-svcdeps] in mc-e2e** (`HEQK_MCE2E_FEATX=svcdeps`, bench), on the real EL0 servers:
+- every node healthy, each probe once;
+- the resolver silent: `dns.upstream` is Blocked on `dns.resolver`;
+- the WAN down: Blocked on `wan.link`;
+- lansvc failing with the lease lost: DNS and WAN are Blocked on lansvc, and a held lease stays healthy;
+- the TLS chain is unaffected throughout;
+- the recovery journal and the TLS restart count are unchanged, so no rung is spent.
+
+The run had 0 failures; the API leg passed, and the browser leg was skipped on this host.
+
+**Cost in QEMU (not metal):**
+
+| Probe | Time |
+|---|---|
+| `lansvc.call` | 6.5 ms |
+| `dns.upstream` | 0.7 ms |
+| `tlshost.call` | 2.8 ms |
+| `tls.hello` | 0.1 ms |
+| a full pass over 9 nodes | 9.7 ms |
+
+The existing H4a/H4b probes dominate. The AP loop's longest pass is 3.9 ms on the bench, so on the CM5 the probes
+must run one per period (as `probe_tick` does today), and the live wiring is measured there before it ships.
+
+**Not yet exercised:** a real handshake in `tls.hello`. mc-e2e provisions the certificate after boot, so at
+self-test time HTTPS is off. The live wiring runs the probe later, and only while the TLS host's last session slot
+is idle.
+
+**Next:** the live wiring. The resolver query goes on the WAN beside `wanntp`, the probe clock resolves one node per
+period, and the TLS probe checks for an idle slot. After that: `wan.link` and `detect.tap` probes, and the CM5 cost
+in the next metal batch.

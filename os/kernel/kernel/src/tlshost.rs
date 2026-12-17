@@ -466,7 +466,7 @@ impl TlsHost {
     /// every run, so the answer is reduced to what must NOT differ: each step's status and flags, and the sequence of
     /// TLS record types with the length of the first record. None = a step faulted, or the server has no certificate.
     /// `shape` (the campaign's report) receives the record types of the answer to the hello.
-    #[cfg(feature = "swifi")]
+    #[cfg(any(feature = "swifi", feature = "svcdeps"))]
     pub fn swifi_handshake(&mut self, variant: usize, mut shape: Option<&mut ([u8; 8], usize)>) -> Option<u64> {
         if !self.ready {
             return None;
