@@ -5100,7 +5100,7 @@ fn cm5_p10_probe() {
                                     bus_faults };
                                 let mut hp = MetalHeal { ssid: ap_ssid, cs: heal_cs, gtk: &gtk, ap: &mut ap, head, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
                                 let a = heal.step(&smp, &mut hp);
-                                superv::wifi_heal(a as u8, heal.class == wifiheal::Class::Healthy, smp.now_ms); // H1
+                                superv::wifi_heal(a as u8, heal.class == wifiheal::Class::Healthy, smp.now_ms); #[cfg(feature = "svcdeps")] crate::svcprobe::note_wifi(heal.class == wifiheal::Class::Healthy); // H1 (+ ADR 0089 D3 wifi.link, bench)
                                 superv::probe_tick(smp.now_ms); // H4a: one functional probe per period
                                 superv::persist_tick(); // the journal snapshot for the next boot (only when it changed)
                                 a

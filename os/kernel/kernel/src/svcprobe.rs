@@ -12,7 +12,7 @@
 //!   wiring must run it only while that slot is idle.
 
 use hal::svcdeps::{Resolver, Verdict, NODES};
-use hal::svcdeps::{N_DNS_RESOLVER, N_DNS_UPSTREAM, N_LANSVC_CALL, N_TLSHOST_CALL, N_TLS_HELLO, N_WAN_LINK};
+use hal::svcdeps::{N_DNS_RESOLVER, N_DNS_UPSTREAM, N_LANSVC_CALL, N_TLSHOST_CALL, N_TLS_HELLO, N_WAN_LINK, N_WIFI_SRV_CALL, N_WIFI_LINK, N_DETECT};
 
 static mut W_EL0: crate::dnswire::Walk = crate::dnswire::WALK0;
 static mut W_REF: crate::dnswire::Walk = crate::dnswire::WALK0;
@@ -147,6 +147,27 @@ pub struct Live {
     pub refused: u64,
     pub tls_skipped: u64,
     pub cost_max_us: u64,
+    /// wifiheal's class at its last step was Healthy (`note_wifi`); healthy until it has stepped.
+    wifi_link_ok: bool,
+    /// `rules::PROG_RUNS` and `CLASSIFIED` when detect.tap was last resolved.
+    last_runs: usize,
+    last_classified: usize,
+}
+
+/// Frames handed to `packet::verdict` (the detector's tap), counted on its existing `classify` line (bench only).
+static CLASSIFIED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Called from `packet::verdict` for every frame it classifies.
+#[inline(always)]
+pub fn note_classified() {
+    use core::sync::atomic::Ordering::Relaxed;
+    CLASSIFIED.store(CLASSIFIED.load(Relaxed).wrapping_add(1), Relaxed); // one data-plane core: a plain load + store
+}
+
+/// Called beside `superv::wifi_heal` with wifiheal's verdict for this step.
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))]
+pub fn note_wifi(healthy: bool) {
+    live().wifi_link_ok = healthy;
 }
 
 static mut LIVE: Live = Live::new();
@@ -175,7 +196,7 @@ impl Live {
     pub const fn new() -> Live {
         Live { resolver: [0; 4], id: 0, ans: [0; 512], ans_len: 0, ans_ms: None, next_ms: 0, cursor: 0, call_ok: [true; 4],
             state: [0; NODES.len()], cause: [0; NODES.len()], resolves: 0, changes: 0, sent: 0, accepted: 0, refused: 0,
-            tls_skipped: 0, cost_max_us: 0 }
+            tls_skipped: 0, cost_max_us: 0, wifi_link_ok: true, last_runs: 0, last_classified: 0 }
     }
 
     /// An inbound WAN frame. True = it was for the probe's port (consumed); the answer is kept only if it comes from the
@@ -209,13 +230,26 @@ impl Live {
         crate::wanntp::udp4(out, mac, gw_mac, wan_ip, resolver, DNS_PORT_LOCAL, 53, &crate::wandns::query(id))
     }
 
+    /// detect.tap, Observed (no frame is injected: a synthetic hit would write per-rule state and go through
+    /// `decide()` on a live device): the rule plane is armed, and if frames reached the tap since the last check, the
+    /// rule programs ran on them.
+    fn detect_tap(&mut self) -> bool {
+        use core::sync::atomic::Ordering::Relaxed;
+        let (runs, cls) = (crate::rules::PROG_RUNS.load(Relaxed), CLASSIFIED.load(Relaxed));
+        let ok = crate::rules::active_rules() > 0 && (cls == self.last_classified || runs != self.last_runs);
+        (self.last_runs, self.last_classified) = (runs, cls);
+        ok
+    }
+
     /// Resolve the next target with the live facts. Returns (target, verdict) when a target was resolved.
-    fn resolve_next(&mut self, now_ms: u64, wan_up: bool, tls_idle: bool) -> (u8, Verdict) {
+    fn resolve_next(&mut self, now_ms: u64, wan_up: bool, tls_idle: bool, wifi_srv: bool) -> (u8, Verdict) {
         let target = TARGETS[self.cursor % TARGETS.len()];
         self.cursor = self.cursor.wrapping_add(1);
         let fresh = self.ans_ms.is_some_and(|t| now_ms.saturating_sub(t) <= FRESH_MS);
         let (call, n) = (self.call_ok, self.ans_len);
         let ans = self.ans;
+        let wifi_link = self.wifi_link_ok;
+        let detect = target != hal::svcdeps::N_DETECT || self.detect_tap();
         let mut skipped = false;
         let t0 = crate::clock::ticks();
         let v = Resolver::new(&NODES, |i| match i {
@@ -229,7 +263,10 @@ impl Live {
                 skipped = true;
                 true // a client holds the slot: not asked this time
             }
-            _ => true, // wifi.srv / wifi.link / detect.tap: not wired yet (they pass)
+            N_WIFI_SRV_CALL => wifi_srv,
+            N_WIFI_LINK => wifi_link,
+            N_DETECT => detect,
+            _ => true,
         })
         .resolve(target);
         self.cost_max_us = self.cost_max_us.max(us_since(t0));
@@ -273,7 +310,9 @@ pub fn live_beat(up: &arch_aarch64::uplink::UplinkResult, tls_idle: bool, now_ms
             let _ = arch_aarch64::uplink::wan_tx(up, &tb[..k]);
         }
     }
-    let (target, v) = l.resolve_next(now_ms, wan_up, tls_idle);
+    // wifi.srv: the el0-wifi bus server is not in its restart backoff ("absent": none in this flavour, nothing to block on)
+    let wifi_srv = crate::el0srv::keyer::bus_health().0 != "backoff";
+    let (target, v) = l.resolve_next(now_ms, wan_up, tls_idle, wifi_srv);
     if l.record(target, v) {
         let name = hal::svcdeps::node_name(target);
         match v {
@@ -308,23 +347,45 @@ pub fn live_selftest() -> bool {
     let m2 = crate::wanntp::udp4(&mut g, &gw, &mac, [198, 51, 100, 1], wan_ip, 53, DNS_PORT_LOCAL, &a[..n]);
     let foreign = l.on_wan_frame(&g[..m2], wan_ip, 1_000) && l.refused == 1 && !l.on_wan_frame(&g[..m2], [192, 0, 2, 11], 1_000);
     // fresh answer, WAN up: the four targets resolve Healthy in turn
-    let all = (0..4).all(|_| l.resolve_next(2_000, true, true).1 == Verdict::Healthy) && l.cursor == 4;
+    let all = (0..4).all(|_| l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy) && l.cursor == 4;
     // the answer goes stale: dns.upstream is Blocked on the resolver
-    let stale = l.resolve_next(2_000 + FRESH_MS + 1_000, true, true) == (N_DNS_UPSTREAM, Verdict::Blocked { cause: N_DNS_RESOLVER });
+    let stale = l.resolve_next(2_000 + FRESH_MS + 1_000, true, true, true) == (N_DNS_UPSTREAM, Verdict::Blocked { cause: N_DNS_RESOLVER });
     // the WAN goes down: the cause moves to the WAN, and record() reports the change once
-    let (t, v) = { l.cursor = 0; l.resolve_next(2_000 + FRESH_MS + 1_000, false, true) };
+    let (t, v) = { l.cursor = 0; l.resolve_next(2_000 + FRESH_MS + 1_000, false, true, true) };
     let wan = v == Verdict::Blocked { cause: N_WAN_LINK } && l.record(t, v) && !l.record(t, v);
     // lansvc's last probe failed: blocked on lansvc
     l.call_ok[0] = false;
     l.cursor = 0;
-    let lansvc = l.resolve_next(2_000, true, true).1 == Verdict::Blocked { cause: N_LANSVC_CALL };
+    let lansvc = l.resolve_next(2_000, true, true, true).1 == Verdict::Blocked { cause: N_LANSVC_CALL };
     // a client holds the TLS slot: tls.hello is skipped, never probed
     l.cursor = 1;
-    let busy = l.resolve_next(2_000, true, false).1 == Verdict::Healthy && l.tls_skipped == 1;
-    let pass = query_ok && consumed && foreign && all && stale && wan && lansvc && busy;
+    let busy = l.resolve_next(2_000, true, false, true).1 == Verdict::Healthy && l.tls_skipped == 1;
+    // wifi: the bus server in backoff blocks wifi.link on wifi.srv; the server up and the link unhealthy -> act on wifi
+    l.call_ok[0] = true;
+    l.wifi_link_ok = false;
+    l.cursor = 2;
+    let wifi_blocked = l.resolve_next(2_000, true, true, false) == (hal::svcdeps::N_WIFI_LINK, Verdict::Blocked { cause: N_WIFI_SRV_CALL });
+    l.cursor = 2;
+    let wifi_act = l.resolve_next(2_000, true, true, true).1 == Verdict::Act;
+    // detect.tap: frames reached the tap and no rule ran -> act (probe-only: report); rules ran -> healthy; no frames -> healthy
+    use core::sync::atomic::Ordering::Relaxed;
+    let armed = crate::rules::active_rules() > 0;
+    let runs = crate::rules::PROG_RUNS.load(Relaxed);
+    (l.last_runs, l.last_classified) = (runs, CLASSIFIED.load(Relaxed));
+    note_classified();
+    l.cursor = 3;
+    let tap_dead = l.resolve_next(2_000, true, true, true).1 == Verdict::Act;
+    l.last_runs = runs.wrapping_sub(1);
+    note_classified();
+    l.cursor = 3;
+    let tap_ok = l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy;
+    l.cursor = 3;
+    let tap_idle = l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy;
+    let detect = armed && tap_dead && tap_ok && tap_idle;
+    let pass = query_ok && consumed && foreign && all && stale && wan && lansvc && busy && wifi_blocked && wifi_act && detect;
     arch_aarch64::_print(format_args!(
-        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four targets healthy in turn={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | a busy TLS slot is skipped, not probed={} | worst resolve {} us (QEMU)\n",
-        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, stale, wan, lansvc, busy, l.cost_max_us
+        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four targets healthy in turn={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, stale, wan, lansvc, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
     ));
     *live() = saved;
     pass
