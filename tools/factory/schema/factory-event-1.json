@@ -37,14 +37,19 @@
        "attrs": {"required": ["pr", "review_id", "commit"], "properties": {
          "pr": {"type": "integer", "minimum": 1}, "review_id": {"type": "integer", "minimum": 1},
          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}}}}},
-    {"description": "VAE v1 M7: a human.merged that states an approval states both the newest approval's commit (null: none) and whether it is the head commit merged (null when there was no approval). A merge archived before M7 states neither.",
+    {"description": "VAE v1 M7: a human.merged that states an approval states both the newest approval's commit (null: none) and whether it is the head commit merged (null when there was no approval). A merge archived before M7 states neither. ADR 0085 A4: it may also state the required checks on the merged head (head_checks, {check: conclusion}, or null when the head is not known) and merged_head_verified (true only when every one concluded success on that head before the merge; null exactly when head_checks is); both or neither.",
      "if": {"properties": {"op": {"properties": {"name": {"const": "human.merged"}, "status": {"not": {"const": "not_recorded"}}}}}},
      "then": {"properties": {"attrs": {
-       "dependentRequired": {"approved_commit": ["approved_matches_head"], "approved_matches_head": ["approved_commit"]},
+       "dependentRequired": {"approved_commit": ["approved_matches_head"], "approved_matches_head": ["approved_commit"],
+                             "head_checks": ["merged_head_verified"], "merged_head_verified": ["head_checks"]},
        "properties": {
          "approved_commit": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}]},
          "approved_matches_head": {"type": ["boolean", "null"]},
-         "head_commit": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}]}}}}}},
+         "head_commit": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}]},
+         "head_checks": {"anyOf": [{"type": "null"}, {"type": "object", "minProperties": 1, "maxProperties": 8,
+           "propertyNames": {"pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$"},
+           "additionalProperties": {"type": "string", "pattern": "^[a-z_]{1,32}$"}}]},
+         "merged_head_verified": {"type": ["boolean", "null"]}}}}}},
     {"description": "A2.4: session.started of an operator's Claude Code session: its id and the repository, nothing else (times are the envelope's).",
      "if": {"properties": {"op": {"properties": {"name": {"const": "session.started"}}}}},
      "then": {"required": ["attrs"], "properties": {"run": {"properties": {"kind": {"const": "session"}}}, "attrs": {

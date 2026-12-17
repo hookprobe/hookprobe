@@ -522,7 +522,7 @@ class Lineage(Dir):
                          say=self.say, repo=REPO, run_id=str(run_id), workflow=workflow, **kw)
         return self.put(rel, res["path"])
 
-    def factory_run(self, pr=12, merged=True, approved="head", head="head"):
+    def factory_run(self, pr=12, merged=True, approved="head", head="head", checks=None):
         tid = tr.trace_id(REPO, 1000)
         root = tr.attempt_span_id(tid, 1)
         run = {"kind": "factory", "type": "docs-fix", "attempt": 1, "correlation_id": "issue:5"}
@@ -545,7 +545,11 @@ class Lineage(Dir):
             a.emit("human.merged", "ok", parent_span_id=root, actor={"kind": "person", "id": "homepods"},
                    causation_id=o["event_id"], attrs={"pr": pr, "merge_commit": MERGE, "source": "github-pull-request",
                                                       "head_commit": head, "approved_commit": approved or None,
-                                                      "approved_matches_head": None if not approved else approved == head})
+                                                      "approved_matches_head": None if not approved else approved == head,
+                                                      # ADR 0085 A4: the required checks on the merged head
+                                                      **({} if checks is None else {
+                                                          "head_checks": checks, "merged_head_verified":
+                                                          all(v == "success" for v in checks.values())})})
             self.assertEqual(tr.validate(tr.read_lines(p) + tr.read_lines(os.path.join(os.path.dirname(p),
                                                                                         "append.jsonl"))), [])
         return tid
@@ -643,6 +647,54 @@ class Lineage(Dir):
         link = next(ln for ln in res["links"] if ln["link"] == "approval")
         self.assertEqual(link["label"], "missing")
         self.assertIn("merged with no APPROVED review", link["detail"])
+
+    # ADR 0085 A4: a single operator's binding, the person's merge of a head whose required checks passed on it
+    def test_a_merge_of_a_verified_head_binds_without_an_approval(self):
+        self.factory_run(approved=None, checks={"ci-ok": "success"})
+        res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)
+        link = next(ln for ln in res["links"] if ln["link"] == "approval")
+        self.assertEqual(link["label"], "observed")
+        self.assertIn(f"bound by the merge: person:homepods merged head {HEAD[:9]}, ci-ok success", link["detail"])
+        self.assertIn("ADR 0085 A4", link["detail"])
+        self.assertIn("the person's merge of a verified head", tr.lineage_text(res))
+
+    def test_a_merge_of_an_unverified_head_is_flagged_and_missing(self):
+        self.factory_run(approved=None, checks={"ci-ok": "failure"})
+        res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)
+        link = next(ln for ln in res["links"] if ln["link"] == "approval")
+        self.assertEqual(link["label"], "missing")
+        self.assertIn("ci-ok failure: the required checks did not pass", link["detail"])
+        self.assertTrue(any("did not pass on the merged head" in n for n in res["notes"]))
+
+    def test_an_approval_and_a_verified_head_both_show(self):
+        self.factory_run(checks={"ci-ok": "success"})
+        link = next(ln for ln in tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)["links"]
+                    if ln["link"] == "approval")
+        self.assertIn("is the head that was merged", link["detail"])
+        self.assertIn("ci-ok success on it before the merge", link["detail"])
+
+    def test_the_validator_holds_the_merge_binding_to_its_checks(self):
+        def probs(**attrs):
+            p = os.path.join(self.dir, f"v{len(os.listdir(self.dir))}.jsonl")
+            tid = tr.trace_id(REPO, 77)
+            em = tr.Emitter(p, "archive", tid, {"kind": "factory", "type": "docs-fix", "attempt": 1,
+                                                "correlation_id": "issue:5"}, {"kind": "job", "id": "archive"})
+            em.emit("human.merged", "ok", parent_span_id=tr.attempt_span_id(tid, 1),
+                    actor={"kind": "person", "id": "homepods"},
+                    attrs=dict({"pr": 12, "source": "github-pull-request", "head_commit": HEAD}, **attrs))
+            return [x for x in tr.validate(tr.read_lines(p)) if "head_checks" in x or "merged_head_verified" in x]
+        self.assertEqual(probs(head_checks={"ci-ok": "success"}, merged_head_verified=True), [])
+        self.assertEqual(probs(head_checks={"ci-ok": "missing"}, merged_head_verified=False), [])
+        self.assertEqual(probs(head_checks=None, merged_head_verified=None), [])
+        self.assertEqual(probs(), [])                                                   # a merge before A4
+        self.assertTrue(probs(head_checks={"ci-ok": "failure"}, merged_head_verified=True))   # a claim the checks deny
+        self.assertTrue(probs(head_checks={"ci-ok": "success"}, merged_head_verified=False))
+        self.assertTrue(probs(head_checks={"ci-ok": "success"}))                        # both or neither
+        self.assertTrue(probs(head_checks=None, merged_head_verified=False))
+        self.assertTrue(probs(head_checks={}, merged_head_verified=True))
+        self.assertTrue(probs(head_checks={"ci-ok": "Success!"}, merged_head_verified=False))
+        self.assertTrue(probs(head_checks={f"c{i}": "success" for i in range(9)}, merged_head_verified=True))
+        self.assertTrue(probs(head_checks={"ci-ok": "success"}, merged_head_verified=True, head_commit=None))
 
     def test_a_missing_link_is_missing_not_inferred(self):
         self.factory_run(merged=False)

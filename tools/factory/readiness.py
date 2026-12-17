@@ -79,7 +79,7 @@ EXPIRY = {
     "archive-check": None,         # archive.py verify over the installed archive
     "checkpoint-verify": 45,       # days after the checkpointed month's end (gap A4)
     "human-decision": 30,          # human.merged / human.closed in an archived append.jsonl (gap O5)
-    "approval-binding": 30,        # human.approved with the reviewed commit (phase 10, M7)
+    "approval-binding": 30,        # a person's merge bound to its head: approved it, or its checks passed (M7, A4)
     "metrics-report": 45,          # the monthly factory-metrics issue (gap E5), from its creation
     "heal-loop": 90,               # a heal trace: model.request, then pr.opened (gap E1)
     "recovery-drills": 14,         # drill: trace-upload-lost, review-crash, claim-issue-unreadable,
@@ -600,10 +600,29 @@ def check_human_decision(ev: Evidence) -> dict:
 
 
 def check_approval_binding(ev: Evidence) -> dict:
-    best = _newest_live(ev, lambda e, p, tid: e["op"]["name"] == "human.approved"
-                        and (e.get("attrs") or {}).get("commit_id"),
-                        lambda e, p, tid: f"{_ev(e, p)}: commit {str(e['attrs']['commit_id'])[:12]}")
-    return _from_newest(ev, "approval-binding", best, "no human.approved with its reviewed commit (phase 10, M7)")
+    """VAE v1 M7: the newest archived human.merged by a person that states a binding (liveness.m7_binding). Current
+    when it is bound: a person's approval of the merged head (approved_matches_head true) or the person's merge of a
+    head whose required checks passed on it (merged_head_verified true, ADR 0085 A4). Failed when the newest stated
+    merge is not bound (approved X, merged Y; a required check red, missing or finished after the merge): the last
+    patch governance saw was not the patch merged. Missing when no merge states either (a merge archived before
+    M7/A4, no approval and no check result, or a bot's merge)."""
+    best = None
+    for e, p, tid in ev.live():
+        if os.path.basename(p) != "append.jsonl" or e["op"]["name"] != "human.merged":
+            continue
+        state, text = liveness().m7_binding(e)
+        if state is None:
+            continue
+        t = _when(e["time"]["occurred_at"])
+        if not best or t >= best[0]:
+            best = (t, state, f"{_ev(e, p)}: PR #{(e.get('attrs') or {}).get('pr')} {text}")
+    if not best:
+        return _res("approval-binding", MISSING, note="no archived human.merged by a person states "
+                    "approved_matches_head or merged_head_verified (phase 10, M7; ADR 0085 A4)")
+    if not best[1]:
+        return _res("approval-binding", FAILED, best[2] + ": the newest merge is not bound to the patch it merged",
+                    best[0], ev.now)
+    return _res("approval-binding", CURRENT, best[2], best[0], ev.now)
 
 
 def check_metrics_report(ev: Evidence) -> dict:
