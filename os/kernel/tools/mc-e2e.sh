@@ -153,11 +153,17 @@ case ",$FEATX," in
   *,svcdeps,*)
     grep -qa "\[P-wandns\] PASS" "$LOG" && ok "ADR 0089 D3 dns.resolver probe: the root-NS query and its acceptance rule ([P-wandns], bench)" || bad "wandns: $(grep -a 'P-wandns' "$LOG" | head -2)"
     grep -qa "\[P-svcdeps\] PASS" "$LOG" && ok "ADR 0089 D3 needs between probes on the real EL0 servers: Blocked spends no rung ([P-svcdeps], bench) — $(grep -a '\[svcdeps\] probe cost' "$LOG" | head -1 | sed 's/^ *//')" || bad "svcdeps: $(grep -a 'P-svcdeps' "$LOG" | head -2)"
-    grep -qa "\[P-svcdeps-live\] PASS" "$LOG" && ok "ADR 0089 D3 live resolver, shadow: reply consumed, stale answer / WAN down / lansvc failing move the cause, a busy TLS slot is skipped ([P-svcdeps-live], bench)" || bad "svcdeps-live: $(grep -a 'P-svcdeps-live' "$LOG" | head -2)" ;;
+    grep -qa "\[P-svcdeps-live\] PASS" "$LOG" && ok "ADR 0089 D3 live resolver, shadow: reply consumed, stale answer / WAN down / lansvc failing move the cause, a busy TLS slot is skipped ([P-svcdeps-live], bench)" || bad "svcdeps-live: $(grep -a 'P-svcdeps-live' "$LOG" | head -2)" 
+    SD=$(curl -s -m 10 $C "$B/api/svcdeps")
+    echo "$SD" | jget "d['mode']=='shadow' and len(d['nodes'])==9 and [n['name'] for n in d['nodes']][:4]==['lansvc.call','wan.link','dns.resolver','dns.upstream'] and d['nodes'][3]['needs']==['lansvc.call','dns.resolver'] and d['nodes'][3]['owner']=='el0-lansvc' and d['nodes'][8]['owner'] is None and all(n['state'] in ('unresolved','healthy','blocked','act') for n in d['nodes'])" | grep -q True && ok "GET /api/svcdeps: the nine probes, their owners and needs, shadow mode (bench)" || bad "/api/svcdeps: $SD"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/svcdeps")" = 401 ] && ok "/api/svcdeps needs the owner session" || bad "/api/svcdeps reachable without a session" ;;
 esac
 case ",$FEATX," in
   *,quictap,*)
-    grep -qa "\[P-quictap\] PASS" "$LOG" && ok "ADR 0089 D7 / KN-7: a LAN client's QUIC Initials recorded as a q ClientHello, split and tampered first flights ([P-quictap], bench)" || bad "quictap: $(grep -a 'P-quictap' "$LOG" | head -2)" ;;
+    grep -qa "\[P-quictap\] PASS" "$LOG" && ok "ADR 0089 D7 / KN-7: a LAN client's QUIC Initials recorded as a q ClientHello, split and tampered first flights ([P-quictap], bench)" || bad "quictap: $(grep -a 'P-quictap' "$LOG" | head -2)" 
+    QT=$(curl -s -m 10 $C "$B/api/quictap")
+    echo "$QT" | jget "d['mode']=='observe' and d['slots']==4 and d['hellos']>=2 and d['refused']>=1 and d['datagrams']>=4" | grep -q True && ok "GET /api/quictap: the tap's counters include the self-test's two ClientHellos and one refusal (bench)" || bad "/api/quictap: $QT"
+    curl -s -m 10 $C "$B/api/tls" | jget "any(c['ja4'].startswith('q') and c['sni']=='example.com' for c in d['clients'])" | grep -q False && ok "/api/tls shows no self-test QUIC client (the self-test leaves the live ring clean)" || bad "/api/tls holds a self-test q ClientHello" ;;
 esac
 grep -qa "\[P-lansvc-sae\] PASS" "$LOG" && ok "ADR 0050 D4 step 5c: the WPA3-SAE station-frame walk in el0-lansvc — same PMK as in-kernel, malformed / oversized refused, fault rejects + forgets, no SAE material on the IO page ([P-lansvc-sae])" || bad "lansvc-sae: $(grep -a 'P-lansvc-sae' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv\] PASS" "$LOG" && ok "ADR 0065 step 2: the resident EL0 driver substrate — device grant, RX/TX rings re-checked by the kernel, resident state, fault reset + backoff ([P-el0srv])" || bad "el0srv: $(grep -a 'P-el0srv' "$LOG" | head -2 | cut -c1-400)"

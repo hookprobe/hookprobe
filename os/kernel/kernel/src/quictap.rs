@@ -152,10 +152,25 @@ pub fn selftest() -> bool {
     let s1 = unsafe { core::ptr::read(core::ptr::addr_of!(STATS)) };
     let tamper = !found(c) && s1.refused == s0.refused + 1;
     let counted = s1.hellos == s0.hellos + 2 && s1.datagrams == s0.datagrams + 4;
-    let pass = rfc && split && tamper && counted;
+    // leave the live tables as they were: /api/tls and the device's TLS stacks never show a self-test client
+    crate::ja4::forget_selftest(&[a, b, c], s1.hellos - s0.hellos);
+    crate::ja4id::forget(&mac);
+    let clean = !found(a) && !found(b);
+    let pass = rfc && split && tamper && counted && clean;
     arch_aarch64::_print(format_args!(
-        " [P-quictap] {} — ADR 0089 D7 / KN-7 on the datapath (bench, observe only): RFC 9001's client Initial recorded as a q ClientHello for example.com={} | a first flight split across two datagrams recorded once complete={} | a tampered Initial refused, nothing recorded={} | counters={}\n",
-        if pass { "PASS" } else { "FAIL" }, rfc, split, tamper, counted
+        " [P-quictap] {} — ADR 0089 D7 / KN-7 on the datapath (bench, observe only): RFC 9001's client Initial recorded as a q ClientHello for example.com={} | a first flight split across two datagrams recorded once complete={} | a tampered Initial refused, nothing recorded={} | counters={} | the live /api/tls ring left without a self-test client={}\n",
+        if pass { "PASS" } else { "FAIL" }, rfc, split, tamper, counted, clean
     ));
     pass
+}
+
+/// `GET /api/quictap` (bench `quictap`, owner session): the QUIC Initial tap's counters. The ClientHellos themselves
+/// are in `/api/tls` (JA4 starting with `q`).
+pub fn render(w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let s = unsafe { &*core::ptr::addr_of!(STATS) };
+    let t = unsafe { &*core::ptr::addr_of!(TAP) };
+    let open = t.keys.iter().filter(|k| k.used).count();
+    let _ = write!(w, "{{\"mode\":\"observe\",\"slots\":{},\"in_progress\":{},\"datagrams\":{},\"hellos\":{},\"refused\":{},\"evicted\":{}}}",
+        SLOTS, open, s.datagrams, s.hellos, s.refused, s.evicted);
 }
