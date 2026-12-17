@@ -25,8 +25,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # PR runs supersede each other; a run on main is never cancelled, so every merge gets a complete result
+  # PR runs supersede each other (one group per PR ref). Every other run has a group of its own commit: a group holds
+  # one running and ONE pending run, and a newer push replaced the pending one, so on a busy day some main merges
+  # never got a run at all. Keyed on the sha, every merge gets a complete result; two runs of the same commit
+  # (a workflow_dispatch next to its push) still queue one behind the other.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
