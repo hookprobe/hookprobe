@@ -260,25 +260,39 @@ D3's first bullet is replaced by:
   acyclic when the kernel is built.
 
 Rules 1 and 2 of D3 stand, reading "probe" for "row". The pilot's table is HomePods', built as
-`os/kernel/hal/src/svcdeps.rs` behind the bench feature `svcdeps` (#2590):
+`os/kernel/hal/src/svcdeps.rs` behind the bench feature `svcdeps` (#2590, and #2601 for `dns.resolver`):
 
 | Probe | Owner row | Needs |
 |---|---|---|
 | `lansvc.call` | `el0-lansvc` | none |
 | `wan.link` | none (probe-only) | `lansvc.call` |
-| `dns.upstream` | `el0-lansvc` | `lansvc.call`, `wan.link` |
+| `dns.resolver` | none (probe-only) | `wan.link` |
+| `dns.upstream` | `el0-lansvc` | `lansvc.call`, `dns.resolver` |
 | `tlshost.call` | `el0-tlshost` | none |
 | `tls.hello` | `el0-tlshost` | `tlshost.call` |
 | `wifi.srv` | `el0-wifi` | none |
 | `wifi.link` | `wifi` | `wifi.srv` |
 | `detect.tap` | none (probe-only) | none |
 
+**`dns.resolver` was added on 2026-12-17, after HomePods built the service-level probes** (pull request
+#2601; their comment on #2602). heqk does not resolve names: a LAN query is forwarded to the upstream
+resolver, and `el0-lansvc` only parses it. Without a separate node, a dead resolver would spend rungs
+restarting a healthy `el0-lansvc`. `dns.resolver` passes when the resolver answers the device's own
+`. IN NS` query, which names no third party; `dns.upstream` passes when that answer walks through
+`el0-lansvc`.
+
+**The budget row, measured in QEMU only** (HomePods, `[P-svcdeps]` in #2601; not metal): `lansvc.call`
+6.5 ms, `dns.upstream` 0.7 ms, `tlshost.call` 2.8 ms, a full pass of the nine nodes 9.7 ms. A full pass
+is longer than the access-point loop's 3.9 ms pass, so **the live wiring resolves one probe per period**,
+as `probe_tick` does today. The CM5 number comes with the next metal batch.
+
 Consequences for the rest of this ADR:
 
 - **D1:** the `needs` edge runs probe → probe, and "probe" joins the node kinds. `caused by` points at the
   deepest failing probe; `restored` still points at the component whose rung ran.
 - **D10:** the gate rows read "for each `needs` edge between probes". One row is added: a probe runs at most
-  once in one resolve, and the count is what the access-point loop's budget is checked against.
+  once in one resolve, and the count is what the access-point loop's budget is checked against. Because a
+  full pass does not fit one loop pass, the row that is gated is one probe per period, measured on the CM5.
 
 ### A1.2 · D1: the address is the node; port and protocol ride on the `connected` edge
 
