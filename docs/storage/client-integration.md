@@ -80,6 +80,11 @@ node. A client shell uses the platform's own interfaces because the system loads
     keys are used up): a shell then makes a new `Hello` and moves to the new session when it is open. After
     24 hours the old one sends nothing, and a command on it fails with "handshake again". A shell that
     ignores `renew_due` loses nothing stored: an upload resumes on the next session.
+  - **The whole way in one test** (`hsp-link/tests/journey.rs`, 2026-12-18): a device pairs from the QR
+    code, opens a session, starts a 4-chunk upload, the session reaches 24 hours in the middle, the device
+    opens the next session on the kept keys, takes the upload up again and reads the same bytes back. 17
+    commands against 14 with no interruption. The node in it is test code built from the node's own pieces
+    (`htp-noise`, `hsp_link::Server`, `hsp-core` on `hpsf`); the link loses nothing.
   - **A busy node may answer with a cookie** instead of reading the first message, to see that the sender
     is where it says it is. `hello.retry_at()` then gives a time and `hello.resend(now, ..)` sends the
     first message again with the cookie, at most once a second. A shell needs only to call these two
