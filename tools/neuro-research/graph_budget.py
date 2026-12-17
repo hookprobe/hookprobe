@@ -41,7 +41,7 @@ WARMUP_DAYS = 14
 NODE_CAP, NAME_CAP = 8192, 2048
 DAY = 86400
 ASKED, ANSWERED, CONN_TCP, CONN_UDP = 0, 1, 2, 3
-EV = struct.Struct("<qqqq")                    # ts (s), kind, a, b
+EV = struct.Struct("<qqqq")                    # ts (s), kind (low byte; a connection's port above it), a, b
 M64 = (1 << 64) - 1
 
 
@@ -90,12 +90,12 @@ class Extractor:
             if u.is_bcast_mcast(bytes(dst)):
                 return
             if proto == 6 and flags & 0x02 and not flags & 0x10:
-                self.emit(ts, CONN_TCP, dev, mix(fnv(bytes(dst)), dp))
+                self.emit(ts, CONN_TCP | dp << 8, dev, fnv(bytes(dst)))
             elif proto == 17:
                 key = (dev, bytes(src), bytes(dst), sp, dp)
                 last = self.udp_last.get(key)
                 if last is None or ts - last >= u.UDP_IDLE:
-                    self.emit(ts, CONN_UDP, dev, mix(fnv(bytes(dst)), dp))
+                    self.emit(ts, CONN_UDP | dp << 8, dev, fnv(bytes(dst)))
                 self.udp_last[key] = ts
         if dmac in self.dev_of_mac and proto == 17 and sp == 53:
             q = u.dns_question(payload)
@@ -168,7 +168,7 @@ class Run:
         self.days = []                          # one record per day-end query after the warm-up
 
     def edge(self, ts, kind, a, b):
-        if kind == ANSWERED:
+        if kind & 0xFF == ANSWERED:
             keys = [(kind, a, b, mix(kind, a, b))]
         else:
             keys = [(kind, a + j * self.ndev, b, mix(kind, a + j * self.ndev, b)) for j in range(self.clones)]
@@ -190,6 +190,7 @@ class Run:
             if age >= WINDOWS[-1] * DAY:
                 continue
             kind, a, b, _h = k
+            kind &= 0xFF
             present = [n for n in SIZES if k in self.tabs[n].last]
             for w in WINDOWS:
                 if age < w * DAY:
@@ -219,12 +220,13 @@ class Run:
             lt = self.tabs[n].last
             nodes, names = set(), set()
             for kind, a, b, _h in lt:
+                kind &= 0xFF
                 if kind == ASKED:
                     nodes.add(("d", a)); names.add(b)
                 elif kind == ANSWERED:
                     names.add(a); nodes.add(("a", b))
-                else:
-                    nodes.add(("d", a)); nodes.add(("c", b))
+                else:                           # the address is the node; the port is part of the edge
+                    nodes.add(("d", a)); nodes.add(("a", b))
             worst = {}
             for w in WINDOWS:
                 r = [hit_dev[n][w][d] / per_dev[w][d] for d in range(ndevs) if per_dev[w][d]]
@@ -332,10 +334,12 @@ def selftest():
     ]
     for ts, fr in frames:
         x.packet(ts, fr, 1)
-    kinds = [x.ev[4 * i + 1] for i in range(len(x.ev) // 4)]
+    kinds = [x.ev[4 * i + 1] & 0xFF for i in range(len(x.ev) // 4)]
     check("extract: SYN, UDP, query, two answers; ACK/repeat/broadcast not", kinds == [CONN_TCP, CONN_UDP, ASKED, ANSWERED, ANSWERED])
     name = s64(fnv(b"vendor.com"))
     check("extract: the name is the registered domain", x.ev[4 * 2 + 3] == name and x.ev[4 * 3 + 2] == name)
+    check("extract: a connection's node is the address; its port is on the edge",
+          x.ev[3] == x.ev[4 * 3 + 3] == s64(fnv(out1)) and x.ev[1] >> 8 == 443 and x.ev[4 + 1] >> 8 == 123)
     with tempfile.TemporaryDirectory() as td:
         x.ev = array.array("q", [30, ASKED, 0, 5, 10, ASKED, 0, 6, 20, ASKED, 0, 7])
         p, n = x.spill(td, 0)
@@ -362,7 +366,7 @@ def selftest():
                     for i in range(40):
                         f.write(EV.pack(day * DAY + i, ASKED, i % 2, 1000 + i))
                         f.write(EV.pack(day * DAY + i, ANSWERED, 1000 + i, 5000 + i))
-                        f.write(EV.pack(day * DAY + i, CONN_TCP, i % 2, 5000 + i))
+                        f.write(EV.pack(day * DAY + i, CONN_TCP | 443 << 8, i % 2, 5000 + i))
             res = replay([path], 2)
         r1, r3 = res["runs"]
         check("replay: 120 events a day, query days after the warm-up", res["events"] == 120 * (WARMUP_DAYS + 3) and r1["query_days"] == 3)
@@ -371,7 +375,7 @@ def selftest():
         big, tiny = r1["sizes"][4096], r1["sizes"][WAYS]
         check("replay: a large table equals the reference and passes", big["min_recall_7d"] == 1.0 and big["min_walk_recall7"] == 1.0 and big["evictions"] == 0 and big["pass_7d"])
         check("replay: an 8-entry table loses edges and fails", tiny["min_recall_7d"] < 0.1 and tiny["evictions"] > 0 and not tiny["pass_7d"])
-        check("replay: node and name counts (2 devices, 40 names, 80 others)", big["max_names"] == 40 and big["max_nodes"] == 122)
+        check("replay: node and name counts (2 devices, 40 names, 40 addresses)", big["max_names"] == 40 and big["max_nodes"] == 82)
         check("replay: each device's own live edges (20 asked + 20 connected)", r1["per_device_live_edges_7d_max"] == [40, 40])
     finally:
         SIZES = keep
