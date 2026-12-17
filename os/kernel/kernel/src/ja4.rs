@@ -310,3 +310,15 @@ pub fn observe_quic(record: &[u8], src: u32, mac: &[u8; 6]) -> bool {
     }
     true
 }
+
+/// `[P-quictap]`'s clean-up (bench `quictap`): forget the self-test's IPv4 clients and give back the hellos it counted,
+/// so `/api/tls` never shows a self-test client.
+#[cfg(all(feature = "quictap", not(feature = "cm5")))]
+pub fn forget_selftest(clients: &[u32], hellos: u64) {
+    for e in unsafe { (*core::ptr::addr_of_mut!(SEEN)).iter_mut() } {
+        if e.count > 0 && e.client6 == [0; 16] && clients.contains(&e.client) {
+            *e = S0;
+        }
+    }
+    unsafe { HELLOS = HELLOS.saturating_sub(hellos) };
+}
