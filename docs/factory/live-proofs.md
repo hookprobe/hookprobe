@@ -158,7 +158,8 @@ On `canary/heal-*` it records the failure and its signature, and the reason it w
    refusal.
 
 Admitted, the run goes through the same checks as any heal: the kill switch (`FACTORY_AGENTS`), the 2-attempt
-budget per signature, the open-proposal check, the concurrency limit (`MAX_AGENT_RUNS_AT_ONCE`), the gateway check, and the monthly and daily dollar caps. Triage files the
+budget (for a canary, per drill: its issue is titled with its branch, so each `canary/heal-<date>` gets two
+attempts and a closed issue does not reset them; run a new drill with a new `--date`), the open-proposal check, the concurrency limit (`MAX_AGENT_RUNS_AT_ONCE`), the gateway check, and the monthly and daily dollar caps. Triage files the
 `ci-autoheal` issue (so the attempt comment carries the cost into the monthly tally) and hands on `canary`,
 `canary_branch` and `base_sha`. The agent, judge, regate and propose jobs then check out that commit (judge and
 propose after taking their trusted copies of the guard and `run.py`; regate before its check that it is on the
