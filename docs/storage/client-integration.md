@@ -75,8 +75,16 @@ node. A client shell uses the platform's own interfaces because the system loads
     hour, 1 GiB or 2^20 records (specification section 4); `htp_rec` stays on the first key and refuses
     everything after the change. The kernel's storage service is not on a session yet, so nothing is broken
     today.
-  - Not there: pairing as a flow (how the shell gets the node's keys), the cookie reply of a node under
-    load, the new handshake every 24 hours.
+  - Not there: the cookie reply of a node under load, the new handshake every 24 hours.
+- **Pairing** (`hsp_link::pairing`, 2026-12-17). `Pairing::scan` reads the QR code; `request` and `keys`
+  fetch the node's keys; `hello` begins the first handshake with the code, the device's key and its name.
+  - A shell cannot get the node's keys any other way than through the check against the QR code. Keys that
+    do not match are an error and are not handed out; the right answer may still come after a wrong one.
+  - A shell keeps the node's keys for every later session. The code is used once and is not kept.
+  - The name is shown to the owner, so one with control characters is refused before anything is sent.
+  - After the handshake the device is not enrolled until the owner confirms it on the node.
+  - Tested against a node played in the test. **The kernel has no pairing path yet**, and the device's key
+    is Ed25519 here, not yet the hardware-held P-256 key a phone will use.
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
   blocks of bulk data a command, answers of 1,400 bytes): a 4-chunk object with a 4 MiB chunk up and down, every
   third answer lost, a bit changed on the way up, a refused commit.

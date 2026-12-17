@@ -148,7 +148,8 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   `htp_hs` on both ends since 2026-12-17 (HomePods #2595), and the kernel's `htp_rec` and the device's channel
   open each other's records in the first key epoch. Not there: a node side that follows the device's key
   changes (`htp_rec` does not; asked of HomePods),
-  the cookie reply, pairing as a flow, the kernel's storage service on a session (HomePods), a real link, an external review. The window and the wait follow the path since
+  the cookie reply (its bytes are not specified yet), pairing on the node (the device's side is one flow since 2026-12-17,
+  `hsp_link::pairing`, tested against a node played in the test), the kernel's storage service on a session (HomePods), a real link, an external review. The window and the wait follow the path since
   2026-12-16 (1 MiB up in 230 ms against 660 on a simulated 10 ms round trip); the rule is simple and not
   measured beside other traffic.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
