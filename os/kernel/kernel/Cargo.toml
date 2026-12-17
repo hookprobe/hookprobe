@@ -323,6 +323,8 @@ httplens = ["netsvc", "hal/httplens", "arch-aarch64/httplens"]
 # probes in kernel/src/svcprobe.rs + wandns.rs, with the [P-svcdeps] / [P-wandns] rows in mc-e2e
 # (HEQK_MCE2E_FEATX=svcdeps). Nothing in the AP loop uses it yet; never in the shipping flavour.
 svcdeps = ["mcserve", "hal/svcdeps"]
+# ADR 0089 D7 / K-NIR KN-7 (bench only): a LAN client's QUIC Initials (UDP 443) -> hal::quicinit -> the TLS ring, q JA4, observe only.
+quictap = ["mcserve", "hal/quicinit"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's

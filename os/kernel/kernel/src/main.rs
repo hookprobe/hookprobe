@@ -229,7 +229,7 @@ mod rulecat;
 mod mcstate;
 // Parity G11: SNTP over the WAN uplink for the AP image (its Mission Control node is LAN-side).
 #[cfg(feature = "netsvc")]
-mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; // ADR 0089 D3 probes (bench)
+mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; // ADR 0089 D3 probes, D7 QUIC Initials (bench)
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
