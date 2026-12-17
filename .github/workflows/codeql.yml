@@ -29,7 +29,10 @@ permissions:
 
 concurrency:
   group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  # PR runs supersede each other. A run on main is never cancelled once it has started: a cancelled job is a red X on
+  # the commit, which looked like a failure on every busy merge day. A newer push still replaces a run that has
+  # only been queued (it has no jobs yet, so no check on its commit), as in ci.yml.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:
