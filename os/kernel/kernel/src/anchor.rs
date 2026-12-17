@@ -216,6 +216,10 @@ pub fn rotate_msg(k: &[u8; 32], gen: u64) -> [u8; 46] {
     m
 }
 fn ed_ok(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
+    // G46 F1: under a small-order key a fixed signature verifies for any message; such a key signs nothing
+    if boot_abi::smallorder::is_small_order(pk) {
+        return false;
+    }
     match (ed25519_compact::PublicKey::from_slice(pk), ed25519_compact::Signature::from_slice(sig)) {
         (Ok(p), Ok(s)) => p.verify(msg, &s).is_ok(),
         _ => false,
@@ -236,12 +240,17 @@ pub enum OwnerErr {
     StaleGeneration,
     /// The new key equals the vendor key or the current owner key.
     SameKey,
+    /// The new key is a small-order point: anyone can sign for it (G46 review 2026-12-16, F1).
+    WeakKey,
 }
 
 /// Pure enrollment check (`[P-anchor]`): returns the record to persist.
 pub fn check_enroll(cur: Anchor, k: &[u8; 32], proof: &[u8; 64]) -> Result<Anchor, OwnerErr> {
     if cur.owner.is_some() {
         return Err(OwnerErr::AlreadyEnrolled);
+    }
+    if boot_abi::smallorder::is_small_order(k) {
+        return Err(OwnerErr::WeakKey);
     }
     if cur.key == Some(*k) {
         return Err(OwnerErr::SameKey);
@@ -256,6 +265,9 @@ pub fn check_enroll(cur: Anchor, k: &[u8; 32], proof: &[u8; 64]) -> Result<Ancho
 /// possession too.
 pub fn check_rotate(cur: Anchor, k: &[u8; 32], gen: u64, sig: &[u8; 64], proof: &[u8; 64]) -> Result<Anchor, OwnerErr> {
     let Some(old) = cur.owner else { return Err(OwnerErr::NotEnrolled) };
+    if boot_abi::smallorder::is_small_order(k) {
+        return Err(OwnerErr::WeakKey);
+    }
     if old == *k || cur.key == Some(*k) {
         return Err(OwnerErr::SameKey);
     }
@@ -450,6 +462,16 @@ pub fn selftest() -> bool {
         && check_rotate(cur, &p2, 3, &sign(&o1, &rotate_msg(&p2, 2)), &proof2) == Err(OwnerErr::BadRotation)
         && check_rotate(cur, &p2, 2, &sign(&o1, &rotate_msg(&p2, 2)), &proof1) == Err(OwnerErr::BadProof)
         && check_rotate(base, &p2, 2, &sign(&o1, &rotate_msg(&p2, 2)), &proof2) == Err(OwnerErr::NotEnrolled);
+    // G46 F1: a small-order key (here y = p - 1, order 2) with the forged signature R = identity, S = 0, which the
+    // pinned ed25519-compact accepts for it, is refused at enroll and at rotate
+    let mut weak = [0xffu8; 32];
+    weak[0] = 0xec;
+    weak[31] = 0x7f;
+    let mut forged = [0u8; 64];
+    forged[0] = 1;
+    let weak_refused = check_enroll(base, &weak, &forged) == Err(OwnerErr::WeakKey)
+        && check_rotate(cur, &weak, 2, &sign(&o1, &rotate_msg(&weak, 2)), &forged) == Err(OwnerErr::WeakKey)
+        && !ed_ok(&weak, b"anything", &forged);
     // the owner fields survive the A/B store and a later floor raise
     let mut m2 = Mem([[0; 512]; 2]);
     let w3 = store(&mut m2, 0, None, cur);
@@ -489,11 +511,14 @@ pub fn selftest() -> bool {
     let store_rb = accept_cfg(CfgTy::Wan, 5, true).is_ok() && cfg_gens().wan_floor == 5;
     unsafe { CFG = saved };
     let floors = rule && v3 && v2compat && card && store_rb;
-    let owner_ok = compat && enroll && rotate && persist && scope && floors;
+    let owner_ok = compat && enroll && rotate && weak_refused && persist && scope && floors;
     let pass = table && empty && round && torn && owner_ok;
     arch_aarch64::_print(format_args!(
         " [P-anchor] {} — device-pinned policy trust anchor (ADR 0049 D1 TOFU): first key pinned, same key kept, a DIFFERENT image key ignored in favour of the pin, no key in the image never downgrades to unsigned={} ; sealed A/B record round trip (key + persisted POLICY floor)={} ; torn newest copy falls back to the older={} ; ADR 0058 D3 owner key: HQANCH1 compat={} enroll (proof of possession, one-shot, not the vendor key)={} rotate (signed by the enrolled key, generation up, new key proves possession)={} persisted with the vendor key + floor={} key scope (store copy = owner key only, boot-partition baseline also vendor)={} ; ADR 0059 0.3 WAN/WIFI floors: rule (first=floor, newer moves floor to previous, older refused)={} v3 record={} v2 decodes with no floors={}\n",
         if pass { "PASS" } else { "FAIL" }, table, empty && round, torn, compat, enroll, rotate, persist, scope, rule, v3, v2compat));
+    arch_aarch64::_print(format_args!(
+        " [P-anchor] G46 F1: a small-order owner key (forged R = identity, S = 0) refused at enroll and rotate, and it verifies nothing={}\n",
+        weak_refused));
     pass
 }
 
@@ -580,6 +605,7 @@ pub fn owner_err(e: OwnerErr) -> &'static str {
         OwnerErr::BadRotation => "the rotation is not signed by the enrolled owner key",
         OwnerErr::StaleGeneration => "the rotation generation must be above the current one",
         OwnerErr::SameKey => "the new key must differ from the vendor key and the current owner key",
+        OwnerErr::WeakKey => "the new key is a small-order point (anyone could sign for it): use a real Ed25519 key",
     }
 }
 
