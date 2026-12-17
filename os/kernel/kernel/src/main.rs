@@ -3365,6 +3365,37 @@ fn p10_no_chip_diag(probe: Option<u16>) {
     }
 }
 
+/// The CYW43455 under the AP's Wi-Fi queue (`apcore::WifiQ`, G0).
+#[cfg(feature = "cm5")]
+struct CywRadio;
+
+#[cfg(feature = "cm5")]
+impl apcore::WifiRadio for CywRadio {
+    #[inline]
+    fn credit_ok(&self) -> bool {
+        arch_aarch64::cyw43::tx_credit_ok()
+    }
+    #[inline]
+    fn tx(&mut self, f: &[u8]) -> bool {
+        arch_aarch64::cyw43::ap_tx(f)
+    }
+    #[cfg(feature = "wifi-vec")]
+    #[inline]
+    fn txv_room(&self) -> usize {
+        arch_aarch64::cyw43::txv_room()
+    }
+    #[cfg(feature = "wifi-vec")]
+    #[inline]
+    fn txv_push(&mut self, f: &[u8]) -> bool {
+        arch_aarch64::cyw43::txv_push(f)
+    }
+    #[cfg(feature = "wifi-vec")]
+    #[inline]
+    fn txv_commit(&mut self) -> usize {
+        arch_aarch64::cyw43::txv_commit()
+    }
+}
+
 /// P10 Stage A — CYW43455 WiFi (SDIO) bring-up: read the chip common-core ID and
 /// confirm 0x4345 (BCM4345/6 = CYW43455). First step toward the regdomain backlog
 /// (Stage C: clmload + country iovar). WL_ON rail + clk_emmc2 are mailbox-owned and
@@ -4191,29 +4222,19 @@ fn cm5_p10_probe() {
                         // station sends, so the queue must absorb a whole server burst.
                         // 128 deep (metal 2026-11-04 @ 22 Mbps: 48 overflowed 89x during brief credit=0
                         // moments; brcmfmac queues far deeper before flow-controlling the stack).
-                        const WQ_N: usize = 128;
-                        const WQ_SZ: usize = 1536;
-                        struct WqBuf([[u8; WQ_SZ]; WQ_N]);
-                        static mut WQBUF: WqBuf = WqBuf([[0; WQ_SZ]; WQ_N]);
-                        let wq = unsafe { &mut (*core::ptr::addr_of_mut!(WQBUF)).0 };
+                        // The Wi-Fi transmit queue (G0: apcore::WifiQ): the bulk ring, 128 frames of up to 1536 B, behind
+                        // the priority lane (see PQ_SZ below); `[P-apcore-wifiq]` runs the same code on a fake radio.
+                        const PQ_SZ: usize = 600;
+                        static mut WIFIQ: apcore::WifiQ<128, 1536, 32, PQ_SZ> = apcore::WifiQ::new();
+                        let wq = unsafe { &mut *core::ptr::addr_of_mut!(WIFIQ) };
                         #[cfg(feature = "mcserve")]
                         let mut cred_reprint_at = 0u64; // first reminder ~5 min after power-on
                         #[cfg(feature = "mcserve")]
                         #[allow(unused_mut)] // cleared by the live Wi-Fi executor (sealed-config step 10, p15-write)
                         let mut setup_live = true;
-                        let mut wq_len = [0usize; WQ_N];
-                        let (mut wq_head, mut wq_n) = (0usize, 0usize);
                         // AP TX priority (soak 2026-11-10: DNS answers lost / 2-s tails behind a saturating download):
                         // control frames (`apcore::tx_priority`: ARP, DHCP, DNS answers, ICMP, payload-less TCP ACK/SYN, never a FIN/RST) skip
                         // the bulk backlog — sent at once when credit allows, else from this queue, drained first.
-                        const PQ_N: usize = 32;
-                        const PQ_SZ: usize = 600;
-                        struct PqBuf([[u8; PQ_SZ]; PQ_N]);
-                        static mut PQBUF: PqBuf = PqBuf([[0; PQ_SZ]; PQ_N]);
-                        let pq = unsafe { &mut (*core::ptr::addr_of_mut!(PQBUF)).0 };
-                        let mut pq_len = [0usize; PQ_N];
-                        let (mut pq_head, mut pq_n, mut pq_fail) = (0usize, 0usize, 0u32);
-                        let (mut prio_direct, mut prio_queued, mut prio_dropped) = (0u32, 0u32, 0u32);
                         // credit-probe: when the shut window began (cntpct; 0 = open) and the last probe
                         #[cfg(feature = "credit-probe")]
                         let (mut starve_at, mut probe_at) = (0u64, 0u64);
@@ -4232,11 +4253,6 @@ fn cm5_p10_probe() {
                         #[cfg(feature = "wpa3")]
                         let mut rejlog = hal::rsnassoc::RejectLog::new();
                         let mut wifi_off = wifi_boot_off; // Degrade (or boot degraded): the radio is off for this boot, wired + management keep running
-                        let (mut wifi_tx_queued, mut wifi_tx_dropped, mut wq_flushed) = (0u32, 0u32, 0u32);
-                        let (mut wq_head_fail, mut wq_head_drop) = (0u32, 0u32);
-                        // credit-stall diagnostics: last frames handed to the firmware (dst MAC low 3 bytes, len)
-                        let mut sent_ring = [(0u32, 0u16); 4];
-                        let mut sent_i = 0usize;
                         // G0 step 5c: the TX-credit stall episode (apcore::CreditEpisode; `unstick` counters on the beat)
                         let mut credit = apcore::CreditEpisode::default();
                         // IPv6 LAN router + stateful firewall (stage 2): numbered from the DHCPv6-delegated prefix (`V6`).
@@ -4250,35 +4266,10 @@ fn cm5_p10_probe() {
                                 #[cfg(feature = "neuro")]
                                 neuro::tap(f, false); // HookProbe Neuro: observe only
                                 if wifi_off {
-                                    wifi_tx_dropped += 1;
+                                    wq.dropped += 1;
                                     false
-                                } else if f.len() <= PQ_SZ && apcore::tx_priority(f) {
-                                    if pq_n == 0 && cyw43::tx_credit_ok() && cyw43::ap_tx(f) {
-                                        prio_direct += 1;
-                                        true
-                                    } else if pq_n < PQ_N {
-                                        let j = (pq_head + pq_n) % PQ_N;
-                                        pq[j][..f.len()].copy_from_slice(f);
-                                        pq_len[j] = f.len();
-                                        pq_n += 1;
-                                        prio_queued += 1;
-                                        true
-                                    } else {
-                                        prio_dropped += 1;
-                                        false
-                                    }
-                                } else if wq_n == 0 && pq_n == 0 && cyw43::tx_credit_ok() && cyw43::ap_tx(f) {
-                                    true
-                                } else if wq_n < WQ_N && f.len() <= WQ_SZ {
-                                    let j = (wq_head + wq_n) % WQ_N;
-                                    wq[j][..f.len()].copy_from_slice(f);
-                                    wq_len[j] = f.len();
-                                    wq_n += 1;
-                                    wifi_tx_queued += 1;
-                                    true
                                 } else {
-                                    wifi_tx_dropped += 1;
-                                    false
+                                    wq.send(f, &mut CywRadio)
                                 }
                             }};
                         }
@@ -4355,9 +4346,7 @@ fn cm5_p10_probe() {
                                     }
                                 }
                                 clear_station_v6_state();
-                                wifi_tx_dropped += (wq_n + pq_n) as u32;
-                                wq_n = 0;
-                                pq_n = 0;
+                                wq.drop_all();
                                 stas.clear();
                                 #[cfg(feature = "mcserve")]
                                 unsafe {
@@ -4959,8 +4948,7 @@ fn cm5_p10_probe() {
                                         let wok = r.is_some();
                                         if let Some(_dflt) = r {
                                             // deliveries queued for the old BSS's stations are void (they re-join and re-key)
-                                            wq_n = 0;
-                                            pq_n = 0;
+                                            wq.discard();
                                             #[cfg(feature = "mcserve")]
                                             {
                                                 setup_live = _dflt; // the unclaimed reminder names the setup credential only while it runs
@@ -5068,87 +5056,12 @@ fn cm5_p10_probe() {
                                     }
                                 }
                             }
-                            // priority frames first (control traffic never waits behind the bulk ring)
-                            while pq_n > 0 && cyw43::tx_credit_ok() && tx_round < tx_budget {
-                                tx_round += 1;
-                                let i = pq_head;
-                                if cyw43::ap_tx(&pq[i][..pq_len[i]]) {
-                                    pq_head = (i + 1) % PQ_N;
-                                    pq_n -= 1;
-                                    pq_fail = 0;
-                                } else {
-                                    pq_fail += 1;
-                                    if pq_fail >= 3 {
-                                        pq_head = (i + 1) % PQ_N;
-                                        pq_n -= 1;
-                                        prio_dropped += 1;
-                                        pq_fail = 0;
-                                        continue;
-                                    }
-                                    break;
-                                }
-                            }
-                            // ADR 0067 E1: the bulk queue goes out in vectored writes — up to txv_room() frames per EL0 round trip
-                            // instead of one. Frames that were not sent stay queued (same order, new sequence numbers).
-                            #[cfg(feature = "wifi-vec")]
-                            while wq_n > 1 && pq_n == 0 && tx_round < tx_budget {
-                                let room = cyw43::txv_room().min(wq_n).min((tx_budget - tx_round) as usize);
-                                if room < 2 {
-                                    break;
-                                }
-                                let mut queued = 0usize;
-                                for k in 0..room {
-                                    let i = (wq_head + k) % WQ_N;
-                                    if !cyw43::txv_push(&wq[i][..wq_len[i]]) {
-                                        break;
-                                    }
-                                    queued += 1;
-                                }
-                                let sent = cyw43::txv_commit();
-                                tx_round += queued.max(1) as i32;
-                                for _ in 0..sent {
-                                    let i = wq_head;
-                                    sent_ring[sent_i % 4] = (u32::from_be_bytes([0, wq[i][3], wq[i][4], wq[i][5]]), wq_len[i] as u16);
-                                    sent_i += 1;
-                                    wq_head = (i + 1) % WQ_N;
-                                    wq_n -= 1;
-                                    wq_flushed += 1;
-                                }
-                                if sent < queued || queued == 0 {
-                                    break; // the single-frame path below takes the next frame (and counts its failure)
-                                }
-                            }
-                            while wq_n > 0 && pq_n == 0 && cyw43::tx_credit_ok() && tx_round < tx_budget {
-                                tx_round += 1;
-                                let i = wq_head;
-                                if cyw43::ap_tx(&wq[i][..wq_len[i]]) {
-                                    sent_ring[sent_i % 4] = (u32::from_be_bytes([0, wq[i][3], wq[i][4], wq[i][5]]), wq_len[i] as u16);
-                                    sent_i += 1;
-                                    wq_head = (i + 1) % WQ_N;
-                                    wq_n -= 1;
-                                    wq_flushed += 1;
-                                    wq_head_fail = 0;
-                                } else {
-                                    // Credit was available, so this is not flow control: the radio
-                                    // refused THIS frame. Retry a few times (a transient CMD53 error),
-                                    // then drop it — one lost frame, never a wedged queue (metal
-                                    // 2026-11-04: an unsendable head blocked every delivery + new joins).
-                                    wq_head_fail += 1;
-                                    if wq_head_fail >= 3 {
-                                        wq_head = (i + 1) % WQ_N;
-                                        wq_n -= 1;
-                                        wifi_tx_dropped += 1;
-                                        wq_head_drop += 1;
-                                        wq_head_fail = 0;
-                                        continue;
-                                    }
-                                    break;
-                                }
-                            }
+                            // the priority lane first, then the bulk ring (vectored with wifi-vec), within the round budget
+                            wq.flush(&mut CywRadio, cfg!(feature = "wifi-vec"), &mut tx_round, tx_budget);
                             // credit-probe (metal 2026-12-10): frames wait and the data window has been shut for 2 ms — prompt the
                             // firmware for a header with the current window (one control frame, not waited for).
                             #[cfg(feature = "credit-probe")]
-                            if (wq_n > 0 || pq_n > 0) && !cyw43::tx_credit_ok() {
+                            if wq.pending() > 0 && !cyw43::tx_credit_ok() {
                                 let t = now();
                                 let gap = freq / 500;
                                 if starve_at == 0 {
@@ -5168,15 +5081,13 @@ fn cm5_p10_probe() {
                                 wifiheal::Action::None
                             } else {
                                 let (seq, max, _) = cyw43::ap_diag();
-                                let head = if pq_n > 0 { Some(&pq[pq_head][..6]) } else if wq_n > 0 { Some(&wq[wq_head % WQ_N][..6]) } else { None };
-                                let mut hd = [0u8; 6];
-                                let head = head.map(|h| { hd.copy_from_slice(h); hd });
+                                let head = wq.head_mac();
                                 // el0srv::keyer exists only with mctls (the `hboot` / P10 flavour has none: no EL0 bus server)
                                 #[cfg(feature = "mctls")]
                                 let bus_faults = crate::el0srv::keyer::bus_health().2;
                                 #[cfg(not(feature = "mctls"))]
                                 let bus_faults = 0u64;
-                                let smp = wifiheal::Sample { now_ms: now() / (freq / 1000).max(1), queued: (wq_n + pq_n) as u32, tx_seq: seq, tx_max: max,
+                                let smp = wifiheal::Sample { now_ms: now() / (freq / 1000).max(1), queued: wq.pending() as u32, tx_seq: seq, tx_max: max,
                                     rx_frames: wifi_frames, stations: stas.len(), fw_halts: cyw43::fw_halts(),
                                     bus_faults };
                                 let mut hp = MetalHeal { ssid: ap_ssid, cs: heal_cs, gtk: &gtk, ap: &mut ap, head, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
@@ -5200,16 +5111,12 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                     // the stations re-join: what was queued for them is stale
-                                    wifi_tx_dropped += (wq_n + pq_n) as u32;
-                                    wq_n = 0;
-                                    pq_n = 0;
+                                    wq.drop_all();
                                     stas.clear();
                                 }
                                 wifiheal::Action::Degrade => {
                                     wifi_off = true;
-                                    wifi_tx_dropped += (wq_n + pq_n) as u32;
-                                    wq_n = 0;
-                                    pq_n = 0;
+                                    wq.drop_all();
                                     stas.clear();
                                     #[cfg(feature = "netsvc")]
                                     capabilities::set_wifi_ap(false);
@@ -5544,23 +5451,23 @@ fn cm5_p10_probe() {
                             // TX-credit stall snapshot (once per episode): credit 0 for > 2 s with deliveries queued.
                             if !wifi_off {
                                 let (seq, max, _) = cyw43::ap_diag();
-                                let cev = credit.step(now(), freq, max.wrapping_sub(seq) <= 2, wq_n + pq_n > 0, heal_act == wifiheal::Action::Kick);
+                                let cev = credit.step(now(), freq, max.wrapping_sub(seq) <= 2, wq.pending() > 0, heal_act == wifiheal::Action::Kick);
                                 if cev == apcore::CreditEv::Snapshot {
                                     let (rseq, gaps, maxahead) = cyw43::rx_diag();
                                     kprint!(" [STALL-DIAG] tx credit <=2 (data-exhausted) for >2 s: tx_seq={} tx_max={} fc_mask={:#04x} | max window ever ahead of tx_seq={} | last rx seq={} rx seq gaps={} | sdio intstatus={:#010x} | queued={} wifi_frames={}\n",
-                                        seq, max, cyw43::fc_mask(), maxahead, rseq, gaps, cyw43::sdio_intstatus(), wq_n, wifi_frames);
+                                        seq, max, cyw43::fc_mask(), maxahead, rseq, gaps, cyw43::sdio_intstatus(), wq.bulk_pending(), wifi_frames);
                                     // Bus clock evidence FIRST (before any probe that could perturb it). HT_AVAIL=0x80
                                     // in CHIPCLKCSR, KSO=0x01 in SLEEPCSR, F2 ready=0x04 in IORDY.
                                     let bc = cyw43::bus_clock_state();
                                     kprint!("   [STALL-DIAG] bus clock: CHIPCLKCSR={:#04x} (HT_AVAIL={}) SLEEPCSR={:#04x} (KSO={}) IORDY={:#04x} (F2={})\n",
                                         bc[0], bc[0] & 0x80 != 0, bc[1], bc[1] & 1 != 0, bc[2], bc[2] & 0x04 != 0);
-                                    for k in 0..wq_n.min(3) {
-                                        let j = (wq_head + k) % WQ_N;
+                                    for k in 0..3 {
+                                        let Some(q) = wq.bulk_peek(k) else { break };
                                         kprint!("   [STALL-DIAG] queued[{}] dst {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} len {} ethertype {:#06x}\n", k,
-                                            wq[j][0], wq[j][1], wq[j][2], wq[j][3], wq[j][4], wq[j][5], wq_len[j], u16::from_be_bytes([wq[j][12], wq[j][13]]));
+                                            q[0], q[1], q[2], q[3], q[4], q[5], q.len(), u16::from_be_bytes([q[12], q[13]]));
                                     }
                                     for k in 0..4 {
-                                        let (d, l) = sent_ring[(sent_i + k) % 4];
+                                        let (d, l) = wq.last_sent(k);
                                         kprint!("   [STALL-DIAG] last-sent[{}] dst ..:{:06x} len {}\n", k, d, l);
                                     }
                                     // case 1 vs case 2: are the firmware's TX counters moving while credit is 0?
@@ -5577,8 +5484,7 @@ fn cm5_p10_probe() {
                                     }
                                     {
                                         // Firmware's view of the station, twice 1 s apart (control credit is reserved).
-                                        let mut sta = [0u8; 6];
-                                        sta.copy_from_slice(&wq[wq_head % WQ_N][0..6]);
+                                        let sta = wq.bulk_head_slot_mac();
                                         let s1 = cyw43::fw_sta_info(&sta);
                                         let t1 = now();
                                         #[cfg(feature = "stalldiag")]
@@ -5618,7 +5524,7 @@ fn cm5_p10_probe() {
                                 }
                             }
                             // A pending queue forces a read: the credit update arrives as a frame.
-                            let force = wq_n + pq_n > 0 || now().wrapping_sub(last_force) > freq / 4;
+                            let force = wq.pending() > 0 || now().wrapping_sub(last_force) > freq / 4;
                             if force {
                                 last_force = now();
                             }
@@ -6172,7 +6078,7 @@ fn cm5_p10_probe() {
                                     // stop end0 entirely — PPPoE LCP echoes unanswered (session dropped), WAN ARP, eth1
                                     // clients and the management VLAN all starved. At least 4 per loop; Wi-Fi-bound frames
                                     // that do not fit are dropped at the congested queue, where TCP will see it.
-                                    for _ in 0..WAN_BUDGET.min(WQ_N - wq_n).max(4) {
+                                    for _ in 0..WAN_BUDGET.min(wq.bulk_room()).max(4) {
                                     match uplink::wan_poll(&mut up, &mut wbuf) {
                                         uplink::WanEvent::ArpReplied => wan_arp += 1,
                                         uplink::WanEvent::GwRefreshed => wan_gw_refresh += 1,
@@ -6298,29 +6204,20 @@ fn cm5_p10_probe() {
                                                             if !wifi_send!(&nbuf[..m]) {
                                                                 nat_wifi_tx_fail += 1;
                                                             }
-                                                        } else if {
+                                                        } else {
                                                             #[cfg(feature = "neuro")]
                                                             neuro::tap(&nbuf[..m], false); // HookProbe Neuro: observe only
-                                                            let sent = wq_n == 0 && pq_n == 0 && cyw43::tx_credit_ok() && cyw43::ap_tx(&nbuf[..m]);
+                                                            // no credit, or frames already waiting: queued behind them (order kept), dropped at a full ring
+                                                            let out = wq.send_bulk(&nbuf[..m], &mut CywRadio);
                                                             if nat_trace < NAT_TRACE_N {
                                                                 nat_trace += 1;
-                                                                nat_trace_line("IN ", &nbuf[..m], if sent { "wifi=sent" } else if wq_n < WQ_N { "wifi=queued" } else { "wifi=DROP" });
+                                                                nat_trace_line("IN ", &nbuf[..m], match out { apcore::WifiSent::Sent => "wifi=sent", apcore::WifiSent::Queued => "wifi=queued", apcore::WifiSent::Dropped => "wifi=DROP" });
                                                             }
-                                                            !sent
-                                                        } {
-                                                            // No credit (or the queue is already waiting): keep ORDER, queue it.
-                                                            if wq_n < WQ_N && m <= WQ_SZ {
-                                                                let j = (wq_head + wq_n) % WQ_N;
-                                                                wq[j][..m].copy_from_slice(&nbuf[..m]);
-                                                                wq_len[j] = m;
-                                                                wq_n += 1;
-                                                                wifi_tx_queued += 1;
-                                                            } else {
-                                                                wifi_tx_dropped += 1;
+                                                            if out == apcore::WifiSent::Dropped {
                                                                 nat_wifi_tx_fail += 1;
+                                                            } else if out == apcore::WifiSent::Sent && nst.in_fwd == 1 {
+                                                                kprint!(" [M-NAT1] PASS — first WAN reply un-NATed and delivered to the client ({} B, proto {}) — the SASE payoff: AP client ↔ internet through heqk\n", m, nbuf[23]);
                                                             }
-                                                        } else if nst.in_fwd == 1 {
-                                                            kprint!(" [M-NAT1] PASS — first WAN reply un-NATed and delivered to the client ({} B, proto {}) — the SASE payoff: AP client ↔ internet through heqk\n", m, nbuf[23]);
                                                         }
                                                     }
                                                     apcore::Wan4::New | apcore::Wan4::OutDenied | apcore::Wan4::TooBig => {}
@@ -6428,8 +6325,8 @@ fn cm5_p10_probe() {
                                     // Stall detector: deliveries waiting for credit AND no WiFi frame read in
                                     // 10 s while a station is associated = the SDPCM stream is wedged (metal
                                     // 2026-10-09: frozen counters, 29 frames pending). Say so, loudly, once.
-                                    if wedge.step(t, freq, wq_n + pq_n, wifi_frames) {
-                                        kprint!(" [P11-AP3] WIFI STALL — {} deliveries waiting for TX credit and no frame read for 10 s (wifi_frames={}): SDPCM stream wedged (wifiheal escalates)\n", wq_n, wifi_frames);
+                                    if wedge.step(t, freq, wq.pending(), wifi_frames) {
+                                        kprint!(" [P11-AP3] WIFI STALL — {} deliveries waiting for TX credit and no frame read for 10 s (wifi_frames={}): SDPCM stream wedged (wifiheal escalates)\n", wq.bulk_pending(), wifi_frames);
                                     }
                                     // Phase 3g: drain the detection ring when a quarter full or every 250 ms (was: only in the
                                     // 5-s heartbeat — a burst from many sources overran the 64-slot ring and lost evidence).
@@ -6624,7 +6521,7 @@ fn cm5_p10_probe() {
                                             }
                                         }
                                         kprint!("   [P11-AP3 beat] wq queued={} flushed={} dropped={} (refused-head drops={}) pending={} trunc_drop={} | prio direct={} queued={} dropped={} pending={} | drop_rules {}:{} {}:{} {}:{} {}:{}\n",
-                                            wifi_tx_queued, wq_flushed, wifi_tx_dropped, wq_head_drop, wq_n, trunc_drop, prio_direct, prio_queued, prio_dropped, pq_n,
+                                            wq.queued, wq.flushed, wq.dropped, wq.head_drop, wq.bulk_pending(), trunc_drop, wq.prio_direct, wq.prio_queued, wq.prio_dropped, wq.prio_pending(),
                                             rule_drops[0].0, rule_drops[0].1, rule_drops[1].0, rule_drops[1].1,
                                             rule_drops[2].0, rule_drops[2].1, rule_drops[3].0, rule_drops[3].1);
                                         #[cfg(feature = "credit-probe")]
@@ -6651,7 +6548,7 @@ fn cm5_p10_probe() {
                                             st.sample_qsecbit(now(), telemetry::score_wide());
                                             #[cfg(feature = "appersist")]
                                             {
-                                                let c = prodfull::Counters { seen: st.seen, forwarded: st.forwarded, dropped: st.dropped, tx_fail: wifi_tx_dropped as u64, faults: 0, empty: 0 };
+                                                let c = prodfull::Counters { seen: st.seen, forwarded: st.forwarded, dropped: st.dropped, tx_fail: wq.dropped as u64, faults: 0, empty: 0 };
                                                 let up_s = now().wrapping_sub(mc_t0) / freq;
                                                 if pf.on_heartbeat(up_s, c, telemetry::score()) {
                                                     kprint!(" [AP-PERSIST] sealed snapshot written: boot #{} seen={} drop={} events={} (A/B gen {})\n",
@@ -6848,7 +6745,7 @@ fn cm5_p10_probe() {
                                         const IDLE_DEEP_EVENTS: u32 = 4;
                                         // SAFETY: core 0's AP loop is the only user of this counter.
                                         let quiet = unsafe { &mut *core::ptr::addr_of_mut!(QUIET) };
-                                        if rx_busy || wan_seen || wq_n != 0 {
+                                        if rx_busy || wan_seen || wq.bulk_pending() != 0 {
                                             *quiet = 0;
                                         } else {
                                             *quiet = quiet.saturating_add(1);
@@ -8849,6 +8746,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::lan_selftest();
         let _ = apcore::relay_selftest();
         let _ = apcore::txprio_selftest();
+        let _ = apcore::wifiq_selftest(); // G0 step 3: the Wi-Fi queue
         let _ = apcore::ladder_selftest();
         let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding
         let _ = events::mute_selftest(); // [P-ev-mute] the boot IDS bench mutes its synthetic hits
