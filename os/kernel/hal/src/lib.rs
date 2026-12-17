@@ -1112,6 +1112,10 @@ pub mod modelplan;
 /// Behind the `modelsig` feature (bench `modelup`; the host tests always build it).
 #[cfg(any(test, feature = "modelsig"))]
 pub mod modelsig;
+/// K-NIR KN-1 + KN-3: dependencies between functional probes and "probe what it needs first" (pure). Behind the
+/// `svcdeps` feature (bench); the host tests always build it, the shipping supervisor is unchanged.
+#[cfg(any(test, feature = "svcdeps"))]
+pub mod svcdeps;
 #[cfg(test)]
 mod fuzzsweep; // PS-38: the index-panic sweep over every peer-fed parser
 #[cfg(test)]
