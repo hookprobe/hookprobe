@@ -20,24 +20,22 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 # test-only key accessor (key_for_test) + deterministic constructors on `securechannel-selftest`;
 # the in-process --selftest cross-check needs both. Enabled by default (this crate exists to run it).
 default = ["securechannel", "securechannel-selftest", "htpframe"]
-securechannel = []
-securechannel-selftest = []
+securechannel = ["htp-noise/noise"]
+securechannel-selftest = ["htp-noise/test-seeds"]
 # declared (off) so the shared securechannel.rs `cfg(feature = "htpwire")` (HTP v2 bench code, kernel only) is a known cfg here
 htpwire = []
 # HTP v2 framing (securechannel::htp_hs, htp_rec) for `--live --htp` (ADR 0083, bench): on here, the simulator is never shipped
 htpframe = []
 # declared (off) so the shared securechannel.rs `cfg(feature = "securechannel-host-responder")` is a known cfg here
 # (unexpected_cfgs); responder-sim uses the selftest constructors, superpop uses the host-responder ones
-securechannel-host-responder = ["securechannel"]
+securechannel-host-responder = ["securechannel", "htp-noise/seeded-responder"]
 
 [dependencies]
+# The secure channel itself (handshake, transport, record layer): the kernel\'s shared crate, by path (#1815).
+htp-noise = { path = "../../../os/kernel/htp-noise", default-features = false }
 # The SAME crates + versions/features the kernel's `securechannel` feature pins, so the
 # handshake bytes are identical. boot-abi (no_std) supplies the shared HKDF + SHA-256.
 boot-abi         = { path = "../../../os/kernel/boot-abi" }
-# must match os/kernel/kernel (it compiles the kernel's securechannel.rs): 0.3.4, constant-time CBD sampling
-ml-kem           = { version = "=0.3.7", default-features = false }
-x25519-dalek     = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }
-chacha20poly1305 = { version = "0.10", default-features = false }
 ed25519-compact  = { version = "2", default-features = false }
 getrandom        = "0.2"
 serde_json       = "1"

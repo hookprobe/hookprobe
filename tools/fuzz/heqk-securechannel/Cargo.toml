@@ -12,23 +12,22 @@ cargo-fuzz = true
 # superpop compile) on attacker-shaped datagrams. Same crate versions as superpop / the kernel's `securechannel`.
 [features]
 default = ["securechannel", "securechannel-selftest"]
-securechannel = []
-securechannel-selftest = []
+securechannel = ["htp-noise/noise"]
+securechannel-selftest = ["htp-noise/test-seeds"]
 # declared (off) so the shared securechannel.rs `cfg(feature = "htpwire")` (HTP v2 bench code, kernel only) is a known cfg here
 htpwire = []
 # declared (off): a known cfg of the shared securechannel.rs
 htpframe = []
-securechannel-host-responder = []
+securechannel-host-responder = ["htp-noise/seeded-responder"]
 
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
+# The secure channel itself (handshake, transport, record layer): the kernel\'s shared crate, by path (#1815).
+htp-noise = { path = "../../../os/kernel/htp-noise", default-features = false }
 libfuzzer-sys = "0.4"
 boot-abi = { path = "../../../os/kernel/boot-abi" }
-ml-kem = { version = "=0.3.4", default-features = false }
-x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }
-chacha20poly1305 = { version = "0.10", default-features = false }
 ed25519-compact = { version = "2", default-features = false }
 getrandom = "0.2"
 arch_aarch64 = { path = "../../../onboarding/enrollment/responder-sim/arch-stub", package = "arch-stub" }

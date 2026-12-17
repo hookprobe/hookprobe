@@ -195,6 +195,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "htp-noise"
+version = "0.0.26"
+dependencies = [
+ "boot-abi",
+ "chacha20poly1305",
+ "ed25519-compact",
+ "ml-kem",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -332,13 +343,11 @@ version = "0.0.26"
 dependencies = [
  "arch-stub",
  "boot-abi",
- "chacha20poly1305",
  "ed25519-compact",
  "evidence-export",
  "getrandom",
- "ml-kem",
+ "htp-noise",
  "serde_json",
- "x25519-dalek",
 ]
 
 [[package]]

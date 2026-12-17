@@ -1,0 +1,24 @@
+# htp-noise: the HTP v2 secure channel's cryptography (Noise_HTP2hybrid_25519+MLKEM768_ChaChaPoly_SHA256), one
+# implementation linked by the kernel (os/kernel/kernel) and the Conductor (by path). no_std, no alloc.
+[package]
+name = "htp-noise"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+
+[dependencies]
+boot-abi = { path = "../boot-abi" }
+ed25519-compact = { version = "2", default-features = false, optional = true }
+ml-kem = { version = "=0.3.7", default-features = false, optional = true }
+x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"], optional = true }
+chacha20poly1305 = { version = "0.10", default-features = false, optional = true }
+
+[features]
+default = []
+# The protocol: handshake, transport, record layer, KATs. Without it only `entropy` (the trait) is built.
+noise = ["dep:ed25519-compact", "dep:ml-kem", "dep:x25519-dalek", "dep:chacha20poly1305"]
+# Deterministic seeds, key_for_test, the [P19-noise] / [P-rekey] self-tests. Never in a device image.
+test-seeds = ["noise"]
+# A seeded responder static (the host responder). Never in a device image.
+seeded-responder = ["noise"]
