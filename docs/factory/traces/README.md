@@ -100,6 +100,10 @@ The other commit IDs in the traces were never on main and are unchanged: the fac
 (#2405, #2428, #2437, #2464), and the heal trace's `87d92876…` is the head of the pull request whose CI run it
 answered.
 
+`trace.py lineage` reads this table (its rows `| \`old\` | \`new\` | ...`, `trace.rewritten_ids`): a recorded id found
+here is still shown as recorded, with a note naming its id on main now (ADR 0085 A3.2). A future rewrite adds its
+rows to this table in the same form.
+
 0001 was not emitted by the run: the workflow had no emitter yet (that is step T1). What GitHub shows (the
 claim, the pull request, the record comment, the merge) is recorded with the status it had. Every hop that
 happened inside a job but that GitHub cannot show (`context.assembled`, `model.request`, `model.result`,

@@ -459,6 +459,30 @@ class Spend(unittest.TestCase):
             with self.assertRaises(ValueError):
                 spend.month_window(bad)
 
+    def test_month_counts_the_probes_runs_in_the_month_at_their_cap(self):
+        gh = FakeGh([factory_run("1.25")])
+        probes = "\n".join(json.dumps(r) for r in ({"id": 1, "created_at": "2026-12-16T19:00:00Z"},
+                                                    {"id": 2, "created_at": "2026-11-30T23:00:00Z"}))
+        real = gh.__call__
+        gh.__class__ = type("ProbeGh", (FakeGh,), {"__call__": lambda self, *a: probes if "factory-probe.yml" in " ".join(a)
+                                                                             else real(*a)})
+        s = spend.month("o/r", "2026-12", gh, env={})
+        self.assertEqual(s["probe"], {"runs": 1, "usd_capped": run.PROBE_RUN_USD})
+        self.assertEqual(s["usd_capped"], 1.25 + run.PROBE_RUN_USD)
+        self.assertIn("probe    runs   1", spend.render(s))
+
+    def test_month_fails_when_the_probes_runs_cannot_be_read(self):
+        gh = FakeGh([factory_run("1.25")])
+        real = gh.__call__
+
+        def call(self, *a):
+            if "factory-probe.yml" in " ".join(a):
+                raise RuntimeError("gh api: HTTP 502")
+            return real(*a)
+        gh.__class__ = type("ProbeFailGh", (FakeGh,), {"__call__": call})
+        with self.assertRaises(Exception):
+            spend.month("o/r", "2026-12", gh, env={})
+
     def test_month_reads_the_listing_run_py_uses(self):
         gh = FakeGh([factory_run("1.25"), heal_run(), factory_run(None), legacy_heal(),
                      factory_run("50", created="2026-11-20T00:00:00Z"), factory_run("50", login="x", kind="User")])
