@@ -3021,8 +3021,23 @@ def _short(tid: str) -> str:
     return tid[:16]
 
 
+REWRITE_MAP = os.path.join(ROOT_DIR, "docs", "factory", "traces", "README.md")
+REWRITE_ROW = re.compile(r"^\| `([0-9a-f]{40})` \| `([0-9a-f]{40})` \|")
+
+
+def rewritten_ids(path: str = REWRITE_MAP) -> dict:
+    """{commit id recorded in a trace: its id on main now}, from the mapping table a history rewrite publishes
+    (ADR 0085 A3.2: the traces keep the ids they recorded; the mapping is published beside them). {} when there is
+    none or it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {m.group(1): m.group(2) for m in map(REWRITE_ROW.match, f) if m}
+    except OSError:
+        return {}
+
+
 def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=None, git=None, ref="origin/main",
-            sessions_dir=None, traces=None) -> dict:
+            sessions_dir=None, traces=None, rewrites=None) -> dict:
     """The chain of one change (A2.5), each link observed, reconstructed or missing, from the traces alone plus
     git for the squash-merge join (`git` None: no git). Nothing is inferred to fill a gap: a link no record shows
     is `missing`, with what was looked for. The session link (A2.4) is `referenced` when the pull request body
@@ -3247,6 +3262,13 @@ def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=Non
                                                      for _, s in signed), sorted({t["trace_id"] for t, _ in signed}))
     else:
         put("release-signature", MISSING, "no artifact.signed in a release trace on the merge commit")
+    # ADR 0085 A3.2: a recorded id that a history rewrite replaced is shown as recorded, never swapped silently; the
+    # mapping says where it is now
+    rw = rewritten_ids() if rewrites is None else rewrites
+    for c in sorted({commit} | merge_commits if commit else merge_commits):
+        if c in rw:
+            notes.append(f"{c[:9]} is a commit id recorded before a history rewrite; it is {rw[c][:9]} on main now "
+                         "(the mapping in docs/factory/traces/README.md); shown here as recorded (ADR 0085 A3.2)")
     return {"query": {"commit": commit, "pr": pr}, "pr": pr, "merge_commits": sorted(merge_commits),
             "joins": joins, "notes": notes, "traces_read": len(traces), "links": [links[k] for k in LINKS]}
 

@@ -51,7 +51,9 @@ def month(repo: str, month_arg: str = None, gh_fn=None, now=None, env=None) -> d
     if not run.REPO_RX.match(repo or ""):
         raise ValueError("not a repository name")
     label, since, until = month_window(month_arg, now)
-    out = run.month_spend(run.fetch_comments(repo, since, gh_fn), since, until, run.run_caps(env))
+    # the tool-permission probe's runs (factory-probe.yml), counted at their cap as the claim and triage count them
+    out = run.month_spend(run.fetch_comments(repo, since, gh_fn), since, until, run.run_caps(env),
+                          run.probe_runs(repo, gh_fn))
     out.update(month=label, repo=repo)
     return out
 
@@ -62,6 +64,9 @@ def render(s: dict) -> str:
         k = s[kind]
         lines.append(f"  {kind:<8} runs {k['runs']:>3}   no reported cost {k['unreported']:>3}   "
                      f"before cost recording {k['legacy']:>3}   ${k['usd']:.4f}")
+    p = s.get("probe") or {"runs": 0, "usd_capped": 0.0}
+    lines.append(f"  probe    runs {p['runs']:>3}   counted at ${run.PROBE_RUN_USD:g} each (its cap; no cost comment)   "
+                 f"${p['usd_capped']:.4f}")
     lines.append(f"  reported total   ${s['usd']:.4f}")
     lines.append(f"  for the cap      ${s['usd_capped']:.4f}   (a run with no reported cost counts at its per-run cap: "
                  f"heal ${s['caps']['heal']:g}, factory ${s['caps']['factory']:g})")
