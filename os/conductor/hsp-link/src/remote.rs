@@ -17,7 +17,33 @@
 //! What else the session carries is handed on untouched: a control message ([`Event::Control`], for
 //! `htp_wire::control`) and an IP packet of the tunnel ([`Event::Ip`]).
 use crate::{Call, Path, FRAME_MAX};
-use htp_wire::{Inner, Session, BODY, OVERHEAD};
+use htp_wire::{Inner, Session, BODY, KEEPALIVE_MS, OVERHEAD};
+
+/// The record layer of one session, as [`Remote`] needs it. `htp_wire::Session` is one (from two raw keys);
+/// [`crate::connect::Channel`] is the other (from the handshake, whose keys never leave their cipher states).
+pub trait Records {
+    /// Seal the `len` plaintext bytes at `d[BODY..BODY + len]` into a transport record for the peer; the
+    /// datagram's length.
+    fn seal(&mut self, now: i64, d: &mut [u8], len: usize) -> Result<usize, htp_wire::Error>;
+    /// Open a transport record in place; the plaintext is `d[BODY..BODY + len]`.
+    fn open(&mut self, now: i64, d: &mut [u8]) -> Result<usize, htp_wire::Error>;
+    /// When this end last sent a record.
+    fn last_tx_ms(&self) -> i64;
+}
+
+impl<A> Records for Session<A> {
+    fn seal(&mut self, now: i64, d: &mut [u8], len: usize) -> Result<usize, htp_wire::Error> {
+        Session::seal(self, now, d, len)
+    }
+    fn open(&mut self, now: i64, d: &mut [u8]) -> Result<usize, htp_wire::Error> {
+        let n = self.rx.open(now, d)?;
+        self.last_rx_ms = now;
+        Ok(n)
+    }
+    fn last_tx_ms(&self) -> i64 {
+        self.last_tx_ms
+    }
+}
 
 /// The largest datagram [`Remote::send`] and [`Remote::receive`] write: a full part in a sealed record.
 pub const DATAGRAM_MAX: usize = 1 + FRAME_MAX + OVERHEAD;
@@ -59,8 +85,8 @@ pub struct Received<'a> {
 }
 
 /// One device's storage session with one node.
-pub struct Remote {
-    session: Session<()>,
+pub struct Remote<R: Records = Session<()>> {
+    session: R,
     exchange: u32,
     path: Path,
     call: Option<Call>,
@@ -68,9 +94,9 @@ pub struct Remote {
     answered: bool,
 }
 
-impl Remote {
-    /// `session`: the two indices and the two keys the handshake gave.
-    pub fn new(session: Session<()>) -> Remote {
+impl<R: Records> Remote<R> {
+    /// `session`: the session's record layer, from the handshake ([`crate::connect::Hello`]) or from two keys.
+    pub fn new(session: R) -> Remote<R> {
         Remote { session, exchange: 0, path: Path::new(), call: None, answered: true }
     }
 
@@ -143,7 +169,7 @@ impl Remote {
                 }
             }
         }
-        if self.session.keepalive_due(now) {
+        if now - self.session.last_tx_ms() >= KEEPALIVE_MS {
             let len = Inner::Keepalive.write(out.get_mut(BODY..).ok_or(Error::Space)?).map_err(Error::Record)?;
             return self.session.seal(now, out, len).map(Some).map_err(Error::Record);
         }
@@ -159,8 +185,7 @@ impl Remote {
         if out.len() < DATAGRAM_MAX {
             return Err(Error::Space);
         }
-        let len = self.session.rx.open(now, d).map_err(Error::Record)?;
-        self.session.last_rx_ms = now;
+        let len = self.session.open(now, d).map_err(Error::Record)?;
         let plain = d.get(BODY..BODY + len).ok_or(Error::Record(htp_wire::Error::Malformed))?;
         match Inner::parse(plain).map_err(Error::Record)? {
             Inner::Keepalive | Inner::Stream(..) => Ok(Received { event: Event::None, reply_len: 0 }),
@@ -187,7 +212,7 @@ impl Remote {
     /// When to call [`Remote::send`] again if nothing arrives (milliseconds, the caller's clock): the command's
     /// wait, or the next keepalive.
     pub fn deadline(&self) -> i64 {
-        let keepalive = self.session.last_tx_ms.saturating_add(htp_wire::KEEPALIVE_MS);
+        let keepalive = self.session.last_tx_ms().saturating_add(KEEPALIVE_MS);
         match (&self.call, self.answered) {
             (Some(call), false) => call.deadline().map_or(keepalive, |d| d.min(keepalive)),
             _ => keepalive,

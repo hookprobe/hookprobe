@@ -71,6 +71,9 @@ pairing (section 8).
   1,024 bytes. Each carries a 4-byte header, `total_len u16 LE ‖ offset u16 LE`.
   - The reassembler fails closed at 4,096 bytes.
   - Noise's AEAD authenticates the reassembled message.
+- **One implementation, both ends (2026-12-17).** The handshake and the record layer are the crate
+  `os/kernel/htp-noise`. The kernel links it, and so does the device's side
+  (`os/conductor/hsp-link`, module `connect`: the initiator and the framing of section 5).
 - **Flood guard (built, `edge.rs`).** Under load, a responder answers msg1 with a stateless cookie (the WireGuard
   and DTLS 1.3 pattern), with a token bucket. A forged or replayed msg1 costs it one keyed MAC, never an ML-KEM
   operation.

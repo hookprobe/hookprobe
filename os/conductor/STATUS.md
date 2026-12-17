@@ -126,6 +126,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | The client refuses a node that goes back: the whole volume (`Newest`), one object (`Download::at_least`), a whole listing (`Audit`) | `hsp-client/tests/node.rs` (#2445, #2489, #2493) |
 | HTP v2 wire forms: session layer, control messages, pairing, stream numbers, byte-level vectors | `htp-wire`; ADR 0083 |
 | Byte-level vectors for a command across a session and for a stored object, from a script that uses none of this code | `docs/storage/hsp-vectors.md` and `.py` (2026-12-17); `hsp-link/tests/vectors.rs`, `hsp-client/tests/seal.rs` |
+| The device opens the session: the HTP v2 handshake as the initiator on the kernel's `htp-noise`, then storage commands on its record layer. Tested against the same crate's responder, the node's records by `htp-wire` | `hsp_link::connect` (2026-12-17); `hsp-link/tests/connect.rs` |
 | HSP across an HTP v2 session: a command and its answer in parts, lost parts sent again. Objects up and down through client, records, link layer and command core on a link losing one datagram in five | `hsp-link` (2026-12-16); HSP specification 3a |
 
 ### 7.2 Storage: partial
@@ -142,9 +143,10 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 
 - The transport on a device: `hsp-link` and `htp-wire` carry HSP between two ends in a test, on a simulated
   link. The device's end is library code (`hsp_link::remote::Remote`, 2026-12-16): it takes the session's
-  keys and reads and writes datagrams. Not there: the handshake outside the kernel (HomePods moves the kernel's into one crate both
-  sides link, decided 2026-12-16; the Conductor writes no copy), the kernel's storage service on a session
-  (HomePods), a real link, an external review. The window and the wait follow the path since
+  keys and reads and writes datagrams. The handshake is one crate both ends link (`htp-noise`, HomePods, #2583) and the device's
+  side opens a session with it (`hsp_link::connect`, 2026-12-17). Not there: a check of the device's handshake
+  datagrams against the kernel's own framing (`htp_hs`; today both follow the specification, in two places),
+  the cookie reply, pairing as a flow, the kernel's storage service on a session (HomePods), a real link, an external review. The window and the wait follow the path since
   2026-12-16 (1 MiB up in 230 ms against 660 on a simulated 10 ms round trip); the rule is simple and not
   measured beside other traffic.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.

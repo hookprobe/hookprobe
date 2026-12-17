@@ -54,6 +54,10 @@
 #[cfg(feature = "remote")]
 pub mod remote;
 
+/// The device opens the session: the HTP v2 handshake as the initiator. Behind the feature `connect`.
+#[cfg(feature = "connect")]
+pub mod connect;
+
 /// Bytes of a part, except the last of a stream.
 pub const PART: usize = 1360;
 /// Most parts of a message with its bulk data.
