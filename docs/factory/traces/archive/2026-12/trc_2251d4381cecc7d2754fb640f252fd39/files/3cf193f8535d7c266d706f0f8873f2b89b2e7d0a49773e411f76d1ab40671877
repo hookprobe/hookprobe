@@ -1,0 +1,2 @@
+thread 'heal_canary_sum_adds' (?) panicked at tests/heal_canary.rs:12:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in ?s
