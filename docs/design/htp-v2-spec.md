@@ -76,8 +76,8 @@ pairing (section 8).
   (`os/conductor/hsp-link`, module `connect`: the initiator). The framing of section 5 is in the crate too
   (`htp_hs`, types 1 and 2; `htp_rec`, type 4 on one key), one copy that both ends call.
   - `htp_rec::seal` and `open` work on one key and do not follow key epochs, so they are not for an HTP v2
-    session (section 4: rekey is mandatory). The device's `Channel` uses the crate's `RecordTx` and `RecordRx`.
-    Forms of `htp_rec` over those two are HomePods' next step; `Channel` moves onto them when they are on main.
+    session (section 4: rekey is mandatory). A session's records use `htp_rec::seal_tx` / `open_rx`, the same
+    framing over the crate's armed `RecordTx` and `RecordRx`; the device's `Channel` moves onto them.
 - **Flood guard (built, `edge.rs`).** Under load, a responder answers msg1 with a stateless cookie (the WireGuard
   and DTLS 1.3 pattern), with a token bucket. A forged or replayed msg1 costs it one keyed MAC, never an ML-KEM
   operation.
@@ -150,6 +150,26 @@ type u8 ‖ reserved u8 (0) ‖ reserved u16 (0) ‖ receiver index u32 ‖ reco
     record find no session, so the handshake fails; someone on the path can do that anyway by dropping
     datagrams. No key depends on an index, and every transport record authenticates its header.
 
+- **Cookie reply (type 3) and the echo (2026-12-17).** Under load the responder answers a type 1 datagram with a
+  cookie instead of reading it (section 3, flood guard):
+
+  ```
+  type 3:           header (index = the initiator's, from the type 1 it answers) ‖ cookie (16 bytes)
+  type 1 + cookie:  header (reserved byte 1 = 0x01) ‖ cookie (16 bytes) ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg1
+  ```
+
+  - A cookie reply is 24 bytes, smaller than any datagram it answers, so it amplifies nothing.
+  - The cookie is the first 16 bytes of HMAC-SHA256(cookie key, source address ‖ source port u16 BE ‖ initiator's
+    index u32 LE). The source address is 4 or 16 bytes as received. The cookie key is random, never on the wire, and
+    changes every 120 seconds; the responder accepts the current and the previous key.
+  - On a cookie reply for a handshake in progress, the initiator sends the same msg1 again with the cookie in
+    **every** datagram, so the responder checks it before it buffers any fragment. A datagram with the flag is at
+    most 1,052 bytes. A cookie reply for an index the initiator is not waiting on is ignored, and the initiator
+    retries at most once per second.
+  - **The cookie reply is not authenticated.** A forged one makes the initiator retry with a cookie that does not
+    verify; someone on the path can stop the handshake anyway by dropping datagrams. Nothing else depends on it.
+  - A reader built before the flag refuses a type 1 datagram whose reserved byte is not zero, rather than misread
+    it. The crate: `htp_hs::cookie_reply`, `htp_hs::chunk_cookie`, and `htp_hs::parse_any`, which reads every type.
 ## 6. Inside the tunnel (new)
 
 A transport record's plaintext starts with one byte that says what it carries.
