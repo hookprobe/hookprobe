@@ -36,6 +36,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import re
 import tempfile
 import os
 import shutil
@@ -50,6 +51,21 @@ import autofix_guard  # noqa: E402
 import heal_trace  # noqa: E402  (ADR 0085 T3: the agent job's events)
 import agent_safety  # noqa: E402  (the credential leak check and the file-tool confinement, shared with tools/factory)
 
+
+
+# The one line of a failed model call that says why (the CLI prints it): "API Error: 429 ...". Kept in the trace
+# and the job log so a failed attempt can be told apart (a rate limit, an unavailable model, an upstream error)
+# without keeping anything the model wrote: only this line, cut, and only when it holds no credential.
+API_ERROR_RX = re.compile(r"API Error: [^\n\r]{0,200}")
+
+
+def api_error(agent_out: str):
+    """The last `API Error: ...` line of the agent's output (at most 200 characters after the prefix), or None."""
+    found = API_ERROR_RX.findall(agent_out or "")
+    if not found:
+        return None
+    line = found[-1].strip()
+    return None if agent_safety.leaked([line]) else line
 
 
 def _factory_module(name):
@@ -378,7 +394,8 @@ def autofix(decision, log_text, args, state, outdir):
         model_result(jt, mspan, req, route, "blocked" if spend.get("limit") else "ok" if ok else "failed", {
             "num_turns": spend.get("turns"), "tool_calls": spend.get("tool_calls"),
             "result_subtype": spend.get("subtype") or None, "exit_code": rc, "limit": spend.get("limit"),
-            "limit_reason": spend.get("limit_reason") or None, "trace_ok": spend.get("trace_ok")}, spend, gw)
+            "limit_reason": spend.get("limit_reason") or None, "trace_ok": spend.get("trace_ok"),
+            **({"error": api_error(agent_out)} if not ok and api_error(agent_out) else {})}, spend, gw)
     log_path = os.path.join(outdir, f"{sig}-a{n}.agent.log")
     with open(log_path, "w") as f:
         f.write(agent_out)
@@ -407,6 +424,8 @@ def autofix(decision, log_text, args, state, outdir):
     if rc != 0:
         # An agent that errored (auth, credit, crash, budget cap) must never read as "no_change".
         res.update(status="agent_failed", detail=agent_out.strip()[-1500:] or f"agent exited {rc}")
+        if api_error(agent_out):
+            res["error"] = api_error(agent_out)
         if gw["on"]:   # a rate limit, the day's allowance, an upstream error: say where it stopped
             res["detail"] = GATEWAY.failed_reason(rc, "", res["detail"])
         return res
@@ -630,7 +649,7 @@ def main() -> int:
         state.setdefault(d["signature"], {"attempts": 0, "history": []})["history"].append(
             {"ts": r["ts"], "status": r["status"]})
         report.append(r)
-        print(f"[heal]   => {r['status']}")
+        print(f"[heal]   => {r['status']}" + (f": {r['error']}" if r.get("error") else ""))
     emit_invoked(a.agent_invoked)
     emit_status([r["status"] for r in report])
     with open(state_p, "w") as f:

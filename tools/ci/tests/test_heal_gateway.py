@@ -192,6 +192,14 @@ class Autofix(unittest.TestCase):
         self.assertIn(GATEWAY.FAILED, res["detail"])
         self.assertIn("429 rate limited", res["detail"])
         self.assertEqual((outs["gateway"], outs["cost"]), ("true", "0.0000"))
+        self.assertEqual(res["error"], "API Error: 429 rate limited")   # the one line that says why, kept on its own
+
+    def test_the_api_error_line_is_the_last_one_cut_and_never_a_credential(self):
+        self.assertIsNone(heal.api_error("the model wrote this\nand exited"))
+        self.assertEqual(heal.api_error("API Error: 500 a\nmore\nAPI Error: 429 b"), "API Error: 429 b")
+        self.assertEqual(len(heal.api_error("API Error: " + "x" * 500)), len("API Error: ") + 200)
+        with patch.dict(os.environ, {"FACTORY_GATEWAY_TOKEN": "sk-or-v1-" + "a" * 40}):
+            self.assertIsNone(heal.api_error("API Error: 401 bad key sk-or-v1-" + "a" * 40))
 
     def test_a_configuration_that_is_not_usable_starts_nothing_and_spends_no_attempt(self):
         for broken, word in (({"FACTORY_GATEWAY_TOKEN": ""}, "secret FACTORY_GATEWAY_TOKEN is not set"),
