@@ -84,6 +84,12 @@ class Fixture(unittest.TestCase):
         self.assertIn(f'TEST_REL="{SUBJECT}"', canary)
         self.assertIn('CASE_REL="tools/factory/eval/heal_case/heal_canary.rs"', canary)
         self.assertRegex(canary, r'(?m)^cp "\$WT/\$CASE_REL" "\$WT/\$TEST_REL"')
+        # the guarding draft pull request is opened after the push and before anything is dispatched (#2605, #2620)
+        push, draft = canary.index('push -q "$REMOTE" "HEAD:refs/heads/$BRANCH"'), canary.index("gh pr create --draft")
+        self.assertLess(push, draft)
+        dispatch = canary.index('gh workflow run ci.yml --ref "$BRANCH"')   # the command, not the plan's text
+        self.assertLess(draft, dispatch)
+        self.assertIn('--delete "$BRANCH"', canary[draft:dispatch])
         self.assertEqual(CASE["allow"], [SUBJECT])
         res = heal.run_cases(heal.split_function(SEEDED_TEXT, CASE["function"])[1], CASE)
         self.assertTrue(res["failed"])   # the seeded body fails the held-out cases
