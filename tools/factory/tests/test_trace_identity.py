@@ -46,6 +46,14 @@ def events(path):
     return [json.loads(l) for l in tr.read_lines(path)]
 
 
+class RewriteMap(unittest.TestCase):
+    def test_the_published_mapping_is_read_and_its_first_rows_are_the_2026_12_14_rewrite(self):
+        m = tr.rewritten_ids()
+        self.assertEqual(m.get("3a85ad02e73770014fada7a38afd28a596f242b1"), "324526404c5ad4d5df7539b34f3070a181ef9412")
+        self.assertTrue(all(len(k) == len(v) == 40 for k, v in m.items()))
+        self.assertEqual(tr.rewritten_ids(os.path.join(FACTORY, "no-such-file")), {})
+
+
 class Dir(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -611,6 +619,13 @@ class Lineage(Dir):
         self.assertEqual(self.links(res2), self.links(res))
         # and from the merge commit: the person's merge names it
         self.assertEqual(tr.lineage(commit=MERGE, archive_dir=self.archive, traces_dir=self.hand, git=None)["pr"], 12)
+        # ADR 0085 A3.2: a merge commit a history rewrite replaced is shown as recorded, with a note naming its new id
+        self.assertFalse([n for n in res["notes"] if "history rewrite" in n])
+        rw = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None, rewrites={MERGE: "9" * 40})
+        self.assertEqual(rw["merge_commits"], [MERGE])
+        self.assertEqual(self.links(rw), self.links(tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand,
+                                                               git=None, rewrites={})))
+        self.assertTrue([n for n in rw["notes"] if "history rewrite" in n and "999999999" in n and MERGE[:9] in n])
         # --json via the CLI
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

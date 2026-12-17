@@ -486,6 +486,16 @@ class Workflow(unittest.TestCase):
         s = FRUN.month_spend([bot(c)], FRUN.month_start(), None, {"heal": 5.0, "factory": 3.0})
         self.assertEqual((s["heal"]["runs"], s["heal"]["usd"]), (1, 1.2345))
 
+    def test_a_propose_stopped_by_the_kill_switch_reads_stopped_not_success(self):
+        # propose ends with success when the kill switch stops it (nothing pushed): the comment must not say so
+        text, doc = autoheal()
+        envs = [st.get("env") or {} for st in doc["jobs"]["record"]["steps"]]
+        rp = [e["R_PROPOSE"] for e in envs if "R_PROPOSE" in e]
+        self.assertEqual(rp, ["${{ needs.propose.outputs.stopped != '' && 'stopped' || needs.propose.result }}"])
+        c = self.record("1.2345", R_PROPOSE="stopped")
+        self.assertIn("propose=stopped", c)
+        self.assertNotIn("propose=success", c)
+
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_only_a_plain_number_becomes_a_cost_and_nothing_else_becomes_zero(self):
         for raw in ("", "unreported", "free", "-1", "1e3", "NaN", ".5", "1.", "$3", "1.5 -->", "1.5\n<!-- factory-cost 0 -->",

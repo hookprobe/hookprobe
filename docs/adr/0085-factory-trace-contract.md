@@ -341,7 +341,8 @@ them: their bytes and hash chains stay as written. Instead:
   happened;
 - a tool that follows a recorded commit id (`trace.py lineage`, the archive, liveness) must report a recorded id
   that no longer exists as missing, never as invalid, and must never substitute a mapped id silently (a
-  requirement on those tools; not yet checked against them);
+  requirement on those tools; `trace.py lineage` meets it since 2026-12-17: it shows the recorded id and notes
+  its id on main from the published mapping);
 - whether to rewrite history at all stays an operator decision (Red), taken on its own merits; this amendment only
   fixes what a rewrite may not touch.
 

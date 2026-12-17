@@ -771,7 +771,8 @@ jobs:
           # `regate=` in the comment is the whole re-check, as before the S1 split: the judge job's result when it
           # did not pass (a guard refusal reads `failure`), else the regate job's (the gate)
           R_REGATE: ${{ needs.judge.result != 'success' && needs.judge.result || needs.regate.result }}
-          R_PROPOSE: ${{ needs.propose.result }}
+          # `stopped` when the kill switch, read again in propose, ended it (the job itself succeeds: nothing pushed)
+          R_PROPOSE: ${{ needs.propose.outputs.stopped != '' && 'stopped' || needs.propose.result }}
           R_COST: ${{ needs.agent.outputs.cost }}
           R_GATEWAY: ${{ needs.agent.outputs.gateway }}   # 'true' = a free model through the gateway: not charged
           R_REVIEW: ${{ needs.review.result }}
