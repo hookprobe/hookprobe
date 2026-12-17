@@ -294,9 +294,25 @@ pub enum Msg1Decision {
     SendCookie([u8; COOKIE_LEN]),
 }
 
+/// The HTP v2 cookie's MAC input (section 5): source address (4 or 16 bytes, as received) ‖ source port u16 BE ‖
+/// the initiator's index u32 LE. Returns the buffer and the used length; `None` for an address of another length.
+#[cfg_attr(not(feature = "securechannel-selftest"), allow(dead_code))]
+pub fn cookie_input(addr: &[u8], port: u16, index: u32) -> Option<([u8; 22], usize)> {
+    if addr.len() != 4 && addr.len() != 16 {
+        return None;
+    }
+    let mut b = [0u8; 22];
+    let n = addr.len();
+    b[..n].copy_from_slice(addr);
+    b[n..n + 2].copy_from_slice(&port.to_be_bytes());
+    b[n + 2..n + 6].copy_from_slice(&index.to_le_bytes());
+    Some((b, n + 6))
+}
+
 /// Load-triggered stateless-cookie DoS guard for the responder's msg1 intake.
 pub struct Msg1DosGuard {
-    cookie_key: [u8; 32], // per-epoch secret (rotated on metal); never on the wire
+    cookie_key: [u8; 32], // the current key; random, never on the wire
+    prev_key: Option<[u8; 32]>, // the key before the last `rotate`, still accepted (HTP v2 section 5)
     tokens: u32,
     capacity: u32,
     refill_per_tick: u32,
@@ -310,6 +326,7 @@ impl Msg1DosGuard {
     pub const fn new(cookie_key: [u8; 32], capacity: u32, refill_per_tick: u32) -> Self {
         Msg1DosGuard {
             cookie_key,
+            prev_key: None,
             tokens: capacity,
             capacity,
             refill_per_tick,
@@ -321,10 +338,29 @@ impl Msg1DosGuard {
     /// work a forged/replayed msg1 can force. (On metal `peer` also mixes the source
     /// address + a rotating epoch so a captured cookie neither travels nor lasts.)
     pub fn cookie_for(&self, peer: &[u8]) -> [u8; COOKIE_LEN] {
-        let mac = hmac_sha256(&self.cookie_key, peer);
+        Self::cookie_with(&self.cookie_key, peer)
+    }
+
+    /// A new cookie key (HTP v2 section 5: every 120 s). The key it replaces is still accepted until the next
+    /// rotation, so a cookie issued just before a rotation still works; one older than that does not.
+    // The node calls this when its HTP v2 responder lands; until then only [P19-edge] does.
+    #[cfg_attr(not(feature = "securechannel-selftest"), allow(dead_code))]
+    pub fn rotate(&mut self, new_key: [u8; 32]) {
+        self.prev_key = Some(core::mem::replace(&mut self.cookie_key, new_key));
+    }
+
+    fn cookie_with(key: &[u8; 32], peer: &[u8]) -> [u8; COOKIE_LEN] {
+        let mac = hmac_sha256(key, peer);
         let mut c = [0u8; COOKIE_LEN];
         c.copy_from_slice(&mac[..COOKIE_LEN]);
         c
+    }
+
+    fn cookie_ok(&self, peer: &[u8], c: &[u8; COOKIE_LEN]) -> bool {
+        // both compared, so the time does not tell which key matched
+        let cur = ct_eq(c, &Self::cookie_with(&self.cookie_key, peer));
+        let prev = self.prev_key.as_ref().is_some_and(|k| ct_eq(c, &Self::cookie_with(k, peer)));
+        cur | prev
     }
 
     fn refill(&mut self, now: u64) {
@@ -349,7 +385,7 @@ impl Msg1DosGuard {
     ) -> Msg1Decision {
         self.refill(now);
         if let Some(c) = presented {
-            if ct_eq(c, &self.cookie_for(peer)) {
+            if self.cookie_ok(peer, c) {
                 return Msg1Decision::Process;
             }
         }
@@ -561,15 +597,35 @@ fn msg1_dos_check() -> bool {
         false
     };
 
+    // HTP v2 section 5: the cookie binds address, port and index; a key rotation keeps the previous key, two do not.
+    let (b1, n1) = cookie_input(&[192, 0, 2, 7], 40000, 0xA1B2_C3D4).unwrap();
+    let (b2, n2) = cookie_input(&[192, 0, 2, 7], 40000, 0xA1B2_C3D5).unwrap();
+    let (b3, n3) = cookie_input(&[192, 0, 2, 7], 40001, 0xA1B2_C3D4).unwrap();
+    let (b6, n6) = cookie_input(&[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7], 40000, 1).unwrap();
+    let c1 = guard.cookie_for(&b1[..n1]);
+    let bound = n1 == 10
+        && n6 == 22
+        && c1 != guard.cookie_for(&b2[..n2])
+        && c1 != guard.cookie_for(&b3[..n3])
+        && cookie_input(&[0u8; 5], 1, 1).is_none();
+    let ok = |g: &mut Msg1DosGuard, c: &[u8; COOKIE_LEN]| matches!(g.admit(&b1[..n1], Some(c), now), Msg1Decision::Process);
+    guard.rotate(sha256::digest(b"HEQK-M4.4-cookie-epoch-2"));
+    let c1_new = guard.cookie_for(&b1[..n1]);
+    let after_one = ok(&mut guard, &c1) && ok(&mut guard, &c1_new);
+    guard.rotate(sha256::digest(b"HEQK-M4.4-cookie-epoch-3"));
+    let after_two = !ok(&mut guard, &c1);
+    let rotation = bound && after_one && after_two;
+
     let all = warm_process == 4
+        && rotation
         && flood_cheap
         && replay_cheap
         && admitted
         && wrong_cookie_rejected
         && expensive_after_admit;
     kprint!(
-        "   msg1-DoS(cookie/rate-limit): fast-path-budget={} forged-flood({})→0-crypto+cookie-issued={} replayed-msg1→0-crypto={} wrong-cookie-rejected={} valid-cookie→expensive-path-runs={}\n",
-        warm_process, FLOOD, yn(flood_cheap), yn(replay_cheap), yn(wrong_cookie_rejected), yn(expensive_after_admit)
+        "   msg1-DoS(cookie/rate-limit): fast-path-budget={} forged-flood({})→0-crypto+cookie-issued={} replayed-msg1→0-crypto={} wrong-cookie-rejected={} valid-cookie→expensive-path-runs={} cookie(addr+port+index; previous key kept one rotation)={}\n",
+        warm_process, FLOOD, yn(flood_cheap), yn(replay_cheap), yn(wrong_cookie_rejected), yn(expensive_after_admit), yn(rotation)
     );
     all
 }
