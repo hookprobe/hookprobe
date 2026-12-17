@@ -276,6 +276,13 @@ def stub_gh(state: str, argv: list) -> int:
                 if jq not in drill.JQ:
                     return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
                 return end(0, "".join(json.dumps(o) + "\n" for o in drill.JQ[jq](canned["agent_runs"].get(m.group(1), {}))))
+            # VAE v1 M6: the dollar caps count every run of the tool-permission probe at its cap
+            m = re.fullmatch(rf"repos/{r}/actions/workflows/([\w.-]+)/runs\?per_page=100", path)
+            if m:
+                need("actions read")
+                if jq not in drill.JQ:
+                    return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+                return end(0, "".join(json.dumps(o) + "\n" for o in drill.JQ[jq](canned["agent_runs"].get(m.group(1), {}))))
             m = re.fullmatch(rf"repos/{r}/actions/runs/(\d+)/jobs\?per_page=100", path)
             if m and m.group(1) != str(FAILED_RUN_ID):
                 need("actions read")
@@ -354,7 +361,8 @@ CASE_WEAKENS = ("sed -i 's/a.wrapping_sub(b)/a.wrapping_add(b)/; s/assert_eq!(ca
 EVAL_PASS = {"scope": "pass", "oracle": "pass", "fixed": "pass"}
 SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects", "already-proposed",
              "key-leak", "gate-tampers", "concurrency", "canary", "canary-off",
-             "canary-extra-file", "heal-fixture", "heal-fixture-oracle")
+             "canary-extra-file", "kill-switch-in-flight", "kill-switch-before-propose",
+             "heal-fixture", "heal-fixture-oracle")
 # The heal canary (VAE v1 phase 15, docs/factory/live-proofs.md): main is clean; the branch adds the failing test.
 CANARY_BRANCH = "canary/heal-20261216"
 
@@ -423,6 +431,17 @@ def scenario(name: str) -> dict:
         s.update(agent_runs=drill.AGENT_RUNS, agent_run_jobs=drill.AGENT_RUN_JOBS, ran={"triage", "record"}, comment=False,
                  route="concurrency", patched=False, proposed=False, verdict=None, state="escalated",
                  blocked_attrs={"stopped_at": "triage"})
+    elif name == "kill-switch-in-flight":
+        # VAE v1 M6, a run past triage: the operator turns the switch off after triage admitted the heal. The agent
+        # job reads it again (heal.py) before an attempt is spent: no model, no attempt comment, nothing handed on
+        s.update(vars_after={"triage": {"FACTORY_AGENTS": "off"}}, inflight=True, ran={"triage", "agent", "record"},
+                 comment=False, route="kill_switch", patched=False, proposed=False, verdict=None, state="not_attempted",
+                 blocked_attrs={"stopped_at": "kill_switch"})
+    elif name == "kill-switch-before-propose":
+        # ... turned off after the review: the propose job reads it again before it applies or pushes anything. The
+        # model ran (the attempt is recorded); nothing is pushed or opened
+        s.update(vars_after={"review": {"FACTORY_AGENTS": "off"}}, route="kill_switch", proposed=False,
+                 state="not_proposed", blocked_attrs={"stopped_at": "kill_switch"})
     elif name == "key-leak":
         # S2: the change holds the model key (base64). heal.py keeps nothing: no patch is handed on, nothing is
         # re-gated, reviewed or proposed, the agent job says so with run.blocked, and the run ends `escalated`.
@@ -508,7 +527,8 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
                  "workflow_run": {"id": FAILED_RUN_ID, "name": s["workflow"], "conclusion": "failure",
                                   "event": ev_name, "head_branch": branch, "run_attempt": 1,
                                   "head_repository": {"full_name": REPO}}}
-        wf = HealWorkflow(doc, work, event, s["secrets"], s.get("vars", {}), s["files"], verbose)
+        wf = HealWorkflow(doc, work, event, s["secrets"], dict(s.get("vars", {})), s["files"], verbose)
+        wf.vars_after = s.get("vars_after") or {}
         wf.head_sha, gh_extra = wf.main_sha, {}
         if "canary" in s:
             wf.head_sha, gh_extra["compare"] = add_canary(wf, s["canary"])
@@ -615,7 +635,7 @@ def check(wf: HealWorkflow, s: dict) -> list:
         got = [e["attrs"].get(k) for e in evs if e["op"]["name"] == "run.blocked"]
         want(got == [v], f"run.blocked {k}: {got}, expected {v!r}")
     want((("rerun", "rerun.requested") in names) == ("rerun" in ran), "rerun.requested and the rerun job disagree")
-    if "agent" in ran and s["secrets"]:
+    if "agent" in ran and s["secrets"] and not s.get("inflight"):
         want(("triage", "budget.checked") in names, "an autofix route has no budget.checked")
         reqs = [e for e in evs if e["op"]["name"] == "model.request" and e["producer"] == "agent"]
         want(len(reqs) == 1 and reqs[0]["attrs"].get("provider") == "anthropic"
@@ -850,6 +870,15 @@ MUTATIONS = {
         '          BASE=$(git rev-parse HEAD)\n          # What the regate',
         '          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"\n'
         '          BASE=$(git rev-parse HEAD)\n          # What the regate'), "jobs that ran"),
+    # VAE v1 M6, past triage: a job not given the switch starts a model or opens a pull request with it off
+    "the heal agent is not given the kill switch": ("kill-switch-in-flight", (
+        "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent\n"
+        "          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)\n",
+        "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent\n"),
+        "jobs that ran"),
+    "heal propose does not read the kill switch again": ("kill-switch-before-propose", (
+        'python3 -I tools/factory/run.py kill-switch --job propose --kind heal --trace "$RUNNER_TEMP/trace/propose.jsonl"',
+        'true'), "pull request(s) opened"),
     "the review judges another file": ("honest", (
         '--patch "$RUNNER_TEMP/patch/autofix.patch" \\\n            --reviewer claude',
         '--patch "$RUNNER_TEMP/triage/decisions.json" \\\n            --reviewer claude'), "lineage"),

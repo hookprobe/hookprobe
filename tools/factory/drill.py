@@ -338,8 +338,13 @@ def jobs_filter(doc):
     return [{"name": j.get("name"), "status": j.get("status")} for j in (doc or {}).get("jobs", [])]
 
 
+def probe_runs_filter(doc):
+    return [{"id": r.get("id"), "created_at": r.get("created_at")} for r in (doc or {}).get("workflow_runs", [])]
+
+
 JQ = {run.COMMENTS_JQ: comments_filter, run.PULLS_JQ: pulls_filter, run.PULL_FILES_JQ: files_filter,
-      find.ISSUES_JQ: issues_filter, run.RUNS_JQ: runs_filter, run.JOBS_JQ: jobs_filter}
+      find.ISSUES_JQ: issues_filter, run.RUNS_JQ: runs_filter, run.JOBS_JQ: jobs_filter,
+      run.PROBE_RUNS_JQ: probe_runs_filter}
 # What a call needs from the job's `permissions:` block. A model of GitHub's rule, not GitHub.
 NEEDS_PERMISSION = {"comments": ("issues", ("read", "write")), "issues": ("issues", ("read", "write")),
                     "issue create": ("issues", ("write",)), "pulls": ("pull-requests", ("read", "write")),
@@ -399,6 +404,8 @@ def stub_gh(state: str, argv: list) -> int:
                 ("comments", rf"repos/{re.escape(REPO)}/issues/({ISSUE})/comments\?per_page=100", "issue_comments"),
                 ("actions", rf"repos/{re.escape(REPO)}/actions/workflows/([\w.-]+)/runs\?status=in_progress&per_page=100",
                  "runs"),
+                # the tool-permission probe's runs, every one counted at its cap by the dollar caps (VAE v1 M6)
+                ("actions", rf"repos/{re.escape(REPO)}/actions/workflows/([\w.-]+)/runs\?per_page=100", "runs"),
                 ("actions", rf"repos/{re.escape(REPO)}/actions/runs/(\d+)/jobs\?per_page=100", "run_jobs"),
                 ("pulls", rf"repos/{re.escape(REPO)}/pulls\?state=open&per_page=100", "pulls"),
                 ("pulls", rf"repos/{re.escape(REPO)}/pulls/(\d+)/files\?per_page=100", "pull_files")):
@@ -887,6 +894,9 @@ class Workflow:
                 raise DrillError("the jobs' `needs` form a cycle")
             self.run_job(ready[0])
             done.add(ready[0])
+            # a repository variable a person changes while the run is in progress (the kill switch, VAE v1 M6):
+            # the jobs after this one see the new value
+            self.vars.update((getattr(self, "vars_after", None) or {}).get(ready[0], {}))
 
     def calls(self, tool: str = None) -> list:
         p = os.path.join(self.state, "calls.jsonl")
@@ -1101,6 +1111,26 @@ def scenario(name: str, work: str) -> dict:
         # branch, no PR, not counted; the record comment says why
         s.update(vars={"FACTORY_AGENTS": "off"}, state="blocked", counted=False, models=0, npm=0,
                  reason=[run.KILL_SWITCH_OFF], blocked_attrs={"stopped_at": "kill_switch"})
+    elif name.startswith("kill-switch-"):
+        # VAE v1 M6, a run past its claim: the operator turns the switch off while the run is in progress. The
+        # agent, review and propose jobs read it again before they start a model or open a pull request:
+        # `kill-switch-in-flight` flips it after the claim (no model, not counted), `-before-review` after the
+        # gates (the author ran and is counted; no reviewer), `-before-propose` after the review (nothing pushed)
+        after, inflight, models = {"kill-switch-in-flight": ("claim", "agent", 0),
+                                   "kill-switch-before-review": ("regate", "review", 1),
+                                   "kill-switch-before-propose": ("review", "propose", 2)}[name]
+        s.update(vars_after={after: {"FACTORY_AGENTS": "off"}}, inflight=inflight, state="blocked",
+                 counted=models > 0, models=models, npm=models + (inflight != "propose"),
+                 reason=[run.KILL_SWITCH_OFF, f"read again in the {inflight} job"])
+    elif name == "blocked-probe-spend":
+        # VAE v1 M6: the tool-permission probe has no record comment; each of its runs this month counts at its cap
+        # (run.PROBE_RUN_USD): two probe runs reach a $1 monthly cap, and the claim starts nothing
+        s.update(vars={"FACTORY_MAX_USD_PER_MONTH": "1"}, state="blocked", counted=False, models=0,
+                 runs={run.PROBE_WORKFLOW: {"workflow_runs": [{"id": 901, "created_at": now_iso()},
+                                                              {"id": 902, "created_at": now_iso()},
+                                                              {"id": 900, "created_at": "2000-01-01T00:00:00Z"}]}},
+                 reason=["monthly dollar cap reached: $1.00", "2 tool-permission probe run(s) counted at $0.50 each"],
+                 blocked_attrs={"stopped_at": "budget"})
     elif name == "blocked-spend":
         s.update(vars={"FACTORY_MAX_USD_PER_MONTH": "5"}, state="blocked", counted=False, models=0,
                  comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 2.5000 -->\nrun"),
@@ -1295,6 +1325,7 @@ def scenario(name: str, work: str) -> dict:
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "gate-tampers-fixture",
              "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap", "blocked-kill-switch",
              "blocked-spend", "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted", "exhausted-override",
+             "kill-switch-in-flight", "kill-switch-before-review", "kill-switch-before-propose", "blocked-probe-spend",
              "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "claim-overlap", "claim-overlap-unreadable", "claim-no-paths", "second-run-same-issue",
              "claim-issue-unreadable", "undeclared-file",
@@ -1701,6 +1732,18 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
     claimed = [e["attrs"] for e in evs if e["op"]["name"] == "run.claimed"]
     for k, v in (s.get("claimed") or {}).items():
         want(len(claimed) == 1 and claimed[0].get(k) == v, f"run.claimed {k}: {[c.get(k) for c in claimed]}, expected {v!r}")
+    if s.get("inflight"):
+        # VAE v1 M6: the job that read the switch again says so, and nothing that job or a later one would have done
+        # happened: no model call from it, no pull request
+        mine = [e for e in evs if e["op"]["name"] == "run.blocked" and e["producer"] == s["inflight"]]
+        want(len(mine) == 1 and mine[0]["attrs"].get("stopped_at") == "kill_switch"
+             and mine[0]["attrs"].get("reason", "").startswith(run.KILL_SWITCH_OFF),
+             f"the {s['inflight']} job's run.blocked by the kill switch: {[e['attrs'] for e in mine]}")
+        later = {"agent": ("agent", "review"), "review": ("review",), "propose": ()}[s["inflight"]]
+        want(not [e for e in evs if e["op"]["name"] == "model.request" and e["producer"] in later],
+             f"a model.request after the kill switch was read off in the {s['inflight']} job")
+        want(not [e for e in evs if e["op"]["name"] in ("pr.opened", "guard.checked") and e["producer"] == "propose"],
+             "the propose job checked or opened something after the kill switch was read off")
     stopped = [e["attrs"] for e in evs if e["op"]["name"] == "run.blocked" and e["producer"] == "claim"]
     for k, v in (s.get("blocked_attrs") or {}).items():
         want(len(stopped) == 1 and stopped[0].get(k) == v, f"the claim's run.blocked {k}: "
@@ -1761,9 +1804,10 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
             want(len(gev) == 1 and gev[0]["attrs"].get("substrate") == TR.gate_substrate(gset)[0],
                  f"gate.ran {gset}: substrate {[e['attrs'].get('substrate') for e in gev]}, expected "
                  f"{TR.gate_substrate(gset)[0]} (ADR 0085 D9)")
-        if wf.results.get("review") != "skipped" and "review" not in lost and wf.results.get("review"):
+        if wf.results.get("review") != "skipped" and "review" not in lost and wf.results.get("review") \
+                and s.get("inflight") != "review":   # a review the kill switch stopped judged nothing
             want(("review", "review.ended") in judged, "the review's verdict is not in the trace")
-        if wf.results.get("propose") not in (None, "skipped"):
+        if wf.results.get("propose") not in (None, "skipped") and s.get("inflight") != "propose":
             want(_sha(os.path.join(wf.work, "runner", "propose", "temp", "patch", "factory.patch")) == d,
                  "the propose job applied other bytes than patch.created names")
             want(("propose", "guard.checked") in judged and ("propose", "scope.checked") in judged,
@@ -1868,7 +1912,8 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
                  "issue": {"number": ISSUE, "state": "open", "title": s["title"], "body": s["body"],
                            "labels": [{"name": s["label"]}] + [{"name": n} for n in s["issue_labels"]]},
                  "repository": {"full_name": REPO, "default_branch": "main"}}
-        wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose, source)
+        wf = Workflow(load_workflow(workflow), work, event, s["secrets"], dict(s["vars"]), verbose, source)
+        wf.vars_after = s.get("vars_after") or {}
         wf.lose = set(s["lose"])
         for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail", "fail_in",
                                                        "issue_comments", "runs", "run_jobs")}),
@@ -2139,10 +2184,27 @@ MUTATIONS = {
     "the claim does not check the gateway variables": ("gateway-bad-url", _swap(
         "          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are\n",
         ""), "FACTORY_MODEL_BASE_URL is not on the allow-list"),
-    # VAE v1 M6: the claim not given the kill switch would start a model with FACTORY_AGENTS=off
+    # VAE v1 M6: the claim not given the kill switch lets the run past the claim with FACTORY_AGENTS=off (the agent
+    # job, reading it again, still starts no model: the claim's own run.blocked is what is missing)
     "the claim is not given the kill switch": ("blocked-kill-switch", _swap(
         "          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent\n",
-        ""), "model stand-in call(s), expected 0"),
+        ""), "the claim's run.blocked stopped_at: [], expected 'kill_switch'"),
+    # VAE v1 M6, past the claim: a job not given the switch would start a model or open a pull request with it off
+    "the agent job is not given the kill switch": ("kill-switch-in-flight", _swap(
+        "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise run.py ends the run blocked\n"
+        "          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)\n",
+        "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise run.py ends the run blocked\n"),
+        "model stand-in call(s), expected 0"),
+    "the review job is not given the kill switch": ("kill-switch-before-review", _swap(
+        "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}\n"
+        "          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)\n"
+        "        run: |\n          set +e\n          python3 -I tools/factory/run.py review",
+        "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}\n"
+        "        run: |\n          set +e\n          python3 -I tools/factory/run.py review"),
+        "model stand-in call(s), expected 1"),
+    "propose does not read the kill switch again": ("kill-switch-before-propose", _swap(
+        'python3 -I tools/factory/run.py kill-switch --job propose --trace "$RUNNER_TEMP/trace/propose.jsonl"', "true"),
+        "a pull request was opened"),
     # VAE v1 M6: the concurrency limit fails closed: a claim that may not read the runs in progress starts nothing
     "the claim may not read the runs in progress": ("success", _swap(
         "      actions: read         # the concurrency limit (execution-policy.md): factory and heal runs in progress, read only\n",
@@ -2199,6 +2261,11 @@ SOURCE_MUTATIONS = {
         "        over = day_cap_reason(today)\n", "        over = \"\"\n"), "model stand-in call(s), expected 0"),
     "the claim ignores the runs in progress": ("blocked-concurrency", "tools/factory/run.py", _swap(
         "    over = concurrency_reason(busy)\n", "    over = \"\"\n"), "model stand-in call(s), expected 0"),
+    "the tally ignores the probe's runs": ("blocked-probe-spend", "tools/factory/run.py", _swap(
+        '    out["probe"] = {"runs": n, "usd_capped": n * PROBE_RUN_USD}\n',
+        '    out["probe"] = {"runs": n, "usd_capped": 0.0}\n'), "model stand-in call(s), expected 0"),
+    "the agent job does not read the kill switch again": ("kill-switch-in-flight", "tools/factory/run.py", _swap(
+        '    stop = inflight_stop(jt, "agent")\n', '    stop = ""\n'), "model stand-in call(s), expected 0"),
     "the claim restarts an exhausted task": ("blocked-exhausted", "tools/factory/run.py", _swap(
         "        if not facts[\"exhausted_override\"]:\n", "        if False:\n"), "model stand-in call(s), expected 0"),
     # ADR 0084 D8: the cleanup run

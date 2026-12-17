@@ -6,8 +6,10 @@
 #
 #     gh workflow run factory-probe.yml --ref main
 #
-#   gate     trusted code only, no model credential: the kill switch (vars.FACTORY_AGENTS, execution-policy.md).
-#            `off` (or any value but on/unset) = proceed=false: no model is started.
+#   gate     trusted code only, no model credential: the kill switch (vars.FACTORY_AGENTS, execution-policy.md),
+#            then the monthly and daily dollar caps from the factory's tally (run.spend_cap_reason: recorded heal and
+#            factory costs, and every run of THIS workflow counted at its $0.50 cap; read-only API calls).
+#            `off` (or any value but on/unset), or a cap reached = proceed=false: no model is started.
 #   probe    holds ONLY the model credentials. tools/factory/probe.py starts the factory author through
 #            run.invoke_agent (the author's exact command line: permission mode, allowed and denied tools, the
 #            agent_safety read confinement, the stream flags), with smaller turn / tool-call / spend caps and a
@@ -40,6 +42,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      issues: read    # the dollar caps: the recorded cost of heal and factory runs (issue comments), read only
+      actions: read   # ... and this workflow's own runs, each counted at its cap, read only
     outputs:
       proceed: ${{ steps.g.outputs.proceed }}
       reason: ${{ steps.g.outputs.reason }}
@@ -49,6 +53,10 @@ jobs:
       - id: g
         env:
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}   # the kill switch (execution-policy.md): off = no model
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}   # the caps, as factory.yml's claim reads them
+          FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}
+          FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}
         run: python3 -I tools/factory/probe.py gate
 
   # ---------------------------------------------------------------- probe (model credentials only)

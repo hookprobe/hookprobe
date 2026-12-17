@@ -321,8 +321,17 @@ def heal_state(f: dict) -> tuple:
         # was kept; it is a decision for a person (rotate the credential), as a leaked secret in triage is.
         return "escalated", "blocked", ("the agent's output held a model credential: nothing was kept or proposed; "
                                         "a person rotates the credential")
+    if f.get("propose_stopped"):
+        # VAE v1 M6: the propose job read the kill switch again before it applied or pushed anything.
+        return "not_proposed", "blocked", (_one_line(f.get("propose_stopped"), 300)
+                                           if str(f.get("propose_stopped")).startswith("kill switch") else
+                                           "the propose job stopped before it pushed anything; nothing was proposed")
     if res["propose"] == "success":
         return "proposed", "ok", "draft pull request opened; a person reviews and merges"
+    if res["regate"] == "success" and f.get("review_state") == "blocked" and \
+            str(f.get("review_reason") or "").startswith("kill switch"):
+        # VAE v1 M6: the review job read the kill switch again and started no reviewer.
+        return "not_proposed", "blocked", _one_line(f.get("review_reason"), 300)
     if res["regate"] == "success" and (f.get("review_verdict") == "refuse" or f.get("review_state") == "flawed"):
         # ADR 0084 D2: the independent review refused the change, or gave no usable answer (the factory's `flawed`).
         return "review_rejected", "failed", (_one_line(f.get("review_reason"), 300)

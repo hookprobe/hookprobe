@@ -261,6 +261,7 @@ jobs:
           FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # heal.py hands the one in use to the model process alone
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway: on only when all three are set and
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)
         run: |
           if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           set +e
@@ -549,6 +550,7 @@ jobs:
           FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway, as in the agent job
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)
         run: |
           set +e
           python3 -I tools/factory/run.py heal-review --gate "$GATE" --signature "$SIG" \
@@ -581,6 +583,7 @@ jobs:
       issues: write
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
+      stopped: ${{ steps.pr.outputs.stopped }}   # written by run.py kill-switch: set = the switch is off, nothing was pushed
     env:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
       BASE_SHA: ${{ needs.triage.outputs.base_sha }}             # an admitted heal canary's commit, else empty
@@ -605,8 +608,14 @@ jobs:
           ISSUE: ${{ needs.triage.outputs.issue }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           REVIEW_NOTES: ${{ needs.review.outputs.notes }}   # data for the PR body; the trusted run.py defuses it again
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}        # the kill switch, read again before anything is pushed
         run: |
           set -euo pipefail
+          # VAE v1 M6: the kill switch, read again before the patch is applied (this checkout is still the default
+          # branch's). Exit 5 = off: run.py wrote `stopped` and run.blocked, and the job ends here.
+          KS=0; python3 -I tools/factory/run.py kill-switch --job propose --kind heal --trace "$RUNNER_TEMP/trace/propose.jsonl" || KS=$?
+          if [ "$KS" -eq 5 ]; then exit 0; fi
+          if [ "$KS" -ne 0 ]; then echo "the kill switch could not be read (exit $KS)"; exit 1; fi
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
           cp tools/factory/run.py "$RUNNER_TEMP/factory_run.py"   # trusted copy, taken before the patch is applied
           if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
@@ -660,7 +669,9 @@ jobs:
         continue-on-error: true
         env:
           PR: ${{ steps.pr.outputs.pr }}
+          STOPPED: ${{ steps.pr.outputs.stopped }}
         run: |
+          if [ -n "$STOPPED" ]; then exit 0; fi   # the kill switch: nothing was checked or opened (run.blocked is there)
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"
           python3 -I "$TT" emit --job propose --kind heal --name guard.checked --actor guard:autofix_guard --input "$P" \
             --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out" --attr copy=trusted
@@ -732,6 +743,7 @@ jobs:
           R_REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
           R_REVIEW_REASON: ${{ needs.review.outputs.reason }}
           R_PR: ${{ needs.propose.outputs.pr }}
+          R_PROPOSE_STOPPED: ${{ needs.propose.outputs.stopped }}   # the kill switch, read again in propose
         run: |
           python3 -I tools/ci/heal/heal_trace.py record --trace-in "$RUNNER_TEMP/traces" \
             --trace-out "$RUNNER_TEMP/heal-trace" --out "$RUNNER_TEMP/heal-trace.md"

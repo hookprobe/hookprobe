@@ -36,7 +36,8 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "eval-fails": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-spend": "blocked",
             "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-exhausted": "blocked",
-            "exhausted-override": "success",
+            "exhausted-override": "success", "kill-switch-in-flight": "blocked", "kill-switch-before-review": "blocked",
+            "kill-switch-before-propose": "blocked", "blocked-probe-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
             "claim-overlap": "blocked", "claim-overlap-unreadable": "blocked", "claim-no-paths": "success",
             "second-run-same-issue": "blocked", "claim-issue-unreadable": "blocked", "undeclared-file": "success",
@@ -254,8 +255,9 @@ class StandIns(unittest.TestCase):
 
     def test_the_stand_in_answers_exactly_the_filters_run_py_asks(self):
         self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ, drill.find.ISSUES_JQ,
-                                         run.RUNS_JQ, run.JOBS_JQ})
+                                         run.RUNS_JQ, run.JOBS_JQ, run.PROBE_RUNS_JQ})
         self.assertEqual(drill.runs_filter(self.RAW_RUNS), [{"id": 5, "status": "in_progress"}])
+        self.assertEqual(drill.probe_runs_filter(self.RAW_RUNS), [{"id": 5, "created_at": None}])
         self.assertEqual(drill.jobs_filter(self.RAW_JOBS), [{"name": "agent", "status": "queued"}])
         self.assertEqual([(i["number"], i["login"]) for i in drill.issues_filter(self.RAW_ISSUES)],
                          [(1, run.BOT_LOGIN), (4, "")])
@@ -269,7 +271,7 @@ class StandIns(unittest.TestCase):
         # `gh api -q` runs a jq program. The drill answers with Python; this checks the two agree.
         for prog, raw in ((run.COMMENTS_JQ, self.RAW_COMMENTS), (run.PULLS_JQ, self.RAW_PULLS),
                           (run.PULL_FILES_JQ, self.RAW_FILES), (drill.find.ISSUES_JQ, self.RAW_ISSUES),
-                          (run.RUNS_JQ, self.RAW_RUNS), (run.JOBS_JQ, self.RAW_JOBS)):
+                          (run.RUNS_JQ, self.RAW_RUNS), (run.JOBS_JQ, self.RAW_JOBS), (run.PROBE_RUNS_JQ, self.RAW_RUNS)):
             p = subprocess.run(["jq", "-c", prog], input=json.dumps(raw), capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(run.json_stream(p.stdout), drill.JQ[prog](raw), prog)

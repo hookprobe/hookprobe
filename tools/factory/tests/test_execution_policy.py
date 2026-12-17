@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """VAE v1 M6: the kill switch (vars.FACTORY_AGENTS) and docs/factory/execution-policy.md.
 
-The switch: read by the claims that could start a model (factory.yml claim, autoheal.yml triage), by no CI
-workflow, and `off` stops a factory claim before any API call. The policy: every `file:line` it names exists and
-every drill it names is a drill scenario. No test here starts a model or opens a connection."""
+The switch: read by the claims that could start a model (factory.yml claim, autoheal.yml triage, factory-probe.yml
+gate), read AGAIN by each job past the claim that starts a model or opens a pull request (agent, review, propose of
+factory.yml and autoheal.yml), by no CI workflow, and `off` stops a factory claim before any API call. The probe's
+runs count toward the dollar caps. The policy: every `file:line` it names exists and every drill it names is a drill
+scenario. No test here starts a model or opens a connection."""
 import glob
 import json
 import os
@@ -18,8 +20,11 @@ import run  # noqa: E402
 
 POLICY = os.path.join(ROOT, "docs", "factory", "execution-policy.md")
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
-# The workflows that start a model, and the one job of each that reads the switch.
+# The workflows that start a model, and the one job of each that reads the switch first.
 MODEL_WORKFLOWS = {"factory.yml": "claim", "autoheal.yml": "triage", "factory-probe.yml": "gate"}
+# ... and the jobs past it that read it again before they start a model or open a pull request (VAE v1 M6).
+INFLIGHT_WORKFLOWS = {"factory.yml": ("agent", "review", "propose"), "autoheal.yml": ("agent", "review", "propose")}
+KS_ENV = "FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}"
 CI_WORKFLOWS = ("ci.yml", "build-heqk.yml", "nightly.yml", "arm-gates.yml", "metal.yml", "release.yml")
 
 
@@ -108,9 +113,10 @@ class Gh:
     """Stands in for `gh`: the permission, the month's comments, the issue's comments, the runs in progress and
     their jobs, the open pull requests. `fail` makes every call whose path holds it fail."""
 
-    def __init__(self, comments=(), issue_comments=(), runs=None, jobs=None, fail=None):
+    def __init__(self, comments=(), issue_comments=(), runs=None, jobs=None, fail=None, probes=()):
         self.comments, self.issue_comments = list(comments), list(issue_comments)
         self.runs, self.jobs, self.fail, self.calls = runs or {}, jobs or {}, fail, []
+        self.probes = list(probes)
 
     def __call__(self, *args):
         self.calls.append(args)
@@ -127,6 +133,8 @@ class Gh:
         m = re.search(r"/actions/workflows/([\w.]+)/runs\?status=in_progress", path)
         if m:
             return lines({"id": i, "status": "in_progress"} for i in self.runs.get(m.group(1), []))
+        if path.endswith(f"/actions/workflows/{run.PROBE_WORKFLOW}/runs?per_page=100"):
+            return lines(self.probes)
         m = re.search(r"/actions/runs/(\d+)/jobs", path)
         if m:
             return lines({"name": n, "status": st} for n, st in self.jobs.get(int(m.group(1)), {}).items())
@@ -196,7 +204,7 @@ class Concurrency(unittest.TestCase):
         self.assertEqual(facts["agent_runs_busy"], ["factory.yml#501"])
 
     def test_runs_that_cannot_be_counted_are_a_refusal(self):
-        for fail in ("/actions/workflows/", "/actions/runs/"):
+        for fail in ("/runs?status=in_progress", "/actions/runs/"):
             res, facts = claim(Gh(runs=self.RUNS, jobs=self.JOBS, fail=fail))
             self.assertEqual((res["proceed"], facts["stopped_at"]), ("false", "concurrency"), fail)
             self.assertIn("could not be counted", res["reason"])
@@ -294,15 +302,16 @@ class HealTriage(unittest.TestCase):
 
 
 class Workflows(unittest.TestCase):
-    def test_only_the_model_claims_read_the_switch(self):
+    def test_only_the_model_jobs_read_the_switch(self):
         for path in sorted(glob.glob(os.path.join(WORKFLOWS, "*.yml"))):
             name = os.path.basename(path)
             with open(path, encoding="utf-8") as f:
                 text = f.read()
             readers = {j for j, body in jobs_of(text).items() if "FACTORY_AGENTS" in body}
-            self.assertEqual(readers, {MODEL_WORKFLOWS[name]} if name in MODEL_WORKFLOWS else set(), name)
+            want = ({MODEL_WORKFLOWS[name]} | set(INFLIGHT_WORKFLOWS.get(name, ()))) if name in MODEL_WORKFLOWS else set()
+            self.assertEqual(readers, want, name)
             if name in MODEL_WORKFLOWS:
-                self.assertEqual(text.count("FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}"), 1, name)
+                self.assertEqual(text.count(KS_ENV), len(want), name)
         for name in CI_WORKFLOWS:
             self.assertTrue(os.path.exists(os.path.join(WORKFLOWS, name)), name)
 
@@ -314,13 +323,14 @@ class Workflows(unittest.TestCase):
                 self.assertRegex(body, r"\n    timeout-minutes: [1-9][0-9]*", f"{name}: job {job}")
 
     def test_the_claims_may_read_the_runs_in_progress(self):
-        # The operator-dispatched probe (factory-probe.yml) is not counted against the limit: a person starts it,
-        # one at a time, with its own small caps (live-proofs.md); its gate reads only the kill switch.
+        # The concurrency limit (factory.yml claim, autoheal.yml triage) and the probe's runs (all three, for the
+        # dollar caps) are read through the Actions API, read only.
         for name, job in MODEL_WORKFLOWS.items():
-            if name == "factory-probe.yml":
-                continue
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as f:
-                self.assertRegex(jobs_of(f.read())[job], r"\n      actions: read\b", name)
+                body = jobs_of(f.read())[job]
+            self.assertRegex(body, r"\n      actions: read\b", name)
+            self.assertRegex(body, r"\n      issues: (read|write)\b", name)
+            self.assertNotIn("actions: write", body, name)
 
     def test_every_workflow_that_holds_a_model_credential_reads_the_switch(self):
         for path in sorted(glob.glob(os.path.join(WORKFLOWS, "*.yml"))):
@@ -328,6 +338,240 @@ class Workflows(unittest.TestCase):
                 text = f.read()
             if "secrets.ANTHROPIC_API_KEY" in text or "secrets.FACTORY_GATEWAY_TOKEN" in text:
                 self.assertIn(os.path.basename(path), MODEL_WORKFLOWS)
+
+
+def _steps(name: str, job: str) -> list:
+    import yaml  # noqa: PLC0415  (g0 needs PyYAML anyway)
+    with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as f:
+        return yaml.safe_load(f)["jobs"][job]["steps"]
+
+
+# What starts a model or opens a pull request in a step's script (the first such step of a job is where the switch
+# must have been read again).
+MODEL_OR_PR = ("run.py agent", "run.py review", "run.py heal-review", "heal/heal.py", " am --no-verify", "git push",
+               "-c core.hooksPath=/dev/null push", "gh pr create")
+
+
+class InFlightWiring(unittest.TestCase):
+    """VAE v1 M6: every job past the claim that starts a model or opens a pull request reads FACTORY_AGENTS in the
+    first step that would, and that step's script checks it before it does anything else that counts."""
+
+    def test_every_such_job_reads_the_switch_before_its_first_model_or_pr_step(self):
+        for name, jobs in INFLIGHT_WORKFLOWS.items():
+            for job in jobs:
+                steps = _steps(name, job)
+                first = next(i for i, st in enumerate(steps) if any(w in str(st.get("run", "")) for w in MODEL_OR_PR))
+                env = steps[first].get("env") or {}
+                self.assertEqual(env.get("FACTORY_AGENTS"), "${{ vars.FACTORY_AGENTS }}", f"{name} {job}")
+                self.assertFalse([i for i, st in enumerate(steps[:first]) if "FACTORY_AGENTS" in json.dumps(st)],
+                                 f"{name} {job}: the switch is read in a step other than the first model/PR step")
+                script = steps[first]["run"]
+                if job == "propose":
+                    # the trusted run.py, before the patch is applied, pushed or proposed; off = exit 0, nothing more
+                    ks = script.index("run.py kill-switch --job propose")
+                    for later in (" am --no-verify", "core.hooksPath=/dev/null push", "gh pr create"):
+                        self.assertLess(ks, script.index(later), f"{name} propose: {later}")
+                    self.assertIn('if [ "$KS" -eq 5 ]; then exit 0; fi', script)
+                    self.assertIn("python3 -I tools/factory/run.py kill-switch", script)   # the checkout, not the patch
+                    self.assertEqual(run.KILL_SWITCH_EXIT, 5)
+                else:
+                    # run.py agent / review / heal-review and heal.py read it themselves before any model (below)
+                    self.assertTrue(any(w in script for w in MODEL_OR_PR[:4]), f"{name} {job}")
+
+    def test_propose_hands_the_stop_to_record(self):
+        for name in INFLIGHT_WORKFLOWS:
+            with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as f:
+                text = f.read()
+            jobs = jobs_of(text)
+            self.assertIn("stopped: ${{ steps.pr.outputs.stopped }}", jobs["propose"], name)
+            self.assertIn("R_PROPOSE_STOPPED: ${{ needs.propose.outputs.stopped }}", jobs["record"], name)
+            self.assertNotIn("actions: write", jobs["propose"] + jobs["agent"] + jobs["review"], name)
+
+
+class InFlight(unittest.TestCase):
+    OFF = {"FACTORY_AGENTS": "off"}
+
+    def trace(self, t, job="agent"):
+        return run.job_trace(os.path.join(t, f"{job}.jsonl"), job, "docs-fix", 7)
+
+    def events(self, t, job="agent"):
+        with open(os.path.join(t, f"{job}.jsonl")) as f:
+            return [json.loads(ln) for ln in f if ln.strip()]
+
+    def test_inflight_stop(self):
+        import tempfile
+        self.assertEqual(run.inflight_stop(None, "agent", {}), "")
+        self.assertEqual(run.inflight_stop(None, "agent", {"FACTORY_AGENTS": "on"}), "")
+        with tempfile.TemporaryDirectory() as t:
+            why = run.inflight_stop(self.trace(t), "agent", self.OFF)
+            self.assertTrue(why.startswith(run.KILL_SWITCH_OFF), why)
+            self.assertIn("read again in the agent job", why)
+            blocked = [e for e in self.events(t) if e["op"]["name"] == "run.blocked"]
+        self.assertEqual(len(blocked), 1)
+        self.assertEqual((blocked[0]["attrs"]["stopped_at"], blocked[0]["attrs"]["job"]), ("kill_switch", "agent"))
+        self.assertIn("no pull request was opened", run.inflight_stop(None, "propose", self.OFF))
+        self.assertIn("neither on nor off", run.inflight_stop(None, "review", {"FACTORY_AGENTS": "of"}))
+
+    def test_the_agent_starts_no_model(self):
+        import tempfile
+        from unittest import mock
+        issue = {"number": 7, "title": "docs/guide.md has a dead link", "body": "b"}
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, self.OFF), \
+                mock.patch.object(run, "invoke_agent", side_effect=AssertionError("a model was started")):
+            res = run.run_agent(run.load_type("docs-fix"), issue, "claude", os.path.join(t, "emit"),
+                                log_dir=os.path.join(t, "log"), jt=self.trace(t))
+            names = [e["op"]["name"] for e in self.events(t)]
+        self.assertEqual((res["state"], res["invoked"]), ("blocked", False))
+        self.assertTrue(res["reason"].startswith(run.KILL_SWITCH_OFF))
+        self.assertIn("run.blocked", names)
+        self.assertNotIn("model.request", names)
+
+    def test_the_review_starts_no_reviewer(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, self.OFF), \
+                mock.patch.object(run, "invoke_reviewer", side_effect=AssertionError("a reviewer was started")):
+            res = run.review_patch(os.path.join(t, "none.patch"), "claude", t, lambda p: "", jt=self.trace(t, "review"))
+            names = [e["op"]["name"] for e in self.events(t, "review")]
+        self.assertEqual((res["state"], res["invoked"], res["verdict"]), ("blocked", False, ""))
+        self.assertIn("read again in the review job", res["reason"])
+        self.assertEqual(names.count("run.blocked"), 1)
+        self.assertNotIn("model.request", names)
+
+    def test_the_heal_agent_starts_no_model(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools", "ci", "heal"))
+        import heal
+        from unittest import mock
+        self.assertEqual(heal.kill_switch_reason({}), "")
+        self.assertEqual(heal.kill_switch_reason(self.OFF), run.KILL_SWITCH_OFF)
+        with mock.patch.object(heal, "FACTORY_RUN", None):   # the module could not be loaded: fail closed
+            self.assertIn("kill switch", heal.kill_switch_reason(self.OFF))
+            self.assertEqual(heal.kill_switch_reason({"FACTORY_AGENTS": "on"}), "")
+        self.assertIn("kill_switch", heal.NO_MODEL)
+        with open(heal.__file__, encoding="utf-8") as fh:
+            src = fh.read()
+        body = src[src.index("def autofix("):]
+        self.assertLess(body.index("kill_switch_reason()"), body.index('st["attempts"] = n'))
+        self.assertLess(body.index("kill_switch_reason()"), body.index("emit_invoked(True)"))
+
+    def test_the_command_for_propose(self):
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            out, tr = os.path.join(t, "out"), os.path.join(t, "propose.jsonl")
+            env = {"GITHUB_OUTPUT": out, "TYPE": "docs-fix", "ISSUE": "7"}
+            with contextlib.redirect_stdout(io.StringIO()):
+                with mock.patch.dict(os.environ, env):
+                    self.assertEqual(run.main(["kill-switch", "--job", "propose", "--trace", tr]), 0)
+                self.assertFalse(os.path.exists(out))
+                with mock.patch.dict(os.environ, dict(env, **self.OFF)):
+                    self.assertEqual(run.main(["kill-switch", "--job", "propose", "--trace", tr]), run.KILL_SWITCH_EXIT)
+            with open(out) as f:
+                self.assertTrue(f.read().startswith("stopped=" + run.KILL_SWITCH_OFF))
+            with open(tr) as f:
+                evs = [json.loads(ln) for ln in f if ln.strip()]
+        self.assertEqual([e["attrs"]["stopped_at"] for e in evs if e["op"]["name"] == "run.blocked"], ["kill_switch"])
+
+    def test_record_states_the_stop(self):
+        f = {"proceed": "true", "claim_result": "success", "key_ok": "true", "agent_state": "success",
+             "proposed": "true", "judge_result": "success", "regate_result": "success", "review_key_ok": "true",
+             "review_state": "success", "review_result": "success", "review_verdict": "no-objection",
+             "propose_result": "success", "propose_stopped": run.KILL_SWITCH_OFF + " (read again in the propose job)"}
+        st, why = run.final_state(f)
+        self.assertEqual(st, "blocked")
+        self.assertTrue(why.startswith(run.KILL_SWITCH_OFF))
+        sys.path.insert(0, os.path.join(ROOT, "tools", "ci", "heal"))
+        import heal_trace
+        h = {"action": "autofix", "triage_result": "success", "agent_result": "success", "regate_result": "success",
+             "propose_result": "success", "key_ok": "true", "invoked": "true", "review_verdict": "no-objection",
+             "propose_stopped": run.KILL_SWITCH_OFF}
+        self.assertEqual(heal_trace.heal_state(h)[:2], ("not_proposed", "blocked"))
+        h = dict(h, propose_stopped="", propose_result="skipped", review_state="blocked", review_verdict="",
+                 review_reason=run.KILL_SWITCH_OFF + " (read again in the review job)")
+        self.assertEqual(heal_trace.heal_state(h)[:2], ("not_proposed", "blocked"))
+
+
+class ProbeSpend(unittest.TestCase):
+    """VAE v1 M6: the tool-permission probe has no record comment; every run of factory-probe.yml counts toward the
+    monthly and daily dollar caps at its spend cap, and its gate refuses when a cap is reached."""
+
+    PROBES = [{"id": 901, "created_at": "2026-12-16T08:00:00Z"}, {"id": 902, "created_at": "2026-12-03T08:00:00Z"},
+              {"id": 900, "created_at": "2026-11-30T23:00:00Z"}]
+
+    def test_one_value(self):
+        sys.path.insert(0, FACTORY)
+        import probe
+        self.assertEqual(float(probe.PROBE_BUDGET_USD), run.PROBE_RUN_USD)
+        self.assertEqual(run.PROBE_WORKFLOW, "factory-probe.yml")
+
+    def test_month_spend_counts_each_probe_run_at_its_cap(self):
+        m = run.month_spend([], run.month_start(NOW), None, {"heal": 6.0, "factory": 4.0}, self.PROBES)
+        self.assertEqual((m["probe"]["runs"], m["usd"], m["usd_capped"]), (2, 0.0, 2 * run.PROBE_RUN_USD))
+        d = run.month_spend([], run.day_start(NOW), None, {"heal": 6.0, "factory": 4.0}, self.PROBES)
+        self.assertEqual(d["probe"]["runs"], 1)
+        self.assertEqual(run.month_spend([], run.month_start(NOW), None, {"heal": 6.0, "factory": 4.0})["probe"]["runs"], 0)
+
+    def test_probe_runs_reads_the_actions_api_and_fails_closed(self):
+        gh = Gh(probes=self.PROBES)
+        self.assertEqual([r["id"] for r in run.probe_runs("o/r", gh, own_run_id="901")], [902, 900])
+        self.assertEqual(gh.calls[0], ("api", "--paginate", "repos/o/r/actions/workflows/factory-probe.yml/runs?per_page=100",
+                                       "-q", run.PROBE_RUNS_JQ))
+        with self.assertRaises(ValueError):
+            run.probe_runs("o/r", Gh(probes=[{"id": "x"}]))
+
+    def test_the_claim_counts_the_probes(self):
+        facts = {}
+        res = run.claim(event(), "o/r", "", Gh(probes=self.PROBES), now=NOW, usd_raw="1", env={}, facts=facts, tracked=[])
+        self.assertEqual((res["proceed"], facts["stopped_at"]), ("false", "budget"))
+        self.assertIn("2 tool-permission probe run(s) counted at $0.50 each", res["reason"])
+        self.assertEqual(facts["budget"]["probe_runs"], 2)
+        res = run.claim(event(), "o/r", "", Gh(fail=run.PROBE_WORKFLOW), now=NOW, env={}, facts={}, tracked=[])
+        self.assertEqual(res["proceed"], "false")
+        self.assertIn("monthly spend could not be established", res["reason"])
+
+    def test_the_probe_gate_uses_the_same_tally(self):
+        cs = [bot(run.HEAL_MARK + "\n<!-- factory-cost 49.7500 -->")]
+        self.assertEqual(run.spend_cap_reason("o/r", Gh(cs), env={}, now=NOW), "")
+        why = run.spend_cap_reason("o/r", Gh(cs, probes=self.PROBES), env={}, now=NOW)
+        self.assertIn("daily dollar cap reached: $50.25", why)
+        # its own run is not counted: it has spent nothing yet
+        self.assertEqual(run.spend_cap_reason("o/r", Gh(cs, probes=self.PROBES[:1]), env={"GITHUB_RUN_ID": "901"}, now=NOW), "")
+        self.assertIn("monthly dollar cap", run.spend_cap_reason("o/r", Gh(probes=self.PROBES),
+                                                                 env={"FACTORY_MAX_USD_PER_MONTH": "1"}, now=NOW))
+        self.assertIn("could not be established", run.spend_cap_reason("o/r", Gh(fail="/issues/comments"), env={}, now=NOW))
+        self.assertIn("repository name", run.spend_cap_reason("", Gh(), env={}, now=NOW))
+
+    def test_the_probe_gate_refuses_at_a_cap(self):
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+        import probe
+        with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
+            out = os.path.join(t, "o")
+            with mock.patch.dict(os.environ, {"FACTORY_AGENTS": "on"}), \
+                    mock.patch.object(run, "spend_cap_reason", return_value="monthly dollar cap reached: $300.00"):
+                probe.main(["gate", "--out", out])
+            with mock.patch.dict(os.environ, {"FACTORY_AGENTS": "off"}), \
+                    mock.patch.object(run, "spend_cap_reason", side_effect=AssertionError("no API call when off")):
+                probe.main(["gate", "--out", out])
+            with open(out) as f:
+                lines = f.read().splitlines()
+        self.assertEqual(lines[:2], ["proceed=false", "reason=monthly dollar cap reached: $300.00"])
+        self.assertEqual(lines[2], "proceed=false")
+
+    def test_heal_triage_counts_the_probes(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools", "ci", "heal"))
+        import triage_run
+        today = run.day_start().replace("T00:00:00Z", "T00:00:01Z")
+        cs = [bot(run.HEAL_MARK + "\n<!-- factory-cost 49.7500 -->", today)]
+        facts = {}
+        self.assertTrue(triage_run.spend_allows("o/r", Gh(cs), env={}, facts=facts)[0])
+        ok, why = triage_run.spend_allows("o/r", Gh(cs, probes=[{"id": 1, "created_at": today}]), env={})
+        self.assertFalse(ok)
+        self.assertIn("1 tool-permission probe run(s)", why)
 
 
 class Policy(unittest.TestCase):
@@ -398,6 +642,23 @@ class Policy(unittest.TestCase):
             self.assertIn(m, drill.SOURCE_MUTATIONS)
             self.assertIn(f'"{m}"', self.text)
         self.assertIn("the claim may not read the runs in progress", drill.MUTATIONS)
+        # past the claim, and the probe's runs in the caps
+        for n in ("kill-switch-in-flight", "kill-switch-before-review", "kill-switch-before-propose",
+                  "blocked-probe-spend"):
+            self.assertIn(n, named)
+        heal = re.findall(r"`heal drill: ([\w-]+)`", self.text)
+        for n in ("kill-switch-in-flight", "kill-switch-before-propose"):
+            self.assertIn(n, heal)
+        for m in ("the agent job is not given the kill switch", "the review job is not given the kill switch",
+                  "propose does not read the kill switch again"):
+            self.assertIn(m, drill.MUTATIONS)
+            self.assertIn(f'"{m}"', self.text)
+        for m in ("the tally ignores the probe's runs", "the agent job does not read the kill switch again"):
+            self.assertIn(m, drill.SOURCE_MUTATIONS)
+            self.assertIn(f'"{m}"', self.text)
+        for m in ("the heal agent is not given the kill switch", "heal propose does not read the kill switch again"):
+            self.assertIn(m, trace_drill.MUTATIONS)
+            self.assertIn(f'"{m}"', self.text)
 
     def test_the_values_are_the_codes(self):
         t = self.text

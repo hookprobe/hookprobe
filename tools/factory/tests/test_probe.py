@@ -213,7 +213,8 @@ class Pieces(unittest.TestCase):
             out = os.path.join(t, "o")
             with mock.patch.dict(os.environ, {"FACTORY_AGENTS": "off"}):
                 probe.main(["gate", "--out", out])
-            with mock.patch.dict(os.environ, {"FACTORY_AGENTS": "on"}):
+            with mock.patch.dict(os.environ, {"FACTORY_AGENTS": "on"}), \
+                    mock.patch.object(run, "spend_cap_reason", return_value=""):   # the caps leave room
                 probe.main(["gate", "--out", out])
             with open(out) as f:
                 lines = f.read().splitlines()
@@ -266,8 +267,9 @@ class Workflow(unittest.TestCase):
     def test_dispatch_only(self):
         on = self.doc.get("on", self.doc.get(True))
         self.assertEqual(list(on), ["workflow_dispatch"])
-        for trig in ("schedule:", "push:", "pull_request", "workflow_run", "issues:"):
+        for trig in ("schedule:", "push:", "pull_request", "workflow_run"):
             self.assertNotIn(trig, self.text)
+        self.assertNotRegex(self.text, r"(?m)^  issues:")   # a trigger; the gate's `issues: read` is a permission
 
     def test_model_credentials_only_in_the_probe_job_which_needs_the_gate(self):
         jobs = self.doc["jobs"]

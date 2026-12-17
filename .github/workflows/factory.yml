@@ -176,6 +176,7 @@ jobs:
           FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway: on only when all three are set and
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise run.py ends the run blocked
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)
         run: |
           set +e
           python3 -I tools/factory/run.py agent --type "$TYPE" --event "$GITHUB_EVENT_PATH" --agent claude \
@@ -482,6 +483,7 @@ jobs:
           FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway, as in the agent job
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)
         run: |
           set +e
           python3 -I tools/factory/run.py review --type "$TYPE" --event "$GITHUB_EVENT_PATH" \
@@ -514,6 +516,7 @@ jobs:
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
       overlap: ${{ steps.pr.outputs.overlap }}   # written by run.py overlap: set = nothing was pushed
+      stopped: ${{ steps.pr.outputs.stopped }}   # written by run.py kill-switch: set = the switch is off, nothing was pushed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -535,10 +538,16 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REVIEW_NOTES: ${{ needs.review.outputs.notes }}   # data for the PR body; run.py pr-body defuses it again
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}        # the kill switch, read again before anything is pushed
         run: |
           set -euo pipefail
           case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
           case "$ISSUE" in ''|*[!0-9]*) echo "bad issue number"; exit 1 ;; esac
+          # VAE v1 M6: the kill switch, read again before the patch is applied (this checkout is still the default
+          # branch's). Exit 5 = off: run.py wrote `stopped` and run.blocked, and the job ends here.
+          KS=0; python3 -I tools/factory/run.py kill-switch --job propose --trace "$RUNNER_TEMP/trace/propose.jsonl" || KS=$?
+          if [ "$KS" -eq 5 ]; then exit 0; fi
+          if [ "$KS" -ne 0 ]; then echo "the kill switch could not be read (exit $KS)"; exit 1; fi
           T="$RUNNER_TEMP/trusted"; mkdir -p "$T"
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt tools/factory/run.py \
             "tools/factory/types/$TYPE.json" "$T/"
@@ -575,7 +584,9 @@ jobs:
         continue-on-error: true
         env:
           PR: ${{ steps.pr.outputs.pr }}
+          STOPPED: ${{ steps.pr.outputs.stopped }}
         run: |
+          if [ -n "$STOPPED" ]; then exit 0; fi   # the kill switch: nothing was checked or opened (run.blocked is there)
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/factory.patch"
           python3 -I "$TT" emit --job propose --name guard.checked --actor guard:autofix_guard --input "$P" \
             --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out" --attr copy=trusted
@@ -662,6 +673,7 @@ jobs:
           R_PROPOSE_RESULT: ${{ needs.propose.result }}
           R_PR: ${{ needs.propose.outputs.pr }}
           R_OVERLAP: ${{ needs.propose.outputs.overlap }}   # checked again by run.py (overlap_reason) before it is posted
+          R_PROPOSE_STOPPED: ${{ needs.propose.outputs.stopped }}   # the kill switch, read again in propose
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         # run.py merges the traces, checks them against the jobs that ran (R_*_RESULT), and states the head
         # digest of the merged trace in the comment, with whether it is complete (ADR 0085 D7, D8).
