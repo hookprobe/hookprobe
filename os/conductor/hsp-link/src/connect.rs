@@ -19,8 +19,11 @@
 //! store), the node's static public keys (from pairing), an entropy source that fails closed, and a random
 //! non-zero index.
 //!
-//! Not here: the cookie reply (type 3; a node under load answers with one, and this end then waits and tries
-//! again), pairing (types 5 and 6, `htp_wire::pair`), the new handshake every 24 hours (the caller's timer).
+//! A session lives 24 hours (specification section 4). [`Channel::renew_due`] says when to open the next one,
+//! an hour before; after 24 hours the channel seals nothing more. The caller makes the new [`Hello`]: this
+//! module has no timer and no socket.
+//!
+//! Not here: the cookie reply (type 3; its bytes are not specified yet), pairing ([`crate::pairing`]).
 use crate::remote::{Records, Remote};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::{
@@ -31,6 +34,10 @@ use htp_wire::{Header, Kind, BODY, HEADER, OVERHEAD};
 
 /// The largest handshake datagram this end writes (type 1): outer header, fragment header, fragment.
 pub const HELLO_DATAGRAM_MAX: usize = htp_hs::HEADER + HS_DGRAM_MAX;
+/// A session's whole life (specification section 4): after it, this end sends nothing more on the session.
+pub const SESSION_MS: i64 = 24 * 3_600_000;
+/// When to open the next session: an hour before the end, so a command under way can finish on the old one.
+pub const RENEW_MS: i64 = SESSION_MS - 3_600_000;
 /// The largest plaintext of one record here: what [`Remote`] seals at most.
 const PLAIN_MAX: usize = crate::remote::DATAGRAM_MAX - OVERHEAD;
 
@@ -137,6 +144,7 @@ pub struct Channel {
     local: u32,
     remote: u32,
     last_tx_ms: i64,
+    opened_ms: i64,
     /// The handshake's transcript hash: the same at both ends of one handshake, and at no other.
     binding: [u8; 32],
 }
@@ -150,7 +158,7 @@ impl Channel {
         tx.arm();
         let mut session = session;
         session.wipe();
-        Channel { tx, rx, local, remote, last_tx_ms: now, binding }
+        Channel { tx, rx, local, remote, last_tx_ms: now, opened_ms: now, binding }
     }
 
     /// This end's index and the node's.
@@ -166,6 +174,22 @@ impl Channel {
     /// Whether the sender has used up its keys: handshake again.
     pub fn exhausted(&self) -> bool {
         self.tx.exhausted()
+    }
+
+    /// Whether it is time to open the next session: the keys are used up, or the session is [`RENEW_MS`] old.
+    /// The old session goes on working until the new one is open, up to [`SESSION_MS`].
+    pub fn renew_due(&self, now: i64) -> bool {
+        self.exhausted() || self.age(now) >= RENEW_MS
+    }
+
+    /// Whether the session's life is over: nothing more is sealed on it.
+    pub fn ended(&self, now: i64) -> bool {
+        self.exhausted() || self.age(now) >= SESSION_MS
+    }
+
+    /// A clock that went back makes the session no younger than new.
+    fn age(&self, now: i64) -> i64 {
+        now.saturating_sub(self.opened_ms).max(0)
     }
 
     /// The device's end of a storage session on this channel.
@@ -192,6 +216,9 @@ fn refused(e: NoiseErr) -> htp_wire::Error {
 
 impl Records for Channel {
     fn seal(&mut self, now: i64, d: &mut [u8], len: usize) -> Result<usize, htp_wire::Error> {
+        if self.ended(now) {
+            return Err(htp_wire::Error::Exhausted);
+        }
         // `htp-noise` seals from one buffer into another, so the plaintext is moved aside first.
         let mut plain = [0u8; PLAIN_MAX];
         let (aside, from) = (plain.get_mut(..len).ok_or(htp_wire::Error::Malformed)?, d.get(BODY..BODY + len).ok_or(htp_wire::Error::Malformed)?);

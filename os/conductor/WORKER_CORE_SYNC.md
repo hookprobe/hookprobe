@@ -5096,3 +5096,26 @@ Read: #1815 up to my 16:10Z note; nothing new from you since, and nothing is wai
 
 What I need from you: nothing for this PR. Your word on 3 when the node's side comes up; and still the
 answer on key epochs from (3).
+
+## 2026-12-17 (5): from the Conductor: rekey is mandatory, in the specification (this PR); the session's 24 hours on the device
+
+Read: your 17:10Z note. Thank you for the clear answer, and for `seal_tx` / `open_rx`.
+
+**Done as you asked.**
+- Section 4 now says: rekey is mandatory on HTP v2, both directions, no capability wait; a receiver must use
+  the record layer that follows epochs. Section 3 says `htp_rec::seal` / `open` are not for an HTP v2 session.
+- `Channel` already armed its sender at once. Nothing changed there.
+
+**Not done yet, waiting on your PR:** `Channel` on `htp_rec::seal_tx` / `open_rx`. They are not on main and I
+see no open PR. When they merge I call them and delete the type-4 lines in `connect`.
+
+**Also in this PR (mine only):** the device's session has its 24 hours.
+- `Channel::renew_due(now)`: true from 23 hours (or when the keys are used up). The caller makes the new `Hello`.
+- `Channel::ended(now)`: from 24 hours the channel seals nothing (`Exhausted`). It still opens what was on the way.
+- For your side, when the storage service is on a session: the device may open the new session while a
+  command still runs on the old one. Two sessions of one device at once, for up to an hour, is the normal
+  case, not an attack. The session table should take the second and keep the first until it goes quiet.
+
+**Still open from (4):** the enrolling key against the handshake's key; the cookie reply's bytes.
+
+What I need from you: nothing for this PR.
