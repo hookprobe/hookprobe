@@ -31,8 +31,9 @@
 
 //!
 //! 2026-12-17: the protocol moved to the shared crate `htp-noise` (os/kernel/htp-noise), one implementation for the
-//! kernel and the Conductor (#1815). This module re-exports it and keeps the kernel-only parts: the HTP v2 framing
-//! (`htp_hs`, `htp_rec`), the `[P-htp-rec]` cross-check against `htp-wire`, and the self-tests' console.
+//! kernel and the Conductor (#1815). This module re-exports it and keeps the kernel-only parts: the `[P-htp-rec]`
+//! cross-check against `htp-wire` and the self-tests' console. The HTP v2 framing (`htp_hs`, `htp_rec`) moved into
+//! the crate too (Conductor 2026-12-17), so the framing is written once for both sides.
 #![cfg(feature = "securechannel")]
 
 pub use htp_noise::*;
@@ -64,118 +65,6 @@ pub fn rekey_selftest() -> bool {
     htp_noise::rekey_selftest()
 }
 
-/// HTP v2 (ADR 0083), bench only: the handshake's datagrams under the 8-byte outer header.
-/// ```text
-/// type 1:  header (index = the initiator's own) ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg1
-/// type 2:  header (index = the initiator's)     ‖ responder's index u32 LE ‖ total_len ‖ offset ‖ fragment of msg2
-/// ```
-/// The header is `type ‖ 0 0 0 ‖ index u32 LE`. The indices are not authenticated by the handshake: a changed
-/// one only makes the session fail.
-#[cfg(feature = "htpframe")]
-pub mod htp_hs {
-    use super::{hs_chunk, HS_DGRAM_MAX};
-    pub const HEADER: usize = 8;
-    pub const INIT: u8 = 1;
-    pub const RESPONSE: u8 = 2;
-    /// The most a handshake datagram grows by: the header, and the responder's index in a response.
-    pub const EXTRA: usize = HEADER + 4;
-
-    /// `msg` as handshake datagrams of `kind` for `index`; `resp` is the responder's own index (type 2 only).
-    pub fn chunk(kind: u8, index: u32, resp: Option<u32>, msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
-        if (kind == RESPONSE) != resp.is_some() || (kind != INIT && kind != RESPONSE) {
-            return false;
-        }
-        hs_chunk(msg, |framed| {
-            let mut d = [0u8; EXTRA + HS_DGRAM_MAX];
-            d[0] = kind;
-            d[4..8].copy_from_slice(&index.to_le_bytes());
-            let mut n = HEADER;
-            if let Some(r) = resp {
-                d[8..12].copy_from_slice(&r.to_le_bytes());
-                n += 4;
-            }
-            let Some(dst) = d.get_mut(n..n + framed.len()) else { return false };
-            dst.copy_from_slice(framed);
-            emit(&d[..n + framed.len()])
-        })
-    }
-
-    /// A handshake datagram: (type, the header's index, the responder's index in a response, the chunk for
-    /// `HsReasm::feed`). None: not a handshake datagram of this format (another type, non-zero reserved bytes, short).
-    pub fn parse(d: &[u8]) -> Option<(u8, u32, Option<u32>, &[u8])> {
-        let (h, rest) = d.split_first_chunk::<HEADER>()?;
-        if h[1..4] != [0; 3] {
-            return None;
-        }
-        let index = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
-        match h[0] {
-            INIT => Some((INIT, index, None, rest)),
-            RESPONSE => {
-                let (r, rest) = rest.split_first_chunk::<4>()?;
-                Some((RESPONSE, index, Some(u32::from_le_bytes(*r)), rest))
-            }
-            _ => None,
-        }
-    }
-}
-
-/// HTP v2 (ADR 0083), bench only: a transport record of the session, from the built record layer.
-/// ```text
-/// header (type 4 ‖ 0 0 0 ‖ the RECEIVER's index u32 LE) ‖ LE64 seq ‖ ct ‖ tag
-/// ```
-/// The header is the associated data; the first sealed byte names the stream, the rest is the stream's own bytes
-/// as they are today. `[P-htp-rec]` shows this is byte for byte what `htp-wire` writes.
-#[cfg(feature = "htpframe")]
-pub mod htp_rec {
-    use super::{AntiReplayRx, CipherState, NoiseErr, AEAD_TAG_LEN, RECORD_SEQ_LEN};
-    pub const HEADER: usize = 8;
-    pub const TRANSPORT: u8 = 4;
-    /// What a record adds to the stream's bytes: header, sequence, stream byte, tag.
-    pub const OVERHEAD: usize = HEADER + RECORD_SEQ_LEN + 1 + AEAD_TAG_LEN;
-    /// The most stream bytes in one record.
-    pub const BODY_MAX: usize = 1400;
-    /// The streams (`htp_wire::stream`; `[P-htp-export]` checks the numbers against the crate).
-    pub const EXPORT: u8 = 0x10;
-    pub const EVIDENCE_FRAME: u8 = 0x11;
-    pub const EVIDENCE_ACK: u8 = 0x12;
-    pub const G19: u8 = 0x13;
-    pub const STORAGE: u8 = 0x14;
-    /// The operator-signed reach policy, both directions (Conductor #2415).
-    pub const REACH_POLICY: u8 = 0x15;
-
-    /// Seal `body` of `stream` for the peer whose index is `index`. The datagram's length.
-    pub fn seal(send: &mut CipherState, index: u32, stream: u8, body: &[u8], out: &mut [u8]) -> Option<usize> {
-        if body.len() > BODY_MAX {
-            return None;
-        }
-        let mut h = [0u8; HEADER];
-        h[0] = TRANSPORT;
-        h[4..8].copy_from_slice(&index.to_le_bytes());
-        let mut pt = [0u8; 1 + BODY_MAX];
-        pt[0] = stream;
-        pt[1..1 + body.len()].copy_from_slice(body);
-        let (head, rest) = out.split_at_mut_checked(HEADER)?;
-        let n = send.seal_record(&h, &pt[..1 + body.len()], rest)?;
-        head.copy_from_slice(&h);
-        Some(HEADER + n)
-    }
-
-    /// Open a transport record addressed to our index `own`: the stream and the length of its bytes in `out`.
-    /// Not a transport record, or not for `own`: `Truncated`, and the window is untouched.
-    pub fn open(rx: &mut AntiReplayRx, own: u32, d: &[u8], out: &mut [u8]) -> Result<(u8, usize), NoiseErr> {
-        let Some((h, rec)) = d.split_first_chunk::<HEADER>() else { return Err(NoiseErr::Truncated) };
-        if h[0] != TRANSPORT || h[1..4] != [0; 3] || h[4..8] != own.to_le_bytes() {
-            return Err(NoiseErr::Truncated);
-        }
-        let mut pt = [0u8; 1 + BODY_MAX];
-        let n = rx.open_record(h, rec, &mut pt)?;
-        // an empty plaintext names no stream
-        let (Some(stream), Some(body)) = (pt[..n].first(), pt.get(1..n)) else { return Err(NoiseErr::Truncated) };
-        out.get_mut(..body.len()).ok_or(NoiseErr::Truncated)?.copy_from_slice(body);
-        Ok((*stream, body.len()))
-    }
-}
-
 /// `[P-htp-rec]` — HTP v2's session layer (`os/conductor/htp-wire`, ADR 0083) beside the kernel's record layer,
 /// bench only (operator 2026-12-13). Both start from the two keys of the kernel's own handshake. The claim under
 /// test is the spec's: an HTP v2 transport record is the 8-byte outer header followed by the kernel's record,
@@ -197,9 +86,9 @@ pub fn htp_selftest() -> bool {
     // ---- 1. byte identity, device -> responder, across two rekeys (7 records, 3 per epoch) ----
     let mut ktx = RecordTx::new(i.send.clone(), 0, pol_k);
     ktx.arm();
-    let mut htx = Sender::new(i.send.k, 0, pol_h);
+    let mut htx = Sender::new(i.send.test_key(), 0, pol_h);
     let mut krx = r.recv.into_record_rx();
-    let mut hrx = Receiver::new(r.recv.k);
+    let mut hrx = Receiver::new(r.recv.test_key());
     let (mut same, mut cross) = (true, true);
     for n in 0..7u8 {
         let pt = [n, 0xA5, n ^ 0x5A, 7, 7, 7];
@@ -241,10 +130,10 @@ pub fn htp_selftest() -> bool {
     let mut slots: [Option<HtpSession<Addr>>; 4] = [None, None, None, None];
     let mut table = Table::new(&mut slots);
     let other = table.insert(HtpSession::new(0x0bad_cafe, 1, [9; 32], [8; 32], attacker, 0));
-    let slot = table.insert(HtpSession::new(POP, DEV, r.send.k, r.recv.k, home, 0));
+    let slot = table.insert(HtpSession::new(POP, DEV, r.send.test_key(), r.recv.test_key(), home, 0));
     let taken = table.insert(HtpSession::new(POP, 2, [1; 32], [2; 32], attacker, 0)) == Err(Error::Table);
     // the device side, a fresh pair on the same keys as a device would hold them (sequence restarts with the table's)
-    let mut dev = HtpSession::new(DEV, POP, i.send.k, i.recv.k, home, 0);
+    let mut dev = HtpSession::new(DEV, POP, i.send.test_key(), i.recv.test_key(), home, 0);
     let mut send = |dev: &mut HtpSession<Addr>, inner: Inner<'_>, t: i64| -> ([u8; 96], usize) {
         let mut d = [0u8; 96];
         let len = inner.write(&mut d[BODY..]).unwrap_or(0);
@@ -289,7 +178,7 @@ pub fn htp_selftest() -> bool {
         }
         b.len() / 2
     };
-    let mut vtx = RecordTx::new(CipherState { k: VKEY, n: 0 }, 0, pol_k);
+    let mut vtx = RecordTx::new(CipherState::from_test_key(VKEY), 0, pol_k);
     vtx.arm();
     let mut vrx = Receiver::new(VKEY);
     let mut vectors = true;
