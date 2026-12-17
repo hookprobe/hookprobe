@@ -370,3 +370,15 @@ pub fn aes_selftest() -> bool {
         _ => false,
     }
 }
+
+/// AES-128 round keys, for the QUIC Initial decoder (`quicinit`, ADR 0089 D7). Not used by the WPA path.
+#[cfg(any(test, feature = "quicinit"))]
+pub fn key_schedule(key: &[u8; 16]) -> [u8; 176] {
+    expand(key)
+}
+
+/// AES-128 encryption of one block with round keys from `key_schedule` (`quicinit`: header protection, GCM).
+#[cfg(any(test, feature = "quicinit"))]
+pub fn encrypt(rk: &[u8; 176], block: &mut [u8; 16]) {
+    encrypt_block(rk, block)
+}

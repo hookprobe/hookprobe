@@ -41,6 +41,7 @@ class FakeGh:
         self.merged = merged or []      # [{"number", "headRefOid", "mergedAt"}]
         self.artifacts = artifacts or {}
         self.no_artifact_listing = False
+        self.remaining = None           # `gh api rate_limit`: None = the endpoint is not answered (unknown)
         self.calls = []
 
     def __call__(self, args):
@@ -50,6 +51,10 @@ class FakeGh:
         assert a[0] in ("api", "pr", "run"), args
         if a[0] == "api":
             assert "-X" not in a and "--method" not in a, "gh must stay read-only"
+            if a[1] == "rate_limit":
+                if self.remaining is None:
+                    raise subprocess.CalledProcessError(1, args)
+                return str(self.remaining).encode()
             q = next(x for x in a if x.startswith("repos/"))
             m = re.match(r"^repos/[^/]+/[^/]+/actions/runs/(\d+)/artifacts", q)
             if m:
@@ -142,6 +147,21 @@ class Retention(Base):
         res2 = self.collect(gh2)
         self.assertEqual([s["run"] for s in res2["skipped"]], [700])
         self.assertFalse([c for c in gh2.calls if c[1:3] == ["run", "download"]])
+
+    def test_an_exhausted_api_allowance_stops_the_collection_and_says_so(self):
+        gh = FakeGh({"ci.yml": [run(700)]},
+                    artifacts={(700, "gates-g0"): self.part(700, ["g0"]), (700, "gates-g1"): self.part(700, ["g1"])})
+        gh.remaining = archive.API_RESERVE - 1
+        ln = self.line(self.collect(gh), 700)
+        self.assertEqual(ln["status"], "not_archived")
+        self.assertIn("the API allowance ran out (49 requests left", ln["problems"][0])
+        self.assertEqual(ln["not_archived"], [{"name": "trace.jsonl", "reason": "rate_limit"}])
+        self.assertNotIn("artifacts_missing", ln)                      # nothing is called missing that was not tried
+        self.assertFalse([c for c in gh.calls if c[1:3] == ["run", "download"]])
+        self.assertFalse(os.path.exists(self.archived(700)))
+        shutil.rmtree(self.out)
+        gh.remaining = archive.API_RESERVE                             # enough left: collected as before
+        self.assertEqual(self.line(self.collect(gh), 700)["status"], "archived")
 
     def test_only_the_last_ci_run_of_a_merged_pr_is_kept_and_unmerged_prs_never(self):
         runs = [run(801, "pull_request", HEAD, "2026-12-13T08:00:00Z", "feat/x", [12]),

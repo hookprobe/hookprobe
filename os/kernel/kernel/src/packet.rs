@@ -260,7 +260,7 @@ pub fn verdict(frame: &[u8]) -> (u16, u16) {
     if ingress_side() != Some(false) || (frame.len() >= 14 && frame[12..14] == [0x86, 0xDD]) {
         crate::httplens::tap(frame, ingress_side() == Some(true)); // LAN side: a station (doc 100 device-days)
     }
-    let (port, v) = classify(frame);
+    let (port, v) = classify(frame); #[cfg(feature = "svcdeps")] crate::svcprobe::note_classified(); // ADR 0089 D3 detect.tap (bench)
     // M-segmentation reach gate (C6): a POLICY drop applied AFTER the threat pipeline has
     // PASSed the frame — the kill-switch pattern, NOT a FindingClass. Inert unless the reach
     // plane is ARMED (C7) by an authenticated authority; fail-open (Full default / mgmt floor
