@@ -648,6 +648,19 @@ pub struct CipherState {
     n: u64,
 }
 
+/// Key access for the kernel's `[P-htp-rec]` cross-check only: it hands the same session keys to
+/// `htp-wire` to show both write the same bytes. `test-seeds` only, so no device image can read a key out.
+#[cfg(feature = "test-seeds")]
+impl CipherState {
+    pub fn test_key(&self) -> [u8; 32] {
+        self.k
+    }
+    /// A cipher on a fixed key at counter 0 (the `[P-htp-rec]` vectors).
+    pub fn from_test_key(k: [u8; 32]) -> CipherState {
+        CipherState { k, n: 0 }
+    }
+}
+
 impl CipherState {
     /// Volatile-zero the key and exhaust the counter (the state can never encrypt again).
     pub fn wipe(&mut self) {
@@ -2060,3 +2073,164 @@ pub fn rekey_selftest() -> bool {
     pass
 }
 
+/// HTP v2 (ADR 0083): the handshake's datagrams under the 8-byte outer header.
+/// ```text
+/// type 1:  header (index = the initiator's own) ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg1
+/// type 2:  header (index = the initiator's)     ‖ responder's index u32 LE ‖ total_len ‖ offset ‖ fragment of msg2
+/// ```
+/// The header is `type ‖ 0 0 0 ‖ index u32 LE`. The indices are not authenticated by the handshake: a changed
+/// one only makes the session fail.
+pub mod htp_hs {
+    use super::{hs_chunk, HS_DGRAM_MAX};
+    pub const HEADER: usize = 8;
+    pub const INIT: u8 = 1;
+    pub const RESPONSE: u8 = 2;
+    /// The most a handshake datagram grows by: the header, and the responder's index in a response.
+    pub const EXTRA: usize = HEADER + 4;
+
+    /// `msg` as handshake datagrams of `kind` for `index`; `resp` is the responder's own index (type 2 only).
+    pub fn chunk(kind: u8, index: u32, resp: Option<u32>, msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
+        if (kind == RESPONSE) != resp.is_some() || (kind != INIT && kind != RESPONSE) {
+            return false;
+        }
+        hs_chunk(msg, |framed| {
+            let mut d = [0u8; EXTRA + HS_DGRAM_MAX];
+            d[0] = kind;
+            d[4..8].copy_from_slice(&index.to_le_bytes());
+            let mut n = HEADER;
+            if let Some(r) = resp {
+                d[8..12].copy_from_slice(&r.to_le_bytes());
+                n += 4;
+            }
+            let Some(dst) = d.get_mut(n..n + framed.len()) else { return false };
+            dst.copy_from_slice(framed);
+            emit(&d[..n + framed.len()])
+        })
+    }
+
+    /// A handshake datagram: (type, the header's index, the responder's index in a response, the chunk for
+    /// `HsReasm::feed`). None: not a handshake datagram of this format (another type, non-zero reserved bytes, short).
+    pub fn parse(d: &[u8]) -> Option<(u8, u32, Option<u32>, &[u8])> {
+        let (h, rest) = d.split_first_chunk::<HEADER>()?;
+        if h[1..4] != [0; 3] {
+            return None;
+        }
+        let index = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+        match h[0] {
+            INIT => Some((INIT, index, None, rest)),
+            RESPONSE => {
+                let (r, rest) = rest.split_first_chunk::<4>()?;
+                Some((RESPONSE, index, Some(u32::from_le_bytes(*r)), rest))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// HTP v2 (ADR 0083): a transport record of the session, from the built record layer.
+/// ```text
+/// header (type 4 ‖ 0 0 0 ‖ the RECEIVER's index u32 LE) ‖ LE64 seq ‖ ct ‖ tag
+/// ```
+/// The header is the associated data; the first sealed byte names the stream, the rest is the stream's own bytes
+/// as they are today. `[P-htp-rec]` shows this is byte for byte what `htp-wire` writes.
+pub mod htp_rec {
+    use super::{AntiReplayRx, CipherState, NoiseErr, AEAD_TAG_LEN, RECORD_SEQ_LEN};
+    pub const HEADER: usize = 8;
+    pub const TRANSPORT: u8 = 4;
+    /// What a record adds to the stream's bytes: header, sequence, stream byte, tag.
+    pub const OVERHEAD: usize = HEADER + RECORD_SEQ_LEN + 1 + AEAD_TAG_LEN;
+    /// The most stream bytes in one record.
+    pub const BODY_MAX: usize = 1400;
+    /// The streams (`htp_wire::stream`; `[P-htp-export]` checks the numbers against the crate).
+    pub const EXPORT: u8 = 0x10;
+    pub const EVIDENCE_FRAME: u8 = 0x11;
+    pub const EVIDENCE_ACK: u8 = 0x12;
+    pub const G19: u8 = 0x13;
+    pub const STORAGE: u8 = 0x14;
+    /// The operator-signed reach policy, both directions (Conductor #2415).
+    pub const REACH_POLICY: u8 = 0x15;
+
+    /// Seal `body` of `stream` for the peer whose index is `index`. The datagram's length.
+    pub fn seal(send: &mut CipherState, index: u32, stream: u8, body: &[u8], out: &mut [u8]) -> Option<usize> {
+        if body.len() > BODY_MAX {
+            return None;
+        }
+        let mut h = [0u8; HEADER];
+        h[0] = TRANSPORT;
+        h[4..8].copy_from_slice(&index.to_le_bytes());
+        let mut pt = [0u8; 1 + BODY_MAX];
+        pt[0] = stream;
+        pt[1..1 + body.len()].copy_from_slice(body);
+        let (head, rest) = out.split_at_mut_checked(HEADER)?;
+        let n = send.seal_record(&h, &pt[..1 + body.len()], rest)?;
+        head.copy_from_slice(&h);
+        Some(HEADER + n)
+    }
+
+    /// Open a transport record addressed to our index `own`: the stream and the length of its bytes in `out`.
+    /// Not a transport record, or not for `own`: `Truncated`, and the window is untouched.
+    pub fn open(rx: &mut AntiReplayRx, own: u32, d: &[u8], out: &mut [u8]) -> Result<(u8, usize), NoiseErr> {
+        let Some((h, rec)) = d.split_first_chunk::<HEADER>() else { return Err(NoiseErr::Truncated) };
+        if h[0] != TRANSPORT || h[1..4] != [0; 3] || h[4..8] != own.to_le_bytes() {
+            return Err(NoiseErr::Truncated);
+        }
+        let mut pt = [0u8; 1 + BODY_MAX];
+        let n = rx.open_record(h, rec, &mut pt)?;
+        // an empty plaintext names no stream
+        let (Some(stream), Some(body)) = (pt[..n].first(), pt.get(1..n)) else { return Err(NoiseErr::Truncated) };
+        out.get_mut(..body.len()).ok_or(NoiseErr::Truncated)?.copy_from_slice(body);
+        Ok((*stream, body.len()))
+    }
+}
+
+/// `htp_hs` and `htp_rec` against each other (#1815, Conductor 2026-12-17 item 1): the handshake datagrams the chunker
+/// writes are what `parse` reads and `HsReasm` reassembles, and a record `htp_rec::seal` writes is what `open` reads,
+/// for the addressed index only, once.
+#[cfg(feature = "test-seeds")]
+pub fn htp_framing_selftest() -> bool {
+    let mut msg = [0u8; 1500];
+    for (i, b) in msg.iter_mut().enumerate() {
+        *b = (i * 7 + 3) as u8;
+    }
+    let mut hs_ok = true;
+    for (kind, resp) in [(htp_hs::INIT, None), (htp_hs::RESPONSE, Some(0x0102_0304u32))] {
+        let mut re = HsReasm::new();
+        let (mut done, mut bad, mut n) = (0usize, false, 0usize);
+        let sent = htp_hs::chunk(kind, 0xA1B2_C3D4, resp, &msg, |d| {
+            n += 1;
+            match htp_hs::parse(d) {
+                Some((k, idx, r, c)) if k == kind && idx == 0xA1B2_C3D4 && r == resp => match re.feed(c) {
+                    Ok(Some(len)) => done = len,
+                    Ok(None) => {}
+                    Err(()) => bad = true,
+                },
+                _ => bad = true,
+            }
+            true
+        });
+        hs_ok &= sent && !bad && n > 1 && done == msg.len() && re.message() == &msg[..];
+    }
+    // a response needs the responder's index, an init must not carry one, other types are refused
+    hs_ok &= !htp_hs::chunk(htp_hs::INIT, 1, Some(2), &msg, |_| true)
+        && !htp_hs::chunk(htp_hs::RESPONSE, 1, None, &msg, |_| true)
+        && !htp_hs::chunk(3, 1, None, &msg, |_| true)
+        && htp_hs::parse(&[1, 0, 0, 1, 0, 0, 0, 0, 0]).is_none();
+
+    let tv = test_vectors();
+    let Some((mut i, r)) = run_handshake(&tv) else { return false };
+    let mut rx = r.recv.into_anti_replay();
+    let body = b"storage stream bytes";
+    let mut d = [0u8; 1500];
+    let mut out = [0u8; 1500];
+    let n = htp_rec::seal(&mut i.send, 9, htp_rec::STORAGE, body, &mut d).unwrap_or(0);
+    let wrong = htp_rec::open(&mut rx, 10, &d[..n], &mut out) == Err(NoiseErr::Truncated);
+    let right = htp_rec::open(&mut rx, 9, &d[..n], &mut out) == Ok((htp_rec::STORAGE, body.len())) && &out[..body.len()] == body;
+    let replay = htp_rec::open(&mut rx, 9, &d[..n], &mut out).is_err();
+    let big = htp_rec::seal(&mut i.send, 9, htp_rec::STORAGE, &[0u8; htp_rec::BODY_MAX + 1], &mut d).is_none();
+    let rec_ok = n == htp_rec::OVERHEAD + body.len() && wrong && right && replay && big;
+    crate::console(format_args!(
+        "  [P-htp-framing] handshake datagrams chunk -> parse -> reassemble (init + response; malformed refused)={} | transport record seal -> open (other index refused, replay refused, oversize refused)={}\n",
+        hs_ok, rec_ok
+    ));
+    hs_ok && rec_ok
+}
