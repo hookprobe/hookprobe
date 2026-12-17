@@ -45,9 +45,18 @@ fn node_static(seed: u8) -> ResponderStatic {
     ResponderStatic::from_seeds(&[seed; 32], &[seed + 1; 32], &[seed + 2; 32])
 }
 
-/// The node's half of the handshake, with the framing of the specification's section 5 written out here (the
-/// kernel's own is `securechannel::htp_hs`): msg1 from type 1 datagrams, msg2 as type 2 datagrams.
+/// The node's half of the handshake, with the framing of the specification's section 5 written out here by hand,
+/// on purpose: the device's side calls `htp_noise::htp_hs` (the kernel's code), so this is the second, separate
+/// reading of the same bytes. msg1 from type 1 datagrams, msg2 as type 2 datagrams.
 fn respond(node: &ResponderStatic, enrolled: &KeyPair, hello: &[Vec<u8>], payload2: &[u8]) -> Result<(Vec<Vec<u8>>, Session<()>, Vec<u8>), NoiseErr> {
+    let (out, session, payload1) = respond_noise(node, enrolled, hello, payload2)?;
+    // The node's records are htp-wire's, on the two keys of its session.
+    let records = Session::new(NODE, DEVICE, session.send.key_for_test(), session.recv.key_for_test(), (), 0);
+    Ok((out, records, payload1))
+}
+
+/// As [`respond`], giving the node's session as `htp-noise` holds it.
+fn respond_noise(node: &ResponderStatic, enrolled: &KeyPair, hello: &[Vec<u8>], payload2: &[u8]) -> Result<(Vec<Vec<u8>>, htp_noise::Session, Vec<u8>), NoiseErr> {
     let mut reasm = HsReasm::new();
     let mut whole = None;
     let mut index = 0;
@@ -73,9 +82,8 @@ fn respond(node: &ResponderStatic, enrolled: &KeyPair, hello: &[Vec<u8>], payloa
         out.push(d);
         true
     }));
-    // The node's records are htp-wire's, on the two keys of its session.
-    let records = Session::new(NODE, index, session.send.key_for_test(), session.recv.key_for_test(), (), 0);
-    Ok((out, records, payload1))
+    assert_eq!(index, DEVICE);
+    Ok((out, session, payload1))
 }
 
 fn hello_datagrams(hello: &Hello) -> Vec<Vec<u8>> {
@@ -278,4 +286,32 @@ fn the_channel_and_htp_wire_write_the_same_records_both_ways() {
     // A record for another index is not this session's.
     other[4] ^= 1;
     assert_eq!(device.receive(0, &mut other[..n], &mut answer, &mut out).err(), Some(remote::Error::Record(htp_wire::Error::NoSession)));
+}
+
+/// The kernel's own record functions (`htp_noise::htp_rec`, what the node calls) against the device's channel,
+/// both ways, in the first key epoch.
+#[test]
+fn the_kernels_record_functions_and_the_channel_agree() {
+    use htp_noise::htp_rec;
+    let (dev, node) = (identity(1), node_static(0x20));
+    let mut hello = Hello::new(&dev, &node.public(), &mut entropy(3), DEVICE, b"").unwrap();
+    let (answer, mut session, _) = respond_noise(&node, &dev, &hello_datagrams(&hello), b"").unwrap();
+    let mut channel = None;
+    for d in &answer {
+        channel = hello.receive(0, d, &mut []).unwrap();
+    }
+    let mut device = channel.unwrap().0.storage();
+    let mut window = session.recv.into_anti_replay();
+    let (mut out, mut answer, mut plain) = ([0u8; DATAGRAM_MAX], [0u8; 64], [0u8; 64]);
+    // Device to node: a keepalive is one byte, 0, and nothing after it.
+    assert_eq!(device.send(0, &[], &mut out), Ok(None));
+    let n = device.send(htp_wire::KEEPALIVE_MS, &[], &mut out).unwrap().unwrap();
+    assert_eq!(htp_rec::open(&mut window, NODE, &out[..n], &mut plain), Ok((0, 0)));
+    assert_eq!(htp_rec::open(&mut window, NODE, &out[..n], &mut plain), Err(NoiseErr::Replay));
+    // Node to device: a control message (type 2).
+    let mut d = [0u8; 64];
+    let n = htp_rec::seal(&mut session.send, DEVICE, 2, &[0xa0], &mut d).unwrap();
+    assert_eq!(device.receive(0, &mut d[..n], &mut answer, &mut out).unwrap().event, Event::Control(&[0xa0]));
+    // Only the first epoch: `htp_rec` reads and writes on one key. After the channel's first key change (an hour,
+    // 1 GiB or 2^20 records, specification section 4) the node must open with `RecordRx`, as the G19 tunnel does.
 }

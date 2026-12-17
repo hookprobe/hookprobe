@@ -65,9 +65,16 @@ node. A client shell uses the platform's own interfaces because the system loads
     static keys from pairing, randomness that fails rather than degrades, and a random index.
   - A failed handshake is an error, never a weaker mode. A datagram that is not the node's answer is dropped
     and does not end a good handshake.
-  - Tested against the responder half of the same crate, with the node's records written by `htp-wire`:
-    the two record layers open each other's records. **Not tested against the kernel's own framing of the
-    handshake datagrams** (`securechannel::htp_hs`), only against the specification; and not on a real link.
+  - The handshake's datagrams are written and read by the crate's `htp_hs`, the code the kernel calls
+    (2026-12-17, HomePods #2595): there is one copy of that framing, not two.
+  - Tested against the responder half of the same crate. The test's node reads and writes the handshake
+    datagrams by hand from the specification, so it is a second reading of `htp_hs`. The node's records are
+    written by `htp-wire` in one test and by the kernel's `htp_rec` in another: each opens the device's and
+    the device opens theirs. Not on a real link.
+  - **A node must open a device's records with `RecordRx`, not `htp_rec`.** The device changes key after an
+    hour, 1 GiB or 2^20 records (specification section 4); `htp_rec` stays on the first key and refuses
+    everything after the change. The kernel's storage service is not on a session yet, so nothing is broken
+    today.
   - Not there: pairing as a flow (how the shell gets the node's keys), the cookie reply of a node under
     load, the new handshake every 24 hours.
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
