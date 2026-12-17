@@ -228,6 +228,11 @@ impl Channel {
         self.exhausted() || self.age(now) >= RENEW_MS
     }
 
+    /// When [`Channel::renew_due`] turns true by the clock (the keys may be used up sooner).
+    pub fn renew_at(&self) -> i64 {
+        self.opened_ms.saturating_add(RENEW_MS)
+    }
+
     /// Whether the session's life is over: nothing more is sealed on it.
     pub fn ended(&self, now: i64) -> bool {
         self.exhausted() || self.age(now) >= SESSION_MS

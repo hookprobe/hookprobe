@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! A node for the device's tests, played from the pieces a node has: `pair::Window`, the responder and the
+//! record functions of `htp-noise` (the crate the kernel links), `hsp_link::Server`, and the command core on
+//! the storage engine. It can also be deaf, ask for a cookie first, or spoil its answer.
+#![allow(dead_code)]
+use hpsf::sim::Ram;
+use hpsf::{Fs, BLOCK};
+use hsp_core::{Authority, Core, Rights, Volume};
+use hsp_link::pairing::KEY_DATAGRAM;
+use hsp_link::{Server, ACK, FRAME_MAX, STREAM_MAX};
+use htp_noise::entropy::{EntropyError, EntropySource};
+use htp_noise::htp_hs::{self, Hs};
+use htp_noise::{htp_rec, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
+use htp_wire::pair::{self, Endpoint, Enroll, Invite, Suite, Window, CODE_LEN};
+
+pub const WINDOW: u32 = 16;
+pub const MSG_MAX: usize = 1400;
+pub const BULK: usize = WINDOW as usize * BLOCK;
+pub const CODE: [u8; CODE_LEN] = [0x5a; CODE_LEN];
+/// What a storage frame is called inside a record (specification section 6).
+pub const STORAGE: u8 = 3;
+
+pub struct Counter(pub u8);
+impl EntropySource for Counter {
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), EntropyError> {
+        for b in out {
+            self.0 = self.0.wrapping_mul(13).wrapping_add(7);
+            *b = self.0;
+        }
+        Ok(())
+    }
+    fn health_check(&mut self) -> Result<(), EntropyError> {
+        Ok(())
+    }
+}
+
+/// Who a session's commands come from: the node knows it from the handshake, never from a message.
+pub struct Who(pub u64);
+impl Authority for Who {
+    fn device(&self) -> u64 {
+        self.0
+    }
+    fn rights(&self, _: u8, _: Option<&[u8]>) -> Rights {
+        Rights { read: true, write: true, delete: true, status: true }
+    }
+    fn volume(&self, _: Option<&[u8]>) -> Volume {
+        Volume::default()
+    }
+}
+
+/// One session at the node.
+pub struct Sess {
+    pub own: u32,
+    pub device: u32,
+    tx: RecordTx,
+    rx: RecordRx,
+    server: Server,
+    request: Vec<u8>,
+    answer: Vec<u8>,
+    pub commands: usize,
+}
+
+pub struct Node {
+    pub keys: ResponderStatic,
+    pub window: Window,
+    /// The one enrolled device's key.
+    pub enrolled: Option<[u8; 32]>,
+    pub name: String,
+    reasm: HsReasm,
+    pub sessions: Vec<Sess>,
+    fs: Fs<'static, Ram>,
+    core: Core<'static>,
+    pub dropped: usize,
+    /// The node hears nothing and says nothing.
+    pub deaf: bool,
+    /// Under load: a type 1 datagram is read only if it carries this cookie; otherwise the cookie is the answer.
+    pub cookie: Option<[u8; htp_hs::COOKIE_LEN]>,
+    /// Spoil the next handshake answer by one bit.
+    pub spoil: bool,
+    /// Type 1 datagrams that arrived, whatever was done with them.
+    pub hellos: usize,
+}
+
+pub fn node() -> Node {
+    let mut d = Ram::new(8192);
+    Fs::format(&mut d).unwrap();
+    let bitmap = Box::leak(vec![0u64; hpsf::Space::words(8192)].into_boxed_slice());
+    let block = Box::leak(Box::new([0u8; BLOCK]));
+    let mut fs = Fs::mount(d, bitmap, block).unwrap();
+    fs.forget_transfers().unwrap();
+    let hashes = Box::leak(vec![[0u8; 32]; 64].into_boxed_slice());
+    Node {
+        keys: ResponderStatic::from_seeds(&[0x20; 32], &[0x21; 32], &[0x22; 32]),
+        window: Window::open(CODE, 0),
+        enrolled: None,
+        name: String::new(),
+        reasm: HsReasm::new(),
+        sessions: vec![],
+        fs,
+        core: Core::new([7; 32], hashes),
+        dropped: 0,
+        deaf: false,
+        cookie: None,
+        spoil: false,
+        hellos: 0,
+    }
+}
+
+impl Node {
+    pub fn public(&self) -> pair::NodeKeys {
+        let public = self.keys.public();
+        let mut keys = pair::NodeKeys { x25519: public.x_pk(), mlkem_ek: [0; pair::MLKEM_EK_LEN] };
+        keys.mlkem_ek.copy_from_slice(public.k_ek_bytes());
+        keys
+    }
+
+    pub fn qr(&self) -> Vec<u8> {
+        let mut endpoints = [None; pair::MAX_ADDRS];
+        let mut addr = [0u8; 16];
+        addr[..4].copy_from_slice(&[192, 168, 1, 1]);
+        endpoints[0] = Some(Endpoint { addr, len: 4, port: 51820 });
+        let mut out = [0u8; 256];
+        let n = Invite { keys_hash: self.public().hash(), code: CODE, endpoints }.encode(&mut out).unwrap();
+        out[..n].to_vec()
+    }
+
+    /// A datagram arrived on the node's port: what it sends back.
+    pub fn datagram(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
+        if self.deaf {
+            return vec![];
+        }
+        match d.first() {
+            Some(5) => {
+                let mut out = vec![0u8; KEY_DATAGRAM];
+                self.window.answer(now, d, &self.public(), &mut out).map(|_| vec![out]).unwrap_or_default()
+            }
+            Some(1) => self.hello(now, d),
+            Some(4) => self.record(now, d),
+            _ => {
+                self.dropped += 1;
+                vec![]
+            }
+        }
+    }
+
+    fn hello(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
+        self.hellos += 1;
+        let Some(Hs::Init { index, cookie, chunk }) = htp_hs::parse_any(d) else { return vec![] };
+        if self.cookie.is_some() && cookie != self.cookie {
+            // Nothing is buffered and nothing is computed for a sender that has not shown where it is.
+            self.reasm.reset();
+            return self.cookie.map(|c| htp_hs::cookie_reply(index, &c).to_vec()).into_iter().collect();
+        }
+        if !matches!(self.reasm.feed(chunk), Ok(Some(_))) {
+            return vec![];
+        }
+        // An enrolled device, or any device while the pairing window is open.
+        let (enrolled, open) = (self.enrolled, self.window.is_open(now));
+        let read = responder_read_msg1_with(&self.keys, |pk| enrolled.map_or(open, |e| e == *pk), self.reasm.message());
+        self.reasm.reset();
+        let Ok(pending) = read else {
+            self.dropped += 1;
+            return vec![];
+        };
+        if self.enrolled.is_none() {
+            // Enrolled only if the payload names the key the handshake proved, and the code redeems.
+            let proved = *pending.initiator_identity();
+            let Ok(enroll) = Enroll::decode(pending.payload1.as_slice()) else { return vec![] };
+            if enroll.suite != Suite::Ed25519 || enroll.key != proved || self.window.redeem(now, enroll.code).is_err() {
+                return vec![];
+            }
+            (self.enrolled, self.name) = (Some(proved), enroll.name.to_string());
+        }
+        let seed = 0x70 + self.sessions.len() as u8;
+        let (msg2, session) = responder_write_msg2(pending, &ResponderRandomness::from_test_seeds([seed; 32], [seed + 1; 32]), b"").unwrap();
+        let own = 0x00c0_ff00 + self.sessions.len() as u32;
+        // Rekey is mandatory on HTP v2: an armed sender, a receiver that follows epochs.
+        let mut tx = RecordTx::new(session.send.clone(), now, RekeyPolicy::DEFAULT);
+        tx.arm();
+        self.sessions.push(Sess { own, device: index, tx, rx: session.recv.into_record_rx(), server: Server::new(), request: vec![0; STREAM_MAX], answer: vec![0; MSG_MAX + BULK], commands: 0 });
+        let mut out = vec![];
+        assert!(htp_hs::chunk(htp_hs::RESPONSE, index, Some(own), msg2.as_slice(), |d| {
+            out.push(d.to_vec());
+            true
+        }));
+        if core::mem::take(&mut self.spoil) {
+            *out[0].last_mut().unwrap() ^= 1;
+        }
+        out
+    }
+
+    fn record(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
+        let own = u32::from_le_bytes(d[4..8].try_into().unwrap());
+        let Some(s) = self.sessions.iter_mut().find(|s| s.own == own) else {
+            self.dropped += 1;
+            return vec![];
+        };
+        let mut plain = [0u8; FRAME_MAX];
+        let Ok((kind, n)) = htp_rec::open_rx(&mut s.rx, own, d, &mut plain, now) else {
+            self.dropped += 1;
+            return vec![];
+        };
+        if kind != STORAGE {
+            return vec![];
+        }
+        let mut out = vec![];
+        let mut send = |s: &mut Sess, frame: &[u8]| {
+            let mut d = vec![0u8; frame.len() + htp_rec::OVERHEAD];
+            let n = htp_rec::seal_tx(&mut s.tx, s.device, STORAGE, frame, &mut d, now).unwrap();
+            d.truncate(n);
+            out.push(d);
+        };
+        let mut reply = [0u8; ACK];
+        let Ok(t) = s.server.receive(now, &plain[..n], &mut s.request, &mut reply) else { return vec![] };
+        if t.reply_len > 0 {
+            send(s, &reply[..t.reply_len]);
+        }
+        if let Some((message, total)) = t.whole {
+            let (answer, data_out) = s.answer.split_at_mut(MSG_MAX);
+            let (msg, data) = s.request[..total].split_at(message);
+            s.commands += 1;
+            let r = self.core.handle(&mut self.fs, &Who(1), now as u64 / 1000, msg, data, answer, data_out).expect("a direct engine never waits");
+            s.answer.copy_within(MSG_MAX..MSG_MAX + r.data, r.len);
+            s.server.answer(r.len, r.len + r.data).unwrap();
+        }
+        let mut f = [0u8; FRAME_MAX];
+        while let Ok(Some(n)) = s.server.poll(now, &s.answer, &mut f) {
+            send(s, &f[..n]);
+        }
+        out
+    }
+}
+

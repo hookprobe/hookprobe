@@ -57,7 +57,23 @@ node. A client shell uses the platform's own interfaces because the system loads
   - it sends a keepalive after 25 s of silence, and hands on what else the session carries (control messages,
     the tunnel's IP packets);
   - a shell gives it datagrams and the time, and sends what it writes. It owns no socket.
-- **Opening the session** (`hsp_link::connect`, 2026-12-17). `Hello` makes the HTP v2 handshake as the
+- **One object for a shell: `hsp_link::device::Device`** (2026-12-18). It keeps the device's sessions with
+  its node, so a shell does not write the order of calls below itself.
+  - A shell gives it the device's key and the node's keys, then only carries datagrams, tells the time and
+    gives randomness: `send` until it returns nothing, `receive` for each datagram, `deadline` for the timer.
+  - It opens the first session; sends the handshake again to a node that does not answer (5 times over
+    31 s, then quiet for 8 s, then again); answers a busy node's cookie; opens the next session an hour
+    before the old one ends.
+  - **A command is never moved between sessions.** The next session is opened beside the old one and taken
+    into use between two commands. A command cut off by the old session's end fails once with "handshake
+    again"; the next one runs on the new session.
+  - An upload cut off that way is taken up again with `Upload::resume`. **Do it within 60 seconds**: the
+    node forgets a transfer after 60 s with no command (HomePods, 2026-12-17). Later, begin the upload anew.
+  - It is 12.8 KB of state (two sessions and a handshake's buffers), holds no heap and owns no socket.
+  - Tested against a node played in the test (`hsp-link/tests/device.rs`): open, renew while a command runs,
+    a silent node, a cookie, an answer changed on the path, a session that ends with no next one, no
+    randomness. Not on a real link.
+- **Opening the session** (`hsp_link::connect`, 2026-12-17). What `Device` is built on. `Hello` makes the HTP v2 handshake as the
   initiator and gives a `Channel`; `channel.storage()` is the session above on it.
   - The cryptography is `htp-noise`, the kernel's own crate: both ends run one implementation of the
     handshake and of the record layer. Nothing of it is written in the client core.

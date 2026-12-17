@@ -58,6 +58,10 @@ pub mod remote;
 #[cfg(feature = "connect")]
 pub mod connect;
 
+/// A device's sessions with its node, kept for it: opening, sending again, renewing. Behind the feature `connect`.
+#[cfg(feature = "connect")]
+pub mod device;
+
 /// Pairing from the device's side: QR code, the node's keys, the first handshake. Behind the feature `pairing`.
 #[cfg(feature = "pairing")]
 pub mod pairing;
