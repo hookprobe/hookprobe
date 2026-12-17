@@ -368,6 +368,7 @@ name = "hal"
 version = "0.0.26"
 dependencies = [
  "boot-abi",
+ "ed25519-compact",
 ]
 
 [[package]]

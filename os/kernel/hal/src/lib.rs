@@ -1035,6 +1035,7 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
 }
 
 /// The HookProbe OS release identity (version, codename), shared by the kernel, hsh and `/api/system`.
+pub mod smallorder;
 pub mod release;
 // NIST SP 800-90B repetition count test (clean-room rng200 health check, bench `cleanroom-drivers`).
 pub mod rct;

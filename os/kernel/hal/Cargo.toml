@@ -31,3 +31,5 @@ boot-abi = { path = "../boot-abi" }
 [dev-dependencies]
 # the host tests build hal::modelsig, which reads boot_abi::modelvol
 boot-abi = { path = "../boot-abi", features = ["model"] }
+# smallorder tests: the forged signature verifies under a small-order key with the pinned verifier
+ed25519-compact = { version = "2", default-features = false }
