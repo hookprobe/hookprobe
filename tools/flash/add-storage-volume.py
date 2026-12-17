@@ -25,8 +25,11 @@ What it proves:
 Usage:
   add-storage-volume.py DEVICE [--replace-model2]                        dry run: the plan, writes nothing
   add-storage-volume.py DEVICE --write --confirm DEVICE [--replace-model2]
-  add-storage-volume.py DEVICE --verify --expect-store LBA --expect-hash HEX   read-only, after re-enumeration:
-                                                                              THIS mode's PASS is the evidence
+  add-storage-volume.py DEVICE --verify --expect-store LBA --expect-hash HEX   read-only, after re-enumeration and
+                                                                              BEFORE anything else writes the card:
+                                                                              the hash covers the boot FAT (slot
+                                                                              files) and p2, which a slot write or
+                                                                              a boot changes (metal 2026-12-16)
   add-storage-volume.py DEVICE --relabel --confirm DEVICE                a new label id and the 16 MiB zeroed
                                                                          again (to run the two-boot gate again)
   Add --size-ok to accept a device whose size is not the bench eMMC's (e.g. an image file in a test).

@@ -26,10 +26,15 @@ linked at its QEMU base. Fixed by linking it at its CM5 block (`link-cm5.ld`, 0x
 7/7 = svc, engine, reclaim, v6, seed, hsp on RAM volumes, emmc on the eMMC volume; el0-stor at 0x140600000.
 HBoot-AB PASS on every boot. Then lensmain restored by USB (both slots `d7efd415…`), HBoot-AB PASS.
 
-## Not done
+## The later `--verify`: not a valid check here
 
-The read-only `--verify` after the boots was refused by a tool bug (it required the engine's blocks to be zero
-after the engine had used them). Fixed in the same PR; the verify runs at the next rpiboot session.
+The read-only `--verify` after the boots was first refused by a tool bug (it required the engine's blocks to be zero
+after the engine had used them; fixed in #2560). Run again at the next rpiboot session (18:29Z), its hash of LBA
+1..12582912 differed (`b0cef519…`), as it must: that range holds the boot FAT, whose slot files were rewritten
+three times since (storcm5, walk1, lensmain), and p2, which every boot writes. The check is meaningful only
+straight after the write, before any slot write or boot; the write's own cache-dropped read-back (above) is the
+proof. p3 is intact: the model's signature and every Merkle segment verified on the walk1 boot (`[P-model-emmc]
+PASS`, gen 4).
 
 ## Consequence for other bench images
 

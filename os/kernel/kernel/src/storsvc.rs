@@ -2266,6 +2266,7 @@ struct EmmcVol {
     id: u64,
     flushes: u32,
     writes: u32,
+    reads: u32,
 }
 #[cfg(feature = "cm5")]
 impl EmmcVol {
@@ -2278,7 +2279,7 @@ impl EmmcVol {
             return Ok(None);
         }
         let (id, first, blocks) = dev.admit_store()?;
-        Ok(Some(EmmcVol { dev, first, blocks, id, flushes: 0, writes: 0 }))
+        Ok(Some(EmmcVol { dev, first, blocks, id, flushes: 0, writes: 0, reads: 0 }))
     }
     fn err(e: hal::BlockErr) -> VolErr {
         match e {
@@ -2300,7 +2301,9 @@ impl Volume for EmmcVol {
         if n >= self.blocks {
             return Err(VolErr::Refused);
         }
-        hal::BlockDev::read_blocks(&self.dev, self.first + n * 8, &mut out[..]).map_err(Self::err)
+        hal::BlockDev::read_blocks(&self.dev, self.first + n * 8, &mut out[..]).map_err(Self::err)?;
+        self.reads += 1;
+        Ok(())
     }
     fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr> {
         if n >= self.blocks {
@@ -2355,4 +2358,73 @@ pub fn cm5_gates() {
     let r = [selftest(), engine_selftest(), reclaim_selftest(), v6_selftest(), seed_selftest(), hsp_selftest(), emmc_selftest()];
     arch_aarch64::_print(format_args!(" [P-stor-cm5] {} — the storage service on the CM5: {} of {} gates pass (svc, engine, reclaim, v6, seed, hsp on RAM volumes; emmc on the eMMC storage volume), el0-stor at {:#x}\n",
         if r.iter().all(|&x| x) { "PASS" } else { "FAIL" }, r.iter().filter(|&&x| x).count(), r.len(), BASE));
+}
+
+/// Bench `walkrow` (the Conductor and Neuro, 2026-12-16 07:49Z): the storage walk that runs beside a model job. The
+/// eMMC storage volume is formatted and filled with [`walk::KEYS`] blocks; one walk is a reclaim (`r`, the daily
+/// walk of the store) and then a scrub: every key read back and checked (`g`). Core 0 runs it between polls of the
+/// model job.
+#[cfg(all(feature = "cm5", feature = "walkrow"))]
+pub mod walk {
+    use super::*;
+    /// Blocks of data the walk covers (the exerciser opens 4096 blocks at most).
+    pub const KEYS: u64 = 1500;
+    const NOW: u64 = 950_000;
+    pub struct Walk {
+        vol: EmmcVol,
+    }
+    /// What one walk did: (passed, block reads).
+    pub type One = (bool, u32);
+    impl Walk {
+        /// Format the volume and fill it; Err names the step that failed.
+        pub fn open() -> Result<Walk, &'static str> {
+            let mut vol = EmmcVol::open()?.ok_or("no storage volume (MBR type 0xDD)")?;
+            host().budget_us = BUDGET_US;
+            let _ = engine_ask(&mut vol, b"P", NOW);
+            if engine_ask(&mut vol, b"f", NOW).1 != 0 {
+                return Err("format refused");
+            }
+            let mut free = 0u64;
+            for k in 0..KEYS {
+                let x = engine_ask(&mut vol, &engine_key(b'p', k, (k as u8) | 1), NOW);
+                if x.1 != 0 {
+                    arch_aarch64::_print(format_args!("   [stor-walk] put of key {} refused: tag {} status {} (free after the last reclaim: {})\n", k, x.0, x.1, free));
+                    return Err("a put was refused");
+                }
+                // a commit every 48 puts (the engine's write queue holds 64 blocks; metal 2026-12-16: every 250 was
+                // refused), then a reclaim: each commit leaves the previous map behind, and without a reclaim the
+                // fill ran out of space at key 314 (metal 2026-12-17, status 13 = full)
+                if k % 48 == 47 {
+                    if engine_ask(&mut vol, b"c", NOW).1 != 0 {
+                        return Err("a commit was refused");
+                    }
+                    let r = engine_ask(&mut vol, b"r", NOW);
+                    if r.1 != 0 {
+                        return Err("a reclaim was refused");
+                    }
+                    free = r.2[0];
+                }
+            }
+            if engine_ask(&mut vol, b"c", NOW).1 != 0 {
+                return Err("the last commit was refused");
+            }
+            Ok(Walk { vol })
+        }
+        /// One walk: a reclaim, then every key read back with its own fill.
+        pub fn once(&mut self) -> One {
+            let r0 = self.vol.reads;
+            let mut ok = {
+                let a = engine_ask(&mut self.vol, b"r", NOW);
+                a.0 == b'r' && a.1 == 0
+            };
+            for k in 0..KEYS {
+                let g = engine_ask(&mut self.vol, &engine_key(b'g', k, 0), NOW);
+                ok &= g.2 == [1, (k & 0xFF) | 1, 1, 0];
+            }
+            (ok, self.vol.reads - r0)
+        }
+        pub fn close(mut self) {
+            self.vol.dev.revoke_store();
+        }
+    }
 }

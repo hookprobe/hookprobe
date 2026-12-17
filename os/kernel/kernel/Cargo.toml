@@ -397,6 +397,10 @@ shedmid = ["modeltwo", "soctemp-fake"]
 # BENCH ONLY (multicore plan M2.4): [P-model-heat], back-to-back engine jobs on three cores with the REAL SoC sensor
 # read every 10 s; the helpers follow the budget. Do not combine with `soctemp-fake`.
 heatrow = ["modeltwo", "soctemp"]
+# BENCH ONLY (the Conductor and Neuro, 2026-12-16): [P-model-walk], the explainer's reference job idle, then while core 0
+# walks the eMMC storage volume (reclaim + scrub of every block), then idle again; the SoC temperature, the ARM clock
+# (set and measured) and the firmware's throttle bits beside each. Needs the storage volume (MBR type 0xDD) and p3.
+walkrow = ["enginepair", "prof", "soctemp", "storsvc", "arch-aarch64/p15-write"]
 # BENCH ONLY (Conductor, sync note 2026-12-07 00:50): the engine image and the gate goldens built with the Conductor's
 # experimental 15-bit attention scores, for one timing row. It changes the numbers of both matrix products.
 attn15 = ["modelreal"]
