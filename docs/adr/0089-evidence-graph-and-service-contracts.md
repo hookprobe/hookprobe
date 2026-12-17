@@ -1,9 +1,13 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0089 — One evidence graph with stated evidence classes, and service contracts in the supervisor
 
-**Status:** 🟡 **Proposed 2026-12-17.** Nothing here is accepted or authorised until the operator merges a
-change to this line. **Amendment A1 (below): 🟡 Proposed 2026-12-17**; it corrects D3 as HomePods asked and
-adjusts one line of D1. It follows two pieces of evidence, both merged the same day: the K-NIR research report
+**Status:** ✅ **Accepted by the operator 2026-12-17** (proposed the same day, #2588), with **Amendment A1
+(below): ✅ Accepted by the operator 2026-12-17** (#2602, #2609), which corrects D3 as HomePods asked and
+adjusts one line of D1. The acceptance is in force when the operator merges the change that carries this
+line. **Scope of acceptance:** D1 to D10 as amended by A1, and open item 6 (the bench work on KN-1 to KN-4
+and KN-7 continues). Not decided by it: the budget's numbers until they are measured (D5), the list of label
+reasons (open item 3) and the D3FEND naming question (open item 4). It authorises nothing in the shipping
+image: D10's rule stands, bench-gated until the REL-05 soak. It follows two pieces of evidence, both merged the same day: the K-NIR research report
 ([`docs/research/knir-kernel-network-graph-2026-12-17.md`](../research/knir-kernel-network-graph-2026-12-17.md),
 #2580) and HomePods' answer to it
 ([`docs/research/knir-homepods-response-2026-12-17.md`](../research/knir-homepods-response-2026-12-17.md),
@@ -231,6 +235,10 @@ Gates, QEMU first (`os/kernel/validate.sh`), then in the next metal batch:
 
 ## Open (operator decisions)
 
+**State after the acceptance of 2026-12-17:** items 1, 5 and 6 are closed (accepted as written; ownership as
+D4; the bench work continues). Item 2 is accepted as the numbers to measure against and stays open until
+the measurement exists (A1.2 depends on the same measurement). Items 3 and 4 are open.
+
 1. **Accept, amend or reject** D1 to D10.
 2. **The budget (D5).** 1 MiB and a seven-day target, or other numbers to measure against.
 3. **Label reasons (D6).** The closed list, and whether "other" is enough without text.
@@ -243,7 +251,7 @@ Gates, QEMU first (`os/kernel/validate.sh`), then in the next metal batch:
 6. **Whether KN-1 to KN-4 may start on the bench before this ADR is accepted.** They are bench-gated and
    HomePods has accepted them; the ADR's graph half does not constrain them.
 
-## Amendment A1 — `needs` is between probes; the address is the node (🟡 Proposed 2026-12-17)
+## Amendment A1 — `needs` is between probes; the address is the node (✅ Accepted 2026-12-17, #2602, #2609)
 
 ### A1.1 · D3: dependencies are declared between probes, not between rows
 
