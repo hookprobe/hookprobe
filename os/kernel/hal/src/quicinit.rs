@@ -116,9 +116,12 @@ fn derive(version: u32, dcid: &[u8]) -> Keys {
     let k = expand_label(&client, key_l, 16);
     let v = expand_label(&client, iv_l, 12);
     let h = expand_label(&client, hp_l, 16);
-    let mut iv = [0u8; 12];
-    iv.copy_from_slice(&v[..12]);
-    Keys { key: key_schedule(k[..16].try_into().unwrap_or(&[0; 16])), iv, hp: key_schedule(h[..16].try_into().unwrap_or(&[0; 16])) }
+    // Taken straight from the 32-byte HKDF outputs: no zeroed buffer, and no fallback key (an all-zero AES key) on a
+    // path that cannot fail anyway.
+    let iv: [u8; 12] = core::array::from_fn(|i| v[i]);
+    let key: [u8; 16] = core::array::from_fn(|i| k[i]);
+    let hp: [u8; 16] = core::array::from_fn(|i| h[i]);
+    Keys { key: key_schedule(&key), iv, hp: key_schedule(&hp) }
 }
 
 /// GF(2^128) multiplication of GCM (NIST SP 800-38D section 6.3), bit 0 the most significant.
