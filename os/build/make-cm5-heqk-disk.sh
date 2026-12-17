@@ -146,12 +146,19 @@ cp "$FW/cyw43455-sdio-cm5.nvram.txt" "$STAGE/CYW43455.NVR"
 cp "$FW/cyw43455-sdio.clm_blob" "$STAGE/CYW43455.CLM"
 # Guard: a fwfiles image must not contain the firmware (that is the point of the feature); an embedding image
 # must (which also proves this search can find it). Three 64-byte windows of the firmware, searched in the
-# signed slot image.
-FWIN="$(python3 -I - "$FW/cyw43455-sdio.bin" "$BS/heqk8.img" <<'PY'
+# signed slot image. Since Gap H the image embeds the firmware as ONE LZ4 block (arch-aarch64 build.rs writes
+# it as cyw43455-sdio.bin.lz4 in its OUT_DIR), so windows are also taken from that block when the build left
+# one; the count is the larger of the raw and the packed search (fwfiles needs 0 of both).
+FWLZ="$(find "$HEQK/target/factory" -name cyw43455-sdio.bin.lz4 -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)"
+FWIN="$(python3 -I - "$FW/cyw43455-sdio.bin" "$BS/heqk8.img" "$FWLZ" <<'PY'
 import sys
-fw = open(sys.argv[1], "rb").read()
 img = open(sys.argv[2], "rb").read()
-print(sum(1 for q in (1, 2, 3) if fw[len(fw) * q // 4:len(fw) * q // 4 + 64] in img))
+def found(blob):
+    return sum(1 for q in (1, 2, 3) if blob[len(blob) * q // 4:len(blob) * q // 4 + 64] in img)
+n = found(open(sys.argv[1], "rb").read())
+if sys.argv[3]:
+    n = max(n, found(open(sys.argv[3], "rb").read()))
+print(n)
 PY
 )"
 case ",$FEATURES," in

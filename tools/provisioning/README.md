@@ -138,8 +138,10 @@ resume/idempotence; patch safety; OTP refusal.
 
 ## Open items / unverified without hardware
 
-* Serial capture, relay cycling, rpiboot disk discovery, `flash-image.sh` invocation, and patching a real eMMC have
-  **not** been run on metal (only against image files and replayed logs).
+* Run on metal once (bench CM5, 2026-12-16, `RESULT: SHIPPABLE`):
+  `docs/design/metal-evidence/20261216-provision-unit-metal.md`. That run used `flash-image.sh`, the tool's own
+  rpiboot, disk discovery and eMMC patch, and replayed serial logs cut from the bench's capture. The tool's own
+  console reader and `--relay` backend were not used; `reset-verify`, `--mc-url` and `--sign-key` were not run.
 * `qrencode` output parsing is untested here (not installed on the dev host); the built-in encoder is what is tested
   (round-trip decoded through our own reader, plus the ISO RS/format-info known answers). Scan a printed label with a
   phone once on the first real unit.
