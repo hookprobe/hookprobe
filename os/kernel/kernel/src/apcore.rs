@@ -2704,3 +2704,458 @@ pub fn sepdiag_selftest() -> bool {
     ));
     pass
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// G0 step 3 (the last piece): the Wi-Fi queue. It was two rings of locals in the AP loop (`wq` 128 x 1536,
+// the priority lane `pq` 32 x 600), the `wifi_send!` macro and the flush at the end of each iteration; now
+// it is `WifiQ` over a `WifiRadio`, so `[P-apcore-wifiq]` runs the same code on a recording fake. Behaviour
+// is unchanged: control frames (`tx_priority`) go first, the bulk ring keeps order, a head the radio refuses
+// three times with credit available is dropped (metal 2026-11-04: one unsendable frame wedged every delivery).
+
+/// The radio under the Wi-Fi queue (cyw43 on the board).
+pub trait WifiRadio {
+    /// The firmware's data window has room (SDPCM TX credit).
+    fn credit_ok(&self) -> bool;
+    /// Send one frame now; false = refused (no credit, a bus error).
+    fn tx(&mut self, f: &[u8]) -> bool;
+    /// ADR 0067 E1 vectored writes: how many frames one EL0 round trip takes (0 = not built).
+    fn txv_room(&self) -> usize {
+        0
+    }
+    fn txv_push(&mut self, _f: &[u8]) -> bool {
+        false
+    }
+    /// Sends what was pushed; returns how many frames went out, in order.
+    fn txv_commit(&mut self) -> usize {
+        0
+    }
+}
+
+/// Where a frame handed to `WifiQ::send_bulk` went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WifiSent {
+    Sent,
+    Queued,
+    Dropped,
+}
+
+/// The AP's Wi-Fi transmit queue: a priority lane (`PN` frames of up to `PS` bytes) drained before the bulk
+/// ring (`WN` frames of up to `WS` bytes). The board uses `WifiQ<128, 1536, 32, 600>` (a static, in BSS).
+pub struct WifiQ<const WN: usize, const WS: usize, const PN: usize, const PS: usize> {
+    wq: [[u8; WS]; WN],
+    wq_len: [usize; WN],
+    wq_head: usize,
+    wq_n: usize,
+    wq_head_fail: u32,
+    pq: [[u8; PS]; PN],
+    pq_len: [usize; PN],
+    pq_head: usize,
+    pq_n: usize,
+    pq_fail: u32,
+    /// bulk frames queued (not sent at once) / sent from the ring / dropped (full, oversize, radio off,
+    /// refused head, or cleared at a BSS restart) / of those, refused-head drops
+    pub queued: u32,
+    pub flushed: u32,
+    pub dropped: u32,
+    pub head_drop: u32,
+    /// priority lane: sent at once / queued / dropped (lane full or a refused head)
+    pub prio_direct: u32,
+    pub prio_queued: u32,
+    pub prio_dropped: u32,
+    /// credit-stall diagnostics: the last four bulk frames handed to the firmware (dst MAC low 3 bytes, len)
+    sent_ring: [(u32, u16); 4],
+    sent_i: usize,
+}
+
+impl<const WN: usize, const WS: usize, const PN: usize, const PS: usize> WifiQ<WN, WS, PN, PS> {
+    pub const fn new() -> Self {
+        Self {
+            wq: [[0; WS]; WN],
+            wq_len: [0; WN],
+            wq_head: 0,
+            wq_n: 0,
+            wq_head_fail: 0,
+            pq: [[0; PS]; PN],
+            pq_len: [0; PN],
+            pq_head: 0,
+            pq_n: 0,
+            pq_fail: 0,
+            queued: 0,
+            flushed: 0,
+            dropped: 0,
+            head_drop: 0,
+            prio_direct: 0,
+            prio_queued: 0,
+            prio_dropped: 0,
+            sent_ring: [(0, 0); 4],
+            sent_i: 0,
+        }
+    }
+
+    /// Frames waiting in both rings.
+    #[inline]
+    pub fn pending(&self) -> usize {
+        self.wq_n + self.pq_n
+    }
+
+    /// Frames waiting in the bulk ring / the priority lane.
+    #[inline]
+    pub fn bulk_pending(&self) -> usize {
+        self.wq_n
+    }
+
+    #[inline]
+    pub fn prio_pending(&self) -> usize {
+        self.pq_n
+    }
+
+    /// Free slots in the bulk ring (the WAN drain budget is bounded by it).
+    #[inline]
+    pub fn bulk_room(&self) -> usize {
+        WN - self.wq_n
+    }
+
+    /// Send one frame to the Wi-Fi clients: direct when nothing is queued and credit allows, else queued in
+    /// order (control frames in the priority lane); false only if it had to be dropped.
+    #[inline]
+    pub fn send<R: WifiRadio>(&mut self, f: &[u8], r: &mut R) -> bool {
+        if f.len() <= PS && tx_priority(f) {
+            if self.pq_n == 0 && r.credit_ok() && r.tx(f) {
+                self.prio_direct += 1;
+                true
+            } else if self.pq_n < PN {
+                let j = (self.pq_head + self.pq_n) % PN;
+                self.pq[j][..f.len()].copy_from_slice(f);
+                self.pq_len[j] = f.len();
+                self.pq_n += 1;
+                self.prio_queued += 1;
+                true
+            } else {
+                self.prio_dropped += 1;
+                false
+            }
+        } else if self.wq_n == 0 && self.pq_n == 0 && r.credit_ok() && r.tx(f) {
+            true
+        } else {
+            self.push_bulk(f)
+        }
+    }
+
+    /// The WAN-to-Wi-Fi NAT leg: no priority lane, order kept behind anything queued.
+    #[inline]
+    pub fn send_bulk<R: WifiRadio>(&mut self, f: &[u8], r: &mut R) -> WifiSent {
+        if self.wq_n == 0 && self.pq_n == 0 && r.credit_ok() && r.tx(f) {
+            WifiSent::Sent
+        } else if self.push_bulk(f) {
+            WifiSent::Queued
+        } else {
+            WifiSent::Dropped
+        }
+    }
+
+    #[inline]
+    fn push_bulk(&mut self, f: &[u8]) -> bool {
+        if self.wq_n < WN && f.len() <= WS {
+            let j = (self.wq_head + self.wq_n) % WN;
+            self.wq[j][..f.len()].copy_from_slice(f);
+            self.wq_len[j] = f.len();
+            self.wq_n += 1;
+            self.queued += 1;
+            true
+        } else {
+            self.dropped += 1;
+            false
+        }
+    }
+
+    /// One flush: the priority lane first (control traffic never waits behind the bulk ring), then the bulk
+    /// ring, vectored when `vec` and the radio takes more than one frame per round trip, else one by one.
+    /// `round` counts radio writes against `budget` (shared with the caller's other sends this iteration).
+    pub fn flush<R: WifiRadio>(&mut self, r: &mut R, vec: bool, round: &mut i32, budget: i32) {
+        while self.pq_n > 0 && r.credit_ok() && *round < budget {
+            *round += 1;
+            let i = self.pq_head;
+            if r.tx(&self.pq[i][..self.pq_len[i]]) {
+                self.pq_head = (i + 1) % PN;
+                self.pq_n -= 1;
+                self.pq_fail = 0;
+            } else {
+                self.pq_fail += 1;
+                if self.pq_fail >= 3 {
+                    self.pq_head = (i + 1) % PN;
+                    self.pq_n -= 1;
+                    self.prio_dropped += 1;
+                    self.pq_fail = 0;
+                    continue;
+                }
+                break;
+            }
+        }
+        // ADR 0067 E1: up to txv_room() frames per EL0 round trip; frames not sent stay queued (same order)
+        while vec && self.wq_n > 1 && self.pq_n == 0 && *round < budget {
+            let room = r.txv_room().min(self.wq_n).min((budget - *round) as usize);
+            if room < 2 {
+                break;
+            }
+            let mut queued = 0usize;
+            for k in 0..room {
+                let i = (self.wq_head + k) % WN;
+                if !r.txv_push(&self.wq[i][..self.wq_len[i]]) {
+                    break;
+                }
+                queued += 1;
+            }
+            let sent = r.txv_commit();
+            *round += queued.max(1) as i32;
+            for _ in 0..sent.min(self.wq_n) {
+                self.pop_sent();
+            }
+            if sent < queued || queued == 0 {
+                break; // the single-frame path below takes the next frame (and counts its failure)
+            }
+        }
+        while self.wq_n > 0 && self.pq_n == 0 && r.credit_ok() && *round < budget {
+            *round += 1;
+            let i = self.wq_head;
+            if r.tx(&self.wq[i][..self.wq_len[i]]) {
+                self.pop_sent();
+                self.wq_head_fail = 0;
+            } else {
+                // Credit was available, so this is not flow control: the radio refused THIS frame. Retry a few
+                // times (a transient CMD53 error), then drop it: one lost frame, never a wedged queue.
+                self.wq_head_fail += 1;
+                if self.wq_head_fail >= 3 {
+                    self.wq_head = (i + 1) % WN;
+                    self.wq_n -= 1;
+                    self.dropped += 1;
+                    self.head_drop += 1;
+                    self.wq_head_fail = 0;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    #[inline]
+    fn pop_sent(&mut self) {
+        let i = self.wq_head;
+        let w = &self.wq[i];
+        self.sent_ring[self.sent_i % 4] = (u32::from_be_bytes([0, w[3], w[4], w[5]]), self.wq_len[i] as u16);
+        self.sent_i += 1;
+        self.wq_head = (i + 1) % WN;
+        self.wq_n -= 1;
+        self.flushed += 1;
+    }
+
+    /// The stations re-join (BSS restart, heal, degrade): whatever was queued for them is stale; counted as
+    /// dropped.
+    pub fn drop_all(&mut self) {
+        self.dropped += self.pending() as u32;
+        self.discard();
+    }
+
+    /// Forget the queued frames without counting them (a live Wi-Fi reconfiguration: the old BSS's
+    /// deliveries are void).
+    pub fn discard(&mut self) {
+        self.wq_n = 0;
+        self.pq_n = 0;
+    }
+
+    /// Destination MAC of the next frame to go out (priority lane first), for the self-heal sample.
+    pub fn head_mac(&self) -> Option<[u8; 6]> {
+        let s = if self.pq_n > 0 {
+            &self.pq[self.pq_head][..6]
+        } else if self.wq_n > 0 {
+            &self.wq[self.wq_head % WN][..6]
+        } else {
+            return None;
+        };
+        let mut m = [0u8; 6];
+        m.copy_from_slice(s);
+        Some(m)
+    }
+
+    /// The bulk ring's head slot's destination MAC, queued or not (the stall diagnostics ask the firmware
+    /// about that station).
+    pub fn bulk_head_slot_mac(&self) -> [u8; 6] {
+        let mut m = [0u8; 6];
+        m.copy_from_slice(&self.wq[self.wq_head % WN][..6]);
+        m
+    }
+
+    /// The `k`-th queued bulk frame (0 = head), for the stall diagnostics.
+    pub fn bulk_peek(&self, k: usize) -> Option<&[u8]> {
+        (k < self.wq_n).then(|| {
+            let j = (self.wq_head + k) % WN;
+            &self.wq[j][..self.wq_len[j]]
+        })
+    }
+
+    /// The last four bulk frames handed to the firmware, oldest first (dst MAC low 3 bytes, len).
+    pub fn last_sent(&self, k: usize) -> (u32, u16) {
+        self.sent_ring[(self.sent_i + k) % 4]
+    }
+}
+
+/// `[P-apcore-wifiq]` (G0 step 3, the Wi-Fi queue).
+pub fn wifiq_selftest() -> bool {
+    struct Fake {
+        credit: bool,
+        refuse: u32,
+        room: usize,
+        log: [(u8, u16); 64],
+        n: usize,
+        pushed: usize,
+        commit_max: usize,
+    }
+    impl Fake {
+        fn rec(&mut self, f: &[u8]) {
+            if self.n < self.log.len() {
+                self.log[self.n] = (f[5], f.len() as u16);
+                self.n += 1;
+            }
+        }
+        fn tags(&self) -> [u8; 16] {
+            let mut t = [0u8; 16];
+            for (k, e) in self.log[..self.n.min(16)].iter().enumerate() {
+                t[k] = e.0;
+            }
+            t
+        }
+    }
+    impl WifiRadio for Fake {
+        fn credit_ok(&self) -> bool {
+            self.credit
+        }
+        fn tx(&mut self, f: &[u8]) -> bool {
+            if self.refuse > 0 {
+                self.refuse -= 1;
+                return false;
+            }
+            self.rec(f);
+            true
+        }
+        fn txv_room(&self) -> usize {
+            self.room
+        }
+        fn txv_push(&mut self, _f: &[u8]) -> bool {
+            if self.pushed < self.room {
+                self.pushed += 1;
+                true
+            } else {
+                false
+            }
+        }
+        fn txv_commit(&mut self) -> usize {
+            let s = self.pushed.min(self.commit_max);
+            self.pushed = 0;
+            s
+        }
+    }
+    let new_fake = || Fake { credit: true, refuse: 0, room: 0, log: [(0, 0); 64], n: 0, pushed: 0, commit_max: 0 };
+    // frames: a bulk IPv4 TCP segment and an ARP; the tag is the last byte of the destination MAC (`last_sent` reads it)
+    let bulk = |tag: u8| {
+        let mut f = [0u8; 200];
+        f[5] = tag;
+        f[12] = 0x08;
+        f[14] = 0x45;
+        f[16..18].copy_from_slice(&186u16.to_be_bytes());
+        f[23] = 6;
+        f[46] = 0x50;
+        f[47] = 0x18;
+        f[60] = tag;
+        f
+    };
+    let arp = || {
+        let mut f = [0u8; 42];
+        f[12] = 0x08;
+        f[13] = 0x06;
+        f[5] = 0xA0;
+        f
+    };
+    type Q = WifiQ<4, 256, 2, 64>;
+    static mut SQ: Q = Q::new();
+    let q = unsafe { &mut *core::ptr::addr_of_mut!(SQ) };
+    *q = Q::new();
+    let mut r = new_fake();
+    // 1. credit and nothing queued: straight out, nothing queued
+    let direct = q.send(&bulk(1), &mut r) && r.n == 1 && q.pending() == 0 && q.queued == 0;
+    // 2. no credit: four bulk frames queue in order, the fifth is dropped (ring full), an ARP takes the lane
+    r.credit = false;
+    let mut ok = true;
+    for t in 2..=5 {
+        ok &= q.send(&bulk(t), &mut r);
+    }
+    let full = ok && !q.send(&bulk(6), &mut r) && q.dropped == 1 && q.bulk_pending() == 4 && q.bulk_room() == 0;
+    let lane = q.send(&arp(), &mut r) && q.prio_pending() == 1 && q.prio_queued == 1 && q.head_mac() == Some([0, 0, 0, 0, 0, 0xA0]);
+    // 3. a bulk frame never overtakes the queue: credit back, the ring still full, so it is dropped, not sent
+    r.credit = true;
+    let order = q.send_bulk(&bulk(7), &mut r) == WifiSent::Dropped && r.n == 1 && q.dropped == 2;
+    // 4. flush: the ARP first, then the bulk ring in order, bounded by the budget
+    let mut round = 0;
+    q.flush(&mut r, false, &mut round, 3);
+    let first = r.n == 4 && r.log[1].0 == 0xA0 && q.prio_pending() == 0 && q.bulk_pending() == 2 && round == 3;
+    round = 0;
+    q.flush(&mut r, false, &mut round, 8);
+    let rest = r.n == 6 && q.pending() == 0 && q.flushed == 4;
+    // on the air: 1 (direct), the ARP, then 2..5 in order (6 and 7 were dropped at the full ring)
+    let tags = r.tags();
+    let in_order = tags[..6] == [1, 0xA0, 2, 3, 4, 5]
+        && q.last_sent(3).0 == 5 && q.last_sent(2).0 == 4;
+    // 5. a head the radio refuses three times with credit available is dropped, the next frame goes out
+    let _ = q.send(&bulk(8), &mut r); // sent at once
+    r.credit = false;
+    let _ = q.send(&bulk(9), &mut r);
+    let _ = q.send(&bulk(10), &mut r);
+    r.credit = true;
+    r.refuse = 3;
+    let mut tries = 0;
+    while q.bulk_pending() == 2 && tries < 5 {
+        let mut rd = 0;
+        q.flush(&mut r, false, &mut rd, 1);
+        tries += 1;
+    }
+    let refused = q.head_drop == 1 && q.bulk_pending() == 1 && tries == 3 && q.bulk_peek(0).map(|f| f[5]) == Some(10)
+        && q.bulk_head_slot_mac()[5] == 10;
+    let mut rd = 0;
+    q.flush(&mut r, false, &mut rd, 4);
+    let after = q.pending() == 0;
+    // 6. vectored: four queued, the radio takes three per trip and sends two: two leave, two stay in order
+    r.credit = false;
+    for t in 11..=14 {
+        let _ = q.send(&bulk(t), &mut r);
+    }
+    r.credit = true;
+    r.room = 3;
+    r.commit_max = 2;
+    let before = q.flushed;
+    let mut rv = 0;
+    q.flush(&mut r, true, &mut rv, 1); // budget 1: the vectored path needs room for 2, so one single frame
+    let vec_budget = q.flushed == before + 1 && q.bulk_pending() == 3;
+    let mut rv = 0;
+    let n0 = r.n;
+    q.flush(&mut r, true, &mut rv, 4); // vectored: pushes 3, two sent (the fake logs no vectored frame), then one single
+    let vec_ok = q.flushed == before + 4 && q.pending() == 0 && r.n == n0 + 1 && q.last_sent(3).0 == 14;
+    // 7. a BSS restart: queued frames are stale and counted; a live reconfiguration discards uncounted
+    r.credit = false;
+    let _ = q.send(&bulk(15), &mut r);
+    let _ = q.send(&arp(), &mut r);
+    let d0 = q.dropped;
+    q.drop_all();
+    let cleared = q.pending() == 0 && q.dropped == d0 + 2 && q.head_mac().is_none();
+    let _ = q.send(&bulk(16), &mut r);
+    q.discard();
+    let discarded = q.pending() == 0 && q.dropped == d0 + 2;
+    // 8. oversize: a frame larger than a slot is dropped, never truncated
+    let big = [0u8; 300];
+    let oversize = matches!(q.send_bulk(&big, &mut r), WifiSent::Dropped) && q.pending() == 0;
+    let pass = direct && full && lane && order && first && rest && in_order && refused && after && vec_budget && vec_ok
+        && cleared && discarded && oversize;
+    arch_aarch64::_print(format_args!(
+        " [P-apcore-wifiq] {} — G0 step 3: the AP's Wi-Fi queue in apcore: credit + empty queue sends at once={} a full ring drops and counts={} an ARP takes the priority lane={} a bulk frame never overtakes the queue={} the flush sends the lane first, bounded by the budget={} then the bulk ring in order={} order on the air={} a head refused 3 times with credit is dropped, the next one stays={} queue empties={} vectored: budget respected={} partial commit keeps order={} a BSS restart drops and counts={} a live reconfiguration discards={} oversize dropped, never truncated={}\n",
+        if pass { "PASS" } else { "FAIL" },
+        direct, full, lane, order, first, rest, in_order, refused, after, vec_budget, vec_ok, cleared, discarded, oversize
+    ));
+    pass
+}
