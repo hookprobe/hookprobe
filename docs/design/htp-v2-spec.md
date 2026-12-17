@@ -75,9 +75,9 @@ pairing (section 8).
   `os/kernel/htp-noise`. The kernel links it, and so does the device's side
   (`os/conductor/hsp-link`, module `connect`: the initiator). The framing of section 5 is in the crate too
   (`htp_hs`, types 1 and 2; `htp_rec`, type 4 on one key), one copy that both ends call.
-  - `htp_rec` reads and writes on one key and does not follow key epochs. A session whose sender changes key
-    (section 4) is opened with the crate's `RecordRx`, as the G19 tunnel and the device's `Channel` do. A node
-    that opens a device's storage records with `htp_rec` loses the session at the first key change.
+  - `htp_rec::seal` and `open` work on one key and do not follow key epochs, so they are not for an HTP v2
+    session (section 4: rekey is mandatory). The device's `Channel` uses the crate's `RecordTx` and `RecordRx`.
+    Forms of `htp_rec` over those two are HomePods' next step; `Channel` moves onto them when they are on main.
 - **Flood guard (built, `edge.rs`).** Under load, a responder answers msg1 with a stateless cookie (the WireGuard
   and DTLS 1.3 pattern), with a token bucket. A forged or replayed msg1 costs it one keyed MAC, never an ML-KEM
   operation.
@@ -104,7 +104,14 @@ seq = epoch (high 32 bits) ‖ index within the epoch (low 32 bits)
   - The next epoch's key is `REKEY(k) = ENCRYPT(k, 2^64-1, "", 0^32)[0..32]` (Noise section 11.3). It is one-way
     and needs no message.
   - The receiver follows up to 4 epochs ahead, and only on a verified tag. It keeps the previous epoch for 5 s.
+  - **Rekey is mandatory on HTP v2, in both directions** (HomePods, #1815, 2026-12-17 17:10Z). A sender changes
+    key from its first session on, with no capability to wait for. A receiver must use the record layer that
+    follows epochs (`RecordRx` in `htp-noise`); one that stays on the first key loses the session at the
+    first change.
   - The whole session is handshaken again every 24 hours.
+    - The device's side (`hsp_link::connect::Channel`, 2026-12-17): from 23 hours on it says the next session
+      is due; the old one works until the new one is open. At 24 hours it seals nothing more. It still opens
+      what the node had on the way.
 
 ## 5. The outer header (new)
 

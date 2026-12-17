@@ -71,11 +71,14 @@ node. A client shell uses the platform's own interfaces because the system loads
     datagrams by hand from the specification, so it is a second reading of `htp_hs`. The node's records are
     written by `htp-wire` in one test and by the kernel's `htp_rec` in another: each opens the device's and
     the device opens theirs. Not on a real link.
-  - **A node must open a device's records with `RecordRx`, not `htp_rec`.** The device changes key after an
-    hour, 1 GiB or 2^20 records (specification section 4); `htp_rec` stays on the first key and refuses
-    everything after the change. The kernel's storage service is not on a session yet, so nothing is broken
-    today.
-  - Not there: the cookie reply of a node under load, the new handshake every 24 hours.
+  - **A node must open a device's records with `RecordRx`.** The device changes key after an hour, 1 GiB or
+    2^20 records, and the specification makes that mandatory for both ends (section 4; agreed with HomePods
+    2026-12-17). The kernel's storage service is not on a session yet.
+  - **A session lives 24 hours.** `channel.renew_due(now)` turns true an hour before the end (or when the
+    keys are used up): a shell then makes a new `Hello` and moves to the new session when it is open. After
+    24 hours the old one sends nothing, and a command on it fails with "handshake again". A shell that
+    ignores `renew_due` loses nothing stored: an upload resumes on the next session.
+  - Not there: the cookie reply of a node under load (its bytes are not specified yet).
 - **Pairing** (`hsp_link::pairing`, 2026-12-17). `Pairing::scan` reads the QR code; `request` and `keys`
   fetch the node's keys; `hello` begins the first handshake with the code, the device's key and its name.
   - A shell cannot get the node's keys any other way than through the check against the QR code. Keys that

@@ -315,3 +315,48 @@ fn the_kernels_record_functions_and_the_channel_agree() {
     // Only the first epoch: `htp_rec` reads and writes on one key. After the channel's first key change (an hour,
     // 1 GiB or 2^20 records, specification section 4) the node must open with `RecordRx`, as the G19 tunnel does.
 }
+
+/// A session lives 24 hours: the device is told an hour before, goes on working until the end, and then seals
+/// nothing. The node here opens with the record layer that follows key changes, as the specification requires.
+#[test]
+fn a_session_ends_after_24_hours_and_says_so_an_hour_before() {
+    use hsp_link::connect::{RENEW_MS, SESSION_MS};
+    use htp_noise::{RecordTx, RekeyPolicy};
+    let (dev, node) = (identity(1), node_static(0x20));
+    let mut hello = Hello::new(&dev, &node.public(), &mut entropy(3), DEVICE, b"").unwrap();
+    let (answer, session, _) = respond_noise(&node, &dev, &hello_datagrams(&hello), b"").unwrap();
+    let mut channel = None;
+    for d in &answer {
+        channel = hello.receive(1_000, d, &mut []).unwrap();
+    }
+    let mut device = channel.unwrap().0.storage();
+    let (mut node_rx, mut node_tx) = (session.recv.into_record_rx(), RecordTx::new(session.send.clone(), 1_000, RekeyPolicy::DEFAULT));
+    node_tx.arm();
+    let (mut out, mut reply, mut plain) = ([0u8; DATAGRAM_MAX], [0u8; 64], [0u8; 64]);
+    // The node opens a keepalive of the device's at `now`: a record of one byte, 0.
+    let mut heard = |device: &mut Remote<Channel>, now: i64| -> Result<bool, remote::Error> {
+        let Some(n) = device.send(now, &[], &mut out)? else { return Ok(false) };
+        Ok(node_rx.open(&out[..HEADER], &out[HEADER..n], &mut plain, now) == Ok(1) && plain[0] == 0)
+    };
+    // The session was opened at 1,000 ms; its age counts from there.
+    assert!(!device.session().renew_due(1_000 + RENEW_MS - 1));
+    assert_eq!(heard(&mut device, 1_000 + RENEW_MS - 1), Ok(true));
+    // Due: the old session still works, across the key changes of 23 hours.
+    assert!(device.session().renew_due(1_000 + RENEW_MS) && !device.session().ended(1_000 + RENEW_MS));
+    assert_eq!(heard(&mut device, 1_000 + RENEW_MS + 30_000), Ok(true));
+    assert_eq!(heard(&mut device, 1_000 + SESSION_MS - 1), Ok(true));
+    // Over: nothing more is sealed, a keepalive or a command.
+    assert!(device.session().ended(1_000 + SESSION_MS));
+    assert_eq!(heard(&mut device, 1_000 + SESSION_MS + 30_000), Err(remote::Error::Record(htp_wire::Error::Exhausted)));
+    device.begin(4, 4).unwrap();
+    assert_eq!(device.send(1_000 + SESSION_MS + 30_000, b"late", &mut out), Err(remote::Error::Record(htp_wire::Error::Exhausted)));
+    // What the node still had on the way is opened: an answer is not lost to the hour of the clock.
+    let mut head = [0u8; HEADER];
+    Header { kind: Kind::Transport, index: DEVICE }.encode(&mut head);
+    let mut d = [0u8; 64];
+    d[..HEADER].copy_from_slice(&head);
+    let n = HEADER + node_tx.seal(&head, &[2, 0xa0], &mut d[HEADER..], 1_000 + SESSION_MS).unwrap();
+    assert_eq!(device.receive(1_000 + SESSION_MS + 30_000, &mut d[..n], &mut reply, &mut out).unwrap().event, Event::Control(&[0xa0]));
+    // A clock that went back does not make the session new again, nor end it.
+    assert!(!device.session().renew_due(0) && !device.session().ended(i64::MIN));
+}
