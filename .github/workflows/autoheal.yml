@@ -316,6 +316,15 @@ jobs:
         with:
           name: autofix-patch
           path: ${{ runner.temp }}/patch
+      # The heal evaluation fixture (ADR 0084 D7; docs/factory/README.md, "The heal evaluation fixture") and its seeded
+      # case, copied out BEFORE the patch is applied, as the guard is: what judges a heal of the case is the default
+      # branch's. It reads the patched tree as data (git) and executes nothing from it.
+      - id: evalcopy
+        name: Trusted heal evaluation fixture (copied out BEFORE the patch is applied)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trusted/eval"
+          cp -R tools/factory/eval/heal.py tools/factory/eval/heal_case "$RUNNER_TEMP/trusted/eval/"
       - id: guard
         name: Trusted guard (copied out BEFORE the patch is applied)
         run: |
@@ -341,6 +350,37 @@ jobs:
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"
           python3 -I "$TT" emit --job judge --kind heal --name guard.checked --outcome "$GUARD_OUTCOME" \
             --actor guard:autofix_guard --input "$P" --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out"
+      # The fixture judges a heal of its seeded case only (BASE holds the case's bytes); for any other heal it says
+      # so (exit 3) and nothing is recorded. Exit 4 = a check failed (scope, oracle, fixed): the job fails and nothing
+      # is re-gated, reviewed or proposed; any other non-zero exit = no verdict (flaky, timeout, tool error).
+      - id: eval
+        name: The heal evaluation fixture (trusted copy) judges a heal of its seeded case
+        if: always() && steps.evalcopy.outcome == 'success' && steps.guard.outputs.base != ''
+        env:
+          JUDGED_BASE: ${{ steps.guard.outputs.base }}
+        run: |
+          rc=0
+          python3 -I "$RUNNER_TEMP/trusted/eval/heal.py" --base "$JUDGED_BASE" --head HEAD --root . --json \
+            > "$RUNNER_TEMP/eval.json" || rc=$?
+          cat "$RUNNER_TEMP/eval.json"
+          if [ "$rc" = 3 ]; then echo "case=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "case=true" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      # A heal of the case: gate.ran, actor gate:eval:heal, with the patch and the fixture's identity (the digests of
+      # the trusted copies that judged it) and each check's verdict. readiness.py reads it as the heal type's evidence.
+      - name: "Trace: what the heal evaluation fixture said (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          EVAL_CASE: ${{ steps.eval.outputs.case }}
+          EVAL_OUTCOME: ${{ steps.eval.outcome }}
+        run: |
+          if [ "$EVAL_CASE" != true ]; then echo "not the heal fixture's case: nothing to record"; exit 0; fi
+          TT="$RUNNER_TEMP/trace-tool/trace.py"; D="$RUNNER_TEMP/trusted/eval"
+          python3 -I "$TT" emit --job judge --kind heal --name gate.ran --outcome "$EVAL_OUTCOME" --actor gate:eval:heal \
+            --input "patch=$RUNNER_TEMP/patch/autofix.patch" --input "fixture=$D/heal.py" \
+            --input "case=$D/heal_case/case.json" --input "seeded=$D/heal_case/heal_canary.rs" --attr gate=eval:heal \
+            --attr substrate=host --attr runner=github-hosted --eval-out "$RUNNER_TEMP/eval.json"
       - name: "Trace: job end (ADR 0085)"
         if: always()
         continue-on-error: true

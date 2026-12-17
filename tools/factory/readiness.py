@@ -26,10 +26,11 @@ A check marked "checked now" (EXPIRY None) is a property of the store computed o
 The state:
     Blocked     a `failed` check in security or evidence (the evidence itself cannot be trusted). No task type runs.
     Restricted  any check `missing`, `expired`, or `failed` elsewhere. Only the task types whose OWN evidence is
-                current may run: docs-fix, mc-ui-fix and cleanup each need a live gate.ran of their trusted
-                evaluation fixture (actor gate:eval:<type>, a verdict either way) younger than EXPIRY["type-eval"],
-                and their type file and fixture on disk; heal has no evaluation fixture, so never. "none" when
-                nothing qualifies.
+                current may run: docs-fix, mc-ui-fix, cleanup and heal each need a live gate.ran of their trusted
+                evaluation fixture (actor gate:eval:<type>, a verdict either way; `error` is none) younger than
+                EXPIRY["type-eval"],
+                and their files on disk (type_files: the type file and the fixture; heal, which is autoheal.yml's
+                and has no type file, its fixture and its seeded case). "none" when nothing qualifies.
     Ready       every check current. Every task type may run.
 
 Exit code: 0 Ready, 10 Restricted, 20 Blocked; 2 on bad arguments. A claim job would run `readiness.py check
@@ -79,7 +80,7 @@ EXPIRY = {
     "archive-check": None,         # archive.py verify over the installed archive
     "checkpoint-verify": 45,       # days after the checkpointed month's end (gap A4)
     "human-decision": 30,          # human.merged / human.closed in an archived append.jsonl (gap O5)
-    "approval-binding": 30,        # human.approved with the reviewed commit (phase 10, M7)
+    "approval-binding": 30,        # a person's merge bound to its head: approved it, or its checks passed (M7, A4)
     "metrics-report": 45,          # the monthly factory-metrics issue (gap E5), from its creation
     "heal-loop": 90,               # a heal trace: model.request, then pr.opened (gap E1)
     "recovery-drills": 14,         # drill: trace-upload-lost, review-crash, claim-issue-unreadable,
@@ -116,7 +117,7 @@ DRILL_SETS = {
     "recovery-drills": ("trace-upload-lost", "review-crash", "claim-issue-unreadable", "blocked-overlap-unreadable"),
 }
 TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "heal")
-EVAL_TYPES = ("docs-fix", "mc-ui-fix", "cleanup")   # heal has no trusted evaluation fixture
+EVAL_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "heal")   # every type has a trusted evaluation fixture
 CURRENT, EXPIRED, MISSING, FAILED = "current", "expired", "missing", "failed"
 READY, RESTRICTED, BLOCKED = "Ready", "Restricted", "Blocked"
 EXIT = {READY: 0, RESTRICTED: 10, BLOCKED: 20}
@@ -600,10 +601,29 @@ def check_human_decision(ev: Evidence) -> dict:
 
 
 def check_approval_binding(ev: Evidence) -> dict:
-    best = _newest_live(ev, lambda e, p, tid: e["op"]["name"] == "human.approved"
-                        and (e.get("attrs") or {}).get("commit_id"),
-                        lambda e, p, tid: f"{_ev(e, p)}: commit {str(e['attrs']['commit_id'])[:12]}")
-    return _from_newest(ev, "approval-binding", best, "no human.approved with its reviewed commit (phase 10, M7)")
+    """VAE v1 M7: the newest archived human.merged by a person that states a binding (liveness.m7_binding). Current
+    when it is bound: a person's approval of the merged head (approved_matches_head true) or the person's merge of a
+    head whose required checks passed on it (merged_head_verified true, ADR 0085 A4). Failed when the newest stated
+    merge is not bound (approved X, merged Y; a required check red, missing or finished after the merge): the last
+    patch governance saw was not the patch merged. Missing when no merge states either (a merge archived before
+    M7/A4, no approval and no check result, or a bot's merge)."""
+    best = None
+    for e, p, tid in ev.live():
+        if os.path.basename(p) != "append.jsonl" or e["op"]["name"] != "human.merged":
+            continue
+        state, text = liveness().m7_binding(e)
+        if state is None:
+            continue
+        t = _when(e["time"]["occurred_at"])
+        if not best or t >= best[0]:
+            best = (t, state, f"{_ev(e, p)}: PR #{(e.get('attrs') or {}).get('pr')} {text}")
+    if not best:
+        return _res("approval-binding", MISSING, note="no archived human.merged by a person states "
+                    "approved_matches_head or merged_head_verified (phase 10, M7; ADR 0085 A4)")
+    if not best[1]:
+        return _res("approval-binding", FAILED, best[2] + ": the newest merge is not bound to the patch it merged",
+                    best[0], ev.now)
+    return _res("approval-binding", CURRENT, best[2], best[0], ev.now)
 
 
 def check_metrics_report(ev: Evidence) -> dict:
@@ -754,16 +774,26 @@ CHECKS = {
 
 
 # ---------------------------------------------------------------- task types under Restricted
+def type_files(ev: Evidence, t: str) -> list:
+    """The files a task type's evidence needs on disk. A factory.yml type: its type file and its fixture. heal is
+    autoheal.yml's and has no type file (a types/heal.json would make `factory:heal` a label factory.yml claims): its
+    fixture (eval/heal.py) and the seeded case it judges (eval/heal_case/case.json)."""
+    fixture = os.path.join(ev.eval_dir, t.replace("-", "_") + ".py")
+    if t == "heal":
+        return [fixture, os.path.join(ev.eval_dir, "heal_case", "case.json")]
+    return [os.path.join(ev.types_dir, f"{t}.json"), fixture]
+
+
 def type_evidence(ev: Evidence) -> dict:
     """Per task type: may it run under Restricted, and why. Its own evidence: the newest live gate.ran of its
     trusted evaluation fixture (actor gate:eval:<type>, status ok or failed: a verdict either way shows the fixture
-    judging), younger than EXPIRY["type-eval"], and its type file and fixture on disk."""
+    judging; attrs.verdict `error`, a fixture that reached no verdict, never counts), younger than EXPIRY["type-eval"], and its files on disk (type_files)."""
     out = {}
     for t in TASK_TYPES:
         if t not in EVAL_TYPES:
             out[t] = {"allowed": False, "why": "no trusted evaluation fixture (autoheal.yml has none)"}
             continue
-        files = [os.path.join(ev.types_dir, f"{t}.json"), os.path.join(ev.eval_dir, t.replace("-", "_") + ".py")]
+        files = type_files(ev, t)
         absent = [_rel(f) for f in files if not os.path.isfile(f)]
         if absent:
             out[t] = {"allowed": False, "why": "not on disk: " + ", ".join(absent)}
@@ -771,6 +801,7 @@ def type_evidence(ev: Evidence) -> dict:
         gate = f"eval:{t}"
         best = _newest_live(ev, lambda e, p, tid: e["op"]["name"] == "gate.ran"
                             and e["op"]["status"] in ("ok", "failed")
+                            and (e.get("attrs") or {}).get("verdict") != "error"   # no verdict: the fixture crashed
                             and gate in (str((e.get("attrs") or {}).get("gate") or ""),
                                          str(e["actor"].get("id") or "")),
                             lambda e, p, tid: f"{_ev(e, p)}: {e['op']['status']} (job {e['producer']})")

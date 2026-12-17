@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "name": "heal-canary",
+  "description": "The seeded known failure of the heal evaluation fixture: the phase 15 heal canary (tools/factory/heal-canary.sh). canary_sum subtracts where it must add; the known-correct outcome is that it adds, judged on held-out cases the model never sees.",
+  "subject": "onboarding/enrollment/responder-sim/tests/heal_canary.rs",
+  "seeded": "heal_canary.rs",
+  "function": "canary_sum",
+  "params": ["a", "b"],
+  "int": "u32",
+  "cases": [[2, 2, 4], [0, 0, 0], [1, 2, 3], [7, 0, 7], [0, 7, 7], [40000, 25000, 65000], [123456, 654321, 777777],
+            [2147483647, 2147483648, 4294967295]],
+  "allow": ["onboarding/enrollment/responder-sim/tests/heal_canary.rs"]
+}

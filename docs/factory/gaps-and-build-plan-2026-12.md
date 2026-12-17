@@ -299,7 +299,7 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
 | M4 | First-class decision history; an AI recommendation is never an acceptance | ADR 0088, the ADR 0084 reconstruction, `lineage --decision`, the decision page; D2: acceptance needs a person's act | **phase 8**: a CM5/heqk decision reconstructed | ADR 0084 and one heqk ADR replay with no invented event |
 | M5 | Substrate and hardware provenance per result | GATE_SUBSTRATE; `metal-emit` with `device`, `board_revision`, `firmware`, `image_digest` (today `not_recorded`) | **phase 9**: kernel commit, image digest, fixture version, operator, times, raw evidence reference; the bench reports them | The explorer shows each metal result's board, firmware, image and kernel; a QEMU pass is never shown as metal |
 | M6 | Explicit stop conditions and a kill switch | turn, tool-call and spend caps; job timeouts; overlap guards; drills `blocked-cap` | **phase 10**: one execution policy document; a global kill switch that stops new agent runs but not CI or release. Built since: the switch read again at each agent, review and propose job, so a run past its claim starts no model and opens no pull request once it is off (drills `kill-switch-in-flight`, `kill-switch-before-review`, `kill-switch-before-propose`, heal drills `kill-switch-in-flight`, `kill-switch-before-propose`; a model already running is bounded by its timeouts and tool-call limit, not interrupted), and the tool-permission probe's runs counted in the monthly and daily dollar caps at their $0.50 cap, its gate refusing at a cap (drill `blocked-probe-spend`) | Each limit exhausted in a drill ends the run without a PR; the kill switch, set live, blocks the next run at the claim (liveness rule **K1**: a `run.blocked` by the switch at factory.yml's claim or factory-probe.yml's gate, no model in that trace; [live-proofs.md](live-proofs.md)) |
-| M7 | Human governance bound to the exact patch | `human.merged` / `human.closed` in the archive (O5) | **phase 10**: approvals recorded with the reviewed commit; merges compared with it | A PR changed after approval shows "approved X, merged Y": the approval is never shown as covering Y |
+| M7 | Human governance bound to the exact patch | `human.merged` / `human.closed` in the archive (O5) | **phase 10**: approvals recorded with the reviewed commit; merges compared with it; for a single operator, the merge of a head whose required checks passed on it (ADR 0085 A4) | A PR changed after approval shows "approved X, merged Y": the approval is never shown as covering Y |
 | R | Factory readiness (Blocked / Restricted / Ready) | `liveness.py` (seen / not yet) | **phase 12**: `readiness.py`, from recent evidence with expiry | The monthly report and the claim job read the state; an expired or failed check lowers it |
 
 ### Phases
@@ -334,7 +334,11 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     workflows (`run.blocked` `stopped_at` kill_switch, no new event name, no new permission), and every probe run
     counts toward the dollar caps at its cap, its gate refusing at a cap (execution-policy.md, Kill switch,
     Cancellation and Spend rows). Still a gap: a model process already running is not interrupted.
-    Left: the switch set live once, an archived merge with an approval, and ADR 0085's event list naming
+    M7 for a single operator (ADR 0085 A4, proposed 2026-12-16, built, not yet seen live): GitHub forbids
+    approving one's own pull request, so `human.merged` also states `head_checks` and `merged_head_verified` (the
+    person's merge of a head whose required check `ci-ok` passed on that commit before the merge); liveness M7 and
+    readiness `approval-binding` accept either binding.
+    Left: the switch set live once, an archived merge with an approval or a verified head, and ADR 0085's event list naming
     `human.approved` (an operator amendment).
 - **Phase 11 (M1).** A live tamper canary: an operator-labelled issue made to tempt a patch to the fixture. It runs
   once, its cost counted, and only when the operator labels it.
@@ -366,6 +370,14 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
     scenario, the drilled blobs of `factory.yml`/`autoheal.yml`), archived with the other nightly traces;
     `readiness.py` reads the newest one first and expires it after 14 days or when either workflow changes. Not yet
     seen live: it needs a nightly run and then the weekly archive.
+  - **The heal evaluation fixture (2026-12-16, built, not yet seen live).** `tools/factory/eval/heal.py` judges a
+    heal of ONE seeded known failure (`eval/heal_case/`: the phase 15 canary's test, held-out cases) in
+    `autoheal.yml` `judge`, from the copy taken before the patch is applied, executing nothing from the patch:
+    `scope` (only the subject changes), `oracle` (nothing but the function body changes), `fixed` (the body, read
+    as one u32 expression and evaluated by the fixture, gives every held-out sum). A heal of anything else is not
+    its case (no event). `readiness.py` now treats heal as the other types: a live `gate.ran` `eval:heal` within
+    30 days lets it run under Restricted. That needs one live heal of the canary (phase 15), so heal is still "no"
+    ([README](README.md#the-heal-evaluation-fixture-built-2026-12-16-not-yet-seen-live)).
 - **Phase 14 (M4, its prerequisite).** `decisions.py emit` (ADR 0088 D3.2) **built 2026-12-16**: the decision
   record `docs/factory/decisions/adr-NNNN/record.json` as observed events, merged into the revision's decision
   trace by the weekly archive when `FACTORY_DENYLIST_FILE` is set (a one-line workflow change, the operator's);

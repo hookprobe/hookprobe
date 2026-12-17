@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FACTORY)
@@ -25,6 +26,9 @@ EVAL = {t: ev("gate.ran", actor={"kind": "gate", "id": f"eval:{t}"},
         for t in R.EVAL_TYPES}
 ALL_SCENARIOS = sorted({n for names in R.DRILL_SETS.values() for n in names} | {"success"})
 REAL_DECISION = os.path.join(R.DECISIONS, "adr-0084", "trace.jsonl")
+HEAD = "a" * 40
+VERIFIED = {"head_commit": HEAD, "approved_commit": None, "approved_matches_head": None,
+            "head_checks": {"ci-ok": "success"}, "merged_head_verified": True}
 
 
 class FakeGh:
@@ -57,9 +61,10 @@ class Base(unittest.TestCase):
         self.evals = os.path.join(self.tmp, "eval")
         for d in (self.archive, self.decisions, self.types, self.evals):
             os.makedirs(d)
+        os.makedirs(os.path.join(self.evals, "heal_case"))
         for t in R.EVAL_TYPES:
-            open(os.path.join(self.types, f"{t}.json"), "w").close()
-            open(os.path.join(self.evals, t.replace("-", "_") + ".py"), "w").close()
+            for f in R.type_files(SimpleNamespace(types_dir=self.types, eval_dir=self.evals), t):
+                open(f, "w").close()
         self.n = 100
         self.drill_log = None
         self.verify_rc = None
@@ -127,7 +132,8 @@ class Base(unittest.TestCase):
                           .job("record", [ev("run.ended", attrs={"reason": "draft pull request opened"})]))
         b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
                                             attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
-        write_append(self.archived(b), b)
+        # VAE v1 M7 / ADR 0085 A4: the person's merge of a head whose required checks passed on it
+        write_append(self.archived(b), b, **VERIFIED)
         self.archived(self.build().job("claim", [ev("run.blocked", "blocked",
                                                     attrs={"reason": "kill switch: FACTORY_STOP is set"})]))
         self.archived(self.build(kind="heal", typ="gate-heal", corr="signature:build-0123456789ab")
@@ -170,9 +176,8 @@ class Base(unittest.TestCase):
         return R.Online(REPO, gh=FakeGh(**kw))
 
     def ready_checks(self):
-        """approval-binding needs human.approved (phase 10, not yet in the trace vocabulary): stubbed here only."""
-        return dict(R.CHECKS, **{"approval-binding": lambda ev: R._res(
-            "approval-binding", R.CURRENT, "stub: human.approved, commit abc", NOW, NOW)})
+        """Every check as shipped (approval-binding reads the verified merge full() archives; no stub)."""
+        return R.CHECKS
 
 
 class States(Base):
@@ -339,7 +344,7 @@ class Expiry(Base):
         self.assertEqual(self.status(r, "evaluator-isolation")["status"], R.MISSING)
         types = r["task_types"]
         self.assertEqual([t for t, v in types.items() if v["allowed"]], ["docs-fix", "mc-ui-fix", "cleanup"])
-        self.assertIn("no trusted evaluation fixture", types["heal"]["why"])
+        self.assertEqual(types["heal"]["why"], "no live gate.ran of eval:heal")
 
     def test_drill_log_expires_after_14_days(self):
         self.drill(mtime=NOW - datetime.timedelta(days=15))
@@ -370,6 +375,72 @@ class Expiry(Base):
         self.archived(self.build(typ="cleanup").job("judge", [GUARD, EVAL["cleanup"]]))
         os.unlink(os.path.join(self.evals, "cleanup.py"))
         self.assertFalse(self.result()["task_types"]["cleanup"]["allowed"])
+
+    # -- heal: its trusted evaluation fixture (tools/factory/eval/heal.py) on its seeded case, in autoheal's judge
+    def heal_run(self, *jobs):
+        b = self.build(kind="heal", typ="gate-heal", corr="signature:test-0123456789ab")
+        for name, events in jobs:
+            b.job(name, events)
+        return self.archived(b)
+
+    def test_heal_runs_on_a_live_eval_heal_verdict_either_way(self):
+        self.assertFalse(self.result()["task_types"]["heal"]["allowed"])
+        for status, verdict in (("ok", "pass"), ("failed", "rejected")):
+            with self.subTest(status):
+                d = self.heal_run(("agent", [MODEL_REQ]), ("judge", [GUARD, ev(
+                    "gate.ran", status, actor={"kind": "gate", "id": "eval:heal"},
+                    attrs={"gate": "eval:heal", "substrate": "host", "verdict": verdict}, ins=[PATCH])]),
+                    ("regate", [G0]))
+                h = self.result()["task_types"]["heal"]
+                self.assertTrue(h["allowed"], h)
+                self.assertIn(f": {status} (job judge); expires 2027-01-19", h["why"])
+                shutil.rmtree(d)
+
+    def test_heal_without_its_fixture_or_its_case_on_disk_never_runs(self):
+        self.heal_run(("judge", [GUARD, EVAL["heal"]]))
+        self.assertTrue(self.result()["task_types"]["heal"]["allowed"])
+        self.assertFalse(os.path.exists(os.path.join(self.types, "heal.json")))   # heal has no type file
+        for rel in ("heal_case/case.json", "heal.py"):
+            os.unlink(os.path.join(self.evals, rel))
+            h = self.result()["task_types"]["heal"]
+            self.assertFalse(h["allowed"])
+            self.assertIn(rel, h["why"])
+
+    def test_heal_needs_its_own_fixture_not_another_gate(self):
+        # the red gate re-run in regate, and another type's fixture, are not heal's evidence
+        self.heal_run(("agent", [MODEL_REQ]), ("judge", [GUARD]), ("regate", [G0]))
+        self.archived(self.build(typ="docs-fix").job("judge", [GUARD, EVAL["docs-fix"]]))
+        r = self.result()
+        self.assertEqual(r["task_types"]["heal"], {"allowed": False, "why": "no live gate.ran of eval:heal"})
+        self.assertTrue(r["task_types"]["docs-fix"]["allowed"])
+
+    def test_a_fixture_that_reached_no_verdict_is_not_evidence_for_any_type(self):
+        # trace.eval_verdicts: a fixture that crashed or timed out is verdict `error` (step status failed)
+        for t in R.EVAL_TYPES:
+            with self.subTest(t):
+                crashed = ev("gate.ran", "failed", actor={"kind": "gate", "id": f"eval:{t}"},
+                             attrs={"gate": f"eval:{t}", "substrate": "host", "verdict": "error"}, ins=[PATCH])
+                d = self.archived(self.build(typ=t).job("judge", [GUARD, crashed]))
+                self.assertEqual(self.result()["task_types"][t], {"allowed": False, "why": f"no live gate.ran of eval:{t}"})
+                b = self.build(typ=t).job("judge", [GUARD, EVAL[t]])
+                b.t += datetime.timedelta(hours=1)
+                ok = self.archived(b)
+                self.archived(self.build(typ=t).job("judge", [GUARD, crashed]))   # a newer crash hides nothing
+                self.assertTrue(self.result()["task_types"][t]["allowed"])
+                shutil.rmtree(d)
+                shutil.rmtree(ok)
+
+    def test_heal_allowance_expires(self):
+        self.heal_run(("judge", [GUARD, EVAL["heal"]]))
+        h = self.result(now=NOW + datetime.timedelta(days=31))["task_types"]["heal"]
+        self.assertFalse(h["allowed"])
+        self.assertIn("expired 2027-01-19", h["why"])
+
+    def test_heal_under_blocked_never_runs(self):
+        self.heal_run(("regate", [G0]), ("judge", [GUARD, EVAL["heal"]]))   # regate before the judge: S1 failed
+        r = self.result()
+        self.assertEqual(r["state"], R.BLOCKED)
+        self.assertFalse(r["task_types"]["heal"]["allowed"])
 
     def test_metal_without_provenance_is_missing(self):
         self.metal(firmware=None, image_digest=None)
@@ -541,6 +612,52 @@ class DrillTrace(Base):
         self.assertEqual(c["status"], R.CURRENT)
         self.assertIn("drill trace", c["evidence"])
 
+
+
+class ApprovalBinding(Base):
+    """VAE v1 M7, ADR 0085 A4: approval-binding from the newest archived merge by a person that states a binding."""
+    def merge(self, at="2026-12-21T09:00:00Z", actor=None, **attrs):
+        b = self.build().job("propose", [ev("pr.opened", actor={"kind": "bot", "id": "github-actions"},
+                                            attrs={"url": "https://github.com/o/r/pull/9"}, ins=[PATCH])])
+        write_append(self.archived(b), b, actor=actor, at=at, **attrs)
+
+    def check(self, now=NOW):
+        return R.check_approval_binding(self.evidence(now))
+
+    def test_a_verified_head_is_current(self):
+        self.merge(**VERIFIED)
+        c = self.check()
+        self.assertEqual(c["status"], R.CURRENT, c)
+        self.assertIn("merged_head_verified true", c["evidence"])
+        self.assertIn("ADR 0085 A4", c["evidence"])
+        self.assertEqual(self.check(NOW + datetime.timedelta(days=31))["status"], R.EXPIRED)
+
+    def test_an_approval_of_the_head_is_current(self):
+        self.merge(head_commit=HEAD, approved_commit=HEAD, approved_matches_head=True)
+        c = self.check()
+        self.assertEqual(c["status"], R.CURRENT, c)
+        self.assertIn("approved_matches_head true", c["evidence"])
+
+    def test_either_binding_is_enough(self):
+        # approved an earlier commit, but the merged head's required checks passed: bound by the merge
+        self.merge(head_commit=HEAD, approved_commit="b" * 40, approved_matches_head=False,
+                   head_checks={"ci-ok": "success"}, merged_head_verified=True)
+        self.assertEqual(self.check()["status"], R.CURRENT)
+
+    def test_the_newest_unbound_merge_fails(self):
+        self.merge(at="2026-12-20T09:00:00Z", **VERIFIED)
+        self.merge(at="2026-12-21T09:00:00Z", **dict(VERIFIED, head_checks={"ci-ok": "failure"},
+                                                     merged_head_verified=False))
+        c = self.check()
+        self.assertEqual(c["status"], R.FAILED, c)
+        self.assertIn("not bound to the patch it merged", c["evidence"])
+
+    def test_nothing_stated_or_a_bot_is_missing(self):
+        self.merge(head_commit=HEAD, approved_commit=None, approved_matches_head=None, head_checks=None,
+                   merged_head_verified=None)
+        self.merge(actor={"kind": "bot", "id": "github-actions[bot]"}, **VERIFIED)
+        self.merge()                                   # a merge archived before M7 and A4
+        self.assertEqual(self.check()["status"], R.MISSING)
 
 if __name__ == "__main__":
     unittest.main()

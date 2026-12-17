@@ -21,6 +21,7 @@ this page does not replace them.
 | 8 | Phase 13: tool-permission probe | operator | not run | liveness S3 **seen**; readiness `tool-confinement` current |
 | 9 | Phase 11: tamper canary | operator | not run | liveness M1 **seen**; readiness `tamper-canary` current |
 | 10 | Phase 15: review the canary-branch change, then the heal drill | operator + engineering | change not yet reviewed | the gated change merged, then a drill whose trace shows all ten steps |
+| 11 | M7 for a single operator: the binding is the person's merge of a verified head | operator (ADR) | proposed: ADR 0085 A4; built (archive `head_checks`, `merged_head_verified`) | A4 merged; then a merged pull request archived with `merged_head_verified` stated: liveness M7 **seen**, readiness `approval-binding` current |
 
 ## 1–3. The checkpoint key and December
 

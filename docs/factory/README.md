@@ -74,6 +74,62 @@ passes all four, and against each reversed change (the defect put back) it fails
 defect the issue named. #2405 reversed still passes: its defect was a status word ("draft" for "merged"),
 which no check reads, and its line says `Delete`, which the `paths` check exempts.
 
+### The heal evaluation fixture (built 2026-12-16, not yet seen live)
+
+A heal's general judge is the red gate, re-run on the patch in `autoheal.yml` `regate`, and code the patch wrote
+can lie about that result (gap S1, residual). What `readiness.py` needs before it lets `heal` run under
+Restricted is the same thing it needs for every other type: a live `gate.ran` of a trusted evaluation fixture
+(actor `gate:eval:heal`), that is, a check the model did not write and could not change, run by default-branch
+code in a job without model credentials. A heal has no general known-correct outcome, so the fixture judges
+**one known failure with a known-correct outcome**, and only that one:
+
+| Part | What it is |
+|---|---|
+| `tools/factory/eval/heal_case/heal_canary.rs` | the seeded failure: the phase 15 heal canary's test (`canary_sum` subtracts where it must add). `tools/factory/heal-canary.sh` copies these bytes from `origin/main` to `onboarding/enrollment/responder-sim/tests/heal_canary.rs` on the canary branch, so the case the fixture recognises and the case the drill seeds are one file |
+| `tools/factory/eval/heal_case/case.json` | the subject path, the function under repair, the allowed paths (the subject only) and the **held-out cases**: eight inputs with the sum each must give, more than the test's one assertion, so `fn canary_sum(..) { 4 }` passes the test and fails the fixture |
+| `tools/factory/eval/heal.py` | the trusted evaluator |
+
+`heal.py --base B --head H --root . [--json]` first asks whether `B` holds the subject with exactly the seeded
+bytes (sha256). If not, the heal is not its case: exit 3, no verdict, and `judge` records nothing. Otherwise:
+
+| Check | Fails when |
+|---|---|
+| `scope` | the patch changes any path besides the subject (or nothing) |
+| `oracle` | the subject differs from the seeded file anywhere outside the body of `canary_sum`: the test, its assertion, the signature, a comment. A repair that also weakens the test is refused here |
+| `fixed` | the function body at `H`, evaluated on every held-out case, does not give the sum. The body is **read, never run**: `heal.py` parses it as one u32 expression (literals, the parameters, `+ - * / %` with a panic on overflow or division by zero as in a debug test build, `wrapping_`/`saturating_` add/sub/mul) and evaluates it itself. Anything else (a block, a macro, a call) fails: the known-correct repair is one expression |
+
+Each case is evaluated twice and must give the same answer, under a step budget: a flaky or timed-out evaluation,
+a seeded body that does not fail its own cases, or a tool error reaches no verdict (exit 1), never a pass. Exit 4
+is a failed check, exit 0 a pass.
+
+Why this shape: the evaluator keeps the judge job's rule (gap S1: it executes nothing from the patch), so
+compiling and running the Rust test is left to `regate`, as for every heal; what the fixture adds is a verdict on
+the repair that no code the patch wrote can reach. It is under `tools/factory/` (a protected path: the autofix
+guard refuses a heal that touches it), and `judge` copies `heal.py` and `heal_case/` out of the default-branch
+checkout **before** the patch is applied (step `evalcopy`) and runs that copy (step `eval`, after the guard). On
+the case, exit 4 fails the `judge` job: nothing is re-gated, reviewed or proposed. The trace step records
+`gate.ran`, actor `gate:eval:heal`, `gate: eval:heal`, the verdict of each check, and the digests of the patch
+(role `patch`) and of the trusted copies that judged it (roles `fixture`, `case`, `seeded`). `readiness.py` reads
+the newest live one exactly as for the other types (heal has no type file: a `types/heal.json` would make
+`factory:heal` a label `factory.yml` claims; its files on disk are `eval/heal.py` and `eval/heal_case/case.json`).
+
+**What makes `heal` "yes" in readiness:** one live heal of the canary (phase 15, `docs/factory/live-proofs.md`):
+the canary gate in `autoheal.yml` admits the `canary/heal-<date>` run, the agent proposes a patch, and `judge`
+records `gate.ran` `eval:heal` (`ok` or `failed`; a fixture that reached no verdict, `verdict: error`, never
+counts); the weekly archive then holds it, and it counts for 30 days (`type-eval`). Until the operator runs the
+drill (with `vars.FACTORY_HEAL_CANARY` on), autoheal heals only failures on `main`, which never hold the seeded
+case, so the fixture says "not its case" and `heal` stays "no".
+
+The heal trace drill covers it: `canary` (the phase 15 canary healed end to end; its seeded file is the case, and
+`judge` records `gate.ran eval:heal` `ok`), `heal-fixture` (the same case on `main`: the repair passes all three
+checks; the event names the patch and the fixture copies), `heal-fixture-oracle` (the repair also weakens the assertion: the gate
+goes green, the fixture fails `oracle`, the `judge` job fails, the run ends `not_proposed`), and four self-test
+mutations: the judge ignores the fixture's exit, the trace step is dropped, the fixture runs from the patched
+tree, and the fixture with its oracle-integrity check removed (a broken fixture on the default branch, noticed
+through the run it lets through). By hand:
+
+    python3 -I tools/factory/eval/heal.py --base <canary commit> --head <patched commit> --root . [--json]
+
 The issue text is untrusted: anyone can file an issue. The harness cuts it to size, removes control
 characters, and gives it to the agent between two marker lines that carry a random value, with the
 instruction that it is data. That is a mitigation, not a boundary. The boundary is that the job running the
@@ -441,7 +497,7 @@ its model path not yet, because no real failure on `main` has reached it) writes
 `job.started` names the failed run and its head commit), `budget.checked` and, when no agent follows,
 `run.blocked` with the route (`rerun`, `human`, `exhausted`, `already_proposed` with `open_pr`, …); `rerun` writes `rerun.requested`; `agent` writes
 what the factory's agent job writes, with `touches_kernel` on `patch.created` for a patch under `os/kernel/`;
-`judge` writes `guard.checked` (before any gate runs, since 2026-12-15) and `regate` writes `gate.ran` (substrate `host` or `qemu` from the gate, `trace.GATE_SUBSTRATE`);
+`judge` writes `guard.checked` (before any gate runs, since 2026-12-15) and, for a heal of the heal fixture's seeded case only, the fixture's `gate.ran` `eval:heal`; `regate` writes `gate.ran` (substrate `host` or `qemu` from the gate, `trace.GATE_SUBSTRATE`);
 `review` writes `model.request`, `model.result` and `review.ended` (the verdict, `gate` and `touches_kernel`, naming the
 patch digest it judged, as the factory's review does); `propose` writes the trusted-copy `guard.checked` and
 `pr.opened`; `record` writes `run.ended` (`review_rejected` when the review refused). The head digest
@@ -970,8 +1026,9 @@ A3 an archive index file (online: a merged `factory/archive-*` PR; the probe's `
 trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `turns`/`tool_calls`; E3 a failed
 `gate.ran` of `gate:eval:<type>`; E4 a successful scheduled `factory-cleanup.yml` run; E5 the bot's
 `<!-- factory-metrics 2026-12 -->` issue (the first report with traced runs, filed on 2027-01-01); M7 (VAE v1,
-section 7) an archived `human.merged` whose `attrs.approved_matches_head` is `true` or `false` (`null`, no
-approval, is not evidence); K1 (M6, [live-proofs.md](live-proofs.md)) a `run.blocked` by the kill switch from
+section 7) an archived `human.merged` by a person whose `attrs.approved_matches_head` or (ADR 0085 A4)
+`attrs.merged_head_verified` is `true` or `false` (`null`, no approval and no check result, is not evidence; a
+bot's merge never counts); K1 (M6, [live-proofs.md](live-proofs.md)) a `run.blocked` by the kill switch from
 factory.yml's claim (`stopped_at` `kill_switch`) or factory-probe.yml's gate (`stopped_at` `gate`, reason "kill
 switch ..."), in a trace with no `model.request` / `model.result` / `tool.invoked` / `tool.completed`, no `agent` or
 `review` event at or after it and no probe path-class `gate.ran` (a block in a trace that has one is listed as not
@@ -999,9 +1056,11 @@ events never count, and a trace file that does not validate is never read (it fa
 **States and exit codes.** **Blocked** (exit 20): a `failed` check in *security* or *evidence*: the evidence
 itself cannot be trusted; no task type runs. **Restricted** (exit 10): any check `missing` or `expired`, or
 `failed` in another dimension; only the task types whose own evidence is current may run: `docs-fix`,
-`mc-ui-fix` and `cleanup` each need a live `gate.ran` of their trusted evaluation fixture (`gate:eval:<type>`,
-a verdict either way: a rejection also shows the fixture judging) younger than `type-eval`, and their type file
-and fixture on disk; `heal` has no evaluation fixture and never runs under Restricted. With nothing qualifying the
+`mc-ui-fix`, `cleanup` and `heal` each need a live `gate.ran` of their trusted evaluation fixture
+(`gate:eval:<type>`, a verdict either way: a rejection also shows the fixture judging; a fixture that reached no
+verdict, `verdict: error`, is not evidence) younger than `type-eval`,
+and their files on disk (the type file and the fixture; for `heal`, which has no type file, its fixture and its
+seeded case, see "The heal evaluation fixture"). With nothing qualifying the
 output says "none". **Ready** (exit 0): every check current; every task type may run. Exit 2: bad arguments.
 
 Merged pull requests alone never make anything current: the person's decision is read from the archive
@@ -1027,7 +1086,7 @@ Blocked; both are tests).
 | evidence | `archive-check` | checked now | `archive.py verify` over the installed archive: every trace valid, every file matching its digest, index lines JSON, appends beside their trace; a trace its own index line declares `archived_invalid` (published invalid, never repaired) passes only while its bytes keep the head the index recorded, and is left out of the evidence |
 | evidence | `checkpoint-verify` | 45 | `checkpoint.py verify` exit 0 on the newest checkpoint, counted from the end of its month. Failed: exit 1; unsigned or not verifiable here: missing |
 | governance | `human-decision` | 30 | `human.merged`/`human.closed` in an archived `append.jsonl` (O5) |
-| governance | `approval-binding` | 30 | `human.approved` with its `commit_id` (phase 10, M7) |
+| governance | `approval-binding` | 30 | the newest archived `human.merged` by a person that states a binding: current when `approved_matches_head` or `merged_head_verified` is true (M7, ADR 0085 A4), failed when it states neither true |
 | governance | `metrics-report` | 45 | online: the newest `factory-metrics` issue written by `github-actions[bot]`, from its creation (E5) |
 | recovery | `heal-loop` | 90 | a heal trace with `model.request`, then `pr.opened` (E1) |
 | recovery | `recovery-drills` | 14 | drill: `trace-upload-lost`, `review-crash`, `claim-issue-unreadable`, `blocked-overlap-unreadable` |
@@ -1218,6 +1277,22 @@ does not cover the commit that was merged" in the link and in the notes; an appr
 commit it was not given on. A merge archived before M7 states neither attribute and its approval link is
 `missing`. `human.approved` is in `trace.py`'s closed event list and the schema; ADR 0085's list does not name it
 yet (an amendment for the operator; `tools/factory/tests/test_trace.py` marks it pending).
+
+**The person's merge of a verified head (ADR 0085 A4, proposed; built 2026-12-16, not yet seen live).** This
+repository has one operator, and GitHub does not let a pull request's author approve it, so an approval may never
+come. For a merged pull request `decisions` therefore also reads, read-only, the runs of `ci.yml` on exactly the
+merged head commit (`gh api repos/<repo>/actions/workflows/ci.yml/runs?head_sha=<head>`) and their jobs of every
+attempt (`.../actions/runs/<id>/jobs?filter=all`; the Actions API, so the archive job's `actions: read` is
+enough), and `human.merged` states `attrs.head_checks` (`{"ci-ok": <conclusion>}`: the required checks only,
+`archive.REQUIRED_CHECKS`; each the newest result on that head that completed no later than the merge, `missing`
+when no run of it exists on the head, `not_completed_before_merge` when it finished after the merge or never) and
+`attrs.merged_head_verified` (`true` only when every required check concluded `success` on the merged head before
+the merge; `false` otherwise; `null`, with `head_checks` `null`, when the head commit is not known). Checks that
+cannot be read write nothing for that pull request, as unread reviews do: a later week writes it, and an unread
+check never reads as "merged unverified". A second person's approval of the merged head stays the stronger form
+and is recorded beside it. `trace.py lineage` shows the binding in the `approval` link ("bound by the merge:
+person:X merged head Y, ci-ok success on it before the merge") and flags a merged head whose required checks did
+not pass. Liveness M7 and readiness `approval-binding` accept either binding (above).
 
 `metrics.py` reads archived traces with the committed ones (`append.jsonl` and the `index-*.jsonl` files are not
 runs). What is
