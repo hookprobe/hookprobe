@@ -39,7 +39,7 @@ back equal; the node's disk holds no byte of the file or of its manifest in the 
 
 | Point | The draft's choice | Why |
 |---|---|---|
-| Where a chunk's tag goes | A sealed chunk is whole blocks: 4 bytes of length, the data, zero padding, all encrypted, then the 16-byte tag | The node stores whole blocks. The node sees a chunk's size in blocks, not bytes |
+| Where a chunk's tag goes | A sealed chunk is whole blocks: 4 bytes of length (**little-endian**, the one number of this format that is; found 2026-12-17, `hsp-vectors.md` section 3), the data, zero padding, all encrypted, then the 16-byte tag | The node stores whole blocks. The node sees a chunk's size in blocks, not bytes |
 | Derivation input | A fixed 40-byte `info`: label, suite, format, use, namespace, object, generation, chunk index | Fixed length, so no two uses give the same bytes. The object is the node's 32-bit number, not a UUID as step 3 says: HSP has no UUID today |
 | Wrapping the object key | ChaCha20-Poly1305 under a key derived from the namespace key, a fresh random 32-byte salt and the place; the clear head (suite, format, epoch) is authenticated with it | A generation uploaded twice (after a failure) with two object keys would otherwise use one key and nonce twice. Not AES-KW, not HPKE: the suite has neither for this step |
 | Truncation | The sealed manifest begins with the number of chunks | A chunk's key binds its index; nothing else would show that the last chunks are missing |
@@ -56,7 +56,7 @@ object key and the salt), keeping keys in a platform key store.
 
 **Tests:** every length around the block edges; one bit changed at every byte of a chunk and of a stored
 manifest; a chunk under another key, index, object, generation or namespace; 9,900 derived keys without a repeat;
-a fixed vector, also computed by a separate script written from RFC 5869 and RFC 8439; the tree against
+a fixed vector, also computed by a separate script written from RFC 5869 and RFC 8439; a whole object (three chunks and the stored manifest) against `hsp-vectors.md`, whose script is kept beside it; the tree against
 Certificate Transparency's published roots for 1 to 8 leaves and against the RFC's recursive definition for every
 count up to 300. Keys are wiped when
 dropped (`zeroize`); that is not tested. Section 8's list is otherwise open.

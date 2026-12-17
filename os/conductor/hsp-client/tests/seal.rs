@@ -282,3 +282,52 @@ fn an_object_is_whole_only_when_every_chunk_opened_in_order() {
     // The wrong namespace key opens nothing.
     assert!(Opening::new(&key(51), &PLACE, &mut stored_with(&good)).is_err());
 }
+
+/// One whole object as it is stored, byte for byte (`docs/storage/hsp-vectors.md`): three chunks (`HookProbe`,
+/// an empty one, 5,000 bytes) and the manifest. The object key is `key(1)`, the namespace key `key(2)`, the salt
+/// bytes 0xa0 to 0xbf, the epoch 7, the place namespace 1, object 42, generation 3.
+///
+/// Computed outside this code (2026-12-17): a script with HKDF from RFC 5869 (it passes A.1) and
+/// ChaCha20-Poly1305 from RFC 8439 (it passes 2.8.2), the layout from `key-management.md` section 2a, the tree
+/// from RFC 9162. A change to any of these bytes is a change of format.
+///
+/// One thing the script did not find alone: a chunk's 4-byte length is little-endian, while every other number
+/// of this format is big-endian, and no document said so. The script first wrote it big-endian and disagreed;
+/// it was set to what the code does, and `key-management.md` now states it. So on that one field the script is
+/// no second opinion.
+#[test]
+fn a_whole_object_is_stored_as_the_vectors_say() {
+    use sha2::Digest;
+    const ROOT: &str = "9d620a95165511d4d328471338d25020e68db7d39d61b5bc64633b5cc767d7cf";
+    const CHUNKS: [(usize, &str); 3] = [
+        (4096, "864b06dc660ed3c7f31c6694278b8fc367f250a71368ec6018e2b593d069f209"),
+        (4096, "ed0fb95dbe893f286ff5764ef3213a78b5ad77eeeba99615af3345d7814c35ec"),
+        (8192, "1ee4c2b85121e2cd9cf6ecff5b35b2ec7ca18d663499a903eb2677f018cf28aa"),
+    ];
+    const MANIFEST: &str = "010100000007a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfb3d3da378582d3bfd6c8eaccc2765d0bc964f69171fbdcd8a86ba402754f6ac1f1ba7a3211785121a941c4ed32fd478e3b883c5816e609d816c739b55a0f402d573ddc80464f692f60a33c273ed91138e5d69e62bd4e43eaa493835d60dfd3b187b30cf0ecbf4d2a00b41a2c49141cf006";
+    let plain = [b"HookProbe".to_vec(), vec![], data(5000)];
+    let mut tree = Tree::new();
+    let mut stored = Vec::new();
+    for (i, (p, (len, hash))) in plain.iter().zip(CHUNKS).enumerate() {
+        tree.chunk(p).unwrap();
+        let s = sealed(&key(1), &PLACE, i as u16, p);
+        assert_eq!((s.len(), hex(&sha2::Sha256::digest(&s))), (len, hash.to_string()), "chunk {i}");
+        stored.push(s);
+    }
+    assert_eq!(hex(&tree.root()), ROOT);
+    let salt: [u8; 32] = core::array::from_fn(|i| 0xa0 + i as u8);
+    let wrap = Wrap { namespace_key: &key(2), epoch: 7, salt: &salt };
+    let mut m = vec![0u8; MANIFEST_OVERHEAD + 15];
+    let n = seal_manifest(&wrap, &key(1), &PLACE, &Content { chunks: 3, root: tree.root() }, b"name: notes.txt", &mut m).unwrap();
+    assert_eq!(hex(&m[..n]), MANIFEST);
+
+    // And read back from the vector's bytes alone.
+    let mut m: Vec<u8> = (0..MANIFEST.len()).step_by(2).map(|i| u8::from_str_radix(&MANIFEST[i..i + 2], 16).unwrap()).collect();
+    assert_eq!(epoch_of(&m), Ok(7));
+    let (mut opening, name) = Opening::new(&key(2), &PLACE, &mut m).unwrap();
+    assert_eq!((name, opening.chunks()), (&b"name: notes.txt"[..], 3));
+    for (i, (s, p)) in stored.iter_mut().zip(&plain).enumerate() {
+        assert_eq!(opening.chunk(i as u16, s), Ok(&p[..]), "chunk {i}");
+    }
+    assert_eq!(opening.finish(), Ok(()));
+}
