@@ -47,3 +47,7 @@ required-features = ["connect"]
 [[test]]
 name = "pairing"
 required-features = ["pairing"]
+
+[[test]]
+name = "journey"
+required-features = ["pairing"]
