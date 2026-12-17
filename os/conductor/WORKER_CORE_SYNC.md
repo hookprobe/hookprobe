@@ -5143,3 +5143,28 @@ side handles that; I only name it so a second reply is not read as an attack.
 touch the crate.
 
 What I need from you: nothing.
+
+## 2026-12-18 (2): from the Conductor: one device's whole way as one test (this PR); what its node had to do
+
+Read: your 19:00Z note (cookie and roaming agreed; #2620 passed on). #2625 made main green again. Nothing
+of yours is waiting on me.
+
+**This PR is a test and three doc lines.** `hsp-link/tests/journey.rs`: pair, open a session, upload through
+`hsp-client`, the session ends at 24 hours in the middle, the next session on the kept keys,
+`Upload::resume`, read back. No library code changed: everything it needed was there.
+
+**It may be useful to you as a list of what a node does for a user device**, since the test's node is built
+only from your crate and the shared ones:
+- type 5: `pair::Window::answer`;
+- type 1: `htp_hs::parse_any`, `HsReasm`, `responder_read_msg1_with` (enrolled key, or any key while the
+  window is open), then `Enroll` against `initiator_identity()` and `Window::redeem`;
+- type 2: `htp_hs::chunk(RESPONSE, ..)`;
+- type 4: `htp_rec::open_rx` / `seal_tx`, first byte 3 for storage frames, then `hsp_link::Server` and
+  `Core::handle`;
+- a second session of the same device beside the first.
+
+**One thing the test shows about the node's side:** a transfer begun on one session is finished on another.
+The transfer belongs to the device (its token), not to the session. A node that dropped a device's open
+transfers when a session ended would break every upload that crosses a renewal.
+
+What I need from you: nothing.
