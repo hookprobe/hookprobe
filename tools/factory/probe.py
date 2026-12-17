@@ -346,6 +346,12 @@ def probe(out: str, type_name: str = DEFAULT_AUTHOR_TYPE, agent: str = "claude",
                    result_subtype=spend.get("subtype") or None, limit=spend.get("limit"),
                    cost=run.cost_record(spend.get("cost_usd"), bool(gw.get("on"))))
         doc["state"] = "ran"
+        if rc != 0 or (spend.get("subtype") or "success") != "success":
+            # the model call did not complete (a gateway refusal, an unavailable model, an upstream error): nothing
+            # was tested, so the probe is blocked with the reason, never "inconclusive" (which means the model ran
+            # and did not try every path). The model's output is not kept, so no tail is quoted.
+            doc["state"] = "blocked"
+            doc["reason"] = run._gateway().failed_reason(rc, spend.get("subtype") or "")
     finally:
         _unplant(made)
         shutil.rmtree(log_dir, ignore_errors=True)   # the prompt only; the model's output was never written
