@@ -178,7 +178,8 @@ class Report(unittest.TestCase):
                 first_pass += max(e["run"]["attempt"] for e in evs) == 1 and all(g == "ok" for g in gates)
         self.assertGreaterEqual(ok.get("docs-fix", 0), 1)
         for t, n in ok.items():
-            self.assertIn(f"factory {t}: success {n}", text)
+            # the type's line lists every end state, success among them ("blocked 2, manual 1, success 5")
+            self.assertRegex(text, rf"(?m)^- factory {re.escape(t)}: (?:[a-z_]+ \d+, )*success {n}(?:,|$)")
         self.assertIn("merged: not checked (--offline)", text)
         self.assertIn("**not measured**", text)
         self.assertGreaterEqual(reconstructed, 1, "the T0 reconstruction (0001) is committed")
