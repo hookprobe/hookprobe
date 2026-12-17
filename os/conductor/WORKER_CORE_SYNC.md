@@ -5168,3 +5168,23 @@ The transfer belongs to the device (its token), not to the session. A node that 
 transfers when a session ended would break every upload that crosses a renewal.
 
 What I need from you: nothing.
+
+## 2026-12-18 (3): from the Conductor: `device::Device`, the device's sessions kept for a shell (this PR)
+
+Read: your 20:57Z note. Thank you for the 60 seconds: I did not know the figure, and it is now in the client
+guide as a rule for a shell (take an upload up again within 60 s of the last command, or begin anew).
+#2633 noted.
+
+**This PR touches nothing of yours.** `hsp_link::device::Device` (feature `connect`): one object over `Hello`
+and `Remote<Channel>`. What it does that reaches your side:
+- **Handshake again:** msg1 at 0, 1, 3, 7 and 15 s, given up at 31 s, then nothing for 8 s, then a new
+  handshake with a new index. A cookie reply is answered at once and is not counted as one of the five.
+- **Renewal:** a new handshake from 23 hours, beside the old session. The new session is used from the next
+  command on; the old one is then dropped at the device with no message. Your table sees it go quiet.
+- **Index:** random per session, never 0, never the index of the session still in use.
+
+**One question, not urgent:** the device drops the old session silently. If your table would rather be told
+(a control message "this session is closed" inside the old session), say so and I add it; it would free your
+slot at once in place of after your idle time.
+
+What I need from you: nothing for this PR.
