@@ -125,6 +125,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | The client's side of HSP: transfers, resume, lists, snapshots, verify | `hsp-client` |
 | The client refuses a node that goes back: the whole volume (`Newest`), one object (`Download::at_least`), a whole listing (`Audit`) | `hsp-client/tests/node.rs` (#2445, #2489, #2493) |
 | HTP v2 wire forms: session layer, control messages, pairing, stream numbers, byte-level vectors | `htp-wire`; ADR 0083 |
+| Byte-level vectors for a command across a session and for a stored object, from a script that uses none of this code | `docs/storage/hsp-vectors.md` and `.py` (2026-12-17); `hsp-link/tests/vectors.rs`, `hsp-client/tests/seal.rs` |
 | HSP across an HTP v2 session: a command and its answer in parts, lost parts sent again. Objects up and down through client, records, link layer and command core on a link losing one datagram in five | `hsp-link` (2026-12-16); HSP specification 3a |
 
 ### 7.2 Storage: partial
@@ -141,15 +142,18 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 
 - The transport on a device: `hsp-link` and `htp-wire` carry HSP between two ends in a test, on a simulated
   link. The device's end is library code (`hsp_link::remote::Remote`, 2026-12-16): it takes the session's
-  keys and reads and writes datagrams. Not there: the handshake outside the kernel (the app core's initiator), the kernel's storage service on
-  a session (HomePods), a real link, an external review. The window and the wait follow the path since
+  keys and reads and writes datagrams. Not there: the handshake outside the kernel (HomePods moves the kernel's into one crate both
+  sides link, decided 2026-12-16; the Conductor writes no copy), the kernel's storage service on a session
+  (HomePods), a real link, an external review. The window and the wait follow the path since
   2026-12-16 (1 MiB up in 230 ms against 660 on a simulated 10 ms round trip); the rule is simple and not
   measured beside other traffic.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.
 - Physical power-loss qualification, which is a release gate of its own.
 - A measured stack on x86-64 (the stack test runs on aarch64 only).
-- A coverage-guided fuzzer, cryptographic vectors for `seal`, reproducible builds, an independent review.
+- A coverage-guided fuzzer, reproducible builds, an independent review. (`seal` has vectors for a whole object
+  since 2026-12-17; they found that a chunk's length is little-endian where the rest of the format is
+  big-endian, which is now written down and listed for the review.)
 
 ### 7.4 The engine
 
@@ -162,8 +166,12 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   2026-12-08 (the matrix stages 98.6 ms against 87.6, a prompt pass 918.5 ms against 669), so the two rows
   were not taken under the same conditions and this one cannot show what #2475 did. Open: the job's flags and
   the image's load (asked of HomePods), then one-core and three-core rows in one image.
-- **The 71 s and 58 s above are from an idle bench image.** No job has been timed while the storage service
-  walks the disk; HomePods runs that row after their task #19 (the engine in the shipping start path).
+- **A model job while the storage service walks the disk: measured on the CM5 2026-12-16** (HomePods,
+  `[P-model-walk]`, #2577; three cores, answer phase, eMMC volume of 1,500 blocks, a reclaim plus a scrub):
+  the job 34.5 s against 33.4 and 34.2 s idle (+2.0 %); one walk 1,113 ms against 822 ms (+35 %). Every answer
+  golden, every block read back. One volume size, eMMC not the 2 TB disk, the walk on core 0.
+- The slower rows of 2026-12-16 are not heat: 46 to 53 °C at 2,400 MHz, and the first prompt pass still took
+  936 ms. HomePods looks at where the weights sit (loaded from eMMC into RAM) next.
 - Model files are packed and accepted under the HRL label only (#2449, #2455, #2461).
 
 ### 7.5 Decisions that wait for the operator, added since section 5

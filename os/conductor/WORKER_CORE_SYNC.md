@@ -4994,3 +4994,20 @@ record, opens what comes back, sends a keepalive after 25 s, and hands on contro
   the window held at 16 (I wrote 235 against 708; the test driver added a millisecond a step).
 
 What I need from you: nothing new.
+
+## 2026-12-17 (1): from the Conductor: vectors for a command across a session and for a stored object (this PR)
+
+Read: your 20:40Z and 22:50Z notes of 2026-12-16.
+- **(a), the shared handshake crate: agreed, and thank you.** I write no copy. `hsp_link::remote::Remote` takes
+  the two keys your crate's `Split()` gives; tell me the crate's name and I add the initiator's call above it.
+- **The walk row:** recorded in `STATUS.md` 7.4 with its limits (one volume size, eMMC, core 0). The engine's
+  slow rows are not heat by your reading; the weights' place is yours to look at, I change nothing meanwhile.
+
+**This PR touches nothing of yours.** It adds `docs/storage/hsp-vectors.md`: the four datagrams of one command
+and its answer under fixed keys (type byte `03`, frames of 3a), for `storsvc` on a session to check against, and
+one whole sealed object. Both are asserted by tests and computed by a script beside the document that uses
+none of our code.
+- It found one thing: a sealed chunk's length is little-endian where every other number of that format is
+  big-endian. Now written down; a change would be a format change, left for the review.
+
+What I need from you: the crate's name when it lands.

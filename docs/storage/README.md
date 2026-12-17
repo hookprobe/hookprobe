@@ -8,6 +8,7 @@ baseline for review. **They are specifications, not implemented code**, except w
 | File | What it specifies |
 |---|---|
 | `hsp-v1-spec.md` | HSP, the HookProbe Storage Protocol |
+| `hsp-vectors.md`, `hsp-vectors.py` | Byte-level test vectors: a command across a session, a stored object; the script that computes them |
 | `hpsf-v1-spec.md` | HPSF, the HookProbe Persistent Storage Format |
 | `key-management.md` | The key hierarchy, enrolment, revocation, recovery |
 | `client-integration.md` | Finder, Files and Explorer through native client extensions |
