@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! Small-order Ed25519 public keys (G46 review 2026-12-16, finding F1).
+//! Small-order Ed25519 public keys (G46 review 2026-12-16, finding F1). In `hal`, not `boot-abi`: HBoot links
+//! boot-abi and its bytes are pinned (tools/ci/hboot_pin.txt); only the kernel needs this check.
 //!
 //! A public key of small order (its point times 8 is the identity) is not a key: with the pinned
 //! `ed25519-compact` 2.3.1, the signature R = identity, S = 0 verifies under it, so ANYONE can sign for it. Such a
@@ -44,7 +45,7 @@ pub fn is_small_order(pk: &[u8; 32]) -> bool {
     BAD.iter().any(|b| b[..31] == pk[..31] && b[31] == pk[31] & 0x7f)
 }
 
-#[cfg(all(test, feature = "otaverify"))]
+#[cfg(test)]
 mod tests {
     extern crate std;
     use super::*;

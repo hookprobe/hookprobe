@@ -217,7 +217,7 @@ pub fn rotate_msg(k: &[u8; 32], gen: u64) -> [u8; 46] {
 }
 fn ed_ok(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
     // G46 F1: under a small-order key a fixed signature verifies for any message; such a key signs nothing
-    if boot_abi::smallorder::is_small_order(pk) {
+    if hal::smallorder::is_small_order(pk) {
         return false;
     }
     match (ed25519_compact::PublicKey::from_slice(pk), ed25519_compact::Signature::from_slice(sig)) {
@@ -249,7 +249,7 @@ pub fn check_enroll(cur: Anchor, k: &[u8; 32], proof: &[u8; 64]) -> Result<Ancho
     if cur.owner.is_some() {
         return Err(OwnerErr::AlreadyEnrolled);
     }
-    if boot_abi::smallorder::is_small_order(k) {
+    if hal::smallorder::is_small_order(k) {
         return Err(OwnerErr::WeakKey);
     }
     if cur.key == Some(*k) {
@@ -265,7 +265,7 @@ pub fn check_enroll(cur: Anchor, k: &[u8; 32], proof: &[u8; 64]) -> Result<Ancho
 /// possession too.
 pub fn check_rotate(cur: Anchor, k: &[u8; 32], gen: u64, sig: &[u8; 64], proof: &[u8; 64]) -> Result<Anchor, OwnerErr> {
     let Some(old) = cur.owner else { return Err(OwnerErr::NotEnrolled) };
-    if boot_abi::smallorder::is_small_order(k) {
+    if hal::smallorder::is_small_order(k) {
         return Err(OwnerErr::WeakKey);
     }
     if old == *k || cur.key == Some(*k) {
