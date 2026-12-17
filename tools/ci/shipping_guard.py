@@ -26,6 +26,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # notes in os/kernel/kernel/Cargo.toml and os/kernel/arch-aarch64/Cargo.toml.
 FORBIDDEN = {
     "hsh-dev": "development shell extras",
+    "mboxdiag": "bench boot print of the firmware clock / throttle queries",
     "securechannel-selftest": "seeded / deterministic secure-channel entropy and test keys",
     "securechannel-host-responder": "seeded responder static (host PoP / responder-sim only)",
     "wpa3probe": "WPA3 feasibility probe (bench)",

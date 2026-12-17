@@ -8,4 +8,7 @@
 # disarm; CM5 metal incl. TRNG fault injection + a watchdog reset, docs/design/metal-evidence/20261215-cleanroom-drivers-metal.md).
 # Previous pin (original drivers, `--no-default-features`): 1b3a97e07fad1d005e5bc50c769b0265e5259349390a84673f76eb70407db934 320564.
 # Installed devices take this HBoot only over USB (rpiboot + both slot files), never by OTA.
-60a7b6c6f468606b25f0fadefbdff05668df268cfa18c6bc1093ec5d37df82c3 320027
+# Re-pinned 2026-12-17 (operator merge) = HBoot whose EL2 mailbox proxy also passes the read-only GET_THROTTLED
+# (0x30046) and GET_CLOCK_MEASURED (0x30047); CM5 metal [P-mbox-thr], docs/design/metal-evidence/20261217-mbox-thr-metal.md.
+# Previous pin (cleanroom drivers, 2026-12-16): 60a7b6c6f468606b25f0fadefbdff05668df268cfa18c6bc1093ec5d37df82c3 320027.
+2ee3dc940765ff2afc6efa3f183c91de21ceba85330d4ab33effb133b607c817 320043

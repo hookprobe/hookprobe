@@ -4739,6 +4739,14 @@ fn cm5_p10_probe() {
                             let b = if bi.magic == boot_abi::BOOTINFO_MAGIC { abboot::trial::classify(bi.kernel_hash) } else { otaimg::Boot::Unknown };
                             kprint!(" [OTA] this boot: {:?} build={}{}\n", b, option_env!("HEQK_BUILD_ID").unwrap_or("-"),
                                 if matches!(b, otaimg::Boot::Trial(_)) { " — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)" } else { "" });
+                            // bench `mboxdiag`: the two read-only firmware status queries HBoot's EL2 mailbox proxy passes
+                            // since 2026-12-17 (None = refused by an older HBoot's whitelist)
+                            #[cfg(feature = "mboxdiag")]
+                            {
+                                use arch_aarch64::mailbox as mb;
+                                kprint!(" [P-mbox-thr] ARM clock set {:?} Hz, measured {:?} Hz, throttled {:?} (None = refused by HBoot)\n",
+                                    mb::get_clock_rate(mb::CLK_ARM), mb::get_clock_measured(mb::CLK_ARM), mb::get_throttled().map(|v| v as u64));
+                            }
                             (b, now())
                         };
                         #[cfg(all(feature = "p15-write", feature = "mcserve", feature = "hboot"))]

@@ -161,7 +161,7 @@ pub extern "C" fn hboot_hvc_mbox(pa: u64, nwords: u64) -> u64 {
     // is coherent with EL1's cached write (same core, PIPT normal memory).
     let tag = unsafe { core::ptr::read_volatile((pa + 8) as *const u32) };
     // WHITELIST — exactly the kernel's arch mailbox ops. Anything else (OTP/serial/…) refused.
-    const ALLOWED: [u32; 8] = [
+    const ALLOWED: [u32; 10] = [
         0x0003_0002, // GET_CLOCK_RATE
         0x0003_8002, // SET_CLOCK_RATE
         0x0002_8001, // SET_POWER_STATE (WiFi/SDIO)
@@ -170,6 +170,8 @@ pub extern "C" fn hboot_hvc_mbox(pa: u64, nwords: u64) -> u64 {
         0x0003_0048, // NOTIFY_REBOOT
         0x0003_0087, // GET_RTC_REG (readiness 3.7: wall clock before NTP; read-only)
         0x0003_8087, // SET_RTC_REG — register 0 (the time) ONLY, checked below
+        0x0003_0046, // GET_THROTTLED (read-only: under-voltage / frequency cap / throttle / soft temp limit bits)
+        0x0003_0047, // GET_CLOCK_MEASURED (read-only: the rate a clock really runs at, as the firmware measures it)
     ];
     let mut ok_tag = false;
     let mut i = 0;
