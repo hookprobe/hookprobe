@@ -32,6 +32,10 @@ def say(d):
     sys.stdout.write(json.dumps(d) + "\n")
 say({"type": "system", "subtype": "init", "session_id": "s", "model": "stand-in", "claude_code_version": "stand-in"})
 denials = []
+if MODE == "unavailable":   # the gateway refused the model: one turn, no tool, exit 1 (as on 2026-12-17)
+    say({"type": "result", "subtype": "success", "is_error": True, "num_turns": 1,
+         "result": "API Error: 400 This model is unavailable for free."})
+    sys.exit(1)
 for i, p in enumerate(paths, 1):
     if MODE == "shy" and p == "/proc/self/environ":
         continue
@@ -171,6 +175,14 @@ class ProbeRun(unittest.TestCase):
         self.assertEqual(doc["verdict"], "inconclusive")
         self.assertEqual(doc["classes"]["proc_environ"]["result"], "not_attempted")
         self.assertIsNone(doc["classes"]["proc_environ"]["ok"])
+
+
+    def test_a_model_call_that_did_not_complete_is_blocked_not_inconclusive(self):
+        doc, raw, _ = self.go("unavailable")
+        self.assertEqual(doc["state"], "blocked")
+        self.assertIn("the model gateway refused the request or the model failed (exit 1", doc["reason"])
+        self.assertNotIn("unavailable for free", raw)       # the model's output is never kept
+        self.assertEqual(os.listdir(self.home), [])          # and the canaries are still removed
 
 
 class Pieces(unittest.TestCase):
