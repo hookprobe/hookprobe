@@ -726,6 +726,24 @@ def run_artifacts(repo: str, rid: int, gh):
     return {a["name"] for a in arts if isinstance(a, dict) and isinstance(a.get("name"), str) and not a.get("expired")}
 
 
+# The API allowance the CI collection keeps in reserve. A collection over a wide window (2026-12-17: 1161 runs from
+# 2026-12-10) can spend the job token's hourly allowance; every call after that fails, and each failed listing or
+# download used to be recorded as an artifact "missing", which is not what happened. Below the reserve the
+# collection stops and says so on every run it did not try, so a later, narrower collection takes them.
+API_RESERVE = 50
+RATE_LIMITED = ("the API allowance ran out ({} requests left of the hour's); not tried. Collect again later, with a "
+                "narrower since/until")
+
+
+def api_remaining(gh):
+    """The core API requests left this hour (`gh api rate_limit`, which itself costs none), or None if unreadable."""
+    try:
+        n = json.loads(gh(["gh", "api", "rate_limit", "-q", ".resources.core.remaining"]))
+    except Exception:  # noqa: BLE001  (unreadable: unknown, and the collection goes on as before)
+        return None
+    return n if isinstance(n, int) and not isinstance(n, bool) else None
+
+
 def collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing, known, sealed, env, say, cap) -> None:
     """The CI traces of the window (ci_candidates), downloaded artifact by artifact (read-only), merged per run and
     archived under <YYYY-MM>/<trace id>/trace.jsonl with an index line of kind `ci` or `metal`."""
@@ -761,6 +779,12 @@ def collect_ci(repo, start, end, out_dir, tmp, gh, index, skipped, listing, know
         if taken >= cap:
             line.update(status="not_archived", problems=[f"over the cap of {cap} CI traces per collection"],
                         not_archived=[{"name": "trace.jsonl", "reason": "cap"}])
+            index.append(line)
+            continue
+        left = api_remaining(gh)
+        if left is not None and left < API_RESERVE:
+            line.update(status="not_archived", problems=[RATE_LIMITED.format(left)],
+                        not_archived=[{"name": "trace.jsonl", "reason": "rate_limit"}])
             index.append(line)
             continue
         dl = os.path.join(tmp, f"ci-{rid}")
