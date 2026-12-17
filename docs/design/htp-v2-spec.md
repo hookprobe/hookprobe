@@ -77,7 +77,7 @@ pairing (section 8).
   (`htp_hs`, types 1 and 2; `htp_rec`, type 4 on one key), one copy that both ends call.
   - `htp_rec::seal` and `open` work on one key and do not follow key epochs, so they are not for an HTP v2
     session (section 4: rekey is mandatory). A session's records use `htp_rec::seal_tx` / `open_rx`, the same
-    framing over the crate's armed `RecordTx` and `RecordRx`; the device's `Channel` moves onto them.
+    framing over the crate's armed `RecordTx` and `RecordRx`; the device's `Channel` calls them (2026-12-18).
 - **Flood guard (built, `edge.rs`).** Under load, a responder answers msg1 with a stateless cookie (the WireGuard
   and DTLS 1.3 pattern), with a token bucket. A forged or replayed msg1 costs it one keyed MAC, never an ML-KEM
   operation.
@@ -170,6 +170,9 @@ type u8 ‖ reserved u8 (0) ‖ reserved u16 (0) ‖ receiver index u32 ‖ reco
     verify; someone on the path can stop the handshake anyway by dropping datagrams. Nothing else depends on it.
   - A reader built before the flag refuses a type 1 datagram whose reserved byte is not zero, rather than misread
     it. The crate: `htp_hs::cookie_reply`, `htp_hs::chunk_cookie`, and `htp_hs::parse_any`, which reads every type.
+  - **The device's side (`hsp_link::connect::Hello`, 2026-12-18).** A cookie reply sets `retry_at`; `resend`
+    sends msg1 again with the cookie. A newer cookie replaces the older one. Once a fragment of msg2 has
+    arrived, a cookie reply asks for nothing.
 ## 6. Inside the tunnel (new)
 
 A transport record's plaintext starts with one byte that says what it carries.
