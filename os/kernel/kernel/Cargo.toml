@@ -317,6 +317,10 @@ planner = ["apmodel"]
 # from the IDS entry points analysed in el0-httplens (its own address space, a third per-AS 2 MiB window block on the
 # CM5), v5's windows in fixed memory (hal::httplens::agg). /api/health shows counts only, no alerts. Gate [P-httplens].
 httplens = ["netsvc", "hal/httplens", "arch-aarch64/httplens"]
+# BENCH ONLY (ADR 0089 D3, Proposed; K-NIR KN-1..KN-4): hal::svcdeps (needs between probes) and the service-level
+# probes in kernel/src/svcprobe.rs + wandns.rs, with the [P-svcdeps] / [P-wandns] rows in mc-e2e
+# (HEQK_MCE2E_FEATX=svcdeps). Nothing in the AP loop uses it yet; never in the shipping flavour.
+svcdeps = ["mcserve", "hal/svcdeps"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's

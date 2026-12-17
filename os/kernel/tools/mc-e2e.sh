@@ -57,7 +57,9 @@ export CARGO_TARGET_DIR=target/mc
 # hsh: the shell's web carrier POST /api/hsh + [P-hsh-web] (R6 = D, owner-signed HQMGMT1 envelopes)
 # GET /api/system reports the build id; pin one so the assertion checks it is THIS build's
 export HEQK_BUILD_ID="${HEQK_BUILD_ID:-mc-e2e}"
-cargo build -p kernel --features mcserve,wpa3,hsh,smplend-gate >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
+# HEQK_MCE2E_FEATX=a,b: extra BENCH features for this build; rows that only exist with one are checked below.
+FEATX="${HEQK_MCE2E_FEATX:-}"
+cargo build -p kernel --features mcserve,wpa3,hsh,smplend-gate${FEATX:+,$FEATX} >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 KERNEL=target/mc/aarch64-unknown-none-softfloat/debug/kernel
 
 echo "[1b] boot disk with an owner key (ADR 0037 D3 (retired 2026-11-12; see in part 0051 / 0054 / 0058 / 0059): the device stores only a salted verifier)"
@@ -147,6 +149,11 @@ BADR=$(python3 -I -c "import socket,sys,urllib.parse as u; p=u.urlparse(sys.argv
 grep -q " 400" <<<"$BADR" && ok "a malformed request line is refused by the EL0 parser (400)" || bad "malformed request: $BADR"
 # ADR 0050 D4 step 2: Shield's DNS parsing runs in the EL0 LAN-services server (boot self-test + health)
 grep -qa "\[P-lansvc\] PASS" "$LOG" && ok "Shield DNS parsing in the EL0 LAN-services server: same facts as in-kernel, fault contained ([P-lansvc])" || bad "lansvc: $(grep -a 'P-lansvc\|LANSVC' "$LOG" | head -3)"
+case ",$FEATX," in
+  *,svcdeps,*)
+    grep -qa "\[P-wandns\] PASS" "$LOG" && ok "ADR 0089 D3 dns.resolver probe: the root-NS query and its acceptance rule ([P-wandns], bench)" || bad "wandns: $(grep -a 'P-wandns' "$LOG" | head -2)"
+    grep -qa "\[P-svcdeps\] PASS" "$LOG" && ok "ADR 0089 D3 needs between probes on the real EL0 servers: Blocked spends no rung ([P-svcdeps], bench) — $(grep -a '\[svcdeps\] probe cost' "$LOG" | head -1 | sed 's/^ *//')" || bad "svcdeps: $(grep -a 'P-svcdeps' "$LOG" | head -2)" ;;
+esac
 grep -qa "\[P-lansvc-sae\] PASS" "$LOG" && ok "ADR 0050 D4 step 5c: the WPA3-SAE station-frame walk in el0-lansvc — same PMK as in-kernel, malformed / oversized refused, fault rejects + forgets, no SAE material on the IO page ([P-lansvc-sae])" || bad "lansvc-sae: $(grep -a 'P-lansvc-sae' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv\] PASS" "$LOG" && ok "ADR 0065 step 2: the resident EL0 driver substrate — device grant, RX/TX rings re-checked by the kernel, resident state, fault reset + backoff ([P-el0srv])" || bad "el0srv: $(grep -a 'P-el0srv' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv-keyer\] PASS" "$LOG" && ok "ADR 0065 step 3b: the WPA 4-way authenticator in el0-wifi — full handshake vs a simulated station, no key left on the shared page, a fault forgets the handshake ([P-el0srv-keyer])" || bad "el0srv-keyer: $(grep -a 'P-el0srv-keyer' "$LOG" | head -2 | cut -c1-400)"
