@@ -214,7 +214,7 @@ class Run:
                     lt = self.tabs[n].last
                     if k in lt and k2 in lt:
                         walk_hit[n] += 1
-        rec = {"day": now // DAY, "live": live, "walks7": walks, "sizes": {}}
+        rec = {"day": now // DAY, "live": live, "walks7": walks, "sizes": {}, "dev7": per_dev[7]}
         for n in SIZES:
             lt = self.tabs[n].last
             nodes, names = set(), set()
@@ -244,6 +244,8 @@ class Run:
         for w in WINDOWS:
             v = sorted(d["live"][w] for d in self.days)
             out["reference_live_edges_%dd" % w] = {"median": v[len(v) // 2], "max": v[-1]}
+        # descriptive only (addendum A): each device's own live edges in the 7-day window, reference, maximum over days
+        out["per_device_live_edges_7d_max"] = [max(d["dev7"][i] for d in self.days) for i in range(self.ndev * self.clones)]
         out["sizes"] = {}
         for n in SIZES:
             t = self.tabs[n]
@@ -370,6 +372,7 @@ def selftest():
         check("replay: a large table equals the reference and passes", big["min_recall_7d"] == 1.0 and big["min_walk_recall7"] == 1.0 and big["evictions"] == 0 and big["pass_7d"])
         check("replay: an 8-entry table loses edges and fails", tiny["min_recall_7d"] < 0.1 and tiny["evictions"] > 0 and not tiny["pass_7d"])
         check("replay: node and name counts (2 devices, 40 names, 80 others)", big["max_names"] == 40 and big["max_nodes"] == 122)
+        check("replay: each device's own live edges (20 asked + 20 connected)", r1["per_device_live_edges_7d_max"] == [40, 40])
     finally:
         SIZES = keep
     print("selftest: %s" % ("PASS" if ok else "FAIL"))
