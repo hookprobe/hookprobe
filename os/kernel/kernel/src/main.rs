@@ -285,7 +285,7 @@ mod evlog;
 mod prodfull;
 #[cfg(all(feature = "cm5", feature = "appersist"))]
 mod factoryreset;
-mod edge;
+mod edge; #[cfg(feature = "htpwire")] mod htpnode; // htpnode: the node's HTP v2 session table (bench)
 mod notify;
 mod packet;
 mod ratelimit;
@@ -8901,7 +8901,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = securechannel::htp_selftest(); // HTP v2 session layer beside the record layer (bench): [P-htp-rec]
         let _ = g19::rekey_selftest(); // W4: rekey + continuity on the G19 tunnel
         #[cfg(feature = "htpwire")]
-        let _ = g19::htp_selftest(); // HTP v2 (bench): the tunnel as stream 0x13
+        let _ = g19::htp_selftest(); #[cfg(feature = "htpwire")] let _ = htpnode::selftest(); // HTP v2 (bench): the tunnel as stream 0x13; the node's session table, [P-htp-node]
     }
 
     // --- M4.4 (P19-edge): the ADR-0004 secure-edge OPERATIONAL ENVELOPE on heqk's
