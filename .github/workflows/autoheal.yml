@@ -98,7 +98,16 @@ jobs:
       canary_branch: ${{ steps.t.outputs.canary_branch }}   # canary/heal-<YYYYMMDD>: the draft PR's base
       base_sha: ${{ steps.t.outputs.base_sha }}             # its one commit: the base of agent, judge, regate, propose
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+      # Checked out twice at most: on 2026-12-18 a runner could not reach github.com for a minute (autoheal 50378339884,
+      # 50378500848) and the triage of a real failure was lost with it. The second try runs only if the first failed.
+      - id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - if: steps.checkout.outcome == 'failure'
+        run: sleep 30
+      - if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the same, once more
         with: { persist-credentials: false }
       # The failure signature is not known yet: the span is opened now and job.started is recorded when triage
       # has classified the failure (trace.JobTrace.set_signature), with this time.
