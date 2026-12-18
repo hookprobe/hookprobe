@@ -1,12 +1,12 @@
 {
- "changed": "2026-12-17",
- "exact": 62.81,
+ "changed": "2026-12-18",
+ "exact": 64.95,
  "fingerprint": {
   "areas": {
    "detect": 83,
    "kernel": 73,
    "ops": 38,
-   "security": 57
+   "security": 64
   },
   "items": {
    "CMP-01": 0.0,
@@ -32,11 +32,11 @@
    "REL-08a": 0.5,
    "REL-08b": 0.0,
    "REL-09": 1.0,
-   "SEC-01": 0.5,
+   "SEC-01": 1.0,
    "SEC-02": 1.0,
    "SEC-03": 1.0,
    "SEC-04": 1.0,
-   "SEC-05": 0.5,
+   "SEC-05": 1.0,
    "TC-01": 0.0,
    "TC-02": 0.0,
    "TC-03": 0.0,
@@ -53,7 +53,7 @@
    "X-PROVISION": 1.0,
    "X-QEMU": 1.0
   },
-  "score": 63
+  "score": 65
  },
  "schema": 1,
  "states": {
@@ -80,11 +80,11 @@
   "REL-08a": "BLOCKED",
   "REL-08b": "BLOCKED",
   "REL-09": "PASS",
-  "SEC-01": "BLOCKED",
+  "SEC-01": "PASS",
   "SEC-02": "PASS",
   "SEC-03": "PASS",
   "SEC-04": "PASS",
-  "SEC-05": "BLOCKED",
+  "SEC-05": "PASS",
   "TC-01": "BLOCKED",
   "TC-02": "BLOCKED",
   "TC-03": "BLOCKED",
