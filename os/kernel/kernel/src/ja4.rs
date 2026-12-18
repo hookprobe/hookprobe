@@ -281,23 +281,24 @@ pub fn for_each(f: &mut dyn FnMut(&Seen)) {
     }
 }
 
-/// ADR 0089 D7 / KN-7 (bench `quictap`): a ClientHello reassembled from a LAN client's QUIC Initials. Recorded as a
+/// ADR 0089 D7 / KN-7 (bench `quictap`): a ClientHello reassembled from a LAN client's QUIC Initials (`src6` all-zero
+/// for an IPv4 client; for an IPv6 one, `src` is its attribution, as in `observe6`). Recorded as a
 /// TCP one is (the ring, `ja4id`, rule 125 / rule 126 alerts) with a `q` JA4, but **observe only**: never dropped.
 /// A copy of `observe_at`'s recording half, kept apart so the shipping path is unchanged until the soak.
 #[cfg(feature = "quictap")]
-pub fn observe_quic(record: &[u8], src: u32, mac: &[u8; 6]) -> bool {
+pub fn observe_quic(record: &[u8], src: u32, src6: [u8; 16], mac: &[u8; 6]) -> bool {
     let Some(h) = crate::tlshello::quic_client_hello(record) else { return false };
     unsafe { HELLOS += 1 };
     let ioc = crate::ioc::ja4_listed(&h.ja4);
     let bypass = h.sni_len > 0 && crate::shield::decide(&h.sni[..h.sni_len as usize]) == crate::shield::Verdict::Blocked;
     let now = ms();
     let t = unsafe { &mut *core::ptr::addr_of_mut!(SEEN) };
-    let slot = t.iter().position(|e| e.count > 0 && e.client == src && e.client6 == [0; 16] && e.ja4 == h.ja4 && e.sni[..e.sni_len as usize] == h.sni[..h.sni_len as usize])
+    let slot = t.iter().position(|e| e.count > 0 && e.client == src && e.client6 == src6 && e.ja4 == h.ja4 && e.sni[..e.sni_len as usize] == h.sni[..h.sni_len as usize])
         .or_else(|| t.iter().position(|e| e.count == 0))
         .unwrap_or_else(|| (0..RING).min_by_key(|&i| t[i].last_ms).unwrap_or(0));
     let e = &mut t[slot];
-    if e.count == 0 || e.client != src || e.client6 != [0; 16] || e.ja4 != h.ja4 {
-        *e = Seen { client: src, client6: [0; 16], ja4: h.ja4, sni: h.sni, sni_len: h.sni_len, count: 0, first_ms: now, last_ms: now, ioc, bypass };
+    if e.count == 0 || e.client != src || e.client6 != src6 || e.ja4 != h.ja4 {
+        *e = Seen { client: src, client6: src6, ja4: h.ja4, sni: h.sni, sni_len: h.sni_len, count: 0, first_ms: now, last_ms: now, ioc, bypass };
     }
     e.count = e.count.saturating_add(1);
     e.last_ms = now;
@@ -316,7 +317,7 @@ pub fn observe_quic(record: &[u8], src: u32, mac: &[u8; 6]) -> bool {
 #[cfg(all(feature = "quictap", not(feature = "cm5")))]
 pub fn forget_selftest(clients: &[u32], hellos: u64) {
     for e in unsafe { (*core::ptr::addr_of_mut!(SEEN)).iter_mut() } {
-        if e.count > 0 && e.client6 == [0; 16] && clients.contains(&e.client) {
+        if e.count > 0 && clients.contains(&e.client) {
             *e = S0;
         }
     }
