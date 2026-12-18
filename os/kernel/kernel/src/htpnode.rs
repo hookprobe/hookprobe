@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The node's side of HTP v2 for user devices (bench feature `htpwire`, QEMU only, never shipped): the
+//! responder, the session table and the record layer, so a paired device's storage frames reach the storage
+//! service with the device the handshake proved (`docs/design/htp-v2-spec.md` sections 3 to 7 and 11;
+//! `docs/storage/kernel-interface-requirements.md` K7, ADR 0078 amendment 1).
+//!
+//! - **Handshake.** Type 1 datagrams pass the cookie guard first (`edge::Msg1DosGuard`, section 5): under load a
+//!   sender that has not echoed a cookie is answered with one, and nothing is buffered or computed for it. msg1
+//!   is reassembled per sender and index, read with the caller's enrolment predicate, and answered with msg2 as
+//!   type 2 datagrams.
+//! - **Sessions.** Each session has its own random index, a sender that rekeys from the first record (rekey is
+//!   mandatory, section 4) and a receiver that follows key epochs. A device may hold two sessions at once (the
+//!   renewal from 23 h); a third replaces its least recently heard one. A session ends on `CLOSE` sealed inside
+//!   it, after `QUIET_MS` without a record, or at `LIFETIME_MS`. Its keys are wiped when it ends.
+//! - **Records.** A record finds its session by index, never by address; the address of the last authenticated
+//!   record is where answers go (roaming, section 7). The first plaintext byte says what it carries (section 6):
+//!   `0x00` keepalive, `0x02` control, `0x03` a storage frame (handed out with the device), and a node stream
+//!   (`0x10` to `0x1f`) from a user device closes the session. IP packets (`0x01`) are not served yet.
+//!
+//! Not in this step: pairing (types 5 and 6), the storage service on these frames, IP packets, a live port.
+#[cfg(feature = "htpwire")]
+macro_rules! kprint {
+    ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
+}
+
+use crate::edge::{cookie_input, Msg1Decision, Msg1DosGuard, COOKIE_LEN};
+use crate::securechannel::htp_hs::{self, Hs};
+use crate::securechannel::{
+    htp_rec, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy,
+    ResponderRandomness, ResponderStatic,
+};
+
+/// Sessions the node holds at once.
+pub const SLOTS: usize = 8;
+/// Sessions one device may hold at once: the one in use and the next (renewal).
+pub const PER_DEVICE: usize = 2;
+/// Handshakes being reassembled at once.
+const PENDING: usize = 2;
+/// A session with no authenticated record for this long ends (the device sends a keepalive after 25 s idle).
+pub const QUIET_MS: i64 = 90_000;
+/// The longest a session lives: 24 hours and the hour the next one may overlap it.
+pub const LIFETIME_MS: i64 = 25 * 3_600_000;
+/// A handshake not complete within this is forgotten.
+const PENDING_MS: i64 = 5_000;
+/// The cookie key changes this often (section 5).
+pub const COOKIE_ROTATE_MS: i64 = 120_000;
+
+/// What a record's plaintext carries (section 6).
+pub const KEEPALIVE: u8 = 0x00;
+pub const IP: u8 = 0x01;
+pub const CONTROL: u8 = 0x02;
+pub const STORAGE: u8 = 0x03;
+
+/// A UDP peer: an IPv4 or IPv6 address and a port.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Peer {
+    pub addr: [u8; 16],
+    pub len: u8,
+    pub port: u16,
+}
+
+impl Peer {
+    pub fn v4(a: [u8; 4], port: u16) -> Peer {
+        let mut addr = [0u8; 16];
+        addr[..4].copy_from_slice(&a);
+        Peer { addr, len: 4, port }
+    }
+    fn ip(&self) -> &[u8] {
+        &self.addr[..self.len as usize]
+    }
+}
+
+/// A session, as the node's users see it: its slot and that slot's generation, so a reused slot is never
+/// mistaken for the session that had it before.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SessionId {
+    pub slot: u8,
+    pub gen: u32,
+}
+
+/// What the node tells its user.
+pub enum Event<'a> {
+    Opened { id: SessionId, device: &'a [u8; 32] },
+    Storage { id: SessionId, device: &'a [u8; 32], frame: &'a [u8] },
+    Closed { id: SessionId, why: Why },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    /// The device sent `CLOSE`.
+    Close,
+    Quiet,
+    Lifetime,
+    /// The device opened a third session; this one was its least recently heard.
+    Replaced,
+    /// A user device sent on a node stream.
+    Stream,
+}
+
+/// Fresh values the node needs: the responder's per-session randomness, session indices, cookie keys. On metal
+/// all three come from the hardware generator; the self-test uses fixed seeds.
+pub trait Fresh {
+    fn responder(&mut self) -> Option<ResponderRandomness>;
+    fn index(&mut self) -> u32;
+    fn cookie_key(&mut self) -> [u8; 32];
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Stats {
+    pub opened: u32,
+    pub refused: u32,
+    pub cookies: u32,
+    pub records: u32,
+    pub dropped: u32,
+    pub frames: u32,
+    pub ip_unserved: u32,
+    pub closed: u32,
+}
+
+struct Slot {
+    gen: u32,
+    own: u32,
+    peer_index: u32,
+    device: [u8; 32],
+    tx: RecordTx,
+    rx: RecordRx,
+    peer: Peer,
+    opened_ms: i64,
+    last_ms: i64,
+    heard: bool,
+}
+
+struct Pending {
+    peer: Peer,
+    index: u32,
+    since_ms: i64,
+    reasm: HsReasm,
+}
+
+pub struct Node {
+    slots: [Option<Slot>; SLOTS],
+    pending: [Option<Pending>; PENDING],
+    guard: Msg1DosGuard,
+    rotated_ms: i64,
+    gens: u32,
+    pub stats: Stats,
+}
+
+fn sec(now_ms: i64) -> u64 {
+    (now_ms.max(0) / 1000) as u64
+}
+
+impl Node {
+    /// `burst` handshakes are taken without a cookie, `per_sec` more each second; past that a cookie is needed.
+    pub fn new(fresh: &mut dyn Fresh, burst: u32, per_sec: u32, now_ms: i64) -> Node {
+        Node {
+            slots: Default::default(),
+            pending: Default::default(),
+            guard: Msg1DosGuard::new(fresh.cookie_key(), burst, per_sec),
+            rotated_ms: now_ms,
+            gens: 0,
+            stats: Stats::default(),
+        }
+    }
+
+    /// Live sessions.
+    pub fn sessions(&self) -> usize {
+        self.slots.iter().flatten().count()
+    }
+
+    /// Handshakes being reassembled.
+    pub fn pending(&self) -> usize {
+        self.pending.iter().flatten().count()
+    }
+
+    /// The address answers for this session go to, while it lives.
+    pub fn peer_of(&self, id: SessionId) -> Option<Peer> {
+        self.live(id).map(|i| self.slots[i].as_ref().unwrap().peer)
+    }
+
+    fn live(&self, id: SessionId) -> Option<usize> {
+        let i = id.slot as usize;
+        self.slots.get(i)?.as_ref().filter(|s| s.gen == id.gen).map(|_| i)
+    }
+
+    fn end(&mut self, i: usize, why: Why, ev: &mut dyn FnMut(Event)) {
+        if let Some(mut s) = self.slots[i].take() {
+            s.tx.wipe();
+            s.rx.wipe();
+            self.stats.closed += 1;
+            ev(Event::Closed { id: SessionId { slot: i as u8, gen: s.gen }, why });
+        }
+    }
+
+    /// Time passes: the cookie key rotates, stale handshakes are forgotten, quiet and old sessions end.
+    pub fn tick(&mut self, now_ms: i64, fresh: &mut dyn Fresh, ev: &mut dyn FnMut(Event)) {
+        if now_ms - self.rotated_ms >= COOKIE_ROTATE_MS {
+            self.guard.rotate(fresh.cookie_key());
+            self.rotated_ms = now_ms;
+        }
+        for p in self.pending.iter_mut() {
+            if p.as_ref().is_some_and(|p| now_ms - p.since_ms > PENDING_MS) {
+                *p = None;
+            }
+        }
+        for i in 0..SLOTS {
+            let why = match &self.slots[i] {
+                Some(s) if now_ms - s.opened_ms >= LIFETIME_MS => Why::Lifetime,
+                Some(s) if now_ms - s.last_ms >= QUIET_MS => Why::Quiet,
+                _ => continue,
+            };
+            self.end(i, why, ev);
+        }
+    }
+
+    /// A datagram arrived on the node's port from `from`. Answers go out through `send`.
+    pub fn datagram(
+        &mut self,
+        now_ms: i64,
+        from: Peer,
+        d: &[u8],
+        keys: &ResponderStatic,
+        enrolled: &dyn Fn(&[u8; 32]) -> bool,
+        fresh: &mut dyn Fresh,
+        send: &mut dyn FnMut(&Peer, &[u8]),
+        ev: &mut dyn FnMut(Event),
+    ) {
+        match d.first() {
+            Some(&htp_hs::INIT) => self.hello(now_ms, from, d, keys, enrolled, fresh, send, ev),
+            Some(&htp_rec::TRANSPORT) => self.record(now_ms, from, d, ev),
+            _ => self.stats.dropped += 1,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hello(
+        &mut self,
+        now_ms: i64,
+        from: Peer,
+        d: &[u8],
+        keys: &ResponderStatic,
+        enrolled: &dyn Fn(&[u8; 32]) -> bool,
+        fresh: &mut dyn Fresh,
+        send: &mut dyn FnMut(&Peer, &[u8]),
+        ev: &mut dyn FnMut(Event),
+    ) {
+        let Some(Hs::Init { index, cookie, chunk }) = htp_hs::parse_any(d) else {
+            self.stats.dropped += 1;
+            return;
+        };
+        let at = self.pending.iter().position(|p| p.as_ref().is_some_and(|p| p.peer == from && p.index == index));
+        let at = match at {
+            // An admitted handshake's later datagrams need nothing more.
+            Some(i) => i,
+            None => {
+                let Some((input, n)) = cookie_input(from.ip(), from.port, index) else {
+                    self.stats.dropped += 1;
+                    return;
+                };
+                if let Msg1Decision::SendCookie(c) = self.guard.admit(&input[..n], cookie.as_ref(), sec(now_ms)) {
+                    let reply: [u8; htp_hs::HEADER + COOKIE_LEN] = htp_hs::cookie_reply(index, &c);
+                    send(&from, &reply);
+                    self.stats.cookies += 1;
+                    return;
+                }
+                let free = self.pending.iter().position(|p| p.is_none()).or_else(|| {
+                    // Full: the oldest handshake gives way.
+                    (0..PENDING).min_by_key(|&i| self.pending[i].as_ref().map_or(i64::MIN, |p| p.since_ms))
+                });
+                let i = free.unwrap_or(0);
+                self.pending[i] = Some(Pending { peer: from, index, since_ms: now_ms, reasm: HsReasm::new() });
+                i
+            }
+        };
+        let p = self.pending[at].as_mut().unwrap();
+        match p.reasm.feed(chunk) {
+            Ok(Some(_)) => {}
+            Ok(None) => return,
+            Err(()) => {
+                self.pending[at] = None;
+                self.stats.dropped += 1;
+                return;
+            }
+        }
+        let p = self.pending[at].take().unwrap();
+        let read = responder_read_msg1_with(keys, enrolled, p.reasm.message());
+        let Ok(pend) = read else {
+            self.stats.refused += 1;
+            return;
+        };
+        let device = *pend.initiator_identity();
+        let (Some(rnd), own) = (fresh.responder(), self.fresh_index(fresh)) else {
+            self.stats.refused += 1;
+            return;
+        };
+        let Some((msg2, mut session)) = responder_write_msg2(pend, &rnd, b"") else {
+            self.stats.refused += 1;
+            return;
+        };
+        // The device's msg1 sent again (its answer was lost) replaces the session it had started.
+        if let Some(i) = self.find(|s| s.peer == from && s.peer_index == index && !s.heard) {
+            self.slots[i] = None;
+        }
+        // A third session of one device replaces its least recently heard one; a full table, the quietest.
+        let mine = self.slots.iter().flatten().filter(|s| s.device == device).count();
+        let free = if mine >= PER_DEVICE {
+            let i = self.oldest(|s| s.device == device).unwrap();
+            self.end(i, Why::Replaced, ev);
+            Some(i)
+        } else {
+            self.slots.iter().position(|s| s.is_none())
+        };
+        let Some(i) = free.or_else(|| {
+            let i = self.oldest(|s| now_ms - s.last_ms >= QUIET_MS / 3)?;
+            self.end(i, Why::Quiet, ev);
+            Some(i)
+        }) else {
+            session.wipe();
+            self.stats.refused += 1;
+            return;
+        };
+        // Rekey is mandatory on HTP v2: an armed sender from the first record, a receiver that follows epochs.
+        let mut tx = RecordTx::new(session.send.clone(), now_ms, RekeyPolicy::DEFAULT);
+        tx.arm();
+        let rx = session.recv.into_record_rx();
+        session.wipe();
+        self.gens = self.gens.wrapping_add(1);
+        let gen = self.gens;
+        self.slots[i] = Some(Slot {
+            gen,
+            own,
+            peer_index: index,
+            device,
+            tx,
+            rx,
+            peer: from,
+            opened_ms: now_ms,
+            last_ms: now_ms,
+            heard: false,
+        });
+        self.stats.opened += 1;
+        let _ = htp_hs::chunk(htp_hs::RESPONSE, index, Some(own), msg2.as_slice(), |dg| {
+            send(&from, dg);
+            true
+        });
+        ev(Event::Opened { id: SessionId { slot: i as u8, gen }, device: &device });
+    }
+
+    fn find(&self, f: impl Fn(&Slot) -> bool) -> Option<usize> {
+        self.slots.iter().position(|s| s.as_ref().is_some_and(&f))
+    }
+
+    fn oldest(&self, f: impl Fn(&Slot) -> bool) -> Option<usize> {
+        (0..SLOTS)
+            .filter(|&i| self.slots[i].as_ref().is_some_and(&f))
+            .min_by_key(|&i| self.slots[i].as_ref().unwrap().last_ms)
+    }
+
+    /// A new session index: random, never 0, never one in use.
+    fn fresh_index(&self, fresh: &mut dyn Fresh) -> u32 {
+        loop {
+            let v = fresh.index();
+            if v != 0 && self.find(|s| s.own == v).is_none() {
+                return v;
+            }
+        }
+    }
+
+    fn record(&mut self, now_ms: i64, from: Peer, d: &[u8], ev: &mut dyn FnMut(Event)) {
+        let Some(own) = d.get(4..8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) else {
+            self.stats.dropped += 1;
+            return;
+        };
+        let Some(i) = self.find(|s| s.own == own) else {
+            self.stats.dropped += 1;
+            return;
+        };
+        let mut plain = [0u8; htp_rec::BODY_MAX];
+        let s = self.slots[i].as_mut().unwrap();
+        let Ok((kind, n)) = htp_rec::open_rx(&mut s.rx, own, d, &mut plain, now_ms) else {
+            self.stats.dropped += 1;
+            return;
+        };
+        // Authenticated: the session is alive, and answers go where it is now.
+        s.last_ms = now_ms;
+        s.heard = true;
+        s.peer = from;
+        self.stats.records += 1;
+        let (id, device) = (SessionId { slot: i as u8, gen: s.gen }, s.device);
+        match kind {
+            KEEPALIVE => {}
+            STORAGE if n > 0 => {
+                self.stats.frames += 1;
+                ev(Event::Storage { id, device: &device, frame: &plain[..n] });
+            }
+            CONTROL => {
+                if let Ok(htp_wire::control::Message::Close(_)) = htp_wire::control::Message::decode(&plain[..n]) {
+                    self.end(i, Why::Close, ev);
+                }
+            }
+            IP => self.stats.ip_unserved += 1,
+            0x10..=0x1f => self.end(i, Why::Stream, ev),
+            _ => self.stats.dropped += 1,
+        }
+    }
+
+    /// Send one storage frame to the device of session `id`. False if the session has ended.
+    pub fn send_storage(&mut self, now_ms: i64, id: SessionId, frame: &[u8], send: &mut dyn FnMut(&Peer, &[u8])) -> bool {
+        let Some(i) = self.live(id) else { return false };
+        let s = self.slots[i].as_mut().unwrap();
+        let mut out = [0u8; htp_rec::BODY_MAX + htp_rec::OVERHEAD];
+        let Some(n) = htp_rec::seal_tx(&mut s.tx, s.peer_index, STORAGE, frame, &mut out, now_ms) else { return false };
+        send(&s.peer, &out[..n]);
+        true
+    }
+}
+
+// ===========================================================================
+// [P-htp-node]: the node's session table against an in-kernel device, on the crate's own functions.
+// ===========================================================================
+
+#[cfg(feature = "htpwire")]
+pub fn selftest() -> bool {
+    use crate::securechannel::{
+        initiator_read_msg2, initiator_write_msg1, test_vectors, InitiatorRandomness, RecordTx, RekeyPolicy,
+    };
+    use boot_abi::sha256;
+
+    struct Seeds(u32);
+    impl Fresh for Seeds {
+        fn responder(&mut self) -> Option<ResponderRandomness> {
+            self.0 += 1;
+            let a = sha256::digest(&[b'r', b'x', self.0 as u8]);
+            let b = sha256::digest(&[b'r', b'm', self.0 as u8]);
+            Some(ResponderRandomness::from_test_seeds(a, b))
+        }
+        fn index(&mut self) -> u32 {
+            self.0 += 1;
+            0x00c0_ff00 + self.0
+        }
+        fn cookie_key(&mut self) -> [u8; 32] {
+            self.0 += 1;
+            sha256::digest(&[b'c', self.0 as u8])
+        }
+    }
+
+    // What the node said: datagrams out (to whom), and its events.
+    struct Wire {
+        out: [([u8; 1600], usize, Peer); 8],
+        n: usize,
+    }
+    impl Wire {
+        fn new() -> Wire {
+            Wire { out: [([0; 1600], 0, Peer::v4([0; 4], 0)); 8], n: 0 }
+        }
+        fn push(&mut self, to: &Peer, d: &[u8]) {
+            if self.n < self.out.len() && d.len() <= 1600 {
+                self.out[self.n].0[..d.len()].copy_from_slice(d);
+                self.out[self.n].1 = d.len();
+                self.out[self.n].2 = *to;
+                self.n += 1;
+            }
+        }
+    }
+    #[derive(Default)]
+    struct Seen {
+        opened: u32,
+        frames: u32,
+        last_id: Option<SessionId>,
+        last_frame: [u8; 32],
+        last_len: usize,
+        identity_ok: bool,
+        closed: [Option<Why>; 8],
+        nclosed: usize,
+    }
+
+    let tv = test_vectors();
+    let dev_pk: [u8; 32] = *tv.dev.pk;
+    let keys = &tv.resp;
+    let enrolled = |k: &[u8; 32]| *k == dev_pk;
+    let nobody = |_: &[u8; 32]| false;
+    let mut fresh = Seeds(0);
+    // Two handshakes without a cookie, then a cookie is needed (no refill).
+    let mut node = Node::new(&mut fresh, 2, 0, 1_000);
+    let home = Peer::v4([192, 0, 2, 10], 40_000);
+    let away = Peer::v4([198, 51, 100, 7], 51_000);
+    let mut seen = Seen::default();
+
+    // The device: one handshake from `from` with initiator index `idx`, echoing `cookie` if given. Returns the
+    // device's (send, receive, the node's index) on success, and whether a cookie reply came back instead.
+    struct Dev {
+        tx: RecordTx,
+        rx: crate::securechannel::RecordRx,
+        node_index: u32,
+        own: u32,
+    }
+    let handshake = |node: &mut Node,
+                         seen: &mut Seen,
+                         fresh: &mut Seeds,
+                         who: &dyn Fn(&[u8; 32]) -> bool,
+                         from: Peer,
+                         idx: u32,
+                         seed: u8,
+                         cookie: Option<[u8; COOKIE_LEN]>,
+                         now: i64|
+     -> (Option<Dev>, Option<[u8; COOKIE_LEN]>) {
+        let irand = InitiatorRandomness::from_test_seeds([seed; 32], [seed ^ 1; 32], [seed ^ 2; 32], [seed ^ 3; 32]);
+        let Some((msg1, ipend)) = initiator_write_msg1(&tv.dev, &keys.public(), &irand, b"") else { return (None, None) };
+        let mut wire = Wire::new();
+        let mut on = |d: &[u8]| {
+            node.datagram(now, from, d, keys, who, fresh, &mut |to, b| wire.push(to, b), &mut |e| match e {
+                Event::Opened { id, device } => {
+                    seen.opened += 1;
+                    seen.identity_ok = *device == dev_pk && (id.slot as usize) < SLOTS && id.gen > 0;
+                }
+                Event::Closed { id, why } => {
+                    seen.identity_ok &= (id.slot as usize) < SLOTS;
+                    if seen.nclosed < 8 {
+                        seen.closed[seen.nclosed] = Some(why);
+                        seen.nclosed += 1;
+                    }
+                }
+                Event::Storage { .. } => {}
+            });
+            true
+        };
+        let _ = match cookie {
+            Some(c) => htp_hs::chunk_cookie(idx, &c, msg1.as_slice(), &mut on),
+            None => htp_hs::chunk(htp_hs::INIT, idx, None, msg1.as_slice(), &mut on),
+        };
+        let mut re = HsReasm::new();
+        let mut node_index = 0;
+        let mut got = None;
+        for k in 0..wire.n {
+            let (d, n, to) = (&wire.out[k].0, wire.out[k].1, wire.out[k].2);
+            if to != from {
+                return (None, None);
+            }
+            match htp_hs::parse_any(&d[..n]) {
+                Some(Hs::Cookie { index, cookie }) if index == idx => return (None, Some(cookie)),
+                Some(Hs::Response { index, responder, chunk }) if index == idx => {
+                    node_index = responder;
+                    if let Ok(Some(_)) = re.feed(chunk) {
+                        got = Some(());
+                    }
+                }
+                _ => return (None, None),
+            }
+        }
+        if got.is_none() {
+            return (None, None);
+        }
+        let Ok((session, _)) = initiator_read_msg2(ipend, re.message()) else { return (None, None) };
+        let mut tx = RecordTx::new(session.send.clone(), now, RekeyPolicy { max_records: 4, ..RekeyPolicy::DEFAULT });
+        tx.arm();
+        (Some(Dev { tx, rx: session.recv.into_record_rx(), node_index, own: idx }), None)
+    };
+
+    // One record from the device; what the node said and did.
+    let record = |node: &mut Node, seen: &mut Seen, fresh: &mut Seeds, dev: &mut Dev, from: Peer, kind: u8, body: &[u8], now: i64| -> Wire {
+        let mut d = [0u8; 256];
+        let n = htp_rec::seal_tx(&mut dev.tx, dev.node_index, kind, body, &mut d, now).unwrap_or(0);
+        let mut wire = Wire::new();
+        let mut store: Option<(SessionId, [u8; 32], usize)> = None;
+        node.datagram(now, from, &d[..n], keys, &enrolled, fresh, &mut |to, b| wire.push(to, b), &mut |e| match e {
+            Event::Storage { id, device, frame } => {
+                seen.frames += 1;
+                seen.identity_ok &= *device == dev_pk;
+                let mut f = [0u8; 32];
+                let l = frame.len().min(32);
+                f[..l].copy_from_slice(&frame[..l]);
+                store = Some((id, f, l));
+            }
+            Event::Closed { why, .. } => {
+                if seen.nclosed < 8 {
+                    seen.closed[seen.nclosed] = Some(why);
+                    seen.nclosed += 1;
+                }
+            }
+            Event::Opened { .. } => {}
+        });
+        // The storage service's stand-in answers every frame with the frame reversed, on the session it came from.
+        if let Some((id, f, l)) = store {
+            seen.last_id = Some(id);
+            seen.last_frame = f;
+            seen.last_len = l;
+            let mut back = f;
+            back[..l].reverse();
+            node.send_storage(now, id, &back[..l], &mut |to, b| wire.push(to, b));
+        }
+        wire
+    };
+    // The device opens what the node sent.
+    let open = |dev: &mut Dev, wire: &Wire, k: usize, now: i64| -> Option<([u8; 32], usize, Peer)> {
+        let (d, n, to) = (&wire.out[k].0, wire.out[k].1, wire.out[k].2);
+        let mut p = [0u8; 256];
+        let (kind, m) = htp_rec::open_rx(&mut dev.rx, dev.own, &d[..n], &mut p, now).ok()?;
+        let mut f = [0u8; 32];
+        f[..m.min(32)].copy_from_slice(&p[..m.min(32)]);
+        (kind == STORAGE).then_some((f, m, to))
+    };
+
+    // (1) A opens without a cookie; a storage frame reaches the service with the device's key, the answer comes
+    //     back sealed on A; ten frames across key epochs (the device rekeys every 4 records) all arrive.
+    let (a, _) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0001, 0x31, None, 1_000);
+    let Some(mut a) = a else {
+        kprint!(" [P-htp-node] FAIL — the first handshake did not complete\n");
+        return false;
+    };
+    let w = record(&mut node, &mut seen, &mut fresh, &mut a, home, STORAGE, b"hello", 1_100);
+    let first = w.n == 1 && open(&mut a, &w, 0, 1_100).is_some_and(|(f, m, to)| &f[..m] == b"olleh" && to == home);
+    let mut epochs = true;
+    for k in 0..10u8 {
+        let w = record(&mut node, &mut seen, &mut fresh, &mut a, home, STORAGE, &[b'e', k], 1_200 + k as i64);
+        epochs &= w.n == 1 && open(&mut a, &w, 0, 1_200 + k as i64).is_some_and(|(f, m, _)| m == 2 && f[0] == k);
+    }
+    let one = seen.opened == 1 && seen.identity_ok && first && epochs && seen.frames == 11;
+
+    // (2) B: the same device's second session (renewal); both carry frames. B roams: an authenticated record from a
+    //     new address moves where B's answers go, and A is untouched.
+    let (b, _) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0002, 0x41, None, 2_000);
+    let Some(mut b) = b else {
+        kprint!(" [P-htp-node] FAIL — the second handshake did not complete\n");
+        return false;
+    };
+    let wa = record(&mut node, &mut seen, &mut fresh, &mut a, home, STORAGE, b"ab", 2_100);
+    let wb = record(&mut node, &mut seen, &mut fresh, &mut b, away, STORAGE, b"cd", 2_200);
+    let two = node.sessions() == 2
+        && b.node_index != a.node_index
+        && wa.n == 1
+        && wb.n == 1
+        && open(&mut b, &wb, 0, 2_200).is_some_and(|(f, m, to)| &f[..m] == b"dc" && to == away)
+        && seen.last_id.is_some_and(|id| node.peer_of(id) == Some(away));
+
+    // (3) Under load (the burst is spent): a third handshake gets a 24-byte cookie reply and nothing is kept; the
+    //     retry with the cookie opens C (each of msg1's datagrams is answered: 24 B each, less than it), which replaces A (the device's least recently heard); A's records drop.
+    let (pend0, cookies0) = (node.pending(), node.stats.cookies);
+    let (none, ck) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0003, 0x51, None, 3_000);
+    let cookie_first = none.is_none() && ck.is_some() && node.pending() == pend0 && node.stats.cookies > cookies0;
+    let (c, _) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0003, 0x51, ck, 3_100);
+    let Some(mut c) = c else {
+        kprint!(" [P-htp-node] FAIL — the handshake with the cookie did not complete\n");
+        return false;
+    };
+    let dropped0 = node.stats.dropped;
+    let wa = record(&mut node, &mut seen, &mut fresh, &mut a, home, STORAGE, b"late", 3_200);
+    let three = cookie_first
+        && node.sessions() == 2
+        && seen.closed[0] == Some(Why::Replaced)
+        && wa.n == 0
+        && node.stats.dropped == dropped0 + 1;
+
+    // (4) CLOSE sealed inside B ends B (keys wiped, slot free); B's next record is dropped.
+    let mut cbor = [0u8; 16];
+    let cn = htp_wire::control::Message::Close(0).encode(&mut cbor).unwrap_or(0);
+    let _ = record(&mut node, &mut seen, &mut fresh, &mut b, away, CONTROL, &cbor[..cn], 4_000);
+    let dropped1 = node.stats.dropped;
+    let wb = record(&mut node, &mut seen, &mut fresh, &mut b, away, STORAGE, b"x", 4_100);
+    let four = cn > 0 && seen.closed[1] == Some(Why::Close) && node.sessions() == 1 && wb.n == 0 && node.stats.dropped == dropped1 + 1;
+
+    // (5) A user device that sends on a node stream (0x13, the G19 tunnel) is closed.
+    let _ = record(&mut node, &mut seen, &mut fresh, &mut c, home, 0x13, b"tunnel", 5_000);
+    let five = seen.closed[2] == Some(Why::Stream) && node.sessions() == 0;
+
+    // (6) An identity that is not enrolled gets no answer (after the cookie, still under load).
+    let refused0 = node.stats.refused;
+    let (_, ck) = handshake(&mut node, &mut seen, &mut fresh, &nobody, home, 0x0a0a_0006, 0x61, None, 6_000);
+    let (d6, _) = handshake(&mut node, &mut seen, &mut fresh, &nobody, home, 0x0a0a_0006, 0x61, ck, 6_100);
+    let six = ck.is_some() && d6.is_none() && node.stats.refused == refused0 + 1 && node.sessions() == 0;
+
+    // (7) A session with no record for QUIET_MS ends; a cookie from before two key rotations is refused.
+    let (_, ck) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0007, 0x71, None, 7_000);
+    let (d7, _) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0007, 0x71, ck, 7_100);
+    let opened7 = d7.is_some() && node.sessions() == 1;
+    let mut evs = |e: Event| {
+        if let Event::Closed { why, .. } = e {
+            if seen.nclosed < 8 {
+                seen.closed[seen.nclosed] = Some(why);
+                seen.nclosed += 1;
+            }
+        }
+    };
+    node.tick(7_100 + QUIET_MS, &mut fresh, &mut evs);
+    node.tick(7_100 + QUIET_MS + COOKIE_ROTATE_MS, &mut fresh, &mut evs);
+    node.tick(7_100 + QUIET_MS + 2 * COOKIE_ROTATE_MS, &mut fresh, &mut evs);
+    let quiet = seen.closed[3] == Some(Why::Quiet) && node.sessions() == 0;
+    let old = node.stats.cookies;
+    let (d8, ck8) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0007, 0x71, ck, 7_200 + QUIET_MS + 2 * COOKIE_ROTATE_MS);
+    let seven = opened7 && quiet && d8.is_none() && ck8.is_some() && node.stats.cookies > old;
+
+    let all = one && two && three && four && five && six && seven;
+    let y = |b: bool| if b { "ok" } else { "FAIL" };
+    kprint!(
+        " [P-htp-node] {} — the node's HTP v2 session table for user devices (bench, htpwire): (1) handshake -> storage frame with the proved key -> answer sealed on its session, 10 frames across device key epochs={} (2) the same device's second session beside the first, roaming moves its answers={} (3) under load a 24 B cookie reply and nothing kept, the retry opens; a third session replaces the least recently heard={} (4) CLOSE inside a session ends it, its next record drops={} (5) a node stream from a user device closes it={} (6) an unenrolled key gets no answer={} (7) quiet timeout; a cookie two rotations old is refused={} | opened={} refused={} cookies={} records={} dropped={} frames={}\n",
+        if all { "PASS" } else { "FAIL" },
+        y(one), y(two), y(three), y(four), y(five), y(six), y(seven),
+        node.stats.opened, node.stats.refused, node.stats.cookies, node.stats.records, node.stats.dropped, node.stats.frames
+    );
+    all
+}
