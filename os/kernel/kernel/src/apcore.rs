@@ -1522,7 +1522,7 @@ pub fn client6<N: ApNic>(
                     }
                     crate::rules::behavioral_observe6(frame, lease);
                 }
-                let _ = crate::rules::ioc_v6_hit(lease, &d6);
+                #[cfg(feature = "quictap")] crate::quictap::observe6(frame, lease); let _ = crate::rules::ioc_v6_hit(lease, &d6); // + ADR 0089 D7 QUIC (bench)
             }
             match pa {
                 (Act::Allow, _) => {
