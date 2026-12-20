@@ -84,6 +84,8 @@ pub struct Node {
     pub spoil: bool,
     /// Type 1 datagrams that arrived, whatever was done with them.
     pub hellos: usize,
+    /// The owner has not confirmed the device: a new session is told `WAIT`, and so is every storage frame.
+    pub pending: bool,
     /// `CLOSE` messages that opened in a session.
     pub closes: usize,
 }
@@ -111,6 +113,7 @@ pub fn node() -> Node {
         spoil: false,
         hellos: 0,
         closes: 0,
+        pending: false,
     }
 }
 
@@ -194,7 +197,21 @@ impl Node {
         if core::mem::take(&mut self.spoil) {
             *out[0].last_mut().unwrap() ^= 1;
         }
+        if self.pending {
+            out.push(self.wait(now, self.sessions.len() - 1));
+        }
         out
+    }
+
+    /// `WAIT` for the owner, sealed in session `i`.
+    fn wait(&mut self, now: i64, i: usize) -> Vec<u8> {
+        let s = &mut self.sessions[i];
+        let mut msg = [0u8; 16];
+        let n = Message::Wait(htp_wire::control::wait::OWNER).encode(&mut msg).unwrap();
+        let mut d = vec![0u8; n + htp_rec::OVERHEAD];
+        let len = htp_rec::seal_tx(&mut s.tx, s.device, CONTROL, &msg[..n], &mut d, now).unwrap();
+        d.truncate(len);
+        d
     }
 
     /// The node ends session `i` itself: the `CLOSE` it sends, sealed in that session.
@@ -234,7 +251,12 @@ impl Node {
 
     fn record(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
         let own = u32::from_le_bytes(d[4..8].try_into().unwrap());
-        let Some(s) = self.sessions.iter_mut().find(|s| s.own == own && !s.closed) else {
+        let Some(i) = self.sessions.iter().position(|s| s.own == own && !s.closed) else {
+            self.dropped += 1;
+            return vec![];
+        };
+        let pending = self.pending;
+        let Some(s) = self.sessions.get_mut(i) else {
             self.dropped += 1;
             return vec![];
         };
@@ -252,6 +274,10 @@ impl Node {
         }
         if kind != STORAGE {
             return vec![];
+        }
+        if pending {
+            // Not confirmed by the owner: the frame is not read, and one small record says why.
+            return vec![self.wait(now, i)];
         }
         let mut out = vec![];
         let mut send = |s: &mut Sess, frame: &[u8]| {

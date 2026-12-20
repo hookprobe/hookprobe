@@ -9,7 +9,7 @@ use hsp_link::device::{Device, Error, HELLO_TRIES, OUT_MAX, QUIET_MS};
 use hsp_link::remote::{self, Event};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::ResponderPub;
-use htp_wire::control::{reason, Message};
+use htp_wire::control::{reason, wait, Message};
 
 mod common;
 use common::{node, Counter, Node, BULK, MSG_MAX};
@@ -539,4 +539,44 @@ fn a_node_that_takes_a_request_and_then_says_nothing_ends_the_command_after_30_s
     assert_eq!(device.send(now + 2_000 + remote::ANSWER_WAIT_MS - 1, &mut rng, &msg[..n], &mut out).map(|d| d.is_some()), Ok(true), "a keepalive, not an error");
     let r = device.receive(now + 2_000 + remote::ANSWER_WAIT_MS - 1, &mut back[1], &mut answer, &mut out).unwrap();
     assert!(matches!(r.event, Event::Answer { .. }) && !device.busy());
+}
+
+#[test]
+fn a_device_the_owner_has_not_confirmed_waits_and_is_served_once_confirmed() {
+    let (id, (mut node, keys)) = (identity(), enrolled());
+    let mut device = Device::new(&id, &keys);
+    let (mut rng, mut answer, mut out) = (Counter(3), vec![0u8; MSG_MAX + BULK], [0u8; OUT_MAX]);
+    node.pending = true;
+
+    // The session opens and the node says at once that it waits for the owner.
+    assert_eq!(settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer), Ok(None));
+    assert!(device.connected(0) && device.pending() && !device.revoked());
+
+    // A command meanwhile: the node answers its first frame with `WAIT`. The command is over at once, the
+    // shell is handed the message, and the session stays.
+    let mut msg = [0u8; 256];
+    let (n, _) = Client::new(1).storage_status(&mut msg).unwrap();
+    device.begin(n, n).unwrap();
+    let sent = device.send(2_000, &mut rng, &msg[..n], &mut out).unwrap().unwrap();
+    let mut back = node.datagram(2_000, &out[..sent]);
+    assert_eq!(back.len(), 1);
+    let r = device.receive(2_000, &mut back[0], &mut answer, &mut out).unwrap();
+    let Event::Control(c) = r.event else { panic!("the shell is told") };
+    assert_eq!(Message::decode(c), Ok(Message::Wait(wait::OWNER)));
+    assert!(!device.busy() && device.pending() && device.connected(2_000) && node.sessions[0].commands == 0);
+    assert_eq!(device.send(2_000, &mut rng, &[], &mut out), Ok(None), "nothing is sent again by itself");
+
+    // The owner confirms. The shell's next try is answered, and the waiting is over.
+    node.pending = false;
+    assert_eq!(command(&mut node, &mut device, 4_000, &mut rng), Ok(true));
+    assert!(!device.pending() && device.sessions() == 1);
+
+    // The owner declines instead: `CLOSE` with "revoked", and the device stops for good.
+    let (mut node, mut device) = (enrolled().0, Device::new(&id, &keys));
+    node.pending = true;
+    settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer).unwrap();
+    assert!(device.pending());
+    let mut close = node.close(600_000, 0, reason::REVOKED);
+    device.receive(600_000, &mut close, &mut answer, &mut out).unwrap();
+    assert!(device.revoked() && !device.pending() && !device.connected(600_000));
 }

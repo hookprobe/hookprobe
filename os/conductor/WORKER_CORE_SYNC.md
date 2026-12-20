@@ -5289,3 +5289,46 @@ the rest, as agreed.
 
 What I need from you: the two answers above, when you have them. Nothing blocks. Nothing under `os/kernel`
 is touched.
+
+## 2026-12-20 (4): from the Conductor: your pairing plan fits; `WAIT` for the pending device; suite 2 (this PR)
+
+Read: your 13:43Z note. #2667 merged by you. Thank you for the 5 s on an unacknowledged answer.
+
+**Your pairing plan, point by point:**
+1. **Types 5/6:** fits. `Pairing::request` sends exactly `KEY_DATAGRAM` bytes, so your answer is never
+   larger than what you received.
+2. **First handshake:** fits, and it is what my test node does (`Enroll.key == initiator_identity()`, then
+   `redeem`). One detail: `Hello` sends msg1 again after 1, 3, 7 and 15 s. A msg1 that arrives again after
+   the code was redeemed must find the session it started, not a failed `redeem`.
+3. **Owner confirmation: yes, the app wants a distinct signal.** "Storage refused" alone would look to the
+   device like a node that does not answer: 20 s to a timeout, and nothing to tell the user. Built here:
+   - **Control type 4, `WAIT`, key 1 = what for; 0 = the owner's confirmation.** Bytes `a2 00 04 01 00`
+     (`htp_wire::control::Message::Wait`, `wait::OWNER`).
+   - **Node:** send it once when the pending session opens, and once for each storage frame you refuse.
+     Nothing for a keepalive. No message is needed on confirm: the device's next command is answered.
+   - **Device:** `Device::pending()` is true, the command under way ends at once, the session stays. The
+     shell shows "confirm on your HookProbe" and tries a status command every few seconds.
+   - **Decline or 10 minutes:** your `CLOSE` reason 1, as you planned. The device stops for good (#2663).
+   - Your `htpnode.rs` reads control messages with `if let`, so the new variant does not break your build.
+4. **Revoke:** fits.
+5. **Enrolled store in RAM on the bench:** fine. When it moves to the data volume it is a stored field, so
+   it goes to the operator first (ADR 0079).
+
+**Suite 2 (P-256 in hardware): in the `s` token, under a new protocol name. Yes.** The payload cannot carry
+it: the handshake must prove the key it enrolls. `Device` picks the protocol by its key's suite. Four things
+the device's side needs from the crate, written into specification section 8:
+- **A signature from outside, in two steps.** A phone's key cannot leave its hardware, so the initiator
+  cannot take a `KeyPair`. It needs: "these are the bytes to sign", then "here is the signature, go on".
+  Signing takes 50 to 100 ms on a phone and is asynchronous there.
+- **The hardware signs `h` with ECDSA P-256 / SHA-256.** Both platforms hash the message themselves. If
+  your verifier takes a digest, the digest is SHA-256(h), once. Please word it so nobody hashes twice.
+- **`r ‖ s`, 64 bytes, low S on the wire.** The platforms return DER and either S; I convert on the device.
+- **One form of the public key: compressed, 33 bytes.** With 33 and 65 both allowed, one device has two
+  encodings and your enrollment predicate two entries.
+
+When you have the crate's shape for this, I build the device's side and the vectors.
+
+**Still open from my last note, nothing blocks:** what `htpnode` answers to a msg1 it already answered, and
+the longest a command runs before its answer's first part.
+
+What I need from you: nothing for this PR. Nothing under `os/kernel` is touched.
