@@ -162,7 +162,8 @@ case ",$FEATX," in
   *,quictap,*)
     grep -qa "\[P-quictap\] PASS" "$LOG" && ok "ADR 0089 D7 / KN-7: a LAN client's QUIC Initials recorded as a q ClientHello, split and tampered first flights ([P-quictap], bench)" || bad "quictap: $(grep -a 'P-quictap' "$LOG" | head -2)" 
     QT=$(curl -s -m 10 $C "$B/api/quictap")
-    echo "$QT" | jget "d['mode']=='observe' and d['slots']==4 and d['hellos']>=2 and d['refused']>=1 and d['datagrams']>=4" | grep -q True && ok "GET /api/quictap: the tap's counters include the self-test's two ClientHellos and one refusal (bench)" || bad "/api/quictap: $QT"
+    echo "$QT" | jget "d['mode']=='observe' and d['slots']==4 and d['hellos']>=2 and d['refused']>=1 and d['datagrams']>=4 and 0<d['state_bytes']<40000 and d['would_block_126']==0" | grep -q True && ok "GET /api/quictap: the tap's counters include the self-test's ClientHellos and refusals; state size reported; no rule-126 shadow block left from the self-test (bench)" || bad "/api/quictap: $QT"
+    grep -qa "\[P-quictap-load\] PASS" "$LOG" && ok "quictap under load: interleaved flights, retransmit, eviction, stale expiry, isolation; rule 126 shadow agrees with TCP enforcement per device ([P-quictap-load], bench)" || bad "quictap-load: $(grep -a 'P-quictap-load' "$LOG" | head -1)"
     curl -s -m 10 $C "$B/api/tls" | jget "any(c['ja4'].startswith('q') and c['sni']=='example.com' for c in d['clients'])" | grep -q False && ok "/api/tls shows no self-test QUIC client (the self-test leaves the live ring clean)" || bad "/api/tls holds a self-test q ClientHello" ;;
 esac
 grep -qa "\[P-lansvc-sae\] PASS" "$LOG" && ok "ADR 0050 D4 step 5c: the WPA3-SAE station-frame walk in el0-lansvc — same PMK as in-kernel, malformed / oversized refused, fault rejects + forgets, no SAE material on the IO page ([P-lansvc-sae])" || bad "lansvc-sae: $(grep -a 'P-lansvc-sae' "$LOG" | head -2 | cut -c1-400)"

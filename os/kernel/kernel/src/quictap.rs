@@ -4,7 +4,8 @@
 //! device's TLS stacks (`ja4id`), and the JA4-IOC (rule 125) and Shield-bypass (rule 126) alerts. JA4 starts with `q`.
 //!
 //! **Observe only.** Rule 126 drops a TCP ClientHello to a name the device's Shield blocks; a QUIC one is recorded
-//! and alerted, never dropped. Turning enforcement on for QUIC is a separate decision.
+//! and alerted, never dropped (operator, 2026-12-20). The device's own decision is evaluated in shadow and counted
+//! (`would_block`), so a soak can compare it with TCP before enforcement is ever proposed.
 //!
 //! Cost on the frames that are not QUIC Initials: the protocol, port and first-byte compares in `observe`.
 
@@ -59,7 +60,9 @@ pub fn observe(frame: &[u8], m: &crate::net::PacketMeta, src: u32) {
     }
     let mut mac = [0u8; 6];
     mac.copy_from_slice(&frame[6..12]);
-    datagram(&frame[p..end], src, [0; 16], m.src_port, &mac, ms());
+    // the LAN side as rule 126 judges it for TCP (`ja4::lan_src`): the ingress port, else the address
+    let lan = crate::packet::ingress_side().unwrap_or_else(|| crate::net::is_lan_v4(src));
+    datagram(&frame[p..end], src, [0; 16], m.src_port, &mac, lan, ms());
 }
 
 /// From `apcore`'s client-IPv6 path (a LAN device, no extension headers): `attrib` is the device's attribution
@@ -76,11 +79,11 @@ pub fn observe6(frame: &[u8], attrib: u32) {
     let (mut mac, mut s6) = ([0u8; 6], [0u8; 16]);
     mac.copy_from_slice(&frame[6..12]);
     s6.copy_from_slice(&frame[22..38]);
-    datagram(&frame[62..end], attrib, s6, u16::from_be_bytes([frame[54], frame[55]]), &mac, ms());
+    datagram(&frame[62..end], attrib, s6, u16::from_be_bytes([frame[54], frame[55]]), &mac, true, ms()); // a LAN client by contract
 }
 
 /// One UDP payload from a LAN client to port 443.
-pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], now: u64) {
+pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], lan: bool, now: u64) {
     let dl = match d.get(5) {
         Some(&l) if l <= 20 && d.len() >= 6 + l as usize => l as usize,
         _ => return,
@@ -108,7 +111,7 @@ pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], n
     match t.asm[i].feed(d) {
         Feed::Complete => {
             if let Some(rec) = t.asm[i].record() {
-                if crate::ja4::observe_quic(rec, src, src6, mac) {
+                if crate::ja4::observe_quic(rec, src, src6, mac, lan) {
                     st.hellos += 1;
                 }
             }
@@ -154,19 +157,19 @@ pub fn selftest() -> bool {
     let mut d = [0u8; 1300];
     let n = hex(include_str!("../../hal/testdata/quic/rfc9001_pkt.hex"), &mut d);
     let (a, b) = (0x0a63_0051, 0x0a63_0052);
-    datagram(&d[..n], a, [0; 16], 50_001, &mac, 1_000);
+    datagram(&d[..n], a, [0; 16], 50_001, &mac, true, 1_000);
     let rfc = found(a);
     let mut d2 = [0u8; 1300];
     let n1 = hex(include_str!("../../hal/testdata/quic/split_d1.hex"), &mut d);
     let n2 = hex(include_str!("../../hal/testdata/quic/split_d2.hex"), &mut d2);
-    datagram(&d[..n1], b, [0; 16], 50_002, &mac, 1_000);
+    datagram(&d[..n1], b, [0; 16], 50_002, &mac, true, 1_000);
     let half = !found(b);
-    datagram(&d2[..n2], b, [0; 16], 50_002, &mac, 1_100);
+    datagram(&d2[..n2], b, [0; 16], 50_002, &mac, true, 1_100);
     let split = half && found(b);
     let n = hex(include_str!("../../hal/testdata/quic/rfc9001_pkt.hex"), &mut d);
     d[700] ^= 1;
     let c = 0x0a63_0053;
-    datagram(&d[..n], c, [0; 16], 50_003, &mac, 1_200);
+    datagram(&d[..n], c, [0; 16], 50_003, &mac, true, 1_200);
     let s1 = unsafe { core::ptr::read(core::ptr::addr_of!(STATS)) };
     let tamper = !found(c) && s1.refused == s0.refused + 1;
     let counted = s1.hellos == s0.hellos + 2 && s1.datagrams == s0.datagrams + 4;
@@ -193,12 +196,96 @@ pub fn selftest() -> bool {
     let mut v6 = false;
     crate::ja4::for_each(&mut |e| v6 |= e.client == v && e.client6[0] == 0xfd && e.client6[15] == 0x54 && e.ja4[0] == b'q');
     let s2 = unsafe { core::ptr::read(core::ptr::addr_of!(STATS)) };
-    // leave the live tables as they were: /api/tls and the device's TLS stacks never show a self-test client
-    crate::ja4::forget_selftest(&[a, b, c, v], s2.hellos - s0.hellos);
-    crate::ja4id::forget(&mac);
-    let clean = !found(a) && !found(b) && !found(v);
     let ipv6 = v6 && s2.hellos == s1.hellos + 1;
-    let pass = rfc && split && tamper && counted && ipv6 && clean;
+    let st = || unsafe { core::ptr::read(core::ptr::addr_of!(STATS)) };
+    let (mut d1, mut d2) = ([0u8; 1300], [0u8; 1300]);
+    let n1 = hex(include_str!("../../hal/testdata/quic/split_d1.hex"), &mut d1);
+    let n2 = hex(include_str!("../../hal/testdata/quic/split_d2.hex"), &mut d2);
+    let (d1, d2) = (&d1[..n1], &d2[..n2]);
+    let cl = |k: u32| 0x0a63_0060 + k; // clients .96 .. .111 (each a distinct source; the flights share one DCID)
+    let sp = |k: u32| 51_000 + k as u16;
+    // Concurrency: SLOTS first flights at once, their halves interleaved, then completed in reverse order
+    let s3 = st();
+    for k in 0..SLOTS as u32 {
+        datagram(d1, cl(k), [0; 16], sp(k), &mac, true, 2_000 + k as u64);
+    }
+    let none_early = (0..SLOTS as u32).all(|k| !found(cl(k)));
+    for k in (0..SLOTS as u32).rev() {
+        datagram(d2, cl(k), [0; 16], sp(k), &mac, true, 2_100 + k as u64);
+    }
+    let s4 = st();
+    let concurrent = none_early && (0..SLOTS as u32).all(|k| found(cl(k))) && s4.hellos == s3.hellos + SLOTS as u64 && s4.evicted == s3.evicted;
+    // A retransmitted half counts once
+    datagram(d1, cl(4), [0; 16], sp(4), &mac, true, 2_200);
+    datagram(d1, cl(4), [0; 16], sp(4), &mac, true, 2_210);
+    datagram(d2, cl(4), [0; 16], sp(4), &mac, true, 2_220);
+    let s5 = st();
+    let retransmit = found(cl(4)) && s5.hellos == s4.hellos + 1 && s5.refused == s4.refused;
+    // Full table: a fifth first flight evicts the oldest; the other four still complete, the evicted one does not
+    for k in 5..10u32 {
+        datagram(d1, cl(k), [0; 16], sp(k), &mac, true, 2_300 + k as u64);
+    }
+    let s6 = st();
+    for k in 6..10u32 {
+        datagram(d2, cl(k), [0; 16], sp(k), &mac, true, 2_400 + k as u64);
+    }
+    datagram(d2, cl(5), [0; 16], sp(5), &mac, true, 2_410); // its first half is gone: a new, incomplete flight
+    let s7 = st();
+    let evict = s6.evicted == s5.evicted + 1 && !found(cl(5)) && (6..10u32).all(|k| found(cl(k))) && s7.hellos == s6.hellos + 4;
+    clear();
+    // Stale: a first flight older than STALE_MS gives its slot up without an eviction
+    for k in 10..14u32 {
+        datagram(d1, cl(k), [0; 16], sp(k), &mac, true, 3_000);
+    }
+    let s8 = st();
+    datagram(d1, cl(14), [0; 16], sp(14), &mac, true, 3_000 + STALE_MS + 1);
+    datagram(d2, cl(14), [0; 16], sp(14), &mac, true, 3_000 + STALE_MS + 2);
+    let s9 = st();
+    let stale = s9.evicted == s8.evicted && found(cl(14)) && s9.hellos == s8.hellos + 1;
+    clear();
+    // Isolation: a second client sends the same first flight's second half (same DCID); it opens its own slot and
+    // cannot complete the first client's flight. A tampered half refuses only its own flight; a runt is refused.
+    datagram(d1, cl(15), [0; 16], sp(15), &mac, true, 4_000);
+    datagram(d2, cl(0) + 0x20, [0; 16], sp(15), &mac, true, 4_010); // another source, same port and DCID
+    let mut bad = [0u8; 1300];
+    bad[..n2].copy_from_slice(d2);
+    bad[n2 / 2] ^= 1;
+    datagram(d1, cl(0) + 0x21, [0; 16], sp(15), &mac, true, 4_020);
+    datagram(&bad[..n2], cl(0) + 0x21, [0; 16], sp(15), &mac, true, 4_030);
+    let s10 = st();
+    datagram(&d1[..12], cl(0) + 0x22, [0; 16], sp(15), &mac, true, 4_040);
+    let s11 = st();
+    let other_incomplete = !found(cl(0) + 0x20) && !found(cl(0) + 0x21);
+    datagram(d2, cl(15), [0; 16], sp(15), &mac, true, 4_050);
+    let isolated = other_incomplete && found(cl(15)) && s10.refused > s9.refused && s11.refused == s10.refused && s11.datagrams == s10.datagrams && st().hellos == s10.hellos + 1;
+    clear();
+    // Cost: one first flight through the tap (QEMU: a path check, not a metal number)
+    let n = hex(include_str!("../../hal/testdata/quic/rfc9001_pkt.hex"), &mut d);
+    let t0 = crate::clock::ticks();
+    datagram(&d[..n], cl(0) + 0x23, [0; 16], 52_000, &mac, true, 5_000);
+    let flight_us = (crate::clock::ticks() - t0).saturating_mul(1_000_000) / crate::clock::freq().max(1);
+    // Rule 126 in shadow, paired with the TCP path: same device, same name, same Shield state -> the same decision
+    let (pair, pair_note) = policy_pair(&d[..n]);
+    let s12 = st();
+    // leave the live tables as they were: /api/tls and the device's TLS stacks never show a self-test client
+    let mut clients = [0u32; 24];
+    clients[..4].copy_from_slice(&[a, b, c, v]);
+    for k in 0..16u32 {
+        clients[4 + k as usize] = cl(k);
+    }
+    for k in 0..4u32 {
+        clients[20 + k as usize] = cl(0) + 0x20 + k;
+    }
+    crate::ja4::forget_selftest(&clients, s12.hellos - s0.hellos, 0);
+    crate::ja4id::forget(&mac);
+    clear();
+    let clean = !found(a) && !found(b) && !found(v) && (0..16u32).all(|k| !found(cl(k)));
+    let pass = rfc && split && tamper && counted && ipv6 && concurrent && retransmit && evict && stale && isolated && pair && clean;
+    arch_aarch64::_print(format_args!(
+        " [P-quictap-load] {} — {} first flights interleaved, all recovered={} | a retransmitted half counted once={} | a fifth flight evicts the oldest, the rest complete={} | a stale flight frees its slot without eviction={} | another source cannot complete or spoil a flight, tamper and runt refused={} | state {} bytes, one flight {} us (QEMU) | rule 126 shadow paired with TCP: {}={}\n",
+        if concurrent && retransmit && evict && stale && isolated && pair { "PASS" } else { "FAIL" },
+        SLOTS, concurrent, retransmit, evict, stale, isolated, core::mem::size_of::<Tap>(), flight_us, pair_note, pair
+    ));
     arch_aarch64::_print(format_args!(
         " [P-quictap] {} — ADR 0089 D7 / KN-7 on the datapath (bench, observe only): RFC 9001's client Initial recorded as a q ClientHello for example.com={} | a first flight split across two datagrams recorded once complete={} | a tampered Initial refused, nothing recorded={} | counters={} | an IPv6 client's Initial recorded under its address={} | the live /api/tls ring left without a self-test client={}\n",
         if pass { "PASS" } else { "FAIL" }, rfc, split, tamper, counted, ipv6, clean
@@ -206,13 +293,80 @@ pub fn selftest() -> bool {
     pass
 }
 
-/// `GET /api/quictap` (bench `quictap`, owner session): the QUIC Initial tap's counters. The ClientHellos themselves
-/// are in `/api/tls` (JA4 starting with `q`).
+/// `GET /api/quictap` (bench `quictap`, owner session): the QUIC Initial tap's counters, its state size, and
+/// `would_block_126`: QUIC ClientHellos the device's Shield decision blocks (rule 126 in shadow: nothing was dropped).
+/// The ClientHellos themselves are in `/api/tls` (JA4 starting with `q`).
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
     let s = unsafe { &*core::ptr::addr_of!(STATS) };
     let t = unsafe { &*core::ptr::addr_of!(TAP) };
     let open = t.keys.iter().filter(|k| k.used).count();
-    let _ = write!(w, "{{\"mode\":\"observe\",\"slots\":{},\"in_progress\":{},\"datagrams\":{},\"hellos\":{},\"refused\":{},\"evicted\":{}}}",
-        SLOTS, open, s.datagrams, s.hellos, s.refused, s.evicted);
+    let _ = write!(w, "{{\"mode\":\"observe\",\"slots\":{},\"state_bytes\":{},\"in_progress\":{},\"datagrams\":{},\"hellos\":{},\"refused\":{},\"evicted\":{},\"would_block_126\":{}}}",
+        SLOTS, core::mem::size_of::<Tap>(), open, s.datagrams, s.hellos, s.refused, s.evicted, crate::ja4::quic_would_block());
+}
+
+/// Free every assembly slot (the self-test's clean-up between its cases).
+#[cfg(not(feature = "cm5"))]
+fn clear() {
+    for k in unsafe { (*core::ptr::addr_of_mut!(TAP)).keys.iter_mut() } {
+        k.used = false;
+    }
+}
+
+/// `[P-quictap-load]`'s rule-126 pairs: the same ClientHello (RFC 9001's, example.com) through the TCP path
+/// (`ja4::observe_dev`, which enforces) and through the tap (which counts `would_block`), for the same device and
+/// Shield state. With no Shield list and no DEVICES.TXT loaded (a fresh boot) it loads fixtures and clears them;
+/// with live lists it loads nothing and checks the pair on the live state.
+#[cfg(not(feature = "cm5"))]
+fn policy_pair(pkt: &[u8]) -> (bool, &'static str) {
+    let fixtures = crate::shield::block_len() == 0 && crate::shield::allow_len() == 0 && crate::devpolicy::len() == 0;
+    if fixtures {
+        // the network level (relaxed) allows the name, so no rule-126 alert fires; balanced and strict devices block
+        // it: only the per-device decision tells them apart from the network one
+        crate::shield::load_text(b"#! level=relaxed\n#! category=ads\nexample.com\n", b"");
+        let _ = crate::devpolicy::load_text(b"02:00:00:00:00:a1 full shield=off\n02:00:00:00:00:b2 full shield=strict\n02:00:00:00:00:d4 full shield=balanced\n");
+    }
+    let tcp_blocks0 = crate::ja4::sni_blocks();
+    let wb0 = crate::ja4::quic_would_block();
+    static mut PAIR: Assembler = Assembler::new();
+    let asm = unsafe { &mut *core::ptr::addr_of_mut!(PAIR) };
+    asm.reset();
+    let rec_ok = matches!(asm.feed(pkt), Feed::Complete);
+    let rec = asm.record().unwrap_or(&[]);
+    // (MAC, client, LAN?) -> TCP's verdict and the tap's shadow verdict must agree
+    let cases: [([u8; 6], u32, bool); 7] = [
+        ([2, 0, 0, 0, 0, 0xc3], 0x0a63_0070, true),  // standard: the network level (relaxed) allows
+        ([2, 0, 0, 0, 0, 0xa1], 0x0a63_0071, true),  // Shield off for the device
+        ([2, 0, 0, 0, 0, 0xb2], 0x0a63_0072, true),  // strict: blocks
+        ([2, 0, 0, 0, 0, 0xd4], 0x0a63_0074, true),  // balanced: blocks
+        ([2, 0, 0, 0, 0, 0xb2], 0x0808_0808, false), // strict, but not a LAN source
+        ([2, 0, 0, 0, 0, 0xb2], 0xf800_0073, true),  // strict, a v6-only device's 248/5 identity
+        ([2, 0, 0, 0, 0, 0xb2], 0, true),            // strict, no attribution
+    ];
+    let mut agree = rec_ok;
+    let mut blocked = 0;
+    for (i, &(m, src, lan)) in cases.iter().enumerate() {
+        let tcp = if lan { crate::packet::with_ingress(crate::packet::ING_LAN, || crate::ja4::observe_dev(rec, src, &m)) } else { crate::packet::with_ingress(crate::packet::ING_WAN, || crate::ja4::observe_dev(rec, src, &m)) };
+        let before = crate::ja4::quic_would_block();
+        datagram(pkt, src, [0; 16], 53_000 + i as u16, &m, lan, 6_000 + i as u64);
+        let quic = crate::ja4::quic_would_block() == before + 1;
+        agree &= tcp == quic;
+        blocked += tcp as u32;
+    }
+    // with fixtures the decisions are known: strict, balanced and the v6-only strict device blocked; standard (network
+    // level), off, WAN and unattributed pass. The network decision allows the name: no rule-126 alert was raised.
+    let expected = !fixtures || blocked == 3;
+    let wb = crate::ja4::quic_would_block() - wb0;
+    let tcp_blocks = crate::ja4::sni_blocks() - tcp_blocks0;
+    if fixtures {
+        crate::shield::load_text(b"", b"");
+        let _ = crate::devpolicy::load_text(b"");
+        crate::shield::reset_stats();
+    }
+    crate::ja4::forget_selftest(&[0x0a63_0070, 0x0a63_0071, 0x0a63_0072, 0x0a63_0074, 0x0808_0808, 0xf800_0073, 0], 0, wb);
+    crate::ja4::restore_sni_blocks(tcp_blocks);
+    for (m, _, _) in cases.iter() {
+        crate::ja4id::forget(m);
+    }
+    (agree && expected, if fixtures { "network-level allow, off, strict, balanced, WAN, v6-only, unattributed (fixtures, no alert raised)" } else { "7 cases on the live Shield state" })
 }
