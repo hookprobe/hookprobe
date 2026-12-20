@@ -49,6 +49,11 @@ impl<A> Records for Session<A> {
 /// The largest datagram [`Remote::send`] and [`Remote::receive`] write: a full part in a sealed record.
 pub const DATAGRAM_MAX: usize = 1 + FRAME_MAX + OVERHEAD;
 
+/// How long a command waits for the node once its request is whole there and nothing more comes: no part of
+/// the answer, no acknowledgement. Then it is over with a timeout, as when the node stops acknowledging. The
+/// node sends an answer's parts again by itself, so this much silence means the node is gone or restarted.
+pub const ANSWER_WAIT_MS: i64 = 30_000;
+
 /// Why a call was refused or a datagram dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -93,12 +98,14 @@ pub struct Remote<R: Records = Session<()>> {
     call: Option<Call>,
     /// The call's answer was given to the caller.
     answered: bool,
+    /// Since when the command has had nothing to send and has heard nothing from the node.
+    silent_since: Option<i64>,
 }
 
 impl<R: Records> Remote<R> {
     /// `session`: the session's record layer, from the handshake ([`crate::connect::Hello`]) or from two keys.
     pub fn new(session: R) -> Remote<R> {
-        Remote { session, exchange: 0, path: Path::new(), call: None, answered: true }
+        Remote { session, exchange: 0, path: Path::new(), call: None, answered: true, silent_since: None }
     }
 
     /// The session's record layer, to ask it what only it knows (a [`crate::connect::Channel`]: whether the
@@ -137,7 +144,7 @@ impl<R: Records> Remote<R> {
         }
         let exchange = self.exchange.checked_add(1).ok_or(Error::Record(htp_wire::Error::Exhausted))?;
         self.call = Some(Call::new(exchange, message, total, self.path).map_err(Error::Link)?);
-        (self.exchange, self.answered) = (exchange, false);
+        (self.exchange, self.answered, self.silent_since) = (exchange, false, None);
         Ok(())
     }
 
@@ -156,7 +163,8 @@ impl<R: Records> Remote<R> {
     /// [`Remote::deadline`] has come. With nothing else to send for 25 s it writes a keepalive, which holds the
     /// path's NAT binding.
     ///
-    /// [`Error::Link`] with a timeout: the node stopped acknowledging and the command is over.
+    /// [`Error::Link`] with a timeout: the node stopped acknowledging, or it held the request whole and then
+    /// sent nothing for [`ANSWER_WAIT_MS`]; the command is over. Send it again with the same HSP request number.
     pub fn send(&mut self, now: i64, request: &[u8], out: &mut [u8]) -> Result<Option<usize>, Error> {
         if out.len() < DATAGRAM_MAX {
             return Err(Error::Space);
@@ -167,6 +175,13 @@ impl<R: Records> Remote<R> {
                 Ok(Some(n)) => {
                     self.path = call.path();
                     return self.seal(now, out, n).map(Some);
+                }
+                // Nothing in flight: the request is whole at the node, and the answer is the node's to send.
+                Ok(None) if call.deadline().is_none() => {
+                    if now.saturating_sub(*self.silent_since.get_or_insert(now)) >= ANSWER_WAIT_MS {
+                        self.abandon();
+                        return Err(Error::Link(crate::Error::Timeout));
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -202,7 +217,7 @@ impl<R: Records> Remote<R> {
                 let call = self.call.as_mut().ok_or(Error::Link(crate::Error::Unexpected))?;
                 let reply = out.get_mut(BODY + 1..BODY + 1 + FRAME_MAX).ok_or(Error::Space)?;
                 let t = call.receive(now, frame, answer, reply).map_err(Error::Link)?;
-                self.path = call.path();
+                (self.path, self.silent_since) = (call.path(), None);
                 let reply_len = if t.reply_len > 0 { self.seal(now, out, t.reply_len)? } else { 0 };
                 let event = match t.whole {
                     Some((message, total)) => {
@@ -235,7 +250,10 @@ impl<R: Records> Remote<R> {
     pub fn deadline(&self) -> i64 {
         let keepalive = self.session.last_tx_ms().saturating_add(KEEPALIVE_MS);
         match (&self.call, self.answered) {
-            (Some(call), false) => call.deadline().map_or(keepalive, |d| d.min(keepalive)),
+            (Some(call), false) => {
+                let wait = call.deadline().or(self.silent_since.map(|t| t.saturating_add(ANSWER_WAIT_MS)));
+                wait.map_or(keepalive, |d| d.min(keepalive))
+            }
             _ => keepalive,
         }
     }

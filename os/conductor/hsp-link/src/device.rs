@@ -227,6 +227,7 @@ impl<'k> Device<'k> {
                         (self.opening, self.quiet_until) = (None, now.saturating_add(QUIET_MS));
                         return Err(Error::NodeSilent);
                     }
+                    o.hello.again();
                     o.again_at = now.saturating_add(HELLO_WAIT_MS << o.sent);
                     (o.next, o.sent) = (Some(0), o.sent + 1);
                 }

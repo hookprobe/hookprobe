@@ -117,6 +117,17 @@ impl Hello {
         self.datagrams(emit)
     }
 
+    /// msg1 is about to go out again because no whole answer came. Pieces of an answer that did arrive are
+    /// dropped: the node answers a msg1 it sees again with a new msg2 (and may name a new index for it), and
+    /// pieces of two answers do not fit together. Without this, one lost datagram of an answer would spoil
+    /// every later answer to the same handshake.
+    pub fn again(&mut self) {
+        if self.pending.is_some() {
+            self.reasm.reset();
+            self.node = None;
+        }
+    }
+
     /// A cookie reply for this handshake. It is not authenticated: a forged one costs a retry that the node
     /// does not accept, which somebody on the path could cause anyway by dropping datagrams. It cannot make
     /// this end send more often than once in [`COOKIE_RETRY_MS`].

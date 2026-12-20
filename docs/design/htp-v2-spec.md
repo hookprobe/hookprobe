@@ -173,6 +173,11 @@ type u8 ‖ reserved u8 (0) ‖ reserved u16 (0) ‖ receiver index u32 ‖ reco
   - **The device's side (`hsp_link::connect::Hello`, 2026-12-18).** A cookie reply sets `retry_at`; `resend`
     sends msg1 again with the cookie. A newer cookie replaces the older one. Once a fragment of msg2 has
     arrived, a cookie reply asks for nothing.
+  - **Fragments of msg2 are kept for one sending of msg1 only** (2026-12-20). When the device sends msg1
+    again it drops the fragments of msg2 it holds. The node answers a msg1 it sees again with a new msg2,
+    and fragments of two answers do not fit together. Before this, one lost datagram of msg2 made every
+    later answer to that handshake fail (found by a test on a lossy link: at 1 datagram in 16 lost, the
+    slowest of 12 opens took 42 s; after the change, 1 s).
 ## 6. Inside the tunnel (new)
 
 A transport record's plaintext starts with one byte that says what it carries.
