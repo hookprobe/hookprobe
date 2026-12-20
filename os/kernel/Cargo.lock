@@ -505,6 +505,7 @@ dependencies = [
  "htp-wire",
  "ml-kem",
  "neuro-contract",
+ "neuro-core",
  "neuro-dp",
  "neuro-hnx",
  "sae",
