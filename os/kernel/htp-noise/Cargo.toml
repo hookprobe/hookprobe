@@ -10,7 +10,7 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 [dependencies]
 boot-abi = { path = "../boot-abi" }
 ed25519-compact = { version = "2", default-features = false, optional = true }
-ml-kem = { version = "=0.3.7", default-features = false, optional = true }
+ml-kem = { version = "=0.3.8", default-features = false, optional = true }
 x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"], optional = true }
 chacha20poly1305 = { version = "0.10", default-features = false, optional = true }
 
