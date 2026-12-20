@@ -285,7 +285,7 @@ mod evlog;
 mod prodfull;
 #[cfg(all(feature = "cm5", feature = "appersist"))]
 mod factoryreset;
-mod edge; #[cfg(feature = "htpwire")] mod htpnode; // htpnode: the node's HTP v2 session table (bench)
+mod edge; #[cfg(feature = "htpwire")] mod htpnode; #[cfg(feature = "htpstor")] mod htpstor; // htpstor: storage in its sessions (bench); htpnode: the node's HTP v2 session table (bench)
 mod notify;
 mod packet;
 mod ratelimit;
@@ -8716,7 +8716,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::seed_selftest(); // storage K9: [P-stor-seed]
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
-        let _ = storsvc::hsp_selftest(); #[cfg(all(feature = "storsvc", not(feature = "cm5")))] let _ = storsvc::session_selftest(); // the HSP command core behind the datagrams: [P-stor-hsp]; inside HTP v2 sessions: [P-stor-session]
+        let _ = storsvc::hsp_selftest(); #[cfg(all(feature = "storsvc", not(feature = "cm5")))] let _ = storsvc::session_selftest(); #[cfg(all(feature = "htpstor", not(feature = "cm5")))] let _ = storsvc::journey_selftest(); // the HSP command core behind the datagrams: [P-stor-hsp]; inside HTP v2 sessions: [P-stor-session]
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::disk_selftest(); // storage step 3: [P-stor-disk], only with a labelled storage disk attached
         #[cfg(all(feature = "storsvc", feature = "smpboot", not(feature = "cm5")))]

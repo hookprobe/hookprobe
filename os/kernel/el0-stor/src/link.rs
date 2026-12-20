@@ -15,6 +15,9 @@ use hsp_link::{Server, ACK, FRAME_MAX, STREAM_MAX};
 
 /// Sessions followed at once: the kernel's table (`htpnode::SLOTS`).
 const LINKS: usize = 8;
+/// A request half received holds the buffer this long after its device's last frame; then the parts are
+/// dropped and the buffer is free for another session (the device gone, or its session ended).
+const HOLD_MS: u64 = 5_000;
 
 struct Link {
     /// The session as the kernel names it; a new generation in the same slot is a new session.
@@ -24,6 +27,10 @@ struct Link {
     waiting: Option<(usize, usize)>,
     /// The command ran and its answer is in the buffer.
     answered: bool,
+    /// The request is on the engine.
+    running: bool,
+    /// When the device's last frame came.
+    last_ms: u64,
 }
 
 static mut L: [Option<Link>; LINKS] = [const { None }; LINKS];
@@ -61,7 +68,7 @@ fn link(who: &Dgram) -> Option<usize> {
         if *owner() == Some(i) {
             *owner() = None;
         }
-        *l = Some(Link { who: Dgram { len: 0, ..*who }, server: Server::new(), waiting: None, answered: false });
+        *l = Some(Link { who: Dgram { len: 0, ..*who }, server: Server::new(), waiting: None, answered: false, running: false, last_ms: 0 });
     }
     Some(i)
 }
@@ -76,6 +83,7 @@ pub fn receive(who: &Dgram, frame: &[u8], now_ms: u64, out: &mut Out) {
         return;
     }
     let l = links()[i].as_mut().unwrap();
+    l.last_ms = now_ms;
     let mut reply = [0u8; ACK];
     let Ok(t) = l.server.receive(now_ms as i64, frame, buf(), &mut reply) else { return };
     if t.reply_len > 0 {
@@ -112,6 +120,7 @@ pub fn answered(who: &Dgram, len: usize, data: usize, now_ms: u64, out: &mut Out
         None => return,
     }
     let l = links()[i].as_mut().unwrap();
+    l.running = false;
     if l.server.answer(msg.len(), total).is_ok() {
         l.answered = true;
     }
@@ -127,8 +136,13 @@ pub fn pump(now_ms: u64, out: &mut Out) {
         if let Some((message, total)) = l.waiting {
             let b = buf();
             if crate::engine::start_session(&l.who, &b[..message], &b[message..total]) {
-                l.waiting = None;
+                (l.waiting, l.running) = (None, true);
             }
+        }
+        if *owner() == Some(i) && !l.running && !l.answered && l.waiting.is_none() && now_ms >= l.last_ms.saturating_add(HOLD_MS) {
+            // a request half received, its device silent: drop the parts, free the buffer
+            l.server = Server::new();
+            *owner() = None;
         }
         let mut f = [0u8; FRAME_MAX];
         while out.room() {
@@ -155,7 +169,8 @@ pub fn pump(now_ms: u64, out: &mut Out) {
 
 /// When the links want to be called with no event (milliseconds of the kernel's clock); `u64::MAX`: never.
 pub fn deadline() -> u64 {
-    links().iter().flatten().filter_map(|l| l.server.deadline()).map(|d| d.max(0) as u64).min().unwrap_or(u64::MAX)
+    let hold = owner().and_then(|o| links()[o].as_ref()).filter(|l| !l.running && !l.answered && l.waiting.is_none()).map_or(u64::MAX, |l| l.last_ms.saturating_add(HOLD_MS));
+    links().iter().flatten().filter_map(|l| l.server.deadline()).map(|d| d.max(0) as u64).min().unwrap_or(u64::MAX).min(hold)
 }
 
 /// Frames that waited (another session held the buffer).
