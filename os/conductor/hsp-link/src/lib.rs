@@ -81,8 +81,9 @@ pub const ACK: usize = 13;
 pub const FRAME_MAX: usize = HEAD + PART;
 /// Parts sent and not yet acknowledged, at most, on a path nothing is known about.
 pub const BURST: u32 = 16;
-/// The smallest window, after losses.
-pub const WINDOW_MIN: u32 = 2;
+/// The smallest window, after losses. It is one more than [`FAST`]: with fewer parts on the way, a lost part
+/// can never have [`FAST`] later parts held, and every loss waits for the timer and halves the window again.
+pub const WINDOW_MIN: u32 = 4;
 /// Parts the window grows by with each message that crossed without a wait running out.
 pub const GROW: u32 = 8;
 /// The wait before unacknowledged parts are sent again on a path nothing is known about, in milliseconds.

@@ -220,8 +220,8 @@ fn a_backup_over_links_that_take_time_lose_repeat_and_reorder() {
     let profiles = [
         Profile { name: "wired LAN, 1 ms each way", delay: 1, jitter: 0, lost: 0, twice: 0, limit: 150 },
         Profile { name: "home Wi-Fi, 3 to 8 ms, 1 in 16 lost", delay: 3, jitter: 5, lost: 1, twice: 0, limit: 4_000 },
-        Profile { name: "mobile, 40 to 90 ms, 1 in 16 lost, 1 in 16 twice", delay: 40, jitter: 50, lost: 1, twice: 1, limit: 28_000 },
-        Profile { name: "bad mobile, 150 to 400 ms, 1 in 8 lost, 1 in 8 twice", delay: 150, jitter: 250, lost: 2, twice: 2, limit: 480_000 },
+        Profile { name: "mobile, 40 to 90 ms, 1 in 16 lost, 1 in 16 twice", delay: 40, jitter: 50, lost: 1, twice: 1, limit: 23_000 },
+        Profile { name: "bad mobile, 150 to 400 ms, 1 in 8 lost, 1 in 8 twice", delay: 150, jitter: 250, lost: 2, twice: 2, limit: 200_000 },
     ];
     for p in profiles {
         let (mut open, mut up, mut down, mut again, mut sum) = (0, 0, 0, 0, (0, 0));
