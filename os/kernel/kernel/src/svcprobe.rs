@@ -123,7 +123,12 @@ pub const DNS_PORT_LOCAL: u16 = 39_153;
 pub const PERIOD_MS: u64 = 15_000;
 /// The resolver's last accepted answer counts as fresh for two periods plus slack (one lost reply is tolerated).
 const FRESH_MS: u64 = 2 * PERIOD_MS + 5_000;
-const TARGETS: [u8; 4] = [hal::svcdeps::N_DNS_UPSTREAM, N_TLS_HELLO, hal::svcdeps::N_WIFI_LINK, hal::svcdeps::N_DETECT];
+/// Every node is a target in turn, so each has its own verdict (a node that is only a need is otherwise asked only when
+/// a dependent fails, and `/api/svcdeps` could never show it: CM5 bench 2026-12-20). The leaves first; the needs after
+/// them are cached facts (the last supervisor probe, the WAN state, the last answer's age) and cost almost nothing.
+/// One cycle: 9 beats (135 s); `tls.hello`, the one costly probe, once per cycle.
+const TARGETS: [u8; 9] = [hal::svcdeps::N_DNS_UPSTREAM, N_TLS_HELLO, hal::svcdeps::N_WIFI_LINK, hal::svcdeps::N_DETECT,
+    N_LANSVC_CALL, N_WAN_LINK, N_DNS_RESOLVER, N_TLSHOST_CALL, N_WIFI_SRV_CALL];
 
 /// Shadow state: what the resolver WOULD do. Nothing here restarts anything; `superv::probe_tick` keeps today's policy.
 pub struct Live {
@@ -147,6 +152,8 @@ pub struct Live {
     pub refused: u64,
     pub tls_skipped: u64,
     pub cost_max_us: u64,
+    /// The worst resolve per target node (µs): which probe the cost comes from.
+    pub cost_us: [u32; NODES.len()],
     /// wifiheal's class at its last step was Healthy (`note_wifi`); healthy until it has stepped.
     wifi_link_ok: bool,
     /// `rules::PROG_RUNS` and `CLASSIFIED` when detect.tap was last resolved.
@@ -196,7 +203,7 @@ impl Live {
     pub const fn new() -> Live {
         Live { resolver: [0; 4], id: 0, ans: [0; 512], ans_len: 0, ans_ms: None, next_ms: 0, cursor: 0, call_ok: [true; 4],
             state: [0; NODES.len()], cause: [0; NODES.len()], resolves: 0, changes: 0, sent: 0, accepted: 0, refused: 0,
-            tls_skipped: 0, cost_max_us: 0, wifi_link_ok: true, last_runs: 0, last_classified: 0 }
+            tls_skipped: 0, cost_max_us: 0, cost_us: [0; NODES.len()], wifi_link_ok: true, last_runs: 0, last_classified: 0 }
     }
 
     /// An inbound WAN frame. True = it was for the probe's port (consumed); the answer is kept only if it comes from the
@@ -269,7 +276,10 @@ impl Live {
             _ => true,
         })
         .resolve(target);
-        self.cost_max_us = self.cost_max_us.max(us_since(t0));
+        let us = us_since(t0);
+        self.cost_max_us = self.cost_max_us.max(us);
+        let c = &mut self.cost_us[target as usize];
+        *c = (*c).max(us.min(u32::MAX as u64) as u32);
         self.tls_skipped += skipped as u64;
         self.resolves += 1;
         (target, v)
@@ -346,8 +356,17 @@ pub fn live_selftest() -> bool {
     let mut g = [0u8; 128];
     let m2 = crate::wanntp::udp4(&mut g, &gw, &mac, [198, 51, 100, 1], wan_ip, 53, DNS_PORT_LOCAL, &a[..n]);
     let foreign = l.on_wan_frame(&g[..m2], wan_ip, 1_000) && l.refused == 1 && !l.on_wan_frame(&g[..m2], [192, 0, 2, 11], 1_000);
-    // fresh answer, WAN up: the four targets resolve Healthy in turn
+    // fresh answer, WAN up: the four leaves resolve Healthy in turn
     let all = (0..4).all(|_| l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy) && l.cursor == 4;
+    // ...and a whole cycle records a verdict for every node, needs included (none left "unresolved": CM5 2026-12-20)
+    l.cursor = 0;
+    for _ in 0..TARGETS.len() {
+        let (t, v) = l.resolve_next(2_000, true, true, true);
+        l.record(t, v);
+    }
+    let every = l.state.iter().all(|&s| s == 1) && TARGETS.len() == NODES.len();
+    l.state = [0; NODES.len()];
+    l.cause = [0; NODES.len()];
     // the answer goes stale: dns.upstream is Blocked on the resolver
     let stale = l.resolve_next(2_000 + FRESH_MS + 1_000, true, true, true) == (N_DNS_UPSTREAM, Verdict::Blocked { cause: N_DNS_RESOLVER });
     // the WAN goes down: the cause moves to the WAN, and record() reports the change once
@@ -382,17 +401,18 @@ pub fn live_selftest() -> bool {
     l.cursor = 3;
     let tap_idle = l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy;
     let detect = armed && tap_dead && tap_ok && tap_idle;
-    let pass = query_ok && consumed && foreign && all && stale && wan && lansvc && busy && wifi_blocked && wifi_act && detect;
+    let pass = query_ok && consumed && foreign && all && every && stale && wan && lansvc && busy && wifi_blocked && wifi_act && detect;
     arch_aarch64::_print(format_args!(
-        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four targets healthy in turn={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
-        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, stale, wan, lansvc, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
+        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four leaves healthy in turn={} | one cycle gives every node a verdict={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, every, stale, wan, lansvc, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
     ));
     *live() = saved;
     pass
 }
 
 /// `GET /api/svcdeps` (bench `svcdeps`, owner session): the shadow resolver's view of the nine probes, for the metal
-/// row and Mission Control. `state` is what it last resolved for a target ("unresolved" until then); `cause` is the
+/// row and Mission Control. `state` is what it last resolved for the node ("unresolved" until its first beat: a
+/// cycle is 135 s); `cost_max_us` its worst resolve; `cause` is the
 /// need it was blocked on. Read only; nothing here acts.
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
@@ -420,6 +440,7 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
             3 => "act",
             _ => "unresolved",
         });
+        let _ = write!(w, ",\"cost_max_us\":{}", l.cost_us[i]);
         w.raw(",\"cause\":");
         if l.state[i] == 2 {
             w.string(hal::svcdeps::node_name(l.cause[i]));
