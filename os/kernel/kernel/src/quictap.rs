@@ -38,10 +38,19 @@ static mut TAP: Tap = Tap { keys: [K0; SLOTS], asm: [const { Assembler::new() };
 pub struct Stats {
     pub datagrams: u64,
     pub hellos: u64,
+    /// Broke the rules (malformed, too large) or failed its tag in the middle of a first flight.
     pub refused: u64,
     pub evicted: u64,
+    /// No client Initial in it (Handshake, 0-RTT): a connection's packets after its first flight. No slot taken.
+    pub later: u64,
+    /// A new Initial no key opens: a client's later Initial (it carries the server's connection ID, and Initial keys
+    /// come from the first one, RFC 9001 section 5.2), or a forgery. Not a refusal: every connection sends some.
+    pub unopened: u64,
+    /// The last refusal: (reason: 1 malformed, 2 too large, 3 tag failed mid-flight, 4 another connection), the
+    /// version and first byte of its first packet, the datagram length.
+    pub last_refusal: (u8, u32, u8, u16),
 }
-pub static mut STATS: Stats = Stats { datagrams: 0, hellos: 0, refused: 0, evicted: 0 };
+pub static mut STATS: Stats = Stats { datagrams: 0, hellos: 0, refused: 0, evicted: 0, later: 0, unopened: 0, last_refusal: (0, 0, 0, 0) };
 
 fn ms() -> u64 {
     let (c, f) = (crate::clock::ticks(), crate::clock::freq());
@@ -92,6 +101,11 @@ pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], l
     let t = unsafe { &mut *core::ptr::addr_of_mut!(TAP) };
     let st = unsafe { &mut *core::ptr::addr_of_mut!(STATS) };
     st.datagrams += 1;
+    if !hal::quicinit::has_initial(d) {
+        st.later += 1;
+        return; // Handshake / 0-RTT only: never given a slot (headers only, no key derived)
+    }
+    let mut fresh = false;
     let i = match t.keys.iter().position(|k| k.used && k.src == src && k.src6 == src6 && k.sport == sport && &k.dcid[..k.dcid_len as usize] == dcid) {
         Some(i) => i,
         None => {
@@ -104,6 +118,7 @@ pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], l
             k.dcid[..dl].copy_from_slice(dcid);
             t.keys[i] = k;
             t.asm[i].reset();
+            fresh = true;
             i
         }
     };
@@ -118,8 +133,19 @@ pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], l
             t.keys[i].used = false;
         }
         Feed::Incomplete => {}
-        _ => {
+        Feed::AuthFailed | Feed::NotInitial if fresh => {
+            st.unopened += 1; // nothing was assembled under this connection ID
+            t.keys[i].used = false;
+        }
+        r => {
+            let reason = match r {
+                Feed::Malformed => 1,
+                Feed::TooLarge => 2,
+                Feed::AuthFailed => 3,
+                _ => 4,
+            };
             st.refused += 1;
+            st.last_refusal = (reason, u32::from_be_bytes([d[1], d[2], d[3], d[4]]), d[0], d.len().min(u16::MAX as usize) as u16);
             t.keys[i].used = false;
         }
     }
@@ -171,7 +197,7 @@ pub fn selftest() -> bool {
     let c = 0x0a63_0053;
     datagram(&d[..n], c, [0; 16], 50_003, &mac, true, 1_200);
     let s1 = unsafe { core::ptr::read(core::ptr::addr_of!(STATS)) };
-    let tamper = !found(c) && s1.refused == s0.refused + 1;
+    let tamper = !found(c) && s1.unopened == s0.unopened + 1 && s1.refused == s0.refused;
     let counted = s1.hellos == s0.hellos + 2 && s1.datagrams == s0.datagrams + 4;
     // an IPv6 client: the RFC Initial in an Ethernet/IPv6/UDP frame through `observe6`, recorded under its address
     let v = 0x0a63_0054;
@@ -264,6 +290,21 @@ pub fn selftest() -> bool {
     let t0 = crate::clock::ticks();
     datagram(&d[..n], cl(0) + 0x23, [0; 16], 52_000, &mac, true, 5_000);
     let flight_us = (crate::clock::ticks() - t0).saturating_mul(1_000_000) / crate::clock::freq().max(1);
+    // A connection's later packets (bench CM5 2026-12-20: an iPhone's 184 ClientHellos came with 55 "refused"):
+    // a Handshake-only datagram takes no slot; the client's later Initial under the server's connection ID opens
+    // with no key; neither is a refusal
+    let s13 = st();
+    let mut hs = [0u8; 37];
+    hs[..17].copy_from_slice(&[0xe0, 0, 0, 0, 1, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0x40, 20]);
+    datagram(&hs, cl(0) + 0x24, [0; 16], 52_001, &mac, true, 5_100);
+    let no_slot = unsafe { (*core::ptr::addr_of!(TAP)).keys.iter().all(|k| !k.used) };
+    let mut later_ini = [0u8; 1300];
+    later_ini[..n].copy_from_slice(&d[..n]);
+    later_ini[6] ^= 0x5a; // the same Initial under another DCID (as the server's): its keys do not open it
+    datagram(&later_ini[..n], cl(0) + 0x24, [0; 16], 52_001, &mac, true, 5_110);
+    let s14 = st();
+    let benign = no_slot && s14.later == s13.later + 1 && s14.unopened == s13.unopened + 1 && s14.refused == s13.refused
+        && s14.hellos == s13.hellos && unsafe { (*core::ptr::addr_of!(TAP)).keys.iter().all(|k| !k.used) };
     // Rule 126 in shadow, paired with the TCP path: same device, same name, same Shield state -> the same decision
     let (pair, pair_note) = policy_pair(&d[..n]);
     let s12 = st();
@@ -280,11 +321,11 @@ pub fn selftest() -> bool {
     crate::ja4id::forget(&mac);
     clear();
     let clean = !found(a) && !found(b) && !found(v) && (0..16u32).all(|k| !found(cl(k)));
-    let pass = rfc && split && tamper && counted && ipv6 && concurrent && retransmit && evict && stale && isolated && pair && clean;
+    let pass = rfc && split && tamper && counted && ipv6 && concurrent && retransmit && evict && stale && isolated && benign && pair && clean;
     arch_aarch64::_print(format_args!(
-        " [P-quictap-load] {} — {} first flights interleaved, all recovered={} | a retransmitted half counted once={} | a fifth flight evicts the oldest, the rest complete={} | a stale flight frees its slot without eviction={} | another source cannot complete or spoil a flight, tamper and runt refused={} | state {} bytes, one flight {} us (QEMU) | rule 126 shadow paired with TCP: {}={}\n",
-        if concurrent && retransmit && evict && stale && isolated && pair { "PASS" } else { "FAIL" },
-        SLOTS, concurrent, retransmit, evict, stale, isolated, core::mem::size_of::<Tap>(), flight_us, pair_note, pair
+        " [P-quictap-load] {} — {} first flights interleaved, all recovered={} | a retransmitted half counted once={} | a fifth flight evicts the oldest, the rest complete={} | a stale flight frees its slot without eviction={} | another source cannot complete or spoil a flight, tamper and runt refused={} | a Handshake packet takes no slot and a later Initial is not a refusal={} | state {} bytes, one flight {} us (QEMU) | rule 126 shadow paired with TCP: {}={}\n",
+        if concurrent && retransmit && evict && stale && isolated && benign && pair { "PASS" } else { "FAIL" },
+        SLOTS, concurrent, retransmit, evict, stale, isolated, benign, core::mem::size_of::<Tap>(), flight_us, pair_note, pair
     ));
     arch_aarch64::_print(format_args!(
         " [P-quictap] {} — ADR 0089 D7 / KN-7 on the datapath (bench, observe only): RFC 9001's client Initial recorded as a q ClientHello for example.com={} | a first flight split across two datagrams recorded once complete={} | a tampered Initial refused, nothing recorded={} | counters={} | an IPv6 client's Initial recorded under its address={} | the live /api/tls ring left without a self-test client={}\n",
@@ -301,8 +342,15 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let s = unsafe { &*core::ptr::addr_of!(STATS) };
     let t = unsafe { &*core::ptr::addr_of!(TAP) };
     let open = t.keys.iter().filter(|k| k.used).count();
-    let _ = write!(w, "{{\"mode\":\"observe\",\"slots\":{},\"state_bytes\":{},\"in_progress\":{},\"datagrams\":{},\"hellos\":{},\"refused\":{},\"evicted\":{},\"would_block_126\":{}}}",
-        SLOTS, core::mem::size_of::<Tap>(), open, s.datagrams, s.hellos, s.refused, s.evicted, crate::ja4::quic_would_block());
+    let _ = write!(w, "{{\"mode\":\"observe\",\"slots\":{},\"state_bytes\":{},\"in_progress\":{},\"datagrams\":{},\"hellos\":{},\"refused\":{},\"evicted\":{},\"later\":{},\"unopened\":{},\"would_block_126\":{}",
+        SLOTS, core::mem::size_of::<Tap>(), open, s.datagrams, s.hellos, s.refused, s.evicted, s.later, s.unopened, crate::ja4::quic_would_block());
+    let (r, v, b0, len) = s.last_refusal;
+    if r == 0 {
+        w.raw(",\"last_refusal\":null}");
+    } else {
+        let why = ["", "malformed", "too_large", "tag_failed_mid_flight", "other_connection"][r as usize];
+        let _ = write!(w, ",\"last_refusal\":{{\"reason\":\"{}\",\"version\":\"{:08x}\",\"first_byte\":\"{:02x}\",\"len\":{}}}}}", why, v, b0, len);
+    }
 }
 
 /// Free every assembly slot (the self-test's clean-up between its cases).
