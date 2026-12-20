@@ -109,12 +109,44 @@ fn run<const E: usize, const N: usize>(t: &mut GraphTab<E, N>, cfg: &Cfg, golden
     spent
 }
 
+/// The reference's `walk_line` for every device.
+fn walks<const E: usize, const N: usize>(t: &GraphTab<E, N>, devs: u64, golden: &str) -> u128 {
+    let mut want = golden.lines();
+    let mut spent = 0u128;
+    for dev in 0..devs {
+        let (mut own, mut named) = (Vec::new(), Vec::new());
+        let t0 = std::time::Instant::now();
+        t.walk(dev as u8, |hop, e| match hop {
+            Hop::Own => own.push(e),
+            Hop::Named { asked } => named.push((e, asked)),
+        });
+        spent += t0.elapsed().as_nanos();
+        own.sort();
+        named.sort();
+        let mut h = 0xCBF2_9CE4_8422_2325u64;
+        for x in &own {
+            assert_eq!(x.from, dev);
+            h = fnv(fnv(fnv(fnv(h, x.kind as u64, 1), x.to, 8), x.port as u64, 2), x.last as u64, 4);
+        }
+        for (x, asked) in &named {
+            assert_eq!(x.kind, Kind::Answered);
+            h = fnv(fnv(fnv(fnv(h, x.from, 8), x.to, 8), x.last as u64, 4), *asked as u64, 1);
+        }
+        assert_eq!(own.len(), t.device_edges(dev as u8) as usize);
+        let got = format!("{} {} {} {} {:016x}", dev, own.len(), named.len(), named.iter().filter(|x| x.1).count(), h);
+        assert_eq!(Some(got.as_str()), want.next(), "walk from device {dev}");
+    }
+    assert_eq!(want.next(), None);
+    spent
+}
+
 #[test]
 fn graphtab_golden_small() {
     let p = Params { edge_quota: 300, addr_quota: 200, name_quota: 60, name_cap: 256, port_cap: 4, window_s: 7 * 86_400 };
     let mut t: GraphTab<2048, 1024> = GraphTab::new(p);
     let cfg = Cfg { devs: 24, ops: 200_000, every: 1000, addrs: 500, names: 150, seed: 0x0089A2 };
     run(&mut t, &cfg, include_str!("graphtab_small.txt"));
+    walks(&t, cfg.devs, include_str!("graphtab_small_walk.txt"));
     let c = &t.c;
     assert!(c.evictions > 0 && c.folded_ports > 0 && c.quota_replacements > 0 && c.edge_quota_drop > 0 && c.node_quota_drop > 0);
 }
@@ -149,6 +181,8 @@ fn graphtab_golden_a2() {
     let cfg = Cfg { devs: 64, ops: 600_000, every: 20_000, addrs: 60_000, names: 6000, seed: 0x0089_A2A2 };
     let ns = run(&mut t, &cfg, include_str!("graphtab_a2.txt"));
     assert!(t.c.cap_drop > 0 && t.c.bucket_drop > 0 && t.c.folded_ports > 0);
+    let wns = walks(&t, cfg.devs, include_str!("graphtab_a2_walk.txt"));
+    println!("graphtab A2: a walk from a device takes {} us on this host", wns / cfg.devs as u128 / 1000);
     println!(
         "graphtab A2: {} B, {} operations, {} ns an operation on this host (sweeps included)",
         std::mem::size_of::<A2Tab>(),

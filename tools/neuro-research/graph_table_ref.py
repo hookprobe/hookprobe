@@ -15,6 +15,8 @@ graph_budget3.Table, unchanged: this file is the specification the Rust is check
 Golden line format (one per checkpoint), all decimal except the two digests:
   ops ts edges addrs names evictions premature folded quota_replacements edge_quota_drop node_quota_drop
   cap_drop bucket_drop edge_digest node_digest
+Walk line format (graphtab_<config>_walk.txt, one per device, after the last operation):
+  device own_edges named_edges named_and_asked digest
 """
 import argparse
 import heapq
@@ -112,6 +114,24 @@ class LayoutTable(g3.Table):
             for node, (refs, by) in sorted(tab.items()):
                 n = fnv(fnv(fnv(fnv(n, is_name, 1), node, 8), refs, 2), by, 1)
         return e, n
+
+    def walk(self, dev):
+        """The two-hop walk from a device: its own edges, then every `answered` edge whose address it
+        connected to, with whether it also asked for that name. Both sorted."""
+        own = sorted((k, last) for k, last in self.last.items() if k[0] != ANSWERED and k[1] == dev)
+        addrs = {k[2] for k, _ in own if k[0] != ASKED}
+        names = {k[2] for k, _ in own if k[0] == ASKED}
+        named = sorted((k, last, k[1] in names) for k, last in self.last.items() if k[0] == ANSWERED and k[2] in addrs)
+        return own, named
+
+    def walk_line(self, dev):
+        own, named = self.walk(dev)
+        h = 0xCBF29CE484222325
+        for (kind, _, b, port), last in own:
+            h = fnv(fnv(fnv(fnv(h, kind, 1), b, 8), port, 2), last, 4)
+        for (_, name, addr, _), last, asked in named:
+            h = fnv(fnv(fnv(fnv(h, name, 8), addr, 8), last, 4), 1 if asked else 0, 1)
+        return "%d %d %d %d %016x" % (dev, len(own), len(named), sum(1 for x in named if x[2]), h)
 
     def line(self, ops, ts):
         c = self.c
@@ -290,6 +310,22 @@ def selftest():
     lines2, t2 = golden("a2")
     check("workload (a2): 30 checkpoints; the caps and full buckets are exercised",
           len(lines2) == 30 and t2.c["cap_drop_other"] > 0 and t2.bucket_drop > 0 and t2.c["folded_ports"] > 0)
+    t3 = LayoutTable((64, 64, False, g3.MEMS[0]))
+    t3.asked(1, 70, 5)
+    t3.connected(1, 900, CONN_TCP, 443, 6)
+    t3.connected(1, 901, CONN_UDP, 53, 6)
+    t3.connected(2, 902, CONN_TCP, 443, 6)
+    t3.answered(70, 900, 1, 7)
+    t3.answered(71, 901, 1, 7)
+    t3.answered(72, 902, 2, 7)
+    own, named = t3.walk(1)
+    check("walk: a device's edges, then the names of its addresses, flagged when it asked for the name",
+          [k for k, _ in own] == [(ASKED, 1, 70, 0), (CONN_TCP, 1, 900, 443), (CONN_UDP, 1, 901, 53)]
+          and [(k[1], k[2], a) for k, _, a in named] == [(70, 900, True), (71, 901, False)] and t3.walk(9) == ([], []))
+    w = [t.walk_line(d).split() for d in range(CONFIGS["small"]["devs"])]
+    check("walk (small): a device with no edges walks to nothing; names reach addresses, some asked for and some not",
+          sum(1 for x in w if int(x[1]) > 0) == 23 and w[23][1:4] == ["0", "0", "0"]
+          and 0 < sum(int(x[3]) for x in w) < sum(int(x[2]) for x in w))
     check("workload: deterministic", golden("small")[0] == lines)
     print("selftest: %s" % ("PASS" if ok else "FAIL"))
     return ok
@@ -310,6 +346,8 @@ def main():
             lines, t = golden(name)
             with open(os.path.join(a.golden, "graphtab_%s.txt" % name), "w") as f:
                 f.write("\n".join(lines) + "\n")
+            with open(os.path.join(a.golden, "graphtab_%s_walk.txt" % name), "w") as f:
+                f.write("".join(t.walk_line(d) + "\n" for d in range(CONFIGS[name]["devs"])))
             print("%s: %d checkpoints; last: %s" % (name, len(lines), lines[-1]))
     if a.replay:
         res = replay(a.replay, a.macs)

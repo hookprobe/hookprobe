@@ -155,6 +155,15 @@ pub struct EdgeView {
     pub class: u8,
 }
 
+/// Which step of `walk` an edge belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hop {
+    /// An edge the device holds.
+    Own,
+    /// An `answered` edge to an address the device connected to. `asked`: the device asked for that name.
+    Named { asked: bool },
+}
+
 /// One stored node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NodeView {
@@ -286,21 +295,45 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
         self.node_find(N_ADDR, addr).is_some()
     }
 
+    fn view(&self, e: &Edge) -> EdgeView {
+        let to = self.nodes[e.to as usize].id;
+        let from = if e.kind == K_ANSWERED { self.nodes[e.from as usize].id } else { e.from as u64 };
+        let kind = match e.kind {
+            K_ASKED => Kind::Asked,
+            K_ANSWERED => Kind::Answered,
+            K_TCP => Kind::Tcp,
+            K_UDP => Kind::Udp,
+            5 => Kind::ManyTcp,
+            _ => Kind::ManyUdp,
+        };
+        EdgeView { kind, from, to, port: e.port, last: e.last, count: e.count, first_h: e.first_h, class: e.class }
+    }
+
     /// Every stored edge, in table order.
     pub fn edges(&self) -> impl Iterator<Item = EdgeView> + '_ {
-        self.edges.iter().filter(|e| e.kind != K_EMPTY).map(move |e| {
-            let to = self.nodes[e.to as usize].id;
-            let from = if e.kind == K_ANSWERED { self.nodes[e.from as usize].id } else { e.from as u64 };
-            let kind = match e.kind {
-                K_ASKED => Kind::Asked,
-                K_ANSWERED => Kind::Answered,
-                K_TCP => Kind::Tcp,
-                K_UDP => Kind::Udp,
-                5 => Kind::ManyTcp,
-                _ => Kind::ManyUdp,
-            };
-            EdgeView { kind, from, to, port: e.port, last: e.last, count: e.count, first_h: e.first_h, class: e.class }
-        })
+        self.edges.iter().filter(|e| e.kind != K_EMPTY).map(move |e| self.view(e))
+    }
+
+    /// The two-hop walk from a device (ADR 0089 D5: the walk from a detection). It calls `f` with:
+    /// - `Hop::Own`: every edge the device holds (the names it asked for, the addresses it connected to);
+    /// - `Hop::Named { asked }`: every `answered` edge whose address the device connected to, which is the
+    ///   name that address was reached under. `asked` says the device also holds an `asked` edge to that name.
+    ///
+    /// The order is table order. Two passes over the edge table, whatever the device holds; 8 KiB of stack.
+    pub fn walk(&self, dev: u8, mut f: impl FnMut(Hop, EdgeView)) {
+        let mut mark = [0u64; 65_536 / 64]; // node slots the device's own edges point at
+        for e in self.edges.iter() {
+            if e.kind != K_EMPTY && e.kind != K_ANSWERED && e.from == dev as u16 {
+                mark[e.to as usize / 64] |= 1 << (e.to % 64);
+                f(Hop::Own, self.view(e));
+            }
+        }
+        let on = |slot: u16| mark[slot as usize / 64] >> (slot % 64) & 1 == 1;
+        for e in self.edges.iter() {
+            if e.kind == K_ANSWERED && on(e.to) {
+                f(Hop::Named { asked: on(e.from) }, self.view(e));
+            }
+        }
     }
 
     /// Every stored node, in table order.
