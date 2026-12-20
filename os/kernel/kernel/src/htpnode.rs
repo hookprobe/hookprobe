@@ -17,13 +17,21 @@
 //!   `0x00` keepalive, `0x02` control, `0x03` a storage frame (handed out with the device), and a node stream
 //!   (`0x10` to `0x1f`) from a user device closes the session. IP packets (`0x01`) are not served yet.
 //!
-//! Not in this step: pairing (types 5 and 6), the storage service on these frames, IP packets, a live port.
+//! - **Pairing (section 8).** While a window is open (`open_pairing`, from "Add a device"), a key request (type 5)
+//!   is answered with the node's static keys (type 6), exactly as long as the request, and a handshake from a key
+//!   not yet enrolled is admitted if msg1's payload is an `Enroll` for that same key with the window's code (once;
+//!   five wrong codes close it). The new key is reported (`Event::Enrolling`), the user's to hold pending until the
+//!   owner confirms. With no window, neither happens: no answer at all. `revoke` ends a device's sessions with a
+//!   sealed `CLOSE` reason 1, so its app stops for good.
+//!
+//! Not in this step: suite 2 (P-256) in the handshake, IP packets, a live port.
 #[cfg(feature = "htpwire")]
 macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
 }
 
 use crate::edge::{cookie_input, Msg1Decision, Msg1DosGuard, COOKIE_LEN};
+use htp_wire::pair::{Enroll, NodeKeys, Suite, Window, CODE_LEN};
 use crate::securechannel::htp_hs::{self, Hs};
 use crate::securechannel::{
     htp_rec, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy,
@@ -50,6 +58,11 @@ pub const KEEPALIVE: u8 = 0x00;
 pub const IP: u8 = 0x01;
 pub const CONTROL: u8 = 0x02;
 pub const STORAGE: u8 = 0x03;
+
+/// Pairing's key request and answer (outer types 5 and 6).
+pub const KEY_REQUEST: u8 = 5;
+/// `CLOSE` reasons the node sends (section 6): the device's key is revoked, the app stops for good.
+pub const CLOSE_REVOKED: u64 = 1;
 
 /// A UDP peer: an IPv4 or IPv6 address and a port.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -83,6 +96,9 @@ pub enum Event<'a> {
     Opened { id: SessionId, device: &'a [u8; 32] },
     Storage { id: SessionId, device: &'a [u8; 32], frame: &'a [u8] },
     Closed { id: SessionId, why: Why },
+    /// A key not enrolled before opened session `id` with the pairing window's code (after `Opened`): the name it
+    /// gave, for the owner to confirm.
+    Enrolling { id: SessionId, device: &'a [u8; 32], name: &'a str },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,6 +111,8 @@ pub enum Why {
     Replaced,
     /// A user device sent on a node stream.
     Stream,
+    /// The node revoked the device's key (`revoke`): `CLOSE` reason 1 was sent in the session.
+    Revoked,
 }
 
 /// Fresh values the node needs: the responder's per-session randomness, session indices, cookie keys. On metal
@@ -115,6 +133,11 @@ pub struct Stats {
     pub frames: u32,
     pub ip_unserved: u32,
     pub closed: u32,
+    /// Pairing: key answers sent, keys enrolled with the code, handshakes of a new key refused (no or a wrong
+    /// `Enroll`, a wrong code, a closed window).
+    pub key_answers: u32,
+    pub enrolled: u32,
+    pub pair_refused: u32,
 }
 
 struct Slot {
@@ -143,6 +166,8 @@ pub struct Node {
     guard: Msg1DosGuard,
     rotated_ms: i64,
     gens: u32,
+    /// The pairing window and the keys it hands out (section 8).
+    pairing: Option<(Window, NodeKeys)>,
     pub stats: Stats,
 }
 
@@ -159,8 +184,42 @@ impl Node {
             guard: Msg1DosGuard::new(fresh.cookie_key(), burst, per_sec),
             rotated_ms: now_ms,
             gens: 0,
+            pairing: None,
             stats: Stats::default(),
         }
+    }
+
+    /// Open a pairing window ("Add a device"): `code` is the invite's fresh random code, `keys` the node's static
+    /// public keys as the invite hashes them. A window already open is replaced.
+    pub fn open_pairing(&mut self, code: [u8; CODE_LEN], keys: &NodeKeys, now_ms: i64) {
+        self.pairing = Some((Window::open(code, now_ms), *keys));
+    }
+
+    /// Close the pairing window now.
+    pub fn close_pairing(&mut self) {
+        self.pairing = None;
+    }
+
+    /// A pairing window is open (not used, not expired, not closed by wrong codes).
+    pub fn pairing_open(&self, now_ms: i64) -> bool {
+        self.pairing.as_ref().is_some_and(|(w, _)| w.is_open(now_ms))
+    }
+
+    /// Revoke a device: each of its sessions gets `CLOSE` reason 1, sealed in it, and ends. The sessions ended.
+    pub fn revoke(&mut self, now_ms: i64, device: &[u8; 32], send: &mut dyn FnMut(&Peer, &[u8]), ev: &mut dyn FnMut(Event)) -> u32 {
+        let mut msg = [0u8; 16];
+        let Ok(m) = htp_wire::control::Message::Close(CLOSE_REVOKED).encode(&mut msg) else { return 0 };
+        let mut n = 0;
+        while let Some(i) = self.find(|s| s.device == *device) {
+            let s = self.slots[i].as_mut().unwrap();
+            let mut out = [0u8; htp_rec::BODY_MAX + htp_rec::OVERHEAD];
+            if let Some(k) = htp_rec::seal_tx(&mut s.tx, s.peer_index, CONTROL, &msg[..m], &mut out, now_ms) {
+                send(&s.peer, &out[..k]);
+            }
+            self.end(i, Why::Revoked, ev);
+            n += 1;
+        }
+        n
     }
 
     /// Live sessions.
@@ -227,6 +286,17 @@ impl Node {
     ) {
         match d.first() {
             Some(&htp_hs::INIT) => self.hello(now_ms, from, d, keys, enrolled, fresh, send, ev),
+            Some(&KEY_REQUEST) => {
+                // only while a window is open, and never more bytes than came in (`Window::answer` checks both)
+                let mut out = [0u8; htp_wire::pair::KEY_DATAGRAM];
+                match self.pairing.as_ref().map(|(w, k)| w.answer(now_ms, d, k, &mut out)) {
+                    Some(Ok(n)) => {
+                        send(&from, &out[..n]);
+                        self.stats.key_answers += 1;
+                    }
+                    _ => self.stats.dropped += 1,
+                }
+            }
             Some(&htp_rec::TRANSPORT) => self.record(now_ms, from, d, ev),
             _ => self.stats.dropped += 1,
         }
@@ -283,12 +353,35 @@ impl Node {
             }
         }
         let p = self.pending[at].take().unwrap();
-        let read = responder_read_msg1_with(keys, enrolled, p.reasm.message());
+        // While a pairing window is open, a key not enrolled may handshake; its payload decides below.
+        let window = self.pairing_open(now_ms);
+        let read = responder_read_msg1_with(keys, |k: &[u8; 32]| enrolled(k) || window, p.reasm.message());
         let Ok(pend) = read else {
             self.stats.refused += 1;
             return;
         };
         let device = *pend.initiator_identity();
+        // A new key: msg1's payload must enroll this very key (suite 1, the handshake's) with the window's code.
+        let mut name = [0u8; htp_wire::pair::NAME_MAX];
+        let mut name_len = None;
+        if !enrolled(&device) {
+            let ok = match Enroll::decode(pend.payload1.as_slice()) {
+                Ok(e) if e.suite == Suite::Ed25519 && e.key == device.as_slice() => {
+                    let redeemed = self.pairing.as_mut().is_some_and(|(w, _)| w.redeem(now_ms, e.code).is_ok());
+                    if redeemed {
+                        name[..e.name.len()].copy_from_slice(e.name.as_bytes());
+                        name_len = Some(e.name.len());
+                    }
+                    redeemed
+                }
+                _ => false,
+            };
+            if !ok {
+                self.stats.pair_refused += 1;
+                self.stats.refused += 1;
+                return;
+            }
+        }
         let (Some(rnd), own) = (fresh.responder(), self.fresh_index(fresh)) else {
             self.stats.refused += 1;
             return;
@@ -344,6 +437,12 @@ impl Node {
             true
         });
         ev(Event::Opened { id: SessionId { slot: i as u8, gen }, device: &device });
+        if let Some(n) = name_len {
+            self.stats.enrolled += 1;
+            // `Enroll::decode` took only UTF-8 text
+            let name = core::str::from_utf8(&name[..n]).unwrap_or("");
+            ev(Event::Enrolling { id: SessionId { slot: i as u8, gen }, device: &device, name });
+        }
     }
 
     fn find(&self, f: impl Fn(&Slot) -> bool) -> Option<usize> {
@@ -402,6 +501,16 @@ impl Node {
             0x10..=0x1f => self.end(i, Why::Stream, ev),
             _ => self.stats.dropped += 1,
         }
+    }
+
+    /// Send one control message (section 6, already encoded) in session `id`. False if the session has ended.
+    pub fn send_control(&mut self, now_ms: i64, id: SessionId, msg: &[u8], send: &mut dyn FnMut(&Peer, &[u8])) -> bool {
+        let Some(i) = self.live(id) else { return false };
+        let s = self.slots[i].as_mut().unwrap();
+        let mut out = [0u8; htp_rec::BODY_MAX + htp_rec::OVERHEAD];
+        let Some(n) = htp_rec::seal_tx(&mut s.tx, s.peer_index, CONTROL, msg, &mut out, now_ms) else { return false };
+        send(&s.peer, &out[..n]);
+        true
     }
 
     /// Send one storage frame to the device of session `id`. False if the session has ended.
@@ -520,7 +629,7 @@ pub fn selftest() -> bool {
                         seen.nclosed += 1;
                     }
                 }
-                Event::Storage { .. } => {}
+                Event::Storage { .. } | Event::Enrolling { .. } => {}
             });
             true
         };
@@ -577,7 +686,7 @@ pub fn selftest() -> bool {
                     seen.nclosed += 1;
                 }
             }
-            Event::Opened { .. } => {}
+            Event::Opened { .. } | Event::Enrolling { .. } => {}
         });
         // The storage service's stand-in answers every frame with the frame reversed, on the session it came from.
         if let Some((id, f, l)) = store {
@@ -688,12 +797,60 @@ pub fn selftest() -> bool {
     let (d8, ck8) = handshake(&mut node, &mut seen, &mut fresh, &enrolled, home, 0x0a0a_0007, 0x71, ck, 7_200 + QUIET_MS + 2 * COOKIE_ROTATE_MS);
     let seven = opened7 && quiet && d8.is_none() && ck8.is_some() && node.stats.cookies > old;
 
-    let all = one && two && three && four && five && six && seven;
+    // (8) A lost fragment of msg2 (Conductor #2667): the device sends msg1 again and keeps nothing of the first
+    // msg2. The node answers with a new msg2 under a new node index; the session opens on it, and the first,
+    // never heard, is gone (one session for the device, and a record on the new index is taken).
+    let mut node8 = Node::new(&mut fresh, 8, 2, 100_000);
+    let irand = InitiatorRandomness::from_test_seeds([0x81; 32], [0x82; 32], [0x83; 32], [0x84; 32]);
+    let eight = match initiator_write_msg1(&tv.dev, &keys.public(), &irand, b"") {
+        Some((msg1, ipend)) => {
+            let idx = 0x0a0a_0008;
+            let mut send_msg1 = |node: &mut Node, now: i64| {
+                let mut wire = Wire::new();
+                let _ = htp_hs::chunk(htp_hs::INIT, idx, None, msg1.as_slice(), &mut |d: &[u8]| {
+                    node.datagram(now, home, d, keys, &enrolled, &mut fresh, &mut |to, b| wire.push(to, b), &mut |_| {});
+                    true
+                });
+                wire
+            };
+            let first = send_msg1(&mut node8, 100_100);
+            let index_of = |w: &Wire| (0..w.n).find_map(|k| match htp_hs::parse_any(&w.out[k].0[..w.out[k].1]) {
+                Some(Hs::Response { responder, .. }) => Some(responder),
+                _ => None,
+            });
+            // the first msg2 loses its first fragment: the device never completes it
+            let lost_one = first.n >= 1 && index_of(&first).is_some();
+            let again = send_msg1(&mut node8, 101_100);
+            let mut re = HsReasm::new();
+            let mut done = false;
+            for k in 0..again.n {
+                if let Some(Hs::Response { index, chunk, .. }) = htp_hs::parse_any(&again.out[k].0[..again.out[k].1]) {
+                    done |= index == idx && matches!(re.feed(chunk), Ok(Some(_)));
+                }
+            }
+            let (i1, i2) = (index_of(&first), index_of(&again));
+            match (done, initiator_read_msg2(ipend, re.message())) {
+                (true, Ok((session, _))) if lost_one && i1 != i2 && node8.sessions() == 1 => {
+                    let mut tx = RecordTx::new(session.send.clone(), 101_200, RekeyPolicy::DEFAULT);
+                    tx.arm();
+                    let mut d = [0u8; 256];
+                    let n = htp_rec::seal_tx(&mut tx, i2.unwrap_or(0), KEEPALIVE, b"", &mut d, 101_200).unwrap_or(0);
+                    let r0 = node8.stats.records;
+                    node8.datagram(101_200, home, &d[..n], keys, &enrolled, &mut fresh, &mut |_, _| {}, &mut |_| {});
+                    node8.stats.records == r0 + 1
+                }
+                _ => false,
+            }
+        }
+        None => false,
+    };
+
+    let all = one && two && three && four && five && six && seven && eight;
     let y = |b: bool| if b { "ok" } else { "FAIL" };
     kprint!(
-        " [P-htp-node] {} — the node's HTP v2 session table for user devices (bench, htpwire): (1) handshake -> storage frame with the proved key -> answer sealed on its session, 10 frames across device key epochs={} (2) the same device's second session beside the first, roaming moves its answers={} (3) under load a 24 B cookie reply and nothing kept, the retry opens; a third session replaces the least recently heard={} (4) CLOSE inside a session ends it, its next record drops={} (5) a node stream from a user device closes it={} (6) an unenrolled key gets no answer={} (7) quiet timeout; a cookie two rotations old is refused={} | opened={} refused={} cookies={} records={} dropped={} frames={}\n",
+        " [P-htp-node] {} — the node's HTP v2 session table for user devices (bench, htpwire): (1) handshake -> storage frame with the proved key -> answer sealed on its session, 10 frames across device key epochs={} (2) the same device's second session beside the first, roaming moves its answers={} (3) under load a 24 B cookie reply and nothing kept, the retry opens; a third session replaces the least recently heard={} (4) CLOSE inside a session ends it, its next record drops={} (5) a node stream from a user device closes it={} (6) an unenrolled key gets no answer={} (7) quiet timeout; a cookie two rotations old is refused={} (8) a msg2 fragment lost, msg1 sent again: a new msg2 under a new node index opens the session, the first one gone={} | opened={} refused={} cookies={} records={} dropped={} frames={}\n",
         if all { "PASS" } else { "FAIL" },
-        y(one), y(two), y(three), y(four), y(five), y(six), y(seven),
+        y(one), y(two), y(three), y(four), y(five), y(six), y(seven), y(eight),
         node.stats.opened, node.stats.refused, node.stats.cookies, node.stats.records, node.stats.dropped, node.stats.frames
     );
     all
