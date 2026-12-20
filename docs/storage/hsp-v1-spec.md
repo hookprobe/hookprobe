@@ -85,6 +85,9 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
     had a part sent again.
 - **Repeats.** A part already held is acknowledged and not written again. A request that is whole is
   acknowledged again and never run twice.
+- **An answer that never comes.** Once the request is whole at the node, the answer is the node's to send,
+  and to send again. A device that then hears nothing of the exchange for 30 s gives up on it
+  (`hsp_link::remote::ANSWER_WAIT_MS`, 2026-12-20). A part of the answer starts the 30 s again.
 - **Giving up.** A device that gives up on an exchange sends the command again in a new exchange, with the same
   HSP request number. HSP answers a repeated request as section 7 says.
 - **An answer is sent only when it is true.** The service gives an answer to this layer once the commit it names

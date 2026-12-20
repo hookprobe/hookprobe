@@ -325,3 +325,218 @@ fn a_revoked_device_stops_for_good_and_a_restarting_node_is_given_time() {
     };
     assert!(end == Error::NodeSilent && node.hellos == 15 && !device.connected(at) && !device.revoked());
 }
+
+#[test]
+fn an_answer_that_lost_one_datagram_does_not_spoil_the_next() {
+    let (id, (mut node, keys)) = (identity(), enrolled());
+    let mut device = Device::new(&id, &keys);
+    let (mut rng, mut answer, mut out) = (Counter(3), vec![0u8; MSG_MAX + BULK], [0u8; OUT_MAX]);
+    // One sending of the handshake to the node, and the node's answer.
+    let mut sending = |device: &mut Device, node: &mut Node, now: i64| {
+        let (mut back, mut out) = (vec![], [0u8; OUT_MAX]);
+        while let Some(n) = device.send(now, &mut rng, &[], &mut out).unwrap() {
+            back.extend(node.datagram(now, &out[..n]));
+        }
+        back
+    };
+    // The answer's last datagram is lost. What came before it is kept as pieces of an answer.
+    let mut back = sending(&mut device, &mut node, 0);
+    let whole = back.len();
+    assert!(whole >= 2, "an answer is more than one datagram");
+    for d in &mut back[..whole - 1] {
+        device.receive(5, d, &mut answer, &mut out).unwrap();
+    }
+    assert!(!device.connected(5));
+    // The handshake goes out again at 1 s. The node answers with a new message under a new index; it is
+    // whole, and it opens the session. (Before 2026-12-20 the old pieces stayed and this answer was dropped.)
+    let mut back = sending(&mut device, &mut node, 1_000);
+    assert_eq!(back.len(), whole);
+    for d in &mut back {
+        device.receive(1_005, d, &mut answer, &mut out).unwrap();
+    }
+    assert!(device.connected(1_005) && device.sessions() == 1);
+    assert_eq!(command(&mut node, &mut device, 1_010, &mut Counter(9)), Ok(true));
+}
+
+/// A link that loses datagrams in both directions: `lost` of every 16, by a fixed sequence.
+struct Lossy {
+    state: u32,
+    lost: u32,
+    dropped: usize,
+    carried: usize,
+}
+impl Lossy {
+    fn loses(&mut self) -> bool {
+        self.state = self.state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let gone = (self.state >> 24) % 16 < self.lost;
+        *(if gone { &mut self.dropped } else { &mut self.carried }) += 1;
+        gone
+    }
+}
+
+/// Everything the device has to send at `now`, across the lossy link and back. The answer, if it came whole.
+fn pass(node: &mut Node, device: &mut Device, now: i64, entropy: &mut dyn EntropySource, link: &mut Lossy, request: &[u8], answer: &mut [u8]) -> Result<Option<(usize, usize)>, Error> {
+    let (mut out, mut whole, mut up) = ([0u8; OUT_MAX], None, vec![]);
+    while let Some(n) = device.send(now, entropy, request, &mut out)? {
+        up.push(out[..n].to_vec());
+    }
+    // The node's own timer first (an answer's parts sent again), then what the device's datagrams bring back.
+    let mut down = node.tick(now);
+    for d in up {
+        if !link.loses() {
+            down.extend(node.datagram(now, &d));
+        }
+    }
+    {
+        for mut back in down {
+            if link.loses() {
+                continue;
+            }
+            let Ok(r) = device.receive(now, &mut back, answer, &mut out) else { continue };
+            if let Event::Answer { message, total } = r.event {
+                whole = Some((message, total));
+            }
+            if r.reply_len > 0 && !link.loses() {
+                node.datagram(now, &out[..r.reply_len].to_vec());
+            }
+        }
+    }
+    Ok(whole)
+}
+
+/// One status command over the lossy link, the clock moved by the device's own deadlines. How long it took.
+fn lossy_command(node: &mut Node, device: &mut Device, now: &mut i64, entropy: &mut dyn EntropySource, link: &mut Lossy) -> Result<i64, Error> {
+    let (mut msg, mut answer, began) = ([0u8; 256], vec![0u8; MSG_MAX + BULK], *now);
+    let (n, request) = Client::new(1).storage_status(&mut msg).unwrap();
+    device.begin(n, n)?;
+    loop {
+        if let Some((message, _)) = pass(node, device, *now, entropy, link, &msg[..n], &mut answer)? {
+            assert!(hsp_client::status(&answer[..message], request).is_ok());
+            return Ok(*now - began);
+        }
+        *now = device.deadline(*now).min(node.deadline().unwrap_or(i64::MAX)).max(*now + 1);
+        assert!(*now - began < 60_000, "a command that neither ends nor fails");
+    }
+}
+
+/// Twelve different sequences of losses at `lost` in 16; the worst open, command and renewal in ms.
+fn over_a_lossy_link(lost: u32) -> (i64, i64, i64) {
+    let (mut worst_open, mut worst_command, mut worst_renewal, mut silent, mut closes, mut dropped, mut all) = (0, 0, 0, 0, 0, 0, 0);
+    for seed in 1..=12u32 {
+        let (id, (mut node, keys)) = (identity(), enrolled());
+        let mut device = Device::new(&id, &keys);
+        let (mut rng, mut answer) = (Counter(seed as u8), vec![0u8; MSG_MAX + BULK]);
+        let mut link = Lossy { state: seed, lost, dropped: 0, carried: 0 };
+
+        // Open. A handshake is several datagrams each way, and all must arrive in one sending, so it
+        // can take several; the device may report a silent node on the way and goes on by itself.
+        let mut now = 0i64;
+        loop {
+            match pass(&mut node, &mut device, now, &mut rng, &mut link, &[], &mut answer) {
+                Ok(_) => {}
+                Err(Error::NodeSilent) => silent += 1,
+                Err(e) => panic!("{e:?}"),
+            }
+            if device.connected(now) {
+                break;
+            }
+            now = device.deadline(now).max(now + 1);
+            assert!(now < 600_000, "no session in ten minutes");
+        }
+        worst_open = worst_open.max(now);
+
+        // Commands: every one is answered, none is run twice, and the device asks for no second session.
+        for _ in 0..40 {
+            worst_command = worst_command.max(lossy_command(&mut node, &mut device, &mut now, &mut rng, &mut link).unwrap());
+            now += 500;
+        }
+        let commands = |node: &Node| node.sessions.iter().map(|s| s.commands).sum::<usize>();
+        assert_eq!((device.sessions(), commands(&node)), (1, 40));
+
+        // Idle to the renewal on keepalives, then the renewal itself, all on the same link.
+        let renew_at = device.session().unwrap().session().renew_at();
+        let first = device.session().unwrap().session().indices().0;
+        loop {
+            match pass(&mut node, &mut device, now, &mut rng, &mut link, &[], &mut answer) {
+                Ok(_) => {}
+                Err(Error::NodeSilent) => silent += 1,
+                Err(e) => panic!("{e:?}"),
+            }
+            if device.sessions() == 2 {
+                break;
+            }
+            now = device.deadline(now).max(now + 1);
+            assert!(now < renew_at + 600_000, "no second session ten minutes after it was due");
+        }
+        worst_renewal = worst_renewal.max(now - renew_at);
+        assert!(device.connected(now) && device.session().unwrap().session().indices().0 != first);
+
+        // Commands on the new session. After the first, the old one is closed: one `CLOSE`, sent once and not
+        // again, so on this link it arrives or it does not, and the node's quiet time covers the second case.
+        for _ in 0..10 {
+            worst_command = worst_command.max(lossy_command(&mut node, &mut device, &mut now, &mut rng, &mut link).unwrap());
+            now += 500;
+        }
+        assert_eq!((device.sessions(), commands(&node)), (2, 50));
+        assert!(node.closes <= 1);
+        (closes, dropped, all) = (closes + node.closes, dropped + link.dropped, all + link.dropped + link.carried);
+    }
+    println!("{lost} in 16 lost, 12 runs, {dropped} of {all} datagrams gone: slowest open {worst_open} ms, slowest command {worst_command} ms, slowest renewal {worst_renewal} ms after it was due, node silent reported {silent} times, close arrived in {closes} of 12");
+    (worst_open, worst_command, worst_renewal)
+}
+
+#[test]
+fn a_link_that_loses_datagrams_through_open_commands_renewal_and_close() {
+    // Every command is answered and none run twice at every rate (asserted inside). What loss costs is time,
+    // and most of it in the handshake: every datagram of it, both ways, must arrive from one sending.
+    let (open, command, renewal) = over_a_lossy_link(1);
+    assert!(open <= 31_000 && renewal <= 31_000 && command <= 5_000, "one in 16 lost: {open} {command} {renewal}");
+    let (open, command, renewal) = over_a_lossy_link(2);
+    assert!(open <= 120_000 && renewal <= 120_000 && command <= 10_000, "one in 8 lost: {open} {command} {renewal}");
+    // One in four: far beyond a usable link. It still ends, within the ten minutes the loops allow.
+    over_a_lossy_link(4);
+}
+
+#[test]
+fn a_node_that_takes_a_request_and_then_says_nothing_ends_the_command_after_30_seconds() {
+    let (id, (mut node, keys)) = (identity(), enrolled());
+    let mut device = Device::new(&id, &keys);
+    let (mut rng, mut answer, mut out) = (Counter(3), vec![0u8; MSG_MAX + BULK], [0u8; OUT_MAX]);
+    settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer).unwrap();
+
+    // The request crosses and is acknowledged; the answer and everything after it is lost (the node lost
+    // power). The device has nothing left to send again, so only its own limit can end the command.
+    let mut msg = [0u8; 256];
+    let (n, _) = Client::new(1).storage_status(&mut msg).unwrap();
+    device.begin(n, n).unwrap();
+    let sent = device.send(100, &mut rng, &msg[..n], &mut out).unwrap().unwrap();
+    let mut back = node.datagram(100, &out[..sent]);
+    assert!(back.len() == 2, "an acknowledgement, then the answer");
+    device.receive(100, &mut back[0], &mut answer, &mut out).unwrap();
+    node.deaf = true;
+    let (mut now, mut keepalives) = (100, 0);
+    let end = loop {
+        match device.send(now, &mut rng, &msg[..n], &mut out) {
+            Ok(Some(_)) => keepalives += 1,
+            Ok(None) => {
+                assert!(device.busy() && device.deadline(now) > now);
+                now = device.deadline(now);
+            }
+            Err(e) => break e,
+        }
+    };
+    assert_eq!((end, now), (Error::Session(remote::Error::Link(hsp_link::Error::Timeout)), 100 + remote::ANSWER_WAIT_MS));
+    assert!(keepalives == 1 && !device.busy() && device.connected(now));
+    // The session is still there: the same command, sent again when the node is back, is answered.
+    node.deaf = false;
+    assert_eq!(command(&mut node, &mut device, now + 1_000, &mut rng), Ok(true));
+
+    // A node that is only slow is not cut off: an answer part within the limit starts the wait again.
+    device.begin(n, n).unwrap();
+    let sent = device.send(now + 2_000, &mut rng, &msg[..n], &mut out).unwrap().unwrap();
+    let mut back = node.datagram(now + 2_000, &out[..sent]);
+    device.receive(now + 2_000, &mut back[0], &mut answer, &mut out).unwrap();
+    assert_eq!(device.send(now + 2_000 + remote::ANSWER_WAIT_MS - 1, &mut rng, &msg[..n], &mut out).map(|d| d.is_some()), Ok(true), "a keepalive, not an error");
+    let r = device.receive(now + 2_000 + remote::ANSWER_WAIT_MS - 1, &mut back[1], &mut answer, &mut out).unwrap();
+    assert!(matches!(r.event, Event::Answer { .. }) && !device.busy());
+}
