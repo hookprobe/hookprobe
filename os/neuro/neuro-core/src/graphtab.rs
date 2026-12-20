@@ -23,6 +23,8 @@
 //! - `sweep` removes what was not seen for `window_s`.
 //!
 //! An entry is 16 bytes, and an all-zero table is an empty one, so a table can live in `.bss`.
+//! For that, make the `static` with `zeroed()` and call `init` on it once: a `static` made with `new(A2)`
+//! is not all zero (the parameters), so the whole table would be stored in the image.
 //! `A2Tab` is 40,960 edges and 16,384 nodes: 896 KiB, plus under 4 KiB of counters.
 //!
 //! Limits, as measured:
@@ -204,6 +206,27 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
     const SETS: usize = E / WAYS;
     const BUCKETS: usize = N / BUCKET;
     const _CHECK: () = assert!(E.is_multiple_of(WAYS) && N.is_multiple_of(BUCKET) && E / WAYS >= 2 && N / BUCKET >= 2 && N <= 65_536);
+
+    /// An empty table whose bytes are all zero, parameters included, so a `static` made from it takes no
+    /// room in the image (`.bss`). It stores nothing until `init` gives it its parameters: every quota is 0.
+    pub const fn zeroed() -> Self {
+        Self::new(Params { edge_quota: 0, addr_quota: 0, name_quota: 0, name_cap: 0, port_cap: 0, window_s: 0 })
+    }
+
+    /// Empty the table where it stands and set its parameters. Nothing of the table's size goes on the
+    /// stack. After it the table is the one `new(p)` makes.
+    pub fn init(&mut self, p: Params) {
+        self.edges.fill(Edge::EMPTY);
+        self.nodes.fill(Node::EMPTY);
+        self.cnt.fill(0);
+        self.n_addr.fill(0);
+        self.n_name.fill(0);
+        self.refused.fill(0);
+        self.seen.fill(0);
+        (self.devs, self.addrs, self.names, self.used) = (0, 0, 0, 0);
+        self.p = p;
+        self.c = Counters::default();
+    }
 
     pub const fn new(p: Params) -> Self {
         let () = Self::_CHECK;

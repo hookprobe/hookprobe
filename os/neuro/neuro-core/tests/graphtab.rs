@@ -119,11 +119,33 @@ fn graphtab_golden_small() {
     assert!(c.evictions > 0 && c.folded_ports > 0 && c.quota_replacements > 0 && c.edge_quota_drop > 0 && c.node_quota_drop > 0);
 }
 
-static A2TAB: Mutex<A2Tab> = Mutex::new(GraphTab::new(A2));
+/// `zeroed()` then `init(p)` is the table `new(p)` makes: the same checkpoints, the first time and again
+/// after the table has been used (so `init` clears everything).
+#[test]
+fn graphtab_init_in_place_equals_new() {
+    let p = Params { edge_quota: 300, addr_quota: 200, name_quota: 60, name_cap: 256, port_cap: 4, window_s: 7 * 86_400 };
+    let cfg = Cfg { devs: 24, ops: 200_000, every: 1000, addrs: 500, names: 150, seed: 0x0089A2 };
+    static T: Mutex<GraphTab<2048, 1024>> = Mutex::new(GraphTab::zeroed());
+    let mut t = T.lock().unwrap();
+    // Before `init` it stores nothing and counts the refusals.
+    t.asked(1, 7, 10);
+    assert!(!t.connected(1, 9, Proto::Tcp, 443, 10));
+    assert_eq!((t.edge_count(), t.addr_count(), t.name_count()), (0, 0, 0));
+    assert!(t.device_refused(1) > 0);
+    for _ in 0..2 {
+        t.init(p);
+        assert_eq!((t.edge_count(), t.device_count(), t.device_refused(1)), (0, 0, 0));
+        assert_eq!(t.c, Counters::default());
+        run(&mut t, &cfg, include_str!("graphtab_small.txt"));
+    }
+}
+
+static A2TAB: Mutex<A2Tab> = Mutex::new(GraphTab::zeroed());
 
 #[test]
 fn graphtab_golden_a2() {
     let mut t = A2TAB.lock().unwrap();
+    t.init(A2); // the way the kernel will hold it: a zeroed static, initialised in place
     let cfg = Cfg { devs: 64, ops: 600_000, every: 20_000, addrs: 60_000, names: 6000, seed: 0x0089_A2A2 };
     let ns = run(&mut t, &cfg, include_str!("graphtab_a2.txt"));
     assert!(t.c.cap_drop > 0 && t.c.bucket_drop > 0 && t.c.folded_ports > 0);
