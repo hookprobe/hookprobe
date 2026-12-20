@@ -298,6 +298,12 @@ restarting a healthy `el0-lansvc`. `dns.resolver` passes when the resolver answe
 is longer than the access-point loop's 3.9 ms pass, so **the live wiring resolves one probe per period**,
 as `probe_tick` does today. The CM5 number comes with the next metal batch.
 
+**The CM5 number (HomePods, 2026-12-20, image `knir1220b`, comment on #2662):** every node is a target in
+turn, one per beat, nine beats = one 135 s cycle (#2661). The worst resolve is `tls.hello` at **1,659 µs**
+(one real TLS handshake through `el0-tlshost` per cycle); `dns.upstream` 2 µs; every other node under
+1 µs. That is inside the access-point loop's 3.9 ms pass. All nine nodes were healthy, with no restart and
+no rung spent. The earlier 1 ms figure was an estimate and is withdrawn.
+
 Consequences for the rest of this ADR:
 
 - **D1:** the `needs` edge runs probe → probe, and "probe" joins the node kinds. `caused by` points at the
@@ -409,4 +415,57 @@ a finding about the network, not a silent gap.
    optimistic, because repeated devices share names and addresses.
 4. **Not measured:** spoofed source addresses, a flood of the answer memory, and a device that pins others'
    nodes.
+
+## State of the work against D10's gates (2026-12-20)
+
+A record, not a decision. It is what HomePods' bench tests show today, read against D10, so that what is
+still open is in one place. Everything below is behind bench features (`svcdeps`, `quictap`); each pull
+request carried the shipping payload hash, unchanged.
+
+**Requests**
+
+| Request | State | Evidence |
+|---|---|---|
+| KN-1 `needs`, acyclic at build time | Done on the bench | `hal::svcdeps` (#2590, #2601); the row-level cycle is refused by a test |
+| KN-2 service-level probes | Done on the bench, measured on the CM5 | #2601, #2614, #2623, #2661; the figures under A1.1 |
+| KN-3 `Blocked` and `cause` in the journal and `/api/recoveries` | **Open.** Shadow only: the verdict is printed and served by `/api/svcdeps`; nothing is journaled and no rung is withheld | HomePods placed it after the REL-05 soak |
+| KN-4 dependency-fault rows | QEMU rows done (`[P-svcdeps]`, `[P-svcdeps-live]`, `[P-wandns]`); CM5 check 1 passed; **checks 2 and 3 open** | #2639, #2661, comment on #2662 |
+| KN-5 class and confidence in the served JSON | **Not started** | needs the graph (D5) |
+| KN-6 the records an edge store needs | **Not started** | needs the graph table of Amendment A2 |
+| KN-7 QUIC Initial decoder | Done on the bench: decoder fuzzed, on the datapath for IPv4 and IPv6, load-tested | #2626, #2632, #2636, #2645, #2658 |
+| KN-8 certificates | Waiting, as decided | |
+
+**D10's gates**
+
+| Gate | State |
+|---|---|
+| Break a needed probe: the dependent is `Blocked`, not restarted, and returns with no rung | Passed in QEMU on the real EL0 servers, in shadow. **On metal: open** (check 2, the WAN cable pulled; it needs the operator at the bench) |
+| Detection coverage: a fault with the row's own probe disabled is found by a dependent's probe | **No test found** in `hal::svcdeps`, `svcprobe.rs` or `mc-e2e.sh` |
+| Two faults on one chain | Unit-tested in `hal::svcdeps`; not as a QEMU row |
+| The probes fit the access-point loop's budget | **Passed on the CM5:** 1,659 µs worst against 3.9 ms |
+| The 1,000-injection campaign and the ADR 0023 matrix unchanged | **Not run with the resolver acting.** It cannot be until KN-3 leaves shadow |
+| An old warm-reset snapshot reads as "no cause" | **Open**, with KN-3 |
+| No alert, notification or enforcement from an `Inferred` edge | Not applicable yet: there is no graph |
+| A server with only the `Inferred` capability cannot write another class | Not applicable yet |
+
+**D7, as the operator decided for the bench on 2026-12-20** (recorded by HomePods in #2658; repeated here
+so the ADR carries it):
+
+- Rule 126 on QUIC is **observe and alert only. No drop.** A per-device shadow decision is counted
+  (`would_block_126`) and agrees with TCP enforcement in the seven paired cases tested.
+- Four first flights are assembled at once, accepted provisionally; a flight expires after 3 s; a full
+  table evicts the oldest. State is 28,480 bytes.
+- Open before any promotion: owner allow and block in the paired test, the CM5 measurements with a real
+  phone's HTTP/3 over IPv4 and IPv6 (check 3), and an observe-only soak.
+
+**What this leaves, by owner**
+
+- **Operator, at the bench:** check 2 (pull the WAN cable) and check 3 (a phone's HTTP/3).
+- **Operator, by decision:** accept or refuse Amendment A2 and its 128 KiB; open items 3 and 4.
+- **HomePods:** KN-3 after the soak, and with it the snapshot gate and the injection campaign; a test for
+  detection coverage; a QEMU row for two faults on one chain.
+- **Neuro (D4 gives it the graph server):** the fixed tables of Amendment A2 in Rust, checked against
+  `tools/neuro-research/graph_budget3.py`, so that HomePods can measure insert and touch on the CM5. Until
+  that exists KN-5 and KN-6 cannot start. **Not started.**
+- **Whoever can fetch the dataset:** the primary recording run (A2.5).
 
