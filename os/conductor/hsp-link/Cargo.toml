@@ -53,5 +53,9 @@ name = "journey"
 required-features = ["pairing"]
 
 [[test]]
+name = "backup"
+required-features = ["pairing"]
+
+[[test]]
 name = "device"
 required-features = ["pairing"]

@@ -12,7 +12,7 @@ use htp_noise::ResponderPub;
 use htp_wire::control::{reason, wait, Message};
 
 mod common;
-use common::{node, Counter, Node, BULK, MSG_MAX};
+use common::{node, pass, Counter, Lossy, Node, BULK, MSG_MAX};
 
 fn identity() -> KeyPair {
     KeyPair::from_seed(Seed::new([1; 32]))
@@ -358,52 +358,6 @@ fn an_answer_that_lost_one_datagram_does_not_spoil_the_next() {
     assert_eq!(command(&mut node, &mut device, 1_010, &mut Counter(9)), Ok(true));
 }
 
-/// A link that loses datagrams in both directions: `lost` of every 16, by a fixed sequence.
-struct Lossy {
-    state: u32,
-    lost: u32,
-    dropped: usize,
-    carried: usize,
-}
-impl Lossy {
-    fn loses(&mut self) -> bool {
-        self.state = self.state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let gone = (self.state >> 24) % 16 < self.lost;
-        *(if gone { &mut self.dropped } else { &mut self.carried }) += 1;
-        gone
-    }
-}
-
-/// Everything the device has to send at `now`, across the lossy link and back. The answer, if it came whole.
-fn pass(node: &mut Node, device: &mut Device, now: i64, entropy: &mut dyn EntropySource, link: &mut Lossy, request: &[u8], answer: &mut [u8]) -> Result<Option<(usize, usize)>, Error> {
-    let (mut out, mut whole, mut up) = ([0u8; OUT_MAX], None, vec![]);
-    while let Some(n) = device.send(now, entropy, request, &mut out)? {
-        up.push(out[..n].to_vec());
-    }
-    // The node's own timer first (an answer's parts sent again), then what the device's datagrams bring back.
-    let mut down = node.tick(now);
-    for d in up {
-        if !link.loses() {
-            down.extend(node.datagram(now, &d));
-        }
-    }
-    {
-        for mut back in down {
-            if link.loses() {
-                continue;
-            }
-            let Ok(r) = device.receive(now, &mut back, answer, &mut out) else { continue };
-            if let Event::Answer { message, total } = r.event {
-                whole = Some((message, total));
-            }
-            if r.reply_len > 0 && !link.loses() {
-                node.datagram(now, &out[..r.reply_len].to_vec());
-            }
-        }
-    }
-    Ok(whole)
-}
-
 /// One status command over the lossy link, the clock moved by the device's own deadlines. How long it took.
 fn lossy_command(node: &mut Node, device: &mut Device, now: &mut i64, entropy: &mut dyn EntropySource, link: &mut Lossy) -> Result<i64, Error> {
     let (mut msg, mut answer, began) = ([0u8; 256], vec![0u8; MSG_MAX + BULK], *now);
@@ -426,7 +380,7 @@ fn over_a_lossy_link(lost: u32) -> (i64, i64, i64) {
         let (id, (mut node, keys)) = (identity(), enrolled());
         let mut device = Device::new(&id, &keys);
         let (mut rng, mut answer) = (Counter(seed as u8), vec![0u8; MSG_MAX + BULK]);
-        let mut link = Lossy { state: seed, lost, dropped: 0, carried: 0 };
+        let mut link = Lossy::new(seed, lost);
 
         // Open. A handshake is several datagrams each way, and all must arrive in one sending, so it
         // can take several; the device may report a silent node on the way and goes on by itself.
@@ -579,4 +533,44 @@ fn a_device_the_owner_has_not_confirmed_waits_and_is_served_once_confirmed() {
     let mut close = node.close(600_000, 0, reason::REVOKED);
     device.receive(600_000, &mut close, &mut answer, &mut out).unwrap();
     assert!(device.revoked() && !device.pending() && !device.connected(600_000));
+}
+
+#[test]
+fn a_shell_that_only_follows_the_deadline_still_sends_a_long_command_at_once() {
+    let (id, (mut node, keys)) = (identity(), enrolled());
+    let mut device = Device::new(&id, &keys);
+    let (mut rng, mut answer, mut out) = (Counter(3), vec![0u8; MSG_MAX + BULK], [0u8; OUT_MAX]);
+    settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer).unwrap();
+
+    // A request of 48 parts: more than the first window of 16, so its later parts wait for acknowledgements.
+    // (The node answers it with an error, which is an answer all the same.)
+    let mut request = vec![0u8; 48 * 1_360];
+    let (n, _) = Client::new(1).storage_status(&mut request).unwrap();
+    device.begin(n, request.len()).unwrap();
+    // The simplest loop a shell can write: send what there is, take what comes back, sleep to the deadline.
+    // It never calls `send` right after `receive`.
+    let (mut now, mut rounds, mut whole) = (1_000i64, 0, false);
+    while !whole {
+        let mut up = vec![];
+        while let Some(len) = device.send(now, &mut rng, &request, &mut out).unwrap() {
+            up.push(out[..len].to_vec());
+        }
+        for d in up {
+            for mut back in node.datagram(now, &d) {
+                let r = device.receive(now, &mut back, &mut answer, &mut out).unwrap();
+                whole |= matches!(r.event, Event::Answer { .. });
+                if r.reply_len > 0 {
+                    node.datagram(now, &out[..r.reply_len].to_vec());
+                }
+            }
+        }
+        rounds += 1;
+        assert!(rounds < 100);
+        if !whole {
+            assert_eq!(device.deadline(now), now, "there is more to send, and the deadline says so");
+            now = device.deadline(now);
+        }
+    }
+    // No time passed: before 2026-12-20 the deadline here was the next keepalive, 25 s away, once a window.
+    assert!(now == 1_000 && rounds >= 3, "{rounds} rounds, {} ms", now - 1_000);
 }

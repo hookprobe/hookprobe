@@ -82,6 +82,14 @@ node. A client shell uses the platform's own interfaces because the system loads
     - **3, handshake again:** the device does so at once.
   - **Keepalives:** every 25 s on the session in use. The node ends a session it has not heard for 90 s
     (HomePods, 2026-12-18).
+  - **The shell's loop can be the simplest one** (2026-12-20): send until there is nothing, take what
+    arrives, sleep until `deadline`. After a record is taken, `deadline` says "now" until `send` was called,
+    so a command's next parts go out when their acknowledgement arrives. Before this, such a loop sent one
+    window of a long command per keepalive: 25 s for every 16 parts.
+  - **A whole backup on a bad link** (`hsp-link/tests/backup.rs`, simulated): a 1 MB file goes up and comes
+    back through `Device` and `hsp-client` with 1 datagram in 8 lost each way, the node out of reach for
+    25 s in the middle, and the session renewed on the way. It took 51 s in all, 25 of them out of reach.
+    One command timed out and was sent again; the file was committed once and read back the same.
   - **A newly paired device waits for the owner** (2026-12-20). Until the owner confirms it in Mission
     Control, the node answers its commands with `WAIT`. `pending()` is then true and a command under way
     ends at once. Show "confirm this device on your HookProbe" and try a status command every few seconds;

@@ -6,7 +6,9 @@
 use hpsf::sim::Ram;
 use hpsf::{Fs, BLOCK};
 use hsp_core::{Authority, Core, Rights, Volume};
+use hsp_link::device::{Device, Error, OUT_MAX};
 use hsp_link::pairing::KEY_DATAGRAM;
+use hsp_link::remote::Event;
 use hsp_link::{Server, ACK, FRAME_MAX, STREAM_MAX};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::htp_hs::{self, Hs};
@@ -307,3 +309,56 @@ impl Node {
     }
 }
 
+/// A link that loses datagrams in both directions: `lost` of every 16, by a fixed sequence.
+pub struct Lossy {
+    state: u32,
+    lost: u32,
+    pub dropped: usize,
+    pub carried: usize,
+}
+impl Lossy {
+    pub fn new(seed: u32, lost: u32) -> Lossy {
+        Lossy { state: seed, lost, dropped: 0, carried: 0 }
+    }
+    pub fn loses(&mut self) -> bool {
+        self.state = self.state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let gone = (self.state >> 24) % 16 < self.lost;
+        *(if gone { &mut self.dropped } else { &mut self.carried }) += 1;
+        gone
+    }
+}
+
+/// Everything the device has to send at `now`, across the lossy link and back. The answer, if it came whole.
+pub fn pass(node: &mut Node, device: &mut Device, now: i64, entropy: &mut dyn EntropySource, link: &mut Lossy, request: &[u8], answer: &mut [u8]) -> Result<Option<(usize, usize)>, Error> {
+    let (mut out, mut whole) = ([0u8; OUT_MAX], None);
+    // The node's own timer first (an answer's parts sent again).
+    let mut down = node.tick(now);
+    // Then rounds, as a shell's loop makes them: send until there is nothing, take what came back, and send
+    // again, since an acknowledgement opens the window for the next parts.
+    loop {
+        let mut up = vec![];
+        while let Some(n) = device.send(now, entropy, request, &mut out)? {
+            up.push(out[..n].to_vec());
+        }
+        for d in up {
+            if !link.loses() {
+                down.extend(node.datagram(now, &d));
+            }
+        }
+        if down.is_empty() {
+            return Ok(whole);
+        }
+        for mut back in core::mem::take(&mut down) {
+            if link.loses() {
+                continue;
+            }
+            let Ok(r) = device.receive(now, &mut back, answer, &mut out) else { continue };
+            if let Event::Answer { message, total } = r.event {
+                whole = Some((message, total));
+            }
+            if r.reply_len > 0 && !link.loses() {
+                down.extend(node.datagram(now, &out[..r.reply_len].to_vec()));
+            }
+        }
+    }
+}
