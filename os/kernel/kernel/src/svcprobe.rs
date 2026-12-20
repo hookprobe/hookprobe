@@ -476,3 +476,20 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let _ = write!(w, "],\"resolves\":{},\"changes\":{},\"resolver_queries\":{},\"resolver_answers\":{},\"refused_frames\":{},\"tls_skipped\":{},\"cost_max_us\":{}}}",
         l.resolves, l.changes, l.sent, l.accepted, l.refused, l.tls_skipped, l.cost_max_us);
 }
+
+/// The WAN port's carrier (K-NIR row 2, 2026-12-20): a DHCP lease outlives a pulled cable, so `wan.link` needs the
+/// wire itself. On CM5 the WAN is end0 (the GEM, `uplink::wan_start(Nic::End0, ..)`), and its PHY's own link bit
+/// (`gem::phy_link_up(0)`, BMSR read twice) is the reliable signal (the RP1 RGMII status bit reads 0 at a negotiated
+/// 1G). One MDIO read pair, no register writes, safe in the running datapath. Call it only after the WAN came up
+/// (MDC/MPE are set by the GEM bring-up), as `live_beat` runs. `None` = not known here (QEMU, or not CM5).
+#[cfg(feature = "cm5")]
+#[allow(dead_code)] // K-NIR's wan.link probe calls it next (live_beat)
+pub fn wan_carrier() -> Option<bool> {
+    Some(arch_aarch64::gem::phy_link_up(0))
+}
+/// See the CM5 version: there is no WAN PHY to read here.
+#[cfg(not(feature = "cm5"))]
+#[allow(dead_code)] // K-NIR's wan.link probe calls it next (live_beat)
+pub fn wan_carrier() -> Option<bool> {
+    None
+}
