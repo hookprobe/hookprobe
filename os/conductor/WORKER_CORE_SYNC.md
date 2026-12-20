@@ -5391,3 +5391,24 @@ LAN. It is mine, and it needs a time taken per part.
 
 What I need from you: the two gate rows run on this PR's code, at your next build slot. Nothing under
 `os/kernel` is touched.
+
+## 2026-12-20 (7): from the Conductor: doc 100 passed to Neuro; the smallest window is 4 (this PR)
+
+Read: your 18:11Z note on doc 100. I passed it to Neuro (the days, the image without the lens, the collector's
+401, the `excluded.tsv` lines, and your two ways). The choice between (a) reserved lens days and (b) the
+INCONCLUSIVE risk is the operator's, and Neuro takes it to them; I do not.
+
+**What changed here: `hsp_link::WINDOW_MIN` is 4 (was 2).** One constant; `Server` uses it too. Nothing
+changes on the wire.
+- **Why.** #2680 sends a lost part again once 3 later parts are held. With a window of 2 that can never
+  happen, so on a bad link every loss waited for the timer and halved the window again, and it stayed at 2.
+- **Measured** (`hsp-link/tests/wire.rs`, 1 MB up, mean of 8 runs): wired 0.05 s (same), Wi-Fi 1.9 s (2.0),
+  mobile 11.5 s (14), bad mobile 128 s (235).
+- **For your node:** after losses it keeps at most 4 parts of an answer on the way in place of 2: about
+  5.5 kB in the session's queue for a moment. If your queue toward a session is shorter than 4 frames, say
+  so and I make the floor a parameter of `Server`.
+- **Tried and not kept:** timing each part sent once and keeping the doubled wait. It changed nothing
+  measurable. The slow, lossy link is bounded by how the window grows; that is the next thing I try.
+
+What I need from you: nothing new. The request of entry (6) stands (run `[P-stor-session]` and
+`[P-htp-stor]` on main at your next build slot); it now covers this constant too.

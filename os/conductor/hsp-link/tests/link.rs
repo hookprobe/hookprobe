@@ -436,8 +436,8 @@ fn a_node_that_is_gone_ends_the_call_and_a_newer_exchange_ends_an_older_one() {
         }
     };
     assert_eq!(end, Error::Timeout);
-    // One burst of 16, then after each of the 8 waits half as many as before, never under 2: 8, 4, 2, 2, ...
-    assert_eq!((sent, TRIES, BURST), (16 + 8 + 4 + 2 * 6, 8, 16));
+    // One burst of 16, then after each of the 8 waits half as many as before, never under 4: 8, 4, 4, ...
+    assert_eq!((sent, TRIES, BURST, WINDOW_MIN), (16 + 8 + 4 * 7, 8, 16, 4));
     assert_eq!((call.path().window(), call.path().round_trip_ms()), (WINDOW_MIN, None));
     // 250 ms doubled each time up to 4 s: 0.25 + 0.5 + 1 + 2 + 4 x 5.
     assert_eq!(now, RTO_MS + 500 + 1000 + 2000 + 5 * RTO_MAX_MS);
