@@ -36,6 +36,7 @@ updates:
       - "/os/kernel/efiboot"
       - "/os/kernel/arch-x86_64"
       - "/os/build/heqk-sign"
+      - "/onboarding/enrollment/evidence-export"
       - "/onboarding/enrollment/responder-sim"
       - "/onboarding/enrollment/superpop"
       - "/os/build/kem-diff"
