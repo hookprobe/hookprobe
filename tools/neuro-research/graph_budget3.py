@@ -129,7 +129,7 @@ class Table:
 
     def __init__(self, arm, att0):
         self.arm = arm
-        self.node_cap, self.name_cap, self.hw, _mem = arm
+        self.node_cap, self.name_cap, self.hw = arm[:3]
         self.att0 = att0                        # device ids from att0 up are injected attackers
         self.nsets = SIZE // WAYS
         self.sets = [[] for _ in range(self.nsets)]
@@ -587,7 +587,8 @@ def selftest():
 def extract(src, macs, cache):
     meta_path = os.path.join(cache, "meta.json")
     if os.path.exists(meta_path):
-        meta = json.load(open(meta_path))
+        with open(meta_path) as f:
+            meta = json.load(f)
         return [os.path.join(cache, f) for f in meta["files"]], meta["packets"], meta["events"]
     files, packets, events = [], 0, 0
     for i, (name, f) in enumerate(u.iter_sources(src)):
@@ -599,7 +600,8 @@ def extract(src, macs, cache):
         files.append(p)
         events += n
         print("  %s: %d packets, %d edge events" % (os.path.basename(name), x.packets, n), flush=True)
-    json.dump({"files": [os.path.basename(p) for p in files], "packets": packets, "events": events}, open(meta_path, "w"))
+    with open(meta_path, "w") as f:
+        json.dump({"files": [os.path.basename(p) for p in files], "packets": packets, "events": events}, f)
     return files, packets, events
 
 

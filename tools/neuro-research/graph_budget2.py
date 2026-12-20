@@ -487,7 +487,8 @@ def extract(src, macs, cache):
     """Edge events per capture, cached: the 12 GB of captures are parsed once."""
     meta_path = os.path.join(cache, "meta.json")
     if os.path.exists(meta_path):
-        meta = json.load(open(meta_path))
+        with open(meta_path) as f:
+            meta = json.load(f)
         return [os.path.join(cache, f) for f in meta["files"]], meta["packets"]
     files, packets = [], 0
     for i, (name, f) in enumerate(u.iter_sources(src)):
@@ -498,7 +499,8 @@ def extract(src, macs, cache):
         p, n = x.spill(cache, i)
         files.append(p)
         print("  %s: %d packets, %d edge events" % (os.path.basename(name), x.packets, n), flush=True)
-    json.dump({"files": [os.path.basename(p) for p in files], "packets": packets}, open(meta_path, "w"))
+    with open(meta_path, "w") as f:
+        json.dump({"files": [os.path.basename(p) for p in files], "packets": packets}, f)
     return files, packets
 
 
