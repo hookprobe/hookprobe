@@ -58,7 +58,11 @@ RULES = [
         # cargo's real warning only: a bare "spurious network error" also matched the dtolnay toolchain
         # STEP NAME present in every log, turning any unclassified failure into a "transient" rerun.
         r"warning: spurious network error \(",
-        r"The operation was canceled"]),
+        r"The operation was canceled",
+        # forms seen in the 2026-12-18 runner network outage (~20:00-22:00Z): git and cargo-deny could not reach
+        # github.com (#2643 triaged `unknown`, #2647 / #2651 `gate_step` on cargo-deny's advisory-db fetch)
+        r"Failed to connect to \S+ port \d+", r"Couldn't connect to server", r"SSL connection timeout",
+        r"RPC failed; curl \d+", r"failed to fetch advisory database"]),
     ("qemu_budget", "rerun", "g2", [r"TIMEOUT after \d+s", r"qemu.*timed out"]),
     ("build_error", "autofix", None, [
         r"error\[E\d{4}\]", r"error: could not compile", r"GAP: build broken", r"UI build failed",
