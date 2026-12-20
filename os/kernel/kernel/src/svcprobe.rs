@@ -311,7 +311,7 @@ pub fn live_beat(up: &arch_aarch64::uplink::UplinkResult, tls_idle: bool, now_ms
         return;
     }
     l.next_ms = now_ms + PERIOD_MS;
-    let wan_up = up.usable() && up.gw_mac != [0u8; 6];
+    let wan_up = wan_usable(up.usable(), up.gw_mac != [0u8; 6], wan_carrier());
     if wan_up {
         if let Some(w) = arch_aarch64::rng200::next_word_strict() {
             let resolver = if up.dhcp.dns != [0u8; 4] { up.dhcp.dns } else { [8, 8, 8, 8] };
@@ -399,6 +399,19 @@ pub fn live_selftest() -> bool {
     let covered = l.resolve_next(2_000, true, true, true) == (N_DNS_UPSTREAM, Verdict::Act)
         && hal::svcdeps::owner(N_DNS_UPSTREAM).map(hal::superv::component_name) == Some("el0-lansvc");
     l.ans_len = keep;
+    // The carrier is cut and the lease lives on (CM5 row 2, 2026-12-20): wan.link fails on the wire, so it acts, and
+    // with the answer stale dns.resolver and dns.upstream are blocked on wan.link, not blamed themselves.
+    let rule = wan_usable(true, true, None) && wan_usable(true, true, Some(true)) && !wan_usable(true, true, Some(false))
+        && !wan_usable(false, true, Some(true)) && !wan_usable(true, false, None) && wan_carrier().is_none();
+    let cut = wan_usable(true, true, Some(false));
+    l.cursor = 5;
+    let cwl = l.resolve_next(tw, cut, true, true);
+    l.cursor = 6;
+    let cdr = l.resolve_next(tw, cut, true, true);
+    l.cursor = 0;
+    let cup = l.resolve_next(tw, cut, true, true);
+    let onw = Verdict::Blocked { cause: N_WAN_LINK };
+    let carrier = rule && cwl == (N_WAN_LINK, Verdict::Act) && cdr == (N_DNS_RESOLVER, onw) && cup == (N_DNS_UPSTREAM, onw);
     l.call_ok[0] = false;
     // a client holds the TLS slot: tls.hello is skipped, never probed
     l.cursor = 1;
@@ -425,10 +438,10 @@ pub fn live_selftest() -> bool {
     l.cursor = 3;
     let tap_idle = l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy;
     let detect = armed && tap_dead && tap_ok && tap_idle;
-    let pass = query_ok && consumed && foreign && all && every && stale && wan && lansvc && two_faults && covered && busy && wifi_blocked && wifi_act && detect;
+    let pass = query_ok && consumed && foreign && all && every && stale && wan && lansvc && two_faults && covered && carrier && busy && wifi_blocked && wifi_act && detect;
     arch_aarch64::_print(format_args!(
-        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four leaves healthy in turn={} | one cycle gives every node a verdict={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | two faults on one chain (lansvc + WAN): every dependent names lansvc.call, it acts={} | a fault lansvc's own probe misses is found by dns.upstream's and acts on el0-lansvc={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
-        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, every, stale, wan, lansvc, two_faults, covered, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
+        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four leaves healthy in turn={} | one cycle gives every node a verdict={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | two faults on one chain (lansvc + WAN): every dependent names lansvc.call, it acts={} | a fault lansvc's own probe misses is found by dns.upstream's and acts on el0-lansvc={} | the carrier cut with the lease alive: wan.link acts, dns.resolver and dns.upstream are blocked on it={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, every, stale, wan, lansvc, two_faults, covered, carrier, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
     ));
     *live() = saved;
     pass
@@ -483,13 +496,18 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
 /// 1G). One MDIO read pair, no register writes, safe in the running datapath. Call it only after the WAN came up
 /// (MDC/MPE are set by the GEM bring-up), as `live_beat` runs. `None` = not known here (QEMU, or not CM5).
 #[cfg(feature = "cm5")]
-#[allow(dead_code)] // K-NIR's wan.link probe calls it next (live_beat)
 pub fn wan_carrier() -> Option<bool> {
     Some(arch_aarch64::gem::phy_link_up(0))
 }
 /// See the CM5 version: there is no WAN PHY to read here.
 #[cfg(not(feature = "cm5"))]
-#[allow(dead_code)] // K-NIR's wan.link probe calls it next (live_beat)
 pub fn wan_carrier() -> Option<bool> {
     None
+}
+
+/// `wan.link`'s own probe: the lease is usable, the gateway answered ARP, and the carrier is not known to be down.
+/// The carrier is the check that a lease cannot give (a lease outlives a pulled cable; CM5 row 2, 2026-12-20);
+/// `None` (not known here) leaves the lease's word.
+pub fn wan_usable(lease: bool, gateway: bool, carrier: Option<bool>) -> bool {
+    lease && gateway && carrier != Some(false)
 }
