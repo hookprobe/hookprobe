@@ -285,8 +285,12 @@ pub fn for_each(f: &mut dyn FnMut(&Seen)) {
 /// for an IPv4 client; for an IPv6 one, `src` is its attribution, as in `observe6`). Recorded as a
 /// TCP one is (the ring, `ja4id`, rule 125 / rule 126 alerts) with a `q` JA4, but **observe only**: never dropped.
 /// A copy of `observe_at`'s recording half, kept apart so the shipping path is unchanged until the soak.
+///
+/// Shadow of rule 126 enforcement: the TCP path's own drop predicate (a LAN source with an attribution, a name the
+/// DEVICE's Shield decision blocks: `decide_for_dev`, profile, owner allow / block, pause) is evaluated and counted
+/// in `quic_would_block`, and nothing more. The alert above stays on the network decision, as for TCP.
 #[cfg(feature = "quictap")]
-pub fn observe_quic(record: &[u8], src: u32, src6: [u8; 16], mac: &[u8; 6]) -> bool {
+pub fn observe_quic(record: &[u8], src: u32, src6: [u8; 16], mac: &[u8; 6], lan: bool) -> bool {
     let Some(h) = crate::tlshello::quic_client_hello(record) else { return false };
     unsafe { HELLOS += 1 };
     let ioc = crate::ioc::ja4_listed(&h.ja4);
@@ -309,17 +313,37 @@ pub fn observe_quic(record: &[u8], src: u32, src6: [u8; 16], mac: &[u8; 6]) -> b
     if bypass {
         crate::rules::tls_bypass_verdict(src);
     }
+    let would = h.sni_len > 0 && src != 0 && lan
+        && crate::shield::decide_for_dev(&h.sni[..h.sni_len as usize], src, mac) == crate::shield::Verdict::Blocked;
+    if would {
+        unsafe { QUIC_WOULD_BLOCK += 1 };
+    }
     true
+}
+
+#[cfg(feature = "quictap")]
+static mut QUIC_WOULD_BLOCK: u64 = 0;
+/// QUIC ClientHellos rule 126 would have dropped, were it enforced on QUIC (it is not: observe only).
+#[cfg(feature = "quictap")]
+pub fn quic_would_block() -> u64 {
+    unsafe { QUIC_WOULD_BLOCK }
 }
 
 /// `[P-quictap]`'s clean-up (bench `quictap`): forget the self-test's IPv4 clients and give back the hellos it counted,
 /// so `/api/tls` never shows a self-test client.
 #[cfg(all(feature = "quictap", not(feature = "cm5")))]
-pub fn forget_selftest(clients: &[u32], hellos: u64) {
+pub fn forget_selftest(clients: &[u32], hellos: u64, would_block: u64) {
     for e in unsafe { (*core::ptr::addr_of_mut!(SEEN)).iter_mut() } {
         if e.count > 0 && clients.contains(&e.client) {
             *e = S0;
         }
     }
     unsafe { HELLOS = HELLOS.saturating_sub(hellos) };
+    unsafe { QUIC_WOULD_BLOCK = QUIC_WOULD_BLOCK.saturating_sub(would_block) };
+}
+
+/// `[P-quictap-load]`'s clean-up (bench `quictap`): give back the TCP blocks its paired cases counted.
+#[cfg(all(feature = "quictap", not(feature = "cm5")))]
+pub fn restore_sni_blocks(counted: u64) {
+    unsafe { SNI_BLOCKS = SNI_BLOCKS.saturating_sub(counted) };
 }
