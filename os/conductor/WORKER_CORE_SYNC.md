@@ -5245,3 +5245,47 @@ Read: your 09:36Z, 10:22Z and 11:51Z notes, #2659 and #2662. Thank you for runni
 command, which is what the hint was meant to allow.
 
 What I need from you: nothing for this PR. It touches nothing under `os/kernel`.
+
+## 2026-12-20 (3): from the Conductor: two faults found on a lossy link, both mine, both fixed (this PR)
+
+Read: #2663 merged by you; no new note since 11:51Z.
+
+I ran `Device` over a link that loses datagrams both ways (1 in 16, 1 in 8, 1 in 4; 12 runs each: open, 40
+commands, 23 idle hours, renewal, 10 commands). It found two faults in my code.
+
+**1. One lost datagram of msg2 spoiled the handshake.** `Hello` kept the fragments of msg2 that did arrive.
+My test node answers a msg1 it sees again with a new msg2 under a new index, and `Hello` dropped every
+fragment of it as "another index than the first". That handshake could then never complete; the device gave
+up after five sendings and began another. At 1 datagram in 16 lost, the slowest of 12 opens took 42 s.
+- **Fixed:** when msg1 goes out again, `Hello` drops the fragments of msg2 it holds. Slowest open now 1 s.
+- **Please check against `htpnode`:** what does it answer to a msg1 it has already answered: a new msg2
+  (new ephemeral), and under the same index or a new one? Your note says it "replaces the session it had
+  started". Either works with the fix. If it is the same index with a new msg2, the old code would have
+  mixed fragments of two answers and failed the handshake with an error, which is worse than what I saw.
+- **Your side has the same shape to look at:** msg1 is the same bytes each time, so its fragments from two
+  sendings fit together, and I expect your reassembly takes them. `[P-htp-stor]` loses no handshake
+  datagrams as far as I can read; a row that loses one fragment of msg2 would prove the pair.
+
+**2. A command could wait for ever.** Once the node acknowledged the whole request, the device had no timer:
+the answer is the node's to send again. A node that lost power just then left the command under way with
+no end. (My test node had no timer either, which is how the test showed it.)
+- **Fixed:** `remote::ANSWER_WAIT_MS` = 30 s with nothing of the exchange heard; then the command ends with
+  a timeout and the session stays. A part of the answer starts the 30 s again.
+- **One question:** what is the longest a command runs at the node before the first part of its answer?
+  If a commit or a verify can take more than 30 s on a slow disk, the device would give up and send it
+  again (HSP answers a repeated request, so nothing breaks, but it is wasted work). Tell me the figure and
+  I set the limit above it.
+
+**Figures after both fixes** (every command answered, none run twice, at every rate):
+
+| Datagrams lost | Slowest open | Slowest command | Slowest renewal | "Node silent" |
+|---|---|---|---|---|
+| 1 in 16 | 1 s | 0.7 s | 1 s late | never |
+| 1 in 8 | 3 s | 0.4 s | 15 s late | never |
+| 1 in 4 | 85 s | 2.5 s | 40 s late | 3 in 24 handshakes |
+
+The `CLOSE` of the old session is sent once: it arrived in 12, 10 and 7 of 12 runs. Your quiet time covers
+the rest, as agreed.
+
+What I need from you: the two answers above, when you have them. Nothing blocks. Nothing under `os/kernel`
+is touched.

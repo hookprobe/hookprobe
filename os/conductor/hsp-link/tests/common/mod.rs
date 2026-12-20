@@ -209,6 +209,29 @@ impl Node {
         d
     }
 
+    /// The node's own timer: parts of answers that were not acknowledged, sent again.
+    pub fn tick(&mut self, now: i64) -> Vec<Vec<u8>> {
+        let mut out = vec![];
+        if self.deaf {
+            return out;
+        }
+        for s in self.sessions.iter_mut().filter(|s| !s.closed) {
+            let mut f = [0u8; FRAME_MAX];
+            while let Ok(Some(n)) = s.server.poll(now, &s.answer, &mut f) {
+                let mut d = vec![0u8; n + htp_rec::OVERHEAD];
+                let len = htp_rec::seal_tx(&mut s.tx, s.device, STORAGE, &f[..n], &mut d, now).unwrap();
+                d.truncate(len);
+                out.push(d);
+            }
+        }
+        out
+    }
+
+    /// When [`Node::tick`] has something to do.
+    pub fn deadline(&self) -> Option<i64> {
+        self.sessions.iter().filter(|s| !s.closed).filter_map(|s| s.server.deadline()).min()
+    }
+
     fn record(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
         let own = u32::from_le_bytes(d[4..8].try_into().unwrap());
         let Some(s) = self.sessions.iter_mut().find(|s| s.own == own && !s.closed) else {

@@ -82,11 +82,28 @@ node. A client shell uses the platform's own interfaces because the system loads
     - **3, handshake again:** the device does so at once.
   - **Keepalives:** every 25 s on the session in use. The node ends a session it has not heard for 90 s
     (HomePods, 2026-12-18).
+  - **A command ends, always** (2026-12-20). If the node stops acknowledging the request, the command
+    fails with a timeout after about 20 s. If the node took the whole request and then sends nothing for
+    30 s (it lost power), the command fails with the same timeout. The session stays. Send the command again
+    with the same HSP request number: the node answers a repeated request, it does not run it twice.
+  - **What a lossy link costs** (simulated, 12 runs each: open, 40 commands, 23 idle hours, renewal, 10
+    commands). Every command was answered and none ran twice at every rate. Time is lost mostly in the
+    handshake, whose datagrams must all arrive from one sending:
+
+    | Datagrams lost | Slowest open | Slowest command | Slowest renewal | "Node silent" reported |
+    |---|---|---|---|---|
+    | 1 in 16 | 1 s | 0.7 s | 1 s late | never |
+    | 1 in 8 | 3 s | 0.4 s | 15 s late | never |
+    | 1 in 4 | 85 s | 2.5 s | 40 s late | 3 times in 24 handshakes |
+
+    A renewal that is late costs nothing: the old session has an hour left.
   - It is 13.4 KB of state (three sessions at most and a handshake's buffers), holds no heap and owns no
     socket.
   - Tested against a node played in the test (`hsp-link/tests/device.rs`): open, renew while a command runs,
     the close of the old session, a close from the node for each reason, a silent node, a cookie, an answer changed on the
-    path, a session that ends with no next one, no randomness. Not on a real link.
+    path, a session that ends with no next one, no randomness, a link that loses 1 in 16, 1 in 8 and 1 in 4
+    datagrams, an answer that lost a datagram, a node that takes a request and says nothing. Not on a real
+    link.
 - **Opening the session** (`hsp_link::connect`, 2026-12-17). What `Device` is built on. `Hello` makes the HTP v2 handshake as the
   initiator and gives a `Channel`; `channel.storage()` is the session above on it.
   - The cryptography is `htp-noise`, the kernel's own crate: both ends run one implementation of the
