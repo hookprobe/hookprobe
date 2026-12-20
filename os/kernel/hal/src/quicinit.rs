@@ -227,6 +227,21 @@ fn long_header(d: &[u8]) -> Result<Option<Long<'_>>, Feed> {
     Ok(Some(Long { version, initial, dcid, pn_off: i, end }))
 }
 
+/// Does the datagram carry a client Initial of version 1 or 2 (headers only: no key, no decryption)? A client's
+/// Handshake and 0-RTT packets, which follow its first flight on every connection, do not. Lets a tap skip them
+/// before it gives a datagram an assembly slot.
+pub fn has_initial(d: &[u8]) -> bool {
+    let mut off = 0;
+    while off < d.len() {
+        match long_header(&d[off..]) {
+            Ok(Some(h)) if h.initial => return true,
+            Ok(Some(h)) => off += h.end,
+            _ => return false,
+        }
+    }
+    false
+}
+
 impl Assembler {
     pub const fn new() -> Assembler {
         Assembler {
@@ -494,6 +509,27 @@ mod tests {
         // the second datagram alone is a valid Initial, but the first 60 bytes are missing
         let mut b = Assembler::new();
         assert_eq!(b.feed(&hex(SPLIT_D2)), Feed::Incomplete);
+    }
+
+    #[test]
+    fn has_initial_headers_only() {
+        let p = hex(RFC9001_PKT);
+        assert!(has_initial(&p));
+        // a v1 Handshake packet (type 2: no token field), DCID 8 bytes, no SCID, 20 bytes of payload: not an Initial
+        let mut hs: Vec<u8> = [0xe0, 0, 0, 0, 1, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0x40, 20].to_vec();
+        hs.extend_from_slice(&[0xaa; 20]);
+        assert!(!has_initial(&hs));
+        // a Handshake packet coalesced before an Initial: found
+        let mut both = hs.clone();
+        both.extend_from_slice(&p);
+        assert!(has_initial(&both));
+        // a short header, another version, a runt
+        assert!(!has_initial(&[0x40, 1, 2, 3]));
+        let mut v = p.clone();
+        v[1..5].copy_from_slice(&0x0a0a_0a0au32.to_be_bytes());
+        assert!(!has_initial(&v));
+        assert!(!has_initial(&p[..10]));
+        assert!(!has_initial(&[]));
     }
 
     #[test]
