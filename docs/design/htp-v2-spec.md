@@ -232,6 +232,14 @@ data. With the 8 header bytes as the associated data, the stream is named by thi
   - **The node sends reason 1** in each live session of a device whose key is revoked, then drops them (to
     come with the kernel's pairing step).
 
+- `WAIT` (2026-12-20): from the node, in a session it has opened but does not serve yet. Today there is one
+  cause: the owner has not confirmed a newly paired device (section 8).
+  - The node sends it once when such a session opens, and once for every storage frame it refuses. It sends
+    nothing for a keepalive, so it never sends more than it receives.
+  - The device ends the command under way at once and keeps the session. It learns that the waiting is over
+    from the first command that is answered; no message says so.
+  - For the owner's confirmation the bytes are `a2 00 04 01 00`.
+
 **Encoding (built, `htp_wire::control`).** One map with small unsigned keys in ascending order, in deterministic
 CBOR through `hsp-wire`'s strict profile (at most 4 KiB, nesting 3). Key 0 is the type.
 
@@ -240,6 +248,7 @@ CBOR through `hsp-wire`'s strict profile (at most 4 KiB, nesting 3). Key 0 is th
 | 1 | `CONFIG` | 1 IPv6 `[address, prefix]`; 2 IPv4 `[address, prefix]`; 3 DNS servers (at most 4); 4 routes, `[address, prefix]` each (at most 32); 5 MTU (1,280 to 9,000, required); 6 full tunnel (bool) |
 | 2 | `PATH` | none |
 | 3 | `CLOSE` | 1 reason: 0 normal, 1 revoked, 2 shutdown, 3 handshake again |
+| 4 | `WAIT` | 1 what for: 0 the owner's confirmation |
 
 - A `CONFIG` must give at least one address.
 - An address is 4 or 16 bytes, and its prefix must fit it.
@@ -282,6 +291,9 @@ path that cannot carry that is reported, never silently fragmented.
    the pairing code in the first handshake's payload.
    - The node accepts the code once.
    - It shows the owner the device's name for confirmation, then enrolls the key.
+   - **Until the owner confirms, the session is open but pending** (agreed with HomePods, #1815,
+     2026-12-20): the node refuses the device's storage commands and says `WAIT` (section 6). If the owner
+     declines, or does not answer in 10 minutes, the node sends `CLOSE` with reason 1 and forgets the key.
 4. **What enrollment grants.** The same enrolled key authenticates HTP v2 and HSP (`hsp-v1-spec.md` section 4).
    Revoking the device on the node ends both.
 
@@ -307,6 +319,21 @@ the check against the QR code's hash.
   `responder_read_msg1_with`, and enroll only if the payload's key is the key that signed the handshake and
   the code redeems. The kernel has no such path yet.
 - The device's key is Ed25519 (suite 1) here. Suite 2 (P-256 in hardware) needs the handshake to verify it.
+
+**Suite 2 in the handshake: what the device's side needs (proposed 2026-12-20, not built).** HomePods
+proposes that msg1's `s` token carry the suite and the public key, under a new protocol name so that today's
+handshake keeps working. That suits the device. Four things follow from how phones keep such keys:
+- **The private key cannot leave the hardware.** The handshake must take a signature from outside, in two
+  steps: it gives the bytes to sign, the shell has the hardware sign them, and the handshake goes on with
+  the signature. It cannot take a key pair as it does today.
+- **What is signed is `h` itself, with ECDSA P-256 and SHA-256 as the signature's own hash.** Both platforms
+  offer that directly. "ECDSA over SHA-256(h)" must mean this, and not a hash of a hash.
+- **The signature on the wire is `r ‖ s`, 64 bytes, low S.** The platforms return DER and either S; the
+  device's library converts.
+- **The public key has one form: compressed, 33 bytes.** Two forms of one key would be two entries for one
+  device in the node's enrollment.
+- The key must be usable without the user present, since a session is renewed every 23 hours in the
+  background.
 
 ## 9. The mesh relay (new)
 

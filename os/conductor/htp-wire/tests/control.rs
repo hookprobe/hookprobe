@@ -24,11 +24,15 @@ fn full_config() -> Config {
 fn every_message_round_trips() {
     let mut only6 = Config { v6: Some(Net { addr: Addr::V6([0xfd; 16]), prefix: 128 }), ..Config::default() };
     only6.mtu = 1280;
-    for m in [Message::Config(full_config()), Message::Config(only6), Message::Path, Message::Close(reason::REVOKED), Message::Close(u64::MAX)] {
+    for m in [Message::Config(full_config()), Message::Config(only6), Message::Path, Message::Close(reason::REVOKED), Message::Close(u64::MAX), Message::Wait(wait::OWNER), Message::Wait(7)] {
         let mut b = [0u8; 2048];
         let n = m.encode(&mut b).unwrap();
         assert_eq!(Message::decode(&b[..n]), Ok(m), "{m:?}");
     }
+    // `WAIT` for the owner is these five bytes (specification section 6).
+    let mut b = [0u8; 8];
+    let n = Message::Wait(wait::OWNER).encode(&mut b).unwrap();
+    assert_eq!(&b[..n], &[0xa2, 0x00, 0x04, 0x01, 0x00]);
     let mut small = [0u8; 16];
     assert_eq!(Message::Config(full_config()).encode(&mut small), Err(Error::Full));
 }
@@ -59,6 +63,10 @@ fn what_is_refused() {
         (&[0xa2, 0x00, 0x02, 0x01, 0x00], "PATH with a key"),
         (&[0xa1, 0x00, 0x03], "CLOSE without a reason"),
         (&[0xa2, 0x00, 0x03, 0x02, 0x00], "CLOSE with another key"),
+        (&[0xa1, 0x00, 0x04], "WAIT without what for"),
+        (&[0xa2, 0x00, 0x04, 0x02, 0x00], "WAIT with another key"),
+        (&[0xa3, 0x00, 0x04, 0x01, 0x00, 0x02, 0x00], "WAIT with a key too many"),
+        (&[0xa2, 0x00, 0x05, 0x01, 0x00], "a type this version does not know"),
         (&[0xa2, 0x00, 0x01, 0x05, 0x19, 0x05, 0x64], "CONFIG without an address"),
         (&[0xa3, 0x00, 0x01, 0x02, 0x82, 0x44, 10, 0, 0, 2, 0x18, 24, 0x07, 0x00], "CONFIG with an unknown key"),
         (&[0xa3, 0x00, 0x01, 0x02, 0x82, 0x43, 10, 0, 0, 0x18, 24], "a 3-byte address (and no MTU)"),
