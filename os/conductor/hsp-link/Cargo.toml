@@ -57,5 +57,9 @@ name = "backup"
 required-features = ["pairing"]
 
 [[test]]
+name = "wire"
+required-features = ["pairing"]
+
+[[test]]
 name = "device"
 required-features = ["pairing"]
