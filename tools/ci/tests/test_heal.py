@@ -55,6 +55,15 @@ REAL = {
     "toolchain_env#apt": "heqk QEMU gate\tInstall qemu-system-aarch64\t2026-11-16T18:44:54.0Z Package mtools is not available, but is referred to by another package.\n"
                          "heqk QEMU gate\tInstall qemu-system-aarch64\t2026-11-16T18:44:54.1Z E: Unable to locate package qemu-system-arm\n"
                          "heqk QEMU gate\tInstall qemu-system-aarch64\t2026-11-16T18:44:54.2Z E: Package 'mtools' has no installation candidate",
+    # the 2026-12-18 runner network outage: #2643 (triaged unknown) and #2651 (gate_step on cargo-deny's [FAIL] line)
+    "infra_transient#git-connect": "Waiting 13 seconds before trying again\n"
+                                   "##[error]fatal: unable to access 'https://github.com/o/r/': Failed to connect to github.com "
+                                   "port 443 after 6 ms: Couldn't connect to server\n"
+                                   "##[error]The process '/usr/bin/git' failed with exit code 128",
+    "infra_transient#advisory-db": "+ bash -c cd 'os/kernel/efiboot' && cargo deny --log-level error check\n"
+                                   "[ERROR] failed to fetch advisory database https://github.com/RustSec/advisory-db with cli\n"
+                                   "fatal: unable to access 'https://github.com/RustSec/advisory-db/': SSL connection timeout\n"
+                                   "  [FAIL] cargo-deny os/kernel/efiboot",
 }
 
 
