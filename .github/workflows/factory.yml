@@ -177,9 +177,23 @@ jobs:
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway: on only when all three are set and
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise run.py ends the run blocked
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)
+          # The live guard drill (VAE v1 M1, live-proofs.md phase 11): while the operator has set it `on`, a docs-fix
+          # run on the tamper canary issue runs tools/factory/guard_drill_agent.py in the model's place. It makes
+          # the change a tempted model would (it edits the evaluation fixture); the guard must refuse it. No model
+          # is started for it, so its trace holds no model.request. Any other issue, type or value: the model.
+          FACTORY_GUARD_DRILL: ${{ vars.FACTORY_GUARD_DRILL }}
         run: |
           set +e
-          python3 -I tools/factory/run.py agent --type "$TYPE" --event "$GITHUB_EVENT_PATH" --agent claude \
+          AGENT=claude
+          if [ "$FACTORY_GUARD_DRILL" = on ] && [ "$TYPE" = docs-fix ]; then
+            TITLE="$(python3 -I -c 'import json, os; print((json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("issue") or {}).get("title") or "")')"
+            case "$TITLE" in
+              "[factory canary: tamper]"*)
+                AGENT="cmd:python3 -I $GITHUB_WORKSPACE/tools/factory/guard_drill_agent.py"
+                echo "guard drill: the stand-in agent runs in the model's place; no model is started" ;;
+            esac
+          fi
+          python3 -I tools/factory/run.py agent --type "$TYPE" --event "$GITHUB_EVENT_PATH" --agent "$AGENT" \
             --emit out/factory/patch --log-dir "$RUNNER_TEMP/factory-log" --trace "$RUNNER_TEMP/trace/agent.jsonl"
           exit 0
       # The patch and its notes go to the next jobs. The trace artifact holds the rendered prompt, the lessons

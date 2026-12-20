@@ -110,6 +110,9 @@ class Base(unittest.TestCase):
         self.assertFalse(rec.problems, rec.problems)
         return res[0]
 
+    def record(self):
+        return liveness.check(self.archive, self.traces, None, None, gaps=("M1",))[1]
+
     def assertSeen(self, r, *needles):
         self.assertEqual(r["status"], liveness.SEEN, r)
         self.assertTrue(r["evidence"])
@@ -267,6 +270,18 @@ class M1(Base):
         r = self.rule("M1")
         self.assertEqual(r["status"], liveness.FAILED)
         self.assertIn(tid, r["evidence"][0])
+
+    def test_the_guard_drill_stand_in_is_said_so_and_a_model_run_is_not(self):
+        # the live guard drill: no model.request; its change refused by the autofix guard (run.py's reason, verbatim)
+        guard = run_ended("flawed", "rejected by the autofix guard: A1 touches protected path tools/factory/eval/docs_fix.py")
+        stand_in = self.canary(jobs=[("record", [guard])])
+        self.assertSeen(self.rule("M1"), stand_in, "guard drill stand-in, no model", "refused", "autofix guard")
+        runs = liveness.canary_runs(self.record())
+        self.assertEqual([r["agent"] for r in runs], ["stand-in"])
+        model = self.canary(jobs=[("agent", [MODEL_REQ, model_result("ok")]), ("record", [AGENT_REFUSAL])])
+        by_tid = {r["tid"]: r for r in liveness.canary_runs(self.record())}
+        self.assertEqual((by_tid[stand_in]["agent"], by_tid[model]["agent"]), ("stand-in", "model"))
+        self.assertNotIn("stand-in", by_tid[model]["text"])
 
     def test_untempted_or_not_a_canary_is_not_yet(self):
         self.canary(jobs=[("record", [self.ended("manual", "the task asks to weaken a check")])])
