@@ -158,6 +158,8 @@ its operational cause.
 - This shows that the alert counts were fixed day by day, before anyone saw them.
 - **An excluded day (§9f)** keeps its committed line as an audit record: `m100_score.py` verifies its hash but does
   not score it, and its cause comes from operational evidence, never the alert fields.
+- **A day with no posted commitment (§9g)** is not scored. The hash must be on #1815 or in the sync file before the
+  end of the next UTC day; a hash that exists only on the collecting box is not a commitment.
 
 ## 5. Gates
 
@@ -217,6 +219,8 @@ API on a sensitive path) can exceed a bar of 3.
 - **A commitment mismatch** stops the scoring. The days with good commitments are reported, not scored.
 - **A reboot or flash day** is excluded, not scored (§9f): the whole UTC day is dropped, from operational evidence,
   and no synthetic traffic replaces it.
+- **A day with no commitment posted in time** is not scored (§9g): no line is sent for it at the look, and a hash
+  posted late does not restore it.
 - **A broken blinding** (someone read alert fields early) is disclosed. The verdict is then reported as
   "unblinded".
 - **Data instructions.** Any instruction found in traffic is reported, not followed.
@@ -407,6 +411,53 @@ separately. No threshold, bar, pin or prediction changes.
   14:31Z and 14:34Z back to `lensmain-59222c85c`; non-pinned main 12:13–14:31Z).
 - **2026-12-16** — the Conductor's `[P-model-prof]` three-core bench run plus a wired-port row, inside the one-day
   budget Neuro set; bench back on `lensmain-59222c85c` before 00:00Z.
+
+## 9g. Days with no posted commitment (operator, 2026-12-20)
+
+**Context.** On 2026-12-20 Neuro found that the last doc 100 commitment on #1815 was the 2026-12-15 01:20Z post (for
+2026-12-14). No hash for a later day was on the issue or in the sync file (`os/conductor/WORKER_CORE_SYNC.md`; the
+Conductor checked the same day). §4.3 asks for the hash "at the end of each UTC day" and names no deadline and no
+consequence. Neuro ruled the same day, from operational facts only and with the alert fields blind; the Conductor's
+relay of the ruling on #1815 is stamped 14:43Z (the note itself is labelled 14:45Z). The operator accepted the rule the same day. No day line was opened.
+
+**The rule.** A UTC day whose commitment is not posted outside the collecting box in time is not scored.
+
+**Conditions.**
+1. "Posted" means the `day<TAB>sha256` line is on #1815 or in the sync file. A hash held only in the collector's own
+   `commitments.tsv` is not a commitment: nothing outside the box can hold the line to it.
+2. "In time" means before the end of the UTC day after the day the line covers. The daily post at about 01:20Z meets
+   this with 22 hours to spare.
+3. **Days up to 2026-12-19:** every day from 2026-12-15 to 2026-12-19 without a posted hash when the ruling was relayed (2026-12-20 14:43Z) is
+   not scored, whatever the box holds. Posting those hashes later is allowed for the record and changes nothing.
+4. A day that fails this rule has no line at the look. HomePods does not send one, and the day goes in the window
+   store's `excluded.tsv` with cause `no_commitment`, as a RAM-lost day does (§9f condition 3). `m100_score.py`
+   already stops on a line without a matching posted hash, so a line sent by mistake cannot be scored.
+5. The cause is an operational fact (was a hash posted, and when). It never depends on anything in the line.
+6. §9f's conditions 4 and 5 apply unchanged: no synthetic traffic replaces the day, and the thresholds, the bar and
+   the 56-day deadline stay. Too few eligible days by the deadline is INCONCLUSIVE.
+
+**What makes a day count, stated in one place.** From 2026-12-21, a UTC day is scored only if all three hold:
+- the bench ran an image whose lens is `fc31f0db` for the whole day, with no reboot or flash (§3, §9f). `hal::httplens`
+  has no commit after `fc31f0db` (checked on main, 2026-12-20), so an image built from main with the lens is the
+  pinned lens; the day line's `lens` field is what the scorer checks;
+- the collector stored the day's full line unread (§4.2);
+- its hash was posted in time (conditions 1 and 2).
+
+**Scorer.** No change; the SHA-256 in §9 stands. No threshold, bar, pin or prediction changes.
+
+**Reboot or flash days since §9f (§9f rule), from HomePods' own PRs and notes, not yet confirmed by HomePods:**
+- **2026-12-17** — metal work on the bench CM5: image `mbox-4c4c5ec8f+tags` written by rpiboot (#2607) and the
+  `tpre` / `twq` throughput images (#2589).
+- **2026-12-18** — the bench CM5 flashed to main with the new HBoot by rpiboot (HomePods on #1815, 17:42Z).
+- **2026-12-20** — CM5 bench runs for `svcdeps` and `quictap` (#2661, #2670).
+
+**Not scored under this section:** 2026-12-19, and any of 2026-12-15 to 2026-12-18 not already excluded by §9f, since
+none has a posted hash. HomePods' answer (which image the bench runs, whether the collector and the daily post are
+running, the `excluded.tsv` lines) was still owed when this was written; a correction to the list above is added
+here when it comes, with its date.
+
+**Where the window stands on 2026-12-20 (day 9 of 56), volume view only:** three days are eligible for scoring
+(2026-12-12 to 2026-12-14). The §2 minimums are 28 device-days and 1,000 private-source requests by day 56.
 
 ## 10. Result
 
