@@ -376,6 +376,30 @@ pub fn live_selftest() -> bool {
     l.call_ok[0] = false;
     l.cursor = 0;
     let lansvc = l.resolve_next(2_000, true, true, true).1 == Verdict::Blocked { cause: N_LANSVC_CALL };
+    // Two faults on one chain (ADR 0089 D10, #2668): lansvc failing AND the WAN down, the answer stale. Every
+    // dependent names the deepest cause, lansvc.call, and lansvc.call itself acts.
+    let tw = 2_000 + FRESH_MS + 1_000;
+    l.cursor = 0;
+    let up2 = l.resolve_next(tw, false, true, true);
+    l.cursor = 4;
+    let ls2 = l.resolve_next(tw, false, true, true);
+    l.cursor = 5;
+    let wl2 = l.resolve_next(tw, false, true, true);
+    l.cursor = 6;
+    let dr2 = l.resolve_next(tw, false, true, true);
+    let deep = Verdict::Blocked { cause: N_LANSVC_CALL };
+    let two_faults = up2 == (N_DNS_UPSTREAM, deep) && ls2 == (N_LANSVC_CALL, Verdict::Act) && wl2 == (N_WAN_LINK, deep) && dr2 == (N_DNS_RESOLVER, deep);
+    // Detection coverage (ADR 0089 D10, #2668): lansvc's own echo probe says healthy, but its DNS service is broken
+    // (here: a fresh, accepted answer it cannot walk). The dependent's service-level probe, dns.upstream, fails with
+    // every need healthy, and the shadow verdict acts on its owner, el0-lansvc.
+    l.call_ok[0] = true;
+    let keep = l.ans_len;
+    l.ans_len = 12; // the DNS header only
+    l.cursor = 0;
+    let covered = l.resolve_next(2_000, true, true, true) == (N_DNS_UPSTREAM, Verdict::Act)
+        && hal::svcdeps::owner(N_DNS_UPSTREAM).map(hal::superv::component_name) == Some("el0-lansvc");
+    l.ans_len = keep;
+    l.call_ok[0] = false;
     // a client holds the TLS slot: tls.hello is skipped, never probed
     l.cursor = 1;
     let busy = l.resolve_next(2_000, true, false, true).1 == Verdict::Healthy && l.tls_skipped == 1;
@@ -401,10 +425,10 @@ pub fn live_selftest() -> bool {
     l.cursor = 3;
     let tap_idle = l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy;
     let detect = armed && tap_dead && tap_ok && tap_idle;
-    let pass = query_ok && consumed && foreign && all && every && stale && wan && lansvc && busy && wifi_blocked && wifi_act && detect;
+    let pass = query_ok && consumed && foreign && all && every && stale && wan && lansvc && two_faults && covered && busy && wifi_blocked && wifi_act && detect;
     arch_aarch64::_print(format_args!(
-        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four leaves healthy in turn={} | one cycle gives every node a verdict={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
-        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, every, stale, wan, lansvc, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
+        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four leaves healthy in turn={} | one cycle gives every node a verdict={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | two faults on one chain (lansvc + WAN): every dependent names lansvc.call, it acts={} | a fault lansvc's own probe misses is found by dns.upstream's and acts on el0-lansvc={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, every, stale, wan, lansvc, two_faults, covered, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
     ));
     *live() = saved;
     pass
