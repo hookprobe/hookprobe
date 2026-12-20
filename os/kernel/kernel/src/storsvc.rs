@@ -2744,7 +2744,7 @@ pub fn journey_selftest() -> bool {
         }
         let _ = poll(now as u64, Some(&mut *vol), &none, &mut |_, _| true);
         stor.flush(now, &mut journey_push);
-        stor.tick(now, fresh);
+        stor.tick(now, fresh, &mut journey_push);
         let mut answer = None;
         let mut d = [0u8; 1600];
         let mut budget = 256;
@@ -2802,6 +2802,10 @@ pub fn journey_selftest() -> bool {
         for _ in 0..6000 {
             if let Some(a) = turn(vol, stor, device, fresh, ent, total) {
                 return Some(a);
+            }
+            // the node said WAIT: the device ended the command (it is no longer busy) without an answer
+            if device.pending() && !device.busy() {
+                return None;
             }
             clock.set(clock.get() + 10);
         }
@@ -2912,12 +2916,146 @@ pub fn journey_selftest() -> bool {
         let _ = turn(&mut vol, &mut stor, &mut stranger, &mut fresh, &mut ent, 0);
     }
     let refused = stor.stats.opened == opened1 && !stranger.connected(clock.get() as i64);
+    // ---- pairing (spec section 8) with Conductor's `hsp_link::pairing` and `Device` against the node ----
+    use htp_wire::pair::{Endpoint, Invite, NodeKeys as WireKeys, CODE_LEN};
+    use hsp_link::pairing::Pairing;
+    let mut ek = [0u8; htp_wire::pair::MLKEM_EK_LEN];
+    ek.copy_from_slice(node_pub.k_ek_bytes());
+    let wire_keys = WireKeys { x25519: node_pub.x_pk(), mlkem_ek: ek };
+    let invite = |code: [u8; CODE_LEN]| {
+        let mut qr = [0u8; 256];
+        let mut addr = [0u8; 16];
+        addr[..4].copy_from_slice(&[10, 99, 0, 1]);
+        let inv = Invite { keys_hash: wire_keys.hash(), code, endpoints: [Some(Endpoint { addr, len: 4, port: 7654 }), None, None, None] };
+        let n = inv.encode(&mut qr).unwrap_or(0);
+        (qr, n)
+    };
+    // the node's datagrams back, as they came
+    let mut back = |f: &mut dyn FnMut(&[u8])| {
+        let mut d = [0u8; 1600];
+        while let Some(n) = journey_pop(&mut d) {
+            f(&d[..n]);
+        }
+    };
+    // a hello (msg1 carrying the code) to the node; true if a session opened for the device
+    let mut hello = |stor: &mut Stor, fresh: &mut Seeds, back: &mut dyn FnMut(&mut dyn FnMut(&[u8])), h: &mut hsp_link::connect::Hello| -> bool {
+        let mut open = false;
+        for k in 0..5 {
+            let now = clock.get() as i64;
+            let mut emit = |d: &[u8]| {
+                stor.datagram(now, peer, d, keys, &enrolled, fresh, &mut journey_push);
+                true
+            };
+            if k == 0 {
+                h.datagrams(&mut emit);
+            } else {
+                h.resend(now, &mut emit);
+            }
+            let mut pl = [0u8; 256];
+            back(&mut |d| open |= matches!(h.receive(now, d, &mut pl), Ok(Some(_))));
+            if open {
+                break;
+            }
+            clock.set(clock.get() + 1_000);
+        }
+        open
+    };
+    let code = [0x7c; CODE_LEN];
+    let (qr, qn) = invite(code);
+    let pairing = Pairing::scan(&qr[..qn]);
+    let mut kreq = [0u8; htp_wire::pair::KEY_DATAGRAM];
+    let kn = pairing.as_ref().ok().and_then(|p| p.request(&mut kreq)).unwrap_or(0);
+    // (a) no window open: a key request gets nothing at all
+    stor.datagram(clock.get() as i64, peer, &kreq[..kn], keys, &enrolled, &mut fresh, &mut journey_push);
+    let mut answers = 0;
+    back(&mut |_| answers += 1);
+    let silent = kn > 0 && answers == 0;
+    // (b) the owner opens "Add a device": the answer is as long as the request, and its keys match the QR code
+    stor.node.open_pairing(code, &wire_keys, clock.get() as i64);
+    stor.datagram(clock.get() as i64, peer, &kreq[..kn], keys, &enrolled, &mut fresh, &mut journey_push);
+    let mut got = None;
+    let mut alen = 0;
+    back(&mut |d| {
+        alen = d.len();
+        got = pairing.as_ref().ok().and_then(|p| p.keys(d).ok());
+    });
+    let keys_ok = got.is_some() && alen == kn;
+    // (c) a wrong code: no session, and the window stays open
+    let (bad_qr, bad_n) = invite([0x11; CODE_LEN]);
+    let bad_kp = htp_noise::KeyPair::from_seed(ed25519_compact::Seed::new([0x6a; 32]));
+    let wrong = match (Pairing::scan(&bad_qr[..bad_n]), got.as_ref()) {
+        (Ok(bp), Some(k)) => bp.hello(&bad_kp, k, &mut ent, 0x0b0b, "Not mine").ok().is_some_and(|mut h| !hello(&mut stor, &mut fresh, &mut back, &mut h)),
+        _ => false,
+    } && stor.node.stats.pair_refused == 1 && stor.node.pairing_open(clock.get() as i64);
+    // (d) the right code: a session, the device pending under its name
+    let phone_kp = htp_noise::KeyPair::from_seed(ed25519_compact::Seed::new([0x6b; 32]));
+    let phone_pk: [u8; 32] = *phone_kp.pk;
+    let paired = match (pairing.as_ref(), got.as_ref()) {
+        (Ok(p), Some(k)) => p.hello(&phone_kp, k, &mut ent, 0x0c0c, "Bench phone").ok().is_some_and(|mut h| hello(&mut stor, &mut fresh, &mut back, &mut h)),
+        _ => false,
+    } && stor.stats.pending == 1
+        && stor.devices.borrow().get(&phone_pk).is_some_and(|d| matches!(d.state, crate::htpstor::State::Pending(_)) && d.name() == "Bench phone");
+    // (e) the code is spent: another key with it gets no session
+    let reuse_kp = htp_noise::KeyPair::from_seed(ed25519_compact::Seed::new([0x6c; 32]));
+    let spent = match (pairing.as_ref(), got.as_ref()) {
+        (Ok(p), Some(k)) => p.hello(&reuse_kp, k, &mut ent, 0x0d0d, "Copy").ok().is_some_and(|mut h| !hello(&mut stor, &mut fresh, &mut back, &mut h)),
+        _ => false,
+    } && stor.devices.borrow().get(&*reuse_kp.pk).is_none();
+    // (f) pending: the phone's storage frames reach nothing; (g) the owner confirms: the same read is served
+    let read0 = |w: &mut Writer<'_>| {
+        w.map(2);
+        w.uint(0);
+        w.uint(OBJECT);
+        w.uint(1);
+        w.uint(0);
+    };
+    let mut served = false;
+    let mut refused_pending = false;
+    let mut revoked = false;
+    if let Some(k) = got.as_ref() {
+        let mut phone = Device::new(&phone_kp, k.node());
+        let (fp, w0, t0) = (stor.stats.frames_pending, stor.stats.waits, clock.get());
+        let r0 = command(&mut vol, &mut stor, &mut phone, &mut fresh, &mut ent, 0x30, 0, &|_| 0, &mut |w| read0(w));
+        // WAIT: told when the session opened and at the refused frame; the command ends at once, not after its
+        // resends (Conductor #2669)
+        let waited = clock.get() - t0;
+        refused_pending = r0.is_none() && stor.stats.frames_pending > fp && stor.stats.waits >= w0 + 2 && phone.pending() && waited < 10_000;
+        // the device's command has timed out by now; it begins again once confirmed
+        let confirmed = stor.confirm(&phone_pk);
+        let r1 = command(&mut vol, &mut stor, &mut phone, &mut fresh, &mut ent, 0x30, 0, &|_| 0, &mut |w| read0(w));
+        served = confirmed && !phone.pending() && matches!(r1.and_then(|(m, _)| field(&ans()[..m], 5, 2)), Some(Item::Bytes(h)) if h == hashes[0]);
+        // (h) the owner removes it: CLOSE reason 1 in its session, the device stops for good
+        let was = stor.node.sessions();
+        let removed = stor.revoke(clock.get() as i64, &phone_pk, &mut journey_push);
+        for _ in 0..4 {
+            clock.set(clock.get() + 50);
+            let _ = turn(&mut vol, &mut stor, &mut phone, &mut fresh, &mut ent, 0);
+        }
+        revoked = removed && phone.revoked() && phone.begin(0, 0).is_err() && stor.node.sessions() < was && stor.stats.closed[5] >= 1 && stor.devices.borrow().get(&phone_pk).is_none();
+    }
+    // (i) a pending device the owner never confirms is revoked after ten minutes
+    let code2 = [0x2e; CODE_LEN];
+    stor.node.open_pairing(code2, &wire_keys, clock.get() as i64);
+    let (qr2, qn2) = invite(code2);
+    let late_kp = htp_noise::KeyPair::from_seed(ed25519_compact::Seed::new([0x6d; 32]));
+    let late_open = match (Pairing::scan(&qr2[..qn2]), got.as_ref()) {
+        (Ok(p), Some(k)) => p.hello(&late_kp, k, &mut ent, 0x0e0e, "Late phone").ok().is_some_and(|mut h| hello(&mut stor, &mut fresh, &mut back, &mut h)),
+        _ => false,
+    };
+    let rv = stor.stats.revoked;
+    clock.set(clock.get() + crate::htpstor::CONFIRM_MS as u64);
+    stor.tick(clock.get() as i64, &mut fresh, &mut journey_push);
+    back(&mut |_| {});
+    let timed_out = late_open && stor.stats.revoked == rv + 1 && stor.devices.borrow().get(&*late_kp.pk).is_none();
+    let paired_all = silent && keys_ok && wrong && paired && spent && refused_pending && served && revoked && timed_out;
     let st = stor.stats;
-    let pass = began && staged && committed && quiet_none && renewed && read_back && closed && refused;
+    let ns = stor.node.stats;
+    let pass = began && staged && committed && quiet_none && renewed && read_back && closed && refused && paired_all;
     arch_aarch64::_print(format_args!(
-        " [P-htp-stor] {} — one device's way to its files inside HTP v2 with its own library (hsp_link::device::Device) against the node's session table, glue and EL0 storage service, TEST keys: the session opens and BEGIN_PUT answers a transfer={} | two chunks (16 and 3 blocks) in parts, staged={} | committed={} | 23 h of keepalives every 20 s, no session lost to quiet={} | the device opened the next session itself={} | the object read back on it byte for byte={} | the device's CLOSE ended the old session at once (1 left)={} | a key not enrolled gets no session={} | opened {} closed (close/quiet/24h/replaced/stream) {:?} frames in {} refused {} out {} lost {}\n",
+        " [P-htp-stor] {} — one device's way to its files inside HTP v2 with its own library (hsp_link::device::Device) against the node's session table, glue and EL0 storage service, TEST keys: the session opens and BEGIN_PUT answers a transfer={} | two chunks (16 and 3 blocks) in parts, staged={} | committed={} | 23 h of keepalives every 20 s, no session lost to quiet={} | the device opened the next session itself={} | the object read back on it byte for byte={} | the device's CLOSE ended the old session at once (1 left)={} | a key not enrolled gets no session={} | opened {} closed (close/quiet/24h/replaced/stream/revoked) {:?} frames in {} refused {} out {} lost {} | PAIRING with Conductor's hsp_link::pairing: no window, a key request gets nothing={} | window open: the key answer as long as the request, its keys match the QR code={} | a wrong code gets no session, the window stays open={} | the right code: a session, the device pending under its name={} | the spent code gets no session for another key={} | pending: WAIT when its session opens and at its command, which ends at once, its frames reach nothing={} | the owner confirms: the same read served={} | removed: CLOSE reason 1, the device stops for good={} | never confirmed: revoked after ten minutes={} | key answers {} enrolled {} refused {} pending {} confirmed {} revoked {} frames pending {} waits {}\n",
         if pass { "PASS" } else { "FAIL" },
-        began, staged, committed, quiet_none, renewed, read_back, closed, refused, st.opened, st.closed, st.frames_in, st.frames_refused, st.frames_out, st.frames_lost
+        began, staged, committed, quiet_none, renewed, read_back, closed, refused, st.opened, st.closed, st.frames_in, st.frames_refused, st.frames_out, st.frames_lost,
+        silent, keys_ok, wrong, paired, spent, refused_pending, served, revoked, timed_out, ns.key_answers, ns.enrolled, ns.pair_refused, st.pending, st.confirmed, st.revoked, st.frames_pending, st.waits
     ));
     pass
 }
