@@ -3,8 +3,9 @@
 
 **Status:** ✅ **Accepted by the operator 2026-12-17** (proposed the same day, #2588), with **Amendment A1
 (below): ✅ Accepted by the operator 2026-12-17** (#2602, #2609), which corrects D3 as HomePods asked and
-adjusts one line of D1, and **Amendment A2 (below): 🟡 proposed 2026-12-20**, which replaces D5's table with the
-measured form the operator chose that day (form A). The acceptance is in force when the operator merges the change that carries this
+adjusts one line of D1, and **Amendment A2 (below): ✅ Accepted by the operator 2026-12-20** (proposed in #2664),
+which replaces D5's table with the measured form the operator chose that day (form A) and raises D5's budget to
+1,152 KiB. The acceptance is in force when the operator merges the change that carries this
 line. **Scope of acceptance:** D1 to D10 as amended by A1, and open item 6 (the bench work on KN-1 to KN-4
 and KN-7 continues). Not decided by it: the budget's numbers until they are measured (D5), the list of label
 reasons (open item 3) and the D3FEND naming question (open item 4). It authorises nothing in the shipping
@@ -327,11 +328,14 @@ folded into the edge kind. Two rows of D1's edge table change:
 This holds only if the measurement is accepted in that form. The measurement has not been run.
 *(2026-12-20: it has now been run three times on a development recording, in this form; see A2.)*
 
-## Amendment A2 — D5: the tables, their rules, and what they hold (🟡 Proposed 2026-12-20)
+## Amendment A2 — D5: the tables, their rules, and what they hold (✅ Accepted 2026-12-20)
 
-**Status:** proposed. The operator chose form A on 2026-12-20 from the two put to them in the third result.
-It is in force when the operator merges a change that marks this line accepted. Its numbers stay
-**provisional until the primary recording has been run against them** (A2.5).
+**Status:** ✅ **accepted by the operator 2026-12-20** (proposed in #2664; accepted by the change that carries
+this line). The operator chose form A on 2026-12-20 from the two put to them in the third result, and
+accepts the budget of A2.1: **1,152 KiB**, 128 KiB above D5's 1 MiB. **Scope of acceptance:** the form (A2.1
+to A2.4) and the budget. The numbers stay **provisional until the primary recording has been run against
+them** (A2.5): if that run fails the pass rule fixed in addendum B, the operator decides again with its
+figures in front of them. It authorises nothing in the shipping image (D10).
 
 Evidence: three pre-registered runs on a 20-day recording of 29 devices, each committed before it was run:
 [first](../research/knir-graph-budget-results-2026-12-17.md) (#2629),
@@ -461,15 +465,16 @@ so the ADR carries it):
 **What this leaves, by owner**
 
 - **Operator, at the bench:** check 2 (pull the WAN cable) and check 3 (a phone's HTTP/3).
-- **Operator, by decision:** accept or refuse Amendment A2 and its 128 KiB; open items 3 and 4.
+- **Operator, by decision:** open items 3 and 4. (Amendment A2 and its 128 KiB: accepted 2026-12-20.)
 - **HomePods:** KN-3 after the soak, and with it the snapshot gate and the injection campaign; a test for
-  detection coverage; a QEMU row for two faults on one chain. (Confirmed by HomePods on #2668; both rows are
-  being added.) Also theirs, found on the CM5: with the WAN carrier cut for four minutes the blame went to
+  detection coverage; a QEMU row for two faults on one chain. (Both rows done
+  2026-12-20 in `[P-svcdeps-live]`, #2673.) Also theirs, found on the CM5: with the WAN carrier cut for four minutes the blame went to
   `dns.resolver`, because `wan.link` reads the DHCP lease and a lease outlives a carrier loss. `wan.link`
   gets a carrier check and check 2 is rerun.
 - **Neuro (D4 gives it the graph server):** the fixed tables of Amendment A2 in Rust. **Written
   2026-12-20** as `neuro_core::graphtab`, bit-exact against `tools/neuro-research/graph_table_ref.py` on
-  the host. It is in no image. Next: HomePods times insert and touch on the CM5 in a bench build; then the
+  the host. It is in no image. Next: HomePods times insert and touch on the CM5 in a bench build (waiting on an in-place initialiser:
+  the table is about 900 KB and `const fn new` would put it in the image's `.data`, asked on #2671); then the
   EL0 server around it, and KN-5 and KN-6 can start. One fact the fixed layout adds: a node has two
   buckets of 8 and never moves, so the node table refuses nodes from about 86 % full (14,000 of 16,384),
   not at the cap. The traffic A2 was measured on peaks below 9,000 nodes and is unaffected.
