@@ -456,6 +456,25 @@ none has a posted hash. HomePods' answer (which image the bench runs, whether th
 running, the `excluded.tsv` lines) was still owed when this was written; a correction to the list above is added
 here when it comes, with its date.
 
+**HomePods' answer (2026-12-20 18:11Z on #1815, facts only, no alert field read).** It confirms the list above and
+adds to it. This is the dated correction the paragraph above promised.
+- **Reboot or flash days:** every day from 2026-12-15 to 2026-12-20 except 2026-12-19. 2026-12-17 was a whole-eMMC
+  factory flash with provisioning plus the walk-row images; 2026-12-20 had a power loss at about 13:00Z and then
+  rpiboot flashes.
+- **2026-12-19:** no flash log was kept, so a reboot can be neither shown nor ruled out. It is not scored under this
+  section (`no_commitment`): no line, no hash.
+- **The lens.** The bench image on 2026-12-20 (`knir1220c-715751ff5`) does not build the lens, and HomePods reports
+  that no bench image since 2026-12-15 has. So no day after 2026-12-14 could have been scored on any rule.
+- **The collector** has stored nothing since 2026-12-14: no route to the bench on 2026-12-17, then HTTP 401 from
+  2026-12-18, because the bench was factory-claimed with a new owner on 2026-12-16/17 and the collector still used the
+  old owner key. Its store holds the lines for 2026-12-11 to 2026-12-14, all at lens `fc31f0db`. HomePods fixes the
+  key before the first lens day.
+- **`excluded.tsv`** holds one line for each day from 2026-12-15 to 2026-12-20. The lines for 2026-12-18 to
+  2026-12-20 were written on 2026-12-20.
+- **Outlook, in HomePods' words:** the bench "can't stay on a lens image for whole days at the moment". It is the
+  only CM5 and is flashed most days. Reserving whole UTC days for a lens image, or accepting the INCONCLUSIVE risk, is
+  the operator's decision; it is not made in this section.
+
 **Where the window stands on 2026-12-20 (day 9 of 56), volume view only:** three days are eligible for scoring
 (2026-12-12 to 2026-12-14). The §2 minimums are 28 device-days and 1,000 private-source requests by day 56.
 
