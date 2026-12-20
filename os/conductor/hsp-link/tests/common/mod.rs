@@ -11,6 +11,7 @@ use hsp_link::{Server, ACK, FRAME_MAX, STREAM_MAX};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::htp_hs::{self, Hs};
 use htp_noise::{htp_rec, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
+use htp_wire::control::Message;
 use htp_wire::pair::{self, Endpoint, Enroll, Invite, Suite, Window, CODE_LEN};
 
 pub const WINDOW: u32 = 16;
@@ -19,6 +20,8 @@ pub const BULK: usize = WINDOW as usize * BLOCK;
 pub const CODE: [u8; CODE_LEN] = [0x5a; CODE_LEN];
 /// What a storage frame is called inside a record (specification section 6).
 pub const STORAGE: u8 = 3;
+/// What a control message is called there.
+pub const CONTROL: u8 = 2;
 
 pub struct Counter(pub u8);
 impl EntropySource for Counter {
@@ -58,6 +61,8 @@ pub struct Sess {
     request: Vec<u8>,
     answer: Vec<u8>,
     pub commands: usize,
+    /// The device closed it, or the node did: its keys are gone and its records are dropped.
+    pub closed: bool,
 }
 
 pub struct Node {
@@ -79,6 +84,8 @@ pub struct Node {
     pub spoil: bool,
     /// Type 1 datagrams that arrived, whatever was done with them.
     pub hellos: usize,
+    /// `CLOSE` messages that opened in a session.
+    pub closes: usize,
 }
 
 pub fn node() -> Node {
@@ -103,6 +110,7 @@ pub fn node() -> Node {
         cookie: None,
         spoil: false,
         hellos: 0,
+        closes: 0,
     }
 }
 
@@ -177,7 +185,7 @@ impl Node {
         // Rekey is mandatory on HTP v2: an armed sender, a receiver that follows epochs.
         let mut tx = RecordTx::new(session.send.clone(), now, RekeyPolicy::DEFAULT);
         tx.arm();
-        self.sessions.push(Sess { own, device: index, tx, rx: session.recv.into_record_rx(), server: Server::new(), request: vec![0; STREAM_MAX], answer: vec![0; MSG_MAX + BULK], commands: 0 });
+        self.sessions.push(Sess { own, device: index, tx, rx: session.recv.into_record_rx(), server: Server::new(), request: vec![0; STREAM_MAX], answer: vec![0; MSG_MAX + BULK], commands: 0, closed: false });
         let mut out = vec![];
         assert!(htp_hs::chunk(htp_hs::RESPONSE, index, Some(own), msg2.as_slice(), |d| {
             out.push(d.to_vec());
@@ -189,9 +197,21 @@ impl Node {
         out
     }
 
+    /// The node ends session `i` itself: the `CLOSE` it sends, sealed in that session.
+    pub fn close(&mut self, now: i64, i: usize, why: u64) -> Vec<u8> {
+        let s = &mut self.sessions[i];
+        let mut msg = [0u8; 16];
+        let n = Message::Close(why).encode(&mut msg).unwrap();
+        let mut d = vec![0u8; n + htp_rec::OVERHEAD];
+        let len = htp_rec::seal_tx(&mut s.tx, s.device, CONTROL, &msg[..n], &mut d, now).unwrap();
+        d.truncate(len);
+        s.closed = true;
+        d
+    }
+
     fn record(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
         let own = u32::from_le_bytes(d[4..8].try_into().unwrap());
-        let Some(s) = self.sessions.iter_mut().find(|s| s.own == own) else {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.own == own && !s.closed) else {
             self.dropped += 1;
             return vec![];
         };
@@ -200,6 +220,13 @@ impl Node {
             self.dropped += 1;
             return vec![];
         };
+        if kind == CONTROL {
+            // `CLOSE` inside the session: the slot is free, and nothing is answered.
+            if matches!(Message::decode(&plain[..n]), Ok(Message::Close(_))) {
+                (s.closed, self.closes) = (true, self.closes + 1);
+            }
+            return vec![];
+        }
         if kind != STORAGE {
             return vec![];
         }

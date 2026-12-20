@@ -69,10 +69,20 @@ node. A client shell uses the platform's own interfaces because the system loads
     again"; the next one runs on the new session.
   - An upload cut off that way is taken up again with `Upload::resume`. **Do it within 60 seconds**: the
     node forgets a transfer after 60 s with no command (HomePods, 2026-12-17). Later, begin the upload anew.
-  - It is 12.8 KB of state (two sessions and a handshake's buffers), holds no heap and owns no socket.
+  - **The old session is closed, not left** (2026-12-20; asked for by HomePods, 2026-12-18). When the first
+    command on the new session has been answered, the device sends the node a `CLOSE` inside the old session
+    (HTP v2 section 6, reason 0) and drops it, so the node's slot is free at once. It is a hint: nothing
+    waits for it and the node answers nothing. An old session past its 24 hours is dropped with no message.
+  - **A `CLOSE` from the node ends that session at once**, with the command under way on it. `receive` hands
+    the shell the message (`Event::Control`), which says why: 1 means the device was revoked, and the
+    handshakes that follow will get no answer; 2 and 3 mean handshake again, which the device does by itself.
+  - **Keepalives:** every 25 s on the session in use. The node ends a session it has not heard for 90 s
+    (HomePods, 2026-12-18).
+  - It is 13.4 KB of state (three sessions at most and a handshake's buffers), holds no heap and owns no
+    socket.
   - Tested against a node played in the test (`hsp-link/tests/device.rs`): open, renew while a command runs,
-    a silent node, a cookie, an answer changed on the path, a session that ends with no next one, no
-    randomness. Not on a real link.
+    the close of the old session, a close from the node, a silent node, a cookie, an answer changed on the
+    path, a session that ends with no next one, no randomness. Not on a real link.
 - **Opening the session** (`hsp_link::connect`, 2026-12-17). What `Device` is built on. `Hello` makes the HTP v2 handshake as the
   initiator and gives a `Channel`; `channel.storage()` is the session above on it.
   - The cryptography is `htp-noise`, the kernel's own crate: both ends run one implementation of the

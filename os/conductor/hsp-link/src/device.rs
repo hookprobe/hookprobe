@@ -22,9 +22,16 @@
 //! into use only when no command is under way. A command that the old session's end cuts off fails with
 //! "handshake again" ([`htp_wire::Error::Exhausted`]); the next one runs on the new session, and an upload is
 //! taken up again there (`hsp_client::Upload::resume`).
+//!
+//! **The old session is closed, not left.** When the first command on the new session has been answered, the
+//! device sends the node a `CLOSE` inside the old session (specification section 6, reason 0) and drops it,
+//! so the node's slot is free at once. It is a hint: nothing waits for it and nothing answers it, and an old
+//! session that can no longer seal is dropped without one. A `CLOSE` from the node ends the session it came
+//! in at once; the shell is handed the message ([`Event::Control`]) and reads why.
 use crate::connect::{self, Channel, Hello, HELLO_DATAGRAM_MAX};
 use crate::remote::{self, Event, Received, Remote, DATAGRAM_MAX};
 use htp_noise::entropy::EntropySource;
+use htp_wire::control::{reason, Message};
 use htp_noise::{KeyPair, ResponderPub};
 
 /// The first wait for the node's answer to a handshake; it doubles each time the handshake is sent again.
@@ -73,6 +80,10 @@ pub struct Device<'k> {
     current: Option<Remote<Channel>>,
     /// The next session, open and waiting for the command under way to end.
     ready: Option<Remote<Channel>>,
+    /// The session before the one in use, kept until the node can be told it is closed.
+    old: Option<Remote<Channel>>,
+    /// A command was answered on the session in use: it works, and the old one can be closed.
+    proven: bool,
     opening: Option<Opening>,
     /// No new handshake before this.
     quiet_until: i64,
@@ -82,7 +93,7 @@ pub struct Device<'k> {
 impl<'k> Device<'k> {
     /// `identity`: the device's enrolled key. `node`: the node's static keys, from pairing.
     pub fn new(identity: &'k KeyPair, node: &'k ResponderPub) -> Device<'k> {
-        Device { identity, node, current: None, ready: None, opening: None, quiet_until: i64::MIN, sessions: 0 }
+        Device { identity, node, current: None, ready: None, old: None, proven: false, opening: None, quiet_until: i64::MIN, sessions: 0 }
     }
 
     /// Whether a session is open that still seals: a command can begin.
@@ -121,7 +132,7 @@ impl<'k> Device<'k> {
 
     /// The path changed (another network): the session's window and wait start again. Sessions stay.
     pub fn path_changed(&mut self) {
-        for s in [&mut self.current, &mut self.ready].into_iter().flatten() {
+        for s in [&mut self.current, &mut self.ready, &mut self.old].into_iter().flatten() {
             s.path_changed();
         }
     }
@@ -129,8 +140,10 @@ impl<'k> Device<'k> {
     /// Move to the next session if it is open and no command is under way on the old one.
     fn take_ready(&mut self) {
         if self.ready.is_some() && !self.busy() {
-            // The old session is dropped here, and its keys wiped with it.
-            self.current = self.ready.take();
+            // The old session is kept until the new one has answered a command; then the node is told
+            // ([`Device::send`]). One that was itself still waiting to be closed is dropped here, keys wiped.
+            self.old = self.current.take();
+            (self.current, self.proven) = (self.ready.take(), false);
         }
     }
 
@@ -209,6 +222,18 @@ impl<'k> Device<'k> {
                 }
             }
         }
+        if let Some(old) = &mut self.old {
+            if old.session().ended(now) {
+                self.old = None;
+            } else if self.proven {
+                // A hint to the node: if it cannot be sealed, the session is dropped all the same.
+                let closed = old.close(now, reason::NORMAL, out);
+                self.old = None;
+                if let Ok(n) = closed {
+                    return Ok(Some(n));
+                }
+            }
+        }
         match &mut self.current {
             // A session past its end seals nothing: only a command under way is told so, once.
             Some(c) if c.session().ended(now) && !c.busy() => Ok(None),
@@ -256,14 +281,26 @@ impl<'k> Device<'k> {
                 // first, with a control message).
                 let index = d.get(4..8).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes);
                 let of = |s: &Option<Remote<Channel>>| s.as_ref().map(|s| s.session().indices().0) == index;
-                let session = if of(&self.current) {
-                    &mut self.current
+                let (session, current) = if of(&self.current) {
+                    (&mut self.current, true)
                 } else if of(&self.ready) {
-                    &mut self.ready
+                    (&mut self.ready, false)
+                } else if of(&self.old) {
+                    (&mut self.old, false)
                 } else {
                     return Err(Error::NotOurs);
                 };
                 let r = session.as_mut().ok_or(Error::NotOurs)?.receive(now, d, answer, out).map_err(Error::Session)?;
+                match r.event {
+                    Event::Answer { .. } if current => self.proven = true,
+                    // The node ended this session and has wiped its keys: it is over here too, with the command
+                    // that was under way on it. The record verified, so only the node can have said so.
+                    Event::Control(c) if matches!(Message::decode(c), Ok(Message::Close(_))) => {
+                        *session = None;
+                        self.take_ready();
+                    }
+                    _ => {}
+                }
                 Ok(r)
             }
             _ => Err(Error::NotOurs),
@@ -276,6 +313,9 @@ impl<'k> Device<'k> {
         let mut at = i64::MAX;
         if let Some(o) = &self.opening {
             at = at.min(if o.next.is_some() { now } else { o.hello.retry_at().map_or(o.again_at, |c| c.min(o.again_at)) });
+        }
+        if self.proven && self.old.is_some() {
+            at = now;
         }
         match &self.current {
             Some(c) if !c.session().ended(now) || c.busy() => {
