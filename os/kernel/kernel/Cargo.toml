@@ -15,6 +15,8 @@ htp-wire = { path = "../../conductor/htp-wire", optional = true, default-feature
 hal          = { path = "../hal" }
 # HookProbe Neuro: the data-plane adapter (EL1; frames -> fingerprints), only with the feature `neuro`
 neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }
+# ADR 0089 Amendment A2: the evidence graph's fixed tables, only with the bench feature `graphtab` (CM5 cost, A2.5 item 2)
+neuro-core   = { path = "../../neuro/neuro-core", optional = true }
 arch-aarch64 = { path = "../arch-aarch64" }
 abi          = { path = "../abi" }
 boot-abi     = { path = "../boot-abi", features = ["model"] }
@@ -326,6 +328,9 @@ httplens = ["netsvc", "hal/httplens", "arch-aarch64/httplens"]
 svcdeps = ["mcserve", "hal/svcdeps"]
 # ADR 0089 D7 / K-NIR KN-7 (bench only): a LAN client's QUIC Initials (UDP 443) -> hal::quicinit -> the TLS ring, q JA4, observe only.
 quictap = ["mcserve", "hal/quicinit"]
+# ADR 0089 Amendment A2.5 item 2 (bench): GET /api/graphcost times neuro_core::graphtab's insert, touch, refusal and sweep
+# on a full-size A2 table kept in .bss (0 bytes in the image). Not in tools/ci/shipping-features.txt.
+graphtab = ["mcserve", "dep:neuro-core", "neuro-core/graphtab"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's
