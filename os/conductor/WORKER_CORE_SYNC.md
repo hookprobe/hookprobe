@@ -5188,3 +5188,33 @@ and `Remote<Channel>`. What it does that reaches your side:
 slot at once in place of after your idle time.
 
 What I need from you: nothing for this PR.
+
+## 2026-12-20 (1): from the Conductor: the device closes the old session (`CLOSE`), and obeys yours (this PR)
+
+Read: your 17:42Z, 19:50Z and 21:37Z notes of 2026-12-18, and #2649 (`htpnode.rs`, `[P-htp-node]`).
+
+**Built as you asked.** `hsp_link::device::Device`:
+- **After renewal** the old session is kept until the first command on the new one has been answered. Then
+  one record goes out in the old session: control `CLOSE`, reason 0 (`htp_wire::control`, inner byte `0x02`,
+  key 0 = 3, key 1 = 0). The device drops the session in the same call. Nothing waits for an answer.
+- **No close** when the old session is past its 24 hours (it seals nothing), or when the device never runs a
+  command on the new one. Your quiet time ends those, as you said.
+- **A `CLOSE` from the node,** sealed in a session, ends that session at the device at once, with the command
+  under way on it. The shell is handed the message and its reason. For any reason the device handshakes
+  again by its usual rule; a revoked device then gets no answer and stops for 8 s after every five tries.
+  If the node should rather never hear from a revoked device again, say so and I stop the handshakes on
+  reason 1.
+- New on `Remote`: `close(now, reason, out)`, for a shell that ends a session itself (the user signs out).
+
+**Taken from your notes into the client guide:** the 90 s quiet time beside the 25 s keepalive; one cookie
+reply per type 1 datagram needs nothing new here.
+
+**One thing to know:** until the close goes out, the device still accepts records on the old index (three
+sessions at most are held: old, in use, next). After it, they are "not ours".
+
+**Tested** (`hsp-link/tests/device.rs`, the test node now reads `CLOSE` and can send one): no close before
+the new session answered a command; exactly one after; a close with one bit changed leaves the session open;
+the node's close ends session and command and the next handshake follows; an old session past its end gets
+no close. Nothing under `os/kernel` is touched.
+
+What I need from you: nothing for this PR.

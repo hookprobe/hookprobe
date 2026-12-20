@@ -17,6 +17,7 @@
 //! What else the session carries is handed on untouched: a control message ([`Event::Control`], for
 //! `htp_wire::control`) and an IP packet of the tunnel ([`Event::Ip`]).
 use crate::{Call, Path, FRAME_MAX};
+use htp_wire::control::Message;
 use htp_wire::{Inner, Session, BODY, KEEPALIVE_MS, OVERHEAD};
 
 /// The record layer of one session, as [`Remote`] needs it. `htp_wire::Session` is one (from two raw keys);
@@ -213,6 +214,20 @@ impl<R: Records> Remote<R> {
                 Ok(Received { event, reply_len })
             }
         }
+    }
+
+    /// Tell the node that this session is over: a `CLOSE` control message (specification section 6) sealed in
+    /// this session, written to `out` (at least [`DATAGRAM_MAX`] bytes); the datagram's length. `reason` is one
+    /// of `htp_wire::control::reason`. The node answers nothing. Drop the session after: the node wipes its keys.
+    pub fn close(&mut self, now: i64, reason: u64, out: &mut [u8]) -> Result<usize, Error> {
+        if out.len() < DATAGRAM_MAX {
+            return Err(Error::Space);
+        }
+        let mut msg = [0u8; 16];
+        let n = Message::Close(reason).encode(&mut msg).map_err(|_| Error::Record(htp_wire::Error::Malformed))?;
+        let body = msg.get(..n).ok_or(Error::Record(htp_wire::Error::Malformed))?;
+        let len = Inner::Control(body).write(out.get_mut(BODY..).ok_or(Error::Space)?).map_err(Error::Record)?;
+        self.session.seal(now, out, len).map_err(Error::Record)
     }
 
     /// When to call [`Remote::send`] again if nothing arrives (milliseconds, the caller's clock): the command's
