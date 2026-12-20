@@ -2574,6 +2574,303 @@ pub fn session_selftest() -> bool {
     pass
 }
 
+/// The node-to-device datagrams of `journey_selftest`, in order.
+#[cfg(feature = "htpstor")]
+static mut JOURNEY_Q: ([[u8; 1600]; 32], [usize; 32], usize, usize) = ([[0; 1600]; 32], [0; 32], 0, 0);
+
+#[cfg(feature = "htpstor")]
+fn journey_push(_to: &crate::htpnode::Peer, d: &[u8]) {
+    // SAFETY: core 0, the boot self-tests; no reference outlives the call.
+    let q = unsafe { &mut *core::ptr::addr_of_mut!(JOURNEY_Q) };
+    if q.3 - q.2 < 32 && d.len() <= 1600 {
+        let i = q.3 % 32;
+        q.0[i][..d.len()].copy_from_slice(d);
+        q.1[i] = d.len();
+        q.3 += 1;
+    }
+}
+
+#[cfg(feature = "htpstor")]
+fn journey_pop(out: &mut [u8; 1600]) -> Option<usize> {
+    // SAFETY: as for `journey_push`.
+    let q = unsafe { &mut *core::ptr::addr_of_mut!(JOURNEY_Q) };
+    if q.2 == q.3 {
+        return None;
+    }
+    let i = q.2 % 32;
+    let n = q.1[i];
+    out[..n].copy_from_slice(&q.0[i][..n]);
+    q.2 += 1;
+    Some(n)
+}
+
+/// `[P-htp-stor]` — one device's way to its files inside HTP v2 (spec section 11), with the device's own library:
+/// Conductor's `hsp_link::device::Device` (handshake, sends again, renewal, `CLOSE`) against the node's real
+/// pieces: the session table (`htpnode`), the glue (`htpstor`) and the EL0 storage service. The device opens a
+/// session, puts an object of two chunks and commits it; 23 hours later (keepalives every 20 s on the way) it
+/// opens the next session, reads the object back byte for byte there, and closes the old one, which the node
+/// ends at once. A device whose key is not enrolled gets no session. TEST keys (htp-noise test vectors).
+#[cfg(feature = "htpstor")]
+pub fn journey_selftest() -> bool {
+    use crate::htpnode::{Fresh, Node, Peer};
+    use crate::htpstor::Stor;
+    use crate::securechannel::{test_vectors, ResponderRandomness};
+    use boot_abi::sha256;
+    use hsp_link::device::{Device, OUT_MAX};
+    use hsp_link::remote::Event as Got;
+    use hsp_wire::{Item, Writer};
+    use htp_noise::entropy::{EntropyError, EntropySource};
+    const NS: u64 = 1;
+    const OBJECT: u64 = 11;
+
+    struct Seeds(u32);
+    impl Seeds {
+        fn next(&mut self, tag: u8) -> [u8; 32] {
+            self.0 += 1;
+            let c = self.0.to_le_bytes();
+            sha256::digest(&[tag, c[0], c[1], c[2], c[3]])
+        }
+    }
+    impl Fresh for Seeds {
+        fn responder(&mut self) -> Option<ResponderRandomness> {
+            let (a, b) = (self.next(b'x'), self.next(b'm'));
+            Some(ResponderRandomness::from_test_seeds(a, b))
+        }
+        fn index(&mut self) -> u32 {
+            let h = self.next(b'i');
+            u32::from_le_bytes([h[0], h[1], h[2], h[3]]) | 1
+        }
+        fn cookie_key(&mut self) -> [u8; 32] {
+            self.next(b'c')
+        }
+    }
+    impl EntropySource for Seeds {
+        fn fill(&mut self, out: &mut [u8]) -> Result<(), EntropyError> {
+            for c in out.chunks_mut(32) {
+                let h = self.next(b'e');
+                c.copy_from_slice(&h[..c.len()]);
+            }
+            Ok(())
+        }
+        fn health_check(&mut self) -> Result<(), EntropyError> {
+            Ok(())
+        }
+    }
+
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
+    let clock = core::cell::Cell::new(20_000_000u64);
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(&mut vol, b"P", clock.get());
+    let fmt = engine_ask(&mut vol, b"f", clock.get());
+
+    let tv = test_vectors();
+    let dev_pk: [u8; 32] = *tv.dev.pk;
+    let keys = &tv.resp;
+    let node_pub = keys.public();
+    let enrolled = |k: &[u8; 32]| *k == dev_pk;
+    let mut fresh = Seeds(0);
+    let mut ent = Seeds(1_000_000);
+    let mut stor = Stor::new(Node::new(&mut fresh, 8, 2, clock.get() as i64));
+    let mut device = Device::new(&tv.dev, &node_pub);
+    let none = |_: u8| None;
+    let peer = Peer::v4([10, 99, 0, 0x60], 47_000);
+
+    // One turn: the device's datagrams to the node, the service, the node's datagrams to the device (and the
+    // device's replies). Some((message, total)) when a command's answer came whole.
+    let turn = |vol: &mut RamVol, stor: &mut Stor, device: &mut Device, fresh: &mut Seeds, ent: &mut Seeds, rlen: usize| -> Option<(usize, usize)> {
+        let now = clock.get() as i64;
+        // SAFETY: core 0, the boot self-tests; no reference outlives this turn.
+        let (req, ans) = unsafe { &mut *core::ptr::addr_of_mut!(SESSION_BUFS) };
+        let mut out = [0u8; OUT_MAX];
+        for _ in 0..64 {
+            match device.send(now, ent, &req[..rlen], &mut out) {
+                Ok(Some(n)) => stor.datagram(now, peer, &out[..n], keys, &enrolled, fresh, &mut journey_push),
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+        let _ = poll(now as u64, Some(&mut *vol), &none, &mut |_, _| true);
+        stor.flush(now, &mut journey_push);
+        stor.tick(now, fresh);
+        let mut answer = None;
+        let mut d = [0u8; 1600];
+        let mut budget = 256;
+        while let Some(n) = journey_pop(&mut d) {
+            budget -= 1;
+            if budget == 0 {
+                break;
+            }
+            if let Ok(r) = device.receive(now, &mut d[..n], &mut ans[..], &mut out) {
+                if let Got::Answer { message, total } = r.event {
+                    answer = Some((message, total));
+                }
+                if r.reply_len > 0 {
+                    stor.datagram(now, peer, &out[..r.reply_len], keys, &enrolled, fresh, &mut journey_push);
+                }
+            }
+            let _ = poll(now as u64, Some(&mut *vol), &none, &mut |_, _| true);
+            stor.flush(now, &mut journey_push);
+        }
+        answer
+    };
+
+    // A command once the device is connected and free: the message `{0: 1, 1: kind, 2: request, 3: ns, 5:
+    // fields}` and `bulk` bytes of `byte(i)`.
+    let mut request = 0u64;
+    let mut command = |vol: &mut RamVol, stor: &mut Stor, device: &mut Device, fresh: &mut Seeds, ent: &mut Seeds, kind: u64, bulk: usize, byte: &dyn Fn(usize) -> u8, fields: &mut dyn FnMut(&mut Writer<'_>)| -> Option<(usize, usize)> {
+        for _ in 0..400 {
+            if device.connected(clock.get() as i64) && !device.busy() {
+                break;
+            }
+            let _ = turn(vol, stor, device, fresh, ent, 0);
+            clock.set(clock.get() + 50);
+        }
+        request += 1;
+        let total = {
+            // SAFETY: as in `turn`.
+            let req = unsafe { &mut (*core::ptr::addr_of_mut!(SESSION_BUFS)).0 };
+            let m = {
+                let mut w = Writer::new(&mut req[..]);
+                w.map(5);
+                for (k, v) in [(0, 1), (1, kind), (2, request), (3, NS)] {
+                    w.uint(k);
+                    w.uint(v);
+                }
+                w.uint(5);
+                fields(&mut w);
+                w.finish().map_or(0, |b| b.len())
+            };
+            for (i, b) in req[m..m + bulk].iter_mut().enumerate() {
+                *b = byte(i);
+            }
+            device.begin(m, m + bulk).ok()?;
+            m + bulk
+        };
+        for _ in 0..6000 {
+            if let Some(a) = turn(vol, stor, device, fresh, ent, total) {
+                return Some(a);
+            }
+            clock.set(clock.get() + 10);
+        }
+        None
+    };
+    fn ans() -> &'static [u8] {
+        // SAFETY: core 0; read between turns only.
+        unsafe { &(*core::ptr::addr_of!(SESSION_BUFS)).1 }
+    }
+    let uint = |w: Option<(usize, usize)>, top: u64, key: u64| match w.and_then(|(m, _)| field(&ans()[..m], top, key)) {
+        Some(Item::Uint(v)) => Some(v),
+        _ => None,
+    };
+    let byte = |chunk: u8, i: usize| (i as u8).wrapping_mul(41) ^ (i >> 8) as u8 ^ chunk.wrapping_mul(0x3b);
+
+    // ---- the first session; a put of two chunks; the commit ----
+    let b = command(&mut vol, &mut stor, &mut device, &mut fresh, &mut ent, 0x20, 0, &|_| 0, &mut |w| {
+        w.map(3);
+        for (k, v) in [(0, OBJECT), (1, 2), (2, 0)] {
+            w.uint(k);
+            w.uint(v);
+        }
+    });
+    let connected = stor.stats.opened == 1 && stor.node.sessions() == 1;
+    let transfer = uint(b, 5, 0).unwrap_or(u64::MAX);
+    let mut token = [0u8; 64];
+    let tlen = match b.and_then(|(m, _)| field(&ans()[..m], 5, 1)) {
+        Some(Item::Bytes(t)) if t.len() <= 64 => {
+            token[..t.len()].copy_from_slice(t);
+            t.len()
+        }
+        _ => 0,
+    };
+    let began = fmt.1 == 0 && connected && transfer != u64::MAX && tlen > 0;
+    let mut hashes = [[0u8; 32]; 2];
+    let mut staged = began;
+    for (i, len) in [(0u8, 16 * BLOCK), (1u8, 3 * BLOCK)] {
+        let p = command(&mut vol, &mut stor, &mut device, &mut fresh, &mut ent, 0x21, len, &|k| byte(i, k), &mut |w| {
+            w.map(3);
+            w.uint(0);
+            w.uint(transfer);
+            w.uint(1);
+            w.bytes(&token[..tlen]);
+            w.uint(2);
+            w.uint(i as u64);
+        });
+        if let Some(Item::Bytes(h)) = p.and_then(|(m, _)| field(&ans()[..m], 5, 1)) {
+            if h.len() == 32 {
+                hashes[i as usize].copy_from_slice(h);
+            }
+        }
+        staged &= uint(p, 5, 0) == Some(i as u64) && hashes[i as usize] != [0; 32];
+    }
+    let c = command(&mut vol, &mut stor, &mut device, &mut fresh, &mut ent, 0x22, 0, &|_| 0, &mut |w| {
+        w.map(6);
+        w.uint(0);
+        w.uint(transfer);
+        w.uint(1);
+        w.bytes(&token[..tlen]);
+        w.uint(2);
+        w.array(2);
+        w.bytes(&hashes[0]);
+        w.bytes(&hashes[1]);
+        w.uint(3);
+        w.bytes(b"journey manifest");
+        w.uint(4);
+        w.uint(OBJECT);
+        w.uint(5);
+        w.uint(0);
+    });
+    let committed = staged && uint(c, 7, 0).is_none() && uint(c, 5, 0) == Some(OBJECT) && uint(c, 5, 1).is_some_and(|g| g != 0);
+    // ---- 23 hours on, 20 s at a time: the keepalives hold the session; the device opens the next one ----
+    let opened0 = stor.stats.opened;
+    // (stop once it has: the old session gets no more keepalives, so its CLOSE must come within the node's 90 s)
+    for _ in 0..(23 * 3600 / 20 + 30) {
+        clock.set(clock.get() + 20_000);
+        let _ = turn(&mut vol, &mut stor, &mut device, &mut fresh, &mut ent, 0);
+        if stor.stats.opened > opened0 {
+            break;
+        }
+    }
+    let quiet_none = stor.stats.closed[1] == 0;
+    let renewed = stor.stats.opened == opened0 + 1 && device.sessions() >= 2;
+    // ---- read back on the new session; then the device closes the old one, and the node ends it at once ----
+    let mut read_back = committed && renewed;
+    for (i, len) in [(0u8, 16 * BLOCK), (1u8, 3 * BLOCK)] {
+        let g = command(&mut vol, &mut stor, &mut device, &mut fresh, &mut ent, 0x30, 0, &|_| 0, &mut |w| {
+            w.map(2);
+            w.uint(0);
+            w.uint(OBJECT);
+            w.uint(1);
+            w.uint(i as u64);
+        });
+        let hash_ok = matches!(g.and_then(|(m, _)| field(&ans()[..m], 5, 2)), Some(Item::Bytes(h)) if h == hashes[i as usize]);
+        read_back &= hash_ok && g.is_some_and(|(m, t)| t - m == len && ans()[m..t].iter().enumerate().all(|(k, x)| *x == byte(i, k)));
+    }
+    for _ in 0..4 {
+        clock.set(clock.get() + 50);
+        let _ = turn(&mut vol, &mut stor, &mut device, &mut fresh, &mut ent, 0);
+    }
+    let closed = stor.stats.closed[0] == 1 && stor.node.sessions() == 1;
+    // ---- a device whose key is not enrolled: no session ----
+    let stranger_kp = htp_noise::KeyPair::from_seed(ed25519_compact::Seed::new([0x5a; 32]));
+    let mut stranger = Device::new(&stranger_kp, &node_pub);
+    let opened1 = stor.stats.opened;
+    for _ in 0..40 {
+        clock.set(clock.get() + 500);
+        let _ = turn(&mut vol, &mut stor, &mut stranger, &mut fresh, &mut ent, 0);
+    }
+    let refused = stor.stats.opened == opened1 && !stranger.connected(clock.get() as i64);
+    let st = stor.stats;
+    let pass = began && staged && committed && quiet_none && renewed && read_back && closed && refused;
+    arch_aarch64::_print(format_args!(
+        " [P-htp-stor] {} — one device's way to its files inside HTP v2 with its own library (hsp_link::device::Device) against the node's session table, glue and EL0 storage service, TEST keys: the session opens and BEGIN_PUT answers a transfer={} | two chunks (16 and 3 blocks) in parts, staged={} | committed={} | 23 h of keepalives every 20 s, no session lost to quiet={} | the device opened the next session itself={} | the object read back on it byte for byte={} | the device's CLOSE ended the old session at once (1 left)={} | a key not enrolled gets no session={} | opened {} closed (close/quiet/24h/replaced/stream) {:?} frames in {} refused {} out {} lost {}\n",
+        if pass { "PASS" } else { "FAIL" },
+        began, staged, committed, quiet_none, renewed, read_back, closed, refused, st.opened, st.closed, st.frames_in, st.frames_refused, st.frames_out, st.frames_lost
+    ));
+    pass
+}
+
 /// `[P-stor-emmc]` — the storage engine on the CM5's eMMC storage volume, across two boots (power cut between them).
 /// Silent when the medium has no storage volume.
 #[cfg(feature = "cm5")]

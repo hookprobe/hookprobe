@@ -407,6 +407,10 @@ version = "0.0.26"
 [[package]]
 name = "hsp-link"
 version = "0.0.26"
+dependencies = [
+ "htp-noise",
+ "htp-wire",
+]
 
 [[package]]
 name = "hsp-wire"
