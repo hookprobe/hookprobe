@@ -105,9 +105,21 @@ class Base(unittest.TestCase):
         os.makedirs(os.path.join(d, "keys"), exist_ok=True)
         with open(os.path.join(d, f"{month}.json"), "w") as f:
             f.write("{}")
-        for k in ("checkpoint_ed.pk", "checkpoint_slh.pk"):
-            open(os.path.join(d, "keys", k), "w").close()
+        self.key_dir(os.path.join(d, "keys"))
         self.verify_rc = rc
+
+    @staticmethod
+    def key_dir(keys, name=None):
+        """keys/<key id>/ with two public keys of the right lengths, named by their id (or by `name`)."""
+        cp = R.checkpoint_mod()
+        tmp = os.path.join(keys, "_new")
+        os.makedirs(tmp)
+        for k in cp.PUBKEYS:
+            with open(os.path.join(tmp, k), "wb") as f:
+                f.write(os.urandom(cp.PUBKEY_LENS[k]))
+        kid = name or cp.key_id_of(tmp)
+        os.rename(tmp, os.path.join(keys, kid))
+        return kid
 
     def git(self, args):
         if "rev-parse" in args:   # the blob of a drilled file at HEAD (readiness.Evidence.blobs_changed)
@@ -237,6 +249,29 @@ class States(Base):
     def test_installed_index_names_are_not_archive_problems(self):
         self.full()
         self.assertEqual(self.status(self.result(), "archive-check")["status"], R.CURRENT)
+
+    def test_checkpoint_keys_live_one_directory_per_key_id(self):
+        from types import SimpleNamespace
+        keys = os.path.join(self.traces, "checkpoints", "keys")
+        os.makedirs(keys, exist_ok=True)
+        ev = SimpleNamespace(traces_dir=self.traces)
+        for k in ("checkpoint_ed.pk", "checkpoint_slh.pk"):          # the old flat layout is not a key
+            open(os.path.join(keys, k), "w").close()
+        self.assertEqual(R.check_checkpoint_keys(ev)["status"], R.MISSING)
+        bad = self.key_dir(keys, name="0" * 64)                     # keys that do not hash to their directory
+        r = R.check_checkpoint_keys(ev)
+        self.assertEqual(r["status"], R.MISSING)
+        self.assertIn("not to their directory's name", r["note"])
+        kid = self.key_dir(keys)
+        r = R.check_checkpoint_keys(ev)
+        self.assertEqual(r["status"], R.CURRENT)
+        self.assertIn(kid, r["evidence"])
+        with open(os.path.join(keys, "revoked.json"), "w") as f:      # a revoked key is not current
+            json.dump({"revoked": [{"key_id": kid, "from_month": "2026-12", "reason": "test"}]}, f)
+        r = R.check_checkpoint_keys(ev)
+        self.assertEqual(r["status"], R.MISSING)
+        self.assertIn("revoked from 2026-12", r["note"])
+        self.assertTrue(bad)
 
     def test_checkpoint_that_does_not_verify_is_blocked(self):
         self.full()
