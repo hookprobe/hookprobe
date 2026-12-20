@@ -77,6 +77,10 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
 - **Loss.** The receiver acknowledges every part with the set it holds. The sender keeps at most a window of
   parts unacknowledged. When nothing was acknowledged for the wait it sends the unacknowledged parts again, and
   doubles the wait each time up to 4 s. After 8 waits in a row it gives up.
+  - **A part known to be lost is sent again at once** (2026-12-20). The acknowledgement names every part
+    held. A part that is not held while 3 parts sent after it are held goes out again without the wait, once
+    per wait. The window is not halved for it; only a wait that runs out does that. Nothing changes on the
+    wire or at the receiver.
 - **The path.** Each end keeps, for a session, what the path showed:
   - the window starts at 16 parts, grows by 8 with every message that crossed without a wait running out, up to
     all 64, and halves when one does (never below 2);
@@ -97,6 +101,21 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
 - **What the window is worth (simulated, 5 ms each way, no loss):** 1 MiB up takes 660 ms with the window held
   at 16 and 230 ms with it grown to 64. A 16-block part of a chunk then crosses in one round trip, and its
   answer in another.
+
+- **What a link that takes time costs** (`hsp-link/tests/wire.rs`, simulated, mean of 8 runs, 1 MB up
+  through `Device` and `hsp-client`; delays are one way; a link keeps order except 1 datagram in 16):
+
+  | Link | Before 2026-12-20 | With parts sent again at once |
+  |---|---|---|
+  | wired, 1 ms, no loss | 0.05 s | 0.05 s |
+  | Wi-Fi, 3 to 8 ms, 1 in 16 lost | 8.1 s | 2.0 s |
+  | mobile, 40 to 90 ms, 1 in 16 lost | 60 s | 14 s |
+  | bad mobile, 150 to 400 ms, 1 in 8 lost | 235 s | 235 s |
+
+  - **Not solved: a path slower than the first wait** (the last row; also a relay or a satellite). The
+    round trip is longer than 250 ms, so the first wait of every message runs out, a time is never taken
+    from a message that had a part sent again, and the window stays at 2. Two simple corrections were tried
+    on 2026-12-20 and both made the other rows slower; neither was kept. It needs a time taken per part.
 
 Tested (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2 records and `hsp-core` on
 a link that loses one datagram in five, repeats one in ten and reorders them; two devices on one port; a device

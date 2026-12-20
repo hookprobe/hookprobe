@@ -30,7 +30,8 @@
 //! - **Loss.** The receiver acknowledges every part with the set it holds. The sender keeps at most a window of
 //!   parts unacknowledged, and sends the unacknowledged ones again when nothing was acknowledged for the wait,
 //!   which doubles each time up to [`RTO_MAX_MS`]; after [`TRIES`] waits in a row it gives up
-//!   ([`Error::Timeout`]).
+//!   ([`Error::Timeout`]). A part that the receiver does not hold while it holds [`FAST`] parts sent after
+//!   it is sent again at once, without the wait and without halving the window.
 //! - **The path** ([`Path`]). Both the window and the wait follow what the session's path showed. The window
 //!   starts at [`BURST`] parts, grows by [`GROW`] with every message that crossed without a wait running out,
 //!   up to all [`PARTS`], and halves when one does (never below [`WINDOW_MIN`]). The wait starts at [`RTO_MS`];
@@ -92,6 +93,9 @@ pub const RTO_MIN_MS: i64 = 100;
 pub const RTO_MAX_MS: i64 = 4_000;
 /// Waits in a row without any acknowledgement before the sender gives up.
 pub const TRIES: u8 = 8;
+/// A part is taken as lost, and sent again without waiting, once the receiver holds this many parts that were
+/// sent after it. Fewer could be parts that only overtook it on the path.
+pub const FAST: u32 = 3;
 
 /// The four frames.
 pub mod kind {
@@ -233,6 +237,11 @@ impl Path {
     }
 }
 
+/// The path's first wait as the sender keeps it. [`Path::wait_ms`] is within 100 to 4,000.
+fn wait(path: &Path) -> u32 {
+    u32::try_from(path.wait_ms()).unwrap_or(RTO_MAX_MS as u32)
+}
+
 /// One side sending a message with its bulk data.
 #[derive(Clone, Copy, Debug)]
 struct Outgoing {
@@ -243,7 +252,10 @@ struct Outgoing {
     acked: u64,
     /// Sent since the last wait ran out; includes `acked`.
     sent: u64,
-    rto: i64,
+    /// Sent again early since the last wait ran out (see [`FAST`]): not a second time before a wait does.
+    fast: u64,
+    /// The current wait in milliseconds (at most [`RTO_MAX_MS`]).
+    rto: u32,
     deadline: i64,
     tries: u8,
     /// When the first part went out; `None` before that.
@@ -261,7 +273,7 @@ impl Outgoing {
         }
         let message = u16::try_from(message).map_err(|_| Error::TooLarge)?;
         let count = u8::try_from(total.div_ceil(PART)).map_err(|_| Error::TooLarge)?;
-        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, rto: path.wait_ms(), deadline: 0, tries: 0, started: None, answered: false, resent: false })
+        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, fast: 0, rto: wait(path), deadline: 0, tries: 0, started: None, answered: false, resent: false })
     }
 
     fn done(&self) -> bool {
@@ -285,8 +297,20 @@ impl Outgoing {
             self.answered = true;
             self.acked |= new;
             self.sent |= new;
-            (self.tries, self.rto) = (0, path.wait_ms());
-            self.deadline = now.saturating_add(self.rto);
+            (self.tries, self.rto) = (0, wait(path));
+            self.deadline = now.saturating_add(i64::from(self.rto));
+            // The acknowledgement names every part held. A part sent and not held, with [`FAST`] later parts
+            // held, is lost: it goes out again with the next poll, in place of after the wait. The window is
+            // left alone; only a wait that runs out halves it.
+            let mut holes = self.sent & !self.acked & !self.fast;
+            while holes != 0 {
+                let i = holes.trailing_zeros();
+                holes &= holes - 1;
+                if self.acked.checked_shr(i + 1).unwrap_or(0).count_ones() >= FAST {
+                    self.sent &= !(1 << i);
+                    self.fast |= 1 << i;
+                }
+            }
             if self.done() && !self.resent {
                 path.crossed();
             }
@@ -303,8 +327,8 @@ impl Outgoing {
                 return Err(Error::Timeout);
             }
             self.tries += 1;
-            self.sent = self.acked;
-            self.rto = self.rto.saturating_mul(2).min(RTO_MAX_MS);
+            (self.sent, self.fast) = (self.acked, 0);
+            self.rto = self.rto.saturating_mul(2).min(RTO_MAX_MS as u32);
             self.resent = true;
             path.lost();
         }
@@ -324,7 +348,7 @@ impl Outgoing {
         head[5..].copy_from_slice(&[i, self.count, m[0], m[1]]);
         body.copy_from_slice(bytes);
         self.sent |= 1 << index;
-        self.deadline = now.saturating_add(self.rto);
+        self.deadline = now.saturating_add(i64::from(self.rto));
         Ok(Some(HEAD + bytes.len()))
     }
 }

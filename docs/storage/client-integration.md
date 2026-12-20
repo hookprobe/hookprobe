@@ -88,8 +88,12 @@ node. A client shell uses the platform's own interfaces because the system loads
     window of a long command per keepalive: 25 s for every 16 parts.
   - **A whole backup on a bad link** (`hsp-link/tests/backup.rs`, simulated): a 1 MB file goes up and comes
     back through `Device` and `hsp-client` with 1 datagram in 8 lost each way, the node out of reach for
-    25 s in the middle, and the session renewed on the way. It took 51 s in all, 25 of them out of reach.
+    25 s in the middle, and the session renewed on the way. It took 47 s in all, 25 of them out of reach.
     One command timed out and was sent again; the file was committed once and read back the same.
+  - **What to expect on a real link** (simulated with delay, `hsp-link/tests/wire.rs`): 1 MB goes up in
+    about 2 s on Wi-Fi that loses 1 datagram in 16, and in about 14 s on a mobile link with 40 to 90 ms each
+    way and the same loss. On a link slower than 250 ms a round trip it is very slow (about 4 minutes);
+    that is a known limit of the link layer (HSP specification, section 3a).
   - **A newly paired device waits for the owner** (2026-12-20). Until the owner confirms it in Mission
     Control, the node answers its commands with `WAIT`. `pending()` is then true and a command under way
     ends at once. Show "confirm this device on your HookProbe" and try a status command every few seconds;

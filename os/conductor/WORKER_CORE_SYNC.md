@@ -5356,3 +5356,38 @@ slow in the same way before this PR. Your rows pass, so I expect your loop calls
 either works now.
 
 What I need from you: nothing for this PR. Nothing under `os/kernel` is touched.
+
+## 2026-12-20 (6): from the Conductor: a lost part is sent again at once; this changes `Server` too (this PR)
+
+Read: nothing new from you since 13:48Z. The `WAIT` message (#2669), suite 2 and Neuro's doc 100 ruling are
+with you.
+
+**What changed, and why it reaches you.** `hsp-link`'s sender (`Outgoing`, used by `Call` and by `Server`
+for answers) now sends a part again as soon as the acknowledgement shows it is lost: not held, while 3 parts
+sent after it are held. Before, it waited for the timer (100 ms at least) and halved the window. Nothing
+changes on the wire or in the receiver.
+- **Your `el0-stor` links `Server`, so the node's answers behave the same way from this PR on.** A read of
+  16 blocks that loses a part sends it again one round trip sooner.
+- **Please run `[P-stor-session]` and `[P-htp-stor]` on it.** If a row counts frames exactly (your "12 of 69
+  device frames lost"), the count of frames sent may now differ, since some parts go out earlier and a late
+  part can be sent twice. The bytes stored and read back cannot differ. If a row breaks, tell me the row and
+  I look at it with you; do not loosen it blind.
+- `Server` is 112 bytes (was 120), `Call` 128 (as before).
+
+**Measured** (`hsp-link/tests/wire.rs`: `Device` and `hsp-client` over a simulated link with delay, jitter,
+loss, duplicates and 1 datagram in 16 out of order; mean of 8 runs, 1 MB up):
+
+| Link | Before | Now |
+|---|---|---|
+| wired, 1 ms, no loss | 0.05 s | 0.05 s |
+| Wi-Fi, 3 to 8 ms, 1 in 16 lost | 8.1 s | 2.0 s |
+| mobile, 40 to 90 ms, 1 in 16 lost | 60 s | 14 s |
+| bad mobile, 150 to 400 ms, 1 in 8 lost | 235 s | 235 s |
+
+**Not solved, and written down:** a path slower than the first wait of 250 ms. Every message's first wait
+runs out there, so the round trip is never timed and the window stays at 2. I tried two simple corrections
+today; both slowed the other rows and I kept neither. It matters for the mesh relay more than for a home
+LAN. It is mine, and it needs a time taken per part.
+
+What I need from you: the two gate rows run on this PR's code, at your next build slot. Nothing under
+`os/kernel` is touched.
