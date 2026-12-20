@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0089 Amendment A2.5 item 2 (bench feature `graphtab`): what `neuro_core::graphtab` costs on this core.
 //!
-//! `GET /api/graphcost` (owner session) builds a full-size A2 table (40,960 edges, 16,384 nodes, about 900 KB)
-//! in place, in a `.bss` slot (no bytes in the image, no copy on the stack), runs a fixed workload and answers
+//! `GET /api/graphcost` (owner session) empties a full-size A2 table (40,960 edges, 16,384 nodes, about 900 KB)
+//! where it stands: a `.bss` static made with `A2Tab::zeroed()` and reset with `init(A2)` (#2678), so it adds no
+//! bytes to the image and nothing of its size to the stack. Then it runs a fixed workload and answers
 //! the cost of each operation: a new edge, a repeated one (touch), a name and its answer, a scanning device at
 //! its quotas, and a sweep of the whole table. It runs in the request, so it holds the AP loop for its duration
 //! (well under a second on the CM5): bench only. The table stores and counts; nothing here decides (ADR 0023).
 //! On QEMU the times are a path check, not a measurement.
 
 use core::fmt::Write;
-use core::mem::MaybeUninit;
 use neuro_core::graphtab::{A2Tab, Proto, A2};
 
-static mut SLOT: MaybeUninit<A2Tab> = MaybeUninit::uninit();
+/// All zero: in `.bss`, and a table that stores nothing until `init`.
+static mut TABLE: A2Tab = A2Tab::zeroed();
 
-/// A fresh table, built where it lives. `new` is called at run time into the slot (the return value is the slot
-/// itself), so the 900 KB are neither in the image nor on the stack.
-#[inline(never)]
+/// The table, emptied and given A2's parameters: every request starts from an empty table.
 fn fresh() -> &'static mut A2Tab {
-    unsafe {
-        let p = (*core::ptr::addr_of_mut!(SLOT)).as_mut_ptr();
-        p.write(A2Tab::new(A2));
-        &mut *p
-    }
+    // SAFETY: only the AP's request loop calls this (one request at a time); no other reference to TABLE exists.
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TABLE) };
+    t.init(A2);
+    t
 }
 
 struct Rng(u64);
