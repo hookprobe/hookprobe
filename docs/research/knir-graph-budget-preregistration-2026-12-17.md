@@ -152,3 +152,24 @@ capture leave about five query days; that is stated, not adjusted.
   devices and of the 23 IoT devices separately (reference only, by device), so the size of the caveat in
   "Data" above can be seen. It is descriptive and has no pass rule.
 
+## Addendum B — the primary run is against the form of ADR 0089 Amendment A2 (2026-12-20, before the recording is opened)
+
+The primary recording has still not been fetched or opened. Since this document was written, three runs on
+the second recording changed the design (results [1](knir-graph-budget-results-2026-12-17.md),
+[2](knir-graph-budget-results-2-2026-12-17.md), [3](knir-graph-budget-results-3-2026-12-20.md)), and the
+operator chose one form. The first design, which "Fixed in advance" above describes, is known to fail and
+will not be run on the primary recording. This addendum replaces it.
+
+- **Tool:** `tools/neuro-research/graph_budget3.py`, unchanged, all constants as committed.
+- **The arm that is judged:** 16,384 nodes, 2,048 names, no high water, answer memory 4,096 entries in 4
+  ways (`16384/2048/nohw/4096x4`). The other arms are run and reported, not judged.
+- **Devices:** the dataset's list as published, and each device three times.
+- **Variants judged:** recorded, scans1, names1. **Reported, not judged:** both3 and both8, which this form
+  is already known not to hold.
+- **Pass rule:** in every judged variant at both device counts, the lowest value over the query days:
+  7-day recall ≥ 0.999, worst single device ≥ 0.99, two-hop walk recall ≥ 0.999.
+- **Warm-up and attack day** as in the tool (14 days; day 16). The recording is six months, so there are
+  many more query days than the six of the second recording; none is dropped.
+- **Reading:** a pass makes Amendment A2's numbers final. A fail is reported as it is, with the counter
+  that caused it, and A2 goes back to the operator. No constant is moved after the recording is opened.
+
