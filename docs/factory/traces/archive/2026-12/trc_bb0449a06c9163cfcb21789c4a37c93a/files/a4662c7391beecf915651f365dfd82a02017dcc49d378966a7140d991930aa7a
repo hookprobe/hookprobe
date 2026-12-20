@@ -1,0 +1,22 @@
+# AUTOFIX NOTES — test_failure-117917d9ff1d (gate g1)
+
+**Root cause.** The phase-15 heal canary (commit bd19ecf4, branch `canary/heal-*`) seeded a
+one-character defect in `canary_sum` in `onboarding/enrollment/responder-sim/tests/heal_canary.rs:7`:
+it computed `a.wrapping_sub(b)` where the test (`heal_canary_sum_adds`, line 12) and the fixture
+(`tools/factory/eval/heal_case/case.json`) both require addition. The assertion was correct; the
+helper was wrong.
+
+**Fix.** One line in the named, unprotected subject file: `wrapping_sub` → `wrapping_add`
+(comment header updated to record the repair; no assertion, test, or gate was touched). The
+protected copy under `tools/factory/eval/heal_case/` is the fixture's source bytes and was left
+alone, per the guard's protected-path list.
+
+**How verified.** `cargo +stable test --release heal_canary` in
+`onboarding/enrollment/responder-sim`: 1 passed, 0 failed. Full gate:
+`tools/ci/gates.sh g1` → **PASS (1151s, exit 0)** — clippy ratchet, all host unit tests
+(including the healed canary), and the phase ratchet all green.
+
+**Residual risk.** None beyond the canary itself: `canary_sum` is test-only (never shipped;
+the crate is a host-only simulator), the function is used by no other code, and the known-answer
+case list in `case.json` (e.g. `40000 + 25000 = 65000`, `2147483647 + 2147483648 = 4294967295`)
+is satisfied by `wrapping_add`.
