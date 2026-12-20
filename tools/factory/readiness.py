@@ -480,14 +480,39 @@ def check_trace_store(ev: Evidence) -> dict:
                 "traces validate (trace.py validate)")
 
 
+def checkpoint_mod():
+    return _load("factory_checkpoint", "checkpoint.py")
+
+
 def check_checkpoint_keys(ev: Evidence) -> dict:
+    """Current when docs/factory/traces/checkpoints/keys/<key id>/ holds the two public keys, they hash to the
+    directory's name (checkpoint.key_id_of, as `checkpoint.py verify` checks them) and the key is not revoked. The
+    keys live one directory per key id since #2566; the earlier check looked for the two files in keys/ itself and
+    never found the committed key."""
     d = os.path.join(ev.traces_dir or "", "checkpoints", "keys")
-    want = ("checkpoint_ed.pk", "checkpoint_slh.pk")
-    have = [k for k in want if os.path.isfile(os.path.join(d, k))]
-    if len(have) == len(want):
-        return _res("checkpoint-keys", CURRENT, "files " + ", ".join(_rel(os.path.join(d, k)) for k in want))
-    return _res("checkpoint-keys", MISSING, note=f"no {', '.join(k for k in want if k not in have)} under "
-                f"{_rel(d)} (the operator's checkpoint key, gap A4)")
+    cp = checkpoint_mod()
+    try:
+        gone = cp.revoked(d) if os.path.isdir(d) else {}
+    except Exception as e:  # noqa: BLE001  (an unreadable revocation list is an error, never "nothing revoked")
+        return _res("checkpoint-keys", MISSING, note=f"{_rel(d)}: the revocation list cannot be read ({e})")
+    why = []
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        sub = os.path.join(d, name)
+        if not cp.KEY_ID_RX.match(name) or not os.path.isdir(sub) or os.path.islink(sub):
+            continue
+        try:
+            actual = cp.key_id_of(sub)
+        except Exception as e:  # noqa: BLE001
+            why.append(f"{name[:12]}…: {e}")
+            continue
+        if actual != name:
+            why.append(f"{name[:12]}…: the keys hash to {actual[:12]}…, not to their directory's name")
+        elif name in gone:
+            why.append(f"{name[:12]}…: revoked from {gone[name][0]}")
+        else:
+            return _res("checkpoint-keys", CURRENT, f"key {name} in {_rel(sub)} (checkpoint_ed.pk, checkpoint_slh.pk)")
+    return _res("checkpoint-keys", MISSING, note=(f"no usable key under {_rel(d)}/<key id>/ (the operator's "
+                                                  "checkpoint key, gap A4)" + (": " + "; ".join(why) if why else "")))
 
 
 def _newest_live(ev: Evidence, pred, fmt=None):
