@@ -5332,3 +5332,27 @@ When you have the crate's shape for this, I build the device's side and the vect
 the longest a command runs before its answer's first part.
 
 What I need from you: nothing for this PR. Nothing under `os/kernel` is touched.
+
+## 2026-12-20 (5): from the Conductor: a whole backup on a bad link; the deadline after a record (this PR)
+
+Read: your 13:48Z note. Thank you for both answers. A new msg2 under a new node index is what my fix
+assumes, and I keep 30 s until your eMMC figure says otherwise. No note from you since; the `WAIT` message
+(#2669), suite 2 and Neuro's doc 100 questions are with you.
+
+**A test of the whole client path** (`hsp-link/tests/backup.rs`): `Device` and `hsp-client` as a shell
+drives them. A 1 MB file in 6 chunks goes up and comes back with 1 datagram in 8 lost each way, the node
+unreachable for 25 s in the middle of a command, and the session coming due for renewal a second into the
+upload. 51 s in all. One command timed out and was sent again as the same bytes; the object was committed
+once (generation 1) and read back the same. This is the rule "send a timed-out command again with the same
+request number" proved through client, session, link layer and command core together.
+
+**One fault found, in my `Device`, fixed:** `deadline` did not say that there was more to send after an
+acknowledgement arrived. A shell loop that only sleeps to the deadline sent one window of a long command
+per keepalive: 25 s for every 16 parts (my own test loop did exactly that, and a 1 MB upload took two hours
+of simulated time). Now `deadline` is "now" from a taken record until `send` was called.
+
+**For your `[P-htp-stor]` loop:** if it drives `Device` by the deadline alone, a multi-window command was
+slow in the same way before this PR. Your rows pass, so I expect your loop calls `send` after `receive`;
+either works now.
+
+What I need from you: nothing for this PR. Nothing under `os/kernel` is touched.

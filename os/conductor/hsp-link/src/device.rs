@@ -100,6 +100,9 @@ pub struct Device<'k> {
     old: Option<Remote<Channel>>,
     /// A command was answered on the session in use: it works, and the old one can be closed.
     proven: bool,
+    /// A record was taken since the last [`Device::send`]: there may be more to send now (an acknowledgement
+    /// opens the window for a command's next parts), so [`Device::deadline`] says "now".
+    heard: bool,
     /// The node said `WAIT` in the session in use and has answered no command since.
     pending: bool,
     opening: Option<Opening>,
@@ -113,7 +116,7 @@ pub struct Device<'k> {
 impl<'k> Device<'k> {
     /// `identity`: the device's enrolled key. `node`: the node's static keys, from pairing.
     pub fn new(identity: &'k KeyPair, node: &'k ResponderPub) -> Device<'k> {
-        Device { identity, node, current: None, ready: None, old: None, proven: false, pending: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
+        Device { identity, node, current: None, ready: None, old: None, proven: false, pending: false, heard: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
     }
 
     /// Whether a session is open that still seals: a command can begin.
@@ -226,6 +229,7 @@ impl<'k> Device<'k> {
         if out.len() < OUT_MAX {
             return Err(Error::Space);
         }
+        self.heard = false;
         self.take_ready();
         if self.wants_session(now) {
             self.open(now, entropy)?;
@@ -333,6 +337,7 @@ impl<'k> Device<'k> {
                     return Err(Error::NotOurs);
                 };
                 let r = session.as_mut().ok_or(Error::NotOurs)?.receive(now, d, answer, out).map_err(Error::Session)?;
+                self.heard = true;
                 match r.event {
                     Event::Answer { .. } if current => (self.proven, self.pending) = (true, false),
                     // The node ended this session and has wiped its keys: it is over here too, with the command
@@ -369,11 +374,16 @@ impl<'k> Device<'k> {
     }
 
     /// When to call [`Device::send`] again if nothing arrives: the command's wait, a keepalive, the
-    /// handshake's wait, or the time the next session is due.
+    /// handshake's wait, or the time the next session is due. After a record was taken it is "now" until
+    /// `send` has been called, so a shell that only follows this deadline still sends a command's next parts
+    /// when their acknowledgement arrives, and not at the next keepalive.
     pub fn deadline(&self, now: i64) -> i64 {
         let mut at = i64::MAX;
         if self.revoked {
             return at;
+        }
+        if self.heard {
+            return now;
         }
         if let Some(o) = &self.opening {
             at = at.min(if o.next.is_some() { now } else { o.hello.retry_at().map_or(o.again_at, |c| c.min(o.again_at)) });
