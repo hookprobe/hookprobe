@@ -336,10 +336,10 @@ storsvc = ["hal/storsvc", "arch-aarch64/storvol", "arch-aarch64/storwin", "dep:h
 # shipped): the Conductor's session layer (os/conductor/htp-wire: 8-byte outer header as associated data, sessions
 # found by receiver index, roaming) beside the kernel's own record layer, started from the keys of the kernel's
 # handshake. Gate [P-htp-rec] (HEQK_VALIDATE_FEATX=htpwire). The shipping record layer on UDP 7654 is untouched.
-htpwire = ["securechannel-selftest", "dep:htp-wire", "htpframe"]
+htpwire = ["securechannel-selftest", "dep:htp-wire", "htp-wire/pair", "htpframe"]
 # BENCH (QEMU only): storage inside HTP v2 sessions, the node's side put together (src/htpstor.rs), and the
 # journey gate [P-htp-stor] with the device's own library (hsp-link `connect`) against it.
-htpstor = ["storsvc", "htpwire", "hsp-link/connect"]
+htpstor = ["storsvc", "htpwire", "hsp-link/connect", "hsp-link/pairing"]
 # HTP v2's framing on the built record layer and handshake (securechannel::htp_hs, htp_rec), without the Conductor's
 # crate: what the host simulator also compiles. BENCH; pulled by `htpwire`, never shipped.
 htpframe = ["securechannel"]
