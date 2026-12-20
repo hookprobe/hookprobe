@@ -57,6 +57,7 @@ dependencies = [
  "hal",
  "hpsf",
  "hsp-core",
+ "hsp-link",
  "sha2",
 ]
 
@@ -92,6 +93,10 @@ dependencies = [
  "hsp-wire",
  "sha2",
 ]
+
+[[package]]
+name = "hsp-link"
+version = "0.0.26"
 
 [[package]]
 name = "hsp-wire"
