@@ -18,7 +18,7 @@ x25519-dalek = { version = "=3.0.0", default-features = false, features = ["stat
 sha2 = { version = "0.10", default-features = false }
 hmac = { version = "0.12", default-features = false }
 # 0.3.4: constant-time CBD sampling (0.3.3, RustCrypto/KEMs#386) + hardened equality/reduction/zeroization
-ml-kem = { version = "=0.3.7", default-features = false }
+ml-kem = { version = "=0.3.8", default-features = false }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
 
 [dev-dependencies]
