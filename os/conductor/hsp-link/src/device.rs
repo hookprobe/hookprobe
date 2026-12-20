@@ -28,6 +28,14 @@
 //! so the node's slot is free at once. It is a hint: nothing waits for it and nothing answers it, and an old
 //! session that can no longer seal is dropped without one. A `CLOSE` from the node ends the session it came
 //! in at once; the shell is handed the message ([`Event::Control`]) and reads why.
+//!
+//! **What follows a `CLOSE` from the node depends on its reason** (HomePods, #1815, 2026-12-20):
+//! - *revoked* (1): the device stops for good. Every session is dropped, no handshake is sent, and
+//!   [`Device::begin`] answers [`Error::Revoked`]. The node never accepts the key again, so a handshake could
+//!   only show the device on the network. The shell says "pair this device again"; [`Device::retry`] is for
+//!   the user who asks to try once more.
+//! - *shutdown* (2): the node is restarting. The next handshake begins after [`QUIET_MS`].
+//! - any other: the next handshake begins at once.
 use crate::connect::{self, Channel, Hello, HELLO_DATAGRAM_MAX};
 use crate::remote::{self, Event, Received, Remote, DATAGRAM_MAX};
 use htp_noise::entropy::EntropySource;
@@ -48,6 +56,8 @@ pub const OUT_MAX: usize = if DATAGRAM_MAX > HELLO_DATAGRAM_MAX { DATAGRAM_MAX }
 pub enum Error {
     /// No session is open: wait for [`Device::connected`].
     NotConnected,
+    /// The node revoked this device ([`Device::revoked`]): pair it again.
+    Revoked,
     /// The node did not answer a handshake in [`HELLO_TRIES`] sendings. Given once; the device begins another
     /// after [`QUIET_MS`]. A session that is still open goes on working until its end.
     NodeSilent,
@@ -88,12 +98,14 @@ pub struct Device<'k> {
     /// No new handshake before this.
     quiet_until: i64,
     sessions: u32,
+    /// The node said this device is revoked: nothing is sent until [`Device::retry`].
+    revoked: bool,
 }
 
 impl<'k> Device<'k> {
     /// `identity`: the device's enrolled key. `node`: the node's static keys, from pairing.
     pub fn new(identity: &'k KeyPair, node: &'k ResponderPub) -> Device<'k> {
-        Device { identity, node, current: None, ready: None, old: None, proven: false, opening: None, quiet_until: i64::MIN, sessions: 0 }
+        Device { identity, node, current: None, ready: None, old: None, proven: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
     }
 
     /// Whether a session is open that still seals: a command can begin.
@@ -104,6 +116,18 @@ impl<'k> Device<'k> {
     /// Whether a command is under way.
     pub fn busy(&self) -> bool {
         self.current.as_ref().is_some_and(Remote::busy)
+    }
+
+    /// Whether the node told this device, inside a session, that it is revoked. The device then sends nothing
+    /// by itself: the user pairs it again (a new `Device` with the keys from that pairing).
+    pub fn revoked(&self) -> bool {
+        self.revoked
+    }
+
+    /// The user asks to try once more after [`Device::revoked`]: handshakes begin again. A node that still
+    /// has the device revoked answers none of them ([`Error::NodeSilent`]).
+    pub fn retry(&mut self) {
+        self.revoked = false;
     }
 
     /// Sessions opened so far, the first included.
@@ -119,6 +143,9 @@ impl<'k> Device<'k> {
     /// Begin a command, as [`Remote::begin`]. It runs on the newest open session.
     pub fn begin(&mut self, message: usize, total: usize) -> Result<(), Error> {
         self.take_ready();
+        if self.revoked {
+            return Err(Error::Revoked);
+        }
         self.current.as_mut().ok_or(Error::NotConnected)?.begin(message, total).map_err(Error::Session)
     }
 
@@ -149,7 +176,7 @@ impl<'k> Device<'k> {
 
     /// Whether a handshake should begin now: there is no session that will go on, and none is being opened.
     fn wants_session(&self, now: i64) -> bool {
-        self.opening.is_none() && self.ready.is_none() && now >= self.quiet_until && self.current.as_ref().is_none_or(|c| c.session().renew_due(now))
+        !self.revoked && self.opening.is_none() && self.ready.is_none() && now >= self.quiet_until && self.current.as_ref().is_none_or(|c| c.session().renew_due(now))
     }
 
     fn open(&mut self, now: i64, entropy: &mut dyn EntropySource) -> Result<(), Error> {
@@ -295,10 +322,21 @@ impl<'k> Device<'k> {
                     Event::Answer { .. } if current => self.proven = true,
                     // The node ended this session and has wiped its keys: it is over here too, with the command
                     // that was under way on it. The record verified, so only the node can have said so.
-                    Event::Control(c) if matches!(Message::decode(c), Ok(Message::Close(_))) => {
-                        *session = None;
-                        self.take_ready();
-                    }
+                    Event::Control(c) => match Message::decode(c) {
+                        Ok(Message::Close(reason::REVOKED)) => {
+                            // Every session and the handshake under way: the node accepts none of them.
+                            (self.current, self.ready, self.old, self.opening) = (None, None, None, None);
+                            self.revoked = true;
+                        }
+                        Ok(Message::Close(why)) => {
+                            *session = None;
+                            self.take_ready();
+                            if why == reason::SHUTDOWN {
+                                self.quiet_until = now.saturating_add(QUIET_MS);
+                            }
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
                 Ok(r)
@@ -311,6 +349,9 @@ impl<'k> Device<'k> {
     /// handshake's wait, or the time the next session is due.
     pub fn deadline(&self, now: i64) -> i64 {
         let mut at = i64::MAX;
+        if self.revoked {
+            return at;
+        }
         if let Some(o) = &self.opening {
             at = at.min(if o.next.is_some() { now } else { o.hello.retry_at().map_or(o.again_at, |c| c.min(o.again_at)) });
         }
