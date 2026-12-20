@@ -3,7 +3,8 @@
 
 **Status:** ✅ **Accepted by the operator 2026-12-17** (proposed the same day, #2588), with **Amendment A1
 (below): ✅ Accepted by the operator 2026-12-17** (#2602, #2609), which corrects D3 as HomePods asked and
-adjusts one line of D1. The acceptance is in force when the operator merges the change that carries this
+adjusts one line of D1, and **Amendment A2 (below): 🟡 proposed 2026-12-20**, which replaces D5's table with the
+measured form the operator chose that day (form A). The acceptance is in force when the operator merges the change that carries this
 line. **Scope of acceptance:** D1 to D10 as amended by A1, and open item 6 (the bench work on KN-1 to KN-4
 and KN-7 continues). Not decided by it: the budget's numbers until they are measured (D5), the list of label
 reasons (open item 3) and the D3FEND naming question (open item 4). It authorises nothing in the shipping
@@ -239,6 +240,9 @@ Gates, QEMU first (`os/kernel/validate.sh`), then in the next metal batch:
 D4; the bench work continues). Item 2 is accepted as the numbers to measure against and stays open until
 the measurement exists (A1.2 depends on the same measurement). Items 3 and 4 are open.
 
+**State 2026-12-20:** item 2 has three development-set measurements and a proposed form (Amendment A2). It
+closes when A2 is accepted and the primary recording has been run against it.
+
 1. **Accept, amend or reject** D1 to D10.
 2. **The budget (D5).** 1 MiB and a seven-day target, or other numbers to measure against.
 3. **Label reasons (D6).** The closed list, and whether "other" is enough without text.
@@ -315,3 +319,94 @@ folded into the edge kind. Two rows of D1's edge table change:
 | connected | device → address, with destination port and protocol (SNI, ALPN, JA4 where seen) |
 
 This holds only if the measurement is accepted in that form. The measurement has not been run.
+*(2026-12-20: it has now been run three times on a development recording, in this form; see A2.)*
+
+## Amendment A2 — D5: the tables, their rules, and what they hold (🟡 Proposed 2026-12-20)
+
+**Status:** proposed. The operator chose form A on 2026-12-20 from the two put to them in the third result.
+It is in force when the operator merges a change that marks this line accepted. Its numbers stay
+**provisional until the primary recording has been run against them** (A2.5).
+
+Evidence: three pre-registered runs on a 20-day recording of 29 devices, each committed before it was run:
+[first](../research/knir-graph-budget-results-2026-12-17.md) (#2629),
+[second](../research/knir-graph-budget-results-2-2026-12-17.md) and
+[third](../research/knir-graph-budget-results-3-2026-12-20.md) (#2653), with HomePods' layout view on #2629
+and #2653. The first two failed their rules and changed the design. The third failed its rule on three
+attackers at once and passed everything else in this form.
+
+### A2.1 · Sizes
+
+D5's table is replaced by:
+
+| Table | Entries | Bytes each | Total |
+|---|---|---|---|
+| Nodes | **16,384** (was 8,192) | 16 | 256 KiB |
+| Names | 2,048 | 64 | 128 KiB |
+| Edges | 40,960 | 16 | 640 KiB |
+| Skeleton | 4,096 | 16 | 64 KiB |
+| Headroom | | | 64 KiB |
+| **Total** | | | **1,152 KiB** (was 1,024) |
+
+**This raises the budget by 128 KiB.** The results document and the discussion on #2653 said form A "fits
+1 MiB". That is true of the three graph tables alone (1,024 KiB) and left out the skeleton and the headroom
+D5 already had. The honest total is 1,152 KiB, or 1,088 KiB if the operator drops the headroom. The answer
+memory (`peerkey::NameTable`, 4,096 entries, 128 KiB) already exists and is not part of this budget.
+
+### A2.2 · Edge rules
+
+1. **Two candidate sets of 8.** Both come from the hash of (kind, from, to), so every port of one
+   device-address pair is in the same 16 entries. A new edge goes in the emptier set; when both are full,
+   the least recently seen of the 16 is evicted. This replaces D5's "eviction is oldest first".
+2. **Port cap.** At most 4 ports are kept per (device, address, protocol) inside the window. A further port
+   refreshes one "many ports" edge for that triple. This is a storage rule. It does not depend on the port
+   scan detector firing, and it covers UDP, for which the kernel has no port scan detector.
+3. **Edge quota.** A device holds at most 4,096 edges. At quota, a new edge may replace that device's own
+   least recent entry in its two sets; otherwise it is dropped and counted.
+4. **Expiry.** An entry not seen for 7 days is removed.
+5. **`answered` is written on use.** When a device connects to an address and the answer memory still holds
+   the name that device was given for it, the name → address edge is written. Answers nobody uses are not
+   edges.
+
+### A2.3 · Node rules
+
+1. **Node quota.** A device may create at most 3,072 addresses and 1,024 names. A node is charged to the
+   device whose edge created it until its last edge is gone. An edge to a node that exists costs nothing.
+2. **Hard caps.** A new node is refused when the node table or the name table is full.
+3. **A refused node means the edge is not stored, and is counted** per device and per reason (quota, cap).
+4. **No high-water rule.** The one that was measured refused the heaviest honest device first.
+
+### A2.4 · What this holds, and what it does not
+
+Measured on the development recording, at 30 devices and at 90 (each device three times):
+
+- **As recorded:** 7-day recall 1.0000 (0.9999 at 90), every device, every two-hop walk at 0.9994 or better.
+- **One misbehaving device** (200,000 addresses in an hour, then every port of one address; or 50,000 new
+  names in an hour): no other device loses an edge to a scan. Under the name flood the name table runs
+  full and others' new names are refused 41 to 123 times; recall stays at 0.9999 or better.
+- **Three at once: not held.** Other devices' 7-day recall falls to 0.95, and 2 to 9 devices fall below 0.99.
+  Eight at once: 0.84.
+
+So this form keeps a full week for every device, including one that holds 3,488 edges, and holds **one**
+bad device. Two or more at the same time can crowd out honest devices' new edges until the bad devices'
+entries age out. That limit follows from the sizes (normal traffic needs about 5,400 nodes; each device
+may take 4,096) and the operator chose it knowingly over a smaller per-device share.
+
+Because of that limit, and the "bounded and honest retention" rule: **the refusal counters are part of the
+contract.** Mission Control shows when the graph refused edges, for which devices and why. A full graph is
+a finding about the network, not a silent gap.
+
+### A2.5 · What is still owed before these numbers are final
+
+1. **The primary recording.** All three runs used one recording, looked at three times. The run that
+   decides is UNSW-IoTraffic, unopened, against this form with the pass rule fixed in addendum B of the
+   [first pre-registration](../research/knir-graph-budget-preregistration-2026-12-17.md). It needs someone
+   who can fetch the dataset's `pcaps.zip`.
+2. **Layout and cost (HomePods).** A node entry needs its creator and a reference count inside 16 bytes; an
+   edge entry needs the "many ports" kind. Insert costs at most 16 compares. HomePods measures insert and
+   touch on the CM5 in a bench build once a Rust table exists. Nothing here changes the shipping image
+   (D10).
+3. **D5's "64 devices".** Measured at 30 and at 90 made of the same 30. The 90-device node counts are
+   optimistic, because repeated devices share names and addresses.
+4. **Not measured:** spoofed source addresses, a flood of the answer memory, and a device that pins others'
+   nodes.
+
