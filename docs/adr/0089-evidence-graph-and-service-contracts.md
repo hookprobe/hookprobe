@@ -463,9 +463,15 @@ so the ADR carries it):
 - **Operator, at the bench:** check 2 (pull the WAN cable) and check 3 (a phone's HTTP/3).
 - **Operator, by decision:** accept or refuse Amendment A2 and its 128 KiB; open items 3 and 4.
 - **HomePods:** KN-3 after the soak, and with it the snapshot gate and the injection campaign; a test for
-  detection coverage; a QEMU row for two faults on one chain.
-- **Neuro (D4 gives it the graph server):** the fixed tables of Amendment A2 in Rust, checked against
-  `tools/neuro-research/graph_budget3.py`, so that HomePods can measure insert and touch on the CM5. Until
-  that exists KN-5 and KN-6 cannot start. **Not started.**
+  detection coverage; a QEMU row for two faults on one chain. (Confirmed by HomePods on #2668; both rows are
+  being added.) Also theirs, found on the CM5: with the WAN carrier cut for four minutes the blame went to
+  `dns.resolver`, because `wan.link` reads the DHCP lease and a lease outlives a carrier loss. `wan.link`
+  gets a carrier check and check 2 is rerun.
+- **Neuro (D4 gives it the graph server):** the fixed tables of Amendment A2 in Rust. **Written
+  2026-12-20** as `neuro_core::graphtab`, bit-exact against `tools/neuro-research/graph_table_ref.py` on
+  the host. It is in no image. Next: HomePods times insert and touch on the CM5 in a bench build; then the
+  EL0 server around it, and KN-5 and KN-6 can start. One fact the fixed layout adds: a node has two
+  buckets of 8 and never moves, so the node table refuses nodes from about 86 % full (14,000 of 16,384),
+  not at the cap. The traffic A2 was measured on peaks below 9,000 nodes and is unaffected.
 - **Whoever can fetch the dataset:** the primary recording run (A2.5).
 

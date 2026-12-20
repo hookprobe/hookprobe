@@ -16,6 +16,8 @@
 
 mod log2_lut;
 pub use log2_lut::LOG2_LUT;
+#[cfg(feature = "graphtab")]
+pub mod graphtab;
 pub mod peerkey;
 
 // ---- parameters (mirror dna_fixed.py) ------------------------------------------------------------------
