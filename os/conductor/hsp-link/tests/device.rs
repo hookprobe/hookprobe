@@ -230,12 +230,12 @@ fn a_close_from_the_node_ends_the_session_and_an_old_one_past_its_end_is_not_clo
     settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer).unwrap();
     assert_eq!(command(&mut node, &mut device, 10, &mut rng), Ok(true));
 
-    // The node ends the session (it restarts) while a command is under way. The device hands the message to
+    // The node ends the session (its 24-hour limit) while a command is under way. The device hands the message to
     // the shell, the session and its command are over, and the next call begins a handshake.
     let mut msg = [0u8; 256];
     let (n, _) = Client::new(1).storage_status(&mut msg).unwrap();
     device.begin(n, n).unwrap();
-    let mut close = node.close(20, 0, reason::SHUTDOWN);
+    let mut close = node.close(20, 0, reason::REHANDSHAKE);
     // A copy with one bit changed is no close: the session stays.
     let mut forged = close.clone();
     *forged.last_mut().unwrap() ^= 1;
@@ -243,7 +243,7 @@ fn a_close_from_the_node_ends_the_session_and_an_old_one_past_its_end_is_not_clo
     assert!(device.connected(20) && device.busy());
     let r = device.receive(20, &mut close, &mut answer, &mut out).unwrap();
     let Event::Control(c) = r.event else { panic!("the shell is told") };
-    assert_eq!(Message::decode(c), Ok(Message::Close(reason::SHUTDOWN)));
+    assert_eq!(Message::decode(c), Ok(Message::Close(reason::REHANDSHAKE)));
     assert!(!device.connected(20) && !device.busy() && device.session().is_none());
     assert_eq!(device.begin(n, n), Err(Error::NotConnected));
     assert_eq!(settle(&mut node, &mut device, 20, &mut rng, &[], &mut answer), Ok(None));
@@ -269,4 +269,59 @@ fn a_close_from_the_node_ends_the_session_and_an_old_one_past_its_end_is_not_clo
     assert_eq!(command(&mut node, &mut device, end + 10, &mut rng), Ok(true));
     assert_eq!(settle(&mut node, &mut device, end + 10, &mut rng, &[], &mut answer), Ok(None));
     assert!(node.closes == 0 && node.sessions[2].commands == 1);
+}
+
+#[test]
+fn a_revoked_device_stops_for_good_and_a_restarting_node_is_given_time() {
+    let (id, (mut node, keys)) = (identity(), enrolled());
+    let mut device = Device::new(&id, &keys);
+    let (mut rng, mut answer, mut out) = (Counter(3), vec![0u8; MSG_MAX + BULK], [0u8; OUT_MAX]);
+    settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer).unwrap();
+    assert_eq!(command(&mut node, &mut device, 10, &mut rng), Ok(true));
+
+    // The node restarts: the session is over, and the next handshake waits for the node to be back.
+    let mut close = node.close(20, 0, reason::SHUTDOWN);
+    device.receive(20, &mut close, &mut answer, &mut out).unwrap();
+    assert!(!device.connected(20) && !device.revoked());
+    assert_eq!((device.send(20, &mut rng, &[], &mut out), device.deadline(20)), (Ok(None), 20 + QUIET_MS));
+    let now = 20 + QUIET_MS;
+    assert_eq!(settle(&mut node, &mut device, now, &mut rng, &[], &mut answer), Ok(None));
+    assert!(device.connected(now) && device.sessions() == 2);
+
+    // Handshake again (the node's 24-hour limit): at once.
+    let mut close = node.close(now + 5, 1, reason::REHANDSHAKE);
+    device.receive(now + 5, &mut close, &mut answer, &mut out).unwrap();
+    assert_eq!(device.deadline(now + 5), now + 5);
+    assert_eq!(settle(&mut node, &mut device, now + 5, &mut rng, &[], &mut answer), Ok(None));
+    assert!(device.connected(now + 5) && device.sessions() == 3);
+
+    // Revoked, said inside the session while a command is under way and the next session is being opened.
+    let mut msg = [0u8; 256];
+    let (n, _) = Client::new(1).storage_status(&mut msg).unwrap();
+    device.begin(n, n).unwrap();
+    let renew_at = device.session().unwrap().session().renew_at();
+    assert!(matches!(device.send(renew_at, &mut rng, &msg[..n], &mut out), Ok(Some(_))), "a handshake is under way");
+    (node.enrolled, node.hellos) = (Some([0xee; 32]), 0);
+    let mut close = node.close(renew_at, 2, reason::REVOKED);
+    let r = device.receive(renew_at, &mut close, &mut answer, &mut out).unwrap();
+    let Event::Control(c) = r.event else { panic!("the shell is told") };
+    assert_eq!(Message::decode(c), Ok(Message::Close(reason::REVOKED)));
+    assert!(device.revoked() && !device.connected(renew_at) && !device.busy() && device.session().is_none());
+    assert_eq!(device.begin(n, n), Err(Error::Revoked));
+    // Nothing leaves the device, now or a day later, and it asks for no timer.
+    for at in [renew_at, renew_at + QUIET_MS, renew_at + connect::SESSION_MS] {
+        assert_eq!((device.send(at, &mut rng, &[], &mut out), device.deadline(at)), (Ok(None), i64::MAX));
+    }
+    assert_eq!(node.hellos, 0);
+
+    // The user asks to try once more: handshakes go out, the node answers none, and the device says so.
+    device.retry();
+    let mut at = renew_at + connect::SESSION_MS;
+    let end = loop {
+        match settle(&mut node, &mut device, at, &mut rng, &[], &mut answer) {
+            Ok(_) => at = device.deadline(at),
+            Err(e) => break e,
+        }
+    };
+    assert!(end == Error::NodeSilent && node.hellos == 15 && !device.connected(at) && !device.revoked());
 }

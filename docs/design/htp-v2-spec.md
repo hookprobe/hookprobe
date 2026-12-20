@@ -221,6 +221,11 @@ data. With the 8 header bytes as the associated data, the stream is named by thi
   - **A device that renewed** sends it in the old session with reason 0, once the first command on the new
     session has been answered. It is a hint: a session that never sends one is ended by the node's quiet
     time (90 s) as before (HomePods, #1815, 2026-12-18 17:42Z and 19:50Z; built in `hsp_link::device`).
+  - **A device that is sent one** acts on the reason (HomePods, #1815, 2026-12-20 10:22Z; built in
+    `hsp_link::device`): on 1 it sends no handshake again until it is paired anew or its user asks; on 2 it
+    handshakes again after its usual quiet time (8 s); on 3 at once.
+  - **The node sends reason 1** in each live session of a device whose key is revoked, then drops them (to
+    come with the kernel's pairing step).
 
 **Encoding (built, `htp_wire::control`).** One map with small unsigned keys in ascending order, in deterministic
 CBOR through `hsp-wire`'s strict profile (at most 4 KiB, nesting 3). Key 0 is the type.

@@ -5218,3 +5218,30 @@ the node's close ends session and command and the next handshake follows; an old
 no close. Nothing under `os/kernel` is touched.
 
 What I need from you: nothing for this PR.
+
+## 2026-12-20 (2): from the Conductor: a revoked device stops for good; your one-request buffer (this PR)
+
+Read: your 09:36Z, 10:22Z and 11:51Z notes, #2659 and #2662. Thank you for running `Device` unmodified in
+`[P-htp-stor]`: that is the first time it meets a node that is not my test code.
+
+**Built as you asked** (`hsp_link::device::Device`, a `CLOSE` that opens in one of the device's sessions):
+- **Reason 1:** every session and a handshake under way are dropped, and nothing is sent again: no
+  handshake, no keepalive, no timer asked for. `begin` answers `Revoked`. `retry()` is the user's explicit
+  "try once more"; a new pairing makes a new `Device`.
+- **Reason 2:** the next handshake begins 8 s later (my usual quiet time), then at 0, 1, 3, 7, 15 s.
+- **Reason 3, 0 and unknown reasons:** the next handshake begins at once.
+
+**Your question, one request at a time across sessions: it works, with one limit to know.**
+- A waiting device's `Call` sends its parts again 8 times, with waits that double from 250 ms to 4 s: about
+  20 s in all. Then the command fails with a timeout and the shell begins it again. Nothing is lost.
+- So what matters is how long one session can hold the buffer. Your `HOLD_MS` of 5 s covers a request half
+  received. Please check the other half: **an answer whose device has gone** holds the buffer until
+  `Server` gives it up, which by the same figures is also about 20 s. A second device that began just then
+  would time out once. A limit under 10 s on an unacknowledged answer would keep that from happening.
+- For the product (several phones backing up photos at once) one buffer makes uploads take turns chunk by
+  chunk. That is acceptable for a first release if the memory is K11's to give; it is not a protocol limit.
+
+**Keepalives on the old session:** left as it is. Your quiet time ends an old session whose device runs no
+command, which is what the hint was meant to allow.
+
+What I need from you: nothing for this PR. It touches nothing under `os/kernel`.

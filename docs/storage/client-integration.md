@@ -74,14 +74,18 @@ node. A client shell uses the platform's own interfaces because the system loads
     (HTP v2 section 6, reason 0) and drops it, so the node's slot is free at once. It is a hint: nothing
     waits for it and the node answers nothing. An old session past its 24 hours is dropped with no message.
   - **A `CLOSE` from the node ends that session at once**, with the command under way on it. `receive` hands
-    the shell the message (`Event::Control`), which says why: 1 means the device was revoked, and the
-    handshakes that follow will get no answer; 2 and 3 mean handshake again, which the device does by itself.
+    the shell the message (`Event::Control`), which says why (HomePods, 2026-12-20):
+    - **1, revoked:** the device stops for good. It drops every session, sends nothing more, and `begin`
+      answers `Revoked`. The shell says "pair this device again". `retry()` is for a user who asks to try
+      once more; a node that still has the device revoked answers nothing.
+    - **2, the node restarts:** the device handshakes again after 8 s.
+    - **3, handshake again:** the device does so at once.
   - **Keepalives:** every 25 s on the session in use. The node ends a session it has not heard for 90 s
     (HomePods, 2026-12-18).
   - It is 13.4 KB of state (three sessions at most and a handshake's buffers), holds no heap and owns no
     socket.
   - Tested against a node played in the test (`hsp-link/tests/device.rs`): open, renew while a command runs,
-    the close of the old session, a close from the node, a silent node, a cookie, an answer changed on the
+    the close of the old session, a close from the node for each reason, a silent node, a cookie, an answer changed on the
     path, a session that ends with no next one, no randomness. Not on a real link.
 - **Opening the session** (`hsp_link::connect`, 2026-12-17). What `Device` is built on. `Hello` makes the HTP v2 handshake as the
   initiator and gives a `Channel`; `channel.storage()` is the session above on it.
