@@ -74,7 +74,9 @@ those cells pass all three criteria. The full figures per arm are in the result 
    walk at 90 devices. It did not: it evicted 57,311 answers before their 24 hours were up (3,638 at 30
    devices), and walk recall is still 0.9994. A device connects within moments of the answer, before the
    entry is pushed out. My prediction was wrong; no request against `os/neuro` follows from this run.
-5. **The edge table is still not the bound:** at most 32,225 of 40,960 entries used, in the worst variant.
+5. **The edge table is still not the bound:** at most 34,258 of 40,960 entries used, in the worst variant.
+6. **More name room alone does not help three attackers.** 16,384 / 4,096 does worse on both3 than
+   16,384 / 2,048 (0.84 against 0.95), because the extra names it admits fill the shared node cap.
 
 ## both8 (reported, not judged)
 
