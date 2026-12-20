@@ -9,6 +9,7 @@ use hsp_link::device::{Device, Error, HELLO_TRIES, OUT_MAX, QUIET_MS};
 use hsp_link::remote::{self, Event};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::ResponderPub;
+use htp_wire::control::{reason, Message};
 
 mod common;
 use common::{node, Counter, Node, BULK, MSG_MAX};
@@ -95,8 +96,17 @@ fn the_device_opens_renews_and_moves_between_commands_by_itself() {
     let (message, _) = settle(&mut node, &mut device, renew_at, &mut rng, &msg[..n], &mut answer).unwrap().expect("the answer");
     assert!(hsp_client::status(&answer[..message], request).is_ok());
     assert_eq!((device.sessions(), node.sessions.len(), node.sessions[0].commands, node.sessions[1].commands), (2, 2, 2, 0));
+    // The old session stays open at the node until the new one has answered a command: an idle device says
+    // nothing yet.
+    assert_eq!(settle(&mut node, &mut device, renew_at + 5, &mut rng, &[], &mut answer), Ok(None));
+    assert!(node.closes == 0 && !node.sessions[0].closed);
     assert_eq!(command(&mut node, &mut device, renew_at + 10, &mut rng), Ok(true));
     assert_eq!((node.sessions[0].commands, node.sessions[1].commands), (2, 1));
+    // Now it is told, once, inside the old session, and nothing was answered to it.
+    assert_eq!(settle(&mut node, &mut device, renew_at + 10, &mut rng, &[], &mut answer), Ok(None));
+    assert!(node.closes == 1 && node.sessions[0].closed && !node.sessions[1].closed);
+    assert_eq!(command(&mut node, &mut device, renew_at + 15, &mut rng), Ok(true));
+    assert_eq!(node.closes, 1);
     let second = device.session().unwrap().session().indices();
     assert!(second.0 != first.0 && second.1 != first.1 && node.dropped == 0);
 
@@ -210,4 +220,53 @@ fn a_session_that_ends_with_no_next_one_ends_the_command_once() {
     assert_eq!(fresh.send(0, &mut Dry, &[], &mut out), Err(Error::Connect(connect::Error::Entropy(EntropyError::Unavailable))));
     assert_eq!(fresh.send(1, &mut Dry, &[], &mut out), Ok(None));
     println!("Device is {} bytes", std::mem::size_of::<Device>());
+}
+
+#[test]
+fn a_close_from_the_node_ends_the_session_and_an_old_one_past_its_end_is_not_closed() {
+    let (id, (mut node, keys)) = (identity(), enrolled());
+    let mut device = Device::new(&id, &keys);
+    let (mut rng, mut answer, mut out) = (Counter(3), vec![0u8; MSG_MAX + BULK], [0u8; OUT_MAX]);
+    settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer).unwrap();
+    assert_eq!(command(&mut node, &mut device, 10, &mut rng), Ok(true));
+
+    // The node ends the session (it restarts) while a command is under way. The device hands the message to
+    // the shell, the session and its command are over, and the next call begins a handshake.
+    let mut msg = [0u8; 256];
+    let (n, _) = Client::new(1).storage_status(&mut msg).unwrap();
+    device.begin(n, n).unwrap();
+    let mut close = node.close(20, 0, reason::SHUTDOWN);
+    // A copy with one bit changed is no close: the session stays.
+    let mut forged = close.clone();
+    *forged.last_mut().unwrap() ^= 1;
+    assert!(matches!(device.receive(20, &mut forged, &mut answer, &mut out), Err(Error::Session(_))));
+    assert!(device.connected(20) && device.busy());
+    let r = device.receive(20, &mut close, &mut answer, &mut out).unwrap();
+    let Event::Control(c) = r.event else { panic!("the shell is told") };
+    assert_eq!(Message::decode(c), Ok(Message::Close(reason::SHUTDOWN)));
+    assert!(!device.connected(20) && !device.busy() && device.session().is_none());
+    assert_eq!(device.begin(n, n), Err(Error::NotConnected));
+    assert_eq!(settle(&mut node, &mut device, 20, &mut rng, &[], &mut answer), Ok(None));
+    assert!(device.connected(20) && (device.sessions(), node.sessions.len(), node.closes) == (2, 2, 0));
+    assert_eq!(command(&mut node, &mut device, 30, &mut rng), Ok(true));
+
+    // Renewal with no command after it: the old session reaches its end unproven and is dropped with no
+    // message, since it can seal none.
+    let renew_at = device.session().unwrap().session().renew_at();
+    let mut now = 30;
+    while device.deadline(now) < renew_at {
+        now = device.deadline(now);
+        settle(&mut node, &mut device, now, &mut rng, &[], &mut answer).unwrap();
+    }
+    settle(&mut node, &mut device, renew_at, &mut rng, &[], &mut answer).unwrap();
+    assert_eq!((device.sessions(), node.sessions.len()), (3, 3));
+    let end = renew_at + connect::SESSION_MS - connect::RENEW_MS;
+    let mut now = renew_at;
+    while now < end {
+        now = device.deadline(now).min(end);
+        settle(&mut node, &mut device, now, &mut rng, &[], &mut answer).unwrap();
+    }
+    assert_eq!(command(&mut node, &mut device, end + 10, &mut rng), Ok(true));
+    assert_eq!(settle(&mut node, &mut device, end + 10, &mut rng, &[], &mut answer), Ok(None));
+    assert!(node.closes == 0 && node.sessions[2].commands == 1);
 }

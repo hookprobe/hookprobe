@@ -217,6 +217,10 @@ data. With the 8 header bytes as the associated data, the stream is named by thi
 - `PATH`: the device says its address changed. Nothing is needed for a change to take effect (section 7). This
   message only lets the node log it.
 - `CLOSE`: either side ends the session. Its keys are wiped.
+  - It is valid only as a sealed record of the session it ends, and it is answered with nothing.
+  - **A device that renewed** sends it in the old session with reason 0, once the first command on the new
+    session has been answered. It is a hint: a session that never sends one is ended by the node's quiet
+    time (90 s) as before (HomePods, #1815, 2026-12-18 17:42Z and 19:50Z; built in `hsp_link::device`).
 
 **Encoding (built, `htp_wire::control`).** One map with small unsigned keys in ascending order, in deterministic
 CBOR through `hsp-wire`'s strict profile (at most 4 KiB, nesting 3). Key 0 is the type.
