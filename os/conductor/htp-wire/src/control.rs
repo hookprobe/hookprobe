@@ -9,6 +9,7 @@
 //! | 1 | `CONFIG` (node to device) | 1 IPv6 address, 2 IPv4 address (each `[bytes, prefix]`); 3 DNS servers (array of bytes, at most 4); 4 routes (array of `[bytes, prefix]`, at most 32); 5 MTU; 6 full tunnel (bool) |
 //! | 2 | `PATH` (device to node) | none: the address change already took effect on a verified record; this only lets the node log it |
 //! | 3 | `CLOSE` (either side) | 1 reason |
+//! | 4 | `WAIT` (node to device) | 1 what for |
 //!
 //! An address is 4 or 16 bytes. A key this version does not know is refused, not skipped: the protocol is not
 //! frozen, and a peer that sends one is talking a newer version than this side.
@@ -99,6 +100,16 @@ pub enum Message {
     Config(Config),
     Path,
     Close(u64),
+    /// The session is open, but the node does not serve the device yet ([`wait`]).
+    Wait(u64),
+}
+
+/// What a device waits for (`WAIT` key 1).
+pub mod wait {
+    /// The owner has not confirmed this device in Mission Control yet. The node refuses its storage commands
+    /// until then. If the owner declines, or does not answer in time, the node sends `CLOSE` with
+    /// [`super::reason::REVOKED`].
+    pub const OWNER: u64 = 0;
 }
 
 /// Why a session closed (`CLOSE` key 1).
@@ -183,6 +194,10 @@ impl Message {
                 (Some(Item::Uint(1)), Some(Item::Uint(why))) => Some(Message::Close(why)),
                 _ => None,
             },
+            Some(Item::Uint(4)) if n == 2 => match (r.next_item(), r.next_item()) {
+                (Some(Item::Uint(1)), Some(Item::Uint(what))) => Some(Message::Wait(what)),
+                _ => None,
+            },
             _ => None,
         };
         m.ok_or(Error::Invalid)
@@ -249,6 +264,13 @@ impl Message {
                 w.uint(3);
                 w.uint(1);
                 w.uint(*why);
+            }
+            Message::Wait(what) => {
+                w.map(2);
+                w.uint(0);
+                w.uint(4);
+                w.uint(1);
+                w.uint(*what);
             }
         }
         w.finish().map(<[u8]>::len).map_err(|e| if e == hsp_wire::Error::Full { Error::Full } else { Error::Cbor(e) })

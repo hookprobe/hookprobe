@@ -82,6 +82,10 @@ node. A client shell uses the platform's own interfaces because the system loads
     - **3, handshake again:** the device does so at once.
   - **Keepalives:** every 25 s on the session in use. The node ends a session it has not heard for 90 s
     (HomePods, 2026-12-18).
+  - **A newly paired device waits for the owner** (2026-12-20). Until the owner confirms it in Mission
+    Control, the node answers its commands with `WAIT`. `pending()` is then true and a command under way
+    ends at once. Show "confirm this device on your HookProbe" and try a status command every few seconds;
+    the first answer ends the waiting. If the owner declines, the node's `CLOSE` says revoked.
   - **A command ends, always** (2026-12-20). If the node stops acknowledging the request, the command
     fails with a timeout after about 20 s. If the node took the whole request and then sends nothing for
     30 s (it lost power), the command fails with the same timeout. The session stays. Send the command again
@@ -102,7 +106,8 @@ node. A client shell uses the platform's own interfaces because the system loads
   - Tested against a node played in the test (`hsp-link/tests/device.rs`): open, renew while a command runs,
     the close of the old session, a close from the node for each reason, a silent node, a cookie, an answer changed on the
     path, a session that ends with no next one, no randomness, a link that loses 1 in 16, 1 in 8 and 1 in 4
-    datagrams, an answer that lost a datagram, a node that takes a request and says nothing. Not on a real
+    datagrams, an answer that lost a datagram, a node that takes a request and says nothing, a device the owner has not
+    confirmed. Not on a real
     link.
 - **Opening the session** (`hsp_link::connect`, 2026-12-17). What `Device` is built on. `Hello` makes the HTP v2 handshake as the
   initiator and gives a `Channel`; `channel.storage()` is the session above on it.

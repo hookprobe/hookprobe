@@ -29,6 +29,12 @@
 //! session that can no longer seal is dropped without one. A `CLOSE` from the node ends the session it came
 //! in at once; the shell is handed the message ([`Event::Control`]) and reads why.
 //!
+//! **A device the owner has not confirmed yet** (a first session after pairing) is told `WAIT` by the node
+//! (specification sections 6 and 8). [`Device::pending`] is then true and a command under way is over at
+//! once, with no wait for a timeout; the shell is handed the message. The shell shows "confirm this device on
+//! your HookProbe" and tries a small command every few seconds: the first answer ends the waiting. If the
+//! owner declines, the node's `CLOSE` says revoked.
+//!
 //! **What follows a `CLOSE` from the node depends on its reason** (HomePods, #1815, 2026-12-20):
 //! - *revoked* (1): the device stops for good. Every session is dropped, no handshake is sent, and
 //!   [`Device::begin`] answers [`Error::Revoked`]. The node never accepts the key again, so a handshake could
@@ -94,6 +100,8 @@ pub struct Device<'k> {
     old: Option<Remote<Channel>>,
     /// A command was answered on the session in use: it works, and the old one can be closed.
     proven: bool,
+    /// The node said `WAIT` in the session in use and has answered no command since.
+    pending: bool,
     opening: Option<Opening>,
     /// No new handshake before this.
     quiet_until: i64,
@@ -105,7 +113,7 @@ pub struct Device<'k> {
 impl<'k> Device<'k> {
     /// `identity`: the device's enrolled key. `node`: the node's static keys, from pairing.
     pub fn new(identity: &'k KeyPair, node: &'k ResponderPub) -> Device<'k> {
-        Device { identity, node, current: None, ready: None, old: None, proven: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
+        Device { identity, node, current: None, ready: None, old: None, proven: false, pending: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
     }
 
     /// Whether a session is open that still seals: a command can begin.
@@ -116,6 +124,12 @@ impl<'k> Device<'k> {
     /// Whether a command is under way.
     pub fn busy(&self) -> bool {
         self.current.as_ref().is_some_and(Remote::busy)
+    }
+
+    /// Whether the node said it does not serve this device yet (`WAIT`: the owner has not confirmed it) and
+    /// has answered no command since. A command begun now is ended by the node's next `WAIT`.
+    pub fn pending(&self) -> bool {
+        self.pending
     }
 
     /// Whether the node told this device, inside a session, that it is revoked. The device then sends nothing
@@ -170,7 +184,7 @@ impl<'k> Device<'k> {
             // The old session is kept until the new one has answered a command; then the node is told
             // ([`Device::send`]). One that was itself still waiting to be closed is dropped here, keys wiped.
             self.old = self.current.take();
-            (self.current, self.proven) = (self.ready.take(), false);
+            (self.current, self.proven, self.pending) = (self.ready.take(), false, false);
         }
     }
 
@@ -320,14 +334,22 @@ impl<'k> Device<'k> {
                 };
                 let r = session.as_mut().ok_or(Error::NotOurs)?.receive(now, d, answer, out).map_err(Error::Session)?;
                 match r.event {
-                    Event::Answer { .. } if current => self.proven = true,
+                    Event::Answer { .. } if current => (self.proven, self.pending) = (true, false),
                     // The node ended this session and has wiped its keys: it is over here too, with the command
                     // that was under way on it. The record verified, so only the node can have said so.
                     Event::Control(c) => match Message::decode(c) {
                         Ok(Message::Close(reason::REVOKED)) => {
                             // Every session and the handshake under way: the node accepts none of them.
                             (self.current, self.ready, self.old, self.opening) = (None, None, None, None);
-                            self.revoked = true;
+                            (self.revoked, self.pending) = (true, false);
+                        }
+                        // Not served yet. The command under way will get no answer: it is over now, not after
+                        // a timeout. The session stays.
+                        Ok(Message::Wait(_)) if current => {
+                            if let Some(s) = session {
+                                s.abandon();
+                            }
+                            self.pending = true;
                         }
                         Ok(Message::Close(why)) => {
                             *session = None;
