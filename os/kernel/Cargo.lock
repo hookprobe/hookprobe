@@ -405,6 +405,10 @@ name = "heqk-worker"
 version = "0.0.26"
 
 [[package]]
+name = "hsp-link"
+version = "0.0.26"
+
+[[package]]
 name = "hsp-wire"
 version = "0.0.26"
 
@@ -490,6 +494,7 @@ dependencies = [
  "conductor-worker",
  "ed25519-compact",
  "hal",
+ "hsp-link",
  "hsp-wire",
  "htp-noise",
  "htp-wire",

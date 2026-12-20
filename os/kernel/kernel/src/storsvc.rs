@@ -113,6 +113,9 @@ struct Host {
     start: bool,
     rx: [RxPkt; RX_SLOTS],
     nrx: usize,
+    /// Storage frames the service answered into HTP v2 sessions, for the caller's channel to seal (`take_session_frames`).
+    sout: [RxPkt; TX_SLOTS],
+    nsout: usize,
     done: [(u32, u32); REQ_MAX],
     ndone: usize,
     deadline: u64,
@@ -140,6 +143,8 @@ static mut HOST: Host = Host {
     start: true,
     rx: [RX0; RX_SLOTS],
     nrx: 0,
+    sout: [RX0; TX_SLOTS],
+    nsout: 0,
     done: [(0, 0); REQ_MAX],
     ndone: 0,
     deadline: NO_DEADLINE,
@@ -348,6 +353,36 @@ pub fn on_frame(frame: &[u8], our_ip: &[u8; 4], iface: u8, now_ms: u64) -> bool 
     true
 }
 
+/// A storage frame of an HTP v2 session (`htpnode`): the plaintext of a `0x03` record, from the device whose key
+/// the session's handshake proved (`device`: the kernel's number for that key). True if it was queued. There is no
+/// address and no peer table: the service's answer goes back into the same session, or nowhere.
+pub fn on_session(device: u64, slot: u8, gen: u32, frame: &[u8]) -> bool {
+    let h = host();
+    if h.nrx == RX_SLOTS || frame.is_empty() || frame.len() > PKT_MAX {
+        h.st.rx_dropped = h.st.rx_dropped.wrapping_add(1);
+        return false;
+    }
+    let p = &mut h.rx[h.nrx];
+    p.d = Dgram::session(device, slot, gen, frame.len() as u16);
+    p.data[..frame.len()].copy_from_slice(frame);
+    h.nrx += 1;
+    h.st.rx = h.st.rx.wrapping_add(1);
+    true
+}
+
+/// The storage frames the service answered into sessions since the last call: `f(slot, gen, frame)` for each, in
+/// order. The caller seals each into its session (`htpnode::Node::send_storage`); one whose session ended is lost,
+/// and the device's link layer sends its request again.
+pub fn take_session_frames(f: &mut dyn FnMut(u8, u32, &[u8])) {
+    let h = host();
+    let n = core::mem::take(&mut h.nsout);
+    for p in &h.sout[..n] {
+        if let Some((_, slot, gen)) = p.d.as_session() {
+            f(slot, gen, &p.data[..p.d.len as usize]);
+        }
+    }
+}
+
 /// Tell the service's host what the wall time is at loop time `now_ms`, and whether the network time source set
 /// it (`synced`). The serving loop calls this when its clock is set or stepped.
 pub fn set_wall(epoch_ms: u64, now_ms: u64, synced: bool) {
@@ -502,6 +537,19 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
             h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1);
             continue;
         };
+        if d.as_session().is_some() {
+            // into an HTP v2 session: queued for the caller's channel, which seals it (or drops it if the session ended)
+            if h.nsout == TX_SLOTS {
+                h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1);
+                continue;
+            }
+            let p = &mut h.sout[h.nsout];
+            p.d = d;
+            s.copy_out(tx_slot(i), &mut p.data[..d.len as usize]);
+            h.nsout += 1;
+            h.st.tx = h.st.tx.wrapping_add(1);
+            continue;
+        }
         if d.v6 {
             // IPv6: the same rule (only a peer that wrote), answered from the address that peer wrote to
             let Some((mac, local)) = h.peers.lookup6(&d.addr, d.port, d.iface, now_ms / 1000) else {
@@ -1557,6 +1605,29 @@ fn raw_ask<V: Volume>(vol: &mut V, pl: &[u8], now: u64, ans: &mut [u8; PKT_MAX])
     len
 }
 
+// The value under `key` in an HSP answer's map `top` (5: the payload, 7: the error).
+fn field<'a>(ans: &'a [u8], top: u64, key: u64) -> Option<hsp_wire::Item<'a>> {
+    let mut r = hsp_wire::Reader::new(ans, &hsp_wire::Limits::CONTROL).ok()?;
+    let Some(hsp_wire::Item::Map(n)) = r.next_item() else { return None };
+    for _ in 0..n {
+        let Some(hsp_wire::Item::Uint(k)) = r.next_item() else { return None };
+        if k != top {
+            r.skip()?;
+            continue;
+        }
+        let Some(hsp_wire::Item::Map(m)) = r.next_item() else { return None };
+        for _ in 0..m {
+            let Some(hsp_wire::Item::Uint(f)) = r.next_item() else { return None };
+            if f == key {
+                return r.next_item();
+            }
+            r.skip()?;
+        }
+        return None;
+    }
+    None
+}
+
 /// `[P-stor-hsp]` — the HSP command core (`os/conductor/hsp-core`) behind the service's datagrams: the whole
 /// path, client datagram to disk, with a TEST identity (there is no session layer, so no authentication).
 pub fn hsp_selftest() -> bool {
@@ -1599,28 +1670,6 @@ pub fn hsp_selftest() -> bool {
         r[..got - 9].copy_from_slice(&a[9..got]);
         (st, dl, r, got - 9)
     };
-    // The value under `key` in the answer's map `top` (5: the payload, 7: the error).
-    fn field<'a>(ans: &'a [u8], top: u64, key: u64) -> Option<Item<'a>> {
-        let mut r = Reader::new(ans, &Limits::CONTROL).ok()?;
-        let Some(Item::Map(n)) = r.next_item() else { return None };
-        for _ in 0..n {
-            let Some(Item::Uint(k)) = r.next_item() else { return None };
-            if k != top {
-                r.skip()?;
-                continue;
-            }
-            let Some(Item::Map(m)) = r.next_item() else { return None };
-            for _ in 0..m {
-                let Some(Item::Uint(f)) = r.next_item() else { return None };
-                if f == key {
-                    return r.next_item();
-                }
-                r.skip()?;
-            }
-            return None;
-        }
-        None
-    }
     let uint = |a: &([u8; PKT_MAX], usize), top: u64, key: u64| match field(&a.0[..a.1], top, key) {
         Some(Item::Uint(v)) => Some(v),
         _ => None,
@@ -2330,6 +2379,199 @@ impl Counted for EmmcVol {
     fn counts(&self) -> (u32, u32, u32) {
         (self.writes, self.flushes, 0)
     }
+}
+
+/// The device's and the answer's buffers of `session_selftest` (a request or answer is up to `STREAM_MAX`).
+static mut SESSION_BUFS: ([u8; hsp_link::STREAM_MAX], [u8; hsp_link::STREAM_MAX]) = ([0; hsp_link::STREAM_MAX], [0; hsp_link::STREAM_MAX]);
+
+/// `[P-stor-session]` — HSP inside HTP v2 sessions (spec section 11; K7 after ADR 0078 amendment 1). The kernel
+/// hands the service each storage frame with its session and the device the session's handshake proved
+/// (`on_session`); the service runs HSP's link layer, one `hsp_link::Server` for each session, and runs a whole
+/// request as that device; its frames come back for the same session only (`take_session_frames`). Here a
+/// device's own end of the link (`hsp_link::Call`) drives the real service: a put begun, two chunks sent in parts
+/// (one with every fifth frame lost on the way), the commit, both chunks read back in parts byte for byte, from
+/// a second session of another device and from a new session in the first one's slot.
+pub fn session_selftest() -> bool {
+    use hsp_link::{Call, Path, ACK, FRAME_MAX};
+    use hsp_wire::{Item, Writer};
+    const NS: u64 = 1;
+    const OBJECT: u64 = 9;
+    const DEV: u64 = 0xD1CE_0001;
+    const DEV2: u64 = 0xD1CE_0002;
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
+    let clock = core::cell::Cell::new(9_000_000u64);
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(&mut vol, b"P", clock.get());
+    let fmt = engine_ask(&mut vol, b"f", clock.get());
+    let none = |_: u8| None;
+    let rx0 = stats().rx_dropped;
+    // One command from `dev` in session `slot`/`gen` as exchange `exchange`: the message `{0: 1, 1: kind,
+    // 2: request, 3: ns, 5: fields}` then `bulk` bytes of `bulk_byte(i)`, every `lose`th frame from the device
+    // lost (0: none). The answer's (message length, total) in `ans`.
+    let mut request = 0u64;
+    let (sent_frames, lost) = (core::cell::Cell::new(0u32), core::cell::Cell::new(0u32));
+    let mut run = |vol: &mut RamVol, dev: u64, slot: u8, gen: u32, exchange: u32, kind: u64, bulk: usize, bulk_byte: &dyn Fn(usize) -> u8, lose: u32, fields: &mut dyn FnMut(&mut Writer<'_>)| -> Option<(usize, usize)> {
+        request += 1;
+        // SAFETY: core 0, the boot self-tests; nothing else uses these buffers, and no reference outlives this call.
+        let (req, ans) = unsafe { &mut *core::ptr::addr_of_mut!(SESSION_BUFS) };
+        let m = {
+            let mut w = Writer::new(&mut req[..]);
+            w.map(5);
+            for (k, v) in [(0, 1), (1, kind), (2, request), (3, NS)] {
+                w.uint(k);
+                w.uint(v);
+            }
+            w.uint(5);
+            fields(&mut w);
+            w.finish().map_or(0, |b| b.len())
+        };
+        for (i, b) in req[m..m + bulk].iter_mut().enumerate() {
+            *b = bulk_byte(i);
+        }
+        let mut call = Call::new(exchange, m, m + bulk, Path::default()).ok()?;
+        let mut f = [0u8; FRAME_MAX];
+        let mut back = [[0u8; FRAME_MAX]; TX_SLOTS];
+        let mut back_len = [0usize; TX_SLOTS];
+        let mut reply = [0u8; ACK];
+        let give = |vol: &mut RamVol, frame: &[u8]| {
+            if !on_session(dev, slot, gen, frame) {
+                let _ = poll(clock.get(), Some(&mut *vol), &none, &mut |_, _| true);
+                let _ = on_session(dev, slot, gen, frame);
+            }
+        };
+        for _ in 0..6000 {
+            let now = clock.get() as i64;
+            while let Ok(Some(n)) = call.poll(now, &req[..m + bulk], &mut f) {
+                sent_frames.set(sent_frames.get() + 1);
+                if lose != 0 && sent_frames.get() % lose == 0 {
+                    lost.set(lost.get() + 1);
+                    continue;
+                }
+                give(vol, &f[..n]);
+            }
+            let _ = poll(clock.get(), Some(&mut *vol), &none, &mut |_, _| true);
+            let mut nb = 0usize;
+            take_session_frames(&mut |s, g, fr| {
+                if s == slot && g == gen && nb < TX_SLOTS {
+                    back[nb][..fr.len()].copy_from_slice(fr);
+                    back_len[nb] = fr.len();
+                    nb += 1;
+                }
+            });
+            let mut whole = None;
+            for k in 0..nb {
+                if let Ok(t) = call.receive(now, &back[k][..back_len[k]], &mut ans[..], &mut reply) {
+                    if t.reply_len > 0 {
+                        give(vol, &reply[..t.reply_len]);
+                    }
+                    whole = whole.or(t.whole);
+                }
+            }
+            if let Some(w) = whole {
+                // the last acknowledgement reaches the node, which frees its buffer
+                let _ = poll(clock.get(), Some(&mut *vol), &none, &mut |_, _| true);
+                take_session_frames(&mut |_, _, _| {});
+                return Some(w);
+            }
+            clock.set(clock.get() + 10);
+        }
+        None
+    };
+    let uint = |w: Option<(usize, usize)>, top: u64, key: u64| match w.and_then(|(m, _)| field(&ans_view()[..m], top, key)) {
+        Some(Item::Uint(v)) => Some(v),
+        _ => None,
+    };
+    fn ans_view() -> &'static [u8] {
+        // SAFETY: as above; read between commands only.
+        unsafe { &(*core::ptr::addr_of!(SESSION_BUFS)).1 }
+    }
+    let byte = |chunk: u8, i: usize| (i as u8).wrapping_mul(37) ^ (i >> 8) as u8 ^ chunk.wrapping_mul(0x6d);
+    // ---- a put begun in session (slot 2, gen 7) of DEV ----
+    let b = run(&mut vol, DEV, 2, 7, 1, 0x20, 0, &|_| 0, 0, &mut |w| {
+        w.map(3);
+        for (k, v) in [(0, OBJECT), (1, 2), (2, 0)] {
+            w.uint(k);
+            w.uint(v);
+        }
+    });
+    let transfer = uint(b, 5, 0).unwrap_or(u64::MAX);
+    let mut token = [0u8; 64];
+    let tlen = match b.and_then(|(m, _)| field(&ans_view()[..m], 5, 1)) {
+        Some(Item::Bytes(t)) if t.len() <= 64 => {
+            token[..t.len()].copy_from_slice(t);
+            t.len()
+        }
+        _ => 0,
+    };
+    let began = fmt.1 == 0 && transfer != u64::MAX && tlen > 0;
+    // ---- two chunks in parts (16 blocks: 49 parts, every fifth frame lost; 1 block) ----
+    let mut hashes = [[0u8; 32]; 2];
+    let mut staged = began;
+    for (i, len, lose) in [(0u8, 16 * BLOCK, 5u32), (1u8, BLOCK, 0)] {
+        let p = run(&mut vol, DEV, 2, 7, 2 + i as u32, 0x21, len, &|k| byte(i, k), lose, &mut |w| {
+            w.map(3);
+            w.uint(0);
+            w.uint(transfer);
+            w.uint(1);
+            w.bytes(&token[..tlen]);
+            w.uint(2);
+            w.uint(i as u64);
+        });
+        if let Some(Item::Bytes(h)) = p.and_then(|(m, _)| field(&ans_view()[..m], 5, 1)) {
+            if h.len() == 32 {
+                hashes[i as usize].copy_from_slice(h);
+            }
+        }
+        staged &= uint(p, 5, 0) == Some(i as u64) && uint(p, 7, 0).is_none() && hashes[i as usize] != [0; 32];
+    }
+    let lossy = lost.get() > 0;
+    let c = run(&mut vol, DEV, 2, 7, 4, 0x22, 0, &|_| 0, 0, &mut |w| {
+        w.map(6);
+        w.uint(0);
+        w.uint(transfer);
+        w.uint(1);
+        w.bytes(&token[..tlen]);
+        w.uint(2);
+        w.array(2);
+        w.bytes(&hashes[0]);
+        w.bytes(&hashes[1]);
+        w.uint(3);
+        w.bytes(b"session manifest");
+        w.uint(4);
+        w.uint(OBJECT);
+        w.uint(5);
+        w.uint(0);
+    });
+    let generation = uint(c, 5, 1).unwrap_or(0);
+    let committed = staged && uint(c, 7, 0).is_none() && uint(c, 5, 0) == Some(OBJECT) && generation != 0;
+    // ---- read back in parts: chunk 0 by DEV2 in session (slot 5, gen 1), chunk 1 by a new session in slot 2 ----
+    let mut read_back = committed;
+    for (dev, slot, gen, i, len) in [(DEV2, 5u8, 1u32, 0u8, 16 * BLOCK), (DEV, 2, 8, 1, BLOCK)] {
+        let g = run(&mut vol, dev, slot, gen, 1, 0x30, 0, &|_| 0, 0, &mut |w| {
+            w.map(2);
+            w.uint(0);
+            w.uint(OBJECT);
+            w.uint(1);
+            w.uint(i as u64);
+        });
+        let hash_ok = matches!(g.and_then(|(m, _)| field(&ans_view()[..m], 5, 2)), Some(Item::Bytes(h)) if h == hashes[i as usize]);
+        read_back &= hash_ok && g.is_some_and(|(m, t)| t - m == len && ans_view()[m..t].iter().enumerate().all(|(k, x)| *x == byte(i, k)));
+    }
+    // ---- a bench command in a session is not one: no answer, nothing sent back ----
+    let _ = on_session(DEV, 2, 8, b"P");
+    let _ = poll(clock.get(), Some(&mut vol), &none, &mut |_, _| true);
+    let mut stray = 0;
+    take_session_frames(&mut |_, _, _| stray += 1);
+    let not_bench = stray == 0;
+    let pass = began && staged && lossy && committed && read_back && not_bench;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-session] {} — HSP inside HTP v2 sessions (K7): frames handed to the service with the session and the device the handshake proved, one hsp_link::Server per session, a whole request run as that device, frames back into the same session only; a device's hsp_link::Call against the service: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts, {} of {} device frames lost on the way, staged with their hashes={} ({}) | COMMIT_OBJECT (generation {})={} | chunk 0 read back by another device's session, chunk 1 by a new session in the first one's slot, in parts, byte for byte={} | a bench command inside a session is no command (nothing sent back)={} | frames dropped at a full queue {}\n",
+        if pass { "PASS" } else { "FAIL" },
+        began, lost.get(), sent_frames.get(), staged, lossy, generation, committed, read_back, not_bench, stats().rx_dropped - rx0
+    ));
+    pass
 }
 
 /// `[P-stor-emmc]` — the storage engine on the CM5's eMMC storage volume, across two boots (power cut between them).

@@ -68,6 +68,27 @@ impl Authority for TestDevice {
     }
 }
 
+/// A device of an HTP v2 session (bench policy): the device the session's handshake proved, with the rights the
+/// bench test device has (every right in namespace 1, none elsewhere). Real rights come with pairing's grants.
+struct Paired(u64);
+impl Authority for Paired {
+    fn device(&self) -> u64 {
+        self.0
+    }
+    fn rights(&self, namespace: u8, capability: Option<&[u8]>) -> Rights {
+        TestDevice.rights(namespace, capability)
+    }
+}
+
+/// Who the kept message comes from: a session's device, or (None) the bench datagrams' test device.
+static mut DEVICE: Option<u64> = None;
+
+/// Say who the next [`run`] runs for.
+pub fn set_device(device: Option<u64>) {
+    // SAFETY: one thread, one call at a time.
+    unsafe { *core::ptr::addr_of_mut!(DEVICE) = device };
+}
+
 /// The kernel handed over a seed: derive this start's transfer-token secret from it. A core that is already
 /// running keeps the secret it started with (its tokens stay valid); the new one serves the next open.
 pub fn seed(seed: &[u8]) {
@@ -153,7 +174,11 @@ pub fn run(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<Reply,
         }
         let msg = &(&*core::ptr::addr_of!(MSG))[..*core::ptr::addr_of!(MSG_LEN)];
         let data = &(&*core::ptr::addr_of!(BULK_IN))[..*core::ptr::addr_of!(DATA_LEN)];
-        let r = core.handle(fs, &TestDevice, now_s, msg, data, &mut *core::ptr::addr_of_mut!(OUT), &mut *core::ptr::addr_of_mut!(DATA_OUT))?;
+        let (out, data_out) = (&mut *core::ptr::addr_of_mut!(OUT), &mut *core::ptr::addr_of_mut!(DATA_OUT));
+        let r = match *core::ptr::addr_of!(DEVICE) {
+            Some(d) => core.handle(fs, &Paired(d), now_s, msg, data, out, data_out)?,
+            None => core.handle(fs, &TestDevice, now_s, msg, data, out, data_out)?,
+        };
         *core::ptr::addr_of_mut!(DATA_OUT_LEN) = r.data.min(BULK);
         Ok(r)
     }

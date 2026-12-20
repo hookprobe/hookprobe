@@ -130,6 +130,10 @@ fn code(e: FsError) -> u32 {
 }
 
 fn answer(out: &mut Out, who: &Dgram, tag: u8, status: u32, vals: &[u64]) {
+    if who.as_session().is_some() {
+        // a session's device speaks HSP only: a bench status line has no place in it (its link times out instead)
+        return;
+    }
     let mut m = [0u8; 5 + 8 * 4];
     m[0] = tag;
     m[1..5].copy_from_slice(&status.to_le_bytes());
@@ -253,7 +257,10 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
         b'H' => {
             let data_len = pl.get(1..5).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
             match (data_len, pl.get(5..)) {
-                (Some(n), Some(msg)) if crate::hsp::ready() && crate::hsp::set(msg, n) => e.op = Op::Hsp,
+                (Some(n), Some(msg)) if crate::hsp::ready() && crate::hsp::set(msg, n) => {
+                    crate::hsp::set_device(None);
+                    e.op = Op::Hsp
+                }
                 _ if !crate::hsp::has_seed() => answer(out, d, tag, crate::hsp::NO_SEED, &[]),
                 _ => answer(out, d, tag, 20, &[]),
             }
@@ -509,8 +516,29 @@ pub fn pump(out: &mut Out, now_s: u64) {
     }
 }
 
-/// The command core's answer: `H`, status 0, the length of its bulk answer, then its bytes.
+/// A whole request from an HTP v2 session's link (`crate::link`): run it on the command core as that session's
+/// device. False if the engine cannot take it now (no store, no seed, or an operation under way): asked again.
+pub fn start_session(who: &Dgram, msg: &[u8], data: &[u8]) -> bool {
+    let e = eng();
+    if e.fs.is_none() || e.op != Op::None || e.flight != Flight::None || e.wait_durable != 0 || e.hsp_wait.is_some() {
+        return false;
+    }
+    if !crate::hsp::ready() || !crate::hsp::set(msg, data.len()) || crate::hsp::bulk(0, data).is_none() {
+        return false;
+    }
+    crate::hsp::set_device(crate::link::device(who));
+    e.who = *who;
+    e.op = Op::Hsp;
+    true
+}
+
+/// The command core's answer: `H`, status 0, the length of its bulk answer, then its bytes; into the session's
+/// link instead when the request came from a session.
 fn send_hsp(out: &mut Out, who: &Dgram, len: usize, data: usize) {
+    if who.as_session().is_some() {
+        crate::link::answered(who, len, data, crate::now_ms(), out);
+        return;
+    }
     let mut m = [0u8; PKT_MAX];
     let a = crate::hsp::answer(len);
     m[0] = b'H';

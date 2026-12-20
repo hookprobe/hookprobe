@@ -67,7 +67,8 @@ pub const fn blk_buf(i: usize) -> usize {
 
 // ---- the control page ---------------------------------------------------------------------------------------------
 pub const MAGIC: u32 = u32::from_le_bytes(*b"HQST");
-pub const ABI_VERSION: u32 = 1;
+/// 2: a datagram may name an HTP v2 session instead of a UDP peer ([`Dgram::session`]).
+pub const ABI_VERSION: u32 = 2;
 pub const H_MAGIC: usize = 0;
 pub const H_VERSION: usize = 4;
 /// Out: `ST_*`. The kernel writes `ST_PANIC` before the call; a service that returns without setting it has failed.
@@ -165,7 +166,29 @@ pub struct Dgram {
     pub v6: bool,
 }
 
+/// `iface` of a datagram that is a storage frame of an HTP v2 session (spec section 11; K7 after ADR 0078
+/// amendment 1), not a UDP datagram: no interface has this number.
+pub const IFACE_SESSION: u8 = 0xFE;
+
 impl Dgram {
+    /// A storage frame of HTP v2 session `slot`/`gen` of `device`, the kernel's number for the key the session's
+    /// handshake proved. The kernel's channel opens and seals the records; the service sees the frames only, and
+    /// an answer to this descriptor goes back into the same session (never to an address).
+    pub const fn session(device: u64, slot: u8, gen: u32, len: u16) -> Dgram {
+        let d = device.to_le_bytes();
+        let g = gen.to_le_bytes();
+        let addr = [d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], g[0], g[1], g[2], g[3], 0, 0, 0, 0];
+        Dgram { addr, port: slot as u16, len, iface: IFACE_SESSION, v6: false }
+    }
+    /// `(device, slot, gen)` if this names a session.
+    pub fn as_session(&self) -> Option<(u64, u8, u32)> {
+        if self.iface != IFACE_SESSION || self.v6 || self.port > u8::MAX as u16 {
+            return None;
+        }
+        let a = &self.addr;
+        let device = u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]);
+        Some((device, self.port as u8, u32::from_le_bytes([a[8], a[9], a[10], a[11]])))
+    }
     pub fn encode(&self, out: &mut [u8]) {
         out[..DGRAM_LEN].fill(0);
         out[..16].copy_from_slice(&self.addr);
@@ -499,6 +522,19 @@ mod tests {
         assert_eq!(IO_SIZE, 0x1000 + 0x8000 + 0x2_0000);
         assert!(tx_slot(TX_SLOTS - 1) + PKT_SLOT == BLK_OFF);
         assert!(blk_buf(BLK_BUFS - 1) + BLOCK == IO_SIZE);
+    }
+
+    #[test]
+    fn a_session_descriptor_round_trips_and_is_never_a_udp_peer() {
+        let d = Dgram::session(0x1122_3344_5566_7788, 5, 0xA0B0_C0D0, 1369);
+        let mut b = [0u8; DGRAM_LEN];
+        d.encode(&mut b);
+        let back = Dgram::decode(&b).unwrap();
+        assert_eq!(back, d);
+        assert_eq!(back.as_session(), Some((0x1122_3344_5566_7788, 5, 0xA0B0_C0D0)));
+        let udp = Dgram { addr: [192, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], port: 7443, len: 3, iface: 0, v6: false };
+        assert_eq!(udp.as_session(), None);
+        assert_eq!(Dgram { v6: true, ..d }.as_session(), None);
     }
 
     #[test]

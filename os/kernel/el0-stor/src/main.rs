@@ -21,6 +21,7 @@
 
 mod engine;
 mod hsp;
+mod link;
 
 use core::ptr::{read_volatile, write_volatile};
 use hal::storabi::*;
@@ -101,12 +102,21 @@ impl Out {
         io(tx_slot(self.ntx), payload.len()).copy_from_slice(payload);
         self.ntx += 1;
     }
+    /// A datagram slot is still free in this call.
+    pub fn room(&self) -> bool {
+        self.ntx < TX_SLOTS
+    }
     pub fn submit(&mut self, r: &BlkReq) {
         if self.nreq < REQ_MAX {
             r.encode(io(REQ + self.nreq * REQ_LEN, REQ_LEN));
             self.nreq += 1;
         }
     }
+}
+
+/// The kernel's clock of this call (milliseconds).
+pub fn now_ms() -> u64 {
+    rd64(H_NOW_MS)
 }
 
 fn pattern(lba: u64, buf: &mut [u8]) {
@@ -227,6 +237,11 @@ pub extern "C" fn _start() -> ! {
             }
             true
         };
+        if d.as_session().is_some() {
+            // a storage frame of an HTP v2 session: HSP's link layer, never a bench command
+            link::receive(&d, pl, now, &mut out);
+            continue;
+        }
         if engine::command(&d, pl, rd64(H_VOL_BLOCKS), &mut out) {
             continue;
         }
@@ -300,6 +315,7 @@ pub extern "C" fn _start() -> ! {
     hsp::set_wall((rd32(H_WALL_FLAGS) & WALL_SYNCED != 0).then(|| rd64(H_WALL_MS) / 1000));
     engine::on_time(now);
     engine::pump(&mut out, now / 1000);
+    link::pump(now, &mut out);
 
     if let Some(a) = hsp::mass_note(now / 1000, rd32(H_MASS_LEAST)) {
         wr32(H_NOTES, NOTE_MASS);
@@ -312,6 +328,6 @@ pub extern "C" fn _start() -> ! {
     wr32(H_WANT, want);
     wr32(H_N_TX, out.ntx as u32);
     wr32(H_N_REQ, out.nreq as u32);
-    wr64(H_DEADLINE_MS, st.deadline.min(engine::deadline()));
+    wr64(H_DEADLINE_MS, st.deadline.min(engine::deadline()).min(link::deadline()));
     exit(ST_OK)
 }

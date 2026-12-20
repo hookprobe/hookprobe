@@ -24,6 +24,9 @@ hal = { path = "../hal", features = ["storsvc"] }
 hpsf = { path = "../../conductor/hpsf" }
 # The HSP command core on the engine (sans-IO, no_std, no alloc), behind the service datagrams (bench step).
 hsp-core = { path = "../../conductor/hsp-core" }
+# HSP's link layer (parts, acknowledgements, resends) over the frames of an HTP v2 session; no cipher, the kernel's
+# channel seals (default features off: no htp-wire, no htp-noise).
+hsp-link = { path = "../../conductor/hsp-link", default-features = false }
 # The transfer-token secret is derived from the kernel seed (operator, 2026-12-13); the version the engine uses.
 sha2 = { version = "0.10.9", default-features = false }
 
