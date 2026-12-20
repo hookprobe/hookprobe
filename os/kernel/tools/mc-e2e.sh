@@ -160,7 +160,7 @@ case ",$FEATX," in
 esac
 case ",$FEATX," in *,graphtab,*)
     GC=$(curl -s -m 60 $C "$B/api/graphcost")
-    echo "$GC" | jget "d['bytes']>800000 and d['new_edge']['ops']==20000 and d['edges']>=20000 and d['touch_added']==0 and d['scanner_refused']>0 and d['counters']['folded_ports']>0 and d['after_sweep']==0 and d['new_edge']['avg_ns']>0" | grep -q True && ok "GET /api/graphcost: A2 graphtab built in .bss, new edges stored, touches add none, a scanner is refused and its ports folded, a sweep empties it (bench; QEMU times are not metal)" || bad "/api/graphcost: $GC"
+    echo "$GC" | jget "d['bytes']>800000 and d['new_edge']['ops']==20000 and d['normal']['edges']==20000 and d['normal']['names']==1500 and d['normal']['refused']==0 and d['touch_added']==0 and d['scanner_refused']>0 and d['counters']['node_quota_drop']>0 and d['counters']['folded_ports']>0 and d['counters']['cap_drop']==0 and d['after_sweep']==0 and d['new_edge']['avg_ns']>0" | grep -q True && ok "GET /api/graphcost: A2 graphtab built in .bss, 20,000 edges / 1,500 names stored with no refusal, touches add none, a scanner meets its own quota (not the caps) and its ports fold, a sweep empties it (bench; QEMU times are not metal)" || bad "/api/graphcost: $GC"
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graphcost")" = 401 ] && ok "/api/graphcost needs the owner session" || bad "/api/graphcost reachable without a session" ;;
 esac
 case ",$FEATX," in

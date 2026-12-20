@@ -58,10 +58,20 @@ impl Cost {
     }
 }
 
-/// Devices in the workload, and the phases' sizes.
+/// Devices in the workload, and the phases' sizes. 20,000 distinct (device, address) edges over 8,000 addresses and
+/// 1,500 names: inside A2's caps and near the traffic A2 was measured on (below 9,000 nodes), so the normal phases
+/// refuse nothing and the scanner meets its own quotas, not the table's caps.
 const DEVS: u64 = 30;
 const NEW: u32 = 20_000;
+const POOL: u64 = 8_000;
+const NAMES: u32 = 1_500;
 const SCAN: u32 = 20_000;
+
+/// The i-th address of the pool (7,919 is prime to 8,000, so (i mod 30, i * 7,919 mod 8,000) never repeats below
+/// 24,000: every connection of phase 1 is a new edge).
+fn pool(i: u32) -> u64 {
+    0x5eed_0000_0000_0000 | ((i as u64 * 7_919) % POOL)
+}
 
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let freq = crate::clock::freq();
@@ -70,33 +80,33 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let build_ticks = crate::clock::ticks().saturating_sub(tb);
     let (mut new_edge, mut touch, mut name, mut scan, mut sweep) = (Cost::default(), Cost::default(), Cost::default(), Cost::default(), Cost::default());
     let ts0 = 1_000_000u32;
-    // 1. new edges: 30 devices each reaching new addresses on 443 (a node and an edge each)
-    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    // 1. new edges: 30 devices reaching addresses of a shared pool on 443 (a new edge each, a new node at first)
     for i in 0..NEW {
-        let (dev, addr) = ((i as u64 % DEVS) as u8, r.next());
+        let (dev, addr) = ((i as u64 % DEVS) as u8, pool(i));
         new_edge.time(|| {
             let _ = t.connected(dev, addr, Proto::Tcp, 443, ts0 + i / 100);
         });
     }
     let edges_after_new = t.edge_count();
     // 2. touch: the same connections again (an existing edge: count and last seen)
-    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
     for i in 0..NEW {
-        let (dev, addr) = ((i as u64 % DEVS) as u8, r.next());
+        let (dev, addr) = ((i as u64 % DEVS) as u8, pool(i));
         touch.time(|| {
             let _ = t.connected(dev, addr, Proto::Tcp, 443, ts0 + 300 + i / 100);
         });
     }
     let touch_added = t.edge_count().saturating_sub(edges_after_new);
     // 3. a name: asked, then answered for an address the device connected to
-    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
-    for i in 0..NEW / 4 {
-        let (dev, addr, nm) = ((i as u64 % DEVS) as u8, r.next(), 0xa5a5_0000_0000_0000 | i as u64);
+    for i in 0..NAMES {
+        let (dev, addr, nm) = ((i as u64 % DEVS) as u8, pool(i), 0xa5a5_0000_0000_0000 | i as u64);
         name.time(|| {
             t.asked(dev, nm, ts0 + 600);
             t.answered(nm, addr, dev, ts0 + 600);
         });
     }
+    let normal = t.c;
+    let normal_refused = normal.cap_drop + normal.bucket_drop + normal.node_quota_drop + normal.edge_quota_drop + normal.evictions;
+    let (edges_normal, names_normal) = (t.edge_count(), t.name_count());
     // 4. one scanning device at its quotas: new addresses and every port of one address (refusals, folds)
     let mut r = Rng(0x0123_4567_89ab_cdef);
     let target = r.next();
@@ -122,6 +132,6 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     scan.write(w, "scanner_at_quota", freq);
     w.raw(",");
     sweep.write(w, "sweep_all", freq);
-    let _ = write!(w, ",\"edges\":{},\"addrs\":{},\"names\":{},\"touch_added\":{},\"scanner_refused\":{},\"after_sweep\":{},\"counters\":{{\"evictions\":{},\"folded_ports\":{},\"quota_replacements\":{},\"edge_quota_drop\":{},\"node_quota_drop\":{},\"cap_drop\":{},\"bucket_drop\":{}}},\"tick_ns\":{}}}",
-        edges, addrs, names, touch_added, refused, left, c.evictions, c.folded_ports, c.quota_replacements, c.edge_quota_drop, c.node_quota_drop, c.cap_drop, c.bucket_drop, ns(1).max(1));
+    let _ = write!(w, ",\"normal\":{{\"edges\":{},\"names\":{},\"refused\":{}}},\"edges\":{},\"addrs\":{},\"names\":{},\"touch_added\":{},\"scanner_refused\":{},\"after_sweep\":{},\"counters\":{{\"evictions\":{},\"folded_ports\":{},\"quota_replacements\":{},\"edge_quota_drop\":{},\"node_quota_drop\":{},\"cap_drop\":{},\"bucket_drop\":{}}},\"tick_ns\":{}}}",
+        edges_normal, names_normal, normal_refused, edges, addrs, names, touch_added, refused, left, c.evictions, c.folded_ports, c.quota_replacements, c.edge_quota_drop, c.node_quota_drop, c.cap_drop, c.bucket_drop, ns(1).max(1));
 }
