@@ -15,8 +15,11 @@ use hsp_link::{Server, ACK, FRAME_MAX, STREAM_MAX};
 
 /// Sessions followed at once: the kernel's table (`htpnode::SLOTS`).
 const LINKS: usize = 8;
-/// A request half received holds the buffer this long after its device's last frame; then the parts are
-/// dropped and the buffer is free for another session (the device gone, or its session ended).
+/// An exchange holds the buffer at most this long after its device's last frame (or, for an answer, after the
+/// answer was ready): a request half received, or an answer nobody acknowledges. Then the exchange is dropped
+/// and the buffer is free for another session (the device gone, or its session ended). A waiting device's `Call`
+/// resends for about 20 s, and so would `Server`: under 10 s, a second device that began meanwhile is not timed
+/// out (Conductor, #1815 2026-12-20 13:17Z).
 const HOLD_MS: u64 = 5_000;
 
 struct Link {
@@ -121,6 +124,8 @@ pub fn answered(who: &Dgram, len: usize, data: usize, now_ms: u64, out: &mut Out
     }
     let l = links()[i].as_mut().unwrap();
     l.running = false;
+    // the device's silence counts from here: the command's own run time is not its silence
+    l.last_ms = now_ms;
     if l.server.answer(msg.len(), total).is_ok() {
         l.answered = true;
     }
@@ -139,9 +144,10 @@ pub fn pump(now_ms: u64, out: &mut Out) {
                 (l.waiting, l.running) = (None, true);
             }
         }
-        if *owner() == Some(i) && !l.running && !l.answered && l.waiting.is_none() && now_ms >= l.last_ms.saturating_add(HOLD_MS) {
-            // a request half received, its device silent: drop the parts, free the buffer
+        if *owner() == Some(i) && !l.running && l.waiting.is_none() && now_ms >= l.last_ms.saturating_add(HOLD_MS) {
+            // a request half received or an answer unacknowledged, its device silent: drop the exchange, free the buffer
             l.server = Server::new();
+            l.answered = false;
             *owner() = None;
         }
         let mut f = [0u8; FRAME_MAX];
@@ -169,7 +175,7 @@ pub fn pump(now_ms: u64, out: &mut Out) {
 
 /// When the links want to be called with no event (milliseconds of the kernel's clock); `u64::MAX`: never.
 pub fn deadline() -> u64 {
-    let hold = owner().and_then(|o| links()[o].as_ref()).filter(|l| !l.running && !l.answered && l.waiting.is_none()).map_or(u64::MAX, |l| l.last_ms.saturating_add(HOLD_MS));
+    let hold = owner().and_then(|o| links()[o].as_ref()).filter(|l| !l.running && l.waiting.is_none()).map_or(u64::MAX, |l| l.last_ms.saturating_add(HOLD_MS));
     links().iter().flatten().filter_map(|l| l.server.deadline()).map(|d| d.max(0) as u64).min().unwrap_or(u64::MAX).min(hold)
 }
 

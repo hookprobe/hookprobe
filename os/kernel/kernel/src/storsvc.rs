@@ -2559,17 +2559,68 @@ pub fn session_selftest() -> bool {
         let hash_ok = matches!(g.and_then(|(m, _)| field(&ans_view()[..m], 5, 2)), Some(Item::Bytes(h)) if h == hashes[i as usize]);
         read_back &= hash_ok && g.is_some_and(|(m, t)| t - m == len && ans_view()[m..t].iter().enumerate().all(|(k, x)| *x == byte(i, k)));
     }
+    // ---- a device gone once its command is sent (DEV2, new session slot 5 gen 2: its read of chunk 0 goes out once,
+    // then nothing, not even acknowledgements): its unacknowledged answer frees the buffer HOLD_MS after it was ready,
+    // so DEV's next command waits, but well inside its `Call`'s ~20 s of resends (Conductor, #1815 2026-12-20) ----
+    let gone_sent = {
+        // SAFETY: as in `run`; no reference outlives this block.
+        let (req, _) = unsafe { &mut *core::ptr::addr_of_mut!(SESSION_BUFS) };
+        let m = {
+            let mut w = Writer::new(&mut req[..]);
+            w.map(5);
+            for (k, v) in [(0, 1), (1, 0x30), (2, 900), (3, NS)] {
+                w.uint(k);
+                w.uint(v);
+            }
+            w.uint(5);
+            w.map(2);
+            w.uint(0);
+            w.uint(OBJECT);
+            w.uint(1);
+            w.uint(0);
+            w.finish().map_or(0, |b| b.len())
+        };
+        let mut f = [0u8; FRAME_MAX];
+        let mut sent = 0u32;
+        if let Ok(mut call) = Call::new(1, m, m, Path::default()) {
+            while let Ok(Some(n)) = call.poll(clock.get() as i64, &req[..m], &mut f) {
+                if !on_session(DEV2, 5, 2, &f[..n]) {
+                    let _ = poll(clock.get(), Some(&mut vol), &none, &mut |_, _| true);
+                    let _ = on_session(DEV2, 5, 2, &f[..n]);
+                }
+                sent += 1;
+            }
+        }
+        // the node answers into the silence for a second
+        for _ in 0..100 {
+            let _ = poll(clock.get(), Some(&mut vol), &none, &mut |_, _| true);
+            take_session_frames(&mut |_, _, _| {});
+            clock.set(clock.get() + 10);
+        }
+        sent
+    };
+    let t0 = clock.get();
+    let after = run(&mut vol, DEV, 2, 8, 2, 0x30, 0, &|_| 0, 0, &mut |w| {
+        w.map(2);
+        w.uint(0);
+        w.uint(OBJECT);
+        w.uint(1);
+        w.uint(1);
+    });
+    let waited_ms = clock.get() - t0;
+    let after_ok = after.is_some_and(|(m, t)| t - m == BLOCK && ans_view()[m..t].iter().enumerate().all(|(k, x)| *x == byte(1, k)));
+    let gone_freed = gone_sent > 0 && after_ok && (3_000..10_000).contains(&waited_ms);
     // ---- a bench command in a session is not one: no answer, nothing sent back ----
     let _ = on_session(DEV, 2, 8, b"P");
     let _ = poll(clock.get(), Some(&mut vol), &none, &mut |_, _| true);
     let mut stray = 0;
     take_session_frames(&mut |_, _, _| stray += 1);
     let not_bench = stray == 0;
-    let pass = began && staged && lossy && committed && read_back && not_bench;
+    let pass = began && staged && lossy && committed && read_back && not_bench && gone_freed;
     arch_aarch64::_print(format_args!(
-        " [P-stor-session] {} — HSP inside HTP v2 sessions (K7): frames handed to the service with the session and the device the handshake proved, one hsp_link::Server per session, a whole request run as that device, frames back into the same session only; a device's hsp_link::Call against the service: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts, {} of {} device frames lost on the way, staged with their hashes={} ({}) | COMMIT_OBJECT (generation {})={} | chunk 0 read back by another device's session, chunk 1 by a new session in the first one's slot, in parts, byte for byte={} | a bench command inside a session is no command (nothing sent back)={} | frames dropped at a full queue {}\n",
+        " [P-stor-session] {} — HSP inside HTP v2 sessions (K7): frames handed to the service with the session and the device the handshake proved, one hsp_link::Server per session, a whole request run as that device, frames back into the same session only; a device's hsp_link::Call against the service: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts, {} of {} device frames lost on the way, staged with their hashes={} ({}) | COMMIT_OBJECT (generation {})={} | chunk 0 read back by another device's session, chunk 1 by a new session in the first one's slot, in parts, byte for byte={} | a bench command inside a session is no command (nothing sent back)={} | a device gone with its answer unacknowledged: the next device served after {} ms (under 10 s)={} | frames dropped at a full queue {}\n",
         if pass { "PASS" } else { "FAIL" },
-        began, lost.get(), sent_frames.get(), staged, lossy, generation, committed, read_back, not_bench, stats().rx_dropped - rx0
+        began, lost.get(), sent_frames.get(), staged, lossy, generation, committed, read_back, not_bench, waited_ms, gone_freed, stats().rx_dropped - rx0
     ));
     pass
 }
