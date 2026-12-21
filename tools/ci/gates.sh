@@ -111,6 +111,7 @@ gate_g1() {
   step "HBoot byte-identity (OTA prefix pin, tools/ci/hboot_pin.txt)" python3 -I tools/ci/hboot_identity.py --root "$ROOT" --target-dir "$(tdir hboot-pin)"
   step "host tests: heqk boot-abi (fdt, SMP CPU_ON validation)" bash -c "cd os/kernel/boot-abi && CARGO_TARGET_DIR=$(tdir boot-abi) cargo +stable test --release --target $HOST_TRIPLE"
   step "host tests: htp-noise (the HTP v2 handshake, records, framing)" bash -c "cd os/kernel/htp-noise && CARGO_TARGET_DIR=$(tdir htp-noise) cargo +stable test --release --features test-seeds --target $HOST_TRIPLE"
+  step "host tests: htp-noise suite 2 (msg1 with device signature suites, P-256)" bash -c "cd os/kernel/htp-noise && CARGO_TARGET_DIR=$(tdir htp-noise) cargo +stable test --release --features test-seeds,suite2 --target $HOST_TRIPLE suites"
   step "host tests: heqk-worker (SMP worker rings + jobs)" bash -c "cd os/kernel/worker && CARGO_TARGET_DIR=$(tdir worker) cargo +stable test --release --target $HOST_TRIPLE"
   step "host tests: heqk-tlsprov"      bash -c "cd os/kernel/tlsprov && CARGO_TARGET_DIR=$(tdir tlsprov) cargo +stable test --release --target $HOST_TRIPLE"
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
