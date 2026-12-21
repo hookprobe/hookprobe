@@ -23,20 +23,26 @@ htp-noise = { path = "../../kernel/htp-noise", default-features = false, feature
 # session, keepalives, what else the tunnel carries handed on. The node's kernel has its own channel and takes
 # the frames only, so it builds without this and links no cipher from here.
 [features]
-default = ["remote", "connect", "pairing"]
+default = ["remote", "connect", "pairing", "suite2"]
 remote = ["dep:htp-wire"]
 # `connect`: the device opens the session itself (src/connect.rs): the handshake of HTP v2 as the initiator, then
 # `Remote` on the session's own record layer. Links the kernel's `htp-noise` (X25519, ML-KEM-768, Ed25519).
 connect = ["remote", "dep:htp-noise"]
 # `pairing`: the device's side of pairing as one flow (src/pairing.rs), on `htp_wire::pair` (links SHA-256).
 pairing = ["connect", "htp-wire/pair"]
+# `suite2`: a device identity held in hardware, ECDSA P-256 (src/suite2.rs; HTP v2 specification section 8). Links
+# `p256` through `htp-noise`, to check the hardware's signature before it is sent. Every user device needs it;
+# the node builds this crate without it.
+suite2 = ["pairing", "htp-noise/suite2"]
 
 [dev-dependencies]
 hsp-client = { path = "../hsp-client", default-features = false }
 hsp-core = { path = "../hsp-core" }
 hpsf = { path = "../hpsf", features = ["sim"] }
 htp-wire = { path = "../htp-wire", default-features = false, features = ["pair"] }
-htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["test-seeds"] }
+htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["test-seeds", "suite2"] }
+# A P-256 key in memory, standing in for the hardware in tests.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 # Tests only: a fixed identity from a seed (`Seed` is not among the crate's re-exports).
 ed25519-compact = { version = "2", default-features = false }
 
@@ -63,3 +69,7 @@ required-features = ["pairing"]
 [[test]]
 name = "device"
 required-features = ["pairing"]
+
+[[test]]
+name = "suite2"
+required-features = ["suite2"]

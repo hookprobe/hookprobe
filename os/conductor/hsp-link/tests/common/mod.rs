@@ -12,7 +12,7 @@ use hsp_link::remote::Event;
 use hsp_link::{Server, ACK, FRAME_MAX, STREAM_MAX};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::htp_hs::{self, Hs};
-use htp_noise::{htp_rec, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
+use htp_noise::{htp_rec, responder_read_msg1_suites, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
 use htp_wire::control::Message;
 use htp_wire::pair::{self, Endpoint, Enroll, Invite, Suite, Window, CODE_LEN};
 
@@ -147,7 +147,7 @@ impl Node {
                 let mut out = vec![0u8; KEY_DATAGRAM];
                 self.window.answer(now, d, &self.public(), &mut out).map(|_| vec![out]).unwrap_or_default()
             }
-            Some(1) => self.hello(now, d),
+            Some(1 | 7) => self.hello(now, d),
             Some(4) => self.record(now, d),
             _ => {
                 self.dropped += 1;
@@ -158,7 +158,12 @@ impl Node {
 
     fn hello(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
         self.hellos += 1;
-        let Some(Hs::Init { index, cookie, chunk }) = htp_hs::parse_any(d) else { return vec![] };
+        // Type 1 (suite 1 implied) or type 7 (the suite named in msg1).
+        let (suites, index, cookie, chunk) = match htp_hs::parse_any(d) {
+            Some(Hs::Init { index, cookie, chunk }) => (false, index, cookie, chunk),
+            Some(Hs::InitSuites { index, cookie, chunk }) => (true, index, cookie, chunk),
+            _ => return vec![],
+        };
         if self.cookie.is_some() && cookie != self.cookie {
             // Nothing is buffered and nothing is computed for a sender that has not shown where it is.
             self.reasm.reset();
@@ -169,9 +174,18 @@ impl Node {
         }
         // An enrolled device, or any device while the pairing window is open.
         let (enrolled, open) = (self.enrolled, self.window.is_open(now));
-        let read = responder_read_msg1_with(&self.keys, |pk| enrolled.map_or(open, |e| e == *pk), self.reasm.message());
+        // A device is known by its handle: the key itself (suite 1), or a hash of suite and key (suite 2).
+        let read = if suites {
+            responder_read_msg1_suites(&self.keys, |id| enrolled.map_or(open, |e| e == id.handle()), self.reasm.message())
+                .map(|(pending, id)| (pending, (Suite::P256, id.key().to_vec())))
+        } else {
+            responder_read_msg1_with(&self.keys, |pk| enrolled.map_or(open, |e| e == *pk), self.reasm.message()).map(|pending| {
+                let key = pending.initiator_identity().to_vec();
+                (pending, (Suite::Ed25519, key))
+            })
+        };
         self.reasm.reset();
-        let Ok(pending) = read else {
+        let Ok((pending, (suite, key))) = read else {
             self.dropped += 1;
             return vec![];
         };
@@ -179,7 +193,7 @@ impl Node {
             // Enrolled only if the payload names the key the handshake proved, and the code redeems.
             let proved = *pending.initiator_identity();
             let Ok(enroll) = Enroll::decode(pending.payload1.as_slice()) else { return vec![] };
-            if enroll.suite != Suite::Ed25519 || enroll.key != proved || self.window.redeem(now, enroll.code).is_err() {
+            if enroll.suite != suite || enroll.key != key || self.window.redeem(now, enroll.code).is_err() {
                 return vec![];
             }
             (self.enrolled, self.name) = (Some(proved), enroll.name.to_string());

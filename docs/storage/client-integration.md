@@ -160,8 +160,18 @@ node. A client shell uses the platform's own interfaces because the system loads
   - A shell keeps the node's keys for every later session. The code is used once and is not kept.
   - The name is shown to the owner, so one with control characters is refused before anything is sent.
   - After the handshake the device is not enrolled until the owner confirms it on the node.
-  - Tested against a node played in the test. **The kernel has no pairing path yet**, and the device's key
-    is Ed25519 here, not yet the hardware-held P-256 key a phone will use.
+  - The node pairs devices since 2026-12-20 (the kernel's `[P-htp-stor]` gate, in QEMU).
+  - **A phone's key is in its hardware** (2026-12-21). Give `Identity::P256(&signer)` in place of a key
+    pair, where `signer` implements `hsp_link::suite2::P256Signer`:
+    - `key()`: the public key, 33 bytes, compressed.
+    - `sign(h)`: have the key store sign the 32 bytes with ECDSA P-256 and SHA-256
+      (`SHA256withECDSA` on Android, `ecdsaSignatureMessageX962SHA256` on Apple platforms), and pass its
+      DER through `suite2::from_der`.
+    - Create the key so that it signs without the user present: a session is renewed every 23 hours,
+      also while the phone is locked after first unlock.
+    - The key store is asked once for each session opened, about once a day. If it refuses, the device
+      reports `connect::Error::Signer` and asks again after 8 seconds.
+    - Not tried on a real key store yet; tested with a P-256 key in memory.
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
   blocks of bulk data a command, answers of 1,400 bytes): a 4-chunk object with a 4 MiB chunk up and down, every
   third answer lost, a bit changed on the way up, a refused commit.

@@ -248,8 +248,8 @@ impl Suite {
     fn key_len_ok(self, n: usize) -> bool {
         match self {
             Suite::Ed25519 => n == 32,
-            // SEC 1 compressed or uncompressed.
-            Suite::P256 => n == 33 || n == 65,
+            // SEC 1 compressed only: one form for a key, as the handshake and the node take it.
+            Suite::P256 => n == 33,
         }
     }
 }
