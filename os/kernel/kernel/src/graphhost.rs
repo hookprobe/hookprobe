@@ -15,7 +15,7 @@
 //! - **A reply is untrusted.** Status and length are checked against the command; a fault, a timeout or a reply
 //!   that breaks the format resets the server from its signed ELF (the graph is empty again).
 //!
-//! Nothing feeds it from traffic yet (KN-6 step 2). The QEMU self-test `[P-graph]` drives it with known events.
+//! `graphfeed` feeds it from traffic (KN-6 step 2). The QEMU self-test `[P-graph]` drives it with known events.
 
 use core::fmt::Write as _;
 use neuro_core::graphsrv::{self as gs, Info, Stats};
@@ -358,10 +358,13 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     }
     match stats() {
         Some(s) => {
-            let _ = write!(w, "\"stats\":{{\"edges\":{},\"addrs\":{},\"names\":{},\"devices\":{},\"events_ok\":{},\"events_bad\":{},\"sweeps\":{},\"resets\":{}}}}}", s.edges, s.addrs, s.names, s.devices, s.events_ok, s.events_bad, s.sweeps, s.resets);
+            let _ = write!(w, "\"stats\":{{\"edges\":{},\"addrs\":{},\"names\":{},\"devices\":{},\"events_ok\":{},\"events_bad\":{},\"answers_unused\":{},\"sweeps\":{},\"resets\":{}}},", s.edges, s.addrs, s.names, s.devices, s.events_ok, s.events_bad, s.answers_unused, s.sweeps, s.resets);
         }
-        None => w.raw("\"stats\":null}"),
+        None => w.raw("\"stats\":null,"),
     }
+    w.raw("\"feed\":");
+    crate::graphfeed::render(w);
+    w.raw("}");
 }
 
 /// `[P-graph]` (QEMU): the server loads in its own address space, answers `INFO` with A2's sizes, takes known events,
