@@ -135,14 +135,14 @@ static mut L3_USER2: Table = Table([0; 512]);
 pub const USER_WINDOW: usize = 2 * M2 as usize;
 /// Size of each private (per-server) address space's window: the global window's two blocks, plus (bench `httplens`
 /// only) a third, private block for el0-httplens (the two shared blocks are full). The global window never grows.
-#[cfg(not(any(feature = "httplens", feature = "storwin")))]
+#[cfg(not(any(feature = "httplens", feature = "storwin", feature = "graphwin")))]
 pub const AS_WINDOW: usize = USER_WINDOW;
-#[cfg(all(feature = "httplens", not(feature = "storwin")))]
+#[cfg(all(feature = "httplens", not(feature = "storwin"), not(feature = "graphwin")))]
 pub const AS_WINDOW: usize = 3 * M2 as usize;
 /// Bench `storwin` (the storage service on the CM5): a fourth private block, 0x1_4060_0000, for el0-stor. The third
 /// block is mapped only with `httplens`; without it its L2 entry stays empty and no page can be granted there.
-#[cfg(feature = "storwin")]
-pub const AS_WINDOW: usize = 4 * M2 as usize;
+#[cfg(all(feature = "storwin", not(feature = "graphwin")))]
+pub const AS_WINDOW: usize = 4 * M2 as usize; /* bench `graphwin` (ADR 0089 D4): a fifth private block, 0x1_4080_0000, for el0-graph */ #[cfg(feature = "graphwin")] pub const AS_WINDOW: usize = 5 * M2 as usize;
 
 // P8 — JIT code window at GB6 (0x1_8000_0000), an unused-on-CM5 GB. Its first
 // 2 MiB block is L3-mapped so the BPF JIT can install EL1 RO+X code pages on
@@ -579,14 +579,14 @@ pub fn new_addr_space() -> (usize, u16) { #[cfg(feature = "framefree")] if crate
         #[cfg(all(feature = "framefree", feature = "httplens"))] ff_free_partial(&[l1, l2u, l3u, l3u2, l3u3]);
         #[cfg(all(feature = "framefree", not(feature = "httplens")))] ff_free_partial(&[l1, l2u, l3u, l3u2]);
         return (0, 0);
-    }
+    } #[cfg(feature = "graphwin")] let l3u5 = alloc_frame(); #[cfg(feature = "graphwin")] if l3u5 == 0 { #[cfg(feature = "framefree")] ff_free_partial(&[l1, l2u, l3u, l3u2]); return (0, 0); }
     unsafe {
         core::ptr::write_volatile((l2u as *mut u64).add(0), (l3u as u64) | TABLE);
         core::ptr::write_volatile((l2u as *mut u64).add(1), (l3u2 as u64) | TABLE);
         #[cfg(feature = "httplens")]
         core::ptr::write_volatile((l2u as *mut u64).add(2), (l3u3 as u64) | TABLE); // zeroed by alloc_frame
         #[cfg(feature = "storwin")]
-        core::ptr::write_volatile((l2u as *mut u64).add(3), (l3u4 as u64) | TABLE); // zeroed by alloc_frame
+        core::ptr::write_volatile((l2u as *mut u64).add(3), (l3u4 as u64) | TABLE); #[cfg(feature = "graphwin")] core::ptr::write_volatile((l2u as *mut u64).add(4), (l3u5 as u64) | TABLE); // zeroed by alloc_frame
         core::ptr::write_volatile(dst.add(USER_GB as usize), (l2u as u64) | TABLE);
         core::arch::asm!("dsb ish");
     }

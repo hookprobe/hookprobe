@@ -158,6 +158,12 @@ case ",$FEATX," in
     echo "$SD" | jget "d['mode']=='shadow' and len(d['nodes'])==9 and [n['name'] for n in d['nodes']][:4]==['lansvc.call','wan.link','dns.resolver','dns.upstream'] and d['nodes'][3]['needs']==['lansvc.call','dns.resolver'] and d['nodes'][3]['owner']=='el0-lansvc' and d['nodes'][8]['owner'] is None and all(n['state'] in ('unresolved','healthy','blocked','act') and isinstance(n['cost_max_us'],int) for n in d['nodes'])" | grep -q True && ok "GET /api/svcdeps: the nine probes, their owners, needs and worst cost each, shadow mode (bench)" || bad "/api/svcdeps: $SD"
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/svcdeps")" = 401 ] && ok "/api/svcdeps needs the owner session" || bad "/api/svcdeps reachable without a session" ;;
 esac
+case ",$FEATX," in *,graphsrv,*)
+    grep -qa "\[P-graph\] PASS" "$LOG" && ok "ADR 0089 D4 el0-graph hosted: INFO, events, paged walk, bad record counted, fault and timeout reset to an empty table, sweep, RESET ([P-graph], bench)" || bad "graph: $(grep -a 'P-graph\]' "$LOG" | head -2)"
+    GR=$(curl -s -m 30 $C "$B/api/graph")
+    echo "$GR" | jget "d['loaded'] and d['info']['edge_slots']==40960 and d['info']['abi'].startswith('0.') and d['stats'] is not None and d['faults']>=1 and d['timeouts']>=1" | grep -q True && ok "GET /api/graph: the server loaded, A2's table, its fault and timeout counted (bench)" || bad "/api/graph: $GR"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph")" = 401 ] && ok "/api/graph needs the owner session" || bad "/api/graph reachable without a session" ;;
+esac
 case ",$FEATX," in *,graphtab,*)
     GC=$(curl -s -m 60 $C "$B/api/graphcost")
     echo "$GC" | jget "d['bytes']>800000 and d['new_edge']['ops']==20000 and d['normal']['edges']==23000 and d['normal']['names']==1500 and d['normal']['refused']==0 and d['touch_added']==0 and d['scanner_refused']>0 and d['counters']['node_quota_drop']>0 and d['counters']['folded_ports']>0 and d['counters']['cap_drop']==0 and d['after_sweep']==0 and d['new_edge']['avg_ns']>0 and d['walk_device']['ops']==8 and d['walk_seen']['own']==717 and d['walk_seen']['named']==150" | grep -q True && ok "GET /api/graphcost: A2 graphtab built in .bss, 23,000 edges (20,000 connections + 1,500 asked + 1,500 answered) and 1,500 names stored with no refusal, touches add none, a scanner meets its own quota (not the caps) and its ports fold, the two-hop walk from a device sees its 717 own edges and 150 answered names, a sweep empties it (bench; QEMU times are not metal)" || bad "/api/graphcost: $GC"

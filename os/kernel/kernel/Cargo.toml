@@ -331,6 +331,10 @@ quictap = ["mcserve", "hal/quicinit"]
 # ADR 0089 Amendment A2.5 item 2 (bench): GET /api/graphcost times neuro_core::graphtab's insert, touch, refusal and sweep
 # on a full-size A2 table kept in .bss (0 bytes in the image). Not in tools/ci/shipping-features.txt.
 graphtab = ["mcserve", "dep:neuro-core", "neuro-core/graphtab"]
+# ADR 0089 D4 / KN-6 step 1 (bench): host el0-graph, the evidence graph server (os/neuro/el0-graph, neuro_core::graphsrv),
+# in its own address space: a fifth per-AS 2 MiB block on the CM5 (graphwin). Gate [P-graph]; GET /api/graph (owner).
+# Nothing feeds it from traffic yet. Not in tools/ci/shipping-features.txt.
+graphsrv = ["mcserve", "dep:neuro-core", "neuro-core/graphtab", "arch-aarch64/graphwin"]
 # BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
 httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's
