@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! ADR 0089 D4 / KN-6 step 1 (bench feature `graphsrv`): heqk hosts `el0-graph`, the evidence graph server.
+//!
+//! The server is Neuro's (`os/neuro/el0-graph`, `neuro_core::graphsrv`, #2719): the A2 table in its own `.bss`, one
+//! command an excursion. The kernel owns the rest (D4): its address space and window (QEMU `0xB600_0000`, CM5 the
+//! fifth per-AS block `0x1_4080_0000`, arch feature `graphwin`), the budget, the reply's validation and the reset.
+//! The wire format is graphsrv's version 0, used here through its own encoders and decoders, so the two sides
+//! cannot drift; it moves into `hal` when it stops changing.
+//!
+//! What the boundary holds:
+//! - **Ids only.** The server sees 64-bit ids the kernel chooses, never a MAC, an address or a name.
+//! - **Observe and remember.** No path from here to a verdict, an alert, a Shield action or a policy (ADR 0023,
+//!   C9). Nothing in the reflex or the supervisor depends on it: if it is down, the graph is unavailable, nothing
+//!   else changes.
+//! - **A reply is untrusted.** Status and length are checked against the command; a fault, a timeout or a reply
+//!   that breaks the format resets the server from its signed ELF (the graph is empty again).
+//!
+//! Nothing feeds it from traffic yet (KN-6 step 2). The QEMU self-test `[P-graph]` drives it with known events.
+
+use core::fmt::Write as _;
+use neuro_core::graphsrv::{self as gs, Info, Stats};
+
+crate::packed::packed_elf!(fn graph_elf = "el0_graph.elf");
+
+#[cfg(feature = "cm5")]
+const BASE: usize = 0x1_4080_0000;
+#[cfg(not(feature = "cm5"))]
+const BASE: usize = 0xB600_0000;
+const IO_PAGES: usize = gs::IO_SIZE / 0x1000;
+const STACK_PAGES: usize = gs::STACK_SIZE / 0x1000;
+/// The A2 table is 920 KB of `.bss`: 225 pages, plus the server's own data.
+const RW_MAX: usize = 256;
+/// Per excursion. On the CM5 a 512-event batch is about 85 µs, a walk 131 µs, a sweep 430 µs, the first call's
+/// `init` 130 µs (#2696, #2715); 5 ms leaves room. QEMU is far slower.
+#[cfg(feature = "cm5")]
+const BUDGET_US: u64 = 5_000;
+#[cfg(not(feature = "cm5"))]
+const BUDGET_US: u64 = 4_000_000;
+#[cfg(feature = "cm5")]
+const _: () = assert!(BASE + gs::WINDOW_END <= arch_aarch64::mmu_cm5::USER_VA_BASE + arch_aarch64::mmu_cm5::AS_WINDOW);
+
+struct Server {
+    entry: usize,
+    aspace: crate::el0as::El0As,
+    sp_top: usize,
+    io: [usize; IO_PAGES],
+    rw: [(usize, usize, usize); RW_MAX],
+    nrw: usize,
+}
+
+/// What the host saw, for `/api/graph`.
+#[derive(Clone, Copy, Default)]
+pub struct Counts {
+    pub calls: u64,
+    pub faults: u64,
+    pub timeouts: u64,
+    pub complaints: u64,
+    pub resets: u64,
+    pub load_failed: bool,
+    /// The worst excursion, in ticks.
+    pub worst_ticks: u64,
+}
+
+static mut SRV: Option<Server> = None;
+static mut TRIED: bool = false;
+static mut COUNTS: Counts = Counts { calls: 0, faults: 0, timeouts: 0, complaints: 0, resets: 0, load_failed: false, worst_ticks: 0 };
+
+fn counts() -> &'static mut Counts {
+    unsafe { &mut *core::ptr::addr_of_mut!(COUNTS) }
+}
+
+fn alloc() -> usize {
+    #[cfg(feature = "cm5")]
+    {
+        arch_aarch64::mmu_cm5::alloc_frame()
+    }
+    #[cfg(not(feature = "cm5"))]
+    {
+        use hal::Mmu as _;
+        arch_aarch64::Mmu.alloc_frame()
+    }
+}
+
+fn server() -> Option<&'static mut Server> {
+    unsafe {
+        if !TRIED {
+            TRIED = true;
+            match load() {
+                Ok(s) => {
+                    SRV = Some(s);
+                    arch_aarch64::_print(format_args!(" [GRAPH] EL0 evidence graph server loaded at {:#x} (bench, ADR 0089 D4, ids only, observe-only)\n", BASE));
+                }
+                Err(why) => {
+                    counts().load_failed = true;
+                    arch_aarch64::_print(format_args!(" [GRAPH] EL0 graph server FAILED to load ({}): the graph is unavailable\n", why));
+                }
+            }
+        }
+        (*core::ptr::addr_of_mut!(SRV)).as_mut()
+    }
+}
+
+fn load() -> Result<Server, &'static str> {
+    use crate::el0as::Map;
+    let img = graph_elf();
+    let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
+    let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
+    let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + gs::STACK_OFF + gs::STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0 };
+    for g in parsed.segs[..parsed.nsegs].iter() {
+        if g.vaddr < BASE || g.vaddr + g.memsz > BASE + gs::IMAGE_MAX {
+            return Err("segment outside the window");
+        }
+        if g.executable() && g.writable() {
+            return Err("a W+X segment");
+        }
+        for p in 0..(g.memsz + 0xFFF) >> 12 {
+            let f = alloc();
+            if f == 0 {
+                return Err("out of frames (image)");
+            }
+            let voff = p * 0x1000;
+            let n = g.filesz.saturating_sub(voff).min(0x1000);
+            unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
+            if n > 0 {
+                unsafe { if let Some(src) = img.get(g.offset + voff..g.offset + voff + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) } };
+            }
+            let kind = if g.executable() {
+                arch_aarch64::mmu::sync_instruction_cache(f, 0x1000);
+                Map::Code
+            } else if g.writable() {
+                if s.nrw == RW_MAX {
+                    return Err("too many RW pages");
+                }
+                s.rw[s.nrw] = (f, g.offset + voff, n);
+                s.nrw += 1;
+                Map::Data
+            } else {
+                Map::DataRo
+            };
+            if !aspace.map(g.vaddr + voff, f, kind) {
+                return Err("map image page refused");
+            }
+        }
+    }
+    for p in 0..STACK_PAGES {
+        let f = alloc();
+        if f == 0 || !aspace.map(BASE + gs::STACK_OFF + p * 0x1000, f, Map::Data) {
+            return Err("map stack refused");
+        }
+    }
+    for p in 0..IO_PAGES {
+        let f = alloc();
+        if f == 0 || !aspace.map(BASE + gs::IO_OFF + p * 0x1000, f, Map::Data) {
+            return Err("map IO refused");
+        }
+        s.io[p] = f;
+    }
+    crate::el0as::register("el0-graph", s.entry, s.aspace);
+    Ok(s)
+}
+
+impl Server {
+    fn write(&self, mut off: usize, mut src: &[u8]) {
+        while !src.is_empty() && off < gs::IO_SIZE {
+            let (pg, po) = (off / 0x1000, off % 0x1000);
+            let n = src.len().min(0x1000 - po);
+            unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), (self.io[pg] + po) as *mut u8, n) };
+            off += n;
+            src = &src[n..];
+        }
+    }
+    fn read(&self, mut off: usize, mut out: &mut [u8]) {
+        while !out.is_empty() && off < gs::IO_SIZE {
+            let (pg, po) = (off / 0x1000, off % 0x1000);
+            let n = out.len().min(0x1000 - po);
+            unsafe { core::ptr::copy_nonoverlapping((self.io[pg] + po) as *const u8, out.as_mut_ptr(), n) };
+            off += n;
+            out = &mut out[n..];
+        }
+    }
+    fn r32(&self, off: usize) -> u32 {
+        let mut b = [0u8; 4];
+        self.read(off, &mut b);
+        u32::from_le_bytes(b)
+    }
+
+    /// One command. `Some((status, len))` with the output at `OUT_OFF`; None = fault, timeout or a reply that breaks
+    /// the format (the server is reset). `expect`: the exact length an `ST_OK` reply must carry, if fixed.
+    fn call(&mut self, cmd: u32, input: &[u8], expect: Option<usize>, budget_us: u64) -> Option<(u32, usize)> {
+        let n = input.len().min(gs::IN_MAX);
+        self.write(gs::H_MAGIC, &gs::MAGIC.to_le_bytes());
+        self.write(gs::H_CMD, &cmd.to_le_bytes());
+        self.write(gs::H_IN_LEN, &(n as u32).to_le_bytes());
+        self.write(gs::H_STATUS, &gs::ST_PANIC.to_le_bytes());
+        self.write(gs::H_OUT_LEN, &0u32.to_le_bytes());
+        self.write(gs::H_ABI, &gs::ABI_WORD.to_le_bytes());
+        self.write(gs::IN_OFF, &input[..n]);
+        let c = counts();
+        c.calls += 1;
+        let t0 = crate::clock::ticks();
+        let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, budget_us);
+        c.worst_ticks = c.worst_ticks.max(crate::clock::ticks().wrapping_sub(t0));
+        let st = if how == crate::Excursion::Exited { self.r32(gs::H_STATUS) } else { gs::ST_PANIC };
+        if st == gs::ST_PANIC {
+            if how == crate::Excursion::Timeout {
+                c.timeouts += 1;
+            } else {
+                c.faults += 1;
+            }
+            self.reset();
+            return None;
+        }
+        let len = self.r32(gs::H_OUT_LEN) as usize;
+        let well_formed = match st {
+            gs::ST_OK => len <= gs::OUT_MAX && expect.is_none_or(|e| e == len),
+            gs::ST_BAD_INPUT | gs::ST_BAD_CMD | gs::ST_BAD_VERSION => len == 0,
+            _ => false,
+        };
+        if !well_formed {
+            counts().complaints += 1;
+            self.reset();
+            return None;
+        }
+        Some((st, len))
+    }
+
+    /// Back to the signed ELF: every writable page re-copied or zeroed (the table is empty again), the IO cleared.
+    fn reset(&mut self) {
+        counts().resets += 1;
+        let img = graph_elf();
+        for i in 0..self.nrw {
+            let (f, off, n) = self.rw[i];
+            unsafe {
+                core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
+                if n > 0 {
+                    if let Some(src) = img.get(off..off + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) };
+                }
+            }
+        }
+        for &f in self.io.iter() {
+            unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
+        }
+    }
+}
+
+/// The server's identity and its table's sizes.
+pub fn info() -> Option<Info> {
+    let s = server()?;
+    match s.call(gs::CMD_INFO, &[], Some(gs::INFO_LEN), BUDGET_US)? {
+        (gs::ST_OK, _) => {
+            let mut b = [0u8; gs::INFO_LEN];
+            s.read(gs::OUT_OFF, &mut b);
+            gs::decode_info(&b)
+        }
+        _ => None,
+    }
+}
+
+/// Totals and counters.
+pub fn stats() -> Option<Stats> {
+    let s = server()?;
+    match s.call(gs::CMD_STATS, &[], Some(gs::STATS_LEN), BUDGET_US)? {
+        (gs::ST_OK, _) => {
+            let mut b = [0u8; gs::STATS_LEN];
+            s.read(gs::OUT_OFF, &mut b);
+            gs::decode_stats(&b)
+        }
+        _ => None,
+    }
+}
+
+/// Deliver encoded events (n x 24 bytes, at most `IN_MAX`). The status: `ST_OK`, or `ST_BAD_INPUT` when some
+/// records were skipped (the good ones are applied). None = the server is off or was reset.
+pub fn events(evs: &[u8]) -> Option<u32> {
+    let s = server()?;
+    s.call(gs::CMD_EVENTS, evs, Some(0), BUDGET_US).map(|(st, _)| st)
+}
+
+/// Remove what was not seen for the window.
+pub fn sweep(now: u32) -> Option<u32> {
+    let s = server()?;
+    s.call(gs::CMD_SWEEP, &now.to_le_bytes(), Some(0), BUDGET_US).map(|(st, _)| st)
+}
+
+/// The two-hop walk from `dev`, every page, each record to `f`. `Some(total)` when complete, None if a page failed
+/// or a record did not decode (a broken record resets the server).
+pub fn walk(dev: u8, mut f: impl FnMut(gs::WalkRec)) -> Option<u32> {
+    let mut skip = 0u32;
+    loop {
+        let s = server()?;
+        let mut inp = [0u8; 8];
+        inp[0] = dev;
+        inp[4..].copy_from_slice(&skip.to_le_bytes());
+        let (st, len) = s.call(gs::CMD_WALK, &inp, None, BUDGET_US)?;
+        if st != gs::ST_OK || len < gs::WALK_HDR || !(len - gs::WALK_HDR).is_multiple_of(gs::WALK_REC) {
+            return None;
+        }
+        let mut hdr = [0u8; gs::WALK_HDR];
+        s.read(gs::OUT_OFF, &mut hdr);
+        let total = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+        let next = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+        let nrec = (len - gs::WALK_HDR) / gs::WALK_REC;
+        if next != skip + nrec as u32 || next > total || (nrec == 0 && next != total) {
+            counts().complaints += 1;
+            s.reset();
+            return None;
+        }
+        for i in 0..nrec {
+            let mut r = [0u8; gs::WALK_REC];
+            s.read(gs::OUT_OFF + gs::WALK_HDR + i * gs::WALK_REC, &mut r);
+            match gs::decode_walk(&r, dev) {
+                Some(w) => f(w),
+                None => {
+                    counts().complaints += 1;
+                    s.reset();
+                    return None;
+                }
+            }
+        }
+        if next == total {
+            return Some(total);
+        }
+        skip = next;
+    }
+}
+
+/// One device's counts: (edges, addresses, names, refused).
+pub fn device(dev: u8) -> Option<(u16, u16, u16, u32)> {
+    let s = server()?;
+    match s.call(gs::CMD_DEVICE, &[dev], Some(gs::DEVICE_LEN), BUDGET_US)? {
+        (gs::ST_OK, _) => {
+            let mut b = [0u8; gs::DEVICE_LEN];
+            s.read(gs::OUT_OFF, &mut b);
+            let u16at = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+            Some((u16at(0), u16at(2), u16at(4), u32::from_le_bytes([b[8], b[9], b[10], b[11]])))
+        }
+        _ => None,
+    }
+}
+
+/// Forget everything (the server's own command; the kernel's reset is `Server::reset`).
+pub fn forget() -> Option<u32> {
+    let s = server()?;
+    s.call(gs::CMD_RESET, &[], Some(0), BUDGET_US).map(|(st, _)| st)
+}
+
+/// `GET /api/graph` (bench `graphsrv`, owner session): the server's state. Counts only; no id is shown.
+pub fn render(w: &mut crate::mcstate::JsonBuf) {
+    let c = *counts();
+    let freq = crate::clock::freq().max(1);
+    let _ = write!(w, "{{\"mode\":\"bench\",\"base\":\"{:#x}\",\"loaded\":{},\"calls\":{},\"faults\":{},\"timeouts\":{},\"complaints\":{},\"resets\":{},\"worst_us\":{},",
+        BASE, !c.load_failed && server().is_some(), c.calls, c.faults, c.timeouts, c.complaints, c.resets, c.worst_ticks.saturating_mul(1_000_000) / freq);
+    match info() {
+        Some(i) => {
+            let _ = write!(w, "\"info\":{{\"abi\":\"{}.{}\",\"engine_rev\":{},\"edge_slots\":{},\"node_slots\":{},\"table_bytes\":{}}},", i.abi_major, i.abi_minor, i.engine_rev, i.edge_slots, i.node_slots, i.table_bytes);
+        }
+        None => w.raw("\"info\":null,"),
+    }
+    match stats() {
+        Some(s) => {
+            let _ = write!(w, "\"stats\":{{\"edges\":{},\"addrs\":{},\"names\":{},\"devices\":{},\"events_ok\":{},\"events_bad\":{},\"sweeps\":{},\"resets\":{}}}}}", s.edges, s.addrs, s.names, s.devices, s.events_ok, s.events_bad, s.sweeps, s.resets);
+        }
+        None => w.raw("\"stats\":null}"),
+    }
+}
+
+/// `[P-graph]` (QEMU): the server loads in its own address space, answers `INFO` with A2's sizes, takes known events,
+/// walks them back (paged when long), counts a bad record without losing the good ones, survives a fault and a
+/// timeout by a reset to an empty table, empties on a sweep past the window, and forgets on `RESET`.
+#[cfg(not(feature = "cm5"))]
+pub fn selftest() -> bool {
+    let ev = |k: u8, dev: u8, port: u16, ts: u32, a: u64, b: u64| gs::encode_event(k, dev, port, ts, a, b).unwrap_or([0; gs::EV_SIZE]);
+    let (name, addr, addr2) = (0x6e61_6d65_0000_0001u64, 0xadd7_0000_0000_0001u64, 0xadd7_0000_0000_0002u64);
+    // 1. loaded, the right server, A2's table
+    let inf = info();
+    let identity = inf.is_some_and(|i| i.abi_major == gs::ABI_MAJOR && i.edge_slots == 40_960 && i.node_slots == 16_384);
+    // 2. known events: device 1 asks a name and connects to the answer, then the answer is written (A2.2: on use; an
+    // answer sent before the connection stores nothing); device 2 connects to another address
+    let mut b = [0u8; 4 * gs::EV_SIZE];
+    for (i, e) in [ev(gs::EV_ASKED, 1, 0, 100, name, 0), ev(gs::EV_TCP, 1, 443, 101, addr, 0), ev(gs::EV_ANSWERED, 1, 0, 101, name, addr), ev(gs::EV_UDP, 2, 53, 101, addr2, 0)].iter().enumerate() {
+        b[i * gs::EV_SIZE..(i + 1) * gs::EV_SIZE].copy_from_slice(e);
+    }
+    let applied = events(&b) == Some(gs::ST_OK) && stats().is_some_and(|s| s.events_ok == 4 && s.edges == 4);
+    // 3. the walk from device 1: its two own edges, and the name its address was reached under (asked by it)
+    let (mut own, mut named_asked) = (0u32, 0u32);
+    let total = walk(1, |r| match r.hop {
+        neuro_core::graphtab::Hop::Own => own += 1,
+        neuro_core::graphtab::Hop::Named { asked: true } => named_asked += 1,
+        neuro_core::graphtab::Hop::Named { asked: false } => {}
+    });
+    let walked = total == Some(3) && own == 2 && named_asked == 1 && device(1).is_some_and(|d| d.0 >= 2);
+    // 4. a bad record among good ones: the good one applied, the bad one counted, ST_BAD_INPUT
+    let mut bad = [0u8; 2 * gs::EV_SIZE];
+    bad[..gs::EV_SIZE].copy_from_slice(&ev(gs::EV_TCP, 2, 80, 102, addr, 0));
+    bad[gs::EV_SIZE] = 9; // a kind outside the format
+    let skipped = events(&bad) == Some(gs::ST_BAD_INPUT) && stats().is_some_and(|s| s.events_bad == 1 && s.edges == 5);
+    // 5. a long walk comes in pages: device 3 connects to 700 addresses (one page holds 637 records)
+    let mut big = [0u8; gs::IN_MAX];
+    let per = gs::IN_MAX / gs::EV_SIZE;
+    let mut sent = 0u32;
+    while sent < 700 {
+        let k = (700 - sent).min(per as u32) as usize;
+        for j in 0..k {
+            big[j * gs::EV_SIZE..(j + 1) * gs::EV_SIZE].copy_from_slice(&ev(gs::EV_TCP, 3, 443, 110, 0xb16_0000 + (sent + j as u32) as u64, 0));
+        }
+        if events(&big[..k * gs::EV_SIZE]) != Some(gs::ST_OK) {
+            break;
+        }
+        sent += k as u32;
+    }
+    let mut seen = 0u32;
+    let paged = sent == 700 && walk(3, |_| seen += 1) == Some(700) && seen == 700;
+    // 6. a fault: the server panics on request; the kernel resets it; it answers again, with an empty table
+    let resets0 = counts().resets;
+    let faulted = server().is_some_and(|s| s.call(gs::CMD_SELFTEST_FAULT, &[], None, BUDGET_US).is_none());
+    let recovered = faulted && counts().resets == resets0 + 1 && info().is_some() && stats().is_some_and(|s| s.edges == 0);
+    // 7. a timeout: a batch given 1 µs cannot finish; the watchdog stops it and the server is reset
+    let timed_out = server().is_some_and(|s| s.call(gs::CMD_EVENTS, &big, Some(0), 1).is_none()) && counts().timeouts >= 1 && stats().is_some_and(|s| s.edges == 0);
+    // 8. a sweep past the 7-day window removes what was not seen; RESET forgets
+    let _ = events(&b);
+    let swept = stats().is_some_and(|s| s.edges == 4) && sweep(101 + 7 * 86_400 + 1) == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0 && s.sweeps >= 1);
+    let _ = events(&b);
+    let forgot = forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0);
+    let pass = identity && applied && walked && skipped && paged && recovered && timed_out && swept && forgot;
+    arch_aarch64::_print(format_args!(
+        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, identity, applied, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
+    ));
+    pass
+}

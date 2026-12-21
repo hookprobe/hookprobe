@@ -25,6 +25,9 @@ httplens = []
 # Bench storage service on the CM5 (kernel feature `storsvc`, never shipped): a FOURTH 2 MiB block in each per-server
 # address space (not the global window) for el0-stor (1 MiB image + stack + block buffers); without it nothing changes.
 storwin = []
+# Bench evidence graph server (kernel feature `graphsrv`, ADR 0089 D4, never shipped): a FIFTH 2 MiB block in each
+# per-server address space, 0x1_4080_0000, for el0-graph (its A2 table is 920 KB of .bss); without it nothing changes.
+graphwin = []
 # ADR 0072 (KR-1), BENCH only (kernel feature `fpgrant`): FP/SIMD for one granted EL0 server (src/fpgrant.rs) and
 # SCTLR_EL1.A cleared explicitly at MMU enable. Without it nothing writes CPACR_EL1 on core 0.
 fpgrant = []
