@@ -34,7 +34,7 @@ fn the_whole_pairing_in_order() {
     let got = accept_keys(&ans, &scanned).unwrap();
     assert_eq!(got.hash(), node.hash());
     // Enrollment: the code once.
-    let key = [7u8; 65];
+    let key = [7u8; 33];
     let e = Enroll { code: &scanned.code, suite: Suite::P256, key: &key, name: "Andrei's iPhone" };
     let mut b = [0u8; 256];
     let m = e.encode(&mut b).unwrap();
@@ -110,6 +110,8 @@ fn malformed_invites_and_enrollments_are_refused() {
     let code = [0u8; CODE_LEN];
     for e in [
         Enroll { code: &code, suite: Suite::P256, key: &k32, name: "x" },
+        // The 65-byte form of a P-256 key: one form only, the compressed one.
+        Enroll { code: &code, suite: Suite::P256, key: &[4u8; 65], name: "x" },
         Enroll { code: &code, suite: Suite::Ed25519, key: &k32, name: "" },
         Enroll { code: &code, suite: Suite::Ed25519, key: &k32, name: &"n".repeat(NAME_MAX + 1) },
         Enroll { code: &code[..8], suite: Suite::Ed25519, key: &k32, name: "x" },
