@@ -3100,7 +3100,13 @@ pub fn emmc_selftest() -> bool {
 /// its own address space. The virtio disk and NVMe gates stay QEMU's (the CM5 has neither).
 #[cfg(feature = "cm5")]
 pub fn cm5_gates() {
-    let r = [selftest(), engine_selftest(), reclaim_selftest(), v6_selftest(), seed_selftest(), hsp_selftest(), emmc_selftest()];
+    // the eMMC gate runs last: [P-stor-lat] (bench storlat) in its place, after the RAM-volume gates (run first, it
+    // left the service with work and [P-stor-svc]'s "no event, no call" failed; metal 2026-12-21)
+    #[cfg(not(feature = "storlat"))]
+    fn emmc_gate() -> bool { emmc_selftest() }
+    #[cfg(feature = "storlat")]
+    fn emmc_gate() -> bool { lat_row() }
+    let r = [selftest(), engine_selftest(), reclaim_selftest(), v6_selftest(), seed_selftest(), hsp_selftest(), emmc_gate()];
     arch_aarch64::_print(format_args!(" [P-stor-cm5] {} — the storage service on the CM5: {} of {} gates pass (svc, engine, reclaim, v6, seed, hsp on RAM volumes; emmc on the eMMC storage volume), el0-stor at {:#x}\n",
         if r.iter().all(|&x| x) { "PASS" } else { "FAIL" }, r.iter().filter(|&&x| x).count(), r.len(), BASE));
 }
@@ -3172,4 +3178,83 @@ pub mod walk {
             self.vol.dev.revoke_store();
         }
     }
+}
+
+/// `[P-stor-lat]` (bench `storlat`, CM5; the Conductor's question of 2026-12-20: the longest a command runs at the
+/// node before the first part of its answer). The storage engine on the eMMC storage volume, each command timed from
+/// the request frame to its answer: the format, 1500 one-block puts with a commit after every 48 and a reclaim after
+/// each commit, then three walks (a reclaim and a read of every block). Worst and average per kind; the commit after
+/// 48 queued blocks is the heaviest write a command makes (the engine's write queue holds 64). Runs in place of
+/// `[P-stor-emmc]` (it formats the volume, so the two-boot proof would not hold). Silent without a storage volume.
+#[cfg(all(feature = "cm5", feature = "storlat"))]
+pub fn lat_row() -> bool {
+    const KEYS: u64 = 1500;
+    const NOW: u64 = 960_000;
+    const WALKS: u32 = 3;
+    let tick = || -> u64 {
+        let v: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) v, options(nomem, nostack)) };
+        v
+    };
+    let hz: u64 = {
+        let v: u64;
+        unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) v, options(nomem, nostack)) };
+        v.max(1)
+    };
+    let us = |t: u64| t.saturating_mul(1_000_000) / hz;
+    // (count, total us, worst us) per kind: format, put, commit, reclaim, get
+    let mut k = [(0u32, 0u64, 0u64); 5];
+    let names = ["format", "put (1 block)", "commit (48 blocks queued)", "reclaim", "get (1 block)"];
+    let mut vol = match EmmcVol::open() {
+        Ok(Some(v)) => v,
+        Ok(None) => return true,
+        Err(why) => {
+            arch_aarch64::_print(format_args!(" [P-stor-lat] FAIL — the storage volume is not usable: {}\n", why));
+            return false;
+        }
+    };
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(&mut vol, b"P", NOW);
+    let mut ok = true;
+    let mut timed = |vol: &mut EmmcVol, i: usize, pl: &[u8], k: &mut [(u32, u64, u64); 5]| -> Ans {
+        let t = tick();
+        let a = engine_ask(vol, pl, NOW);
+        let d = us(tick().wrapping_sub(t));
+        k[i].0 += 1;
+        k[i].1 += d;
+        k[i].2 = k[i].2.max(d);
+        a
+    };
+    ok &= timed(&mut vol, 0, b"f", &mut k).1 == 0;
+    let (w0, f0) = (vol.writes, vol.flushes);
+    for n in 0..KEYS {
+        if !ok {
+            break;
+        }
+        ok &= timed(&mut vol, 1, &engine_key(b'p', n, (n as u8) | 1), &mut k).1 == 0;
+        if n % 48 == 47 {
+            ok &= timed(&mut vol, 2, b"c", &mut k).1 == 0;
+            ok &= timed(&mut vol, 3, b"r", &mut k).1 == 0;
+        }
+    }
+    ok = ok && engine_ask(&mut vol, b"c", NOW).1 == 0;
+    let (writes, flushes) = (vol.writes - w0, vol.flushes - f0);
+    let mut walk_worst = 0u64;
+    for _ in 0..WALKS {
+        let t = tick();
+        ok &= timed(&mut vol, 3, b"r", &mut k).1 == 0;
+        for n in 0..KEYS {
+            ok &= timed(&mut vol, 4, &engine_key(b'g', n, 0), &mut k).2 == [1, (n & 0xFF) | 1, 1, 0];
+        }
+        walk_worst = walk_worst.max(us(tick().wrapping_sub(t)));
+    }
+    vol.dev.revoke_store();
+    let worst = k.iter().map(|x| x.2).max().unwrap_or(0);
+    let worst_kind = k.iter().zip(names).max_by_key(|(x, _)| x.2).map(|(_, n)| n).unwrap_or("-");
+    for (x, n) in k.iter().zip(names) {
+        arch_aarch64::_print(format_args!("   [stor-lat] {}: {} commands, average {} us, worst {} us\n", n, x.0, x.1 / u64::from(x.0.max(1)), x.2));
+    }
+    arch_aarch64::_print(format_args!(" [P-stor-lat] {} — each storage command on the eMMC storage volume (cache off, CMD13 settle) timed from request to answer: the longest {} us ({}); fill of {} blocks: {} writes, {} flushes confirmed; a whole walk (reclaim + {} reads) worst {} ms; every block read back={}\n",
+        if ok { "PASS" } else { "FAIL" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
+    ok
 }
