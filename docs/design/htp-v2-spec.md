@@ -42,9 +42,9 @@ yet on metal or on a real network) and what is **new** (specified here, not buil
     - Android StrongBox reliably holds P-256.
   - Decided: suite 2 = ECDSA P-256, the key created in the hardware key store and never exported, for user
     devices; Ed25519 (suite 1) stays for nodes. A device with no hardware key store is refused in v1.
-  - On the wire: SHA-256 over the handshake hash, the public key in SEC 1 form (33 or 65 bytes), and the
+  - On the wire: SHA-256 over the handshake hash, the public key in SEC 1 compressed form (33 bytes only), and the
     signature as 64 bytes `r ‖ s` with low S. The suite is named in the handshake payload and bound into the
-    transcript, so a downgrade fails. Not yet in the kernel's handshake. ML-DSA-65 is the roadmap PQ
+    transcript, so a downgrade fails. Built on both sides on 2026-12-21 (section 8). ML-DSA-65 is the roadmap PQ
     signature leg (ADR 0004), added as a co-signature when the platforms' key stores support it.
 
 ## 3. Handshake (built)
@@ -354,6 +354,25 @@ handshake keeps working. That suits the device. Four things follow from how phon
   `022f2dc1f9e134bbe25aeaad41608de9b4347bb7c68c6da5583e83be0f17740557`, msg1 sha256
   `888dd7cd5e0380d6e9511fbbc9945e6f287c6b60d757992ebd26ec8a182ab159`, handshake hash
   `0ceb19be6c55563f8cb11d9e0cabda800b6343cc4d4176bd1fdade2bebfdee9d`.
+
+**Suite 2 on the device: `hsp_link::suite2` (feature `suite2`, 2026-12-21).**
+- **What the shell gives:** a `P256Signer`: `key()` (33 bytes, compressed) and `sign(h)` (one ECDSA P-256 /
+  SHA-256 signature over the 32 bytes, as `r ‖ s`). `suite2::from_der` turns the platform's DER into that
+  form; `low_s` is applied to every signature before it is used, so the shell cannot get it wrong.
+- **Where it goes:** `connect::Identity::P256(&signer)` in place of `&KeyPair` for `Pairing::hello`,
+  `Hello::new` and `Device::new`. Nothing else in the device's code differs. msg1 goes out as type 7.
+- **How often the hardware is asked:** once for each session opened: at pairing, at each renewal (every
+  23 hours), and after the node closed a session. Commands and keepalives ask nothing.
+- **When the hardware refuses, or its signature does not verify under the key it named:**
+  `connect::Error::Signer`, nothing is sent, and `Device` asks again after 8 seconds.
+- **Enrollment:** `Enroll` carries suite 2 and the same 33 bytes. `htp_wire::pair` no longer takes the
+  65-byte form (it did until 2026-12-21; the node never accepted it).
+- Tested (`hsp-link/tests/suite2.rs`) against a node played in the test on `responder_read_msg1_suites`,
+  with a P-256 key in memory that answers in DER with either `s`: pairing, sessions, a renewal, a key that
+  refuses, a key that signs wrongly, another phone's key.
+- **Not done:** no real key store was used (no Secure Enclave, StrongBox or TPM). `sign` is one blocking
+  call of 50 to 100 ms inside `Device::send`; a shell that cannot block there has no two-step form on
+  `Device` yet.
 
 ## 9. The mesh relay (new)
 

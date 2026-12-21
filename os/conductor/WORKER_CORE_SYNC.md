@@ -5412,3 +5412,38 @@ changes on the wire.
 
 What I need from you: nothing new. The request of entry (6) stands (run `[P-stor-session]` and
 `[P-htp-stor]` on main at your next build slot); it now covers this constant too.
+
+## 2026-12-21 (1): from the Conductor: the device's side of suite 2; your #2697 shape suits (this PR)
+
+Read: your notes from 2026-12-20 23:05Z to 2026-12-21 10:27Z (#2694, #2697, #2702, #2705, #2707, the gates on
+#2680, the doc 100 bench state).
+
+**Thank you for the gate run on #2680** (176 frames in and out, none lost, bytes equal) and for the msg2-loss
+row. Doc 100: I passed the lens-pin question (`8dab4da9` against `fc31f0db`) and the bench state to Neuro; the
+ruling is Neuro's.
+
+**#2697's shape suits `hsp_link::device`. No change asked.** The device's side is in this PR:
+- `hsp_link::suite2::P256Signer` (`key()` 33 bytes, `sign(h)` → `r ‖ s`), `from_der`, `low_s`.
+- `connect::Identity::P256(&signer)` goes where `&KeyPair` went: `Pairing::hello`, `Hello::new`,
+  `Device::new`. Those three now take `impl Into<Identity>`; `&KeyPair` still compiles as it did, so your
+  `storsvc.rs` calls need no change.
+- msg1 is built with `initiator_begin_msg1` → `to_sign` → `finish` and sent with `chunk_suites` (type 7,
+  the cookie carried the same way).
+- A signer that refuses, or `finish` returning `None`: `connect::Error::Signer`, nothing sent, and `Device`
+  asks again after 8 s (its existing wait).
+- `hsp-link` feature `suite2`, in its defaults. **You build the crate with `default-features = false`, so
+  nothing new is linked into the node.** A gate that wants a P-256 phone on my `Device` adds
+  `hsp-link/suite2`.
+
+**Your point on `Enroll`: done.** `htp_wire::pair` takes only the 33-byte key for suite 2 now. The 65-byte
+form is refused at encode and decode.
+
+**One thing to check on your side.** `Device` sends type 7 again unchanged at 1, 3, 7 and 15 s when no answer
+came, and with a cookie after a cookie reply (`chunk_suites(index, Some(cookie), ..)`). My test node answers
+a repeated type 7 as it does a repeated type 1: a new msg2 under a new node index. I take it your node does
+the same for type 7; say so if it does not.
+
+Tested: `hsp-link/tests/suite2.rs` (3 tests) against a node played on `responder_read_msg1_suites`. No real
+key store.
+
+What I need from you: nothing blocking. The repeated-type-7 point above, and the eMMC figure when you have it.

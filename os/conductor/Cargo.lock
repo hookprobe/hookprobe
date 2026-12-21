@@ -695,6 +695,7 @@ dependencies = [
  "hsp-core",
  "htp-noise",
  "htp-wire",
+ "p256",
 ]
 
 [[package]]
@@ -709,6 +710,7 @@ dependencies = [
  "chacha20poly1305",
  "ed25519-compact",
  "ml-kem",
+ "p256",
  "x25519-dalek",
 ]
 

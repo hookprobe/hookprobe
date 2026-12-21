@@ -52,6 +52,9 @@ pub enum Error {
     Entropy(EntropyError),
     /// The index is 0, or msg1 could not be built (the node's keys do not decode).
     Refused,
+    /// The hardware key gave no signature, or one that does not verify under the key it named (suite 2).
+    /// Nothing was sent.
+    Signer,
     /// A datagram that is not a response to this handshake: dropped, the handshake stands.
     NotOurs,
     /// msg2 did not verify: this is not the node whose keys the device holds, or the handshake was changed on
@@ -61,8 +64,26 @@ pub enum Error {
     Over,
 }
 
+/// The device's identity: what signs the handshake.
+#[derive(Clone, Copy)]
+pub enum Identity<'k> {
+    /// Suite 1: an Ed25519 key in memory (nodes, tests).
+    Ed25519(&'k KeyPair),
+    /// Suite 2: an ECDSA P-256 key in hardware (every user device).
+    #[cfg(feature = "suite2")]
+    P256(&'k dyn crate::suite2::P256Signer),
+}
+
+impl<'k> From<&'k KeyPair> for Identity<'k> {
+    fn from(k: &'k KeyPair) -> Self {
+        Identity::Ed25519(k)
+    }
+}
+
 /// A handshake under way, from the device's side.
 pub struct Hello {
+    /// msg1 goes out as type 7 (signature suites named in it), not type 1.
+    suites: bool,
     index: u32,
     msg1: HsMsg,
     pending: Option<InitiatorPending>,
@@ -79,23 +100,39 @@ pub struct Hello {
 impl Hello {
     /// Begin: msg1 is built and kept, to be sent by [`Hello::datagrams`].
     ///
-    /// - `identity`: the device's Ed25519 identity, the one the node enrolled.
+    /// - `identity`: the device's identity, the one the node enrolled: `&KeyPair` (suite 1), or
+    ///   [`Identity::P256`] with the hardware key (suite 2), which is asked for one signature here.
     /// - `node`: the node's static keys, from pairing.
     /// - `index`: this end's receiver index for the session, random and not 0.
     /// - `payload`: bytes for the node inside msg1 (sealed to it); may be empty.
-    pub fn new(identity: &KeyPair, node: &ResponderPub, entropy: &mut dyn EntropySource, index: u32, payload: &[u8]) -> Result<Hello, Error> {
+    pub fn new<'k>(identity: impl Into<Identity<'k>>, node: &ResponderPub, entropy: &mut dyn EntropySource, index: u32, payload: &[u8]) -> Result<Hello, Error> {
         if index == 0 {
             return Err(Error::Refused);
         }
         let random = InitiatorRandomness::from_entropy(entropy).map_err(Error::Entropy)?;
-        let (msg1, pending) = initiator_write_msg1(identity, node, &random, payload).ok_or(Error::Refused)?;
-        Ok(Hello { index, msg1, pending: Some(pending), reasm: HsReasm::new(), node: None, cookie: None, retry_at: None, retried_at: None })
+        let (suites, (msg1, pending)) = match identity.into() {
+            Identity::Ed25519(key) => (false, initiator_write_msg1(key, node, &random, payload).ok_or(Error::Refused)?),
+            #[cfg(feature = "suite2")]
+            Identity::P256(signer) => {
+                let id = htp_noise::DeviceId::p256(&signer.key()).ok_or(Error::Signer)?;
+                let begun = htp_noise::initiator_begin_msg1(&id, node, &random).ok_or(Error::Refused)?;
+                let mut signature = signer.sign(begun.to_sign()).ok_or(Error::Signer)?;
+                crate::suite2::low_s(&mut signature);
+                // `finish` verifies it under the key named: a wrong key or a bad conversion ends here.
+                (true, begun.finish(&signature, payload).ok_or(Error::Signer)?)
+            }
+        };
+        Ok(Hello { suites, index, msg1, pending: Some(pending), reasm: HsReasm::new(), node: None, cookie: None, retry_at: None, retried_at: None })
     }
 
     /// msg1 as its datagrams, in order, each given to `emit`; `false` from `emit` stops. Call it again to send
     /// msg1 again when no answer came: the bytes are the same, and the node answers a repeated msg1 or drops it.
     /// Once the node has sent a cookie, every datagram carries it.
     pub fn datagrams(&self, mut emit: impl FnMut(&[u8]) -> bool) -> bool {
+        #[cfg(feature = "suite2")]
+        if self.suites {
+            return htp_hs::chunk_suites(self.index, self.cookie.as_ref(), self.msg1.as_slice(), |d| emit(d));
+        }
         match &self.cookie {
             Some(cookie) => htp_hs::chunk_cookie(self.index, cookie, self.msg1.as_slice(), |d| emit(d)),
             None => htp_hs::chunk(htp_hs::INIT, self.index, None, self.msg1.as_slice(), |d| emit(d)),

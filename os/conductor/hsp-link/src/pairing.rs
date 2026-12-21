@@ -23,7 +23,8 @@
 //! device key in ECDSA P-256 (suite 2; the handshake verifies Ed25519 only today).
 use crate::connect::{self, Hello};
 use htp_noise::entropy::EntropySource;
-use htp_noise::{KeyPair, ResponderPub};
+use crate::connect::Identity;
+use htp_noise::ResponderPub;
 use htp_wire::pair::{self, Endpoint, Enroll, Invite, Suite, CODE_LEN, NAME_MAX};
 
 pub use htp_wire::pair::KEY_DATAGRAM;
@@ -94,13 +95,24 @@ impl Pairing {
 
     /// Begin the first handshake: msg1 carries the code, the device's public key and `name`, sealed to the
     /// node. `name` is what the owner is shown before confirming.
-    pub fn hello(&self, identity: &KeyPair, keys: &NodeKeys, entropy: &mut dyn EntropySource, index: u32, name: &str) -> Result<Hello, Error> {
+    pub fn hello<'k>(&self, identity: impl Into<Identity<'k>>, keys: &NodeKeys, entropy: &mut dyn EntropySource, index: u32, name: &str) -> Result<Hello, Error> {
         // The node refuses these too; refusing here says why.
         if name.chars().any(char::is_control) {
             return Err(Error::Name);
         }
         let mut payload = [0u8; ENROLL_MAX];
-        let enroll = Enroll { code: &self.invite.code, suite: Suite::Ed25519, key: identity.pk.as_ref(), name };
+        let identity = identity.into();
+        #[cfg(feature = "suite2")]
+        let p256 = match identity {
+            Identity::P256(signer) => signer.key(),
+            Identity::Ed25519(_) => [0u8; 33],
+        };
+        let (suite, key): (Suite, &[u8]) = match identity {
+            Identity::Ed25519(k) => (Suite::Ed25519, k.pk.as_ref()),
+            #[cfg(feature = "suite2")]
+            Identity::P256(_) => (Suite::P256, &p256),
+        };
+        let enroll = Enroll { code: &self.invite.code, suite, key, name };
         let n = enroll.encode(&mut payload).map_err(|_| Error::Name)?;
         let hello = Hello::new(identity, &keys.0, entropy, index, payload.get(..n).ok_or(Error::Name)?);
         // The payload holds the one-time code.

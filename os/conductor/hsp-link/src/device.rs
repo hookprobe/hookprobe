@@ -46,7 +46,8 @@ use crate::connect::{self, Channel, Hello, HELLO_DATAGRAM_MAX};
 use crate::remote::{self, Event, Received, Remote, DATAGRAM_MAX};
 use htp_noise::entropy::EntropySource;
 use htp_wire::control::{reason, Message};
-use htp_noise::{KeyPair, ResponderPub};
+use crate::connect::Identity;
+use htp_noise::ResponderPub;
 
 /// The first wait for the node's answer to a handshake; it doubles each time the handshake is sent again.
 pub const HELLO_WAIT_MS: i64 = 1_000;
@@ -90,7 +91,7 @@ struct Opening {
 
 /// One device's sessions with one node.
 pub struct Device<'k> {
-    identity: &'k KeyPair,
+    identity: Identity<'k>,
     node: &'k ResponderPub,
     /// The session in use.
     current: Option<Remote<Channel>>,
@@ -114,9 +115,10 @@ pub struct Device<'k> {
 }
 
 impl<'k> Device<'k> {
-    /// `identity`: the device's enrolled key. `node`: the node's static keys, from pairing.
-    pub fn new(identity: &'k KeyPair, node: &'k ResponderPub) -> Device<'k> {
-        Device { identity, node, current: None, ready: None, old: None, proven: false, pending: false, heard: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
+    /// `identity`: the device's enrolled key, `&KeyPair` or [`Identity::P256`] with the hardware key (asked
+    /// for one signature each time a session is opened). `node`: the node's static keys, from pairing.
+    pub fn new(identity: impl Into<Identity<'k>>, node: &'k ResponderPub) -> Device<'k> {
+        Device { identity: identity.into(), node, current: None, ready: None, old: None, proven: false, pending: false, heard: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
     }
 
     /// Whether a session is open that still seals: a command can begin.
