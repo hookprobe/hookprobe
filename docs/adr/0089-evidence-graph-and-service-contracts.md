@@ -415,6 +415,9 @@ a finding about the network, not a silent gap.
    edge entry needs the "many ports" kind. Insert costs at most 16 compares. HomePods measures insert and
    touch on the CM5 in a bench build once a Rust table exists. Nothing here changes the shipping image
    (D10).
+   **Done 2026-12-21** (HomePods, `GET /api/graphcost`, #2696, comment on #2671), full A2 table on the
+   CM5: new edge 166 ns average (4.0 µs worst), touch 37 ns, `asked` + `answered` 388 ns, a scanner at its
+   quotas 92 ns, a sweep of the whole table 430 µs, `init` 130 µs. The walk is not timed on the CM5 yet.
 3. **D5's "64 devices".** Measured at 30 and at 90 made of the same 30. The 90-device node counts are
    optimistic, because repeated devices share names and addresses.
 4. **Not measured:** spoofed source addresses, a flood of the answer memory, and a device that pins others'
@@ -474,8 +477,14 @@ so the ADR carries it):
 - **Neuro (D4 gives it the graph server):** the fixed tables of Amendment A2 in Rust. **Written
   2026-12-20** as `neuro_core::graphtab`, bit-exact against `tools/neuro-research/graph_table_ref.py` on
   the host. It is in no image. Next: HomePods times insert and touch on the CM5 in a bench build (waiting on an in-place initialiser:
-  the table is about 900 KB and `const fn new` would put it in the image's `.data`, asked on #2671); then the
-  EL0 server around it, and KN-5 and KN-6 can start. One fact the fixed layout adds: a node has two
+  the table is about 900 KB and `const fn new` would put it in the image's `.data`, asked on #2671; done in
+  #2678 and timed, see A2.5 item 2). The two-hop walk is `GraphTab::walk` (#2710). **The server is written
+  2026-12-21**: `neuro_core::graphsrv` (the wire format and the command handler, tested on the host against
+  the reference) and the shell `os/neuro/el0-graph`. It builds for the CM5 target and has not been run: its
+  kernel host, its address range and its format in `hal` are HomePods'. Its window as proposed is 1,088 KiB
+  (the 899 KiB table and the code in a 1 MiB image, 32 KiB of stack, 32 KiB of IO). The server keeps ids,
+  not names: the 128 KiB of name records in A2.1 are the kernel's id-to-name record (KN-6), outside this
+  window. KN-5 and KN-6 can start. One fact the fixed layout adds: a node has two
   buckets of 8 and never moves, so the node table refuses nodes from about 86 % full (14,000 of 16,384),
   not at the cap. The traffic A2 was measured on peaks below 9,000 nodes and is unaffected.
 - **Whoever can fetch the dataset:** the primary recording run (A2.5).

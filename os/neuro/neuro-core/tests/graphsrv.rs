@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! `neuro_core::graphsrv`: the server gives the table the reference gives, through the wire format.
+//! The workload and the golden files are those of `tests/graphtab.rs` (`graph_table_ref.py`).
+#![cfg(feature = "graphtab")]
+
+use neuro_core::graphsrv::*;
+use neuro_core::graphtab::*;
+use neuro_core::splitmix64;
+use std::sync::Mutex;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        splitmix64(self.0)
+    }
+}
+
+fn fnv(mut h: u64, v: u64, nbytes: u32) -> u64 {
+    for i in 0..nbytes {
+        h = (h ^ ((v >> (8 * i)) & 0xFF)).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+const P: Params = Params { edge_quota: 300, addr_quota: 200, name_quota: 60, name_cap: 256, port_cap: 4, window_s: 7 * 86_400 };
+type Small = Server<2048, 1024>;
+const OUT: usize = 0x7000;
+
+fn cmd(s: &mut Small, c: u32, inb: &[u8]) -> (u32, Vec<u8>) {
+    let mut out = vec![0xAAu8; OUT];
+    let (st, n) = s.run(P, c, inb, &mut out);
+    assert!(n <= OUT);
+    out.truncate(n);
+    (st, out)
+}
+
+fn stats(s: &mut Small) -> Stats {
+    let (st, o) = cmd(s, CMD_STATS, &[]);
+    assert_eq!(st, ST_OK);
+    decode_stats(&o).unwrap()
+}
+
+/// The checkpoint line of the reference, from what the server serves and (the two digests) from its table.
+fn line(s: &mut Small, ops: u64, ts: u32) -> String {
+    let x = stats(s);
+    let mut edges: Vec<EdgeView> = s.tab.edges().collect();
+    edges.sort();
+    let mut e = 0xCBF2_9CE4_8422_2325u64;
+    for v in &edges {
+        e = fnv(fnv(fnv(fnv(fnv(e, v.kind as u64, 1), v.from, 8), v.to, 8), v.port as u64, 2), v.last as u64, 4);
+    }
+    let mut nodes: Vec<NodeView> = s.tab.nodes().collect();
+    nodes.sort();
+    let mut n = 0xCBF2_9CE4_8422_2325u64;
+    for v in &nodes {
+        n = fnv(fnv(fnv(fnv(n, v.is_name as u64, 1), v.id, 8), v.refs as u64, 2), v.by as u64, 1);
+    }
+    let c = x.counters;
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {} {:016x} {:016x}",
+        ops, ts, x.edges, x.addrs, x.names, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], e, n
+    )
+}
+
+/// The reference's "small" workload through CMD_EVENTS and CMD_SWEEP, in batches of uneven size.
+fn feed(s: &mut Small) -> (u64, u32) {
+    const PORTS: [u16; 4] = [443, 80, 53, 123];
+    const DAY: u32 = 86_400;
+    let (n, devs, addrs, names, every) = (200_000u64, 24u64, 500u64, 150u64, 1000u64);
+    let mut want = include_str!("graphtab_small.txt").lines();
+    let mut r = Rng(0x0089A2);
+    let mut ts: u32 = 1_000_000;
+    let mut day_end = (ts / DAY + 1) * DAY;
+    let mut batch: Vec<u8> = Vec::new();
+    let mut sent = 0u64;
+    let mut flush = |s: &mut Small, batch: &mut Vec<u8>| {
+        if !batch.is_empty() {
+            sent += (batch.len() / EV_SIZE) as u64;
+            assert_eq!(cmd(s, CMD_EVENTS, batch), (ST_OK, vec![]));
+            batch.clear();
+        }
+    };
+    for i in 0..n {
+        ts += (r.next() % 40) as u32;
+        let (x, y, z) = (r.next(), r.next(), r.next());
+        let dev = ((x % devs) * ((x >> 8) % devs) / devs) as u8;
+        let ai = (y % addrs) * ((y >> 20) % addrs) / addrs;
+        let ni = (z % names) * ((z >> 20) % names) / names;
+        let (addr, name) = (splitmix64(ai), splitmix64((1 << 40) | ni));
+        while ts >= day_end {
+            flush(s, &mut batch);
+            assert_eq!(cmd(s, CMD_SWEEP, &day_end.to_le_bytes()), (ST_OK, vec![]));
+            day_end += DAY;
+        }
+        let ev = if n * 5 / 20 <= i && i < n * 6 / 20 {
+            encode_event(EV_TCP, devs as u8 - 1, 23, ts, splitmix64((2 << 40) | i), 0)
+        } else if n * 9 / 20 <= i && i < n * 19 / 40 {
+            encode_event(EV_TCP, devs as u8 - 2, (i & 0xFFFF) as u16, ts, splitmix64(3 << 40), 0)
+        } else if n * 12 / 20 <= i && i < n * 13 / 20 {
+            encode_event(EV_ASKED, devs as u8 - 3, 0, ts, splitmix64((4 << 40) | i), 0)
+        } else {
+            let k = (x >> 32) % 100;
+            if k < 25 {
+                encode_event(EV_ASKED, dev, 0, ts, name, 0)
+            } else if k < 85 {
+                let port = if (z >> 44) % 16 != 0 { PORTS[((z >> 40) % 4) as usize] } else { ((z >> 48) & 0xFFFF) as u16 };
+                encode_event(if (y >> 40) % 4 != 0 { EV_TCP } else { EV_UDP }, dev, port, ts, addr, 0)
+            } else {
+                encode_event(EV_ANSWERED, dev, 0, ts, name, addr)
+            }
+        };
+        batch.extend_from_slice(&ev.unwrap());
+        if (i + 1) % every == 0 || batch.len() / EV_SIZE > (x % 300) as usize {
+            flush(s, &mut batch);
+        }
+        if (i + 1) % every == 0 {
+            assert_eq!(Some(line(s, i + 1, ts).as_str()), want.next(), "checkpoint at operation {}", i + 1);
+        }
+    }
+    assert_eq!(want.next(), None);
+    (sent, ts)
+}
+
+static SRV: Mutex<Small> = Mutex::new(Server::zeroed());
+
+#[test]
+fn the_server_gives_the_reference_table_and_walks() {
+    let mut g = SRV.lock().unwrap();
+    let s = &mut *g;
+    let (sent, last_ts) = feed(s);
+    let x = stats(s);
+    assert_eq!((x.events_ok as u64, x.events_bad, x.batches_bad, x.last_ts, x.resets), (sent, 0, 0, last_ts, 0));
+    assert!(x.sweeps > 0);
+
+    // every device's walk, paged through a small OUT, equals the reference's line and the table's own walk
+    let mut want = include_str!("graphtab_small_walk.txt").lines();
+    for dev in 0..24u8 {
+        let mut recs = Vec::new();
+        let (mut skip, mut pages) = (0u32, 0);
+        loop {
+            let mut inb = [0u8; 8];
+            inb[0] = dev;
+            inb[4..].copy_from_slice(&skip.to_le_bytes());
+            let mut out = [0u8; WALK_HDR + 50 * WALK_REC + 7]; // 50 records a page, and a tail that is not used
+            let (st, n) = s.run(P, CMD_WALK, &inb, &mut out);
+            assert_eq!(st, ST_OK);
+            let total = u32::from_le_bytes(out[0..4].try_into().unwrap());
+            let next = u32::from_le_bytes(out[4..8].try_into().unwrap());
+            assert_eq!(n, WALK_HDR + (next - skip) as usize * WALK_REC);
+            for r in out[WALK_HDR..n].chunks(WALK_REC) {
+                recs.push(decode_walk(r, dev).expect("a record the kernel would accept"));
+            }
+            pages += 1;
+            if next == total {
+                break;
+            }
+            assert!(next > skip);
+            skip = next;
+        }
+        let mut direct = Vec::new();
+        s.tab.walk(dev, |hop, edge| direct.push(WalkRec { hop, edge }));
+        assert_eq!(recs, direct, "paged walk from device {dev}");
+        assert_eq!(pages, direct.len() / 50 + 1);
+
+        let mut own: Vec<EdgeView> = recs.iter().filter(|r| r.hop == Hop::Own).map(|r| r.edge).collect();
+        let mut named: Vec<(EdgeView, bool)> =
+            recs.iter().filter_map(|r| if let Hop::Named { asked } = r.hop { Some((r.edge, asked)) } else { None }).collect();
+        own.sort();
+        named.sort();
+        let mut h = 0xCBF2_9CE4_8422_2325u64;
+        for v in &own {
+            h = fnv(fnv(fnv(fnv(h, v.kind as u64, 1), v.to, 8), v.port as u64, 2), v.last as u64, 4);
+        }
+        for (v, asked) in &named {
+            h = fnv(fnv(fnv(fnv(h, v.from, 8), v.to, 8), v.last as u64, 4), *asked as u64, 1);
+        }
+        let got = format!("{} {} {} {} {:016x}", dev, own.len(), named.len(), named.iter().filter(|v| v.1).count(), h);
+        assert_eq!(Some(got.as_str()), want.next());
+
+        let (st, o) = cmd(s, CMD_DEVICE, &[dev]);
+        assert_eq!((st, o.len()), (ST_OK, DEVICE_LEN));
+        assert_eq!(u16::from_le_bytes([o[0], o[1]]) as usize, own.len());
+        assert_eq!(u32::from_le_bytes(o[8..12].try_into().unwrap()), s.tab.device_refused(dev));
+    }
+    // a skip past the end returns no record
+    let (st, o) = cmd(s, CMD_WALK, &[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x7F]);
+    assert_eq!((st, o.len()), (ST_OK, WALK_HDR));
+    assert_eq!(o[0..4], o[4..8]);
+
+    // INFO
+    let (st, o) = cmd(s, CMD_INFO, &[]);
+    let i = decode_info(&o).unwrap();
+    assert_eq!(st, ST_OK);
+    assert_eq!((i.abi_major, i.abi_minor, i.engine_rev, i.edge_slots, i.node_slots, i.params), (ABI_MAJOR, ABI_MINOR, ENGINE_REV, 2048, 1024, P));
+    assert_eq!(i.table_bytes as usize, std::mem::size_of::<GraphTab<2048, 1024>>());
+
+    // RESET forgets everything; the same workload then gives the same table again
+    assert_eq!(cmd(s, CMD_RESET, &[]), (ST_OK, vec![]));
+    let x = stats(s);
+    assert_eq!((x.edges, x.addrs, x.names, x.devices, x.counters, x.resets), (0, 0, 0, 0, [0; 8], 1));
+    feed(s);
+}
+
+#[test]
+fn bad_input_is_refused_and_counted_and_never_panics() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    // one good event, one of an unknown kind, one with a field that must be 0, and 5 stray bytes
+    let mut b = Vec::new();
+    b.extend_from_slice(&encode_event(EV_TCP, 3, 443, 100, 77, 0).unwrap());
+    let mut bad = encode_event(EV_TCP, 3, 443, 100, 78, 0).unwrap();
+    bad[0] = 9;
+    b.extend_from_slice(&bad);
+    let mut bad = encode_event(EV_ASKED, 3, 0, 100, 79, 0).unwrap();
+    bad[16] = 1;
+    b.extend_from_slice(&bad);
+    b.extend_from_slice(&[1, 2, 3, 4, 5]);
+    assert_eq!(cmd(s, CMD_EVENTS, &b), (ST_BAD_INPUT, vec![]));
+    let x = stats(s);
+    assert_eq!((x.edges, x.events_ok, x.events_bad, x.batches_bad), (1, 1, 2, 1));
+    assert_eq!(encode_event(9, 0, 0, 0, 0, 0), None);
+    assert_eq!(encode_event(EV_ASKED, 0, 1, 0, 0, 0), None);
+    assert_eq!(encode_event(EV_TCP, 0, 1, 0, 5, 6), None);
+
+    // wrong lengths and unknown commands
+    for (c, inb) in [(CMD_SWEEP, &[1u8, 2, 3][..]), (CMD_WALK, &[0; 7][..]), (CMD_WALK, &[0, 1, 0, 0, 0, 0, 0, 0][..]), (CMD_DEVICE, &[][..]), (CMD_STATS, &[0][..]), (CMD_INFO, &[0][..]), (CMD_RESET, &[0][..])] {
+        assert_eq!(cmd(s, c, inb), (ST_BAD_INPUT, vec![]), "command {c}");
+    }
+    assert_eq!(cmd(s, 0, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, 8, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, 99, &[]).0, ST_BAD_CMD);
+    // an OUT too small for a fixed reply
+    for (c, inb, need) in [(CMD_WALK, &[0u8; 8][..], WALK_HDR), (CMD_DEVICE, &[0u8][..], DEVICE_LEN), (CMD_STATS, &[][..], STATS_LEN), (CMD_INFO, &[][..], INFO_LEN)] {
+        let mut out = vec![0u8; need - 1];
+        assert_eq!(s.run(P, c, inb, &mut out), (ST_BAD_INPUT, 0));
+        let mut out = vec![0u8; need];
+        assert_eq!(s.run(P, c, inb, &mut out).0, ST_OK);
+    }
+
+    // 200,000 commands of pseudo-random bytes: no panic, a known status, and never more output than there is room for
+    let mut r = Rng(0xBAD5EED);
+    let mut out = vec![0u8; 700];
+    for _ in 0..200_000 {
+        let x = r.next();
+        let (c, inb): (u32, Vec<u8>) = if x % 10 < 6 {
+            // well-formed events with small ids, so edges repeat, fold and fill; then sometimes one byte is changed
+            let mut v = Vec::new();
+            for _ in 0..1 + (x >> 8) % 6 {
+                let y = r.next();
+                let (dev, ts, a, b) = ((y % 8) as u8, 1000 + (y >> 8) as u32 % 2_000_000, 1 + (y >> 32) % 300, 1 + (y >> 44) % 300);
+                let e = match (y >> 4) % 4 {
+                    0 => encode_event(EV_ASKED, dev, 0, ts, a, 0),
+                    1 => encode_event(EV_ANSWERED, dev, 0, ts, a, b),
+                    k => encode_event(if k == 2 { EV_TCP } else { EV_UDP }, dev, (y >> 56) as u16, ts, b, 0),
+                };
+                v.extend_from_slice(&e.unwrap());
+            }
+            if x >> 20 & 3 == 0 {
+                let i = (x >> 24) as usize % v.len();
+                v[i] ^= 1 << ((x >> 40) % 8);
+            }
+            if x >> 22 & 7 == 0 {
+                v.truncate((x >> 28) as usize % v.len());
+            }
+            (CMD_EVENTS, v)
+        } else {
+            let len = if x >> 8 & 3 == 0 { [0, 1, 4, 8, 24, 48][(x >> 16) as usize % 6] } else { (x >> 16) as usize % 100 };
+            let small = x >> 40 & 1 == 0;
+            let c = (x % 9) as u32; // a reset only now and then, so the table fills between them
+            (if c == CMD_RESET && x >> 60 != 0 { CMD_STATS } else { c }, (0..len).map(|_| if small { (r.next() % 5) as u8 } else { r.next() as u8 }).collect())
+        };
+        let room = (x >> 48) as usize % 700;
+        let (st, n) = s.run(P, c, &inb, &mut out[..room]);
+        assert!(n <= room && matches!(st, ST_OK | ST_BAD_INPUT | ST_BAD_CMD));
+        if st != ST_OK {
+            assert_eq!(n, 0);
+        }
+    }
+    let x = stats(s);
+    assert!(x.events_ok > 100_000 && x.events_bad > 1000 && x.sweeps > 0 && x.resets > 0 && x.edges > 100, "{x:?}");
+    assert!(x.counters[0] > 0 && x.counters[6] > 0, "evictions and the caps were reached: {x:?}");
+    assert_eq!(x.edges as usize, s.tab.edges().count());
+
+    // the decoders refuse what the format does not allow
+    let mut rec = [0u8; WALK_REC];
+    rec[1] = 2; // tcp
+    rec[6] = 1; // count
+    rec[16] = 3; // from = device 3
+    assert!(decode_walk(&rec, 3).is_some());
+    assert!(decode_walk(&rec, 4).is_none(), "an own edge of another device");
+    for (i, v) in [(0usize, 3u8), (1, 6), (3, 1), (14, 1), (6, 0)] {
+        let mut bad = rec;
+        bad[i] = v;
+        assert!(decode_walk(&bad, 3).is_none(), "byte {i}");
+    }
+    let mut bad = rec;
+    bad[0] = HOP_NAMED;
+    assert!(decode_walk(&bad, 3).is_none(), "a named hop that is not an answered edge");
+    assert!(decode_walk(&rec[1..], 3).is_none() && decode_stats(&[0; 103]).is_none() && decode_info(&[0; 39]).is_none());
+}

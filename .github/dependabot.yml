@@ -41,6 +41,7 @@ updates:
       - "/onboarding/enrollment/superpop"
       - "/os/build/kem-diff"
       - "/os/build/kem-diff/nostd-check"
+      - "/os/neuro/el0-graph"
       - "/os/neuro/el0-neuro"
       - "/os/neuro/neuro-core"
       - "/os/neuro/neuro-dp"
