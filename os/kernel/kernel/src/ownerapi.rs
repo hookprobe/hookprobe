@@ -1227,3 +1227,30 @@ pub fn selftest() -> bool {
     ));
     pass
 }
+
+// ---- HTP v2 paired user devices, bench `htpwire` (htppaired.rs, htpstor.rs) ----
+/// Append a paired-device record (the owner confirmed or removed a device). An image without persistence keeps
+/// it in the RAM journal, as `submit` does for rules. False if the journal refused it (full, rolled back, I/O).
+#[cfg(feature = "htpwire")]
+pub fn append_paired(r: oj::Record) -> bool {
+    unsafe {
+        if (*core::ptr::addr_of!(J)).is_none() {
+            install_ram(&[0u8; 32]);
+        }
+        match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of_mut!(DEV)).as_mut()) {
+            (Some(j), Some(d)) => j.append(&mut **d, r).is_ok(),
+            _ => false,
+        }
+    }
+}
+
+/// Test hook: replay the installed journal as a boot does (every owner table rebuilt from it).
+#[cfg(feature = "htpwire")]
+pub fn replay_now() -> Option<oj::Replay> {
+    unsafe {
+        match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of!(DEV)).as_ref()) {
+            (Some(j), Some(d)) => Some(j.replay(&**d)),
+            _ => None,
+        }
+    }
+}
