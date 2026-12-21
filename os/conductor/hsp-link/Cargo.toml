@@ -67,6 +67,10 @@ name = "wire"
 required-features = ["pairing"]
 
 [[test]]
+name = "shared"
+required-features = ["pairing"]
+
+[[test]]
 name = "device"
 required-features = ["pairing"]
 

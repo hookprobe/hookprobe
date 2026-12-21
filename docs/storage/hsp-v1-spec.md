@@ -126,8 +126,32 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
     - Tried on 2026-12-20 and not kept, because they changed nothing measurable or slowed the other rows:
       taking a time from each part sent once; keeping the doubled wait until a part is timed; two ways to
       lengthen the path's wait after a wait ran out.
-  - **Not measured: sharing a path.** The rule is tested alone on a link that loses at random. It was not
-    run beside other traffic, nor on a link that loses because it is full. The window is 64 parts (87 kB)
+  - **A link that is full, alone and shared** (2026-12-21, `hsp-link/tests/shared.rs`, simulated: the way
+    up carries a fixed rate, holds a short queue and drops what does not fit; 1 MB up; "best" is every
+    datagram once at the link's rate).
+
+    | Way up | Best | Alone, before | Alone, paced | Dropped, before | Dropped, paced | Two together, paced |
+    |---|---|---|---|---|---|---|
+    | 10 Mbit/s, 64 kB queue, 10 ms | 0.85 s | 2.0 s | 1.3 s | 18 of 781 | 0 | 2.0 and 2.1 s |
+    | 10 Mbit/s, 16 kB queue, 10 ms | 0.85 s | 3.6 s | 3.7 s | 479 of 1,292 | 133 of 896 | 3.6 and 3.5 s |
+    | 1 Mbit/s, 32 kB queue, 20 ms | 8.5 s | 11.6 s | 11.2 s | 176 of 939 | 227 of 990 | 21.0 and 17.7 s |
+
+    - **What was wrong:** every command began by sending its whole window at once, up to 87 kB, into a
+      queue that holds less. The lost tail then waited for a timer.
+    - **Pacing** (built): on a path whose round trip is 16 ms or more, no more parts leave in one
+      millisecond than the window divided by the round trip. Under 16 ms the path is taken for a local
+      network and nothing changes (1 MiB at a 10 ms round trip: 190 ms).
+    - **Its cost:** the simulated mobile row above, which loses at random and has no queue, is 9.5 s
+      (was 8.2 s). The other three rows are unchanged within the runs' spread.
+    - **Sharing:** two devices that start together, or one that starts when the other is a third of the
+      way, finish within a fifth of each other, and no command times out.
+    - **What is still wrong:** the window does not find the link's rate. The round trip is timed at a
+      command's start, when the queue is empty, so the window keeps growing into a full queue: on the
+      small queue and on 1 Mbit/s 15 to 30 % of the datagrams are dropped and sent again. Four stronger
+      answers to a loss seen (two fewer, an eighth, a quarter, a half of the window) were measured with
+      and without pacing: none changed the drops beyond the runs' spread, and the half cost 12 s on the
+      bad mobile row. The fix is a rate measured from the acknowledgements; it is not built.
+  - **Not measured:** a real link. The window is 64 parts (87 kB)
     at most, as before.
 
 Tested (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2 records and `hsp-core` on
