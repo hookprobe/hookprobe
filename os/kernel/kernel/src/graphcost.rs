@@ -10,7 +10,7 @@
 //! On QEMU the times are a path check, not a measurement.
 
 use core::fmt::Write;
-use neuro_core::graphtab::{A2Tab, Proto, A2};
+use neuro_core::graphtab::{A2Tab, Hop, Proto, A2};
 
 /// All zero: in `.bss`, and a table that stores nothing until `init`.
 static mut TABLE: A2Tab = A2Tab::zeroed();
@@ -105,6 +105,20 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let normal = t.c;
     let normal_refused = normal.cap_drop + normal.bucket_drop + normal.node_quota_drop + normal.edge_quota_drop + normal.evictions;
     let (edges_normal, names_normal) = (t.edge_count(), t.name_count());
+    // 3b. the two-hop walk from a device (ADR 0089 D5, the query a detection runs): device 0 holds 717 edges (667
+    // connections, 50 asked names) and reaches 150 answered names (the pool wraps every 8,000: names i = 0, 10, 20
+    // mod 30 answer addresses it connected to); device 250 holds none. Two passes over the edge table either way.
+    let (mut walk_busy, mut walk_empty, mut own, mut named) = (Cost::default(), Cost::default(), 0u32, 0u32);
+    for _ in 0..8 {
+        (own, named) = (0, 0);
+        walk_busy.time(|| {
+            t.walk(0, |h, _| match h {
+                Hop::Own => own += 1,
+                Hop::Named { .. } => named += 1,
+            })
+        });
+        walk_empty.time(|| t.walk(250, |_, _| {}));
+    }
     // 4. one scanning device at its quotas: new addresses and every port of one address (refusals, folds)
     let mut r = Rng(0x0123_4567_89ab_cdef);
     let target = r.next();
@@ -130,6 +144,11 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     scan.write(w, "scanner_at_quota", freq);
     w.raw(",");
     sweep.write(w, "sweep_all", freq);
+    w.raw(",");
+    walk_busy.write(w, "walk_device", freq);
+    w.raw(",");
+    walk_empty.write(w, "walk_empty_device", freq);
+    let _ = write!(w, ",\"walk_seen\":{{\"own\":{},\"named\":{}}}", own, named);
     let _ = write!(w, ",\"normal\":{{\"edges\":{},\"names\":{},\"refused\":{}}},\"edges\":{},\"addrs\":{},\"names\":{},\"touch_added\":{},\"scanner_refused\":{},\"after_sweep\":{},\"counters\":{{\"evictions\":{},\"folded_ports\":{},\"quota_replacements\":{},\"edge_quota_drop\":{},\"node_quota_drop\":{},\"cap_drop\":{},\"bucket_drop\":{}}},\"tick_ns\":{}}}",
         edges_normal, names_normal, normal_refused, edges, addrs, names, touch_added, refused, left, c.evictions, c.folded_ports, c.quota_replacements, c.edge_quota_drop, c.node_quota_drop, c.cap_drop, c.bucket_drop, ns(1).max(1));
 }
