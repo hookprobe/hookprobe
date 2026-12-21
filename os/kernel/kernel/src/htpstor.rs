@@ -177,7 +177,7 @@ impl Stor {
                     owed.push(id);
                 }
             }
-            Event::Enrolling { id, device, name } => {
+            Event::Enrolling { id, device, name, .. } => {
                 if devs.borrow_mut().add(device, name, now_ms) {
                     st.pending += 1;
                     owed.push(id);
