@@ -318,6 +318,24 @@ pub fn responder_read_msg1_suites(
 // The self-test (host `cargo test`; the kernel does not build `suite2` yet)
 // ---------------------------------------------------------------------------
 
+/// A P-256 device for self-tests elsewhere (the kernel's node rows): a fixed key from `label`, signing as the
+/// hardware does (ECDSA P-256 / SHA-256 over the 32 bytes, RFC 6979, low S). Never in a device image.
+#[cfg(feature = "test-seeds")]
+pub struct TestP256Device(p256::ecdsa::SigningKey);
+
+#[cfg(feature = "test-seeds")]
+impl TestP256Device {
+    pub fn new(label: &[u8]) -> Self {
+        TestP256Device(p256::ecdsa::SigningKey::from_bytes(&sha256::digest(label).into()).expect("test scalar"))
+    }
+    pub fn id(&self) -> DeviceId {
+        p256_test_id(&self.0)
+    }
+    pub fn sign(&self, h: &[u8; 32]) -> [u8; DEVICE_SIG_LEN] {
+        p256_sign(&self.0, h)
+    }
+}
+
 #[cfg(feature = "test-seeds")]
 fn p256_test_key() -> p256::ecdsa::SigningKey {
     // A fixed scalar (SHA-256 of a label is below the order with overwhelming probability; checked by from_bytes).
