@@ -1,13 +1,16 @@
 # heqk — gate and gap status (single source of truth)
 
-Status as of 2026-11-21 (origin/main `c7a48d94d`, #1420). This table supersedes the status columns of
+Status as of 2026-12-21 (origin/main `6f12a0dd3`); rows last moved by the 2026-12-17 sign-offs (#2634). This table supersedes the status columns of
 `heqk-remaining-gaps.md`, the 2026-11-10 audit tables and the to-do lists in `heqk-gap-fix-plan-2026-11-18.md`
 (gap-fix plan E2). Those documents keep their reasoning; their **status** lives here. Every PR that moves a gate updates
 its row here in the same PR.
 
 The machine-checked release gate is still `tools/release-gate/items.txt` + `check.py` (operator-owned; not edited by
-this document). Run without logs it reports today: **NOT READY — 4 pass, 1 missing evidence, 15 unverified (needs a
-validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign-off yet.
+this document). Run with the nightly g2 + g3 logs (`nightly.yml` artifacts `nightly-g2`, `nightly-g3`) it reports
+today: **NOT READY — 20 pass, 1 missing evidence (REL-05), 0 unverified, 16 blocked, of 37**. Without logs, the 15
+items that need a validate / e2e log read "unverified". `docs/release/signoffs/` holds `sec01-scope` and
+`g46-security-review` (operator, 2026-12-17, #2634). Every open item waits on an operator decision, the bench or a
+vendor. The weighted score (README slider) is recomputed nightly by `tools/release-gate/score.py`.
 
 **States:** `done+metal` (merged, CM5 evidence) · `done-QEMU` (merged, no CM5 record; some by design) · `open` ·
 `blocked` (waits on a decision / sign-off / hardware / vendor) · `deferred` (by an operator decision).
@@ -33,7 +36,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | REL-02 | crash record survives the EL2-gate reset | eng | done+metal | 20261110-batch33.md |
 | REL-03 | RTC across a warm reset | eng | done+metal | 20261110-batch30.md |
 | REL-04 | power-loss torture | eng | done+metal | 20261110-batch30.md |
-| REL-05 | 72 h soak | op / bench | done+metal (847 samples, 0 faults; probe defect fixed in #1635, 12 h re-check 0 probe resets) | metal-evidence/20261127-rel05-soak72-cand-23c611eb8.md |
+| REL-05 | 72 h soak | op / bench | **candidate PASS, final owed**: 72 h on `cand-23c611eb8` done+metal (847 samples, 0 faults; probe defect fixed in #1635, 12 h re-check 0 probe resets). The gate item is the FINAL soak on the release build (`metal-evidence/soak-72h.md`), still MISSING | metal-evidence/20261127-rel05-soak72-cand-23c611eb8.md |
 | REL-06 | thermal in the enclosure | bench | blocked | not run |
 | REL-07 | client scale | bench | blocked | 2 bench clients only |
 | REL-08a | Wi-Fi TX-stall root cause | vendor | blocked (mitigated: heal ladder 51/51 on metal) | 20261113-mb15-selfheal.md |
@@ -42,11 +45,11 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | NET-01 | DNS under saturating download | eng | done+metal | metal-evidence/dns-under-load.md |
 | NET-02 | LAN client end to end | eng | done+metal | 20261110-batch29.md |
 | NET-03 | WPA3-SAE + PMF, transition default | eng | done+metal | 20261110-batch38-47.md, 20261111-batch59-63.md |
-| SEC-01 | ADR 0050 D4 parsers in EL0 | eng → op | **gate text stale** (see C1); work done+metal | 20261111-batch59-63.md, 20261114-evening.md; ADR 0065 D6 |
+| SEC-01 | ADR 0050 D4 parsers in EL0 | eng → op | done+metal; scope signed off (`sec01-scope`, 2026-12-17, #2634): gate PASS | 20261111-batch59-63.md, 20261114-evening.md; ADR 0065 D6 |
 | SEC-02 | coverage-guided parser fuzzing | eng | done (host) | fuzz-evidence.md |
 | SEC-03 | Mission Control e2e (HTTPS PQ, browser, actions) | eng | done+metal (PQ hybrid verified; browser 17/17 on both paths; actions guards) | metal-evidence/20261129-sec03-mc-e2e.md |
 | SEC-04 | replay guard, write rate limit, login throttle | eng | done+metal | metal-evidence/20261129-sec04-metal.md (14/14) |
-| SEC-05 | owner-signed config + G46 enrol/rotate | op | blocked (G46 security review, never waived) | journey 20/20 metal 20261111-batch59-63.md |
+| SEC-05 | owner-signed config + G46 enrol/rotate | op | done: G46 security review signed off (`g46-security-review`, 2026-12-17, #2634): gate PASS | journey 20/20 metal 20261111-batch59-63.md |
 | DET-01 | benign-corpus false-positive rate | op | blocked (tuning proposals await op) | det01-home-24h-2026-11-13.md |
 | DET-02 | rule 112 per source; reload without heap leak | eng | done+metal (reload: 42 signed reloads, heap 0 → 0, rules unchanged); rule 112 per source QEMU | metal-evidence/20261129-det02-health-counters.md |
 | DET-03 | signed owner alert webhook | eng | done+metal | 20261110-batch34-35.md |
