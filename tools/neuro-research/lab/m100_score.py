@@ -10,7 +10,9 @@ the look day; it never opens the alert fields.
 """
 import datetime, hashlib, json, math, sys
 
-LENS = "fc31f0db"                      # hal::httplens commit that passed parity (doc 100 sections 3.1 and 9b)
+# hal::httplens commits a day line may report. fc31f0db passed parity (doc 100 sections 3.1 and 9b). 8dab4da9 is the
+# same three files after the 2026-12-14 history rewrite: only line 1 (the SPDX licence comment) differs (section 9h).
+LENS = ("fc31f0db", "8dab4da9")
 BAR = 0.14                             # doc 30 M2: false alerts per device-day
 MIN_DD, MIN_REQ, MAX_DAYS = 28, 1000, 56
 RULES = ("H1", "H2", "H3", "H4", "H5", "H6")
@@ -37,8 +39,9 @@ def load(path, go):
         if r.get("excluded"):          # §9f: a reboot-or-flash day. Audit record only: hash-verified, never scored.
             excl.append((d, ln.rstrip(b"\n"), r))   # the lens check is skipped (the day may have run a trial image)
             continue
-        if r["lens"] != LENS:
-            sys.exit(f"STOP: day {d} lens {r['lens']} is not {LENS} (section 3: re-run parity, restart the window)")
+        if r["lens"] not in LENS:
+            sys.exit(f"STOP: day {d} lens {r['lens']} is not one of {', '.join(LENS)} "
+                     f"(section 3: re-run parity, restart the window)")
         rows.append((d, ln.rstrip(b"\n"), r))
     rows.sort(key=lambda x: x[0]); excl.sort(key=lambda x: x[0])
     alld = sorted(seen)
