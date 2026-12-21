@@ -1,10 +1,16 @@
 # HEQK Production-Readiness Report
 
-> **PRODUCTION READINESS: BLOCKED by customer OTP provisioning** (owner decision pending — decision record
-> `heqk-decision-record-otp-rpmb-2026-11-10.md`, repository-root design docs).
+> **PRODUCTION READINESS (2026-12-21): NOT READY — release gate 20 pass, 1 missing, 16 blocked, of 37; weighted
+> readiness 65 %** (the README slider, recomputed nightly by `tools/release-gate/score.py` from the nightly gates).
+> Every open item waits on an operator decision, the bench or a vendor: signing-key custody (TC-01), customer OTP
+> provisioning (TC-02, decision record `heqk-decision-record-otp-rpmb-2026-11-10.md`), secure-boot fuses (TC-03), RPMB
+> rollback (TC-04), dedicated workload / model keys (TC-08 / TC-09), the final 72 h soak on the release build
+> (REL-05; a candidate soak passed 2026-11-27), enclosure thermal (REL-06), client scale (REL-07), the Wi-Fi vendor
+> fixes (REL-08a / b), the household false-positive corpus (DET-01) and compliance (CMP-01…05). Live status per gate:
+> `heqk-gate-status.md` (repository-root design docs).
 >
-> **Current status: 2026-11-10 (metal batch 29) — the ordered checklist below supersedes §4 and §7–§8** (kept underneath as
-> the July history). Scope: hardware + kernel + detection for a commercial product; the UI is owned by the
+> **Snapshot 2026-11-10 (metal batch 29), kept for its reasoning; its State column is historical — the ordered
+> checklist below supersedes §4 and §7–§8** (kept underneath as the July history). Scope: hardware + kernel + detection for a commercial product; the UI is owned by the
 > UI/UX designer. Legend: **D** = needs an operator decision, **B** = needs the CM5 bench, **A** = buildable
 > autonomously (QEMU first, then bench). Detailed software gaps: the parity-gap register (`heqk-parity-gaps.md`, repository-root design docs); board
 > plan: `heqk-metal-test-plan.md` (same place). **Execution order:** `heqk-production-phases-2026-11-09.md`
