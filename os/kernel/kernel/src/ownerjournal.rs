@@ -57,7 +57,7 @@ pub enum Kind {
     /// (`hal::lanaccess::encode`: device|any, prefix, ports, duration). value 1 = always (applied, replayed at boot);
     /// value 2 = temporary (an AUDIT record only — never replayed: the API holds it in RAM, so a reboot ends it).
     /// OP_REMOVE (target = the scope) removes it.
-    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htpwire")] HtpDevice = 12, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
+    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htpwire")] HtpDevice = 12, #[cfg(feature = "htpwire")] NodeKeys = 13, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
 }
 
 impl Kind {
@@ -72,7 +72,7 @@ impl Kind {
             7 => Some(Kind::AlertHook),
             8 => Some(Kind::FactoryReset),
             9 => Some(Kind::DeviceLabel),
-            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htpwire")] 12 => Some(Kind::HtpDevice),
+            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htpwire")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htpwire")] 13 => Some(Kind::NodeKeys),
             _ => None,
         }
     }
@@ -87,7 +87,7 @@ impl Kind {
             Kind::AlertHook => "alert_hook",
             Kind::FactoryReset => "factory_reset",
             Kind::DeviceLabel => "device_label",
-            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htpwire")] Kind::HtpDevice => "htp_device",
+            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htpwire")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htpwire")] Kind::NodeKeys => "node_keys",
         }
     }
 }
@@ -305,7 +305,7 @@ pub fn factory_reset_requested() -> bool {
     unsafe { RESET_REQ }
 }
 
-fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htpwire")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); }
+fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htpwire")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); } #[cfg(feature = "htpwire")] if r.kind == Kind::NodeKeys as u8 { return crate::htpkeys::journal_apply(r); }
     if r.kind == Kind::DeviceLabel as u8 {
         let tl = r.tlen as usize;
         if tl < 6 {
@@ -490,7 +490,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset(); #[cfg(feature = "htpwire")] crate::htpkeys::journal_reset();
         }
         self.last_mac = [0; 32];
         self.next_seq = 1;
@@ -633,7 +633,7 @@ impl Journal {
         let (nr, na) = unsafe { (NRULES, ART_LEN) };
         let rot = owner_rotation();
         let hook = unsafe { *core::ptr::addr_of!(HOOK_REC) };
-        let nl = unsafe { NLABELS }; #[cfg(feature = "htpwire")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + Self::kr3_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
+        let nl = unsafe { NLABELS }; #[cfg(feature = "htpwire")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
         if 1 + nr as u64 + na as u64 + rot.is_some() as u64 + hook.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
             return Err(JErr::Full);
         }
@@ -718,7 +718,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset(); #[cfg(feature = "htpwire")] crate::htpkeys::journal_reset();
         }
         for b in &recs[1..n] {
             let _ = apply(&Record::decode(b));
@@ -891,7 +891,7 @@ pub fn clear() {
         *core::ptr::addr_of_mut!(HOOK_REC) = None;
         crate::alerthook::set(None);
         RESET_REQ = false;
-        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset();
+        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset(); #[cfg(feature = "htpwire")] crate::htpkeys::journal_reset();
     }
 }
 
@@ -1342,7 +1342,7 @@ impl Journal {
     }
     /// Write the paired devices into the checkpoint being built (`compact`); the caller checked the room.
     fn carry_paired(&self, recs: &mut [[u8; REC_LEN]], n: &mut usize, prev: &mut [u8; 32], seq: &mut u64, e2: u32) {
-        crate::htppaired::journal_records(&mut |mut r: Record| {
+        let mut each = |mut r: Record| {
             r.seq = *seq;
             let (b, m) = self.seal(prev, &r, e2);
             if let Some(slot) = recs.get_mut(*n) {
@@ -1351,7 +1351,9 @@ impl Journal {
                 *seq += 1;
                 *n += 1;
             }
-        });
+        };
+        crate::htppaired::journal_records(&mut each);
+        crate::htpkeys::journal_records(&mut each); // the node's static keys (htpkeys.rs) too
     }
 }
 
@@ -1420,4 +1422,98 @@ pub fn paired_selftest() -> (bool, u32) {
     let bounded = filled == hp::MAX && refused;
     hp::journal_reset();
     (paired && renamed && skipped && replayed && revoked && compacted && bounded, e1)
+}
+
+/// [P-htp-node] row (11): the node's static keys in the journal (htpkeys.rs, operator 2026-12-21 option B). No record: new
+/// keys are made and kept; a replay (the reboot) gives the same public keys; under another SRK the record does not
+/// open, nor with one ciphertext bit changed; a failing entropy source gives no keys and writes nothing; a rotation
+/// gives new keys that the replay keeps; compaction carries them; a factory wipe leaves none and the next start makes
+/// new ones. Returns (pass, the epoch after compaction).
+#[cfg(feature = "htpwire")]
+pub fn node_keys_selftest() -> (bool, u32) {
+    use crate::htpkeys as hk;
+    use crate::securechannel::entropy::{EntropyError, EntropySource};
+    struct Counter(u64);
+    impl EntropySource for Counter {
+        fn fill(&mut self, out: &mut [u8]) -> Result<(), EntropyError> {
+            for c in out.chunks_mut(32) {
+                self.0 += 1;
+                let h = boot_abi::sha256::digest(&self.0.to_le_bytes());
+                c.copy_from_slice(&h[..c.len()]);
+            }
+            Ok(())
+        }
+        fn health_check(&mut self) -> Result<(), EntropyError> {
+            Ok(())
+        }
+    }
+    struct Dead;
+    impl EntropySource for Dead {
+        fn fill(&mut self, _: &mut [u8]) -> Result<(), EntropyError> {
+            Err(EntropyError::Unavailable)
+        }
+        fn health_check(&mut self) -> Result<(), EntropyError> {
+            Err(EntropyError::Unavailable)
+        }
+    }
+    let srk = [0x6bu8; 32];
+    let mut ent = Counter(0);
+    hk::journal_reset();
+    let mut d = MemDisk::new();
+    let mut j = Journal::new(0, 8, &srk);
+    let pk = |k: &crate::securechannel::ResponderStatic| k.public().x_pk();
+    // a dead entropy source: no keys, nothing written
+    let dead = hk::load_or_create(&srk, &mut Dead, &mut |r| j.append(&mut d, r).is_ok()).is_none() && hk::journal_count() == 0;
+    // first start: made and kept
+    let a = hk::load_or_create(&srk, &mut ent, &mut |r| j.append(&mut d, r).is_ok());
+    let made = a.is_some() && hk::journal_count() == 1;
+    let pa = a.as_ref().map(pk);
+    // the reboot: the same keys, and none made
+    hk::journal_reset();
+    let mut j = Journal::new(0, 8, &srk);
+    let r = j.replay(&d);
+    let mut wrote = false;
+    let again = hk::load_or_create(&srk, &mut ent, &mut |_| { wrote = true; false });
+    let kept = !r.damaged && again.as_ref().map(pk) == pa && pa.is_some() && !wrote
+        && again.as_ref().is_some_and(|k| a.as_ref().is_some_and(|a0| k.public().k_ek_bytes() == a0.public().k_ek_bytes()));
+    // another SRK cannot open it; nor a changed ciphertext bit
+    let other_srk = hk::load(&[0x6cu8; 32]).is_none();
+    let mut tampered = false;
+    hk::journal_records(&mut |mut x: Record| {
+        x.reason[5] ^= 1;
+        let _ = apply(&x);
+        tampered = hk::load(&srk).is_none();
+    });
+    // rotation: new keys, which the replay keeps
+    hk::journal_reset();
+    let _ = Journal::new(0, 8, &srk).replay(&d);
+    let b = hk::create(&srk, &mut ent).and_then(|(rec_b, k)| j.append(&mut d, rec_b).is_ok().then_some(k));
+    let pb = b.as_ref().map(pk);
+    hk::journal_reset();
+    let mut j = Journal::new(0, 8, &srk);
+    let _ = j.replay(&d);
+    let rotated = pb.is_some() && pb != pa && hk::load(&srk).as_ref().map(pk) == pb;
+    // compaction carries the latest keys (a half holds 7 records)
+    let e0 = j.epoch();
+    for _ in 0..6 {
+        let _ = j.append(&mut d, rec(Kind::ShieldAllow, OP_SET, b"keys.example", 1, b"fill"));
+    }
+    let e1 = j.epoch();
+    hk::journal_reset();
+    let _ = Journal::new(0, 8, &srk).replay(&d);
+    let carried = e1 > e0 && hk::load(&srk).as_ref().map(pk) == pb;
+    // factory wipe: no keys; the next start makes new ones
+    let mut j = Journal::new(0, 8, &srk);
+    let _ = j.replay(&d);
+    let wiped = j.wipe(&mut d).is_ok();
+    hk::journal_reset();
+    clear();
+    let mut j = Journal::new(0, 8, &srk);
+    let _ = j.replay(&d);
+    let none = hk::load(&srk).is_none();
+    let c = hk::load_or_create(&srk, &mut ent, &mut |r| j.append(&mut d, r).is_ok());
+    let fresh = wiped && none && c.as_ref().map(pk).is_some_and(|x| Some(x) != pa && Some(x) != pb);
+    hk::journal_reset();
+    clear();
+    (dead && made && kept && other_srk && tampered && rotated && carried && fresh, e1)
 }
