@@ -129,6 +129,12 @@ fn main() {
             .unwrap_or_else(|| "unknown".into());
         println!("cargo:rustc-env=HTTPLENS_COMMIT={lens}");
     }
+    // ADR 0089 D4 (bench): el0-graph, the evidence graph server, lives in os/neuro (Neuro owns it, the kernel hosts it)
+    if std::env::var("CARGO_FEATURE_GRAPHSRV").is_ok() {
+        let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "../neuro/el0-graph", "el0graph-target", feat, "el0_graph.elf");
+        println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../../neuro/neuro-core/src").display());
+    }
     if std::env::var("CARGO_FEATURE_MCTLS").is_ok() {
         build_el0_tlshost(&dir, &std::env::var("OUT_DIR").unwrap());
         // ADR 0050 D4 step 2: the EL0 LAN-services (DNS) server, same substrate
