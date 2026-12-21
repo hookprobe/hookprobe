@@ -2960,6 +2960,7 @@ pub fn journey_selftest() -> bool {
         }
         open
     };
+    crate::ownerapi::install_ram(&[0x3c; 32]); // the owner journal the confirm writes to (RAM here)
     let code = [0x7c; CODE_LEN];
     let (qr, qn) = invite(code);
     let pairing = Pairing::scan(&qr[..qn]);
@@ -3012,6 +3013,8 @@ pub fn journey_selftest() -> bool {
     let mut served = false;
     let mut refused_pending = false;
     let mut revoked = false;
+    let mut rebooted = false;
+    let mut unkept = false;
     if let Some(k) = got.as_ref() {
         let mut phone = Device::new(&phone_kp, k.node());
         let (fp, w0, t0) = (stor.stats.frames_pending, stor.stats.waits, clock.get());
@@ -3024,6 +3027,16 @@ pub fn journey_selftest() -> bool {
         let confirmed = stor.confirm(&phone_pk);
         let r1 = command(&mut vol, &mut stor, &mut phone, &mut fresh, &mut ent, 0x30, 0, &|_| 0, &mut |w| read0(w));
         served = confirmed && !phone.pending() && matches!(r1.and_then(|(m, _)| field(&ans()[..m], 5, 2)), Some(Item::Bytes(h)) if h == hashes[0]);
+        // (g2) kept: the confirm wrote the phone to the owner journal. A reboot (the RAM store and table forget it,
+        // the journal is replayed) still knows it, confirmed: the same read is served, no WAIT
+        let written = stor.stats.kept == 1 && crate::htppaired::get(&phone_pk).is_some_and(|p| p.name() == "Bench phone");
+        crate::htppaired::journal_reset();
+        let _ = stor.devices.borrow_mut().remove(&phone_pk);
+        let rp = crate::ownerapi::replay_now();
+        let fp2 = stor.stats.frames_pending;
+        let r2 = command(&mut vol, &mut stor, &mut phone, &mut fresh, &mut ent, 0x30, 0, &|_| 0, &mut |w| read0(w));
+        rebooted = written && rp.is_some_and(|r| !r.damaged && r.records >= 1) && crate::htppaired::known(&phone_pk)
+            && stor.stats.frames_pending == fp2 && matches!(r2.and_then(|(m, _)| field(&ans()[..m], 5, 2)), Some(Item::Bytes(h)) if h == hashes[0]);
         // (h) the owner removes it: CLOSE reason 1 in its session, the device stops for good
         let was = stor.node.sessions();
         let removed = stor.revoke(clock.get() as i64, &phone_pk, &mut journey_push);
@@ -3031,6 +3044,9 @@ pub fn journey_selftest() -> bool {
             clock.set(clock.get() + 50);
             let _ = turn(&mut vol, &mut stor, &mut phone, &mut fresh, &mut ent, 0);
         }
+        // the removal is written too: gone from the journal, and a replay agrees
+        let gone = !crate::htppaired::known(&phone_pk);
+        unkept = stor.stats.unkept == 1 && stor.stats.keep_failed == 0 && gone && crate::ownerapi::replay_now().is_some() && !crate::htppaired::known(&phone_pk);
         revoked = removed && phone.revoked() && phone.begin(0, 0).is_err() && stor.node.sessions() < was && stor.stats.closed[5] >= 1 && stor.devices.borrow().get(&phone_pk).is_none();
     }
     // (i) a pending device the owner never confirms is revoked after ten minutes
@@ -3047,15 +3063,16 @@ pub fn journey_selftest() -> bool {
     stor.tick(clock.get() as i64, &mut fresh, &mut journey_push);
     back(&mut |_| {});
     let timed_out = late_open && stor.stats.revoked == rv + 1 && stor.devices.borrow().get(&*late_kp.pk).is_none();
-    let paired_all = silent && keys_ok && wrong && paired && spent && refused_pending && served && revoked && timed_out;
+    crate::htppaired::journal_reset();
+    let paired_all = silent && keys_ok && wrong && paired && spent && refused_pending && served && rebooted && revoked && unkept && timed_out;
     let st = stor.stats;
     let ns = stor.node.stats;
     let pass = began && staged && committed && quiet_none && renewed && read_back && closed && refused && paired_all;
     arch_aarch64::_print(format_args!(
-        " [P-htp-stor] {} — one device's way to its files inside HTP v2 with its own library (hsp_link::device::Device) against the node's session table, glue and EL0 storage service, TEST keys: the session opens and BEGIN_PUT answers a transfer={} | two chunks (16 and 3 blocks) in parts, staged={} | committed={} | 23 h of keepalives every 20 s, no session lost to quiet={} | the device opened the next session itself={} | the object read back on it byte for byte={} | the device's CLOSE ended the old session at once (1 left)={} | a key not enrolled gets no session={} | opened {} closed (close/quiet/24h/replaced/stream/revoked) {:?} frames in {} refused {} out {} lost {} | PAIRING with Conductor's hsp_link::pairing: no window, a key request gets nothing={} | window open: the key answer as long as the request, its keys match the QR code={} | a wrong code gets no session, the window stays open={} | the right code: a session, the device pending under its name={} | the spent code gets no session for another key={} | pending: WAIT when its session opens and at its command, which ends at once, its frames reach nothing={} | the owner confirms: the same read served={} | removed: CLOSE reason 1, the device stops for good={} | never confirmed: revoked after ten minutes={} | key answers {} enrolled {} refused {} pending {} confirmed {} revoked {} frames pending {} waits {}\n",
+        " [P-htp-stor] {} — one device's way to its files inside HTP v2 with its own library (hsp_link::device::Device) against the node's session table, glue and EL0 storage service, TEST keys: the session opens and BEGIN_PUT answers a transfer={} | two chunks (16 and 3 blocks) in parts, staged={} | committed={} | 23 h of keepalives every 20 s, no session lost to quiet={} | the device opened the next session itself={} | the object read back on it byte for byte={} | the device's CLOSE ended the old session at once (1 left)={} | a key not enrolled gets no session={} | opened {} closed (close/quiet/24h/replaced/stream/revoked) {:?} frames in {} refused {} out {} lost {} | PAIRING with Conductor's hsp_link::pairing: no window, a key request gets nothing={} | window open: the key answer as long as the request, its keys match the QR code={} | a wrong code gets no session, the window stays open={} | the right code: a session, the device pending under its name={} | the spent code gets no session for another key={} | pending: WAIT when its session opens and at its command, which ends at once, its frames reach nothing={} | the owner confirms: the same read served={} | the confirm kept it in the owner journal; after a reboot (RAM forgotten, journal replayed) it is still confirmed and served={} | removed: CLOSE reason 1, the device stops for good={}, its revocation written and a replay agrees={} | never confirmed: revoked after ten minutes={} | key answers {} enrolled {} refused {} pending {} confirmed {} revoked {} frames pending {} waits {}\n",
         if pass { "PASS" } else { "FAIL" },
         began, staged, committed, quiet_none, renewed, read_back, closed, refused, st.opened, st.closed, st.frames_in, st.frames_refused, st.frames_out, st.frames_lost,
-        silent, keys_ok, wrong, paired, spent, refused_pending, served, revoked, timed_out, ns.key_answers, ns.enrolled, ns.pair_refused, st.pending, st.confirmed, st.revoked, st.frames_pending, st.waits
+        silent, keys_ok, wrong, paired, spent, refused_pending, served, rebooted, revoked, unkept, timed_out, ns.key_answers, ns.enrolled, ns.pair_refused, st.pending, st.confirmed, st.revoked, st.frames_pending, st.waits
     ));
     pass
 }

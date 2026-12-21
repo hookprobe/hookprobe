@@ -19,9 +19,12 @@
 //! keepalive (never more than it receives). Declined
 //! ([`Stor::revoke`]), or not confirmed within [`CONFIRM_MS`], it is revoked: `CLOSE` reason 1 in each of its
 //! sessions and the key forgotten, and the same for an enrolled device the owner removes. BENCH (feature
-//! `htpstor`, QEMU only): the node's static keys are the caller's (TEST keys), the store is in RAM, and the
-//! caller's predicate still names keys enrolled before (the self-tests' devices).
+//! `htpstor`, QEMU only): the node's static keys are the caller's (TEST keys), and the caller's predicate still names
+//! keys enrolled before (the self-tests' devices). A pending device is held in RAM only; the owner's confirm writes
+//! it to the owner journal (htppaired.rs, operator 2026-12-21), and removing it writes the revocation, so a confirmed
+//! device opens again after a reboot without the code. A device the journal knows counts as confirmed.
 use crate::htpnode::{Event, Fresh, Node, Peer, SessionId, Why};
+use crate::securechannel::DeviceId;
 use core::cell::RefCell;
 
 /// Devices the store holds.
@@ -39,6 +42,8 @@ pub enum State {
 #[derive(Clone, Copy)]
 pub struct Device {
     pub key: [u8; 32],
+    /// Its suite and key (what the journal keeps; `key` is `who.handle()`).
+    pub who: DeviceId,
     pub state: State,
     name: [u8; htp_wire::pair::NAME_MAX],
     name_len: u8,
@@ -67,7 +72,7 @@ impl Devices {
         self.d.iter().flatten()
     }
     /// A new key, pending. False if the store is full (the key stays unknown: refused, never enrolled).
-    fn add(&mut self, key: &[u8; 32], name: &str, now_ms: i64) -> bool {
+    fn add(&mut self, key: &[u8; 32], who: &DeviceId, name: &str, now_ms: i64) -> bool {
         if self.get(key).is_some() {
             return true;
         }
@@ -75,10 +80,10 @@ impl Devices {
         let mut n = [0u8; htp_wire::pair::NAME_MAX];
         let len = name.len().min(n.len());
         n[..len].copy_from_slice(&name.as_bytes()[..len]);
-        *slot = Some(Device { key: *key, state: State::Pending(now_ms), name: n, name_len: len as u8 });
+        *slot = Some(Device { key: *key, who: *who, state: State::Pending(now_ms), name: n, name_len: len as u8 });
         true
     }
-    fn remove(&mut self, key: &[u8; 32]) -> bool {
+    pub(crate) fn remove(&mut self, key: &[u8; 32]) -> bool {
         match self.d.iter_mut().find(|d| d.as_ref().is_some_and(|d| d.key == *key)) {
             Some(d) => {
                 *d = None;
@@ -120,6 +125,10 @@ pub struct Stats {
     pub store_full: u32,
     /// `WAIT` messages sent.
     pub waits: u32,
+    /// The owner journal: confirmed devices written, removed devices' revocations written, writes it refused.
+    pub kept: u32,
+    pub unkept: u32,
+    pub keep_failed: u32,
 }
 
 /// Sessions owed a `WAIT`, collected while the table runs and sent after (the table is busy then).
@@ -161,7 +170,7 @@ impl Stor {
 
     /// A key the store holds may handshake (pending or enrolled), beside the caller's.
     fn known(devs: &RefCell<Devices>, key: &[u8; 32]) -> bool {
-        devs.borrow().get(key).is_some()
+        devs.borrow().get(key).is_some() || crate::htppaired::known(key)
     }
 
     fn is_pending(devs: &RefCell<Devices>, key: &[u8; 32]) -> bool {
@@ -177,8 +186,8 @@ impl Stor {
                     owed.push(id);
                 }
             }
-            Event::Enrolling { id, device, name, .. } => {
-                if devs.borrow_mut().add(device, name, now_ms) {
+            Event::Enrolling { id, device, who, name } => {
+                if devs.borrow_mut().add(device, &who, name, now_ms) {
                     st.pending += 1;
                     owed.push(id);
                 } else {
@@ -223,20 +232,29 @@ impl Stor {
     }
 
     /// The owner confirmed a pending device: its storage frames are served from now on.
+    /// Written to the owner journal at the confirm (a device the journal already holds is confirmed already).
     pub fn confirm(&mut self, key: &[u8; 32]) -> bool {
         let mut devs = self.devices.borrow_mut();
-        let Some(d) = devs.d.iter_mut().flatten().find(|d| d.key == *key) else { return false };
+        let Some(d) = devs.d.iter_mut().flatten().find(|d| d.key == *key) else { return crate::htppaired::known(key) };
         if d.state != State::Enrolled {
             d.state = State::Enrolled;
             self.stats.confirmed += 1;
+            let kept = crate::htppaired::set_record(&d.who, d.name()).is_some_and(crate::ownerapi::append_paired);
+            if kept { self.stats.kept += 1 } else { self.stats.keep_failed += 1 }
         }
         true
     }
 
     /// The owner declined a pending device or removed an enrolled one: `CLOSE` reason 1 in each of its sessions,
     /// then the key is forgotten. False if the store did not hold it.
+    /// A device the journal holds is revoked there too (its next handshake needs the code again).
     pub fn revoke(&mut self, now_ms: i64, key: &[u8; 32], send: &mut dyn FnMut(&Peer, &[u8])) -> bool {
-        if !self.devices.borrow_mut().remove(key) {
+        let in_ram = self.devices.borrow_mut().remove(key);
+        let kept = crate::htppaired::get(key);
+        if let Some(p) = kept {
+            if crate::ownerapi::append_paired(crate::htppaired::remove_record(&p.id)) { self.stats.unkept += 1 } else { self.stats.keep_failed += 1 }
+        }
+        if !in_ram && kept.is_none() {
             return false;
         }
         self.stats.revoked += 1;
