@@ -57,7 +57,7 @@ pub enum Kind {
     /// (`hal::lanaccess::encode`: device|any, prefix, ports, duration). value 1 = always (applied, replayed at boot);
     /// value 2 = temporary (an AUDIT record only — never replayed: the API holds it in RAM, so a reboot ends it).
     /// OP_REMOVE (target = the scope) removes it.
-    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs)
+    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htpwire")] HtpDevice = 12, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
 }
 
 impl Kind {
@@ -72,7 +72,7 @@ impl Kind {
             7 => Some(Kind::AlertHook),
             8 => Some(Kind::FactoryReset),
             9 => Some(Kind::DeviceLabel),
-            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor),
+            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htpwire")] 12 => Some(Kind::HtpDevice),
             _ => None,
         }
     }
@@ -87,7 +87,7 @@ impl Kind {
             Kind::AlertHook => "alert_hook",
             Kind::FactoryReset => "factory_reset",
             Kind::DeviceLabel => "device_label",
-            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor",
+            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htpwire")] Kind::HtpDevice => "htp_device",
         }
     }
 }
@@ -305,7 +305,7 @@ pub fn factory_reset_requested() -> bool {
     unsafe { RESET_REQ }
 }
 
-fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); }
+fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htpwire")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); }
     if r.kind == Kind::DeviceLabel as u8 {
         let tl = r.tlen as usize;
         if tl < 6 {
@@ -490,7 +490,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset();
         }
         self.last_mac = [0; 32];
         self.next_seq = 1;
@@ -633,7 +633,7 @@ impl Journal {
         let (nr, na) = unsafe { (NRULES, ART_LEN) };
         let rot = owner_rotation();
         let hook = unsafe { *core::ptr::addr_of!(HOOK_REC) };
-        let nl = unsafe { NLABELS }; #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
+        let nl = unsafe { NLABELS }; #[cfg(feature = "htpwire")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + Self::kr3_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
         if 1 + nr as u64 + na as u64 + rot.is_some() as u64 + hook.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
             return Err(JErr::Full);
         }
@@ -683,7 +683,7 @@ impl Journal {
             seq += 1;
             n += 1;
         }
-        #[cfg(feature = "kr3")] self.carry_conductor(&mut recs[..], &mut n, &mut prev, &mut seq, e2); // G47: owner device labels survive compaction (kr3: Conductor records first)
+        #[cfg(feature = "kr3")] self.carry_conductor(&mut recs[..], &mut n, &mut prev, &mut seq, e2); #[cfg(feature = "htpwire")] self.carry_paired(&mut recs[..], &mut n, &mut prev, &mut seq, e2); // G47: owner device labels survive compaction (kr3: Conductor records first; htpwire: then the paired user devices)
         let labels = unsafe { &(&*core::ptr::addr_of!(LABELS))[..nl] };
         for l in labels {
             let mut t = [0u8; 6 + LABEL_MAX];
@@ -718,7 +718,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset();
         }
         for b in &recs[1..n] {
             let _ = apply(&Record::decode(b));
@@ -891,20 +891,20 @@ pub fn clear() {
         *core::ptr::addr_of_mut!(HOOK_REC) = None;
         crate::alerthook::set(None);
         RESET_REQ = false;
-        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset();
+        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset();
     }
 }
 
 // ---- [P-ownerjournal] ----
 
-struct MemDisk {
+pub(crate) struct MemDisk {
     s: [[u8; 512]; 8],
     writes: u32,
     /// refuse writes once `writes` reaches this (power-cut simulation)
     fail_at: u32,
 }
 impl MemDisk {
-    fn new() -> MemDisk {
+    pub(crate) fn new() -> MemDisk {
         MemDisk { s: [[0u8; 512]; 8], writes: 0, fail_at: u32::MAX }
     }
 }
@@ -1329,4 +1329,95 @@ impl Journal {
             }
         });
     }
+}
+
+// ---- HTP v2 paired user devices, bench `htpwire` (htppaired.rs): carried through compaction ----
+#[cfg(feature = "htpwire")]
+impl Journal {
+    fn kr3_count() -> usize {
+        #[cfg(feature = "kr3")]
+        return crate::condsign::journal_count();
+        #[cfg(not(feature = "kr3"))]
+        0
+    }
+    /// Write the paired devices into the checkpoint being built (`compact`); the caller checked the room.
+    fn carry_paired(&self, recs: &mut [[u8; REC_LEN]], n: &mut usize, prev: &mut [u8; 32], seq: &mut u64, e2: u32) {
+        crate::htppaired::journal_records(&mut |mut r: Record| {
+            r.seq = *seq;
+            let (b, m) = self.seal(prev, &r, e2);
+            if let Some(slot) = recs.get_mut(*n) {
+                *slot = b;
+                *prev = m;
+                *seq += 1;
+                *n += 1;
+            }
+        });
+    }
+}
+
+/// [P-htp-node] row (10): the paired user devices in the journal. Pair a P-256 phone and an Ed25519 laptop;
+/// rename the phone (latest wins); replay into an empty table gives both back by handle; revoke the phone, and the
+/// replay agrees; enough records to force compaction carry the laptop into the new epoch; a record whose key is not
+/// a key of its suite (an Ed25519 key with a non-zero pad byte, an off-curve P-256 point) is skipped while replay
+/// goes on; the 17th device is refused. Returns (pass, epoch after compaction).
+#[cfg(feature = "htpwire")]
+pub fn paired_selftest() -> (bool, u32) {
+    use crate::htppaired as hp;
+    use crate::securechannel::{test_vectors, DeviceId, TestP256Device};
+    let srk = [0x5au8; 32];
+    hp::journal_reset();
+    let phone = TestP256Device::new(b"HTP2-paired-phone").id();
+    let laptop = DeviceId::ed25519(&*test_vectors().dev.pk);
+    let (ph, lh) = (phone.handle(), laptop.handle());
+    let mut d = MemDisk::new();
+    let mut j = Journal::new(0, 8, &srk);
+    let put = |j: &mut Journal, d: &mut MemDisk, r: Option<Record>| r.is_some_and(|r| j.append(d, r).is_ok());
+    let paired = put(&mut j, &mut d, hp::set_record(&phone, "Ana phone")) && put(&mut j, &mut d, hp::set_record(&laptop, "laptop"))
+        && hp::known(&ph) && hp::known(&lh) && hp::journal_count() == 2;
+    let renamed = put(&mut j, &mut d, hp::set_record(&phone, "Ana's phone")) && hp::journal_count() == 2
+        && hp::get(&ph).is_some_and(|p| p.name() == "Ana's phone");
+    // malformed: an Ed25519 key with a non-zero pad byte, and a P-256 "key" that is not a curve point
+    let mut bad1 = hp::target(&laptop);
+    bad1[33] = 1;
+    let mut bad2 = [0u8; hp::TARGET_LEN];
+    bad2[0] = 2;
+    bad2[1] = 0x02;
+    bad2[2..].fill(0xff);
+    let skipped = put(&mut j, &mut d, Some(rec(Kind::HtpDevice, OP_SET, &bad1, 0, b"x"))) && put(&mut j, &mut d, Some(rec(Kind::HtpDevice, OP_SET, &bad2, 0, b"y")))
+        && hp::journal_count() == 2;
+    hp::journal_reset();
+    let r = Journal::new(0, 8, &srk).replay(&d);
+    let replayed = r.records == 5 && !r.damaged && hp::known(&ph) && hp::known(&lh)
+        && hp::get(&ph).is_some_and(|p| p.id == phone && p.name() == "Ana's phone") && hp::get(&lh).is_some_and(|p| p.id == laptop);
+    // revoke (appended through a journal that replayed the disk, as after a boot)
+    let mut j2 = Journal::new(0, 8, &srk);
+    let _ = j2.replay(&d);
+    let revoked = put(&mut j2, &mut d, Some(hp::remove_record(&phone))) && !hp::known(&ph) && hp::known(&lh);
+    // a half holds 7 records: these force a compaction, which must carry the laptop
+    let e0 = j2.epoch();
+    let mut more = true;
+    for _ in 0..4 {
+        more &= put(&mut j2, &mut d, hp::set_record(&laptop, "laptop"));
+    }
+    let e1 = j2.epoch();
+    hp::journal_reset();
+    let r2 = Journal::new(0, 8, &srk).replay(&d);
+    let compacted = more && e1 > e0 && !r2.damaged && hp::known(&lh) && !hp::known(&ph) && hp::journal_count() == 1;
+    // capacity: 16 devices, the 17th refused (RAM only: the journal is not needed for the bound)
+    hp::journal_reset();
+    let mut filled = 0;
+    let mut refused = false;
+    for k in 0..17u8 {
+        let mut pk = [0u8; 32];
+        pk[0] = k; // suite 1 checks the length only: any 32 bytes are a key here
+        let r = rec(Kind::HtpDevice, OP_SET, &hp::target(&DeviceId::ed25519(&pk)), 0, b"n");
+        match apply(&r) {
+            Ok(()) if hp::journal_count() == filled + 1 => filled += 1,
+            Err(JErr::TooManyRules) => refused = true,
+            _ => {}
+        }
+    }
+    let bounded = filled == hp::MAX && refused;
+    hp::journal_reset();
+    (paired && renamed && skipped && replayed && revoked && compacted && bounded, e1)
 }

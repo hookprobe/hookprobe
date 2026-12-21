@@ -285,7 +285,7 @@ mod evlog;
 mod prodfull;
 #[cfg(all(feature = "cm5", feature = "appersist"))]
 mod factoryreset;
-mod edge; #[cfg(feature = "htpwire")] mod htpnode; #[cfg(feature = "htpstor")] mod htpstor; // htpstor: storage in its sessions (bench); htpnode: the node's HTP v2 session table (bench)
+mod edge; #[cfg(feature = "htpwire")] mod htpnode; #[cfg(feature = "htpwire")] mod htppaired; #[cfg(feature = "htpstor")] mod htpstor; // htpstor: storage in its sessions (bench); htpnode: the node's HTP v2 session table (bench)
 mod notify;
 mod packet;
 mod ratelimit;
