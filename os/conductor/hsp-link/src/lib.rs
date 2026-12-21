@@ -35,7 +35,10 @@
 //! - **The path** ([`Path`]). Both the window and the wait follow what the session's path showed. The window
 //!   starts at [`BURST`] parts, grows by [`GROW`] with every message that crossed without a wait running out
 //!   and by one with every acknowledgement that brought news, up to all [`PARTS`]. It falls by one for a
-//!   part seen to be lost, and halves when a wait runs out (never below [`WINDOW_MIN`]). The wait starts at [`RTO_MS`];
+//!   part seen to be lost, and halves when a wait runs out (never below [`WINDOW_MIN`]). On a path whose
+//!   round trip is [`PACE_FROM_MS`] or more the window does not leave at once: in one millisecond no more
+//!   parts go out than the window divided by the round trip, and the deadline says when the next may go.
+//!   The wait starts at [`RTO_MS`];
 //!   once a first acknowledgement has been timed it is the smoothed time plus four times its variation (RFC
 //!   6298), never under [`RTO_MIN_MS`]. A time is taken once a message, from its first part to its first
 //!   acknowledgement, and never from a message that had a part sent again.
@@ -46,8 +49,10 @@
 //! what it may do are the session's (`hsp_core::Authority`); an answer is given to this crate only once the
 //! commit it names is on the disk (`Reply::durable_after`), which is the service's duty.
 //!
-//! Limits: the window is a simple rule and not a studied congestion control: it has not been run beside other
-//! traffic on a real link. The device has no timer of its own while the node runs a command: how long it waits
+//! Limits: the window is a simple rule and not a studied congestion control. On a simulated link that is full
+//! two devices share it evenly, but the window does not find the link's rate: the round trip is timed at a
+//! message's start, when the queue is empty, so 15 to 30 % of the datagrams are dropped at the queue and sent
+//! again (`tests/shared.rs`). It has not been run on a real link. The device has no timer of its own while the node runs a command: how long it waits
 //! for an answer is the caller's.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -84,6 +89,8 @@ pub const ACK: usize = 13;
 pub const FRAME_MAX: usize = HEAD + PART;
 /// Parts sent and not yet acknowledged, at most, on a path nothing is known about.
 pub const BURST: u32 = 16;
+/// A path whose round trip is at least this many milliseconds has its window spread over the round trip.
+pub const PACE_FROM_MS: i64 = 16;
 /// The smallest window, after losses. It is one more than [`FAST`]: with fewer parts on the way, a lost part
 /// can never have [`FAST`] later parts held, and every loss waits for the timer and halves the window again.
 pub const WINDOW_MIN: u32 = 4;
@@ -222,6 +229,17 @@ impl Path {
         (self.srtt > 0).then_some(self.srtt)
     }
 
+    /// Parts that may leave in one millisecond: the window spread over the round trip, so that a queue on
+    /// the way sees the parts at the pace their acknowledgements come back and not all at once. A path that
+    /// answers within [`PACE_FROM_MS`] is a local network and is not paced.
+    fn per_ms(&self) -> u32 {
+        if self.srtt < PACE_FROM_MS {
+            PARTS as u32
+        } else {
+            self.window.div_ceil(u32::try_from(self.srtt).unwrap_or(u32::MAX)).max(1)
+        }
+    }
+
     fn timed(&mut self, ms: i64) {
         let ms = ms.clamp(1, RTO_MAX_MS);
         if self.srtt == 0 {
@@ -273,8 +291,13 @@ struct Outgoing {
     rto: u32,
     deadline: i64,
     tries: u8,
-    /// When the first part went out; `None` before that.
-    started: Option<i64>,
+    /// When the first part went out; `i64::MIN` before that.
+    started: i64,
+    /// The millisecond the last part went out in, and how many went out in it (see [`Path::per_ms`]).
+    pace_at: i64,
+    paced: u8,
+    /// A part is waiting only for the next millisecond.
+    held: bool,
     /// The first acknowledgement has come.
     answered: bool,
     /// A wait ran out for this message.
@@ -288,7 +311,7 @@ impl Outgoing {
         }
         let message = u16::try_from(message).map_err(|_| Error::TooLarge)?;
         let count = u8::try_from(total.div_ceil(PART)).map_err(|_| Error::TooLarge)?;
-        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, fast: 0, rto: wait(path), deadline: 0, tries: 0, started: None, answered: false, resent: false })
+        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, fast: 0, rto: wait(path), deadline: 0, tries: 0, started: i64::MIN, pace_at: 0, paced: 0, held: false, answered: false, resent: false })
     }
 
     fn done(&self) -> bool {
@@ -300,14 +323,20 @@ impl Outgoing {
     }
 
     fn deadline(&self) -> Option<i64> {
-        (self.in_flight() > 0).then_some(self.deadline)
+        let wait = (self.in_flight() > 0).then_some(self.deadline);
+        if self.held {
+            let next = self.pace_at.saturating_add(1);
+            Some(wait.map_or(next, |w| w.min(next)))
+        } else {
+            wait
+        }
     }
 
     fn ack(&mut self, held: u64, now: i64, path: &mut Path) {
         let new = held & all(self.count) & !self.acked;
         if new != 0 {
-            if let (false, false, Some(t)) = (self.answered, self.resent, self.started) {
-                path.timed(now.saturating_sub(t));
+            if !self.answered && !self.resent && self.started != i64::MIN {
+                path.timed(now.saturating_sub(self.started));
             }
             self.answered = true;
             self.acked |= new;
@@ -350,10 +379,22 @@ impl Outgoing {
             path.lost();
         }
         let waiting = !self.sent & all(self.count);
+        self.held = false;
         if waiting == 0 || self.in_flight() >= path.window {
             return Ok(None);
         }
-        self.started.get_or_insert(now);
+        // The window does not leave at once: no more parts in one millisecond than the path carries in one.
+        if self.pace_at != now {
+            (self.pace_at, self.paced) = (now, 0);
+        }
+        if u32::from(self.paced) >= path.per_ms() {
+            self.held = true;
+            return Ok(None);
+        }
+        self.paced += 1;
+        if self.started == i64::MIN {
+            self.started = now;
+        }
         let index = waiting.trailing_zeros();
         let from = index as usize * PART;
         let bytes = stream.get(..self.total).and_then(|s| s.get(from..(from + PART).min(self.total))).ok_or(Error::TooLarge)?;

@@ -5476,3 +5476,33 @@ down as open in STATUS.
 
 What I need from you: the two storage gate rows on main at your next build slot that is not a lens day.
 Nothing under `os/kernel` is touched.
+
+## 2026-12-21 (3): from the Conductor: the link layer on a link that is full; the window is paced (this PR)
+
+Read: your 18:35Z note (posted 19:31Z). The bench is not reserved, the eMMC figure comes on your next metal
+day, and #2716 covers the repeated type 7 in `[P-htp-node]` row (9). Thank you. No open PR of yours or mine
+when I started.
+
+**What I measured** (`hsp-link/tests/shared.rs`, new): a way up with a fixed rate and a short queue that
+drops what does not fit, one device alone and two together. Every command began by sending its whole window
+at once, up to 87 kB, into a queue that holds less.
+
+**What changed in `hsp_link`: the window is paced.** Nothing changes on the wire.
+- On a path whose round trip is 16 ms or more (`PACE_FROM_MS`), no more parts leave in one millisecond
+  than the window divided by the round trip.
+- Under 16 ms nothing changes. Your QEMU gates and a wired bench are under it.
+- Measured, 1 MB up: 10 Mbit/s with a 64 kB queue 1.3 s (2.0), no datagram dropped (18).
+
+**For your node (`Server`), on a paced path only:**
+- `Server::poll` can return `None` while parts are still unsent, and `Server::deadline` is then the next
+  millisecond. A loop that polls until `None` and wakes at the deadline sends them; `el0-stor/src/link.rs`
+  reads to me as doing that (lines 155 and 179 on main). I did not run it.
+- `deadline()` is never `None` while a part waits, so your "answered and no deadline" test for a finished
+  answer still holds.
+
+**Still wrong, and written in STATUS:** the window does not find a full link's rate; 15 to 30 % of the
+datagrams are dropped at the queue and sent again on a small queue or a slow link. A stronger answer to
+loss did not help (four measured). The fix is a rate measured from the acknowledgements; not built.
+
+What I need from you: nothing new. The two storage gate rows on main at your next build slot, as asked in
+(2). Nothing under `os/kernel` is touched.
