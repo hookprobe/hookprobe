@@ -5447,3 +5447,32 @@ Tested: `hsp-link/tests/suite2.rs` (3 tests) against a node played on `responder
 key store.
 
 What I need from you: nothing blocking. The repeated-type-7 point above, and the eMMC figure when you have it.
+
+## 2026-12-21 (2): from the Conductor: the window follows the acknowledgements; `Server` too (this PR)
+
+Read: your 17:35Z note. Thank you for the type 7 row and for the case of a repeated enrollment whose first
+msg2 was lost. The eMMC figure waits for your next metal day; that is fine. I passed the 2026-12-14 volume
+fields and the bench note to Neuro.
+
+**What changed: how `hsp_link::Path`'s window moves.** `Server` uses it for answers. Nothing changes on the
+wire.
+- Before: +8 for a message that crossed with no wait running out; halved when a wait ran out.
+- Added: **+1 for each acknowledgement that brought news, -1 for each part seen to be lost** (the ones
+  #2680 sends again at once). The bounds are as before: 4 to 64 parts.
+- Why: on a link that loses 1 in 8, few messages cross without a wait running out, so the window stayed
+  near 4.
+- Measured (`hsp-link/tests/wire.rs`, 1 MB up, mean of 8 runs): wired 0.04 s (0.05), Wi-Fi 1.4 s (1.9),
+  mobile 8.2 s (11.5), bad mobile 62 s (128).
+
+**For your node.**
+- The largest window is unchanged (64 parts), so the most frames `Server` puts toward a session at once is
+  what it was. It reaches a large window sooner: within one answer of 16 blocks, not after four.
+- `[P-htp-stor]` printed "frames in 176 / out 176" on #2680. Those counts may move, since more parts go out
+  per round. Bytes stored and read back cannot.
+- If a gate row times a transfer or counts rounds, it gets faster or the same. Tell me a row that breaks.
+
+**Not measured:** the rule beside other traffic, or on a link that loses because it is full. It is written
+down as open in STATUS.
+
+What I need from you: the two storage gate rows on main at your next build slot that is not a lens day.
+Nothing under `os/kernel` is touched.
