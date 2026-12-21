@@ -931,9 +931,15 @@ pub fn selftest() -> bool {
     let pr0 = node9.stats.pair_refused;
     let wrong_key = hello9(&mut node9, &mut fresh, &nobody, 0x0a0a_0902, 0x92, &other_pl[..other_n], 200_300, &mut enr).is_none()
         && node9.stats.pair_refused == pr0 + 1;
-    let paired = hello9(&mut node9, &mut fresh, &nobody, 0x0a0a_0903, 0x93, &own_pl[..own_n], 200_400, &mut enr).is_some()
+    let first = hello9(&mut node9, &mut fresh, &nobody, 0x0a0a_0903, 0x93, &own_pl[..own_n], 200_400, &mut enr);
+    let paired = first.is_some()
         && enr == Some((ph, pid))
         && node9.stats.enrolled == 1;
+    // The same type-7 msg1 again (its msg2 lost: the device resends it unchanged, Conductor #2712). The key is held
+    // pending by then (htpstor's store), so it is known: a new msg2 under a new node index, no second enrollment.
+    let pending = |k: &[u8; 32]| *k == ph;
+    let repeat = hello9(&mut node9, &mut fresh, &pending, 0x0a0a_0903, 0x93, &own_pl[..own_n], 200_420, &mut enr);
+    let resent = matches!((&first, &repeat), (Some((_, a)), Some((_, b))) if a != b) && node9.stats.enrolled == 1;
     // The pairing is kept (htppaired.rs): its record goes to the owner journal; a reboot forgets the RAM table;
     // replay brings it back, and the node's `enrolled` is the replayed table.
     let kept = {
@@ -960,7 +966,7 @@ pub fn selftest() -> bool {
     };
     let (v1, _) = handshake(&mut node9, &mut seen, &mut fresh, &enrolled, away, 0x0a0a_0905, 0x95, None, 200_700);
     crate::htppaired::journal_reset();
-    let nine = no_window && wrong_key && paired && kept && again && v1.is_some();
+    let nine = no_window && wrong_key && paired && resent && kept && again && v1.is_some();
 
     // (10) The paired devices in the owner journal (htppaired.rs): rename, replay, revoke, compaction, bad records, bound.
     let (ten, ten_epoch) = crate::ownerjournal::paired_selftest();
@@ -968,7 +974,7 @@ pub fn selftest() -> bool {
     let all = one && two && three && four && five && six && seven && eight && nine && ten;
     let y = |b: bool| if b { "ok" } else { "FAIL" };
     kprint!(
-        " [P-htp-node] {} — the node's HTP v2 session table for user devices (bench, htpwire): (1) handshake -> storage frame with the proved key -> answer sealed on its session, 10 frames across device key epochs={} (2) the same device's second session beside the first, roaming moves its answers={} (3) under load a 24 B cookie reply and nothing kept, the retry opens; a third session replaces the least recently heard={} (4) CLOSE inside a session ends it, its next record drops={} (5) a node stream from a user device closes it={} (6) an unenrolled key gets no answer={} (7) quiet timeout; a cookie two rotations old is refused={} (8) a msg2 fragment lost, msg1 sent again: a new msg2 under a new node index opens the session, the first one gone={} (9) suite 2 (P-256, type 7): no window no answer, another key's Enroll refused, its own enrolls under the handle, kept in the owner journal, a reboot forgets it, replay brings it back, and it opens by the replayed table without a code and a record is taken, suite 1 beside it={} (10) paired devices in the owner journal: rename (latest wins), replay by handle, revoke, carried through compaction (epoch {}), a key not of its suite skipped, the 17th refused={} | opened={} refused={} cookies={} records={} dropped={} frames={}\n",
+        " [P-htp-node] {} — the node's HTP v2 session table for user devices (bench, htpwire): (1) handshake -> storage frame with the proved key -> answer sealed on its session, 10 frames across device key epochs={} (2) the same device's second session beside the first, roaming moves its answers={} (3) under load a 24 B cookie reply and nothing kept, the retry opens; a third session replaces the least recently heard={} (4) CLOSE inside a session ends it, its next record drops={} (5) a node stream from a user device closes it={} (6) an unenrolled key gets no answer={} (7) quiet timeout; a cookie two rotations old is refused={} (8) a msg2 fragment lost, msg1 sent again: a new msg2 under a new node index opens the session, the first one gone={} (9) suite 2 (P-256, type 7): no window no answer, another key's Enroll refused, its own enrolls under the handle, the same type-7 msg1 sent again gets a new msg2 under a new node index (no second enrollment), kept in the owner journal, a reboot forgets it, replay brings it back, and it opens by the replayed table without a code and a record is taken, suite 1 beside it={} (10) paired devices in the owner journal: rename (latest wins), replay by handle, revoke, carried through compaction (epoch {}), a key not of its suite skipped, the 17th refused={} | opened={} refused={} cookies={} records={} dropped={} frames={}\n",
         if all { "PASS" } else { "FAIL" },
         y(one), y(two), y(three), y(four), y(five), y(six), y(seven), y(eight), y(nine), ten_epoch, y(ten),
         node.stats.opened, node.stats.refused, node.stats.cookies, node.stats.records, node.stats.dropped, node.stats.frames
