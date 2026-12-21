@@ -311,7 +311,9 @@ pub fn live_beat(up: &arch_aarch64::uplink::UplinkResult, tls_idle: bool, now_ms
         return;
     }
     l.next_ms = now_ms + PERIOD_MS;
-    let wan_up = wan_usable(up.usable(), up.gw_mac != [0u8; 6], wan_carrier());
+    // the lease AND a frame on the internet sub-interface within 15 s (the 5 s ARP probe to the gateway answers it):
+    // the AP's own WAN-up test (G16), so a gateway gone with the link up fails wan.link (row 2b)
+    let wan_up = wan_usable(arch_aarch64::uplink::wan_alive(up, 15_000), up.gw_mac != [0u8; 6], wan_carrier());
     if wan_up {
         if let Some(w) = arch_aarch64::rng200::next_word_strict() {
             let resolver = if up.dhcp.dns != [0u8; 4] { up.dhcp.dns } else { [8, 8, 8, 8] };
@@ -505,9 +507,11 @@ pub fn wan_carrier() -> Option<bool> {
     None
 }
 
-/// `wan.link`'s own probe: the lease is usable, the gateway answered ARP, and the carrier is not known to be down.
-/// The carrier is the check that a lease cannot give (a lease outlives a pulled cable; CM5 row 2, 2026-12-20);
-/// `None` (not known here) leaves the lease's word.
+/// `wan.link`'s own probe. `lease`: on CM5, `uplink::wan_alive(up, 15_000)`: a usable lease AND a frame received on
+/// the internet sub-interface within 15 s. The datapath ARPs the gateway every 5 s, so a gateway that is there
+/// keeps it true even when its upstream is dead (that is dns.resolver's to find), and a gateway gone with the link
+/// up makes it false (row 2b). `gateway`: its MAC is known. `carrier`: the WAN PHY's link bit; a lease outlives a
+/// pulled cable (CM5 row 2, 2026-12-20), and `None` (not known here) leaves the other two to decide.
 pub fn wan_usable(lease: bool, gateway: bool, carrier: Option<bool>) -> bool {
     lease && gateway && carrier != Some(false)
 }
