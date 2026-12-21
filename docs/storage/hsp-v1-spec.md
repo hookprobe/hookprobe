@@ -82,8 +82,10 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
     per wait. The window is not halved for it; only a wait that runs out does that. Nothing changes on the
     wire or at the receiver.
 - **The path.** Each end keeps, for a session, what the path showed:
-  - the window starts at 16 parts, grows by 8 with every message that crossed without a wait running out, up to
-    all 64, and halves when one does (never below 4: see below);
+  - the window starts at 16 parts and is at most all 64. It grows by 8 with every message that crossed
+    without a wait running out, and by 1 with every acknowledgement that brought news (2026-12-21). It
+    falls by 1 for a part seen to be lost and sent again at once, and halves when a wait runs out (never
+    below 4: see below);
   - the wait starts at 250 ms. Once a first acknowledgement was timed it is the smoothed time plus four times
     its variation (RFC 6298), never under 100 ms. A time is taken once a message, and never from a message that
     had a part sent again.
@@ -105,23 +107,28 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
 - **What a link that takes time costs** (`hsp-link/tests/wire.rs`, simulated, mean of 8 runs, 1 MB up
   through `Device` and `hsp-client`; delays are one way; a link keeps order except 1 datagram in 16):
 
-  | Link | Before 2026-12-20 | Parts sent again at once | And a smallest window of 4 |
-  |---|---|---|---|
-  | wired, 1 ms, no loss | 0.05 s | 0.05 s | 0.05 s |
-  | Wi-Fi, 3 to 8 ms, 1 in 16 lost | 8.1 s | 2.0 s | 1.9 s |
-  | mobile, 40 to 90 ms, 1 in 16 lost | 60 s | 14 s | 11.5 s |
-  | bad mobile, 150 to 400 ms, 1 in 8 lost | 235 s | 235 s | 128 s |
+  | Link | Before 2026-12-20 | Parts sent again at once | And a smallest window of 4 | And the window follows the acknowledgements |
+  |---|---|---|---|---|
+  | wired, 1 ms, no loss | 0.05 s | 0.05 s | 0.05 s | 0.04 s |
+  | Wi-Fi, 3 to 8 ms, 1 in 16 lost | 8.1 s | 2.0 s | 1.9 s | 1.4 s |
+  | mobile, 40 to 90 ms, 1 in 16 lost | 60 s | 14 s | 11.5 s | 8.2 s |
+  | bad mobile, 150 to 400 ms, 1 in 8 lost | 235 s | 235 s | 128 s | 62 s |
 
   - **The smallest window is 4, not 2** (2026-12-20). A lost part is seen from the acknowledgements only when
     3 later parts are held. With a window of 2 that can never happen, so every loss waited for the timer and
     halved the window again: the window stayed at 2 on a bad link.
-  - **Still slow: a link with a long round trip and heavy loss** (the last row; also a relay). Now the window
-    is the bound: at 4 parts and a round trip of about 550 ms, 1 MB cannot take less than about 105 s. The
-    window grows only with a message that crossed with no wait running out, and at 1 loss in 8 few do.
-    Tried on 2026-12-20 and not kept, because they changed nothing measurable or slowed the other rows:
-    taking a time from each part sent once; keeping the doubled wait until a part is timed; two ways to
-    lengthen the path's wait after a wait ran out. What is left to try is the rule by which the window
-    grows.
+  - **The window follows the acknowledgements** (2026-12-21). Before, it grew only with a message that
+    crossed with no wait running out, and at 1 loss in 8 few do: the window stayed near 4. Now each
+    acknowledgement with news adds one part and each part seen to be lost takes one away.
+    - Three rules were measured: one more per acknowledgement (53 s on the last row); one more per whole
+      window acknowledged (109 s); one more per acknowledgement and one fewer per loss seen (62 s). The
+      third is the one built, because it is the only one of the fast two that answers to loss.
+    - Tried on 2026-12-20 and not kept, because they changed nothing measurable or slowed the other rows:
+      taking a time from each part sent once; keeping the doubled wait until a part is timed; two ways to
+      lengthen the path's wait after a wait ran out.
+  - **Not measured: sharing a path.** The rule is tested alone on a link that loses at random. It was not
+    run beside other traffic, nor on a link that loses because it is full. The window is 64 parts (87 kB)
+    at most, as before.
 
 Tested (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2 records and `hsp-core` on
 a link that loses one datagram in five, repeats one in ten and reorders them; two devices on one port; a device

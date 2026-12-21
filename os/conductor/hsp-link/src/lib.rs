@@ -33,8 +33,9 @@
 //!   ([`Error::Timeout`]). A part that the receiver does not hold while it holds [`FAST`] parts sent after
 //!   it is sent again at once, without the wait and without halving the window.
 //! - **The path** ([`Path`]). Both the window and the wait follow what the session's path showed. The window
-//!   starts at [`BURST`] parts, grows by [`GROW`] with every message that crossed without a wait running out,
-//!   up to all [`PARTS`], and halves when one does (never below [`WINDOW_MIN`]). The wait starts at [`RTO_MS`];
+//!   starts at [`BURST`] parts, grows by [`GROW`] with every message that crossed without a wait running out
+//!   and by one with every acknowledgement that brought news, up to all [`PARTS`]. It falls by one for a
+//!   part seen to be lost, and halves when a wait runs out (never below [`WINDOW_MIN`]). The wait starts at [`RTO_MS`];
 //!   once a first acknowledgement has been timed it is the smoothed time plus four times its variation (RFC
 //!   6298), never under [`RTO_MIN_MS`]. A time is taken once a message, from its first part to its first
 //!   acknowledgement, and never from a message that had a part sent again.
@@ -235,6 +236,17 @@ impl Path {
         self.window = self.window.saturating_add(GROW).min(PARTS as u32);
     }
 
+    /// An acknowledgement brought news: one more part may be on the way. This is what opens the window again
+    /// on a link where few messages cross without a wait running out.
+    fn heard(&mut self) {
+        self.window = self.window.saturating_add(1).min(PARTS as u32);
+    }
+
+    /// A part was seen to be lost and is sent again at once: one part fewer may be on the way.
+    fn missed(&mut self) {
+        self.window = self.window.saturating_sub(1).max(WINDOW_MIN);
+    }
+
     fn lost(&mut self) {
         self.window = (self.window / 2).max(WINDOW_MIN);
     }
@@ -312,8 +324,10 @@ impl Outgoing {
                 if self.acked.checked_shr(i + 1).unwrap_or(0).count_ones() >= FAST {
                     self.sent &= !(1 << i);
                     self.fast |= 1 << i;
+                    path.missed();
                 }
             }
+            path.heard();
             if self.done() && !self.resent {
                 path.crossed();
             }

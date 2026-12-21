@@ -129,7 +129,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | The device opens the session: the HTP v2 handshake as the initiator on the kernel's `htp-noise`, then storage commands on its record layer. Tested against the same crate's responder, the node's records by `htp-wire` | `hsp_link::connect` (2026-12-17); `hsp-link/tests/connect.rs` |
 | A device's sessions kept for a shell: open, send the handshake again, answer a cookie, renew an hour before the end, move between two commands, close the old session at the node (`CLOSE`, 2026-12-20), end a session the node closed, stop for good when revoked (2026-12-20). A newly paired device waits for the owner (`WAIT`, 2026-12-20). On a link losing 1 datagram in 8 every command is answered once and a session opens within 3 s (simulated, 2026-12-20) | `hsp_link::device::Device` (2026-12-18); `hsp-link/tests/device.rs` |
 | A backup on a bad link, driven as a shell would: 1 MB up and back through `Device` and `hsp-client`, 1 datagram in 8 lost each way, the node unreachable for 25 s, a renewal on the way. Committed once, read back the same | `hsp-link/tests/backup.rs` (2026-12-20); simulated link, test node |
-| The same backup over links that take time (delay, jitter, loss, duplicates, 1 in 16 out of order): 1 MB up in 0.05 s wired, 2 s on lossy Wi-Fi, 11.5 s on mobile, 128 s on bad mobile. A lost part is sent again at once and the window never falls below 4 (was 8 s, 60 s and 235 s) | `hsp-link/tests/wire.rs` (2026-12-20); HSP specification 3a |
+| The same backup over links that take time (delay, jitter, loss, duplicates, 1 in 16 out of order): 1 MB up in 0.04 s wired, 1.4 s on lossy Wi-Fi, 8 s on mobile, 62 s on bad mobile. A lost part is sent again at once, the window never falls below 4 and follows the acknowledgements (was 8 s, 60 s and 235 s) | `hsp-link/tests/wire.rs` (2026-12-21); HSP specification 3a |
 | A device identity held in hardware (suite 2, ECDSA P-256): the shell gives a signer, the device pairs, opens and renews with one signature a session; DER and either `s` converted; a refusing or wrong key sends nothing | `hsp-link/src/suite2.rs`, `tests/suite2.rs` (2026-12-21), against a test node; no real key store. HTP v2 specification 8 |
 | One device's whole way in one test: pairing, a session, an upload that crosses the session's 24 hours, the next session on the kept keys, the upload taken up again, the file read back | `hsp-link/tests/journey.rs` (2026-12-18); the node is test code from the node's own pieces |
 | HSP across an HTP v2 session: a command and its answer in parts, lost parts sent again. Objects up and down through client, records, link layer and command core on a link losing one datagram in five | `hsp-link` (2026-12-16); HSP specification 3a |
@@ -158,10 +158,9 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   `hsp_link::pairing`, tested against a node played in the test), a real link, an external review. The kernel's storage service runs on a session as a bench feature in QEMU, with `Device` unmodified as the client (HomePods #2659, #2662, 2026-12-20); not in the shipping image. The window and the wait follow the path since
   2026-12-16 (1 MiB up in 230 ms against 660 on a simulated 10 ms round trip); the rule is simple and not
   measured beside other traffic.
-- The link layer on a link with a long round trip and heavy loss (bad mobile, a relay): 1 MB takes about
-  2 minutes in simulation (was 4). The window is the bound: it grows only with a message that crossed with
-  no wait running out. Timing each part was tried on 2026-12-20 and changed nothing; what is left to try is
-  the rule by which the window grows. The Conductor's.
+- The link layer beside other traffic: its window rule (2026-12-21) is measured alone on links that lose
+  at random, 1 MB in about a minute on the worst of them (was 4 minutes). It is not measured on a link that
+  loses because it is full, nor on a real link. The Conductor's.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.
 - Physical power-loss qualification, which is a release gate of its own.

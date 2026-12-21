@@ -572,5 +572,6 @@ fn a_shell_that_only_follows_the_deadline_still_sends_a_long_command_at_once() {
         }
     }
     // No time passed: before 2026-12-20 the deadline here was the next keepalive, 25 s away, once a window.
-    assert!(now == 1_000 && rounds >= 3, "{rounds} rounds, {} ms", now - 1_000);
+    // Two rounds since 2026-12-21: the first window's acknowledgements open the window for all the rest.
+    assert!(now == 1_000 && rounds >= 2, "{rounds} rounds, {} ms", now - 1_000);
 }
