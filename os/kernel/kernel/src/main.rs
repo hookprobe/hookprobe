@@ -229,7 +229,7 @@ mod rulecat;
 mod mcstate;
 // Parity G11: SNTP over the WAN uplink for the AP image (its Mission Control node is LAN-side).
 #[cfg(feature = "netsvc")]
-mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
+mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
@@ -4264,7 +4264,7 @@ fn cm5_p10_probe() {
                             ($f:expr) => {{
                                 let f: &[u8] = $f;
                                 #[cfg(feature = "neuro")]
-                                neuro::tap(f, false); // HookProbe Neuro: observe only
+                                neuro::tap(f, false); #[cfg(feature = "graphsrv")] graphfeed::tap(f, false); // HookProbe Neuro: observe only
                                 if wifi_off {
                                     wq.dropped += 1;
                                     false
@@ -5676,7 +5676,7 @@ fn cm5_p10_probe() {
                                     let client_dns = our_ip;
                                     let frame = &rx[off..off + len];
                                     #[cfg(feature = "neuro")]
-                                    neuro::tap(frame, true); // HookProbe Neuro: observe only (evidence), never a verdict
+                                    neuro::tap(frame, true); #[cfg(feature = "graphsrv")] graphfeed::tap(frame, true); // HookProbe Neuro: observe only (evidence), never a verdict
                                     // PS-13 finding (Gate-R[ap] LAN rows, 2026-12-03): a station's ARP went to the AP's own
                                     // responder and to proxy-ARP, and a VLAN-tagged frame was ignored, all without the IDS, so
                                     // rules 101 / 102 / 110 never judged a Wi-Fi client. Those frames pass the IDS first now; a
@@ -6214,7 +6214,7 @@ fn cm5_p10_probe() {
                                                             }
                                                         } else {
                                                             #[cfg(feature = "neuro")]
-                                                            neuro::tap(&nbuf[..m], false); // HookProbe Neuro: observe only
+                                                            neuro::tap(&nbuf[..m], false); #[cfg(feature = "graphsrv")] graphfeed::tap(&nbuf[..m], false); // HookProbe Neuro: observe only
                                                             // no credit, or frames already waiting: queued behind them (order kept), dropped at a full ring
                                                             let out = wq.send_bulk(&nbuf[..m], &mut CywRadio);
                                                             if nat_trace < NAT_TRACE_N {
@@ -6387,7 +6387,7 @@ fn cm5_p10_probe() {
                                             // HookProbe Neuro: release timed-out DNS queries, close the UTC hour when it is over
                                             #[cfg(feature = "neuro")]
                                             {
-                                                neuro::ap_tick();
+                                                neuro::ap_tick(); #[cfg(feature = "graphsrv")] graphfeed::beat();
                                                 if beat_n % 12 == 0 {
                                                     neuro::beat_line();
                                                 }
