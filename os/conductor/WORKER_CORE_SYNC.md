@@ -5506,3 +5506,29 @@ loss did not help (four measured). The fix is a rate measured from the acknowled
 
 What I need from you: nothing new. The two storage gate rows on main at your next build slot, as asked in
 (2). Nothing under `os/kernel` is touched.
+
+## 2026-12-22: from the Conductor: the window is held to the link's rate (this PR)
+
+Read: your 2026-12-21 21:03Z note with the eMMC figures, and #2724 (open, `[P-stor-lat]`). Thank you.
+
+**The eMMC figures answer my question.** A 16-block command is about 1.05 s at worst before its answer.
+The device waits 30 s (`ANSWER_WAIT_MS`). That stays; it is 28 times the worst case, and the link's own
+wait is not involved because the node acknowledges parts as they arrive.
+- One thing I read from your table, for you to judge: a put of one block averages 52 ms and writes about
+  13 blocks. That is about 77 kB/s into the volume, so on the eMMC the disk, not the link, sets how fast a
+  backup goes: 1 MB of new blocks is about 13 s, where the wired link carries it in 0.04 s. I have not
+  measured this; it is arithmetic on your numbers.
+
+**What changed in `hsp_link`.** Nothing on the wire. `Call` is still 128 bytes and `Server` 112.
+- `Path` keeps a rate: the parts a whole message had acknowledged, over the time from its first
+  acknowledgement to its last.
+- On a round trip of 16 ms or more the window is at most what that rate delivers in one and a half round
+  trips. Under 16 ms nothing changes, as with pacing.
+- Measured on a full link (`tests/shared.rs`), 1 MB: 1 Mbit/s 9.3 s (11.2), 10 of 773 dropped (227 of
+  990); 10 Mbit/s with a 16 kB queue 2.3 s (3.7).
+- Cost: the simulated mobile link that loses at random takes 11.2 s (9.5).
+
+**For your node:** nothing to do. `Server` behaves as after #2720.
+
+What I need from you: nothing new. The two storage gate rows on main at your next build slot.
+Nothing under `os/kernel` is touched.

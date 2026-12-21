@@ -197,11 +197,11 @@ fn run(rate: i64, queue: i64, delay: i64, starts: &[i64]) -> Run {
 }
 
 /// A way up: its name, bytes a millisecond, the queue in bytes, the delay each way in ms, and the time 1 MB
-/// up alone must stay under (ms): about one and a half times what was measured on 2026-12-21.
+/// up alone must stay under (ms): about one and a half times what was measured on 2026-12-22.
 const LINKS: [(&str, i64, i64, i64, i64); 3] = [
-    ("1 Mbit/s up, 32 kB queue, 20 ms", 125, 32_000, 20, 17_000),
+    ("1 Mbit/s up, 32 kB queue, 20 ms", 125, 32_000, 20, 14_000),
     ("10 Mbit/s up, 64 kB queue, 10 ms", 1_250, 64_000, 10, 2_000),
-    ("10 Mbit/s up, 16 kB queue, 10 ms", 1_250, 16_000, 10, 5_500),
+    ("10 Mbit/s up, 16 kB queue, 10 ms", 1_250, 16_000, 10, 3_600),
 ];
 
 #[test]
@@ -214,6 +214,8 @@ fn one_device_on_a_link_that_is_full() {
         if queue >= 64_000 {
             assert!(r.dropped[0] <= 8, "{name}: {} dropped", r.dropped[0]);
         }
+        // The window finds the link's rate: under a tenth of what is sent falls out of the queue.
+        assert!(r.dropped[0] * 10 <= r.carried[0], "{name}: {} dropped of {}", r.dropped[0], r.carried[0] + r.dropped[0]);
         // What the link could carry at best: every byte once, at its rate.
         let ideal = r.carried[0] as i64 * 1_400 / rate;
         println!("{name}: alone {} ms; {} datagrams carried, {} dropped, {} commands sent again; the link's own time about {ideal} ms", r.took[0], r.carried[0], r.dropped[0], r.again);
