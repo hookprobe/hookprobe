@@ -518,6 +518,42 @@ stops. New SHA-256 and two synthetic checks are in §9. No threshold, bar or pre
 check was a `git log --since` on the path, which missed the rewritten commit because its date is 2026-12-10. The
 statement was wrong as written; the content it meant to assert (the lens code is unchanged) holds, by the table above.
 
+## 9i. The bench is not reserved for this window (operator, 2026-12-21)
+
+**Context.** HomePods reported on 2026-12-20 that the bench CM5, the only one, cannot stay on a lens image for whole
+days while other metal work needs it, and put two ways to the operator: reserve whole UTC days for the lens, or accept
+the INCONCLUSIVE risk (§9g). Neuro asked the operator the same question.
+
+**The decision.** The operator told Neuro on 2026-12-21: accept INCONCLUSIVE, and free the bench. No UTC day is
+reserved for the lens. HomePods' note of 2026-12-20 23:14Z reported the opposite decision; the operator's answer to
+Neuro is the later one and was given with that note in view.
+
+**What it changes.** Nothing in the rules of this doc.
+- The window stays open to day 56 (2027-02-05) and the look happens as §2 says. Nobody looks earlier.
+- A day still counts if it happens to meet §9g's three conditions (the lens at `fc31f0db` or `8dab4da9` all day with
+  no reboot or flash, the line stored unread, the hash posted in time). HomePods owes no such day and need not
+  declare metal days for this doc. A day that fails a condition is excluded or not scored as §9f and §9g say.
+- No synthetic traffic, no change to a threshold, the bar, the pin or a prediction.
+
+**Why the operator was advised this way (volume fields only, no alert field read).** The three scored days hold:
+
+| Day | `device_days` | `http_device_days` | `requests` |
+|---|---|---|---|
+| 2026-12-12 | 2 | 0 | 0 |
+| 2026-12-13 | 2 | 0 | 0 |
+| 2026-12-14 | 3 | 1 | 3 |
+
+The figures are HomePods' volume reports on #1815 (2026-12-14 05:12Z for the first two days, 2026-12-21 17:35Z for
+the closed 2026-12-14 line); `private_requests` was not reported and cannot exceed `requests`. That is 7 of 28
+device-days and at most 3 of 1,000 private-source requests in three days. The bench's clients are two bench
+stations and one phone, which make almost no plain-HTTP requests. Reserving the bench for the 46 days left would not
+reach the request floor without real devices that speak plain HTTP (§9e), and it would stop the kernel's and the
+storage work's metal rows for seven weeks.
+
+**Expected outcome, stated before the look:** INCONCLUSIVE on the minimums. That verdict says nothing about the lens
+in either direction. Doc 63's criterion 2 on live traffic stays unmeasured, and a new measurement needs its own
+pre-registration (§5) and a device that can stay on the lens with real plain-HTTP clients behind it.
+
 ## 10. Result
 
 Not run.
