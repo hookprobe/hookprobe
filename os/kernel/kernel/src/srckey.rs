@@ -30,7 +30,7 @@ pub fn set_key(k0: u64, k1: u64) {
 }
 
 /// SipHash-2-4 (Aumasson & Bernstein) over `b` with the boot key.
-fn fnv(b: &[u8]) -> u64 {
+pub(crate) fn fnv(b: &[u8]) -> u64 {
     let (k0, k1) = (K0.load(Relaxed), K1.load(Relaxed));
     let mut v = [k0 ^ 0x736f_6d65_7073_6575, k1 ^ 0x646f_7261_6e64_6f6d, k0 ^ 0x6c79_6765_6e65_7261, k1 ^ 0x7465_6462_7974_6573];
     fn round(v: &mut [u64; 4]) {
