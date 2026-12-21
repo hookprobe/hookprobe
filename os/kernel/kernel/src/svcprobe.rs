@@ -159,6 +159,13 @@ pub struct Live {
     /// `rules::PROG_RUNS` and `CLASSIFIED` when detect.tap was last resolved.
     last_runs: usize,
     last_classified: usize,
+    /// Resolve a node out of turn when one of its cheap inputs changes (row 2b, 2026-12-21: in turn, wan.link took
+    /// 93 to 113 s to fail; a cycle is 9 beats of 15 s). Off only for the self-test rows that steer `cursor`.
+    prompt: bool,
+    /// The cheap inputs at the last resolve, one bit per node (`inputs`); `u16::MAX` = none seen yet.
+    last_in: u16,
+    /// Nodes to resolve before the round robin resumes: a changed node and everything that needs it.
+    pending: u16,
 }
 
 /// Frames handed to `packet::verdict` (the detector's tap), counted on its existing `classify` line (bench only).
@@ -203,7 +210,7 @@ impl Live {
     pub const fn new() -> Live {
         Live { resolver: [0; 4], id: 0, ans: [0; 512], ans_len: 0, ans_ms: None, next_ms: 0, cursor: 0, call_ok: [true; 4],
             state: [0; NODES.len()], cause: [0; NODES.len()], resolves: 0, changes: 0, sent: 0, accepted: 0, refused: 0,
-            tls_skipped: 0, cost_max_us: 0, cost_us: [0; NODES.len()], wifi_link_ok: true, last_runs: 0, last_classified: 0 }
+            tls_skipped: 0, cost_max_us: 0, cost_us: [0; NODES.len()], wifi_link_ok: true, last_runs: 0, last_classified: 0, prompt: true, last_in: u16::MAX, pending: 0 }
     }
 
     /// An inbound WAN frame. True = it was for the probe's port (consumed); the answer is kept only if it comes from the
@@ -250,9 +257,15 @@ impl Live {
 
     /// Resolve the next target with the live facts. Returns (target, verdict) when a target was resolved.
     fn resolve_next(&mut self, now_ms: u64, wan_up: bool, tls_idle: bool, wifi_srv: bool) -> (u8, Verdict) {
-        let target = TARGETS[self.cursor % TARGETS.len()];
-        self.cursor = self.cursor.wrapping_add(1);
         let fresh = self.ans_ms.is_some_and(|t| now_ms.saturating_sub(t) <= FRESH_MS);
+        let target = match self.prompt_target(fresh, wan_up, wifi_srv) {
+            Some(t) => t,
+            None => {
+                let t = TARGETS[self.cursor % TARGETS.len()];
+                self.cursor = self.cursor.wrapping_add(1);
+                t
+            }
+        };
         let (call, n) = (self.call_ok, self.ans_len);
         let ans = self.ans;
         let wifi_link = self.wifi_link_ok;
@@ -345,6 +358,7 @@ pub fn live_beat(up: &arch_aarch64::uplink::UplinkResult, tls_idle: bool, now_ms
 pub fn live_selftest() -> bool {
     let saved = core::mem::replace(live(), Live::new());
     let l = live();
+    l.prompt = false; // the rows below steer `cursor`; the out-of-turn row is last
     let (wan_ip, res, mac, gw) = ([192, 0, 2, 10], [192, 0, 2, 53], [2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
     let mut q = [0u8; 128];
     let k = l.query_frame(0x1234, res, wan_ip, &mac, &gw, &mut q);
@@ -440,10 +454,24 @@ pub fn live_selftest() -> bool {
     l.cursor = 3;
     let tap_idle = l.resolve_next(2_000, true, true, true).1 == Verdict::Healthy;
     let detect = armed && tap_dead && tap_ok && tap_idle;
-    let pass = query_ok && consumed && foreign && all && every && stale && wan && lansvc && two_faults && covered && carrier && busy && wifi_blocked && wifi_act && detect;
+    // Out of turn (row 2b, 2026-12-21): with everything steady the round robin goes on; the WAN input flips and the
+    // next three resolves are wan.link (act), then dns.resolver and dns.upstream (blocked on it), whatever the cursor
+    // says; then the round robin resumes where it was. The WAN back: wan.link is resolved at once again (healthy).
+    let tf = 2_000 + FRESH_MS + 1_000;
+    (l.prompt, l.last_in, l.pending, l.call_ok, l.wifi_link_ok) = (true, u16::MAX, 0, [true; 4], true);
+    l.cursor = 1;
+    let steady = l.resolve_next(tf, true, true, true).0 == TARGETS[1] && l.resolve_next(tf, true, true, true).0 == TARGETS[2];
+    let r1 = l.resolve_next(tf, false, true, true);
+    let r2 = l.resolve_next(tf, false, true, true);
+    let r3 = l.resolve_next(tf, false, true, true);
+    let onw = Verdict::Blocked { cause: N_WAN_LINK };
+    let resumed = l.resolve_next(tf, false, true, true).0 == TARGETS[3];
+    let back = l.resolve_next(tf, true, true, true).0 == N_WAN_LINK;
+    let prompt = steady && r1 == (N_WAN_LINK, Verdict::Act) && r2 == (N_DNS_RESOLVER, onw) && r3 == (N_DNS_UPSTREAM, onw) && resumed && back;
+    let pass = query_ok && consumed && foreign && all && every && stale && wan && lansvc && two_faults && covered && carrier && busy && wifi_blocked && wifi_act && detect && prompt;
     arch_aarch64::_print(format_args!(
-        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four leaves healthy in turn={} | one cycle gives every node a verdict={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | two faults on one chain (lansvc + WAN): every dependent names lansvc.call, it acts={} | a fault lansvc's own probe misses is found by dns.upstream's and acts on el0-lansvc={} | the carrier cut with the lease alive: wan.link acts, dns.resolver and dns.upstream are blocked on it={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | worst resolve {} us (QEMU)\n",
-        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, every, stale, wan, lansvc, two_faults, covered, carrier, busy, wifi_blocked, wifi_act, detect, l.cost_max_us
+        " [P-svcdeps-live] {} — ADR 0089 D3 live resolver (shadow, observe only): the query frame={} | the resolver's reply consumed and accepted={} | a reply from another address consumed and refused, another destination left alone={} | four leaves healthy in turn={} | one cycle gives every node a verdict={} | a stale answer blocks dns.upstream on dns.resolver={} | the WAN down moves the cause, reported once={} | lansvc's failed probe blocks DNS on it={} | two faults on one chain (lansvc + WAN): every dependent names lansvc.call, it acts={} | a fault lansvc's own probe misses is found by dns.upstream's and acts on el0-lansvc={} | the carrier cut with the lease alive: wan.link acts, dns.resolver and dns.upstream are blocked on it={} | a busy TLS slot is skipped, not probed={} | el0-wifi in backoff blocks wifi.link on wifi.srv={} | wifi.link down with its server up acts={} | detect.tap: frames reached the tap with no rule run acts, rules ran or no frames is healthy={} | an input that flips is resolved out of turn, cause first, then the round robin resumes={} | worst resolve {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, query_ok, consumed, foreign, all, every, stale, wan, lansvc, two_faults, covered, carrier, busy, wifi_blocked, wifi_act, detect, prompt, l.cost_max_us
     ));
     *live() = saved;
     pass
@@ -514,4 +542,43 @@ pub fn wan_carrier() -> Option<bool> {
 /// pulled cable (CM5 row 2, 2026-12-20), and `None` (not known here) leaves the other two to decide.
 pub fn wan_usable(lease: bool, gateway: bool, carrier: Option<bool>) -> bool {
     lease && gateway && carrier != Some(false)
+}
+
+/// The probes whose input is known without asking (one bit per node): an input that flips is a reason to resolve
+/// its node now. tls.hello, dns.upstream and detect.tap are asked only in turn.
+fn inputs(call: [bool; 4], fresh: bool, wan_up: bool, wifi_srv: bool, wifi_link: bool) -> u16 {
+    let b = |on: bool, n: u8| (on as u16) << n;
+    b(call[0], N_LANSVC_CALL) | b(call[1], N_TLSHOST_CALL) | b(wan_up, N_WAN_LINK) | b(fresh, N_DNS_RESOLVER) | b(wifi_srv, N_WIFI_SRV_CALL)
+        | b(wifi_link, hal::svcdeps::N_WIFI_LINK)
+}
+
+/// `nodes` and every node that needs one of them, directly or through others.
+fn with_dependents(mut nodes: u16) -> u16 {
+    for _ in 0..NODES.len() {
+        for (i, n) in NODES.iter().enumerate() {
+            if n.needs.iter().any(|&d| nodes & (1 << d) != 0) {
+                nodes |= 1 << i;
+            }
+        }
+    }
+    nodes
+}
+
+impl Live {
+    /// A node to resolve out of turn, if an input changed: the changed nodes and their dependents, each one whose
+    /// needs are not themselves pending first (the cause before what it blocks). None = the round robin's turn.
+    fn prompt_target(&mut self, fresh: bool, wan_up: bool, wifi_srv: bool) -> Option<u8> {
+        if !self.prompt {
+            return None;
+        }
+        let now = inputs(self.call_ok, fresh, wan_up, wifi_srv, self.wifi_link_ok);
+        if self.last_in != u16::MAX {
+            self.pending |= with_dependents(now ^ self.last_in);
+        }
+        self.last_in = now;
+        let pending = self.pending;
+        let pick = (0..NODES.len() as u8).find(|&i| pending & (1 << i) != 0 && NODES[i as usize].needs.iter().all(|&d| pending & (1 << d) == 0))?;
+        self.pending &= !(1 << pick);
+        Some(pick)
+    }
 }
