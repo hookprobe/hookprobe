@@ -21,16 +21,22 @@
 //!   the `skip` of the following call; the walk is complete when `next == total`. Pages are only consistent
 //!   with each other if no event or sweep runs between them.
 //! - `CMD_DEVICE`  IN = `[dev u8]`. OUT = `[edges u16][addrs u16][names u16][0 u16][refused u32]`.
-//! - `CMD_STATS`   OUT = 104 bytes (`Stats`).
+//! - `CMD_STATS`   OUT = 108 bytes (`Stats`).
 //! - `CMD_INFO`    OUT = 40 bytes (`Info`).
 //! - `CMD_RESET`   Forgets everything.
+//!
+//! Order: send a device's connection before the answer it used. An `EV_ANSWERED` whose address no device
+//! has connected to stores nothing and is counted in `Stats::answers_unused`.
+//!
+//! Charging: an `answered` edge belongs to no device's edge quota and is not in `CMD_DEVICE`'s `edges`.
+//! The name node it creates, if it creates one, is charged to `dev` and is in that device's `names`.
 //!
 //! Time: `ts` and `now` are seconds on one clock the kernel chooses. The table does not order events; an
 //! event older than one already stored only fails to refresh it.
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 1;
+pub const ABI_MINOR: u16 = 2; // 0.2: `answers_unused` at the end of STATS
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -97,7 +103,7 @@ pub const HOP_NAMED: u8 = 1;
 pub const HOP_NAMED_ASKED: u8 = 2;
 
 pub const DEVICE_LEN: usize = 12;
-pub const STATS_LEN: usize = 104;
+pub const STATS_LEN: usize = 108;
 pub const INFO_LEN: usize = 40;
 
 fn le16(b: &[u8]) -> u16 {
@@ -196,6 +202,10 @@ pub struct Stats {
     /// The largest `ts` or `now` seen.
     pub last_ts: u32,
     pub resets: u32,
+    /// `EV_ANSWERED` events whose address no device had connected to: well-formed, counted in `events_ok`,
+    /// and nothing was stored (ADR 0089 A2.2, written on use). A feed that sends answers before the
+    /// connection shows up here.
+    pub answers_unused: u32,
 }
 
 pub fn decode_stats(b: &[u8]) -> Option<Stats> {
@@ -207,7 +217,7 @@ pub fn decode_stats(b: &[u8]) -> Option<Stats> {
         *c = le64(&b[16 + 8 * i..]);
     }
     (s.events_ok, s.events_bad, s.batches_bad) = (le32(&b[80..]), le32(&b[84..]), le32(&b[88..]));
-    (s.sweeps, s.last_ts, s.resets) = (le32(&b[92..]), le32(&b[96..]), le32(&b[100..]));
+    (s.sweeps, s.last_ts, s.resets, s.answers_unused) = (le32(&b[92..]), le32(&b[96..]), le32(&b[100..]), le32(&b[104..]));
     Some(s)
 }
 
@@ -257,11 +267,12 @@ pub struct Server<const E: usize, const N: usize> {
     sweeps: u32,
     last_ts: u32,
     resets: u32,
+    answers_unused: u32,
 }
 
 impl<const E: usize, const N: usize> Server<E, N> {
     pub const fn zeroed() -> Self {
-        Server { tab: GraphTab::zeroed(), ready: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0 }
+        Server { tab: GraphTab::zeroed(), ready: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0 }
     }
 
     fn events(&mut self, inb: &[u8]) -> u32 {
@@ -272,7 +283,12 @@ impl<const E: usize, const N: usize> Server<E, N> {
             let (a, b) = (le64(&r[8..]), le64(&r[16..]));
             match kind {
                 EV_ASKED if b == 0 && port == 0 => self.tab.asked(dev, a, ts),
-                EV_ANSWERED if port == 0 => self.tab.answered(a, b, dev, ts),
+                EV_ANSWERED if port == 0 => {
+                    if !self.tab.has_addr(b) {
+                        self.answers_unused = self.answers_unused.wrapping_add(1);
+                    }
+                    self.tab.answered(a, b, dev, ts)
+                }
                 EV_TCP | EV_UDP if b == 0 => {
                     self.tab.connected(dev, a, if kind == EV_TCP { Proto::Tcp } else { Proto::Udp }, port, ts);
                 }
@@ -365,7 +381,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 for (i, v) in cs.iter().enumerate() {
                     o[16 + 8 * i..24 + 8 * i].copy_from_slice(&v.to_le_bytes());
                 }
-                let ws = [self.events_ok, self.events_bad, self.batches_bad, self.sweeps, self.last_ts, self.resets];
+                let ws = [self.events_ok, self.events_bad, self.batches_bad, self.sweeps, self.last_ts, self.resets, self.answers_unused];
                 for (i, v) in ws.iter().enumerate() {
                     o[80 + 4 * i..84 + 4 * i].copy_from_slice(&v.to_le_bytes());
                 }

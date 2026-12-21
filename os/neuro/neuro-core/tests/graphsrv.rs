@@ -220,6 +220,19 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     assert_eq!(cmd(s, CMD_EVENTS, &b), (ST_BAD_INPUT, vec![]));
     let x = stats(s);
     assert_eq!((x.edges, x.events_ok, x.events_bad, x.batches_bad), (1, 1, 2, 1));
+    // an answer before its connection stores nothing and is counted; after the connection it is stored
+    let ans = encode_event(EV_ANSWERED, 3, 0, 101, 500, 600).unwrap();
+    assert_eq!(cmd(s, CMD_EVENTS, &ans).0, ST_OK);
+    let x = stats(s);
+    assert_eq!((x.edges, x.names, x.events_ok, x.answers_unused), (1, 0, 2, 1));
+    assert_eq!(cmd(s, CMD_EVENTS, &encode_event(EV_UDP, 3, 53, 102, 600, 0).unwrap()).0, ST_OK);
+    assert_eq!(cmd(s, CMD_EVENTS, &ans).0, ST_OK);
+    let x = stats(s);
+    assert_eq!((x.edges, x.names, x.answers_unused), (3, 1, 1));
+    // the answered edge is in no device's edge count; the name it created is charged to the device named
+    let (_, o) = cmd(s, CMD_DEVICE, &[3]);
+    assert_eq!((u16::from_le_bytes([o[0], o[1]]), u16::from_le_bytes([o[2], o[3]]), u16::from_le_bytes([o[4], o[5]])), (2, 2, 1));
+    assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
     assert_eq!(encode_event(9, 0, 0, 0, 0, 0), None);
     assert_eq!(encode_event(EV_ASKED, 0, 1, 0, 0, 0), None);
     assert_eq!(encode_event(EV_TCP, 0, 1, 0, 5, 6), None);
@@ -298,5 +311,5 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     let mut bad = rec;
     bad[0] = HOP_NAMED;
     assert!(decode_walk(&bad, 3).is_none(), "a named hop that is not an answered edge");
-    assert!(decode_walk(&rec[1..], 3).is_none() && decode_stats(&[0; 103]).is_none() && decode_info(&[0; 39]).is_none());
+    assert!(decode_walk(&rec[1..], 3).is_none() && decode_stats(&[0; 107]).is_none() && decode_info(&[0; 39]).is_none());
 }
