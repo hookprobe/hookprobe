@@ -38,6 +38,9 @@
 //!   part seen to be lost, and halves when a wait runs out (never below [`WINDOW_MIN`]). On a path whose
 //!   round trip is [`PACE_FROM_MS`] or more the window does not leave at once: in one millisecond no more
 //!   parts go out than the window divided by the round trip, and the deadline says when the next may go.
+//!   On such a path the window is also held to what the path delivers in one and a half round trips
+//!   (`Path::limit`): the rate is taken from a whole message's acknowledgements, the highest seen, let down
+//!   by a sixteenth with each message that needed no timer.
 //!   The wait starts at [`RTO_MS`];
 //!   once a first acknowledgement has been timed it is the smoothed time plus four times its variation (RFC
 //!   6298), never under [`RTO_MIN_MS`]. A time is taken once a message, from its first part to its first
@@ -50,9 +53,9 @@
 //! commit it names is on the disk (`Reply::durable_after`), which is the service's duty.
 //!
 //! Limits: the window is a simple rule and not a studied congestion control. On a simulated link that is full
-//! two devices share it evenly, but the window does not find the link's rate: the round trip is timed at a
-//! message's start, when the queue is empty, so 15 to 30 % of the datagrams are dropped at the queue and sent
-//! again (`tests/shared.rs`). It has not been run on a real link. The device has no timer of its own while the node runs a command: how long it waits
+//! two devices share it evenly and 1 to 13 % of the datagrams fall out of the queue (`tests/shared.rs`). On
+//! a simulated link that loses at random and has no queue, holding the window to the measured rate costs
+//! time (`tests/wire.rs`, the mobile row). It has not been run on a real link. The device has no timer of its own while the node runs a command: how long it waits
 //! for an answer is the caller's.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -91,6 +94,10 @@ pub const FRAME_MAX: usize = HEAD + PART;
 pub const BURST: u32 = 16;
 /// A path whose round trip is at least this many milliseconds has its window spread over the round trip.
 pub const PACE_FROM_MS: i64 = 16;
+/// A message gives a rate when at least this many parts were acknowledged over at least this many
+/// milliseconds after its first acknowledgement.
+pub const RATE_PARTS: u32 = 8;
+pub const RATE_MS: u32 = 8;
 /// The smallest window, after losses. It is one more than [`FAST`]: with fewer parts on the way, a lost part
 /// can never have [`FAST`] later parts held, and every loss waits for the timer and halves the window again.
 pub const WINDOW_MIN: u32 = 4;
@@ -194,6 +201,8 @@ fn all(count: u8) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Path {
     window: u32,
+    /// Parts the path delivered in 1,024 ms, from the acknowledgements of whole messages; 0: none yet.
+    rate: u32,
     /// Smoothed time to a first acknowledgement and its variation, in milliseconds; 0: none timed yet.
     srtt: i64,
     var: i64,
@@ -207,7 +216,7 @@ impl Default for Path {
 
 impl Path {
     pub const fn new() -> Path {
-        Path { window: BURST, srtt: 0, var: 0 }
+        Path { window: BURST, rate: 0, srtt: 0, var: 0 }
     }
 
     /// Parts kept unacknowledged at most.
@@ -250,14 +259,33 @@ impl Path {
         }
     }
 
+    /// The most parts worth keeping on the way: what the path delivers in one and a half round trips. More
+    /// than that only stands in a queue, and falls out of a short one. Unknown, or a local network: all.
+    fn limit(&self) -> u32 {
+        if self.rate == 0 || self.srtt < PACE_FROM_MS {
+            return PARTS as u32;
+        }
+        let parts = u64::from(self.rate).saturating_mul(self.srtt.unsigned_abs()).saturating_mul(3) / 2 / 1024;
+        (parts as u32).clamp(WINDOW_MIN, PARTS as u32)
+    }
+
+    /// A message crossed with no wait running out: `parts` were acknowledged in the `ms` after its first
+    /// acknowledgement. The rate kept is the highest seen, let down by a sixteenth a message.
+    fn rated(&mut self, parts: u32, ms: u32, clean: bool) {
+        let sample = parts.saturating_mul(1024) / ms.max(1);
+        // A message that waited for a timer was slower than the path: it may raise the rate, not lower it.
+        self.rate = sample.max(if clean { self.rate - self.rate / 16 } else { self.rate });
+        self.window = self.window.min(self.limit());
+    }
+
     fn crossed(&mut self) {
-        self.window = self.window.saturating_add(GROW).min(PARTS as u32);
+        self.window = self.window.saturating_add(GROW).min(self.limit());
     }
 
     /// An acknowledgement brought news: one more part may be on the way. This is what opens the window again
     /// on a link where few messages cross without a wait running out.
     fn heard(&mut self) {
-        self.window = self.window.saturating_add(1).min(PARTS as u32);
+        self.window = self.window.saturating_add(1).min(self.limit().max(self.window));
     }
 
     /// A part was seen to be lost and is sent again at once: one part fewer may be on the way.
@@ -271,8 +299,8 @@ impl Path {
 }
 
 /// The path's first wait as the sender keeps it. [`Path::wait_ms`] is within 100 to 4,000.
-fn wait(path: &Path) -> u32 {
-    u32::try_from(path.wait_ms()).unwrap_or(RTO_MAX_MS as u32)
+fn wait(path: &Path) -> u16 {
+    u16::try_from(path.wait_ms()).unwrap_or(RTO_MAX_MS as u16)
 }
 
 /// One side sending a message with its bulk data.
@@ -288,7 +316,7 @@ struct Outgoing {
     /// Sent again early since the last wait ran out (see [`FAST`]): not a second time before a wait does.
     fast: u64,
     /// The current wait in milliseconds (at most [`RTO_MAX_MS`]).
-    rto: u32,
+    rto: u16,
     deadline: i64,
     tries: u8,
     /// When the first part went out; `i64::MIN` before that.
@@ -298,8 +326,9 @@ struct Outgoing {
     paced: u8,
     /// A part is waiting only for the next millisecond.
     held: bool,
-    /// The first acknowledgement has come.
-    answered: bool,
+    /// Milliseconds from the first part to the first acknowledgement, and the parts it named.
+    first_ms: u16,
+    first_parts: u8,
     /// A wait ran out for this message.
     resent: bool,
 }
@@ -311,7 +340,7 @@ impl Outgoing {
         }
         let message = u16::try_from(message).map_err(|_| Error::TooLarge)?;
         let count = u8::try_from(total.div_ceil(PART)).map_err(|_| Error::TooLarge)?;
-        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, fast: 0, rto: wait(path), deadline: 0, tries: 0, started: i64::MIN, pace_at: 0, paced: 0, held: false, answered: false, resent: false })
+        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, fast: 0, rto: wait(path), deadline: 0, tries: 0, started: i64::MIN, pace_at: 0, paced: 0, held: false, first_ms: 0, first_parts: 0, resent: false })
     }
 
     fn done(&self) -> bool {
@@ -335,11 +364,19 @@ impl Outgoing {
     fn ack(&mut self, held: u64, now: i64, path: &mut Path) {
         let new = held & all(self.count) & !self.acked;
         if new != 0 {
-            if !self.answered && !self.resent && self.started != i64::MIN {
+            if self.first_parts == 0 && !self.resent && self.started != i64::MIN {
                 path.timed(now.saturating_sub(self.started));
             }
-            self.answered = true;
             self.acked |= new;
+            let since = u16::try_from(now.saturating_sub(self.started).max(0)).unwrap_or(u16::MAX);
+            if self.first_parts == 0 {
+                (self.first_ms, self.first_parts) = (since, self.acked.count_ones() as u8);
+            } else if self.done() {
+                let (parts, ms) = (u32::from(self.count - self.first_parts), u32::from(since.saturating_sub(self.first_ms)));
+                if parts >= RATE_PARTS && ms >= RATE_MS {
+                    path.rated(parts, ms, !self.resent);
+                }
+            }
             self.sent |= new;
             (self.tries, self.rto) = (0, wait(path));
             self.deadline = now.saturating_add(i64::from(self.rto));
@@ -374,7 +411,7 @@ impl Outgoing {
             }
             self.tries += 1;
             (self.sent, self.fast) = (self.acked, 0);
-            self.rto = self.rto.saturating_mul(2).min(RTO_MAX_MS as u32);
+            self.rto = self.rto.saturating_mul(2).min(RTO_MAX_MS as u16);
             self.resent = true;
             path.lost();
         }

@@ -145,12 +145,29 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
       (was 8.2 s). The other three rows are unchanged within the runs' spread.
     - **Sharing:** two devices that start together, or one that starts when the other is a third of the
       way, finish within a fifth of each other, and no command times out.
-    - **What is still wrong:** the window does not find the link's rate. The round trip is timed at a
-      command's start, when the queue is empty, so the window keeps growing into a full queue: on the
-      small queue and on 1 Mbit/s 15 to 30 % of the datagrams are dropped and sent again. Four stronger
-      answers to a loss seen (two fewer, an eighth, a quarter, a half of the window) were measured with
-      and without pacing: none changed the drops beyond the runs' spread, and the half cost 12 s on the
-      bad mobile row. The fix is a rate measured from the acknowledgements; it is not built.
+    - **The window is held to the link's rate** (2026-12-22). The round trip is timed at a command's
+      start, when the queue is empty, so the window alone kept growing into a full queue. Now the path
+      keeps a rate: the parts a whole command had acknowledged, over the time from its first
+      acknowledgement to its last. The highest rate seen is kept and let down by a sixteenth with each
+      command that needed no timer. On round trips of 16 ms or more the window is at most what that rate
+      delivers in one and a half round trips.
+
+      | Way up | Best | Paced only | With the rate | Dropped, paced only | Dropped, with the rate |
+      |---|---|---|---|---|---|
+      | 10 Mbit/s, 64 kB queue, 10 ms | 0.85 s | 1.3 s | 1.3 s | 0 | 0 |
+      | 10 Mbit/s, 16 kB queue, 10 ms | 0.85 s | 3.7 s | 2.3 s | 133 of 896 | 59 of 822 |
+      | 1 Mbit/s, 32 kB queue, 20 ms | 8.5 s | 11.2 s | 9.3 s | 227 of 990 | 10 of 773 |
+      | 1 Mbit/s, two together | 17 s | 21.0 and 17.7 s | 17.1 and 17.2 s | 743 of 2,511 | 57 of 1,629 |
+      | 10 Mbit/s, 16 kB, two together | 1.7 s | 3.6 and 3.5 s | 2.4 and 2.3 s | 348 of 1,874 | 189 of 1,715 |
+
+    - **Its cost:** the simulated mobile row above (random loss, no queue) is 11.2 s; it was 9.5 s
+      with pacing only and 8.2 s before pacing. A command slowed by a loss reads as a slower path. Two
+      round trips in place of one and a half gave 10.5 s there and 91 dropped on the small queue; not
+      kept. Wired, Wi-Fi and bad mobile are unchanged (0.04 s, 1.4 s, 62 s).
+    - **What is still wrong:** on the 16 kB queue 7 % of the datagrams still fall out alone and 11 %
+      with two devices, and 1 MB takes 2.7 times the link's best. Four stronger answers to a loss seen
+      (two fewer, an eighth, a quarter, a half of the window) were measured on 2026-12-21 with and
+      without pacing and changed nothing beyond the runs' spread.
   - **Not measured:** a real link. The window is 64 parts (87 kB)
     at most, as before.
 
