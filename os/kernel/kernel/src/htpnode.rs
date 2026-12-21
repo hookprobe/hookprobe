@@ -34,7 +34,7 @@ use crate::edge::{cookie_input, Msg1Decision, Msg1DosGuard, COOKIE_LEN};
 use htp_wire::pair::{Enroll, NodeKeys, Suite, Window, CODE_LEN};
 use crate::securechannel::htp_hs::{self, Hs};
 use crate::securechannel::{
-    htp_rec, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy,
+    htp_rec, responder_read_msg1_suites, responder_read_msg1_with, responder_write_msg2, DeviceId, HsReasm, RecordRx, RecordTx, RekeyPolicy,
     ResponderRandomness, ResponderStatic,
 };
 
@@ -156,6 +156,8 @@ struct Slot {
 struct Pending {
     peer: Peer,
     index: u32,
+    /// msg1 with device signature suites (outer type 7), read with `responder_read_msg1_suites`.
+    suites: bool,
     since_ms: i64,
     reasm: HsReasm,
 }
@@ -285,7 +287,7 @@ impl Node {
         ev: &mut dyn FnMut(Event),
     ) {
         match d.first() {
-            Some(&htp_hs::INIT) => self.hello(now_ms, from, d, keys, enrolled, fresh, send, ev),
+            Some(&htp_hs::INIT) | Some(&htp_hs::INIT_SUITES) => self.hello(now_ms, from, d, keys, enrolled, fresh, send, ev),
             Some(&KEY_REQUEST) => {
                 // only while a window is open, and never more bytes than came in (`Window::answer` checks both)
                 let mut out = [0u8; htp_wire::pair::KEY_DATAGRAM];
@@ -314,11 +316,18 @@ impl Node {
         send: &mut dyn FnMut(&Peer, &[u8]),
         ev: &mut dyn FnMut(Event),
     ) {
-        let Some(Hs::Init { index, cookie, chunk }) = htp_hs::parse_any(d) else {
-            self.stats.dropped += 1;
-            return;
+        let (index, cookie, chunk, suites) = match htp_hs::parse_any(d) {
+            Some(Hs::Init { index, cookie, chunk }) => (index, cookie, chunk, false),
+            Some(Hs::InitSuites { index, cookie, chunk }) => (index, cookie, chunk, true),
+            _ => {
+                self.stats.dropped += 1;
+                return;
+            }
         };
-        let at = self.pending.iter().position(|p| p.as_ref().is_some_and(|p| p.peer == from && p.index == index));
+        let at = self
+            .pending
+            .iter()
+            .position(|p| p.as_ref().is_some_and(|p| p.peer == from && p.index == index && p.suites == suites));
         let at = match at {
             // An admitted handshake's later datagrams need nothing more.
             Some(i) => i,
@@ -338,7 +347,7 @@ impl Node {
                     (0..PENDING).min_by_key(|&i| self.pending[i].as_ref().map_or(i64::MIN, |p| p.since_ms))
                 });
                 let i = free.unwrap_or(0);
-                self.pending[i] = Some(Pending { peer: from, index, since_ms: now_ms, reasm: HsReasm::new() });
+                self.pending[i] = Some(Pending { peer: from, index, suites, since_ms: now_ms, reasm: HsReasm::new() });
                 i
             }
         };
@@ -355,18 +364,30 @@ impl Node {
         let p = self.pending[at].take().unwrap();
         // While a pairing window is open, a key not enrolled may handshake; its payload decides below.
         let window = self.pairing_open(now_ms);
-        let read = responder_read_msg1_with(keys, |k: &[u8; 32]| enrolled(k) || window, p.reasm.message());
-        let Ok(pend) = read else {
+        // Suites (type 7): the device is known by `DeviceId::handle()`, its key for suite 1, SHA-256(2 ‖ key) for
+        // suite 2 (P-256); everything after the handshake keys on those 32 bytes.
+        let read = if p.suites {
+            responder_read_msg1_suites(keys, |d: &DeviceId| enrolled(&d.handle()) || window, p.reasm.message())
+                .map(|(pend, id)| (pend, Some(id)))
+        } else {
+            responder_read_msg1_with(keys, |k: &[u8; 32]| enrolled(k) || window, p.reasm.message()).map(|pend| (pend, None))
+        };
+        let Ok((pend, id)) = read else {
             self.stats.refused += 1;
             return;
         };
         let device = *pend.initiator_identity();
-        // A new key: msg1's payload must enroll this very key (suite 1, the handshake's) with the window's code.
+        // A new key: msg1's payload must enroll this very key, in the handshake's suite, with the window's code.
         let mut name = [0u8; htp_wire::pair::NAME_MAX];
         let mut name_len = None;
         if !enrolled(&device) {
             let ok = match Enroll::decode(pend.payload1.as_slice()) {
-                Ok(e) if e.suite == Suite::Ed25519 && e.key == device.as_slice() => {
+                Ok(e)
+                    if match &id {
+                        None => e.suite == Suite::Ed25519 && e.key == device.as_slice(),
+                        Some(id) => e.suite as u8 == id.suite() as u8 && e.key == id.key(),
+                    } =>
+                {
                     let redeemed = self.pairing.as_mut().is_some_and(|(w, _)| w.redeem(now_ms, e.code).is_ok());
                     if redeemed {
                         name[..e.name.len()].copy_from_slice(e.name.as_bytes());
@@ -845,12 +866,93 @@ pub fn selftest() -> bool {
         None => false,
     };
 
-    let all = one && two && three && four && five && six && seven && eight;
+    // (9) Suite 2, a P-256 phone (type 7, ADR 0083 amendment 1): with no window its key gets no answer; with the
+    // window open, an `Enroll` for another phone's key is refused, and one for its own 33-byte key opens a session
+    // reported under `DeviceId::handle()`; enrolled by that handle, it opens again without a code and a record is
+    // taken; the built suite-1 handshake (type 1) still opens on the same node.
+    let phone = crate::securechannel::TestP256Device::new(b"HTP2-node-row9-phone");
+    let other = crate::securechannel::TestP256Device::new(b"HTP2-node-row9-other");
+    let pid = phone.id();
+    let ph = pid.handle();
+    let npub = keys.public();
+    let mut wkeys = NodeKeys { x25519: npub.x_pk(), mlkem_ek: [0; htp_wire::pair::MLKEM_EK_LEN] };
+    wkeys.mlkem_ek.copy_from_slice(npub.k_ek_bytes());
+    let mut node9 = Node::new(&mut fresh, 8, 2, 200_000);
+    let hello9 = |node: &mut Node,
+                  fresh: &mut Seeds,
+                  who: &dyn Fn(&[u8; 32]) -> bool,
+                  idx: u32,
+                  seed: u8,
+                  payload: &[u8],
+                  now: i64,
+                  enrolling: &mut Option<[u8; 32]>|
+     -> Option<(RecordTx, u32)> {
+        let irand = InitiatorRandomness::from_test_seeds([seed; 32], [seed ^ 1; 32], [seed ^ 2; 32], [seed ^ 3; 32]);
+        let m = crate::securechannel::initiator_begin_msg1(&pid, &npub, &irand)?;
+        let sig = phone.sign(m.to_sign());
+        let (msg1, ipend) = m.finish(&sig, payload)?;
+        let mut wire = Wire::new();
+        let mut opened_as = None;
+        let _ = htp_hs::chunk_suites(idx, None, msg1.as_slice(), |d: &[u8]| {
+            node.datagram(now, home, d, keys, who, fresh, &mut |to, b| wire.push(to, b), &mut |e| match e {
+                Event::Opened { device, .. } => opened_as = Some(*device),
+                Event::Enrolling { device, .. } => *enrolling = Some(*device),
+                _ => {}
+            });
+            true
+        });
+        let mut re = HsReasm::new();
+        let mut node_index = None;
+        for k in 0..wire.n {
+            if let Some(Hs::Response { index, responder, chunk }) = htp_hs::parse_any(&wire.out[k].0[..wire.out[k].1]) {
+                if index == idx && matches!(re.feed(chunk), Ok(Some(_))) {
+                    node_index = Some(responder);
+                }
+            }
+        }
+        let (session, _) = initiator_read_msg2(ipend, re.message()).ok()?;
+        if opened_as != Some(ph) {
+            return None;
+        }
+        let mut tx = RecordTx::new(session.send.clone(), now, RekeyPolicy::DEFAULT);
+        tx.arm();
+        Some((tx, node_index?))
+    };
+    let code9 = [0x9c; CODE_LEN];
+    let enroll = |key: &[u8], out: &mut [u8]| Enroll { code: &code9, suite: Suite::P256, key, name: "phone" }.encode(out).unwrap_or(0);
+    let (mut own_pl, mut other_pl) = ([0u8; 128], [0u8; 128]);
+    let own_n = enroll(pid.key(), &mut own_pl);
+    let other_n = enroll(other.id().key(), &mut other_pl);
+    let mut enr = None;
+    let no_window = hello9(&mut node9, &mut fresh, &nobody, 0x0a0a_0901, 0x91, &own_pl[..own_n], 200_100, &mut enr).is_none()
+        && node9.sessions() == 0;
+    node9.open_pairing(code9, &wkeys, 200_200);
+    let pr0 = node9.stats.pair_refused;
+    let wrong_key = hello9(&mut node9, &mut fresh, &nobody, 0x0a0a_0902, 0x92, &other_pl[..other_n], 200_300, &mut enr).is_none()
+        && node9.stats.pair_refused == pr0 + 1;
+    let paired = hello9(&mut node9, &mut fresh, &nobody, 0x0a0a_0903, 0x93, &own_pl[..own_n], 200_400, &mut enr).is_some()
+        && enr == Some(ph)
+        && node9.stats.enrolled == 1;
+    let by_handle = |k: &[u8; 32]| *k == ph;
+    let r0 = node9.stats.records;
+    let again = match hello9(&mut node9, &mut fresh, &by_handle, 0x0a0a_0904, 0x94, b"", 200_500, &mut enr) {
+        Some((mut tx, ni)) => {
+            let mut d = [0u8; 256];
+            let n = htp_rec::seal_tx(&mut tx, ni, KEEPALIVE, b"", &mut d, 200_600).unwrap_or(0);
+            node9.datagram(200_600, home, &d[..n], keys, &by_handle, &mut fresh, &mut |_, _| {}, &mut |_| {});
+            node9.stats.records == r0 + 1
+        }
+        None => false,
+    };
+    let (v1, _) = handshake(&mut node9, &mut seen, &mut fresh, &enrolled, away, 0x0a0a_0905, 0x95, None, 200_700);
+    let nine = no_window && wrong_key && paired && again && v1.is_some();
+
+    let all = one && two && three && four && five && six && seven && eight && nine;
     let y = |b: bool| if b { "ok" } else { "FAIL" };
     kprint!(
-        " [P-htp-node] {} — the node's HTP v2 session table for user devices (bench, htpwire): (1) handshake -> storage frame with the proved key -> answer sealed on its session, 10 frames across device key epochs={} (2) the same device's second session beside the first, roaming moves its answers={} (3) under load a 24 B cookie reply and nothing kept, the retry opens; a third session replaces the least recently heard={} (4) CLOSE inside a session ends it, its next record drops={} (5) a node stream from a user device closes it={} (6) an unenrolled key gets no answer={} (7) quiet timeout; a cookie two rotations old is refused={} (8) a msg2 fragment lost, msg1 sent again: a new msg2 under a new node index opens the session, the first one gone={} | opened={} refused={} cookies={} records={} dropped={} frames={}\n",
+        " [P-htp-node] {} — the node's HTP v2 session table for user devices (bench, htpwire): (1) handshake -> storage frame with the proved key -> answer sealed on its session, 10 frames across device key epochs={} (2) the same device's second session beside the first, roaming moves its answers={} (3) under load a 24 B cookie reply and nothing kept, the retry opens; a third session replaces the least recently heard={} (4) CLOSE inside a session ends it, its next record drops={} (5) a node stream from a user device closes it={} (6) an unenrolled key gets no answer={} (7) quiet timeout; a cookie two rotations old is refused={} (8) a msg2 fragment lost, msg1 sent again: a new msg2 under a new node index opens the session, the first one gone={} (9) suite 2 (P-256, type 7): no window no answer, another key's Enroll refused, its own enrolls under the handle, then opens by handle and a record is taken, suite 1 beside it={} | opened={} refused={} cookies={} records={} dropped={} frames={}\n",
         if all { "PASS" } else { "FAIL" },
-        y(one), y(two), y(three), y(four), y(five), y(six), y(seven), y(eight),
+        y(one), y(two), y(three), y(four), y(five), y(six), y(seven), y(eight), y(nine),
         node.stats.opened, node.stats.refused, node.stats.cookies, node.stats.records, node.stats.dropped, node.stats.frames
     );
     all
