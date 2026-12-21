@@ -22,6 +22,9 @@ let fails = 0, passes = 0;
 for (const name of specs) {
   const { default: spec } = await import(pathToFileURL(join(dir, `${name}.mjs`)).href);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ignoreHTTPSErrors: process.env.UI_INSECURE_TLS === '1' });
+  // UI_FAKE_NOW=<ISO time>: the browser's clock starts there and runs on (Playwright clock), so a time-of-day case
+  // (e.g. just before midnight, #2699) can be run on purpose. Unset in g3: the real clock.
+  if (process.env.UI_FAKE_NOW) await ctx.clock.install({ time: new Date(process.env.UI_FAKE_NOW) });
   const page = await ctx.newPage();
   page.setDefaultTimeout(6000);
   const errors = [];
