@@ -13,6 +13,8 @@ ed25519-compact = { version = "2", default-features = false, optional = true }
 ml-kem = { version = "=0.3.8", default-features = false, optional = true }
 x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"], optional = true }
 chacha20poly1305 = { version = "0.10", default-features = false, optional = true }
+# Suite 2 (ECDSA P-256 device keys, verify only; signing is in the device's hardware). Feature `suite2`.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
 
 [features]
 default = []
@@ -22,3 +24,6 @@ noise = ["dep:ed25519-compact", "dep:ml-kem", "dep:x25519-dalek", "dep:chacha20p
 test-seeds = ["noise"]
 # A seeded responder static (the host responder). Never in a device image.
 seeded-responder = ["noise"]
+# msg1 with device signature suites (HTP v2 spec section 2, ADR 0083 amendment 1): `PROTOCOL_NAME_SUITES`, outer
+# type 7. Not in a device image yet.
+suite2 = ["noise", "dep:p256"]

@@ -2101,6 +2101,10 @@ pub mod htp_hs {
     pub const COOKIE_LEN: usize = 16;
     /// A type 1 datagram whose reserved byte 1 is this carries the cookie after the header.
     pub const FLAG_COOKIE: u8 = 1;
+    /// Outer type 7: msg1 of the handshake with device signature suites (`PROTOCOL_NAME_SUITES`), framed as type 1
+    /// (cookie flag included). A node without suites drops it as an unknown type.
+    #[cfg(feature = "suite2")]
+    pub const INIT_SUITES: u8 = 7;
     /// The most a handshake datagram grows by: the header, and the responder's index in a response or the cookie.
     pub const EXTRA: usize = HEADER + COOKIE_LEN;
 
@@ -2166,11 +2170,34 @@ pub mod htp_hs {
         })
     }
 
+    /// msg1 with suites as type 7 datagrams for `index`, each echoing `cookie` if one is given (the retry after a
+    /// cookie reply). The layout is type 1's.
+    #[cfg(feature = "suite2")]
+    pub fn chunk_suites(index: u32, cookie: Option<&[u8; COOKIE_LEN]>, msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
+        hs_chunk(msg, |framed| {
+            let mut d = [0u8; EXTRA + HS_DGRAM_MAX];
+            d[0] = INIT_SUITES;
+            d[4..8].copy_from_slice(&index.to_le_bytes());
+            let mut n = HEADER;
+            if let Some(c) = cookie {
+                d[1] = FLAG_COOKIE;
+                d[HEADER..HEADER + COOKIE_LEN].copy_from_slice(c);
+                n += COOKIE_LEN;
+            }
+            let Some(dst) = d.get_mut(n..n + framed.len()) else { return false };
+            dst.copy_from_slice(framed);
+            emit(&d[..n + framed.len()])
+        })
+    }
+
     /// Every handshake datagram, cookies included.
     #[derive(Debug, PartialEq, Eq)]
     pub enum Hs<'a> {
         /// Type 1: the initiator's index, the echoed cookie (if any), the chunk for `HsReasm::feed`.
         Init { index: u32, cookie: Option<[u8; COOKIE_LEN]>, chunk: &'a [u8] },
+        /// Type 7: as `Init`, for the handshake with device signature suites.
+        #[cfg(feature = "suite2")]
+        InitSuites { index: u32, cookie: Option<[u8; COOKIE_LEN]>, chunk: &'a [u8] },
         /// Type 2: the initiator's index, the responder's index, the chunk.
         Response { index: u32, responder: u32, chunk: &'a [u8] },
         /// Type 3: the initiator's index and the cookie to echo.
@@ -2195,6 +2222,13 @@ pub mod htp_hs {
             (RESPONSE, 0) => {
                 let (r, chunk) = rest.split_first_chunk::<4>()?;
                 Some(Hs::Response { index, responder: u32::from_le_bytes(*r), chunk })
+            }
+            #[cfg(feature = "suite2")]
+            (INIT_SUITES, 0) => Some(Hs::InitSuites { index, cookie: None, chunk: rest }),
+            #[cfg(feature = "suite2")]
+            (INIT_SUITES, FLAG_COOKIE) => {
+                let (c, chunk) = rest.split_first_chunk::<COOKIE_LEN>()?;
+                Some(Hs::InitSuites { index, cookie: Some(*c), chunk })
             }
             (COOKIE, 0) if rest.len() == COOKIE_LEN => Some(Hs::Cookie { index, cookie: rest.try_into().ok()? }),
             _ => None,
@@ -2377,3 +2411,10 @@ pub fn htp_framing_selftest() -> bool {
     ));
     hs_ok && rec_ok
 }
+
+/// Device signature suites in msg1 (suite 2 = ECDSA P-256 in hardware), its own protocol name.
+#[cfg(feature = "suite2")]
+#[path = "suites.rs"]
+mod suites;
+#[cfg(feature = "suite2")]
+pub use suites::*;

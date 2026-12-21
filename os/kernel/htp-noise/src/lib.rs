@@ -73,4 +73,11 @@ mod tests {
         crate::set_console(out);
         assert!(crate::htp_framing_selftest());
     }
+
+    #[cfg(feature = "suite2")]
+    #[test]
+    fn suites() {
+        crate::set_console(out);
+        assert!(crate::suites_selftest());
+    }
 }

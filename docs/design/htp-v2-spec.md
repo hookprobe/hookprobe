@@ -130,6 +130,7 @@ type u8 ‖ reserved u8 (0) ‖ reserved u16 (0) ‖ receiver index u32 ‖ reco
 | 4 | Transport record |
 | 5 | Key request (pairing, section 8): index 0, padded with zeros to the size of a key answer |
 | 6 | Key answer (pairing): the node's static X25519 key and ML-KEM-768 encapsulation key, in the clear |
+| 7 | Handshake initiation with device signature suites (msg1 under `PROTOCOL_NAME_SUITES`, section 8; framed as type 1, cookie flag included) |
 
 - **The receiver index.** Each side picks a random 32-bit value per session and tells the peer in the handshake.
   An incoming record finds its session by index, never by source address.
@@ -334,6 +335,25 @@ handshake keeps working. That suits the device. Four things follow from how phon
   device in the node's enrollment.
 - The key must be usable without the user present, since a session is renewed every 23 hours in the
   background.
+
+**Suite 2: built in `htp-noise` (feature `suite2`, 2026-12-21), not yet in the node.**
+- **Protocol name** `Noise_HTP2suites_25519+MLKEM768_ChaChaPoly_SHA256`; its msg1 goes out as outer type 7
+  (`htp_hs::chunk_suites`, read by `parse_any` as `Hs::InitSuites`). A node without suites drops type 7.
+  msg2 and the transport are unchanged.
+- **`s` token:** `suite u8 ‖ key[33]` inside the AEAD. Suite 1 is the 32-byte Ed25519 key and one zero byte;
+  suite 2 is the SEC 1 compressed key. Anything else is refused.
+- **Signature token:** 64 bytes over `h` after `s`. Suite 1 is Ed25519. Suite 2 is ECDSA P-256 with SHA-256
+  as its own hash over the 32 bytes of `h`, `r ‖ s`, low S; a high S is refused.
+- **Initiator, two steps:** `initiator_begin_msg1(&DeviceId, ..)` → `Msg1ToSign::to_sign()` (32 bytes for the
+  hardware) → `finish(&sig, payload)`, which checks the signature first, so a conversion fault fails on the
+  device. `initiator_write_msg1_ed25519` does both steps for a key in memory.
+- **Responder:** `responder_read_msg1_suites(resp, |&DeviceId| enrolled, msg)` returns the pending handshake
+  and the `DeviceId`. `DeviceId::handle()` is a 32-byte table key (the key itself for suite 1,
+  SHA-256(2 ‖ key) for suite 2).
+- **Vector** (the crate's test seeds, payload `hello-from-device`; `[P-htp-suites]`): suite 2 key
+  `022f2dc1f9e134bbe25aeaad41608de9b4347bb7c68c6da5583e83be0f17740557`, msg1 sha256
+  `888dd7cd5e0380d6e9511fbbc9945e6f287c6b60d757992ebd26ec8a182ab159`, handshake hash
+  `0ceb19be6c55563f8cb11d9e0cabda800b6343cc4d4176bd1fdade2bebfdee9d`.
 
 ## 9. The mesh relay (new)
 
