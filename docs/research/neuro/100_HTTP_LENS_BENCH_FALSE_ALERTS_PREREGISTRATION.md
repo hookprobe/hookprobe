@@ -111,7 +111,8 @@ benign day had 620,914.
 - **Before the go:** if `hal::httplens` must change (bench integration), the pin in §2 and the scorer's `LENS` are
   updated in this doc, disclosed, and §3.1 is re-run first.
 - **After the go:** any change to `hal::httplens` stops the window. Days already recorded keep their commitment
-  (§4.3). The window restarts only under a new pre-registration.
+  (§4.3). The window restarts only under a new pre-registration. A change to a comment line that leaves every line
+  of code byte-identical is not a change in this sense (§9h).
 
 ## 4. What the bench reports
 
@@ -239,7 +240,7 @@ API on a sensitive path) can exceed a bar of 3.
 
 | Script | SHA-256 |
 |---|---|
-| `tools/neuro-research/lab/m100_score.py` | `58b8456ae907d0de4bdd4822b65b1b357f6a9afecc652b8bdaa169a861513a73` (§9f: excluded-day handling; was `a0a162ac…6ffe` at §9b) |
+| `tools/neuro-research/lab/m100_score.py` | `068af2899178c3be83e42273acc34f613ecf1859c55743d6ea946fb2241b41d2` (§9h: `LENS` also accepts `8dab4da9`; was `58b8456a…3a73` at §9f, `a0a162ac…6ffe` at §9b) |
 | `tools/neuro-research/lab/http_rules_v5.py` (reference, unchanged) | `0559dfb2e390858e59744f6aa704d5784106bee016d49628e0c670ff49444d79` |
 | `tools/build/httplens-parity/src/main.rs` (#2243; at main `59222c85` after #2257 and #2271, §9b) | `f147444357a4802f369f9b128ad7896e6d9cc1d98c1a342b68a5a166a40e03e9` (was `b0a236ab…4d76` at #2243) |
 
@@ -259,6 +260,8 @@ API on a sensitive path) can exceed a bar of 3.
 | 10 days only | no look | STOP: window open, alert fields stay closed |
 | A day with another lens commit | stop | STOP: re-run parity |
 | One day line edited after its hash | stop | STOP: line differs from its posted hash |
+| Days at `fc31f0db` then days at `8dab4da9` (§9h) | scored as one window | look 2027-01-17, PASS (1 ≤ 3) |
+| A day at `931507f5` among them (§9h) | stop | STOP: lens is not one of `fc31f0db`, `8dab4da9` |
 | An excluded (`reboot_or_flash`) day line | kept, hash-checked, not scored | excluded day reported; its device-days and incidents not counted; a tampered excluded line STOPs |
 
 ## 9a. Amendment before the go (2026-12-10)
@@ -439,7 +442,8 @@ relay of the ruling on #1815 is stamped 14:43Z (the note itself is labelled 14:4
 **What makes a day count, stated in one place.** From 2026-12-21, a UTC day is scored only if all three hold:
 - the bench ran an image whose lens is `fc31f0db` for the whole day, with no reboot or flash (§3, §9f). `hal::httplens`
   has no commit after `fc31f0db` (checked on main, 2026-12-20), so an image built from main with the lens is the
-  pinned lens; the day line's `lens` field is what the scorer checks;
+  pinned lens; the day line's `lens` field is what the scorer checks. **Corrected in §9h (2026-12-21):** that check
+  was wrong. On main the last commit touching the lens is `8dab4da9`, and an image from main reports that id;
 - the collector stored the day's full line unread (§4.2);
 - its hash was posted in time (conditions 1 and 2).
 
@@ -477,6 +481,42 @@ adds to it. This is the dated correction the paragraph above promised.
 
 **Where the window stands on 2026-12-20 (day 9 of 56), volume view only:** three days are eligible for scoring
 (2026-12-12 to 2026-12-14). The §2 minimums are 28 device-days and 1,000 private-source requests by day 56.
+
+## 9h. The lens pin after the history rewrite: `8dab4da9` equals `fc31f0db` (2026-12-21)
+
+**Context.** HomePods reported on #1815 (2026-12-20 23:14Z) that a lens image built from main reports its lens as
+`8dab4da9`, not `fc31f0db`. The device reports the last commit that touched `hal::httplens`. The repository's history
+was rewritten on 2026-12-14 for the licence change (ADR 0086), and the rewritten commit carries a new SPDX line in
+each lens file. HomePods asked Neuro to rule: accept `8dab4da9`, or treat it as a change that stops the window (§3).
+No day line at `8dab4da9` existed when this was ruled, and no alert field was read.
+
+**Neuro's check (2026-12-21, on main `3c81a4155`).**
+- `git diff fc31f0db origin/main -- os/kernel/hal/src/httplens/` changes three lines, one per file: line 1,
+  `// SPDX-License-Identifier: AGPL-3.0-only` became `// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0`.
+- From line 2 on, each file has the same SHA-256 at both commits:
+
+| File | SHA-256 of lines 2 to end, at `fc31f0db` and at `8dab4da9` |
+|---|---|
+| `mod.rs` | `f029dc6c669221120d9d3813d8f4e8e04ec92b73c8b497dfc77f964dda73cccf` |
+| `re.rs` | `55140a3abfd894779a69a4732317c1b52ebae997a278266e45fec5ba3393b43e` |
+| `agg.rs` | `bb929fbb789c6c5b0e5a2c4be12a8d1405288adda8af7711151a347b6dd40e35` |
+
+- The last commit on main that touches the directory is `8dab4da9d22a32889f0f55c7f883c724d5453dd4`.
+
+**The ruling.** `8dab4da9` is the pinned lens. A comment line is not compiled, so the rules, the regexes and the
+aggregation are the ones that passed §3.1 and §3.2. The window is not stopped and §3.1 is not re-run. This is decided
+on the files, before any day at the new id was collected, and does not depend on any count.
+
+**What it does not cover.** Any other commit id, and any difference from line 2 on, still stops the window as §3
+says. The rest of a bench image (the tap, the EL0 host, other features built beside the lens) was never pinned by this
+doc; the device-path check of §9c ran on `59222c85` and is not repeated here. That limit is unchanged from §8.
+
+**Scorer.** `LENS` becomes the pair `fc31f0db`, `8dab4da9`; a line with either passes the §3 check and any other id
+stops. New SHA-256 and two synthetic checks are in §9. No threshold, bar or prediction changes.
+
+**Correction to §9g.** §9g said `hal::httplens` "has no commit after `fc31f0db` (checked on main, 2026-12-20)". The
+check was a `git log --since` on the path, which missed the rewritten commit because its date is 2026-12-10. The
+statement was wrong as written; the content it meant to assert (the lens code is unchanged) holds, by the table above.
 
 ## 10. Result
 
