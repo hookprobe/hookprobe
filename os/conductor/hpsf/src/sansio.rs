@@ -92,7 +92,8 @@ pub struct CacheDev<'c> {
     missing: [u64; MISSING],
     nmissing: usize,
     /// Blocks the event loop could not read, and what the device answered, oldest first.
-    failed: [(u64, IoError); FAILED],
+    /// The third field: an [`IoError::Unavailable`] was answered to the running operation.
+    failed: [(u64, IoError, bool); FAILED],
     nfailed: usize,
     durable: u64,
     /// Operations undone because of a miss or a full queue: for tests and for tuning the cache.
@@ -106,7 +107,7 @@ pub struct CacheDev<'c> {
 impl<'c> CacheDev<'c> {
     /// A device of `blocks` blocks, with `slots` of cache and a queue of `queue` requests.
     pub fn new(blocks: u64, slots: &'c mut [Slot], queue: &'c mut [Entry]) -> Self {
-        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, clock: 0, missing: [0; MISSING], nmissing: 0, failed: [(u64::MAX, IoError::Device); FAILED], nfailed: 0, durable: 0, retries: 0, misses: 0, read_ahead: true }
+        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, clock: 0, missing: [0; MISSING], nmissing: 0, failed: [(u64::MAX, IoError::Device, false); FAILED], nfailed: 0, durable: 0, retries: 0, misses: 0, read_ahead: true }
     }
 
     /// The blocks the last undone operation needed: read each and give it to [`CacheDev::fill`].
@@ -152,7 +153,11 @@ impl<'c> CacheDev<'c> {
     /// place of [`IoError::Pending`]:
     /// - [`IoError::Device`] (the device says the block cannot be read) is answered to every read until the block
     ///   is written, filled or forgotten, so an operation run again sees the same damage;
-    /// - [`IoError::Unavailable`] (no answer) is answered once, so the next run reads the device again.
+    /// - [`IoError::Unavailable`] (no answer) is answered to every read of the operation that first reads the
+    ///   block, and forgotten when the next operation starts, so the next run reads the device again. (Answered
+    ///   only once, an operation that took the block's second copy and read the block again later was told to
+    ///   wait for it, and an event loop whose device stayed away was asked for the block without end; found
+    ///   2026-12-22.)
     ///
     /// At most [`FAILED`] blocks are remembered; the oldest is dropped first (a read of it then misses again).
     pub fn fail(&mut self, n: u64, e: IoError) {
@@ -163,25 +168,27 @@ impl<'c> CacheDev<'c> {
             self.nfailed -= 1;
         }
         if let Some(f) = self.failed.get_mut(self.nfailed) {
-            *f = (n, e);
+            *f = (n, e, false);
             self.nfailed += 1;
         }
     }
 
-    /// What the event loop recorded for block `n` ([`CacheDev::fail`]), taking an [`IoError::Unavailable`] off.
+    /// What the event loop recorded for block `n` ([`CacheDev::fail`]). An [`IoError::Unavailable`] is marked as
+    /// answered: it goes when the next operation starts ([`BlockDev::checkpoint`]).
     fn failure(&mut self, n: u64) -> Option<IoError> {
-        let e = self.failed.iter().take(self.nfailed).find(|(b, _)| *b == n).map(|(_, e)| *e)?;
-        if e == IoError::Unavailable {
-            self.drop_failed(n);
+        let f = self.failed.iter_mut().take(self.nfailed).find(|f| f.0 == n)?;
+        if f.1 == IoError::Unavailable {
+            f.2 = true;
         }
-        Some(e)
+        Some(f.1)
     }
 
-    fn drop_failed(&mut self, n: u64) {
+    /// Take off every failure for which `gone` holds, keeping the rest in order.
+    fn drop_failures(&mut self, gone: impl Fn(&(u64, IoError, bool)) -> bool) {
         let mut k = 0;
         for i in 0..self.nfailed {
-            let f = self.failed.get(i).copied().unwrap_or((n, IoError::Device));
-            if f.0 != n {
+            let f = self.failed.get(i).copied().unwrap_or((u64::MAX, IoError::Device, false));
+            if !gone(&f) {
                 if let Some(d) = self.failed.get_mut(k) {
                     *d = f;
                 }
@@ -189,6 +196,10 @@ impl<'c> CacheDev<'c> {
             }
         }
         self.nfailed = k;
+    }
+
+    fn drop_failed(&mut self, n: u64) {
+        self.drop_failures(|f| f.0 == n);
     }
 
     /// The event loop read block `n`: keep it. Blocks already in the cache are not replaced (the cache may hold
@@ -372,7 +383,7 @@ impl BlockDev for CacheDev<'_> {
         if self.nmissing >= READ_AHEAD || self.queued(n).is_some() {
             return;
         }
-        if self.failed.iter().take(self.nfailed).any(|(b, _)| *b == n) || self.missing().contains(&n) {
+        if self.failed.iter().take(self.nfailed).any(|f| f.0 == n) || self.missing().contains(&n) {
             return;
         }
         if let Some(m) = self.missing.get_mut(self.nmissing) {
@@ -402,6 +413,8 @@ impl BlockDev for CacheDev<'_> {
         // A new operation: its misses start empty, and what it uses is not evicted while it runs.
         self.op += 1;
         self.nmissing = 0;
+        // A block that did not answer the last operation is asked of the device again.
+        self.drop_failures(|f| f.1 == IoError::Unavailable && f.2);
         self.tail
     }
 
