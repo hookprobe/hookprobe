@@ -1350,7 +1350,7 @@ impl ResponderStatic {
     /// together with `cm5`, so it can never reach metal).
     /// Also built by `securechannel-host-responder` (G19 super-PoP / responder-sim on a HOST: the operator's
     /// responder derives its long-term static from its own key file); refused with `cm5` / `cloud` like selftest.
-    #[cfg(any(feature = "test-seeds", feature = "seeded-responder"))]
+    #[cfg(any(feature = "test-seeds", feature = "seeded-responder", feature = "node-static"))]
     pub fn from_seeds(x_seed: &[u8; 32], d: &[u8; 32], z: &[u8; 32]) -> Self {
         let x_sk = StaticSecret::from(*x_seed);
         let x_pk = PublicKey::from(&x_sk).to_bytes();

@@ -1,0 +1,29 @@
+# htp-probe: a build-host tool that plays a user device (the phone) against the HTP v2 node of a heqk device, for
+# the bench rows of the live node (kernel features `htplive` on QEMU, `htpcm5` on the CM5): pairing with the code
+# of "Add a device", then a session with the stored key. Never on a device.
+#
+# It is the device's own library, by path and unchanged: the Conductor's hsp-link (`Pairing`, `Device`) and
+# htp-wire, and the kernel's htp-noise. Nothing of the protocol is written again here; this is a UDP socket, a
+# clock, the operating system's random numbers and a key file around them.
+#
+# Detached workspace; lives outside os/kernel because os/kernel/.cargo/config.toml forces the bare-metal target.
+[package]
+name = "htp-probe"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+
+[workspace]
+
+[dependencies]
+hsp-link = { path = "../../../os/conductor/hsp-link", default-features = false, features = ["pairing"] }
+htp-wire = { path = "../../../os/conductor/htp-wire", default-features = false, features = ["pair"] }
+hsp-wire = { path = "../../../os/conductor/hsp-wire" }
+htp-noise = { path = "../../../os/kernel/htp-noise", default-features = false, features = ["noise"] }
+boot-abi = { path = "../../../os/kernel/boot-abi" }
+ed25519-compact = { version = "2", default-features = false }
+getrandom = "0.2"
+
+[profile.release]
+opt-level = 3

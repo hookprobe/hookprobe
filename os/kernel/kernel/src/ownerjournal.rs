@@ -57,7 +57,7 @@ pub enum Kind {
     /// (`hal::lanaccess::encode`: device|any, prefix, ports, duration). value 1 = always (applied, replayed at boot);
     /// value 2 = temporary (an AUDIT record only — never replayed: the API holds it in RAM, so a reboot ends it).
     /// OP_REMOVE (target = the scope) removes it.
-    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htpwire")] HtpDevice = 12, #[cfg(feature = "htpwire")] NodeKeys = 13, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
+    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htprt")] HtpDevice = 12, #[cfg(feature = "htprt")] NodeKeys = 13, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
 }
 
 impl Kind {
@@ -72,7 +72,7 @@ impl Kind {
             7 => Some(Kind::AlertHook),
             8 => Some(Kind::FactoryReset),
             9 => Some(Kind::DeviceLabel),
-            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htpwire")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htpwire")] 13 => Some(Kind::NodeKeys),
+            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htprt")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htprt")] 13 => Some(Kind::NodeKeys),
             _ => None,
         }
     }
@@ -87,7 +87,7 @@ impl Kind {
             Kind::AlertHook => "alert_hook",
             Kind::FactoryReset => "factory_reset",
             Kind::DeviceLabel => "device_label",
-            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htpwire")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htpwire")] Kind::NodeKeys => "node_keys",
+            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htprt")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htprt")] Kind::NodeKeys => "node_keys",
         }
     }
 }
@@ -305,7 +305,7 @@ pub fn factory_reset_requested() -> bool {
     unsafe { RESET_REQ }
 }
 
-fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htpwire")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); } #[cfg(feature = "htpwire")] if r.kind == Kind::NodeKeys as u8 { return crate::htpkeys::journal_apply(r); }
+fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::NodeKeys as u8 { return crate::htpkeys::journal_apply(r); }
     if r.kind == Kind::DeviceLabel as u8 {
         let tl = r.tlen as usize;
         if tl < 6 {
@@ -490,7 +490,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset(); #[cfg(feature = "htpwire")] crate::htpkeys::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset();
         }
         self.last_mac = [0; 32];
         self.next_seq = 1;
@@ -633,7 +633,7 @@ impl Journal {
         let (nr, na) = unsafe { (NRULES, ART_LEN) };
         let rot = owner_rotation();
         let hook = unsafe { *core::ptr::addr_of!(HOOK_REC) };
-        let nl = unsafe { NLABELS }; #[cfg(feature = "htpwire")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
+        let nl = unsafe { NLABELS }; #[cfg(feature = "htprt")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
         if 1 + nr as u64 + na as u64 + rot.is_some() as u64 + hook.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
             return Err(JErr::Full);
         }
@@ -683,7 +683,7 @@ impl Journal {
             seq += 1;
             n += 1;
         }
-        #[cfg(feature = "kr3")] self.carry_conductor(&mut recs[..], &mut n, &mut prev, &mut seq, e2); #[cfg(feature = "htpwire")] self.carry_paired(&mut recs[..], &mut n, &mut prev, &mut seq, e2); // G47: owner device labels survive compaction (kr3: Conductor records first; htpwire: then the paired user devices)
+        #[cfg(feature = "kr3")] self.carry_conductor(&mut recs[..], &mut n, &mut prev, &mut seq, e2); #[cfg(feature = "htprt")] self.carry_paired(&mut recs[..], &mut n, &mut prev, &mut seq, e2); // G47: owner device labels survive compaction (kr3: Conductor records first; htpwire: then the paired user devices)
         let labels = unsafe { &(&*core::ptr::addr_of!(LABELS))[..nl] };
         for l in labels {
             let mut t = [0u8; 6 + LABEL_MAX];
@@ -718,7 +718,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset(); #[cfg(feature = "htpwire")] crate::htpkeys::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset();
         }
         for b in &recs[1..n] {
             let _ = apply(&Record::decode(b));
@@ -891,7 +891,7 @@ pub fn clear() {
         *core::ptr::addr_of_mut!(HOOK_REC) = None;
         crate::alerthook::set(None);
         RESET_REQ = false;
-        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htpwire")] crate::htppaired::journal_reset(); #[cfg(feature = "htpwire")] crate::htpkeys::journal_reset();
+        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset();
     }
 }
 
@@ -1332,7 +1332,7 @@ impl Journal {
 }
 
 // ---- HTP v2 paired user devices, bench `htpwire` (htppaired.rs): carried through compaction ----
-#[cfg(feature = "htpwire")]
+#[cfg(feature = "htprt")]
 impl Journal {
     fn kr3_count() -> usize {
         #[cfg(feature = "kr3")]

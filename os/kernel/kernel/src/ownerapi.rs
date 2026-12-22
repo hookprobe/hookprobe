@@ -229,7 +229,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
     // target + value (and the before/after preview)
     let mut tbuf = [0u8; oj::TARGET_MAX];
     let (tlen, value, before, after, shadow): (usize, u8, &'static str, &'static str, &'static str) = match kind {
-        Kind::Artifact | Kind::OwnerKey | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htpwire")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htpwire")] Kind::NodeKeys => return refuse(c, "kind"), // pairing goes through the node, never the rules API
+        Kind::Artifact | Kind::OwnerKey | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), // pairing goes through the node, never the rules API
         Kind::DeviceLabel => {
             // G47: target = the device's MAC, value = the new label (owner_label grammar); remove = back to DEVICES.TXT
             let Some(m) = mac(target_s) else { return refuse(c, "target") };
@@ -1231,7 +1231,7 @@ pub fn selftest() -> bool {
 // ---- HTP v2 paired user devices, bench `htpwire` (htppaired.rs, htpstor.rs) ----
 /// Append a paired-device record (the owner confirmed or removed a device). An image without persistence keeps
 /// it in the RAM journal, as `submit` does for rules. False if the journal refused it (full, rolled back, I/O).
-#[cfg(feature = "htpwire")]
+#[cfg(feature = "htprt")]
 pub fn append_paired(r: oj::Record) -> bool {
     unsafe {
         if (*core::ptr::addr_of!(J)).is_none() {
@@ -1245,7 +1245,7 @@ pub fn append_paired(r: oj::Record) -> bool {
 }
 
 /// Test hook: replay the installed journal as a boot does (every owner table rebuilt from it).
-#[cfg(feature = "htpwire")]
+#[cfg(feature = "htprt")]
 pub fn replay_now() -> Option<oj::Replay> {
     unsafe {
         match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of!(DEV)).as_ref()) {
@@ -1253,4 +1253,12 @@ pub fn replay_now() -> Option<oj::Replay> {
             _ => None,
         }
     }
+}
+
+/// Bench `htpcm5`: true when the owner journal is the persistent one (the node's sealed keys and the paired devices
+/// are there at the next boot), false for the RAM journal.
+#[cfg(feature = "htpcm5")]
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))]
+pub fn htp_keys_persist() -> bool {
+    unsafe { PERSISTENT }
 }
