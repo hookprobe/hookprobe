@@ -161,6 +161,7 @@ fn the_server_gives_the_reference_table_and_walks() {
         let mut direct = Vec::new();
         s.tab.walk(dev, |hop, edge| direct.push(WalkRec { hop, edge }));
         assert_eq!(recs, direct, "paged walk from device {dev}");
+        assert!(recs.iter().all(|r| r.edge.class == CLASS_OBSERVED), "every edge the events wrote is Observed");
         assert_eq!(pages, direct.len() / 50 + 1);
 
         let mut own: Vec<EdgeView> = recs.iter().filter(|r| r.hop == Hop::Own).map(|r| r.edge).collect();
@@ -303,7 +304,7 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     rec[16] = 3; // from = device 3
     assert!(decode_walk(&rec, 3).is_some());
     assert!(decode_walk(&rec, 4).is_none(), "an own edge of another device");
-    for (i, v) in [(0usize, 3u8), (1, 6), (3, 1), (14, 1), (6, 0)] {
+    for (i, v) in [(0usize, 3u8), (1, 6), (2, 5), (3, 1), (14, 1), (6, 0)] {
         let mut bad = rec;
         bad[i] = v;
         assert!(decode_walk(&bad, 3).is_none(), "byte {i}");

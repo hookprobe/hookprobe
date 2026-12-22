@@ -32,12 +32,20 @@
 //!   reference's stress workload it starts refusing nodes for a full bucket at about 86 % (14,000 of 16,384).
 //!   The traffic Amendment A2 was measured on stays below 9,000 and loses nothing to this.
 //! - Behind the crate feature `graphtab`, off by default. Not built into any image and not timed on the CM5. On the build host one call costs about 0.2 µs.
-//! - The 64-byte name texts are not here: a name is its 64-bit id. The evidence class is stored and not set.
+//! - The 64-byte name texts are not here: a name is its 64-bit id. The evidence class is stored per edge and set by the table's holder (`set_write_class`); there is no room in 16 bytes for a confidence.
 //!
 //! The table **stores and counts**. It decides nothing (ADR 0023, contract C9).
 
 /// Devices the per-device counters cover: every `u8` index.
 pub const DEVS: usize = 256;
+
+/// Evidence classes (ADR 0089 D2). The class of an edge is the class of whoever wrote it. It is set by the
+/// code that holds the table, from who is calling, and never read from a record.
+pub const CLASS_UNSET: u8 = 0;
+pub const CLASS_DECLARED: u8 = 1;
+pub const CLASS_OBSERVED: u8 = 2;
+pub const CLASS_VERIFIED: u8 = 3;
+pub const CLASS_INFERRED: u8 = 4;
 const WAYS: usize = 8;
 const BUCKET: usize = 8;
 
@@ -151,7 +159,8 @@ pub struct EdgeView {
     pub count: u16,
     /// The hour it was first seen (seconds / 3600, the low 16 bits).
     pub first_h: u16,
-    /// The evidence class (ADR 0089 D2). 0 until the writer's capability sets it (KN-5).
+    /// The evidence class (ADR 0089 D2): one of the `CLASS_*` numbers, as `set_write_class` stood when the
+    /// edge was created. A later sighting does not change it (D2 rule 2, no promotion in place).
     pub class: u8,
 }
 
@@ -189,6 +198,7 @@ pub struct GraphTab<const E: usize, const N: usize> {
     names: u32,
     used: u32,
     p: Params,
+    write_class: u8,
     pub c: Counters,
 }
 
@@ -234,6 +244,7 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
         self.seen.fill(0);
         (self.devs, self.addrs, self.names, self.used) = (0, 0, 0, 0);
         self.p = p;
+        self.write_class = CLASS_UNSET;
         self.c = Counters::default();
     }
 
@@ -252,6 +263,7 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
             names: 0,
             used: 0,
             p,
+            write_class: 0,
             c: Counters {
                 evictions: 0,
                 premature: 0,
@@ -263,6 +275,12 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
                 bucket_drop: 0,
             },
         }
+    }
+
+    /// The evidence class new edges get from now on (a `CLASS_*` number; anything else is `CLASS_UNSET`).
+    /// The holder of the table calls this from who the writer is, never from a field the writer sent.
+    pub fn set_write_class(&mut self, class: u8) {
+        self.write_class = if class <= CLASS_INFERRED { class } else { CLASS_UNSET };
     }
 
     // ---- what is in the table ---------------------------------------------------------------------------
@@ -562,7 +580,7 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
             }
         };
         let at = set * WAYS + self.set_len(set);
-        self.edges[at] = Edge { last: ts, from, to, port, first_h: (ts / 3600) as u16, count: 1, kind, class: 0 };
+        self.edges[at] = Edge { last: ts, from, to, port, first_h: (ts / 3600) as u16, count: 1, kind, class: self.write_class };
         self.used += 1;
         if let Some(o) = owner {
             self.cnt[o as usize] += 1;
@@ -671,6 +689,24 @@ mod tests {
     use super::*;
 
     const P: Params = Params { edge_quota: 1000, addr_quota: 1000, name_quota: 1000, name_cap: 64, port_cap: 4, window_s: 100 };
+
+    #[test]
+    fn an_edge_keeps_the_class_it_was_created_with() {
+        let mut t: GraphTab<64, 64> = GraphTab::new(A2);
+        t.connected(1, 77, Proto::Tcp, 443, 10);
+        t.set_write_class(CLASS_OBSERVED);
+        t.connected(1, 77, Proto::Tcp, 443, 11); // seen again: no promotion in place
+        t.connected(1, 78, Proto::Tcp, 443, 12);
+        t.set_write_class(200); // not a class
+        t.connected(1, 79, Proto::Tcp, 443, 13);
+        let class_of = |t: &GraphTab<64, 64>, to: u64| t.edges().find(|e| e.to == to).unwrap().class;
+        assert_eq!((class_of(&t, 77), class_of(&t, 78), class_of(&t, 79)), (CLASS_UNSET, CLASS_OBSERVED, CLASS_UNSET));
+        assert_eq!(t.edge_count(), 3);
+        t.set_write_class(CLASS_INFERRED);
+        t.init(A2);
+        t.connected(1, 80, Proto::Tcp, 443, 14);
+        assert_eq!(t.edges().next().unwrap().class, CLASS_UNSET, "init forgets the class too");
+    }
 
     #[test]
     fn entries_are_16_bytes() {

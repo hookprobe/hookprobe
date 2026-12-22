@@ -31,12 +31,16 @@
 //! Charging: an `answered` edge belongs to no device's edge quota and is not in `CMD_DEVICE`'s `edges`.
 //! The name node it creates, if it creates one, is charged to `dev` and is in that device's `names`.
 //!
+//! Class (ADR 0089 D2): every edge `CMD_EVENTS` creates is `CLASS_OBSERVED`, because the kernel's data plane
+//! is the only writer. The record has no class field, so a record cannot claim one. There is no command
+//! that writes an `Inferred` edge yet. An edge has no stored confidence: 16 bytes are full.
+//!
 //! Time: `ts` and `now` are seconds on one clock the kernel chooses. The table does not order events; an
 //! event older than one already stored only fails to refresh it.
-use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto};
+use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 2; // 0.2: `answers_unused` at the end of STATS
+pub const ABI_MINOR: u16 = 3; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves)
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -149,7 +153,7 @@ pub struct WalkRec {
 /// Decode one walk record for a walk from `dev` (the kernel side: what the server returns is untrusted).
 /// `None`: a field outside the format, or a record that cannot belong to that walk.
 pub fn decode_walk(r: &[u8], dev: u8) -> Option<WalkRec> {
-    if r.len() != WALK_REC || r[3] != 0 || le16(&r[14..]) != 0 {
+    if r.len() != WALK_REC || r[2] > CLASS_INFERRED || r[3] != 0 || le16(&r[14..]) != 0 {
         return None;
     }
     let kind = match r[1] {
@@ -276,6 +280,9 @@ impl<const E: usize, const N: usize> Server<E, N> {
     }
 
     fn events(&mut self, inb: &[u8]) -> u32 {
+        // Events come only from the kernel's data plane (the kernel is the one caller of this server), so
+        // what they write is Observed. The class is this line, not a field of the record (ADR 0089 D2 rule 1).
+        self.tab.set_write_class(CLASS_OBSERVED);
         let (recs, rest) = inb.as_chunks::<EV_SIZE>();
         let mut bad = !rest.is_empty();
         for r in recs {

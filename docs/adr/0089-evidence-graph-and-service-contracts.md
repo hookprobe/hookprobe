@@ -448,7 +448,7 @@ request carried the shipping payload hash, unchanged.
 | KN-2 service-level probes | Done on the bench, measured on the CM5 | #2601, #2614, #2623, #2661; the figures under A1.1 |
 | KN-3 `Blocked` and `cause` in the journal and `/api/recoveries` | **Open.** Shadow only: the verdict is printed and served by `/api/svcdeps`; nothing is journaled and no rung is withheld | HomePods placed it after the REL-05 soak |
 | KN-4 dependency-fault rows | QEMU rows done (`[P-svcdeps]`, `[P-svcdeps-live]`, `[P-wandns]`); CM5 check 1 passed; **checks 2 and 3 open** | #2639, #2661, comment on #2662 |
-| KN-5 class and confidence in the served JSON | **Not started** | needs the graph (D5) |
+| KN-5 class and confidence in the served JSON | **Class: stored, not yet served.** Every edge the kernel's events create is stamped `Observed` by the server (the record has no class field, D2 rule 1) and comes back in the walk record. **Confidence: not stored**, a 16-byte edge has no room; open whether it is a fixed value per edge kind in the kernel's JSON or needs a wider entry | `neuro_core::graphtab::set_write_class`, `graphsrv` format 0.3 |
 | KN-6 the records an edge store needs | **On the bench:** the server is hosted and fed from traffic, run on the CM5 with one client. Open: the id-to-name record for Mission Control, the sweep and slot reuse on metal | #2719, #2723, #2725, #2729; comments on #2664 |
 | KN-7 QUIC Initial decoder | Done on the bench: decoder fuzzed, on the datapath for IPv4 and IPv6, load-tested | #2626, #2632, #2636, #2645, #2658 |
 | KN-8 certificates | Waiting, as decided | |
