@@ -22,6 +22,9 @@ use std::collections::BTreeMap;
 const DISK: usize = 512;
 /// Keys in different leaves, different subtrees, and the top of the key space.
 const KEYS: [u64; 3] = [1, 2, (1 << 39) | 5];
+/// Three keys under three bottom nodes: with changes held under two at once, a change to the third has one of
+/// them written first.
+const SPREAD: [u64; 3] = [1, 200, (1 << 39) | 5];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
@@ -66,7 +69,7 @@ fn read_back(disk: Ram) -> Result<(u64, Model, Ram), FsError> {
     }
     let mut got = Model::new();
     let mut out = [0u8; BLOCK];
-    for key in KEYS.into_iter().chain([7]) {
+    for key in KEYS.into_iter().chain([7, SPREAD[1]]) {
         if fs.get(key, &mut out)? {
             assert_eq!(out, block(out[1]), "key {key}: a block that is not one this test wrote");
             got.insert(key, out[1]);
@@ -87,7 +90,7 @@ static MAP_MOUNTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write() {
-    harness(false, false, false);
+    harness(false, false, false, KEYS);
 }
 
 /// The same with an allocation ledger (`hpsf::ledger`): a reclaim then frees what died without walking, on a store
@@ -95,27 +98,28 @@ fn every_short_sequence_survives_a_cut_at_every_write() {
 /// sequence, and the cut that mounts an older root finds it damaged.
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write_with_the_ledger() {
-    harness(true, false, false);
+    harness(true, false, false, KEYS);
 }
 
 /// The same with the allocation map and the ledger (`hpsf::map`, ADR 0079 amendment 1): every disk after every
 /// cut mounts from its map where the root has one, and that mount must keep every block a full walk keeps.
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write_with_the_map() {
-    harness(true, true, false);
+    harness(true, true, false, KEYS);
 }
 
 /// The same with changes to the tree held (`Fs::keep_changes`): keys 1 and 2 lie under one bottom node and share a
 /// path, the third key lies under another, so a sequence holds changes, writes them for a change elsewhere, and
-/// writes them in a commit. With the ledger and the map, whose frees and mounts would show a path written where
+/// writes them in a commit; and once more with the three keys under three nodes. With the ledger and the map, whose frees and mounts would show a path written where
 /// a root still reads.
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write_with_changes_held() {
-    harness(true, true, true);
-    harness(false, false, true);
+    harness(true, true, true, KEYS);
+    harness(true, true, true, SPREAD);
+    harness(false, false, true, KEYS);
 }
 
-fn harness(ledger: bool, map: bool, hold: bool) {
+fn harness(ledger: bool, map: bool, hold: bool, keys: [u64; 3]) {
     // The store every sequence starts from: key 0 committed with fill 100 (with the ledger, ten times, so every
     // slot of the ring holds a root).
     let mut base = Ram::new(DISK);
@@ -130,13 +134,13 @@ fn harness(ledger: bool, map: bool, hold: bool) {
             fs.keep_map(&mut leaves, &mut bufs).unwrap();
         }
         for _ in 0..if ledger { 10 } else { 1 } {
-            fs.put(KEYS[0], &block(100)).unwrap();
+            fs.put(keys[0], &block(100)).unwrap();
             fs.commit().unwrap();
         }
         fs.into_dev()
     };
     let (base_gen, base_model, base) = read_back(base).unwrap();
-    assert_eq!((base_gen, base_model.get(&KEYS[0])), (if ledger { 11 } else { 2 }, Some(&100)));
+    assert_eq!((base_gen, base_model.get(&keys[0])), (if ledger { 11 } else { 2 }, Some(&100)));
 
     let ops = alphabet();
     let mut sequences: Vec<Vec<Op>> = vec![];
@@ -184,8 +188,8 @@ fn harness(ledger: bool, map: bool, hold: bool) {
         for (oi, op) in seq.iter().chain([&Op::Commit]).enumerate() {
             let fill = (si * 4 + oi) as u8 % 90 + 1;
             match *op {
-                Op::Put(k) => fs.put(KEYS[k], &block(fill)).unwrap(),
-                Op::Delete(k) => fs.delete(KEYS[k]).unwrap(),
+                Op::Put(k) => fs.put(keys[k], &block(fill)).unwrap(),
+                Op::Delete(k) => fs.delete(keys[k]).unwrap(),
                 Op::Commit => fs.commit().unwrap(),
                 Op::Reclaim => fs.reclaim().unwrap(),
             }
@@ -193,7 +197,7 @@ fn harness(ledger: bool, map: bool, hold: bool) {
         let final_gen = fs.generation();
         let rec = fs.into_dev();
         // The committed state per generation, recomputed plainly: replay the sequence.
-        let states = replay(seq, base_gen, &base_model, si);
+        let states = replay(seq, base_gen, &base_model, si, keys);
         assert_eq!(states.keys().next_back(), Some(&final_gen), "sequence {si}");
 
         // Where each root write is in the record: slot write of generation g.
@@ -270,18 +274,18 @@ fn harness(ledger: bool, map: bool, hold: bool) {
 }
 
 /// The committed state of every generation the sequence (with its final commit) produces.
-fn replay(seq: &[Op], base_gen: u64, base: &Model, si: usize) -> BTreeMap<u64, Model> {
+fn replay(seq: &[Op], base_gen: u64, base: &Model, si: usize, keys: [u64; 3]) -> BTreeMap<u64, Model> {
     let mut states = BTreeMap::from([(base_gen, base.clone())]);
     let (mut gen, mut model, mut dirty) = (base_gen, base.clone(), false);
     for (oi, op) in seq.iter().chain([&Op::Commit]).enumerate() {
         let fill = (si * 4 + oi) as u8 % 90 + 1;
         match *op {
             Op::Put(k) => {
-                model.insert(KEYS[k], fill);
+                model.insert(keys[k], fill);
                 dirty = true;
             }
             Op::Delete(k) => {
-                model.remove(&KEYS[k]);
+                model.remove(&keys[k]);
                 dirty = true;
             }
             Op::Commit | Op::Reclaim => {
