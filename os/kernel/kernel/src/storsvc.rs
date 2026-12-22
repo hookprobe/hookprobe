@@ -3132,7 +3132,7 @@ pub fn cm5_gates() {
 #[cfg(all(feature = "cm5", feature = "walkrow"))]
 pub mod walk {
     use super::*;
-    /// Blocks of data the walk covers (the exerciser opens 4096 blocks at most).
+    /// Blocks of data the walk covers (the service opens 262,144 blocks at most).
     pub const KEYS: u64 = 1500;
     const NOW: u64 = 950_000;
     pub struct Walk {
