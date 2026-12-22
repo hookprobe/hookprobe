@@ -10,11 +10,15 @@ file, a CI run or a test run named below.
 logs, in the `readiness` job of `.github/workflows/nightly.yml`. It proposes a pull request on `bot/readiness` only
 when the score or an item's credit changes. This file is the dated snapshot the method was built from.
 
+**Corrected 2026-12-21:** the first version said that all 15 unverified items had a metal PASS (five have only QEMU /
+e2e evidence), that the DET-01 corpus was not collected (it was, on 2026-11-13; the gate's own text is stale) and that
+no blocker needs engineering. No credit or score changes.
+
 ## What was run (origin/main `4be7a9ed1`)
 
 | Check | Result |
 |---|---|
-| `python3 -I tools/release-gate/check.py` (no logs) | **NOT READY** — 4 pass, 1 missing evidence, 15 unverified (no `validate.sh` log given; each has a metal-evidence PASS), 17 blocked, of 37 |
+| `python3 -I tools/release-gate/check.py` (no logs) | **NOT READY** — 4 pass, 1 missing evidence, 15 unverified (no `validate.sh` / mc-e2e log given; five of them, TC-05, TC-06, SEC-03, SEC-04 and DET-02, list only QEMU or e2e evidence in the gate, no metal term), 17 blocked, of 37 |
 | heqk QEMU gate in CI (`build-heqk.yml`, runs `os/kernel/validate.sh`) | success on main, 2026-12-16 |
 | `nightly.yml` | success on main, 2026-12-16 |
 | Host unit tests, pinned nightly-2026-07-20: `cargo test -p hal / boot-abi / sae` | **238 passed, 0 failed** (201 / 28 / 9) |
@@ -38,7 +42,7 @@ sign-off or the final run still owed; **0** = blocked or not built.
 |---|---|---|---|
 | Kernel & datapath stability (35 %) | OTA-01 1, OTA-02 1, REL-01 1, REL-02 1, REL-03 1, REL-04 1, **REL-05 ½** (72 h soak PASS on `cand-23c611eb8`, 2026-11-27; the gate's final soak on the release build is still owed), REL-06 0, REL-07 0, REL-08a ½ (mitigated, heal ladder 51/51), REL-08b 0, REL-09 1, NET-01 1, NET-02 1, NET-03 1 | 11 / 15 = 73.3 % | 25.7 |
 | Security & isolation (30 %) | TC-01 0, TC-02 0, TC-03 0, TC-04 0, TC-05 1, TC-06 1, TC-07 1, TC-08 ½, TC-09 ½ (interim domain-separated keys), SEC-01 ½ (work done + metal, scope sign-off), SEC-02 1, SEC-03 1, SEC-04 1, SEC-05 ½ (journey 20/20 metal, G46 review) | 8 / 14 = 57.1 % | 17.1 |
-| Detection, testing & CI (15 %) | DET-01 0 (benign corpus not collected), DET-02 1, DET-03 1, QEMU gate green 1, host tests 1, shipping AP loop under QEMU ½ (G0 steps 1–3c of 5) | 4.5 / 6 = 75.0 % | 11.3 |
+| Detection, testing & CI (15 %) | DET-01 0 (24 h corpus collected and replayed 2026-11-13, 768 false alerts; tuning proposals not all decided), DET-02 1, DET-03 1, QEMU gate green 1, host tests 1, shipping AP loop under QEMU ½ (G0 steps 1–3c of 5) | 4.5 / 6 = 75.0 % | 11.3 |
 | Operations & compliance (20 %) | supervisor + autoheal AH-H1…H7 1 (1,000 fault injections, 0 unrecovered), health / recovery APIs 1, per-unit factory provisioning 0 (bench scripts only), CMP-01…05 0 | 2 / 8 = 25.0 % | 5.0 |
 | **Total** | | | **59 %** |
 
@@ -47,7 +51,8 @@ Milestones on the slider are fixed 20 % bands: Bring-Up 0–20, Datapath 20–40
 
 ## Remaining production gaps
 
-**Blocker / critical** — none is an engineering task; each waits on the operator, the bench or a vendor.
+**Blocker / critical** — each waits first on the operator, the bench or a vendor; some need engineering after that
+(REL-08b's metal regression matrix, any DET-01 rule change that is approved).
 - TC-01 key custody + reproducible signed release. Accept: `docs/release/signoffs/key-custody` present; release built twice bit-identical.
 - TC-02 customer OTP provisioning (factory station). Accept: sign-off `otp-provisioning` + one unit provisioned on the line.
 - REL-05 final 72 h soak on the frozen release build. Accept: `docs/design/metal-evidence/soak-72h.md` with the check's PASS line.
