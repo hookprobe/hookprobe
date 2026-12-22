@@ -1,0 +1,80 @@
+::group::SBOM os/kernel/arch-x86_64
++ syft scan dir:os/kernel/arch-x86_64 -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_kernel_arch-x86_64.cdx.json
+  [ok]   SBOM os/kernel/arch-x86_64
+::endgroup::
+::group::SBOM os/build/heqk-sign
++ syft scan dir:os/build/heqk-sign -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_build_heqk-sign.cdx.json
+  [ok]   SBOM os/build/heqk-sign
+::endgroup::
+::group::SBOM onboarding/enrollment/evidence-export
++ syft scan dir:onboarding/enrollment/evidence-export -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/onboarding_enrollment_evidence-export.cdx.json
+  [ok]   SBOM onboarding/enrollment/evidence-export
+::endgroup::
+::group::SBOM onboarding/enrollment/responder-sim
++ syft scan dir:onboarding/enrollment/responder-sim -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/onboarding_enrollment_responder-sim.cdx.json
+  [ok]   SBOM onboarding/enrollment/responder-sim
+::endgroup::
+::group::SBOM onboarding/enrollment/superpop
++ syft scan dir:onboarding/enrollment/superpop -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/onboarding_enrollment_superpop.cdx.json
+  [ok]   SBOM onboarding/enrollment/superpop
+::endgroup::
+::group::SBOM os/build/kem-diff
++ syft scan dir:os/build/kem-diff -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_build_kem-diff.cdx.json
+  [ok]   SBOM os/build/kem-diff
+::endgroup::
+::group::SBOM os/build/kem-diff/nostd-check
++ syft scan dir:os/build/kem-diff/nostd-check -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_build_kem-diff_nostd-check.cdx.json
+  [ok]   SBOM os/build/kem-diff/nostd-check
+::endgroup::
+::group::SBOM os/neuro/el0-graph
++ syft scan dir:os/neuro/el0-graph -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_neuro_el0-graph.cdx.json
+  [ok]   SBOM os/neuro/el0-graph
+::endgroup::
+::group::SBOM os/neuro/el0-neuro
++ syft scan dir:os/neuro/el0-neuro -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_neuro_el0-neuro.cdx.json
+  [ok]   SBOM os/neuro/el0-neuro
+::endgroup::
+::group::SBOM os/neuro/neuro-core
++ syft scan dir:os/neuro/neuro-core -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_neuro_neuro-core.cdx.json
+  [ok]   SBOM os/neuro/neuro-core
+::endgroup::
+::group::SBOM os/neuro/neuro-dp
++ syft scan dir:os/neuro/neuro-dp -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_neuro_neuro-dp.cdx.json
+  [ok]   SBOM os/neuro/neuro-dp
+::endgroup::
+::group::SBOM os/neuro/neuro-l1
++ syft scan dir:os/neuro/neuro-l1 -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_neuro_neuro-l1.cdx.json
+  [ok]   SBOM os/neuro/neuro-l1
+::endgroup::
+::group::SBOM os/conductor
++ syft scan dir:os/conductor -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_conductor.cdx.json
+  [ok]   SBOM os/conductor
+::endgroup::
+::group::SBOM os/conductor/el0-harness
++ syft scan dir:os/conductor/el0-harness -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_conductor_el0-harness.cdx.json
+  [ok]   SBOM os/conductor/el0-harness
+::endgroup::
+::group::SBOM os/conductor/el0-engine
++ syft scan dir:os/conductor/el0-engine -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_conductor_el0-engine.cdx.json
+  [ok]   SBOM os/conductor/el0-engine
+::endgroup::
+::group::SBOM os/conductor/neon-proof
++ syft scan dir:os/conductor/neon-proof -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_conductor_neon-proof.cdx.json
+  [ok]   SBOM os/conductor/neon-proof
+::endgroup::
+::group::SBOM tools/neuro-research/bench/promptparts
++ syft scan dir:tools/neuro-research/bench/promptparts -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/tools_neuro-research_bench_promptparts.cdx.json
+  [ok]   SBOM tools/neuro-research/bench/promptparts
+::endgroup::
+::group::SBOM os/mission-control
++ syft scan dir:os/mission-control -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_mission-control.cdx.json
+  [ok]   SBOM os/mission-control
+::endgroup::
+::group::SBOM os/kernel/tools/mc-e2e
++ syft scan dir:os/kernel/tools/mc-e2e -q -o cyclonedx-json=/home/runner/work/hookprobe/hookprobe/out/ci/sbom/os_kernel_tools_mc-e2e.cdx.json
+  [ok]   SBOM os/kernel/tools/mc-e2e
+::endgroup::
+::group::SBOM completeness (35/35 lockfiles)
++ test 35 -eq 35
+  [ok]   SBOM completeness (35/35 lockfiles)
+::endgroup::
