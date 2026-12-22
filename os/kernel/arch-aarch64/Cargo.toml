@@ -42,6 +42,8 @@ emmchs-withhold = ["emmchs"]
 virtio-rng = []
 # Storage step 3 (bench, QEMU): the virtio-blk write cache flush and a sector write for the storage volume.
 storvol = ["hal/storsvc"]  # + (CM5) the eMMC storage volume region (Emmc::admit_store), found by hal::storabi
+# Bench (CM5): the storage volume written with CMD25 runs (Emmc::write_store_run). Never shipped: CMD24 stays the only write there.
+emmc-wmulti = ["storvol", "p15-write"]
 fwcon-fast = []
 # BENCH (kernel `eth1-rx-ack`, on with `lanbridge`): the wired port clears a latched receive overrun when its ring
 # is drained and reports its receive health each beat (C6 stall on metal 2026-12-15). Without it rtl8111 is unchanged.
