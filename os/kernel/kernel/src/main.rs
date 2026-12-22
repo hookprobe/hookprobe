@@ -82,7 +82,7 @@ mod httplens;
 // runs in the fourth private block of its own address space (arch `storwin`, 0x1_4060_0000); its gates run after the
 // lansvc self-test there (`storsvc::cm5_gates`). This block keeps its line count, so later lines do not move.
 #[cfg(feature = "storsvc")]
-mod storsvc; #[cfg(feature = "htplive")] mod htplive;
+mod storsvc; #[cfg(feature = "htpcm5")] mod htplive;
 mod fpdb;
 mod devid;
 mod oui;
@@ -285,7 +285,7 @@ mod evlog;
 mod prodfull;
 #[cfg(all(feature = "cm5", feature = "appersist"))]
 mod factoryreset;
-mod edge; #[cfg(feature = "htpwire")] mod htpnode; #[cfg(feature = "htpwire")] mod htppaired; #[cfg(feature = "htpwire")] mod htpkeys; #[cfg(feature = "htpstor")] mod htpstor; // htpstor: storage in its sessions (bench); htpnode: the node's HTP v2 session table (bench)
+mod edge; #[cfg(feature = "htprt")] mod htpnode; #[cfg(feature = "htprt")] mod htppaired; #[cfg(feature = "htprt")] mod htpkeys; #[cfg(any(feature = "htpstor", feature = "htpcm5"))] mod htpstor; // htpstor: storage in its sessions (bench); htpnode: the node's HTP v2 session table (bench)
 mod notify;
 mod packet;
 mod ratelimit;
@@ -4613,7 +4613,7 @@ fn cm5_p10_probe() {
                                 // (mcserve.rs); on metal the SAE path is proven by real stations (cm5-wpa3-check) and the
                                 // management shell by the live-apply / cfgd checks. ~18 KB of test vectors off the device.
                             }
-                            mcserve::state().set_clock(0, mc_t0, freq);
+                            mcserve::state().set_clock(0, mc_t0, freq); #[cfg(feature = "htpcm5")] htplive::cm5_init(seal_srk(), 0, our_ip);
                             #[cfg(feature = "appersist")]
                             {
                                 // G12: what this device saw before its last power cycle — the sealed snapshot's
@@ -5822,7 +5822,7 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                 }
-                                let _ = n.service(mcserve::state(), ms);
+                                let _ = n.service(mcserve::state(), ms); #[cfg(feature = "htpcm5")] htplive::poll(ms as u64, ap.bssid, &mut |f| lan_send!(f));
                                 let mut arp_back = [[0u8; 64]; 4];
                                 let mut na = 0usize;
                                 n.flush(|f| match { let r = mcmgmt::route(f, mc_mgmt); mcmgmt::note_egress(f, &r); r } {

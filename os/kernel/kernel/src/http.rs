@@ -409,7 +409,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             Response { status: 302, ctype: "text/plain", body: Body::Scratch(0), location: Some("/login"), set_cookie: None }
         };
     }
-    crate::actions::tick(now_ms); #[cfg(feature = "htplive")] if let Some(r) = crate::htplive::api(req, now_ms, scratch) { return r; }
+    crate::actions::tick(now_ms); #[cfg(feature = "htpcm5")] if let Some(r) = crate::htplive::api(req, now_ms, scratch) { return r; }
     // ADR 0053: the only writes — reversible, TTL-bound actions behind origin + CSRF + replay guards.
     // ADR 0055 D7: `/api/owner-rules/revoke-all` is the same guarded handler with `op=revoke_all`.
     // Owner alert webhook (operator 2026-11-10): set / remove behind the owner-write guards + re-auth.

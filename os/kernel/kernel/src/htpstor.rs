@@ -27,6 +27,19 @@ use crate::htpnode::{Event, Fresh, Node, Peer, SessionId, Why};
 use crate::securechannel::DeviceId;
 use core::cell::RefCell;
 
+/// True where the storage service takes the sessions' frames (QEMU, bench `htpstor`). On the CM5 (bench `htpcm5`)
+/// the service has no live turn yet: a confirmed device's storage frame is counted (`frames_refused`) and dropped,
+/// nothing is queued, and the device's command ends at its own timeout. Pairing and sessions do not depend on it.
+pub const STORAGE: bool = cfg!(all(feature = "htpstor", not(feature = "cm5")));
+#[cfg(all(feature = "htpstor", not(feature = "cm5")))]
+use crate::storsvc::{on_session, take_session_frames};
+#[cfg(not(all(feature = "htpstor", not(feature = "cm5"))))]
+fn on_session(_device: u64, _slot: u8, _gen: u32, _frame: &[u8]) -> bool {
+    false
+}
+#[cfg(not(all(feature = "htpstor", not(feature = "cm5"))))]
+fn take_session_frames(_f: &mut dyn FnMut(u8, u32, &[u8])) {}
+
 /// Devices the store holds.
 pub const DEVICES: usize = 16;
 /// A pending device the owner has not confirmed within this is revoked (the pairing window's ten minutes).
@@ -199,7 +212,7 @@ impl Stor {
                 owed.push(id);
             }
             Event::Storage { id, device, frame } => {
-                if crate::storsvc::on_session(device_id(device), id.slot, id.gen, frame) {
+                if on_session(device_id(device), id.slot, id.gen, frame) {
                     st.frames_in += 1;
                 } else {
                     st.frames_refused += 1;
@@ -278,7 +291,7 @@ impl Stor {
     /// After the service ran: its frames sealed into their sessions.
     pub fn flush(&mut self, now_ms: i64, send: &mut dyn FnMut(&Peer, &[u8])) {
         let (node, st) = (&mut self.node, &mut self.stats);
-        crate::storsvc::take_session_frames(&mut |slot, gen, f| {
+        take_session_frames(&mut |slot, gen, f| {
             if node.send_storage(now_ms, SessionId { slot, gen }, f, send) {
                 st.frames_out += 1;
             } else {

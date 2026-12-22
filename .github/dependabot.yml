@@ -31,6 +31,7 @@ updates:
       - "/os/kernel/worker-engine"
       - "/tools/build/worker-engine-model"
       - "/tools/build/httplens-parity"
+      - "/tools/build/htp-probe"
       - "/os/kernel/flashstub"
       - "/os/kernel/wasip1-fixture"
       - "/os/kernel/efiboot"
