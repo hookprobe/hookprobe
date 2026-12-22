@@ -19,6 +19,7 @@
 
 use core::fmt::Write as _;
 use neuro_core::graphsrv::{self as gs, Info, Stats};
+use neuro_core::graphtab::{Hop, Kind};
 
 crate::packed::packed_elf!(fn graph_elf = "el0_graph.elf");
 
@@ -344,6 +345,71 @@ pub fn forget() -> Option<u32> {
     s.call(gs::CMD_RESET, &[], Some(0), BUDGET_US).map(|(st, _)| st)
 }
 
+/// ADR 0089 D2 as decided 2026-12-22 (#2742): an edge's confidence is NOT stored (the 16-byte edge is full). It is
+/// a fixed value for the edge's kind, added here where the edge is served. Per mille. PROPOSED values, by what
+/// each kind rests on, not measured:
+/// - `asked`, `tcp`: one packet the data plane saw from a station bound to its lease (a DNS question, a SYN).
+/// - `udp`: one datagram; no handshake stands behind it.
+/// - `many-tcp`, `many-udp`: a fold of sightings of the kind above; no stronger and no weaker than one of them.
+/// - `answered`: the weakest. It joins a name to an address through the answer memory (shared addresses, a
+///   memory of 24 h), so the address may serve other names too.
+pub const fn confidence(kind: Kind) -> u16 {
+    match kind {
+        Kind::Asked | Kind::Tcp | Kind::ManyTcp => 950,
+        Kind::Udp | Kind::ManyUdp => 900,
+        Kind::Answered => 600,
+    }
+}
+
+/// The class numbers of ADR 0089 D2 as the served JSON names them.
+pub const fn class_name(class: u8) -> &'static str {
+    match class {
+        neuro_core::graphtab::CLASS_DECLARED => "declared",
+        neuro_core::graphtab::CLASS_OBSERVED => "observed",
+        neuro_core::graphtab::CLASS_VERIFIED => "verified",
+        neuro_core::graphtab::CLASS_INFERRED => "inferred",
+        _ => "unset",
+    }
+}
+
+/// `GET /api/graph/walk?dev=N` (bench `graphsrv`, owner session; ADR 0089 KN-5): the two-hop walk from one
+/// device, each edge with its class (stored, D2) and its confidence (the table above). Ids only: a name or an
+/// address is its id in hex, as the server holds it. Edges are written while the answer has room; `served` of
+/// `total` says how many.
+pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8) {
+    const ROOM: usize = 256; // one edge and the tail
+    let _ = write!(w, "{{\"device\":{},\"edges\":[", dev);
+    let (mut n, mut served) = (0u32, 0u32);
+    let total = walk(dev, |r| {
+        if served == n && w.len + ROOM <= w.capacity() {
+            served += 1;
+            let e = r.edge;
+            let (hop, kind) = (
+                match r.hop {
+                    Hop::Own => "own",
+                    Hop::Named { asked: true } => "named_asked",
+                    Hop::Named { asked: false } => "named",
+                },
+                match e.kind {
+                    Kind::Asked => "asked",
+                    Kind::Answered => "answered",
+                    Kind::Tcp => "tcp",
+                    Kind::Udp => "udp",
+                    Kind::ManyTcp => "many_tcp",
+                    Kind::ManyUdp => "many_udp",
+                },
+            );
+            let _ = write!(w, "{}{{\"hop\":\"{}\",\"kind\":\"{}\",\"class\":\"{}\",\"confidence_permille\":{},\"from\":\"{:x}\",\"to\":\"{:x}\",\"port\":{},\"count\":{},\"last_s\":{}}}",
+                if n == 0 { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind), e.from, e.to, e.port, e.count, e.last);
+        }
+        n += 1;
+    });
+    match total {
+        Some(t) => { let _ = write!(w, "],\"total\":{},\"served\":{},\"complete\":true}}", t, served); }
+        None => { let _ = write!(w, "],\"total\":null,\"served\":{},\"complete\":false}}", served); }
+    }
+}
+
 /// `GET /api/graph` (bench `graphsrv`, owner session): the server's state. Counts only; no id is shown.
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let c = *counts();
@@ -392,6 +458,15 @@ pub fn selftest() -> bool {
         neuro_core::graphtab::Hop::Named { asked: false } => {}
     });
     let walked = total == Some(3) && own == 2 && named_asked == 1 && device(1).is_some_and(|d| d.0 >= 2);
+    // 3b. KN-5: the same walk as served, every edge with the class the server stamped and its kind's confidence
+    let mut wb = [0u8; 1024];
+    let served = {
+        let mut jw = crate::mcstate::JsonBuf::new(&mut wb);
+        render_walk(&mut jw, 1);
+        let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+        t.matches("\"class\":\"observed\"").count() == 3 && t.matches("\"confidence_permille\":").count() == 3 && t.contains("\"kind\":\"answered\",\"class\":\"observed\",\"confidence_permille\":600")
+            && t.contains("\"hop\":\"named_asked\"") && t.ends_with("\"total\":3,\"served\":3,\"complete\":true}")
+    };
     // 4. a bad record among good ones: the good one applied, the bad one counted, ST_BAD_INPUT
     let mut bad = [0u8; 2 * gs::EV_SIZE];
     bad[..gs::EV_SIZE].copy_from_slice(&ev(gs::EV_TCP, 2, 80, 102, addr, 0));
@@ -424,10 +499,10 @@ pub fn selftest() -> bool {
     let swept = stats().is_some_and(|s| s.edges == 4) && sweep(101 + 7 * 86_400 + 1) == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0 && s.sweeps >= 1);
     let _ = events(&b);
     let forgot = forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0);
-    let pass = identity && applied && walked && skipped && paged && recovered && timed_out && swept && forgot;
+    let pass = identity && applied && walked && served && skipped && paged && recovered && timed_out && swept && forgot;
     arch_aarch64::_print(format_args!(
-        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
-        if pass { "PASS" } else { "FAIL" }, identity, applied, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
+        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence (KN-5)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, identity, applied, served, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
     ));
     pass
 }
