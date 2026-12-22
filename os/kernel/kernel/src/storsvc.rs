@@ -3258,3 +3258,40 @@ pub fn lat_row() -> bool {
         if ok { "PASS" } else { "FAIL" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
     ok
 }
+
+/// Bench `htplive` (src/htplive.rs): the live RAM volume, formatted for HSP inside HTP v2 sessions (as the gates'
+/// exerciser formats theirs). True if the format was answered.
+#[cfg(feature = "htplive")]
+pub fn htplive_volume(now_ms: u64) -> bool {
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(&mut vol, b"P", now_ms);
+    engine_ask(&mut vol, b"f", now_ms).1 == 0
+}
+
+/// Bench `htplive`, the self-test: the service's turn on the live RAM volume (session frames only, no datagrams).
+#[cfg(feature = "htplive")]
+pub fn htplive_turn(now_ms: u64) {
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
+    let none = |_: u8| None;
+    for _ in 0..16 {
+        if !poll(now_ms, Some(&mut vol), &none, &mut |_, _| true) {
+            break;
+        }
+    }
+}
+
+/// The Mission Control loop's hook (beside [`on_frame`]): a frame for the HTP v2 node's port, when the bench
+/// `htplive` node runs. False otherwise.
+#[cfg(feature = "mcserve")]
+pub fn htplive_frame(frame: &[u8], ip: [u8; 4], now_ms: u64) -> bool {
+    #[cfg(feature = "htplive")]
+    return crate::htplive::on_frame(frame, ip, now_ms);
+    #[cfg(not(feature = "htplive"))]
+    {
+        let _ = (frame, ip, now_ms);
+        false
+    }
+}
