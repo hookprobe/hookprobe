@@ -219,6 +219,16 @@ name. Nothing on the device differs in form: a volume written with changes held 
 No operation writes more blocks than before, except one that only read the tree as a whole or a commit: these
 may write the path held (twelve blocks).
 
+**What holding changes costs (2026-12-22).** A volume that has never been reclaimed leaves its live records
+(an object's record and its extent list) where the metadata was being written at the time, with the dead
+paths between them. Held changes write fewer dead paths, so the live records lie closer together, and after
+a reclaim the free runs between them are shorter. On a volume of 8,192 blocks filled with objects of one
+64-block chunk, reclaimed only when full: 89 objects fit with a path for every change (longest free run
+after the first reclaim 98 blocks), 69 with changes held (52 blocks, shorter than a chunk, with 42% of the
+volume free). Larger chunks than the gap are refused in both forms; the area the metadata has walked over is
+smaller with changes held. The cause is in the allocator, not in holding: records that live as long as their
+chunks are taken from the same place as paths that die at the next change. Open, the Conductor's.
+
 Counted on a simulated disk (`hpsf/tests/writes.rs`), chunks staged the way the command core stages them (a
 chunk of up to 16 blocks in one call, a larger one begun and filled in steps):
 
@@ -484,6 +494,16 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   So every operation of an upload and a commit, at any size, completes with a 32-entry queue and 20 cache blocks.
   Writing the data from the receive buffer outside the queue would save the copy into the queue; it is an
   optimisation now, not a bound.
+
+## 11b. A block the device does not answer for (2026-12-22)
+
+The cache answers `Unavailable` for a block the event loop could not read, and the engine reads the block's
+second copy. Until 2026-12-22 the cache gave that answer once. An operation that read the same block again
+later (a change reads its path, then each node again to copy it) was then told to wait for the first copy;
+the event loop asked the device, the device stayed away, and the operation was run without end. The answer
+now holds for every read of the operation that first got it and is forgotten when the next operation starts,
+so a later run asks the device again. `hpsf/tests/sansio.rs` has the case; it fails on the cache as it was,
+with or without changes held.
 
 ## 12. Open
 

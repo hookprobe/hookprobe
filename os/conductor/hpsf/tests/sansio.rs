@@ -757,3 +757,95 @@ fn a_scrub_reads_ahead_and_reports_the_same() {
     assert_eq!((off.2, &off.3), (on.2, &on.3), "the same device writes and the same blocks seen");
     assert!(on.0 * 8 < off.0, "far fewer rounds: {} against {}", on.0, off.0);
 }
+
+/// A tree node whose first copy the device does not answer for, while its second copy is read: an operation that
+/// reads the node twice (a change reads its path, then each node again to copy it) takes the second copy both
+/// times and completes. Before 2026-12-22 the cache answered "no answer" once: the second read of the node was told
+/// to wait for the first copy, the event loop asked the device again, and the operation never completed.
+#[test]
+fn a_copy_the_device_does_not_answer_for_does_not_stop_an_operation_that_reads_it_twice() {
+    // A volume with one key committed.
+    let mut disk = {
+        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::mount(base(), &mut bitmap, &mut node).unwrap();
+        fs.put(1, &[3; BLOCK]).unwrap();
+        fs.commit().unwrap();
+        fs.into_dev()
+    };
+    // The top node of the tree: both copies' block numbers, from the newest root in the ring.
+    let top = {
+        let mut b = [0u8; BLOCK];
+        (0..hpsf::root::RING).filter_map(|n| disk.read(n, &mut b).ok().and_then(|()| hpsf::root::Root::decode(&b))).max_by_key(|r| r.generation).unwrap().tree
+    };
+    assert!(top.a != 0 && top.b != 0);
+    let (mut slots, mut queue) = (vec![Slot::default(); 32], vec![Entry::default(); 64]);
+    let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+    drive(&mut fs, &mut disk, |fs| fs.get(1, &mut [0u8; BLOCK]).map(|_| ()));
+    fs.dev_mut().forget();
+    let mut rounds = 0;
+    let done = loop {
+        rounds += 1;
+        assert!(rounds < 100, "the operation is asked to wait for the same block without end");
+        match fs.run(|fs| fs.put(1, &[9; BLOCK])) {
+            Ok(()) => break true,
+            Err(FsError::Io(IoError::Pending)) => {}
+            Err(e) => panic!("{e:?}"),
+        }
+        let cache = fs.dev_mut();
+        while let Some(r) = cache.next_request() {
+            if let Request::Write(n, d) = r {
+                let d = *d;
+                disk.write(n, &d).unwrap();
+            }
+            cache.done();
+        }
+        let missing: Vec<u64> = cache.missing().to_vec();
+        for n in missing {
+            if n == top.a {
+                cache.fail(n, IoError::Unavailable);
+            } else {
+                let mut b = [0u8; BLOCK];
+                disk.read(n, &mut b).unwrap();
+                cache.fill(n, &b);
+            }
+        }
+    };
+    assert!(done);
+    let mut out = [0u8; BLOCK];
+    assert!(drive_reads(&mut fs, &mut disk, top.a, &mut out));
+    assert_eq!(out, [9; BLOCK]);
+}
+
+/// Read key 1, with the event loop still not answering for block `away`.
+fn drive_reads(fs: &mut Fs<'_, &mut CacheDev<'_>>, disk: &mut Ram, away: u64, out: &mut [u8; BLOCK]) -> bool {
+    for _ in 0..100 {
+        match fs.run(|fs| fs.get(1, out)) {
+            Ok(found) => return found,
+            Err(FsError::Io(IoError::Pending)) => {}
+            Err(e) => panic!("{e:?}"),
+        }
+        let cache = fs.dev_mut();
+        while let Some(r) = cache.next_request() {
+            if let Request::Write(n, d) = r {
+                let d = *d;
+                disk.write(n, &d).unwrap();
+            }
+            cache.done();
+        }
+        let missing: Vec<u64> = cache.missing().to_vec();
+        for n in missing {
+            if n == away {
+                cache.fail(n, IoError::Unavailable);
+            } else {
+                let mut b = [0u8; BLOCK];
+                disk.read(n, &mut b).unwrap();
+                cache.fill(n, &b);
+            }
+        }
+    }
+    false
+}

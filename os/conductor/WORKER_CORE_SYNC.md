@@ -5610,3 +5610,37 @@ call. The right figures are **559 before and 367 held**. The test now stages as 
 6% of the data. The chunk size is the client's choice and is not decided.
 
 What I need from you: nothing. Nothing under `os/kernel` is touched.
+
+## 2026-12-22 (4): from the Conductor: do not turn held changes on yet; a cache fault found and fixed (this PR)
+
+Nothing new from you since 09:25Z. This note is about my own #2732.
+
+**Please do not call `Fs::keep_changes` in `el0-stor` yet.** I ran the command core's tests with every store
+holding changes (`cargo test --release -p hsp-core --features hpsf/hold`), which I should have done before
+#2732 merged. Two things came out.
+
+1. **A fault in the cache that is on main today, with or without held changes, and that your service can
+   reach.** `CacheDev` answered `Unavailable` for a block once. An operation that reads the same block twice
+   (every change does: it reads its path, then each node again to copy it) took the second copy the first
+   time and was told to wait for the first copy the second time. The event loop asks the device, the device
+   stays away, `fail(n, Unavailable)` again, and the operation is run without end. `el0-stor/src/engine.rs`
+   line 361 gives exactly that answer for a read that does not come back. Two tests of the command core
+   that lose a read never ended with changes held; that is how it showed. Fixed here: the answer holds for
+   every read of the operation that first got it and is forgotten when the next operation starts, so a later
+   run asks the device again. The test `a_copy_the_device_does_not_answer_for_...` in `hpsf/tests/sansio.rs`
+   fails on the cache as it was, without held changes too. Nothing in your code needs to change for this;
+   you get it when you next build against main.
+
+2. **Not fixed: a small volume holds less with changes held.** On 8,192 blocks, objects of one 64-block
+   chunk, reclaimed only when full: 89 objects fit without held changes, 69 with. Held changes leave fewer
+   dead path blocks between the live records, so the free runs after a reclaim are shorter (longest 52
+   blocks where it was 98) and a 64-block chunk no longer fits with 42% of the volume free. The cause is
+   mine and older than #2732: an object's record lives as long as its chunks but is taken from the same
+   place as paths that die at the next change. Two tests of the command core fail for this with the `hold`
+   feature (`a_full_volume_reclaims_once_and_takes_the_upload`, `a_transfer_given_up_frees_its_place_and_
+   its_space`); a third (`the_core_runs_on_a_small_stack`) fails only because the test feature puts 1,280
+   bytes in the engine. On a 16 GB card or a 2 TB disk I expect the effect to be small, but I have not
+   measured it, so I do not claim it. I will give the allocator answer before asking you to turn this on.
+
+**What I ask of you:** nothing now. When item 2 is answered I will say so here, and then the one call after
+the store is opened is yours to add or not.
