@@ -205,19 +205,23 @@ nothing. On the CM5's eMMC a block write takes about 4 ms (the kernel's `[P-stor
 one-block put took 52 ms.
 
 With `Fs::keep_changes` the store holds changes whose keys lie under one bottom node of the tree (128 keys)
-and writes their path once:
+and writes their path once. Since 2026-12-22 it holds changes under two bottom nodes at once, each with its
+own path, because an object's commit in steps changes two in turn (below). A node's path is written:
 
-- when a change under another bottom node comes, or the memory given is full;
+- when a change under a third bottom node comes (the node changed longest ago is written), or the memory
+  given is full (the node with the most changes is written);
 - before the tree is read as a whole (a listing, a range cleared, a snapshot, a replication pass);
 - in every commit, before step 1's flush.
 
-A read of one key sees a held change. The twelve blocks of the path are taken when the first change is held,
+A read of one key sees a held change. The twelve blocks of a path are taken when the first change under its
+node is held,
 so a full volume says so at the change and a commit never asks for them. If an operation is undone
 (`Fs::run`), the held changes are put back as they were. A survey of an open store keeps what held changes
 name. Nothing on the device differs in form: a volume written with changes held is read by a store without.
 
-No operation writes more blocks than before, except one that only read the tree as a whole or a commit: these
-may write the path held (twelve blocks).
+No change writes more blocks than before: it writes at most one held path, where it wrote its own. An
+operation that only read the tree as a whole, and a commit, may write the paths held (twelve blocks each,
+two at most).
 
 **Where blocks are taken, and what stays behind (2026-12-22).** Running the command core with changes held
 showed that a small volume held fewer objects than before: 8,192 blocks, objects of one 64-block chunk,
@@ -246,20 +250,22 @@ chunk of up to 16 blocks in one call, a larger one begun and filled in steps):
 | | A path for every change | Changes held |
 |---|---|---|
 | 48 one-block puts under one node, and their commit | 625 writes | 73 |
-| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 549 writes | 357 |
-| 16 MiB (4,096 blocks) in chunks of 64 kB | 8,591 | 5,603 |
-| 16 MiB in chunks of 256 kB | 6,123 | 4,599 |
-| 16 MiB in chunks of 4 MiB | 4,239 | 4,143 |
+| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 549 writes | 315 |
+| 16 MiB (4,096 blocks) in chunks of 64 kB | 8,591 | 4,979 |
+| 16 MiB in chunks of 256 kB | 6,123 | 4,455 |
+| 16 MiB in chunks of 4 MiB | 4,239 | 4,131 |
 
 (Corrected 2026-12-22: the first figures for 1 MiB, 783 and 399, began each 64 kB chunk and filled it in a
 second call, which the command core does only for chunks over 16 blocks.)
 
 What is left with changes held, for 16 MiB in 64 kB chunks: 512 writes are the chunks' records (one for each
-chunk, in two copies), 96 are paths while staging, and 910 are the object's commit. That commit takes eight
-chunks a step and writes two paths each step, one for the staged entries it removes and one for its build
-block, which lie under different bottom nodes: more than three blocks for every chunk. With chunks of 256 kB
-or more the whole upload is within 13% of its data. Not measured on a device. The kernel's storage service
-does not hold changes until it gives the memory.
+chunk, in two copies), 96 are paths while staging, and 274 are the object's commit (64 of them its build
+block, written each step). That commit takes eight chunks a step and changes two bottom nodes each step, the
+staged entries it removes and its build block. While one node was held it wrote both paths every step, 898
+writes; with two held, and the step's removals held as changes like any other, it writes a path when the
+memory is full. The whole upload is 22% over its data in 64 kB chunks, 9% in 256 kB, 1% in 4 MiB. Simulated;
+the kernel's bench build has measured held changes on the CM5's eMMC for one-block puts only (HomePods,
+2026-12-22: 48 puts and their commit in about 35 ms where they took 356).
 
 ## 8. Mount and recovery
 
