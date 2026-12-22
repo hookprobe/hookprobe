@@ -1,0 +1,34 @@
+# Factory cleanup — issue #2709
+
+**What was dead.** `docs/architecture/Architecture.md` line 156 named
+`legacy/linux-tier/crates/hookprobe-api` as "the API contract". The path does not exist in the
+tree: `legacy/linux-tier/` itself is gone (removed along with the whole Linux tier; the
+document's own header, line 6, already records `legacy/linux-tier/` as "since removed from the
+repository").
+
+**What I changed it to.** Marked it removed — kept the name, no link, and said plainly on the
+same line that it was removed (one line, one file):
+
+- old: `… (served by heqk; `legacy/linux-tier/crates/hookprobe-api` is the API contract)`
+- new: `… (served by heqk; `legacy/linux-tier/crates/hookprobe-api` — since removed from the
+  repository — was the API contract)`
+
+I did not point it at a successor path: no file in the tree is plainly "the API contract". The
+on-device Mission Control server is implemented in `os/kernel` (e.g.
+`os/kernel/kernel/src/http.rs`, `os/kernel/kernel/src/mcstate.rs`), which is implementation, not
+the interface spec the line describes; naming any one of those would be a guess.
+
+**How I verified.**
+- `Glob legacy/linux-tier/*` and `legacy/linux-tier/crates/*` — no files; the directory is not in
+  the tree.
+- `Grep "hookprobe-api"` across the repo — 19 hits, all in code comments, ADRs, CLAUDE.md and
+  dated design notes that discuss the legacy tier; none is a file path that exists.
+- `Grep "API contract"` across `docs/` — the only hit is the dead line itself; there is no
+  replacement contract document to point at.
+- `Grep "legacy/linux-tier"` in `docs/architecture/Architecture.md` — line 6 already states the
+  tier was removed, which the fixed line now agrees with.
+
+**Left alone (other findings, not this concern):** `docs/` still holds ~59 other mentions of
+`legacy/linux-tier/…` across 41 files (some may be dead backticked paths too, e.g.
+`docs/architecture/runtime-engine-map.md`, `docs/architecture/driver-strategy.md`,
+`docs/security/driver-provenance.md`). Per the one-concern rule I did not touch them.
