@@ -326,8 +326,19 @@ impl Feed {
 /// The AP loop's tap: a frame a client sent (`from_station`), or one on its way to a client.
 #[cfg_attr(not(feature = "apmode"), allow(dead_code))] // the AP loop (apmode) calls it; QEMU mcserve has no AP loop
 pub fn tap(f: &[u8], from_station: bool) {
+    let t0 = crate::clock::ticks();
     feed().frame(f, from_station, now_s());
+    // the tap's own time, for the cost question of ADR 0089 A2.5: every frame of a station passes here first
+    let d = crate::clock::ticks().wrapping_sub(t0);
+    // SAFETY: core 0 only, the AP loop (as `feed`).
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TAP_TIME) };
+    let i = usize::from(from_station);
+    t[i].0 += 1;
+    t[i].1 += d;
+    t[i].2 = t[i].2.max(d);
 }
+/// (calls, ticks in all, worst ticks) of `tap`: [frames to a station, frames from a station].
+static mut TAP_TIME: [(u64, u64, u64); 2] = [(0, 0, 0); 2];
 
 /// The AP loop's beat.
 #[cfg_attr(not(feature = "apmode"), allow(dead_code))] // as `tap`
@@ -339,8 +350,12 @@ pub fn beat() {
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let f = feed();
     let c = f.c;
-    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{}}}",
-        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped);
+    // SAFETY: core 0 only (as `feed`).
+    let tt = unsafe { *core::ptr::addr_of!(TAP_TIME) };
+    let freq = crate::clock::freq().max(1);
+    let ns = |t: u64| t.saturating_mul(1_000_000_000) / freq;
+    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
+        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
 }
 
 /// `[P-graphfeed]` (QEMU has no AP loop): built frames through the real feed into the real server.
