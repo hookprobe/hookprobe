@@ -219,15 +219,26 @@ name. Nothing on the device differs in form: a volume written with changes held 
 No operation writes more blocks than before, except one that only read the tree as a whole or a commit: these
 may write the path held (twelve blocks).
 
-**What holding changes costs (2026-12-22).** A volume that has never been reclaimed leaves its live records
-(an object's record and its extent list) where the metadata was being written at the time, with the dead
-paths between them. Held changes write fewer dead paths, so the live records lie closer together, and after
-a reclaim the free runs between them are shorter. On a volume of 8,192 blocks filled with objects of one
-64-block chunk, reclaimed only when full: 89 objects fit with a path for every change (longest free run
-after the first reclaim 98 blocks), 69 with changes held (52 blocks, shorter than a chunk, with 42% of the
-volume free). Larger chunks than the gap are refused in both forms; the area the metadata has walked over is
-smaller with changes held. The cause is in the allocator, not in holding: records that live as long as their
-chunks are taken from the same place as paths that die at the next change. Open, the Conductor's.
+**Where blocks are taken, and what stays behind (2026-12-22).** Running the command core with changes held
+showed that a small volume held fewer objects than before: 8,192 blocks, objects of one 64-block chunk,
+reclaimed only when full, 89 objects with a path for every change and 69 with changes held. Holding was not
+the cause. Two faults were, both older:
+
+- **A key removed alone left its tree nodes behind, empty.** A range removal dropped a node left without an
+  entry; the removal of one key wrote it. A transfer's keys have a bottom node and the node above it to
+  themselves, so each transfer ever made kept four blocks for good: 40 objects stored and deleted left 178
+  blocks in use that nothing named for a reader. Now a node left without an entry is not written and its
+  parent names nothing there. No format change: a reader always took an absent entry for "no key here".
+- **An object's record and its lists of chunks were taken where tree nodes are**, at the top of the volume.
+  Nodes die at the next change and a record lives as long as its chunks, so after a reclaim a live pair of
+  blocks stood every so many free ones (every 98 with a path for every change, every 52 with changes held),
+  and no chunk longer than that fitted there again. Now the two copies of such a block are taken where
+  chunks are, beside the chunks they name (`write_kept`), and are freed with them. Tree nodes, staged-chunk
+  records, the build block of a commit in steps, snapshot records and map leaves are taken from the top as
+  before.
+
+With both, the same volume holds 113 objects, 114 with changes held; 124 fit if nothing else is written
+(`hpsf/tests/space.rs`). The eight newest commits' paths stay in use by design (the ring names them).
 
 Counted on a simulated disk (`hpsf/tests/writes.rs`), chunks staged the way the command core stages them (a
 chunk of up to 16 blocks in one call, a larger one begun and filled in steps):
@@ -235,10 +246,10 @@ chunk of up to 16 blocks in one call, a larger one begun and filled in steps):
 | | A path for every change | Changes held |
 |---|---|---|
 | 48 one-block puts under one node, and their commit | 625 writes | 73 |
-| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 559 writes | 367 |
-| 16 MiB (4,096 blocks) in chunks of 64 kB | 8,603 | 5,615 |
-| 16 MiB in chunks of 256 kB | 6,135 | 4,611 |
-| 16 MiB in chunks of 4 MiB | 4,251 | 4,155 |
+| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 549 writes | 357 |
+| 16 MiB (4,096 blocks) in chunks of 64 kB | 8,591 | 5,603 |
+| 16 MiB in chunks of 256 kB | 6,123 | 4,599 |
+| 16 MiB in chunks of 4 MiB | 4,239 | 4,143 |
 
 (Corrected 2026-12-22: the first figures for 1 MiB, 783 and 399, began each 64 kB chunk and filled it in a
 second call, which the command core does only for chunks over 16 blocks.)
