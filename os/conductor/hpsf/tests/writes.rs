@@ -4,7 +4,7 @@
 //!
 //! A change to the tree writes its path: six nodes in two copies, twelve blocks. On the CM5's eMMC a block write
 //! takes about 4 ms (HomePods' `[P-stor-lat]`, 2026-12-21), so a one-block put took 52 ms, and 1 MiB uploaded in
-//! 64 kB chunks wrote 559 blocks for its 256 of data. With changes held, the changes under one bottom node of the
+//! 64 kB chunks wrote 549 blocks for its 256 of data. With changes held, the changes under one bottom node of the
 //! tree share one path.
 //!
 //! Chunks are staged the way the command core stages them (`hsp-core`): a chunk of up to [`STAGE_STEP`] blocks in
@@ -112,7 +112,7 @@ fn upload(hold: bool, chunk: usize) -> [usize; 3] {
 /// eight chunks).
 #[test]
 fn an_upload_by_chunk_size() {
-    for (chunk, before, held) in [(16, 8603, 5615), (64, 6135, 4611), (1024, 4251, 4155)] {
+    for (chunk, before, held) in [(16, 8591, 5603), (64, 6123, 4599), (1024, 4239, 4143)] {
         let (a, b) = (upload(false, chunk), upload(true, chunk));
         println!("16 MiB in chunks of {chunk} blocks: a path for every change {a:?}, held {b:?}");
         if !cfg!(feature = "hold") {
@@ -129,13 +129,13 @@ fn changes_under_one_node_share_one_path() {
     if !cfg!(feature = "hold") {
         // A put is its block and a path; a commit is the root.
         assert_eq!((each[0], each[1]), (48 * 13, 1));
-        assert_eq!(each[2] + each[3] + each[4], 559, "1 MiB in 64 kB chunks");
+        assert_eq!(each[2] + each[3] + each[4], 549, "1 MiB in 64 kB chunks");
     }
     // 48 puts held 32 at a time: their blocks and two paths, the second in the commit.
     assert_eq!((held[0], held[1]), (48 + 12, 12 + 1));
     // 1 MiB: its 256 blocks, a record for each chunk in two copies (32), and the paths.
     let upload = held[2] + held[3] + held[4];
-    assert_eq!(upload, 367, "writes for 256 blocks of data");
+    assert_eq!(upload, 357, "writes for 256 blocks of data");
 }
 
 struct Rng(u64);

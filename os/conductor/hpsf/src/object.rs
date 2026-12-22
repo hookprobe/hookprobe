@@ -38,7 +38,7 @@
 //! Limits of this slice: at most [`MAX_CHUNKS`] chunks per object; a manifest of
 //! at most [`MANIFEST_MAX`] bytes; at most [`MAX_SNAPSHOTS`] snapshots. Larger objects need a deeper extent tree, the
 //! next slice.
-use crate::{read_checked, tree, write_meta, Block, BlockDev, Fs, FsError, Ptr, BLOCK};
+use crate::{read_checked, tree, write_kept, write_meta, Block, BlockDev, Fs, FsError, Ptr, BLOCK};
 use sha2::{Digest, Sha256};
 
 /// The tables, by the top two bits of a key.
@@ -703,7 +703,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             let k = i % LIST_EXTENTS;
             x.put(&mut list, k * EXT_BYTES);
             if k == LIST_EXTENTS - 1 || i == end - 1 {
-                let p = write_meta(&mut self.dev, &mut self.space, &list)?;
+                let p = write_kept(&mut self.dev, &mut self.space, &list)?;
                 let j = i / LIST_EXTENTS;
                 if let Some(d) = b.get_mut(LISTS_AT + j * Ptr::BYTES..LISTS_AT + (j + 1) * Ptr::BYTES) {
                     p.put(d);
@@ -740,7 +740,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             None => 1,
         };
         record_head(&mut rec, big, id, generation, n, manifest, &merkle.root());
-        let p = write_meta(&mut self.dev, &mut self.space, &rec)?;
+        let p = write_kept(&mut self.dev, &mut self.space, &rec)?;
         Ok((p, generation))
     }
 
