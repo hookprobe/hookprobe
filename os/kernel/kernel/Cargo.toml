@@ -345,13 +345,24 @@ storsvc = ["hal/storsvc", "arch-aarch64/storvol", "arch-aarch64/storwin", "dep:h
 # shipped): the Conductor's session layer (os/conductor/htp-wire: 8-byte outer header as associated data, sessions
 # found by receiver index, roaming) beside the kernel's own record layer, started from the keys of the kernel's
 # handshake. Gate [P-htp-rec] (HEQK_VALIDATE_FEATX=htpwire). The shipping record layer on UDP 7654 is untouched.
-htpwire = ["securechannel-selftest", "dep:htp-wire", "htp-wire/pair", "htpframe", "htp-noise/suite2"]
+htpwire = ["securechannel-selftest", "htprt", "htpframe"]
+# The RUNTIME half of the HTP v2 node, with no self-test and no test seed in it: the session table (htpnode.rs), the
+# paired-device store (htppaired.rs), the node's sealed static keys (htpkeys.rs) and their owner-journal kinds 12
+# and 13. Builds with `cm5`. `htp-noise/node-static` gives the one thing a node needs that an initiator does not:
+# its static keys rebuilt from its own sealed, TRNG-drawn seeds. It does not pull `htpframe`: the kernel's own control
+# channel keeps its framing. BENCH; pulled by `htpwire` and `htpcm5`.
+htprt = ["securechannel", "dep:htp-wire", "htp-wire/pair", "htp-noise/suite2", "htp-noise/node-static"]
+# BENCH, CM5 metal (operator-run): the live HTP v2 node (UDP 7654 on the access point loop) and the owner's "Add a
+# device" API (/api/htp/...), with the device SRK and the TRNG (src/htplive.rs). No self-test, no TEST SRK, no TEST
+# entropy: those stay behind `htpstor` / `htplive`, which cannot build with `cm5` (entropy.rs). Never shipped.
+# It does not pull `storsvc` (only hal's UDP frame helpers): storage is not wired on the CM5 yet (htpstor.rs STORAGE).
+htpcm5 = ["htprt", "hal/storsvc"]
 # BENCH (QEMU only): storage inside HTP v2 sessions, the node's side put together (src/htpstor.rs), and the
 # journey gate [P-htp-stor] with the device's own library (hsp-link `connect`) against it.
 htpstor = ["storsvc", "htpwire", "hsp-link/connect", "hsp-link/pairing"]
 # BENCH (QEMU only): the HTP v2 node on a live NIC (UDP 7654 on the Mission Control loop) and the owner's "Add a
 # device" API (/api/htp/...); gate [P-htp-live]. TEST SRK and TEST entropy (QEMU has neither). Never shipped.
-htplive = ["htpstor"]
+htplive = ["htpstor", "htpcm5"]
 # HTP v2's framing on the built record layer and handshake (securechannel::htp_hs, htp_rec), without the Conductor's
 # crate: what the host simulator also compiles. BENCH; pulled by `htpwire`, never shipped.
 htpframe = ["securechannel"]

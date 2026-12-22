@@ -57,6 +57,7 @@ CARGO_NOT_IN_GATES = {
     "os/kernel/el0-wifi": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "os/kernel/el0-wpa": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "tools/build/worker-engine-model": "ADR 0060 S2b build-host tool: built and run by os/kernel/kernel/build.rs (feature smpboot) for the [P-smp-engine] gate model (g2)",
+    "tools/build/htp-probe": "bench build-host tool (the user device's side of the live HTP v2 node): built and run by os/kernel/tools/htp-live-qemu.sh, by hand; it links the Conductor's hsp-link and htp-wire by path, and is kept out of the gates so that a change there is not held up by a kernel bench tool",
     "os/kernel/worker-engine": "ADR 0060 S2 worker engine image: built by os/kernel/kernel/build.rs (feature smpboot), exercised by validate.sh [P-smp-simd] (g2)",
     "os/kernel/wasip1-fixture": "signed wasip1 fixture: built by os/kernel/kernel/build.rs (g2)",
     "os/neuro/el0-graph": "evidence graph server (ADR 0089 D4) as an EL0 server, bare-metal target, not wired into os/kernel; not yet gated",

@@ -885,7 +885,7 @@ pub fn client4<N: ApNic>(
     if crate::packet::verdict_lan(frame).1 == crate::packet::DROP {
         return Client4::IdsDrop;
     }
-    if port.mc && mc_bound(frame, &cfg.our_ip) {
+    #[cfg(all(feature = "htpcm5", feature = "cm5"))] if crate::htplive::on_lan(frame, &cfg.our_ip) { return Client4::Echo; } if port.mc && mc_bound(frame, &cfg.our_ip) {
         return if crate::devpolicy::check(&smac, crate::devpolicy::Dest::DeviceMgmt) { Client4::ToMc } else { Client4::McDenied };
     }
     // ICMP echo to the AP itself (customers and support ping the router): answered here, after the lease

@@ -24,6 +24,10 @@ noise = ["dep:ed25519-compact", "dep:ml-kem", "dep:x25519-dalek", "dep:chacha20p
 test-seeds = ["noise"]
 # A seeded responder static (the host responder). Never in a device image.
 seeded-responder = ["noise"]
+# A node's own static keys rebuilt from its stored seeds (`ResponderStatic::from_seeds`): the HTP v2 node draws 96
+# bytes from the fail-closed entropy source once and keeps them sealed (the kernel's htpkeys.rs). No test seed, no
+# fixed seed and no ephemeral comes with this feature; `test-seeds` and `seeded-responder` stay refused on a device.
+node-static = ["noise"]
 # msg1 with device signature suites (HTP v2 spec section 2, ADR 0083 amendment 1): `PROTOCOL_NAME_SUITES`, outer
 # type 7. Not in a device image yet.
 suite2 = ["noise", "dep:p256"]
