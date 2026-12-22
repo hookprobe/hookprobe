@@ -173,3 +173,23 @@ will not be run on the primary recording. This addendum replaces it.
 - **Reading:** a pass makes Amendment A2's numbers final. A fail is reported as it is, with the counter
   that caused it, and A2 goes back to the operator. No constant is moved after the recording is opened.
 
+## Addendum C — fragments after the first are skipped (2026-12-22, before the recording is opened)
+
+HomePods found a defect in the extraction while building the kernel's feed (#2664, 2026-12-21):
+`unsw_to_d1.parse` does not look at the IPv4 fragment offset, so the payload of a fragment after the first
+was read as a pair of ports and could become a false UDP flow. The kernel's feed skips those fragments.
+
+Its size on the second recording, measured 2026-12-22 by running the extraction both ways on all 20 days:
+
+- 17,245 such fragments among the packets, on 7 of the 20 days;
+- **135 false `connected` (UDP) events of 886,425** (0.015 %); no `asked`, `answered` or TCP event changes;
+- through the judged arm of addendum B (recorded, scans1, names1 at 30 and 90 devices): the pass or fail of
+  every rule, the worst-device and walk recall and the node counts are identical. One figure moves, the
+  7-day recall at 90 devices, from 0.99993202 to 0.99993186.
+
+The three published results stand as they are; this is their known error.
+
+**For the primary run, addendum B's "unchanged" is amended in one point:** `graph_budget3.py`'s extractor
+skips an IPv4 fragment after the first and counts it (`later_fragments`), so that the measurement counts
+what the kernel's feed counts. Nothing else in the tool, the arm, the variants or the pass rule changes. The
+primary recording has still not been fetched or opened.

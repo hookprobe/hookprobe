@@ -5,6 +5,11 @@
 ([`knir-graph-budget-preregistration-3-2026-12-20.md`](knir-graph-budget-preregistration-3-2026-12-20.md)),
 on the 20-day recording, a development set. The primary recording is still unopened.**
 
+*Known error, added 2026-12-22:* the extraction read IPv4 fragments after the first as flows: 135 false UDP
+events of 886,425. Re-run without them, no rule's outcome on the arm of Amendment A2 changes (addendum C of
+the [first pre-registration](knir-graph-budget-preregistration-2026-12-17.md)). The figures below are as
+measured, with the error in.
+
 By the pre-registered rule, **all 12 arms fail.** Every one fails the three-attacker variant (both3). No
 constant was moved.
 
