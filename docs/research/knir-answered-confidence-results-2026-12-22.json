@@ -1,0 +1,256 @@
+{
+ "answer_memory_lost_early": 3638,
+ "captures": 20,
+ "connection_precision": 0.9738387709057049,
+ "connections": {
+  "match": 54385,
+  "mismatch": 1461,
+  "no_name": 75
+ },
+ "connections_by_source": {
+  "http": {
+   "match": 30634,
+   "mismatch": 500,
+   "no_name": 5
+  },
+  "sni": {
+   "match": 23751,
+   "mismatch": 961,
+   "no_name": 70
+  }
+ },
+ "connections_unlimited_memory": {
+  "match": 54385,
+  "mismatch": 1461,
+  "no_name": 75
+ },
+ "connections_with_truth": 55921,
+ "devices_with_joins": 20,
+ "edge_precision": 0.9168030551009274,
+ "joins_correct": 3361,
+ "joins_judged": 3666,
+ "ndev": 30,
+ "pass1": {
+  "answers": 352383,
+  "client_hello": 27865,
+  "client_hello_no_sni": 3083,
+  "first_data": 154180,
+  "http_no_host": 76223,
+  "http_request": 107362,
+  "later_fragments": 17245,
+  "other_first_data": 18953,
+  "packets": 23815728,
+  "syn": 259916
+ },
+ "per_device": {
+  "1": {
+   "correct": 14,
+   "joins": 14
+  },
+  "11": {
+   "correct": 12,
+   "joins": 12
+  },
+  "15": {
+   "correct": 1,
+   "joins": 1
+  },
+  "17": {
+   "correct": 6,
+   "joins": 6
+  },
+  "19": {
+   "correct": 6,
+   "joins": 6
+  },
+  "2": {
+   "correct": 6,
+   "joins": 6
+  },
+  "20": {
+   "correct": 2,
+   "joins": 2
+  },
+  "21": {
+   "correct": 3,
+   "joins": 3
+  },
+  "22": {
+   "correct": 886,
+   "joins": 895
+  },
+  "24": {
+   "correct": 56,
+   "joins": 58
+  },
+  "25": {
+   "correct": 1421,
+   "joins": 1486
+  },
+  "26": {
+   "correct": 539,
+   "joins": 758
+  },
+  "27": {
+   "correct": 278,
+   "joins": 280
+  },
+  "28": {
+   "correct": 17,
+   "joins": 23
+  },
+  "29": {
+   "correct": 68,
+   "joins": 70
+  },
+  "3": {
+   "correct": 29,
+   "joins": 29
+  },
+  "4": {
+   "correct": 7,
+   "joins": 7
+  },
+  "6": {
+   "correct": 8,
+   "joins": 8
+  },
+  "7": {
+   "correct": 1,
+   "joins": 1
+  },
+  "8": {
+   "correct": 1,
+   "joins": 1
+  }
+ },
+ "proposed_permille": 900,
+ "top_mismatches": [
+  {
+   "connections": 87,
+   "joined": "google.com",
+   "truth": "google.com.au"
+  },
+  {
+   "connections": 77,
+   "joined": "akadns.net",
+   "truth": "live.com"
+  },
+  {
+   "connections": 75,
+   "joined": "akamaiedge.net",
+   "truth": "office.net"
+  },
+  {
+   "connections": 58,
+   "joined": "amazonaws.com",
+   "truth": "jamfcloud.com"
+  },
+  {
+   "connections": 53,
+   "joined": "google.com",
+   "truth": "gstatic.com"
+  },
+  {
+   "connections": 51,
+   "joined": "akadns.net",
+   "truth": "apple.com"
+  },
+  {
+   "connections": 51,
+   "joined": "akamai.net",
+   "truth": "meetupstatic.com"
+  },
+  {
+   "connections": 48,
+   "joined": "google.com.au",
+   "truth": "google.com"
+  },
+  {
+   "connections": 43,
+   "joined": "bittorrent.com",
+   "truth": "bitmedianetwork.com"
+  },
+  {
+   "connections": 32,
+   "joined": "portal.fb.com",
+   "truth": "facebook.com"
+  },
+  {
+   "connections": 31,
+   "joined": "cloudfront.net",
+   "truth": "mozilla.net"
+  },
+  {
+   "connections": 26,
+   "joined": "akamaiedge.net",
+   "truth": "apple.com"
+  },
+  {
+   "connections": 26,
+   "joined": "apple-dns.net",
+   "truth": "icloud.com"
+  },
+  {
+   "connections": 26,
+   "joined": "outlook.com",
+   "truth": "office365.com"
+  },
+  {
+   "connections": 21,
+   "joined": "youtube.com",
+   "truth": "google.com"
+  },
+  {
+   "connections": 20,
+   "joined": "bbci.co.uk",
+   "truth": "bbc.co.uk"
+  },
+  {
+   "connections": 19,
+   "joined": "gstatic.com",
+   "truth": "google.com"
+  },
+  {
+   "connections": 17,
+   "joined": "phicdn.net",
+   "truth": "digicert.com"
+  },
+  {
+   "connections": 16,
+   "joined": "gstatic.com",
+   "truth": "google.com.au"
+  },
+  {
+   "connections": 16,
+   "joined": "s-msedge.net",
+   "truth": "skype.com"
+  },
+  {
+   "connections": 15,
+   "joined": "akamai.net",
+   "truth": "apple.com"
+  },
+  {
+   "connections": 15,
+   "joined": "google.com",
+   "truth": "ytimg.com"
+  },
+  {
+   "connections": 14,
+   "joined": "google.com",
+   "truth": "google-analytics.com"
+  },
+  {
+   "connections": 14,
+   "joined": "altitude-arena.com",
+   "truth": "altitudeplatform.com"
+  },
+  {
+   "connections": 13,
+   "joined": "googleusercontent.com",
+   "truth": "ggpht.com"
+  }
+ ],
+ "worst_device_20plus": 0.7110817941952506
+}
