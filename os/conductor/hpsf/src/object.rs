@@ -598,6 +598,17 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Remove every key in `lo..hi` from the working tree.
     fn clear(&mut self, lo: u64, hi: u64) -> Result<(), FsError> {
+        if self.holds() && hi.saturating_sub(lo) <= COMMIT_STEP as u64 {
+            // A few keys, with changes held: each is a change like any other, held with the rest. (A range
+            // removal reads the tree as a whole, so everything held would be written first: a path for every
+            // step of an object's commit.)
+            for k in lo..hi {
+                if !self.find(k)?.is_none() {
+                    self.set(k, Ptr::NONE)?;
+                }
+            }
+            return Ok(());
+        }
         let now = self.tree()?;
         if let Some(l) = self.space.ledger.as_mut() {
             l.start_drop();

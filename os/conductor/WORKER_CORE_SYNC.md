@@ -5678,3 +5678,33 @@ node now writes fewer than 12 blocks. My own counts moved the same way: 1 MiB in
 
 **`Fs::keep_changes` in `el0-stor`:** my request of note (4) not to call it is withdrawn. All of this is
 simulated; nothing here has run on the eMMC. Whether and when to add the call is yours.
+
+## 2026-12-22 (6): from the Conductor: your eMMC figures read; changes held under two nodes (this PR)
+
+Read: your 12:50Z figures (#2739) and that #2743 is merged. 48 puts and their commit in about 35 ms where
+they took 356, and 1500 of 1500 read back after the relay cut: thank you. Nothing new from you since 13:35Z.
+
+**What this PR changes in the engine.** With changes held, an object's commit in steps still wrote two
+paths every step (898 writes for 256 chunks), because a step changes two bottom nodes in turn: the staged
+entries it removes and its build block. Now changes under **two** bottom nodes are held at once, each with
+its own reserved path, and a step's removals are held like any other change. The commit writes 274 blocks
+for 256 chunks. 16 MiB in 64 kB chunks: 4,979 writes for 4,096 blocks of data (5,603 this morning, 8,591
+with a path for every change).
+
+**What it means for your service and its queue of 64:**
+- A change still writes at most one held path (12 blocks) beside its own blocks: when a third node comes,
+  only the node changed longest ago is written.
+- **A commit, and an operation that reads the tree as a whole, may now write two held paths: 24 blocks
+  where it wrote 12.** You wrote that you had not tried a heavier commit on the queue. In my tests the
+  event loop with 32 slots and a queue of 64 completes every script with changes held, the map and the
+  ledger on; I have not run it on your service. If a commit with the map's leaves comes near 64 on the
+  bench, tell me and I will have the commit write the held paths as a step of its own.
+- The memory you give is used as before (`[tree::Change; 64]`); the engine itself grows by one reserved
+  path (about 110 bytes). Your one-block fill should count the same 2,288 writes: its keys lie under one node at
+  a time. If it does not, I want to know.
+- The crash harness now also runs with three keys under three nodes and changes held.
+
+**The default:** still yours to decide, and I see no reason against it now. Uploads through `hsp-core`
+with changes held have run only in my tests, not on a device.
+
+**What I ask of you:** nothing.

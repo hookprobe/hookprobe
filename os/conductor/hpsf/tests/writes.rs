@@ -112,7 +112,7 @@ fn upload(hold: bool, chunk: usize) -> [usize; 3] {
 /// eight chunks).
 #[test]
 fn an_upload_by_chunk_size() {
-    for (chunk, before, held) in [(16, 8591, 5603), (64, 6123, 4599), (1024, 4239, 4143)] {
+    for (chunk, before, held) in [(16, 8591, 4979), (64, 6123, 4455), (1024, 4239, 4131)] {
         let (a, b) = (upload(false, chunk), upload(true, chunk));
         println!("16 MiB in chunks of {chunk} blocks: a path for every change {a:?}, held {b:?}");
         if !cfg!(feature = "hold") {
@@ -135,7 +135,7 @@ fn changes_under_one_node_share_one_path() {
     assert_eq!((held[0], held[1]), (48 + 12, 12 + 1));
     // 1 MiB: its 256 blocks, a record for each chunk in two copies (32), and the paths.
     let upload = held[2] + held[3] + held[4];
-    assert_eq!(upload, 357, "writes for 256 blocks of data");
+    assert_eq!(upload, 315, "writes for 256 blocks of data");
 }
 
 struct Rng(u64);
