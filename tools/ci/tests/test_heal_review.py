@@ -76,7 +76,7 @@ class ReviewJob(unittest.TestCase):
         self.assertEqual(r["permissions"], f["permissions"])
         self.assertEqual(r["permissions"], {"contents": "read"})                 # pinned: no write of any kind
         self.assertEqual(secrets_of(r), secrets_of(f))
-        self.assertEqual(secrets_of(r), {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})   # pinned: no AUTOFIX_TOKEN
+        self.assertEqual(secrets_of(r), {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"})   # pinned: no AUTOFIX_TOKEN
         self.assertNotIn("AUTOFIX_TOKEN", json.dumps(r))
         self.assertNotIn("GH_TOKEN", json.dumps(r))
         self.assertNotIn("github.token", json.dumps(r))

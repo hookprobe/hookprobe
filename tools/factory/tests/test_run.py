@@ -1572,7 +1572,9 @@ class Review(unittest.TestCase):
         self.assertEqual(j["if"], "needs.regate.result == 'success'")
         b = blob(j)
         # the API key in the key check and the model step, the gateway token in the model step only; no other secret
-        self.assertEqual(re.findall(r"secrets\.(\w+)", b), ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"])
+        # (and the subscription token beside the API key, in the same two places)
+        self.assertEqual(re.findall(r"secrets\.(\w+)", b), ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+                                                           "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"])
         for never in ("github.token", "GH_TOKEN", "GITHUB_TOKEN", "AUTOFIX_TOKEN", "write", "id-token"):
             self.assertNotIn(never, b, never)
         script = "\n".join(runs(j))
@@ -1744,7 +1746,8 @@ class Workflow(unittest.TestCase):
         j = self.jobs["agent"]
         self.assertEqual(j["permissions"], {"contents": "read"})
         # the model credentials (the API key and the optional gateway token) and no other secret
-        self.assertEqual(set(re.findall(r"secrets\.(\w+)", blob(j))), {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", blob(j))),
+                         {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"})
         for word in ("AUTOFIX_TOKEN", "github.token", "GH_TOKEN", "GITHUB_TOKEN"):
             self.assertNotIn(word, blob(j), word)
         co = [st for st in j["steps"] if str(st.get("uses", "")).startswith("actions/checkout@")]

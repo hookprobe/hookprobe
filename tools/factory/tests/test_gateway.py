@@ -130,8 +130,10 @@ class Settings(unittest.TestCase):
             src = f.read()
         code = src.split('"""', 2)[2]
         # the environment is read through one helper, for the three settings; nothing else is consulted
-        self.assertEqual(sorted(set(re.findall(r'"(FACTORY_[A-Z_]+)"', code))), sorted(gateway.SETTINGS))
-        self.assertEqual(code.count("os.environ"), 3)                # the default argument of the three entry points
+        # (and, gateway off, the model name for the factory's direct calls: it reaches neither guard)
+        self.assertEqual(sorted(set(re.findall(r'"(FACTORY_[A-Z_]+)"', code))),
+                         sorted(gateway.SETTINGS + (gateway.FACTORY_AGENT_MODEL_ENV,)))
+        self.assertEqual(code.count("os.environ"), 5)                # the default argument of the five entry points
         self.assertEqual(gateway.FREE_SUFFIX, ":free")
         for extra in ({"FACTORY_ALLOW_PAID_MODELS": "1"}, {"FACTORY_MODEL_ALLOWED_BASE_URLS": "https://evil.example/api"}):
             self.assertFalse(gateway.resolve(env(**{gateway.MODEL_ENV: "a/b"}, **extra))["on"])
@@ -238,6 +240,43 @@ class AuthorCall(unittest.TestCase):
             self.assertIn("model gateway", str(cm.exception))
             self.assertNotIn(FAKE_TOKEN, str(cm.exception))
 
+    def test_without_an_api_key_the_subscription_token_is_the_one_credential(self):
+        sub = "-".join(("sk", "sub", "test", "0011223344556677"))
+        _, seen = self.invoke({gateway.SUBSCRIPTION_ENV: sub, "ANTHROPIC_API_KEY": "", "CI": "true"})
+        self.assertEqual(seen["env"][gateway.SUBSCRIPTION_ENV], sub)
+        self.assertNotIn("ANTHROPIC_API_KEY", seen["env"])
+        # with both, the API key alone is handed on
+        _, seen = self.invoke({gateway.SUBSCRIPTION_ENV: sub, "ANTHROPIC_API_KEY": FAKE_KEY, "CI": "true"})
+        self.assertEqual(seen["env"]["ANTHROPIC_API_KEY"], FAKE_KEY)
+        self.assertNotIn(sub, seen["env"].values())
+        # outside CI neither is handed on: the logged-in session is used
+        _, seen = self.invoke({gateway.SUBSCRIPTION_ENV: sub, "ANTHROPIC_API_KEY": FAKE_KEY, "CI": ""})
+        self.assertFalse({sub, FAKE_KEY} & set(seen["env"].values()))
+        # and in gateway mode the subscription token reaches no process
+        _, seen = self.invoke(dict(ON, CI="true", **{gateway.SUBSCRIPTION_ENV: sub}))
+        self.assertNotIn(sub, seen["env"].values())
+        self.assertTrue(run.leaked(["x " + sub], {gateway.SUBSCRIPTION_ENV: sub}))   # the scrub knows it
+
+    def test_the_model_setting_names_the_model_with_the_gateway_off_only(self):
+        _, seen = self.invoke({gateway.FACTORY_AGENT_MODEL_ENV: "sonnet", "CI": "true", "ANTHROPIC_API_KEY": FAKE_KEY})
+        i = seen["cmd"].index("--model")
+        self.assertEqual(seen["cmd"][i + 1], "sonnet")
+        _, seen = self.invoke({gateway.FACTORY_AGENT_MODEL_ENV: "", "CI": "true", "ANTHROPIC_API_KEY": FAKE_KEY})
+        self.assertNotIn("--model", seen["cmd"])                     # unset: the CLI's default
+        _, seen = self.invoke(dict(ON, CI="true", **{gateway.FACTORY_AGENT_MODEL_ENV: "sonnet"}))
+        self.assertNotIn("--model", seen["cmd"])                     # the gateway names the model
+        self.assertEqual(gateway.agent_model("X", {"X": "claude-haiku-5-5"}), ("claude-haiku-5-5", ""))
+        for bad in ("a b", "--dangerously-skip-permissions", "a/b", "x" * 65, "$(id)"):
+            model, why = gateway.agent_model("X", {"X": bad})
+            self.assertEqual(model, "", bad)
+            self.assertIn("X is not a model name", why)
+            self.assertNotIn(bad, why)                               # the value is never repeated
+        self.assertEqual(run.model_route(dict(gateway.OFF))["model"], "cli-default")
+        with patch.dict(os.environ, {gateway.FACTORY_AGENT_MODEL_ENV: "haiku", "CI": "true",
+                                     gateway.SUBSCRIPTION_ENV: "s" * 20, "ANTHROPIC_API_KEY": ""}):
+            r = run.model_route(dict(gateway.OFF))
+        self.assertEqual((r["model"], r["credential_scope"]), ("haiku", "subscription_token"))
+
     def test_a_command_agent_is_given_no_credential_in_either_mode(self):
         seen = {}
 
@@ -331,7 +370,7 @@ class AuthorRun(unittest.TestCase):
 
     def test_the_scrub_covers_both_credentials_in_either_mode(self):
         self.assertEqual(run._safety().CREDENTIAL_ENV,
-                         ("ANTHROPIC_API_KEY", gateway.TOKEN_ENV, "ANTHROPIC_AUTH_TOKEN"))
+                         ("ANTHROPIC_API_KEY", gateway.TOKEN_ENV, "ANTHROPIC_AUTH_TOKEN", gateway.SUBSCRIPTION_ENV))
         both = {"ANTHROPIC_API_KEY": FAKE_KEY, gateway.TOKEN_ENV: FAKE_TOKEN}
         for held in (FAKE_KEY, FAKE_TOKEN):
             self.assertTrue(run.leaked(["x", f"a {held} b"], both))
@@ -569,8 +608,11 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(e["ANTHROPIC_API_KEY"], "${{ secrets.ANTHROPIC_API_KEY }}")
                 self.assertNotIn(gateway.TOKEN_ENV, steps[0]["run"])  # read by the harness from the environment
                 self.assertEqual(job["permissions"], {"contents": "read"})
-                # the job's secrets are the two model credentials and nothing else
-                self.assertEqual(set(re.findall(r"secrets\.(\w+)", b)), {"ANTHROPIC_API_KEY", gateway.TOKEN_ENV})
+                self.assertEqual(e[gateway.SUBSCRIPTION_ENV], "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}")
+                self.assertNotIn(gateway.SUBSCRIPTION_ENV, steps[0]["run"])
+                # the job's secrets are the three model credentials and nothing else
+                self.assertEqual(set(re.findall(r"secrets\.(\w+)", b)),
+                                 {"ANTHROPIC_API_KEY", gateway.TOKEN_ENV, gateway.SUBSCRIPTION_ENV})
 
     def test_the_variables_are_read_by_the_model_jobs_and_the_job_that_decides_and_by_no_other(self):
         for name, deciding in (("factory.yml", "claim"), ("autoheal.yml", "triage")):
@@ -588,9 +630,9 @@ class Workflows(unittest.TestCase):
             for jid in holders:
                 st = doc["jobs"][jid]["steps"][0]
                 self.assertEqual(st["id"], "key")
-                self.assertEqual(st["env"], {"K": "${{ secrets.ANTHROPIC_API_KEY }}", "U": "${{ vars.FACTORY_MODEL_BASE_URL }}",
-                                             "M": "${{ vars.FACTORY_MODEL }}"})
-                self.assertIn('if [ -z "$K$U$M" ]', st["run"])
+                self.assertEqual(st["env"], {"K": "${{ secrets.ANTHROPIC_API_KEY }}", "S": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+                                             "U": "${{ vars.FACTORY_MODEL_BASE_URL }}", "M": "${{ vars.FACTORY_MODEL }}"})
+                self.assertIn('if [ -z "$K$S$U$M" ]', st["run"])
                 self.assertNotIn("${{", st["run"])
                 for var, ok in (({"K": "k"}, "true"), ({"U": "u"}, "true"), ({"M": "m"}, "true"), ({}, "false"),
                                 ({"K": "k", "U": "u", "M": "m"}, "true")):

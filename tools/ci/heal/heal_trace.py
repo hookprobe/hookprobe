@@ -194,8 +194,15 @@ def model_route(gw: dict, env=None) -> dict:
     if not gw.get("on"):
         r.pop("credential_scope", None)
         r.pop("credential_basis", None)
-        if env.get("ANTHROPIC_API_KEY") and (env.get("CI") or env.get("HEAL_USE_API_KEY") == "1"):
-            r["credential_scope"] = "api_key"
+        import gateway   # tools/factory, on the path once _factory_run() has loaded run.py
+        scope = gateway.direct_scope(gateway.direct_credential(env, env.get("HEAL_USE_API_KEY") == "1"))
+        model, _ = gateway.agent_model(gateway.HEAL_AGENT_MODEL_ENV, env)
+        r["model"] = model or env.get("ANTHROPIC_MODEL") or "cli-default"
+        r["model_basis"] = ("the variable HEAL_AGENT_MODEL, given to the CLI as --model" if model else
+                            "not chosen by the harness: the CLI's default model (model.result names the model "
+                            "the CLI reported, when it reported one)")
+        if scope:
+            r["credential_scope"] = scope
         else:
             r["credential_basis"] = "no API key was handed on: the CLI's own local session"
     return r

@@ -52,7 +52,7 @@ import urllib.parse
 # The model credentials a factory or heal job may hold: the API key, the gateway token (tools/factory/gateway.py
 # TOKEN_ENV) and the variable the model process gets in gateway mode. tools/factory/trace.py keeps the same list
 # for its emitter (a test keeps them in step).
-CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN", "ANTHROPIC_AUTH_TOKEN")
+CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 SECRET_MIN = 8          # a shorter value is not treated as a credential (trace.py SECRET_MIN, the same rule)
 B64_MIN = 8             # the shortest base64 run that is searched for (6 bytes of the value)
 _WS = re.compile(r"\s+")

@@ -117,6 +117,21 @@ class Invoke(unittest.TestCase):
             self.assertIn("model gateway", str(cm.exception))
             self.assertNotIn(FAKE_TOKEN, str(cm.exception))
 
+    def test_the_subscription_token_and_the_heal_model_with_the_gateway_off(self):
+        sub = "-".join(("sk", "sub", "test", "0011223344556677"))
+        _, seen = self.invoke({"CLAUDE_CODE_OAUTH_TOKEN": sub, "ANTHROPIC_API_KEY": "", "CI": "true",
+                               "HEAL_AGENT_MODEL": "sonnet"})
+        self.assertEqual(seen["env"]["CLAUDE_CODE_OAUTH_TOKEN"], sub)
+        self.assertNotIn("ANTHROPIC_API_KEY", seen["env"])
+        self.assertEqual(seen["cmd"][seen["cmd"].index("--model") + 1], "sonnet")
+        _, seen = self.invoke({"CLAUDE_CODE_OAUTH_TOKEN": sub, "ANTHROPIC_API_KEY": FAKE_KEY, "CI": "true"})
+        self.assertEqual(seen["env"]["ANTHROPIC_API_KEY"], FAKE_KEY)    # the key first, and then the key alone
+        self.assertNotIn(sub, seen["env"].values())
+        self.assertNotIn("--model", seen["cmd"])
+        _, seen = self.invoke(dict(ON, CI="true", CLAUDE_CODE_OAUTH_TOKEN=sub, HEAL_AGENT_MODEL="sonnet"))
+        self.assertNotIn(sub, seen["env"].values())                     # gateway mode: neither applies
+        self.assertNotIn("--model", seen["cmd"])
+
     def test_a_command_agent_is_given_no_credential(self):
         _, seen = self.invoke(dict(ON, ANTHROPIC_API_KEY=FAKE_KEY, CI="true"), agent="cmd:true")
         self.assertFalse(set(EXPECTED) & set(seen["env"]))
@@ -324,8 +339,9 @@ class Workflow(unittest.TestCase):
             b = json.dumps(job)
             self.assertEqual(b.count("secrets.FACTORY_GATEWAY_TOKEN"), 1 if jid in ("agent", "review") else 0, jid)
             self.assertEqual("secrets.ANTHROPIC_API_KEY" in b, jid in ("agent", "review"), jid)
+            self.assertEqual("secrets.CLAUDE_CODE_OAUTH_TOKEN" in b, jid in ("agent", "review"), jid)
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", json.dumps(self.jobs["agent"]))),
-                         {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})
+                         {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"})
         heal_step = next(st for st in self.jobs["agent"]["steps"] if st.get("id") == "heal")
         self.assertEqual([st.get("id") for st in self.jobs["agent"]["steps"] if "FACTORY_GATEWAY_TOKEN" in json.dumps(st)], ["heal"])
         self.assertNotIn("FACTORY_GATEWAY_TOKEN", heal_step["run"])  # read by heal.py from the environment

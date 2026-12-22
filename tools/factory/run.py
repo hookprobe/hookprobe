@@ -1562,14 +1562,16 @@ def model_route(gw: dict) -> dict:
                 "model": gw["model"], "credential_scope": "gateway",
                 "model_basis": "the repository variable FACTORY_MODEL, given to the CLI for every model role"}
     base = os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-    keyed = bool(os.environ.get("ANTHROPIC_API_KEY")) and bool(os.environ.get("CI") or
-                                                               os.environ.get("FACTORY_USE_API_KEY") == "1")
+    scope = _gateway().direct_scope(_gateway().direct_credential(
+        on_request=os.environ.get("FACTORY_USE_API_KEY") == "1"))
+    chosen = direct_model(gw)[0]
     out = {"provider": "anthropic", "endpoint_host": urllib.parse.urlsplit(base).hostname or "unknown",
-           "model": os.environ.get("ANTHROPIC_MODEL") or "cli-default",
-           "model_basis": "not chosen by the harness: the CLI's default model (model.result names the model the "
+           "model": chosen or os.environ.get("ANTHROPIC_MODEL") or "cli-default",
+           "model_basis": "the variable FACTORY_AGENT_MODEL, given to the CLI as --model" if chosen else
+                          "not chosen by the harness: the CLI's default model (model.result names the model the "
                           "CLI reported, when it reported one)"}
-    if keyed:
-        out["credential_scope"] = "api_key"
+    if scope:
+        out["credential_scope"] = scope
     else:
         out["credential_basis"] = "no API key was handed on: the CLI's own local session"
     return out
@@ -1653,7 +1655,7 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
     with open(prompt_file, encoding="utf-8") as f:
         prompt = f.read()
     cmd = ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--max-budget-usd", budget_usd(),
-           "--allowedTools", t["agent_tools"]]
+           "--allowedTools", t["agent_tools"]] + _gateway().model_flags(direct_model(gw)[0])
     if t.get("agent_deny_tools"):
         cmd += ["--disallowedTools", t["agent_deny_tools"]]
     # The file tools kept in the worktree by settings, not by the prompt (agent_safety: what is and is not covered).
@@ -1684,7 +1686,8 @@ def model_credentials(env: dict) -> dict:
 
       gateway mode on   the gateway environment (gateway.model_env): the token as ANTHROPIC_AUTH_TOKEN and
                         ANTHROPIC_API_KEY present and EMPTY, even when the job also holds an API key;
-      gateway mode off  the API key, as before (in CI, or locally on request).
+      gateway mode off  the API key, or without one the token of a Claude subscription
+                        (CLAUDE_CODE_OAUTH_TOKEN); in CI, or locally on request.
 
     A gateway configuration that is incomplete or not valid raises: the callers check it before they count a
     run, and a model must never be started on the other credential instead."""
@@ -1693,9 +1696,18 @@ def model_credentials(env: dict) -> dict:
         raise RuntimeError(gw["problem"])
     if gw["on"]:
         env.update(_gateway().model_env(gw))
-    elif os.environ.get("ANTHROPIC_API_KEY") and (os.environ.get("CI") or os.environ.get("FACTORY_USE_API_KEY") == "1"):
-        env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+    else:
+        # The API key, else the token of a Claude subscription; in CI, or locally on request.
+        env.update(_gateway().direct_credential(on_request=os.environ.get("FACTORY_USE_API_KEY") == "1"))
     return gw
+
+
+def direct_model(gw: dict) -> tuple:
+    """(model, problem). The model the CLI is asked for when the gateway is off (the variable
+    FACTORY_AGENT_MODEL); "" = the CLI's default. In gateway mode the gateway names the model."""
+    if gw.get("on"):
+        return "", ""
+    return _gateway().agent_model(_gateway().FACTORY_AGENT_MODEL_ENV)
 
 
 INVOKED = [False]   # set the moment an agent process is about to start; survives a later harness error
@@ -1753,6 +1765,8 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     # not valid ends the run `blocked` with no model started. It is never a reason to use the API key instead.
     gateway = _gateway()
     gw = gateway.resolve() if agent == "claude" else dict(gateway.OFF)
+    if not gw["problem"] and agent == "claude" and direct_model(gw)[1]:
+        gw = dict(gw, problem=direct_model(gw)[1])
     if gw["problem"]:
         res.update(state="blocked", reason=public(gw["problem"] + " (no model was started)"))
         return res
@@ -1991,13 +2005,14 @@ def invoke_reviewer(heal, reviewer: str, prompt_file: str, cwd: str, timeout: in
     cost = _cost()
     env = heal.safe_env(FACTORY_PROMPT_FILE=prompt_file)
     if reviewer == "claude":
-        model_credentials(env)   # the API key, or the gateway environment: the same rule as the author's call
+        rgw = model_credentials(env)   # one credential, or the gateway environment: the same rule as the author's call
         if os.environ.get("CLAUDE_CONFIG_DIR"):
             env["CLAUDE_CONFIG_DIR"] = os.environ["CLAUDE_CONFIG_DIR"]
         with open(prompt_file, encoding="utf-8") as f:
             prompt = f.read()
         cmd = (["claude", "-p", prompt] + REVIEW_FLAGS + ["--max-budget-usd", review_budget_usd(),
                                                            "--max-turns", str(REVIEW_MAX_TURNS)] + cost.OUTPUT_FLAGS
+               + _gateway().model_flags(direct_model(rgw)[0])
                # It has no tool; the confinement is there should a CLI ever give it one (agent_safety).
                + _safety().settings_arg(cwd, ROOT))
     elif reviewer.startswith("cmd:"):
@@ -2101,6 +2116,8 @@ def review_patch(patch_path: str, reviewer: str, log_dir: str, build, context=No
         return end("dry_run", f"dry run: review prompt rendered to {prompt_file}, no model started")
     # The optional model gateway, checked before anything is counted (the same rule as run_agent).
     gw = gateway.resolve() if reviewer == "claude" else dict(gateway.OFF)
+    if not gw["problem"] and reviewer == "claude" and direct_model(gw)[1]:
+        gw = dict(gw, problem=direct_model(gw)[1])
     if gw["problem"]:
         return end("blocked", gw["problem"] + " (no model was started; the change was not reviewed and nothing "
                                               "was proposed)")

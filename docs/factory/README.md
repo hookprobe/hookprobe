@@ -304,7 +304,10 @@ What it does not cover:
 
 | Name | Kind | Default | Purpose |
 |---|---|---|---|
-| `ANTHROPIC_API_KEY` | secret | none | The model key (dedicated and spend-limited). Without it, and without a model gateway, a run ends `blocked` and is **not** counted |
+| `ANTHROPIC_API_KEY` | secret | none | The model key (dedicated and spend-limited). Without it, without a subscription token and without a model gateway, a run ends `blocked` and is **not** counted |
+| `CLAUDE_CODE_OAUTH_TOKEN` | secret | none | The token of a Claude subscription (`claude setup-token`, run by the operator). Used only with the gateway off and no `ANTHROPIC_API_KEY`: the model process gets exactly one credential. It is a credential of the operator's own account, so it reaches the model step of the agent and review jobs and nothing else, and the credential scrub covers it |
+| `FACTORY_AGENT_MODEL` | variable | the CLI's default | Gateway off: the model the factory's author and reviewer ask the CLI for (`--model`): an alias such as `haiku` or `sonnet`, or a model id. A value that is not a model name ends the run `blocked` before a model starts |
+| `HEAL_AGENT_MODEL` | variable | the CLI's default | The same for the heal agent (`tools/ci/heal/heal.py`), so heal can run on a different model from the factory's tasks |
 | `FACTORY_GATEWAY_TOKEN`, `FACTORY_MODEL_BASE_URL`, `FACTORY_MODEL` | secret, variable, variable | none | Optional: reach a free model through a gateway instead (see Running on a gateway) |
 | `AUTOFIX_TOKEN` | secret, optional | the workflow token | Lets the draft pull request's own `ci.yml` run. Pull requests opened with the workflow token start no workflows |
 | `FACTORY_MAX_RUNS_PER_MONTH` | variable | 20 | Runs in which a model was started, per calendar month (UTC), across all types. At the cap a run ends `blocked` |
@@ -320,6 +323,18 @@ it ends: runs on different issues that start at the same moment can pass the cap
 
 The repository setting "Allow GitHub Actions to create and approve pull requests" must be on, or
 `AUTOFIX_TOKEN` must be set, for the draft pull request to open.
+
+### Running on a Claude subscription (no API key)
+
+Locally nothing is needed: a run uses the logged-in Claude Code session, and `FACTORY_AGENT_MODEL` /
+`HEAL_AGENT_MODEL` in the shell choose the model for that run:
+
+    FACTORY_AGENT_MODEL=haiku tools/factory/run.py agent --type cleanup --issue-file issue.json --run-gates
+
+In GitHub: the operator runs `claude setup-token`, stores the result as the secret `CLAUDE_CODE_OAUTH_TOKEN`,
+leaves `ANTHROPIC_API_KEY` unset and unsets the two gateway variables. The CLI still reports an estimated dollar
+cost for each run; it is recorded as `estimated` and counts against the dollar caps, although a subscription is
+not billed per token. The subscription's own usage limits apply and are shared with the operator's sessions.
 
 ### Running on a gateway (OpenRouter free model)
 

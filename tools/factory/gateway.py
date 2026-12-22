@@ -89,6 +89,17 @@ FAILED = "the model gateway refused the request or the model failed"
 
 OFF = {"on": False, "problem": "", "base_url": "", "model": "", "token": ""}
 
+# Gateway OFF. The model is reached directly, with exactly one credential: the API key, or the token of a Claude
+# subscription (`claude setup-token`), which the CLI reads from this variable. Neither is sent anywhere but to
+# the CLI's own endpoint.
+API_KEY_ENV = "ANTHROPIC_API_KEY"
+SUBSCRIPTION_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+# Optional: the model the CLI is asked for when the gateway is off (an alias such as `sonnet` or `haiku`, or a
+# model id). One setting for the factory's calls and one for the heal agent. Unset: the CLI's default model.
+FACTORY_AGENT_MODEL_ENV = "FACTORY_AGENT_MODEL"
+HEAL_AGENT_MODEL_ENV = "HEAL_AGENT_MODEL"
+AGENT_MODEL_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
 
 def _value(env, name: str) -> str:
     v = env.get(name)
@@ -167,6 +178,42 @@ def model_env(cfg: dict) -> dict:
     env.update({k: cfg["model"] for k in MODEL_VARS})
     env.update({k: "1" for k in SWITCHES})
     return env
+
+
+def direct_credential(env=None, on_request: bool = False) -> dict:
+    """Gateway off: {variable: value} for the model process, at most ONE entry. The API key when it is set, else
+    the subscription token; both only in CI or when `on_request` (a stray credential in a dev shell must not
+    outrank the logged-in session). Empty: the CLI's own local session is used."""
+    env = os.environ if env is None else env
+    if not (_value(env, "CI") or on_request):
+        return {}
+    for name in (API_KEY_ENV, SUBSCRIPTION_ENV):
+        if _value(env, name):
+            return {name: _value(env, name)}
+    return {}
+
+
+def direct_scope(cred: dict) -> str:
+    """The credential scope a trace names for direct_credential()'s result. Never the credential."""
+    return "api_key" if API_KEY_ENV in cred else "subscription_token" if SUBSCRIPTION_ENV in cred else ""
+
+
+def agent_model(name: str, env=None) -> tuple:
+    """(model, problem) for the setting `name` (FACTORY_AGENT_MODEL_ENV or HEAL_AGENT_MODEL_ENV). ("", "") when
+    it is unset: the CLI's default. A value that is not a model name is a problem and no model is started."""
+    env = os.environ if env is None else env
+    v = _value(env, name)
+    if not v:
+        return "", ""
+    if not AGENT_MODEL_RX.fullmatch(v):
+        return "", (f"the model setting is refused: the variable {name} is not a model name (letters, digits and "
+                    ". _ - only, starting with a letter or digit, at most 64 characters)")
+    return v, ""
+
+
+def model_flags(model: str) -> list:
+    """The CLI option that names the model; nothing when the CLI's default is used."""
+    return ["--model", model] if model else []
 
 
 def failed_reason(rc, subtype: str = "", tail: str = "") -> str:

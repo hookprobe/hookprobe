@@ -697,8 +697,8 @@ class WorkflowTrace(unittest.TestCase):
                                  "propose": {"contents": "write", "pull-requests": "write"},
                                  "record": {"contents": "read", "issues": "write"}})
         secrets = {jid: sorted(set(re.findall(r"secrets\.(\w+)", json.dumps(job)))) for jid, job in self.jobs.items()}
-        self.assertEqual(secrets, {"claim": [], "agent": ["ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"], "judge": [], "regate": [],
-                                   "review": ["ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"], "propose": ["AUTOFIX_TOKEN"],
+        self.assertEqual(secrets, {"claim": [], "agent": ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"], "judge": [], "regate": [],
+                                   "review": ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"], "propose": ["AUTOFIX_TOKEN"],
                                    "record": []})
 
     def test_the_docs_say_how_to_read_a_trace_and_what_is_unverified(self):
