@@ -17,6 +17,9 @@ path = "src/lib.rs"
 [features]
 # A simulated disk with power loss, for the crash harness (host only; uses std).
 sim = []
+# For this crate's tests: every store holds changes to its tree (`Fs::keep_changes`) without being asked, so the
+# whole suite, the crash harness included, runs with them held: `cargo test --features hold`.
+hold = []
 
 [dependencies]
 sha2 = { version = "0.10.9", default-features = false }

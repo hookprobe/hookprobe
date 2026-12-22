@@ -27,7 +27,7 @@ pub(crate) fn entry(node: &Block, i: usize) -> Ptr {
     Ptr::get(node.get(i * Ptr::BYTES..(i + 1) * Ptr::BYTES).unwrap_or(&[]))
 }
 
-fn key_ok(key: u64) -> Result<(), FsError> {
+pub(crate) fn key_ok(key: u64) -> Result<(), FsError> {
     if key >> KEY_BITS == 0 {
         Ok(())
     } else {
@@ -49,10 +49,39 @@ pub fn lookup<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, key: u64) ->
     Ok(p)
 }
 
+/// One change to the tree that is not in it yet: `value` under `key` ([`Ptr::NONE`] removes the key).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub(crate) key: u64,
+    pub(crate) value: Ptr,
+}
+
+impl Default for Change {
+    fn default() -> Self {
+        Self { key: 0, value: Ptr::NONE }
+    }
+}
+
+/// Blocks one path of the tree takes: two copies of a node at every level.
+pub const PATH_BLOCKS: usize = 2 * LEVELS as usize;
+
 /// The tree `top` with `value` stored under `key` (a `value` of [`Ptr::NONE`] removes the key): the pointer to
 /// its new top. Every node on the path is written anew, in two copies; nothing that `top` names is touched.
 pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>, top: Ptr, key: u64, value: Ptr) -> Result<Ptr, FsError> {
-    key_ok(key)?;
+    update_group(dev, node, space, top, &[Change { key, value }], None)
+}
+
+/// The tree `top` with every change of `changes` made: the pointer to its new top. The keys must all lie under one
+/// bottom node (the same `key >> BITS`), so one path is written, as for one key. `blocks`: where the path goes,
+/// bottom node first, if the caller took the blocks before; otherwise they are taken here.
+pub(crate) fn update_group<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>, top: Ptr, changes: &[Change], blocks: Option<&[u64; PATH_BLOCKS]>) -> Result<Ptr, FsError> {
+    let key = changes.first().ok_or(FsError::Key)?.key;
+    for c in changes {
+        key_ok(c.key)?;
+        if c.key >> BITS != key >> BITS {
+            return Err(FsError::Key);
+        }
+    }
     // The nodes on the key's path today, top first ([`Ptr::NONE`] below the point where the path ends).
     let mut path = [Ptr::NONE; LEVELS as usize];
     let mut p = top;
@@ -66,8 +95,8 @@ pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>,
         read_checked(dev, p, node)?;
         p = entry(node, index(key, level));
     }
-    // Bottom up: each node with its one entry replaced, in two new blocks.
-    let mut child = value;
+    // Bottom up: each node with its entries replaced, in two new blocks.
+    let mut child = Ptr::NONE;
     for level in 0..LEVELS {
         let old = path.get(level as usize).copied().unwrap_or(Ptr::NONE);
         space.note_ptr(old, -1);
@@ -76,11 +105,23 @@ pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>,
         } else {
             read_checked(dev, old, node)?;
         }
-        let i = index(key, level);
-        if let Some(e) = node.get_mut(i * Ptr::BYTES..(i + 1) * Ptr::BYTES) {
-            child.put(e);
+        if level == 0 {
+            for c in changes {
+                let i = index(c.key, 0);
+                if let Some(e) = node.get_mut(i * Ptr::BYTES..(i + 1) * Ptr::BYTES) {
+                    c.value.put(e);
+                }
+            }
+        } else {
+            let i = index(key, level);
+            if let Some(e) = node.get_mut(i * Ptr::BYTES..(i + 1) * Ptr::BYTES) {
+                child.put(e);
+            }
         }
-        let (a, b) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
+        let (a, b) = match blocks {
+            Some(t) => (t.get(2 * level as usize).copied().ok_or(FsError::Full)?, t.get(2 * level as usize + 1).copied().ok_or(FsError::Full)?),
+            None => (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?),
+        };
         dev.write(a, node)?;
         dev.write(b, node)?;
         child = Ptr { a, b, sum: sum_in(META, node) };

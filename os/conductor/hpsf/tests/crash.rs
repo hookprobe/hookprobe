@@ -87,7 +87,7 @@ static MAP_MOUNTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write() {
-    harness(false, false);
+    harness(false, false, false);
 }
 
 /// The same with an allocation ledger (`hpsf::ledger`): a reclaim then frees what died without walking, on a store
@@ -95,17 +95,27 @@ fn every_short_sequence_survives_a_cut_at_every_write() {
 /// sequence, and the cut that mounts an older root finds it damaged.
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write_with_the_ledger() {
-    harness(true, false);
+    harness(true, false, false);
 }
 
 /// The same with the allocation map and the ledger (`hpsf::map`, ADR 0079 amendment 1): every disk after every
 /// cut mounts from its map where the root has one, and that mount must keep every block a full walk keeps.
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write_with_the_map() {
-    harness(true, true);
+    harness(true, true, false);
 }
 
-fn harness(ledger: bool, map: bool) {
+/// The same with changes to the tree held (`Fs::keep_changes`): keys 1 and 2 lie under one bottom node and share a
+/// path, the third key lies under another, so a sequence holds changes, writes them for a change elsewhere, and
+/// writes them in a commit. With the ledger and the map, whose frees and mounts would show a path written where
+/// a root still reads.
+#[test]
+fn every_short_sequence_survives_a_cut_at_every_write_with_changes_held() {
+    harness(true, true, true);
+    harness(false, false, true);
+}
+
+fn harness(ledger: bool, map: bool, hold: bool) {
     // The store every sequence starts from: key 0 committed with fill 100 (with the ledger, ten times, so every
     // slot of the ring holds a root).
     let mut base = Ram::new(DISK);
@@ -156,8 +166,12 @@ fn harness(ledger: bool, map: bool) {
         let mut scratch = [[0u8; BLOCK]; 3];
         let mut leaves = vec![0u64; hpsf::map::words(DISK as u64)];
         let mut bufs = vec![[0u8; BLOCK]; hpsf::map::buffers(DISK as u64)];
+        let mut changes = [hpsf::tree::Change::default(); 8];
         let mut fs = Fs::mount(Recorder::new(base.clone()), &mut bitmap, &mut node).unwrap();
         assert_eq!(fs.mounted_from_map(), map);
+        if hold {
+            fs.keep_changes(&mut changes);
+        }
         if ledger {
             // On from a walk (or from the map's dead list): nothing changed yet, so it writes nothing.
             fs.keep_ledger(&mut events, &mut dead, &mut scratch);
@@ -248,7 +262,7 @@ fn harness(ledger: bool, map: bool) {
         }
     }
     let from_map = MAP_MOUNTS.load(std::sync::atomic::Ordering::Relaxed);
-    println!("crash harness (ledger {ledger}, map {map}): {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight; {from_map} mounts from a map checked against the walk (all runs so far)", sequences.len());
+    println!("crash harness (ledger {ledger}, map {map}, changes held {hold}): {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight; {from_map} mounts from a map checked against the walk (all runs so far)", sequences.len());
     assert!(in_flight_seen > 0 && older_seen > 0);
     if map {
         assert!(from_map > 0);

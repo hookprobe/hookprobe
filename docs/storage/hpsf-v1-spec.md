@@ -197,6 +197,39 @@ As built (`hpsf::scrub`, `Fs::scrub`):
 
 If power is lost before step 4 completes, the volume holds either this commit or the previous one, whole.
 
+### 7a. What a change writes, and changes held (2026-12-22)
+
+A change to the tree writes its path: six nodes in two copies, twelve blocks, at once. A put of one block is
+therefore 13 block writes, and the eleven nodes a later change under the same path replaces were written for
+nothing. On the CM5's eMMC a block write takes about 4 ms (the kernel's `[P-stor-lat]`, 2026-12-21), so a
+one-block put took 52 ms.
+
+With `Fs::keep_changes` the store holds changes whose keys lie under one bottom node of the tree (128 keys)
+and writes their path once:
+
+- when a change under another bottom node comes, or the memory given is full;
+- before the tree is read as a whole (a listing, a range cleared, a snapshot, a replication pass);
+- in every commit, before step 1's flush.
+
+A read of one key sees a held change. The twelve blocks of the path are taken when the first change is held,
+so a full volume says so at the change and a commit never asks for them. If an operation is undone
+(`Fs::run`), the held changes are put back as they were. A survey of an open store keeps what held changes
+name. Nothing on the device differs in form: a volume written with changes held is read by a store without.
+
+No operation writes more blocks than before, except one that only read the tree as a whole or a commit: these
+may write the path held (twelve blocks).
+
+Counted on a simulated disk (`hpsf/tests/writes.rs`):
+
+| | A path for every change | Changes held |
+|---|---|---|
+| 48 one-block puts under one node, and their commit | 625 writes | 73 |
+| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 783 writes | 399 |
+
+Of the 399, 256 are the data, 64 are the chunks' records (two for each chunk, in two copies) and 79 are
+paths and the object's record. Not measured on a device. The kernel's storage service does not hold changes
+until it gives the memory.
+
 ## 8. Mount and recovery
 
 1. Read every root slot; keep those that are whole.
