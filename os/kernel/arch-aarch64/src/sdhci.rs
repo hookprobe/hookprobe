@@ -420,3 +420,27 @@ impl Host {
         (self.r32(CAPS) >> 8) & 0xFF
     }
 }
+
+/// Bench `emmc-wmulti`: a multi-block WRITE (CMD25) for the storage volume, the mirror of the CMD18 read above.
+/// Never in a shipping image: there CMD24 stays the only write command.
+#[cfg(feature = "emmc-wmulti")]
+impl Host {
+    /// Arm a multi-block WRITE with the controller's auto-CMD12 stop (READ clear).
+    pub fn set_xfer_write_multi(&self) {
+        self.w16(CMD_XFER, XM_BLKCNT_EN | XM_MULTI | XM_ACMD12);
+    }
+
+    /// PIO write of `data.len() / 512` blocks after CMD25: BUF_WR_RDY is acknowledged (W1C) before each block is
+    /// pushed, so the next wait sees the next block; then XFER_DONE, raised after the auto-CMD12 and the card's
+    /// busy (the blocks are programmed).
+    pub fn pio_out_blocks(&self, data: &[u8]) -> Result<(), BlkErr> {
+        for blk in data.chunks_exact(512) {
+            self.wait_int(INT_BUF_WR_RDY, 1_000_000, BlkErr::DataTimeout)?;
+            self.w32(INT_STATUS, INT_BUF_WR_RDY);
+            for w in blk.chunks_exact(4) {
+                self.w32(BUF_DATA, u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+            }
+        }
+        self.wait_int(INT_XFER_DONE, 2_000_000, BlkErr::DataTimeout)
+    }
+}

@@ -430,6 +430,8 @@ heatrow = ["modeltwo", "soctemp"]
 walkrow = ["enginepair", "prof", "soctemp", "storsvc", "arch-aarch64/p15-write"]
 # Bench (CM5): [P-stor-lat], each storage command on the eMMC storage volume timed (in place of [P-stor-emmc]).
 storlat = ["storsvc"]
+# Bench (CM5): a 4 KiB block of the eMMC storage volume in one CMD25 (was eight CMD24); measured by [P-stor-lat].
+stormulti = ["storsvc", "arch-aarch64/emmc-wmulti"]
 # BENCH ONLY (Conductor, sync note 2026-12-07 00:50): the engine image and the gate goldens built with the Conductor's
 # experimental 15-bit attention scores, for one timing row. It changes the numbers of both matrix products.
 attn15 = ["modelreal"]

@@ -1084,3 +1084,31 @@ impl Emmc {
         self.model.armed()
     }
 }
+
+/// Bench `emmc-wmulti` (the Conductor's reading of `[P-stor-lat]`, 2026-12-22: one 4 KiB block was eight CMD24
+/// writes, each with its own busy): a run of sectors inside the admitted storage volume in ONE CMD25, one busy.
+/// The gate is the storage volume's alone (`admit_store`): the whole run must lie inside it, and no other region
+/// (slot, DataVolume, keystore, BootConfig, model) is reachable here. Never in a shipping image: there CMD24 stays
+/// the only write command. Still no CMD6 / CMD23 / CMD38 / CMD42; the stop is the controller's auto-CMD12.
+#[cfg(all(feature = "emmc-wmulti", feature = "storvol", feature = "p15-write"))]
+impl Emmc {
+    /// Write `data` (a whole number of 512-byte sectors, at most 128) at `lba`.
+    pub fn write_store_run(&mut self, lba: u64, data: &[u8]) -> Result<(), BlockErr> {
+        const CMD25_WRITE_MULTIPLE: u16 = 25;
+        let n = (data.len() / 512) as u64;
+        if n == 0 || data.len() % 512 != 0 || n > 128 {
+            return Err(BlockErr::OutOfRange);
+        }
+        match self.stor {
+            Some((lo, hi)) if lba >= lo && lba.checked_add(n).is_some_and(|e| e <= hi && e <= self.sec_count) => {}
+            _ => return Err(BlockErr::WriteRefused),
+        }
+        if !self.sector_addr {
+            return Err(BlockErr::WriteRefused);
+        }
+        self.host.set_block(512, n as u16);
+        self.host.set_xfer_write_multi();
+        self.host.cmd(CMD25_WRITE_MULTIPLE, lba as u32, Resp::R1, true).map_err(|_| BlockErr::Io)?;
+        self.host.pio_out_blocks(data).map_err(|_| BlockErr::Io)
+    }
+}

@@ -2358,10 +2358,15 @@ impl Volume for EmmcVol {
         if n >= self.blocks {
             return Err(VolErr::Refused);
         }
-        let mut sec = [0u8; 512];
-        for (i, c) in data.chunks_exact(512).enumerate() {
-            sec.copy_from_slice(c);
-            hal::BlockDev::write_block(&mut self.dev, self.first + n * 8 + i as u64, &sec).map_err(Self::err)?;
+        #[cfg(feature = "stormulti")]
+        self.dev.write_store_run(self.first + n * 8, &data[..]).map_err(Self::err)?;
+        #[cfg(not(feature = "stormulti"))]
+        {
+            let mut sec = [0u8; 512];
+            for (i, c) in data.chunks_exact(512).enumerate() {
+                sec.copy_from_slice(c);
+                hal::BlockDev::write_block(&mut self.dev, self.first + n * 8 + i as u64, &sec).map_err(Self::err)?;
+            }
         }
         self.writes += 1;
         Ok(())
@@ -3216,6 +3221,15 @@ pub fn lat_row() -> bool {
     host().budget_us = BUDGET_US;
     let _ = engine_ask(&mut vol, b"P", NOW);
     let mut ok = true;
+    // What an earlier boot of this row committed must still be there (a power cut between the boots makes this the
+    // proof that the writes reached the medium): every block of its fill is read back before the volume is formatted.
+    let before = engine_ask(&mut vol, b"a", NOW);
+    if before.0 == b'a' && before.1 == 0 {
+        let held = (0..KEYS).filter(|&n| engine_ask(&mut vol, &engine_key(b'g', n, 0), NOW).2 == [1, (n & 0xFF) | 1, 1, 0]).count();
+        arch_aarch64::_print(format_args!("   [stor-lat] the volume opened at generation {}: {} of {} blocks of an earlier boot's fill read back before the format\n", before.2[0], held, KEYS));
+    } else {
+        arch_aarch64::_print(format_args!("   [stor-lat] no store on the volume before the format (answer {})\n", before.1));
+    }
     let mut timed = |vol: &mut EmmcVol, i: usize, pl: &[u8], k: &mut [(u32, u64, u64); 5]| -> Ans {
         let t = tick();
         let a = engine_ask(vol, pl, NOW);
@@ -3254,8 +3268,8 @@ pub fn lat_row() -> bool {
     for (x, n) in k.iter().zip(names) {
         arch_aarch64::_print(format_args!("   [stor-lat] {}: {} commands, average {} us, worst {} us\n", n, x.0, x.1 / u64::from(x.0.max(1)), x.2));
     }
-    arch_aarch64::_print(format_args!(" [P-stor-lat] {} — each storage command on the eMMC storage volume (cache off, CMD13 settle) timed from request to answer: the longest {} us ({}); fill of {} blocks: {} writes, {} flushes confirmed; a whole walk (reclaim + {} reads) worst {} ms; every block read back={}\n",
-        if ok { "PASS" } else { "FAIL" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
+    arch_aarch64::_print(format_args!(" [P-stor-lat] {} — each storage command on the eMMC storage volume (cache off, CMD13 settle; a block written as {}) timed from request to answer: the longest {} us ({}); fill of {} blocks: {} writes, {} flushes confirmed; a whole walk (reclaim + {} reads) worst {} ms; every block read back={}\n",
+        if ok { "PASS" } else { "FAIL" }, if cfg!(feature = "stormulti") { "one CMD25 of 8 sectors" } else { "eight CMD24" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
     ok
 }
 
