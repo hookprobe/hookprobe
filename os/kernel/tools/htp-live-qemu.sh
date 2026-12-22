@@ -10,6 +10,8 @@
 # storage command is answered; the owner removes
 # the device while it holds a session: CLOSE reason 1; its key opens no session afterwards.
 #   tools/htp-live-qemu.sh          (from os/kernel; exit 0 = PASS)
+# Step 4b runs the Conductor's storage client (os/conductor/hsp-measure) through the session: 1 MiB stored, read back,
+# compared, deleted. HTP_LIVE_HSP_MIB sets the size, HTP_LIVE_NO_HSP=1 leaves the step out.
 # The mcserve flavour embeds the Mission Control UI: build it first, or point HEQK_UI_DIST at a built dist.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -27,6 +29,13 @@ cargo build -p kernel --features mcserve,htpstor,htplive >"$RUN/build.log" 2>&1 
 PROBE_T="${HTP_PROBE_TARGET_DIR:-$PWD/$CARGO_TARGET_DIR/htp-probe}"
 (cd "$ROOT/tools/build/htp-probe" && CARGO_TARGET_DIR="$PROBE_T" cargo +stable build --release -q) >"$RUN/probe.log" 2>&1 || { tail -20 "$RUN/probe.log"; exit 2; }
 P="$PROBE_T/release/htp-probe"
+# The Conductor's own client for the storage transport (os/conductor/hsp-measure), by path and unchanged: one
+# object stored through the session, read back and compared. HTP_LIVE_NO_HSP=1 leaves this step out.
+M=""; if [ "${HTP_LIVE_NO_HSP:-0}" != 1 ]; then
+  MEAS_T="${HSP_MEASURE_TARGET_DIR:-$PWD/$CARGO_TARGET_DIR/hsp-measure}"
+  (cd "$ROOT/os/conductor" && CARGO_TARGET_DIR="$MEAS_T" cargo +stable build --release --locked -q -p hsp-measure) >"$RUN/meas.log" 2>&1 || { tail -20 "$RUN/meas.log"; exit 2; }
+  M="$MEAS_T/release/hsp-measure"
+fi
 echo "[2] a boot disk with an owner key, then QEMU (host udp :$UDP -> guest :7654, tcp :$HTTP -> :80)"
 TOKEN="E2E$(python3 -I -c 'import secrets;print(secrets.token_hex(12))')"
 DISK="$RUN/disk.img"; PART="$RUN/part.img"
@@ -79,6 +88,13 @@ devices | jget "d['storage'] is True" | grep -q True && [ "$(curl -s -m 10 $C "$
 "$P" ping --node "127.0.0.1:$UDP" --key-file "$KEY" --wait 15 --command >"$RUN/ping2.out" 2>&1; RC=$?
 grep -q "^ANSWER [0-9]* bytes" "$RUN/ping2.out" && grep -q "^RESULT open" "$RUN/ping2.out" && ! grep -q "^WAIT" "$RUN/ping2.out" && [ "$RC" = 0 ] \
   && ok "the confirmed device: session open, no WAIT, a storage command answered ($(grep '^ANSWER' "$RUN/ping2.out"))" || { bad "ping after confirm (rc $RC)"; sed 's/^/      /' "$RUN/ping2.out"; }
+if [ -n "$M" ]; then
+  echo "[4b] one object through the session with the Conductor's client (hsp-measure, ${HTP_LIVE_HSP_MIB:-1} MiB)"
+  "$M" --node "127.0.0.1:$UDP" --key-file "$KEY" --mib "${HTP_LIVE_HSP_MIB:-1}" --wait 60 >"$RUN/meas.out" 2>&1; RC=$?
+  sed 's/^/      /' "$RUN/meas.out" | cut -c1-200
+  [ "$RC" = 0 ] && ok "hsp-measure stored the object, read every byte back and deleted it" || bad "hsp-measure (rc $RC)"
+  devices | jget "len(d['confirmed'])==1" | grep -q True && ok "the device is still confirmed after the transfer" || bad "list after the transfer: $(devices)"
+fi
 echo "[5] the owner removes it while it holds a session"
 "$P" ping --node "127.0.0.1:$UDP" --key-file "$KEY" --wait 12 --stay >"$RUN/ping3.out" 2>&1 &
 PP=$!
