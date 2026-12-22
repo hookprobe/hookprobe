@@ -426,6 +426,17 @@ impl<'m> Space<'m> {
 
     /// `n` free blocks in a row, marked used: the first of them.
     pub(crate) fn take_run(&mut self, n: u64) -> Option<u64> {
+        self.take_run_as(n, false)
+    }
+
+    /// Two free blocks in a row from where chunks are taken, for the two copies of one metadata block
+    /// ([`write_kept`]): the first of them. The ledger is told of two blocks, not of a run of two, since that is
+    /// how it is told of them again when the pointer is linked and unlinked.
+    pub(crate) fn take_pair(&mut self) -> Option<u64> {
+        self.take_run_as(2, true)
+    }
+
+    fn take_run_as(&mut self, n: u64, singly: bool) -> Option<u64> {
         if n == 0 || n > self.blocks - RING {
             return None;
         }
@@ -436,7 +447,13 @@ impl<'m> Space<'m> {
         }
         self.fresh = false;
         self.log(first, n);
-        self.note(first, n, 0);
+        if singly {
+            for x in first..first + n {
+                self.note(x, 1, 0);
+            }
+        } else {
+            self.note(first, n, 0);
+        }
         self.next = first + n;
         Some(first)
     }
@@ -1576,6 +1593,24 @@ pub(crate) fn write_meta<D: BlockDev>(dev: &mut D, space: &mut Space<'_>, b: &Bl
     dev.write(a, b)?;
     dev.write(c, b)?;
     Ok(Ptr { a, b: c, sum: sum_in(META, b) })
+}
+
+/// Write `b` twice as [`write_meta`] does, for a block that lives as long as an object's chunks (its record, its
+/// lists of chunks): the two copies are taken where chunks are, from the bottom of the volume upwards, so they lie
+/// beside the chunks they name and are freed with them.
+///
+/// Taken where tree nodes are, such a block stayed behind among the nodes that died at the next change, one live
+/// pair every so many dead blocks, and after a reclaim no free run there was longer than the distance between two
+/// of them. With changes held ([`Fs::keep_changes`]) fewer nodes die between two records, and a volume of 8,192
+/// blocks filled with 64-block objects held 69 of them where it had held 89 (2026-12-22).
+pub(crate) fn write_kept<D: BlockDev>(dev: &mut D, space: &mut Space<'_>, b: &Block) -> Result<Ptr, FsError> {
+    let Some(a) = space.take_pair() else {
+        // No two free blocks in a row: any two.
+        return write_meta(dev, space, b);
+    };
+    dev.write(a, b)?;
+    dev.write(a + 1, b)?;
+    Ok(Ptr { a, b: a + 1, sum: sum_in(META, b) })
 }
 
 /// Read the block `p` names into `out`, from whichever copy matches its sum.

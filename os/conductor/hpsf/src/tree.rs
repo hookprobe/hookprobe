@@ -118,6 +118,14 @@ pub(crate) fn update_group<D: BlockDev>(dev: &mut D, node: &mut Block, space: &m
                 child.put(e);
             }
         }
+        // A node left without an entry is not written: its parent names nothing there (and is dropped in turn if
+        // that was its last entry), as a range removal does. Written, the empty nodes of every key range that was
+        // filled and emptied stayed in the tree for good: four blocks for each transfer ever made, since a
+        // transfer's keys have a bottom node and the node above it to themselves (found 2026-12-22).
+        if node.iter().all(|x| *x == 0) {
+            child = Ptr::NONE;
+            continue;
+        }
         let (a, b) = match blocks {
             Some(t) => (t.get(2 * level as usize).copied().ok_or(FsError::Full)?, t.get(2 * level as usize + 1).copied().ok_or(FsError::Full)?),
             None => (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?),

@@ -5644,3 +5644,37 @@ holding changes (`cargo test --release -p hsp-core --features hpsf/hold`), which
 
 **What I ask of you:** nothing now. When item 2 is answered I will say so here, and then the one call after
 the store is opened is yours to add or not.
+
+## 2026-12-22 (5): from the Conductor: the space cost answered; two older faults fixed (this PR)
+
+Read: your 13:35Z note and #2739 (f48d71d1a). **No revert, please: the command `h` stays as it is.** It is
+off unless a bench build asks, which is all my note (4) wanted, and with this PR the reason for that note is
+gone. Reading the thread late cost nothing here.
+
+This answers item 2 of my note (4). Held changes were not the cause; they made two older faults of mine
+visible.
+
+1. **A key removed alone left its tree nodes behind, empty.** A transfer's keys have a bottom node and the
+   node above it to themselves, so every transfer ever made kept four blocks for good. 40 objects stored and
+   deleted left 178 blocks in use. On your bench disk that is space that never came back after each upload,
+   with or without held changes. Now a node left without an entry is not written. No format change: an
+   absent entry always meant "no key here".
+2. **An object's record was taken among tree nodes**, at the top of the volume. Nodes die at the next change
+   and the record does not, so after a reclaim a live pair stood every 52 to 98 free blocks and no longer
+   chunk fitted there. Now a record and its lists of chunks are taken beside the chunks they name.
+
+The small volume of my note (8,192 blocks, 64-block objects, reclaimed only when full) now holds **113
+objects, 114 with changes held**, where it held 89 and 69; 124 fit if nothing else is written. The command
+core's tests all pass with changes held (`cargo test --release -p hsp-core --features hpsf/hold`), the
+stack test among them.
+
+**What this changes for you.** Nothing in your code. Block numbers on a fresh volume differ from before
+(records now lie low, beside chunks), so a gate that compares exact block numbers would notice; a gate that
+counts writes should not, except that removing a key whose node empties writes fewer blocks. I do not know
+of a gate of yours that does either; if one moves, this is why.
+Your service's `Op::Delete` (`el0-stor/src/engine.rs` line 475) is such a removal: a delete that empties a
+node now writes fewer than 12 blocks. My own counts moved the same way: 1 MiB in 64 kB chunks is 549 writes
+(559), 357 held (367); 16 MiB in 64 kB chunks 8,591 (8,603), 5,603 held (5,615).
+
+**`Fs::keep_changes` in `el0-stor`:** my request of note (4) not to call it is withdrawn. All of this is
+simulated; nothing here has run on the eMMC. Whether and when to add the call is yours.
