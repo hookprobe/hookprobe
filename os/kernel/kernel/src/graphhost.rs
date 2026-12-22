@@ -347,17 +347,21 @@ pub fn forget() -> Option<u32> {
 
 /// ADR 0089 D2 as decided 2026-12-22 (#2742): an edge's confidence is NOT stored (the 16-byte edge is full). It is
 /// a fixed value for the edge's kind, added here where the edge is served. Per mille. PROPOSED values, by what
-/// each kind rests on, not measured:
+/// each kind rests on; only `answered` is measured:
 /// - `asked`, `tcp`: one packet the data plane saw from a station bound to its lease (a DNS question, a SYN).
 /// - `udp`: one datagram; no handshake stands behind it.
 /// - `many-tcp`, `many-udp`: a fold of sightings of the kind above; no stronger and no weaker than one of them.
-/// - `answered`: the weakest. It joins a name to an address through the answer memory (shared addresses, a
-///   memory of 24 h), so the address may serve other names too.
+/// - `answered`: the weakest, and the one value that is MEASURED (K-NIR, 2026-12-22, pre-registered, on the 20-day
+///   recording): it joins a name to an address through the answer memory, and 3,361 of 3,666 joins (device,
+///   address, name) named the service the connection itself said (TLS server name or HTTP Host): 0.917. The
+///   errors are shared addresses (a delivery network's own name, another name of the same owner). The
+///   pre-registered rule gives 900. 850 is served: the recording is 2016 traffic, shared front ends are more
+///   common now, and its one modern laptop measured 0.711. A judgement below the rule's figure, stated as one.
 pub const fn confidence(kind: Kind) -> u16 {
     match kind {
         Kind::Asked | Kind::Tcp | Kind::ManyTcp => 950,
         Kind::Udp | Kind::ManyUdp => 900,
-        Kind::Answered => 600,
+        Kind::Answered => 850,
     }
 }
 
@@ -464,7 +468,7 @@ pub fn selftest() -> bool {
         let mut jw = crate::mcstate::JsonBuf::new(&mut wb);
         render_walk(&mut jw, 1);
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
-        t.matches("\"class\":\"observed\"").count() == 3 && t.matches("\"confidence_permille\":").count() == 3 && t.contains("\"kind\":\"answered\",\"class\":\"observed\",\"confidence_permille\":600")
+        t.matches("\"class\":\"observed\"").count() == 3 && t.matches("\"confidence_permille\":").count() == 3 && t.contains("\"kind\":\"answered\",\"class\":\"observed\",\"confidence_permille\":850")
             && t.contains("\"hop\":\"named_asked\"") && t.ends_with("\"total\":3,\"served\":3,\"complete\":true}")
     };
     // 4. a bad record among good ones: the good one applied, the bad one counted, ST_BAD_INPUT
