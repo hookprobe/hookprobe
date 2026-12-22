@@ -429,7 +429,9 @@ a finding about the network, not a silent gap.
 6. **On the CM5 since 2026-12-21 (HomePods, bench, #2723, #2729):** heqk hosts the server and feeds it from
    real Wi-Fi traffic. One client, 5 minutes: 1,229 events delivered, 0 dropped, 0 malformed, 0 answers
    unused; worst excursion 97 µs of a 5 ms budget; no TCP or UDP throughput difference outside the spread
-   of the runs (two and three runs, one flow, one client). Not run on metal: the hourly sweep, slot reuse,
+   of the runs (two and three runs, one flow, one client). The UDP runs were capped at about 42 Mbit/s by the
+   AP's own flood rule 132, not by the link, so they do not show the feed's cost at the link's rate; that
+   needs a two-way UDP run. Not run on metal: the hourly sweep, slot reuse,
    many clients or many flows at once.
 
 ## State of the work against D10's gates (2026-12-20)
