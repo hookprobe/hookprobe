@@ -276,6 +276,10 @@ class AuthorCall(unittest.TestCase):
                                      gateway.SUBSCRIPTION_ENV: "s" * 20, "ANTHROPIC_API_KEY": ""}):
             r = run.model_route(dict(gateway.OFF))
         self.assertEqual((r["model"], r["credential_scope"]), ("haiku", "subscription_token"))
+        # every scope a route can name is one the trace contract accepts (a scope it refuses breaks the trace)
+        self.assertIn(r["credential_scope"], run._trace().CREDENTIAL_SCOPES)
+        for cred in ({}, {gateway.API_KEY_ENV: "k"}, {gateway.SUBSCRIPTION_ENV: "s"}):
+            self.assertIn(gateway.direct_scope(cred), run._trace().CREDENTIAL_SCOPES + ("",))
 
     def test_a_command_agent_is_given_no_credential_in_either_mode(self):
         seen = {}
