@@ -117,7 +117,7 @@
         "kind": {"enum": ["job", "agent", "reviewer", "guard", "gate", "person", "bot"]},
         "id": {"type": "string", "minLength": 1},
         "model": {"type": "string", "minLength": 1},
-        "credential_scope": {"enum": ["api_key", "gateway"]}
+        "credential_scope": {"enum": ["api_key", "gateway", "subscription_token"]}
       }
     },
     "time": {
