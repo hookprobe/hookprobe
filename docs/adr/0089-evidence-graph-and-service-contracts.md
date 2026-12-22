@@ -422,6 +422,17 @@ a finding about the network, not a silent gap.
    optimistic, because repeated devices share names and addresses.
 4. **Not measured:** spoofed source addresses, a flood of the answer memory, and a device that pins others'
    nodes.
+5. **A known error in the three runs, found by HomePods (#2664):** the extraction read IPv4 fragments
+   after the first as flows. On the 20-day recording that is 135 false UDP events of 886,425; no rule's
+   outcome changes (addendum C of the first pre-registration). The primary run skips them, as the kernel's
+   feed does.
+6. **On the CM5 since 2026-12-21 (HomePods, bench, #2723, #2729):** heqk hosts the server and feeds it from
+   real Wi-Fi traffic. One client, 5 minutes: 1,229 events delivered, 0 dropped, 0 malformed, 0 answers
+   unused; worst excursion 97 µs of a 5 ms budget; no TCP or UDP throughput difference outside the spread
+   of the runs (two and three runs, one flow, one client). The UDP runs were capped at about 42 Mbit/s by the
+   AP's own flood rule 132, not by the link, so they do not show the feed's cost at the link's rate; that
+   needs a two-way UDP run. Not run on metal: the hourly sweep, slot reuse,
+   many clients or many flows at once.
 
 ## State of the work against D10's gates (2026-12-20)
 
@@ -438,7 +449,7 @@ request carried the shipping payload hash, unchanged.
 | KN-3 `Blocked` and `cause` in the journal and `/api/recoveries` | **Open.** Shadow only: the verdict is printed and served by `/api/svcdeps`; nothing is journaled and no rung is withheld | HomePods placed it after the REL-05 soak |
 | KN-4 dependency-fault rows | QEMU rows done (`[P-svcdeps]`, `[P-svcdeps-live]`, `[P-wandns]`); CM5 check 1 passed; **checks 2 and 3 open** | #2639, #2661, comment on #2662 |
 | KN-5 class and confidence in the served JSON | **Not started** | needs the graph (D5) |
-| KN-6 the records an edge store needs | **Not started** | needs the graph table of Amendment A2 |
+| KN-6 the records an edge store needs | **On the bench:** the server is hosted and fed from traffic, run on the CM5 with one client. Open: the id-to-name record for Mission Control, the sweep and slot reuse on metal | #2719, #2723, #2725, #2729; comments on #2664 |
 | KN-7 QUIC Initial decoder | Done on the bench: decoder fuzzed, on the datapath for IPv4 and IPv6, load-tested | #2626, #2632, #2636, #2645, #2658 |
 | KN-8 certificates | Waiting, as decided | |
 
@@ -484,7 +495,7 @@ so the ADR carries it):
   kernel host, its address range and its format in `hal` are HomePods'. Its window as proposed is 1,088 KiB
   (the 899 KiB table and the code in a 1 MiB image, 32 KiB of stack, 32 KiB of IO). The server keeps ids,
   not names: the 128 KiB of name records in A2.1 are the kernel's id-to-name record (KN-6), outside this
-  window. KN-5 and KN-6 can start. One fact the fixed layout adds: a node has two
+  window. KN-6 has started on the bench: the kernel hosts the server (#2723) and feeds it (#2729); see A2.5 item 6. KN-5 can start. One fact the fixed layout adds: a node has two
   buckets of 8 and never moves, so the node table refuses nodes from about 86 % full (14,000 of 16,384),
   not at the cap. The traffic A2 was measured on peaks below 9,000 nodes and is unaffected.
 - **Whoever can fetch the dataset:** the primary recording run (A2.5).
