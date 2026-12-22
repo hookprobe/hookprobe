@@ -30,15 +30,29 @@ use core::cell::RefCell;
 /// True where the storage service takes the sessions' frames (QEMU, bench `htpstor`). On the CM5 (bench `htpcm5`)
 /// the service has no live turn yet: a confirmed device's storage frame is counted (`frames_refused`) and dropped,
 /// nothing is queued, and the device's command ends at its own timeout. Pairing and sessions do not depend on it.
-pub const STORAGE: bool = cfg!(all(feature = "htpstor", not(feature = "cm5")));
+/// With bench `htpstorcm5` the CM5 has that turn too (storsvc.rs, `cm5_live_*`): frames reach the service while the
+/// store on the eMMC volume is open, and are refused (counted) while it is not.
+#[cfg_attr(all(feature = "htpstorcm5", feature = "cm5"), allow(dead_code))] // there `storage_on` asks the live store
+pub const STORAGE: bool = cfg!(any(all(feature = "htpstor", not(feature = "cm5")), all(feature = "htpstorcm5", feature = "cm5")));
 #[cfg(all(feature = "htpstor", not(feature = "cm5")))]
 use crate::storsvc::{on_session, take_session_frames};
-#[cfg(not(all(feature = "htpstor", not(feature = "cm5"))))]
+#[cfg(all(feature = "htpstorcm5", feature = "cm5"))]
+use crate::storsvc::{cm5_live_on_session as on_session, take_session_frames};
+#[cfg(not(any(all(feature = "htpstor", not(feature = "cm5")), all(feature = "htpstorcm5", feature = "cm5"))))]
 fn on_session(_device: u64, _slot: u8, _gen: u32, _frame: &[u8]) -> bool {
     false
 }
-#[cfg(not(all(feature = "htpstor", not(feature = "cm5"))))]
+#[cfg(not(any(all(feature = "htpstor", not(feature = "cm5")), all(feature = "htpstorcm5", feature = "cm5"))))]
 fn take_session_frames(_f: &mut dyn FnMut(u8, u32, &[u8])) {}
+
+/// True while a confirmed device's storage frames are taken: wherever `STORAGE` is, and on the CM5 only while the
+/// store on the eMMC volume is open.
+pub fn storage_on() -> bool {
+    #[cfg(all(feature = "htpstorcm5", feature = "cm5"))]
+    return crate::storsvc::cm5_live_open();
+    #[cfg(not(all(feature = "htpstorcm5", feature = "cm5")))]
+    STORAGE
+}
 
 /// Devices the store holds.
 pub const DEVICES: usize = 16;

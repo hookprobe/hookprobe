@@ -4613,7 +4613,7 @@ fn cm5_p10_probe() {
                                 // (mcserve.rs); on metal the SAE path is proven by real stations (cm5-wpa3-check) and the
                                 // management shell by the live-apply / cfgd checks. ~18 KB of test vectors off the device.
                             }
-                            mcserve::state().set_clock(0, mc_t0, freq); #[cfg(feature = "htpcm5")] htplive::cm5_init(seal_srk(), 0, our_ip);
+                            mcserve::state().set_clock(0, mc_t0, freq); #[cfg(feature = "htpcm5")] htplive::cm5_init(seal_srk(), 0, our_ip); #[cfg(feature = "htpstorcm5")] storsvc::cm5_live_init(0);
                             #[cfg(feature = "appersist")]
                             {
                                 // G12: what this device saw before its last power cycle — the sealed snapshot's
@@ -5822,7 +5822,7 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                 }
-                                let _ = n.service(mcserve::state(), ms); #[cfg(feature = "htpcm5")] htplive::poll(ms as u64, ap.bssid, &mut |f| lan_send!(f));
+                                let _ = n.service(mcserve::state(), ms); #[cfg(feature = "htpstorcm5")] storsvc::cm5_live_turn(ms as u64); #[cfg(feature = "htpcm5")] htplive::poll(ms as u64, ap.bssid, &mut |f| lan_send!(f));
                                 let mut arp_back = [[0u8; 64]; 4];
                                 let mut na = 0usize;
                                 n.flush(|f| match { let r = mcmgmt::route(f, mc_mgmt); mcmgmt::note_egress(f, &r); r } {

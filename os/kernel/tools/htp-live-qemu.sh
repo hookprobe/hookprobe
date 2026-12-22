@@ -73,6 +73,9 @@ grep -q "^RESULT no-keys" "$RUN/pair2.out" && devices | jget "len(d['pending'])=
 echo "[4] the owner confirms"
 [ "$(post "/api/htp/devices/$ID/confirm")" = '{"ok":true}' ] && ok "POST /api/htp/devices/$ID/confirm" || bad "confirm"
 devices | jget "[(x['id'], x['name']) for x in d['confirmed']]==[('$ID','Bench phone')] and d['pending']==[]" | grep -q True && ok "listed confirmed" || bad "confirmed list: $(devices)"
+devices | jget "d['storage'] is True" | grep -q True && [ "$(curl -s -m 10 $C "$B/api/htp/storage")" = '{"volume":true,"open":true}' ] && ok "GET /api/htp/storage: storage frames are taken (QEMU's RAM volume)" || bad "storage: $(curl -s -m 10 $C "$B/api/htp/storage")"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data '' "$B/api/htp/storage/format")" = 409 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C --data '' "$B/api/htp/storage/format")" = 403 ] \
+  && ok "POST /api/htp/storage/format: refused here (no volume the owner formats), and 403 without the CSRF header" || bad "format: $(post /api/htp/storage/format)"
 "$P" ping --node "127.0.0.1:$UDP" --key-file "$KEY" --wait 15 --command >"$RUN/ping2.out" 2>&1; RC=$?
 grep -q "^ANSWER [0-9]* bytes" "$RUN/ping2.out" && grep -q "^RESULT open" "$RUN/ping2.out" && ! grep -q "^WAIT" "$RUN/ping2.out" && [ "$RC" = 0 ] \
   && ok "the confirmed device: session open, no WAIT, a storage command answered ($(grep '^ANSWER' "$RUN/ping2.out"))" || { bad "ping after confirm (rc $RC)"; sed 's/^/      /' "$RUN/ping2.out"; }

@@ -6,8 +6,9 @@
 //!   the gate `[P-htp-live]`. It pulls `securechannel-selftest`, which cannot build with `cm5` (entropy.rs).
 //! - **CM5** (feature `htpcm5` with `cm5`): the access point loop. The seal key is the device SRK (HBoot's seal
 //!   handoff) and the entropy the fail-closed TRNG (`MetalEntropy<HwTrng>`); with either missing the node does not
-//!   start and the console says which. No self-test, no TEST SRK and no TEST entropy is compiled in. Storage is not
-//!   wired on the CM5 yet (the storage service has no live turn there): a confirmed device's storage frame is
+//!   start and the console says which. No self-test, no TEST SRK and no TEST entropy is compiled in. Storage needs
+//!   bench `htpstorcm5` as well (the storage service's turn in the AP loop on the eMMC storage volume, storsvc.rs
+//!   `cm5_live_*`); without it, or while the volume holds no open store, a confirmed device's storage frame is
 //!   counted and dropped, its command ends at the device's own timeout, and the list says `"storage":false`.
 //!
 //! ```text
@@ -272,7 +273,7 @@ impl Live {
         } else {
             w.raw("null");
         }
-        let _ = write!(w, ",\"storage\":{},\"sessions\":{},\"pending\":[", crate::htpstor::STORAGE, self.stor.node.sessions());
+        let _ = write!(w, ",\"storage\":{},\"sessions\":{},\"pending\":[", crate::htpstor::storage_on(), self.stor.node.sessions());
         let devs = self.stor.devices.borrow();
         let mut first = true;
         for d in devs.iter() {
@@ -372,9 +373,10 @@ pub fn cm5_init(srk: Option<[u8; 32]>, now_ms: i64, ip: [u8; 4]) {
     match &r {
         Ok(l) => {
             let h = l.wire.hash();
-            arch_aarch64::_print(format_args!(" [HTP-LIVE] HTP v2 node on UDP {} (bench htpcm5, device SRK, TRNG): up on {}.{}.{}.{}; node keys hash {:02x}{:02x}{:02x}{:02x}.., {} journal record(s), {}; storage: not wired on the CM5 (a storage frame is dropped)\n",
+            arch_aarch64::_print(format_args!(" [HTP-LIVE] HTP v2 node on UDP {} (bench htpcm5, device SRK, TRNG): up on {}.{}.{}.{}; node keys hash {:02x}{:02x}{:02x}{:02x}.., {} journal record(s), {}; storage: {}\n",
                 PORT, ip[0], ip[1], ip[2], ip[3], h[0], h[1], h[2], h[3], crate::htpkeys::journal_count(),
-                if kept { "kept in the owner journal on the DataVolume" } else { "RAM journal only: new keys at the next boot" }));
+                if kept { "kept in the owner journal on the DataVolume" } else { "RAM journal only: new keys at the next boot" },
+                if cfg!(feature = "htpstorcm5") { "the eMMC storage volume, see [STOR-LIVE]" } else { "not wired in this build (a storage frame is dropped)" }));
         }
         Err(why) => arch_aarch64::_print(format_args!(" [HTP-LIVE] HTP v2 node NOT started (bench htpcm5): {}\n", why)),
     }
@@ -445,6 +447,10 @@ pub enum Ask {
     Devices,
     Confirm(Option<u64>),
     Remove(Option<u64>),
+    /// `GET /api/htp/storage`: the store behind the sessions' storage frames.
+    Storage,
+    /// `POST /api/htp/storage/format`: format a volume that holds no store (the CM5's live storage only).
+    Format,
     Bad,
 }
 
@@ -453,6 +459,8 @@ pub fn ask(path: &str, post: bool, get: bool) -> Option<Ask> {
     Some(match (rest, post, get) {
         ("pair", true, _) => Ask::Pair,
         ("devices", _, true) => Ask::Devices,
+        ("storage", _, true) => Ask::Storage,
+        ("storage/format", true, _) => Ask::Format,
         _ => match rest.strip_prefix("devices/").and_then(|r| r.split_once('/')) {
             Some((id, "confirm")) if post => Ask::Confirm(parse_id(id)),
             Some((id, "remove")) if post => Ask::Remove(parse_id(id)),
@@ -492,11 +500,47 @@ pub fn api(req: &crate::httpreq::Req, now_ms: u64, scratch: &mut [u8]) -> Option
             }
         }
         Ask::Devices => reply(scratch, 200, |w| l.render(now, w)),
+        Ask::Storage => reply(scratch, 200, storage_render),
+        Ask::Format => match storage_format(now_ms) {
+            Ok(generation) => reply(scratch, 200, |w| {
+                use core::fmt::Write;
+                let _ = write!(w, "{{\"ok\":true,\"generation\":{}}}", generation);
+            }),
+            Err(why) => reply(scratch, 409, |w| {
+                w.raw("{\"error\":\"not formatted\",\"message\":");
+                w.string(why);
+                w.raw("}");
+            }),
+        },
         Ask::Confirm(Some(id)) if l.confirm(id) => reply(scratch, 200, |w| w.raw("{\"ok\":true}")),
         Ask::Remove(Some(id)) if l.remove(id, now) => reply(scratch, 200, |w| w.raw("{\"ok\":true}")),
         Ask::Confirm(_) | Ask::Remove(_) => reply(scratch, 404, |w| w.raw("{\"error\":\"no such device\"}")),
         Ask::Bad => reply(scratch, 404, |w| w.raw("{\"error\":\"not found\"}")),
     })
+}
+
+/// `GET /api/htp/storage`: on the CM5 with live storage the volume, the store and the service's turn; elsewhere
+/// only whether storage frames are taken.
+fn storage_render(w: &mut JsonBuf) {
+    #[cfg(all(feature = "htpstorcm5", feature = "cm5"))]
+    crate::storsvc::cm5_live_render(w);
+    #[cfg(not(all(feature = "htpstorcm5", feature = "cm5")))]
+    {
+        use core::fmt::Write;
+        let _ = write!(w, "{{\"volume\":{},\"open\":{}}}", crate::htpstor::STORAGE, crate::htpstor::storage_on());
+    }
+}
+
+/// `POST /api/htp/storage/format`: the owner formats a volume that holds NO store. Refused when a store is there,
+/// and where there is no volume the owner could format (QEMU's RAM volume is formatted at start).
+fn storage_format(now_ms: u64) -> Result<u64, &'static str> {
+    #[cfg(all(feature = "htpstorcm5", feature = "cm5"))]
+    return crate::storsvc::cm5_live_format(now_ms);
+    #[cfg(not(all(feature = "htpstorcm5", feature = "cm5")))]
+    {
+        let _ = now_ms;
+        Err("this build has no volume the owner formats")
+    }
 }
 
 // ---- [P-htp-live] ----
