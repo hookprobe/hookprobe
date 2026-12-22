@@ -22,7 +22,7 @@ pooled figure hides one laptop at 0.71, and the recording is from 2016.
 | **Edge precision** (correct joins / judged joins) | **0.917** (3,361 of 3,666) |
 | Proposed value (rounded down to 50) | **900** |
 | Lowest device with 20 or more joins | **0.711** (a MacBook, 539 of 758) |
-| Devices with at least one judged join | 20 of 30 |
+| Devices with at least one judged join | 20 of the 30 listed MAC addresses |
 
 - By source, per connection: TLS 0.961 (23,751 of 24,712), HTTP 0.984 (30,634 of 31,134).
 - The 4,096-entry answer memory gives exactly the counts an unlimited one gives. It lost 3,638 entries
