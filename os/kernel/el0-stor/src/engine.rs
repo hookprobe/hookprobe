@@ -17,6 +17,7 @@
 //! - `d` key:u64: remove the key (part of the next commit).
 //! - `r`: reclaim (commits first if needed) -> used blocks, ledger valid:u8, dead runs waiting in the ledger.
 //! - `l`: keep an allocation ledger from now on (`Fs::keep_ledger`; once per open) -> 1.
+//! - `h`: hold changes to the tree and write a path at a time from now on (`Fs::keep_changes`; once per open) -> 1.
 //!
 //! `!` with a status is sent when the device refused a write or a flush `WRITE_TRIES` times: the store is closed
 //! and must be opened again (`a`).
@@ -45,6 +46,10 @@ const LEDGER: usize = 4096;
 static mut EVENTS: MaybeUninit<[hpsf::ledger::Event; LEDGER]> = MaybeUninit::uninit();
 static mut DEAD: MaybeUninit<[hpsf::ledger::Dead; LEDGER]> = MaybeUninit::uninit();
 static mut LEDGER_SCRATCH: [[u8; BLOCK]; 3] = [[0; BLOCK]; 3];
+/// Changes to the tree the engine holds and writes a path at a time (`Fs::keep_changes`, the storage track's #2732):
+/// two entries for each change held, so 32 changes. 2,560 bytes.
+const CHANGES: usize = 64;
+static mut HELD: MaybeUninit<[hpsf::tree::Change; CHANGES]> = MaybeUninit::uninit();
 
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
@@ -89,6 +94,8 @@ struct Eng {
     closed: u32,
     /// The open store keeps a ledger (its memory is lent until the store is dropped).
     ledger: bool,
+    /// The engine holds changes to the tree (`h`); cleared with the store.
+    held: bool,
     /// The command core's answer waits for this commit: (answer length, bulk length, generation).
     hsp_wait: Option<(usize, usize, u64)>,
     /// The reads in flight: (request id, block); read `k` lands in block buffer `k`. Id 0: answered.
@@ -108,7 +115,7 @@ const TICK_MS: u64 = 3_600_000;
 /// (the sync file, 2026-12-12 evening); one block buffer each.
 const READS: usize = 20;
 const _: () = assert!(READS <= BLK_BUFS && READS <= REQ_MAX);
-static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false, hsp_wait: None, reads: [(0, 0); READS], tick_at: NO_DEADLINE, ticks: 0 };
+static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false, held: false, hsp_wait: None, reads: [(0, 0); READS], tick_at: NO_DEADLINE, ticks: 0 };
 
 fn eng() -> &'static mut Eng {
     // SAFETY: one thread, one call at a time; no reference outlives the call.
@@ -180,7 +187,7 @@ fn dev_blocks(dev: &CacheDev<'static>) -> u64 {
 pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     let e = eng();
     let tag = pl.first().copied().unwrap_or(0);
-    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l' | b'H' | b'B' | b'D' | b'k') {
+    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l' | b'h' | b'H' | b'B' | b'D' | b'k') {
         return false;
     }
     if tag == b'q' {
@@ -236,6 +243,7 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
         b'f' | b'a' => {
             e.fs = None;
             e.ledger = false;
+            e.held = false;
             crate::hsp::close();
             e.tick_at = NO_DEADLINE;
             let mut dev = cache(blocks);
@@ -296,6 +304,23 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
                 }
             }
             answer(out, d, tag, 0, &[e.ledger as u64]);
+        }
+        b'h' => {
+            if !e.held {
+                if let Some(fs) = e.fs.as_mut() {
+                    // SAFETY: as for the ledger: written element by element before use, lent to this store only;
+                    // `e.held` is cleared where the store is dropped for a new one.
+                    unsafe {
+                        let ch = core::ptr::addr_of_mut!(HELD) as *mut hpsf::tree::Change;
+                        for i in 0..CHANGES {
+                            ch.add(i).write(Default::default());
+                        }
+                        fs.keep_changes(core::slice::from_raw_parts_mut(ch, CHANGES));
+                    }
+                    e.held = true;
+                }
+            }
+            answer(out, d, tag, 0, &[e.held as u64]);
         }
         _ => e.op = Op::Commit,
     }

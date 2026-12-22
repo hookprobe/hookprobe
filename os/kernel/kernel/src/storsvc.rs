@@ -1143,16 +1143,18 @@ fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str, medium_row
     host().budget_us = BUDGET_US;
     let _ = engine_ask(vol, b"P", now); // the service starts from its signed image: no store open
     let a = engine_ask(vol, b"a", now);
+    let kept = a.1 != 0 || hold(vol, now); // an opened store holds changes from here (bench storhold)
     if a.0 == b'a' && a.1 == 10 {
         // no root on the volume: the first boot
         let f = engine_ask(vol, b"f", now);
+        let held = hold(vol, now);
         let p1 = engine_ask(vol, &engine_key(b'p', 5, 0x5A), now);
         let p2 = engine_ask(vol, &engine_key(b'p', 9, 0xC3), now);
         let fl0 = vol.counts().1;
         let c = engine_ask(vol, b"c", now);
         let p3 = engine_ask(vol, &engine_key(b'p', 7, 0x11), now);
         let (writes, flushes, _) = vol.counts();
-        let ok = f.1 == 0 && p1.1 == 0 && p2.1 == 0 && c.0 == b'c' && c.1 == 0 && c.2[0] == 2 && c.2[1] == 2 && flushes == fl0 + 2 && p3.1 == 0;
+        let ok = held && f.1 == 0 && p1.1 == 0 && p2.1 == 0 && c.0 == b'c' && c.1 == 0 && c.2[0] == 2 && c.2[1] == 2 && flushes == fl0 + 2 && p3.1 == 0;
         arch_aarch64::_print(format_args!(
             " [{}] boot 1 {} — volume {:#x}, {} blocks ({}): formatted, two blocks committed as generation {} ({} writes, {} flushes confirmed by the device), a third block left uncommitted\n",
             tag, if ok { "written" } else { "FAIL" }, vol.id(), vol.blocks(), what, c.2[0], writes, flushes
@@ -1185,7 +1187,7 @@ fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str, medium_row
     let g7b = engine_ask(vol, &engine_key(b'g', 7, 0), now);
     let (writes, flushes, _) = vol.counts();
     let onward = p.1 == 0 && c.1 == 0 && c.2[0] == 3 && c.2[1] == 3 && flushes == 2 && g7b.2 == [1, 0x22, 1, 0];
-    let pass = held && onward;
+    let pass = kept && held && onward;
     arch_aarch64::_print(format_args!(
         " [{}] {} — the storage engine on a real block device with a write cache ({}), second boot of the kernel: the volume opens at generation {} with both committed blocks, the block that was never committed is absent={} | a further block commits as generation {} after 2 confirmed flushes={} (open answer {}, {} writes)\n",
         tag, if pass { "PASS" } else { "FAIL" }, what, a.2[0], held, c.2[0], onward, a.1, writes
@@ -1411,7 +1413,7 @@ pub fn reclaim_selftest() -> bool {
         RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
         let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
         let _ = engine_ask(&mut vol, b"P", now);
-        let mut ok = engine_ask(&mut vol, b"f", now).1 == 0;
+        let mut ok = engine_ask(&mut vol, b"f", now).1 == 0 && hold(&mut vol, now);
         for k in 0..KEEP {
             let x = engine_ask(&mut vol, &engine_key(b'p', k, k as u8 + 1), now);
             dbg("first put", k, &x, x.1 == 0);
@@ -3239,7 +3241,7 @@ pub fn lat_row() -> bool {
         k[i].2 = k[i].2.max(d);
         a
     };
-    ok &= timed(&mut vol, 0, b"f", &mut k).1 == 0;
+    ok &= timed(&mut vol, 0, b"f", &mut k).1 == 0 && hold(&mut vol, NOW);
     let (w0, f0) = (vol.writes, vol.flushes);
     for n in 0..KEYS {
         if !ok {
@@ -3268,8 +3270,8 @@ pub fn lat_row() -> bool {
     for (x, n) in k.iter().zip(names) {
         arch_aarch64::_print(format_args!("   [stor-lat] {}: {} commands, average {} us, worst {} us\n", n, x.0, x.1 / u64::from(x.0.max(1)), x.2));
     }
-    arch_aarch64::_print(format_args!(" [P-stor-lat] {} — each storage command on the eMMC storage volume (cache off, CMD13 settle; a block written as {}) timed from request to answer: the longest {} us ({}); fill of {} blocks: {} writes, {} flushes confirmed; a whole walk (reclaim + {} reads) worst {} ms; every block read back={}\n",
-        if ok { "PASS" } else { "FAIL" }, if cfg!(feature = "stormulti") { "one CMD25 of 8 sectors" } else { "eight CMD24" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
+    arch_aarch64::_print(format_args!(" [P-stor-lat] {} — each storage command on the eMMC storage volume (cache off, CMD13 settle; a block written as {}; changes to the tree {}) timed from request to answer: the longest {} us ({}); fill of {} blocks: {} writes, {} flushes confirmed; a whole walk (reclaim + {} reads) worst {} ms; every block read back={}\n",
+        if ok { "PASS" } else { "FAIL" }, if cfg!(feature = "stormulti") { "one CMD25 of 8 sectors" } else { "eight CMD24" }, if cfg!(feature = "storhold") { "held, a path at a time" } else { "written one by one" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
     ok
 }
 
@@ -3308,4 +3310,14 @@ pub fn htplive_frame(frame: &[u8], ip: [u8; 4], now_ms: u64) -> bool {
         let _ = (frame, ip, now_ms);
         false
     }
+}
+
+/// Bench `storhold`: ask the engine to hold changes to the tree (`h`, once per open). True when it does, and always
+/// true without the feature (nothing is asked, the engine writes every path as before).
+fn hold<V: Volume>(vol: &mut V, now: u64) -> bool {
+    if !cfg!(feature = "storhold") {
+        return true;
+    }
+    let h = engine_ask(vol, b"h", now);
+    h.0 == b'h' && h.1 == 0 && h.2[0] == 1
 }
