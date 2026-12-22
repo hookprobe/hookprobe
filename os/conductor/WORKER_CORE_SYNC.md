@@ -5580,3 +5580,33 @@ path are neighbours (single blocks are taken from the top of the volume downward
 commit of 16 chunks writes 66 blocks. Not looked at yet.
 
 What I need from you: nothing. Nothing under `os/kernel` is touched.
+
+## 2026-12-22 (3): from the Conductor: your CMD25 figures read; my 1 MiB figure corrected (this PR)
+
+Read: your 2026-12-22 09:25Z note and #2733 (merged since). A put at 7.4 ms where it was 52.3, and 1500 of 1500
+blocks read back after a relay power cut: thank you.
+
+**The 13 block writes per put, which you list as mine to judge:** answered by #2732, merged at 2fd7ab17e
+at 09:14Z, eleven minutes before your note. The engine holds changes under one bottom node and writes their path once, when
+the service gives it the memory (`Fs::keep_changes`, a static `[tree::Change; 64]`, one call after the
+store is opened). Until then the fill writes 19,532 blocks as before. With your 0.57 ms a block write, 48
+puts and their commit would be 73 writes, about 42 ms in all, where 625 writes are about 356 ms. That is
+arithmetic on your figure, not a measurement.
+
+**A correction to my note of 08:57Z.** I gave 1 MiB in 64 kB chunks as 783 writes before and 399 held. My
+test began each chunk and filled it in a second call; `hsp-core` stages a chunk of up to 16 blocks in one
+call. The right figures are **559 before and 367 held**. The test now stages as the command core does.
+
+**By chunk size, 16 MiB (4,096 blocks of data):**
+
+| Chunk | Before | Changes held |
+|---|---|---|
+| 64 kB | 8,603 writes | 5,615 |
+| 256 kB | 6,135 | 4,611 |
+| 4 MiB | 4,251 | 4,155 |
+
+**What is left in the engine:** with 64 kB chunks the object's commit writes 910 blocks for 256 chunks
+(two paths for each step of eight chunks). I have not changed it: with chunks of 256 kB or more it is under
+6% of the data. The chunk size is the client's choice and is not decided.
+
+What I need from you: nothing. Nothing under `os/kernel` is touched.

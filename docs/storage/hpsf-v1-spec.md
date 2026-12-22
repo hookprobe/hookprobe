@@ -219,16 +219,26 @@ name. Nothing on the device differs in form: a volume written with changes held 
 No operation writes more blocks than before, except one that only read the tree as a whole or a commit: these
 may write the path held (twelve blocks).
 
-Counted on a simulated disk (`hpsf/tests/writes.rs`):
+Counted on a simulated disk (`hpsf/tests/writes.rs`), chunks staged the way the command core stages them (a
+chunk of up to 16 blocks in one call, a larger one begun and filled in steps):
 
 | | A path for every change | Changes held |
 |---|---|---|
 | 48 one-block puts under one node, and their commit | 625 writes | 73 |
-| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 783 writes | 399 |
+| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 559 writes | 367 |
+| 16 MiB (4,096 blocks) in chunks of 64 kB | 8,603 | 5,615 |
+| 16 MiB in chunks of 256 kB | 6,135 | 4,611 |
+| 16 MiB in chunks of 4 MiB | 4,251 | 4,155 |
 
-Of the 399, 256 are the data, 64 are the chunks' records (two for each chunk, in two copies) and 79 are
-paths and the object's record. Not measured on a device. The kernel's storage service does not hold changes
-until it gives the memory.
+(Corrected 2026-12-22: the first figures for 1 MiB, 783 and 399, began each 64 kB chunk and filled it in a
+second call, which the command core does only for chunks over 16 blocks.)
+
+What is left with changes held, for 16 MiB in 64 kB chunks: 512 writes are the chunks' records (one for each
+chunk, in two copies), 96 are paths while staging, and 910 are the object's commit. That commit takes eight
+chunks a step and writes two paths each step, one for the staged entries it removes and one for its build
+block, which lie under different bottom nodes: more than three blocks for every chunk. With chunks of 256 kB
+or more the whole upload is within 13% of its data. Not measured on a device. The kernel's storage service
+does not hold changes until it gives the memory.
 
 ## 8. Mount and recovery
 
