@@ -76,6 +76,8 @@ jobs:
       - id: run
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets here;
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # a Claude subscription's token: used only without an API key
+          FACTORY_AGENT_MODEL: ${{ vars.FACTORY_AGENT_MODEL }}   # optional, gateway off: the model the CLI is asked for
           FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway, as in factory.yml's agent job
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}

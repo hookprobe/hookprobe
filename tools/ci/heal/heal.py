@@ -242,6 +242,25 @@ def gateway_config(env=None):
     return {"on": False, "problem": ""}
 
 
+def direct_credential(env=None, on_request=False) -> dict:
+    """Gateway off: the ONE credential the model process gets ({variable: value}, or {} for the local session).
+    tools/factory/gateway.py decides; without that module, the API key as before."""
+    env = os.environ if env is None else env
+    if GATEWAY is not None:
+        return GATEWAY.direct_credential(env, on_request)
+    if env.get("ANTHROPIC_API_KEY") and (env.get("CI") or on_request):
+        return {"ANTHROPIC_API_KEY": env["ANTHROPIC_API_KEY"]}
+    return {}
+
+
+def heal_model(env=None) -> tuple:
+    """(model, problem): the model the heal agent asks the CLI for when the gateway is off (the variable
+    HEAL_AGENT_MODEL). ("", "") = the CLI's default."""
+    if GATEWAY is None:
+        return "", ""
+    return GATEWAY.agent_model(GATEWAY.HEAL_AGENT_MODEL_ENV, env)
+
+
 def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
     """(exit code, log tail, spend). `spend` is {"cost_usd", "usage"}: what the agent REPORTED it cost, or
     None for each when it reported nothing (a `cmd:` agent, a crash, output that is not the expected JSON, a run
@@ -262,8 +281,9 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
         # In CI it is the auth. Locally it is forwarded only on request: a stray key in a dev shell
         # silently outranks the operator's logged-in Claude Code session (drill 2026-11-08 failed
         # with "Credit balance is too low" on an unfunded key while the login was fine).
-        if not gw["on"] and os.environ.get("ANTHROPIC_API_KEY") and (os.environ.get("CI") or os.environ.get("HEAL_USE_API_KEY") == "1"):
-            env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+        # Without an API key, the token of a Claude subscription (CLAUDE_CODE_OAUTH_TOKEN) is the one credential.
+        if not gw["on"]:
+            env.update(direct_credential(on_request=os.environ.get("HEAL_USE_API_KEY") == "1"))
         for k in ("CLAUDE_CONFIG_DIR",):   # where the local login lives, if relocated
             if os.environ.get(k):
                 env[k] = os.environ[k]
@@ -276,6 +296,8 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
                "--allowedTools", "Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(python3:*),"
                "Bash(tools/ci/gates.sh:*),Bash(./validate.sh),Bash(git diff:*),Bash(git status),Bash(rg:*),Bash(grep:*)",
                "--max-turns", str(HEAL_MAX_TURNS)]
+        if not gw["on"] and heal_model()[0]:
+            cmd += ["--model", heal_model()[0]]   # the variable HEAL_AGENT_MODEL; unset = the CLI's default
         # The file tools kept in the worktree by settings, not by the prompt (agent_safety says what is and is not
         # covered: Bash(python3:*) still reads what it likes, so every text it hands on is checked by leaked()).
         cmd += agent_safety.settings_arg(wt, ROOT)
@@ -342,6 +364,8 @@ def autofix(decision, log_text, args, state, outdir):
     # The optional model gateway, checked before an attempt is spent: a configuration that is incomplete or
     # not valid starts no agent. It is never a reason to use the API key instead.
     gw = gateway_config() if args.agent == "claude" else {"on": False, "problem": ""}
+    if not gw["problem"] and not gw["on"] and args.agent == "claude" and heal_model()[1]:
+        gw = dict(gw, problem=heal_model()[1])
     if gw["problem"]:
         return {"status": "gateway_misconfigured", "detail": gw["problem"] + " (no model was started, no attempt spent)"}
     st["attempts"] = n
