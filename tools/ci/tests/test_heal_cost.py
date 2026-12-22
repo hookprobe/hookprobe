@@ -449,7 +449,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(step["env"]["R_REVIEW_COST"], "${{ needs.review.outputs.cost }}")
         # the agent job holds the model credentials (the API key, the optional gateway token) and no other secret
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", json.dumps(self.jobs["agent"]))),
-                         {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})
+                         {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"})
         self.assertEqual(self.jobs["agent"]["permissions"], {"contents": "read"})
         self.assertEqual(self.jobs["record"]["permissions"], {"issues": "write"})
 

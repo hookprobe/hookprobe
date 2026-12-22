@@ -226,10 +226,11 @@ jobs:
       - id: key
         env:
           K: "${{ secrets.ANTHROPIC_API_KEY }}"
+          S: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"
           U: "${{ vars.FACTORY_MODEL_BASE_URL }}"
           M: "${{ vars.FACTORY_MODEL }}"
         run: |
-          if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway — the heal loop stays triage + rerun"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$K$S$U$M" ]; then echo "no ANTHROPIC_API_KEY, no subscription token and no model gateway — the heal loop stays triage + rerun"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       # The checkout runs with or without a credential: the trace tool comes from it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
@@ -267,6 +268,8 @@ jobs:
         id: heal
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets in this job;
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # a Claude subscription's token: used only without an API key
+          HEAL_AGENT_MODEL: ${{ vars.HEAL_AGENT_MODEL }}   # optional, gateway off: the model the CLI is asked for
           FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # heal.py hands the one in use to the model process alone
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway: on only when all three are set and
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent
@@ -523,10 +526,11 @@ jobs:
       - id: key   # the same question as in the agent job: is a model credential configured at all?
         env:
           K: "${{ secrets.ANTHROPIC_API_KEY }}"
+          S: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"
           U: "${{ vars.FACTORY_MODEL_BASE_URL }}"
           M: "${{ vars.FACTORY_MODEL }}"
         run: |
-          if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway in the review job: nothing is proposed"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$K$S$U$M" ]; then echo "no ANTHROPIC_API_KEY, no subscription token and no model gateway in the review job: nothing is proposed"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       # The checkout runs with or without a credential: the trace tool comes from it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 — default branch: trusted code only, never the patched tree
@@ -556,6 +560,8 @@ jobs:
         id: run
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # this job's only secrets are the model credentials;
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # a Claude subscription's token: used only without an API key
+          FACTORY_AGENT_MODEL: ${{ vars.FACTORY_AGENT_MODEL }}   # optional, gateway off: the model the CLI is asked for
           FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway, as in the agent job
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}

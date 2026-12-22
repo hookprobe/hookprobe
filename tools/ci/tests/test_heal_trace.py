@@ -31,7 +31,8 @@ PERMISSIONS = {"triage": {"actions": "read", "contents": "read", "issues": "writ
                "review": {"contents": "read"},
                "propose": {"contents": "write", "pull-requests": "write", "issues": "write"},
                "record": {"issues": "write"}}
-SECRETS = {"agent": {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"}, "review": {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"},
+SECRETS = {"agent": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"},
+           "review": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"},
            "propose": {"AUTOFIX_TOKEN"}}
 
 

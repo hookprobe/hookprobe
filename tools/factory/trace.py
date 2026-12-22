@@ -147,7 +147,7 @@ JOB_STARTED, JOB_ENDED = "job.started", "job.ended"
 JOB_ENDED_STATUSES = ("ok", "failed", "skipped", "unknown")
 # The model credentials a factory or heal job may hold (tools/ci/heal/agent_safety.py CREDENTIAL_ENV, gateway.py TOKEN_ENV,
 # and the variable the model process gets in gateway mode). No event or stored artifact may hold their values.
-CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN", "ANTHROPIC_AUTH_TOKEN")
+CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 SECRET_MIN = 8                 # a shorter value is not treated as a credential (the same rule as agent_safety.leaked)
 FILES_DIR = "files"            # a job's stored artifacts, each named by the hex of its sha256
 FILE_RX = re.compile(r"^[0-9a-f]{64}$")
