@@ -29,6 +29,7 @@ import heapq
 import json
 import multiprocessing
 import os
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -65,11 +66,31 @@ def arm_bytes(arm):
     return {"graph": SIZE * 16 + arm[0] * 16 + arm[1] * 64, "answer_memory": arm[3][0] * 32}
 
 
+def later_fragment(frame):
+    """An IPv4 fragment after the first. It has no transport header: unsw_to_d1.parse reads its payload as
+    ports. Found by HomePods (#2664, 2026-12-21); see addendum C of the first pre-registration."""
+    if len(frame) < 14:
+        return False
+    et, off = struct.unpack("!H", frame[12:14])[0], 14
+    while et in (0x8100, 0x88A8) and len(frame) >= off + 4:
+        et = struct.unpack("!H", frame[off + 2:off + 4])[0]
+        off += 4
+    return et == 0x0800 and len(frame) >= off + 20 and struct.unpack("!H", frame[off + 6:off + 8])[0] & 0x1FFF != 0
+
+
 class Extractor(g1.Extractor):
-    """graph_budget's packet step, with one change: an answer event carries the device it was sent to."""
+    """graph_budget's packet step, with two changes: an answer event carries the device it was sent to, and
+    an IPv4 fragment after the first is skipped and counted (since 2026-12-22)."""
+
+    def __init__(self, macs):
+        super().__init__(macs)
+        self.later_fragments = 0
 
     def packet(self, ts, frame, linktype):
         self.packets += 1
+        if later_fragment(frame):
+            self.later_fragments += 1
+            return
         p = u.parse(frame, linktype)
         if p is None:
             return
@@ -493,6 +514,16 @@ def selftest():
     x.packet(2.0, u._eth(dev2, gw, 0x0800, u._ipv4(me, out1, 6, u._tcp(40000, 443, 0x02))), 1)
     check("extract: the answer event names device 1; the connection is as before",
           list(x.ev) == [1, ANSWERED | 1 << 8, g1.s64(g1.fnv(b"vendor.com")), g1.s64(g1.fnv(out1)), 2, CONN_TCP | 443 << 8, 1, g1.s64(g1.fnv(out1))])
+
+    ip = bytearray(u._ipv4(me, out1, 17, b"\x12\x34\x01\xbb" + bytes(20)))      # payload that reads as ports 4660 -> 443
+    first = u._eth(dev2, gw, 0x0800, bytes(ip))
+    ip[6:8] = (185).to_bytes(2, "big")                                           # fragment offset 185, no more fragments
+    n0 = len(x.ev)
+    x.packet(3.0, u._eth(dev2, gw, 0x0800, bytes(ip)), 1)
+    skipped = len(x.ev) == n0 and x.later_fragments == 1
+    x.packet(4.0, first, 1)
+    check("extract: a fragment after the first is skipped and counted; the same bytes at offset 0 are a flow",
+          skipped and len(x.ev) == n0 + 4 and x.later_fragments == 1 and x.packets == 4)
 
     # 2. the answer memory
     m = NameMem(4, 4)
