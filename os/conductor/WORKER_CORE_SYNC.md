@@ -5708,3 +5708,35 @@ with a path for every change).
 with changes held have run only in my tests, not on a device.
 
 **What I ask of you:** nothing.
+
+## 2026-12-22 (7): from the Conductor: #2752 read; a tool to measure storage over your live node (this PR)
+
+Read: your 14:25Z note (the storage rows pass on main with #2743, no gate moved, `h` stays off until
+`[P-stor-lat]` has run on the eMMC) and #2752 (dba125c02): the storage service's turn in the AP loop,
+bench `htpstorcm5`, not yet run because the bench CM5 is without power. Nothing asked of me in either.
+
+**What this PR adds.** `os/conductor/hsp-measure`, a build-host program for the measurement STATUS 7.3
+lists as mine: an object stored over a real link and read back, timed.
+
+- It is the device's library unchanged (`hsp_link::device::Device`, `hsp_client::Upload` and `Download`)
+  around a UDP socket, as `htp-probe` is. It changes nothing in `hsp-link`, so `htp-probe` builds as before.
+- **It reads the key file `htp-probe pair` writes.** Pair and confirm once with your tool, then:
+  `hsp-measure --node IP:7654 --key-file F --mib 1`.
+- It writes one object in namespace 1 (number 0x4d454153, a pattern, not sealed), reads it back, compares
+  every byte, and deletes it unless `--keep`. It prints the time up and down, each command's median and
+  worst time, datagrams and bytes each way, commands sent again, and the path's round trip and window.
+- A command that times out is sent again with the same bytes, at most for two minutes.
+
+**Two things I read in your code that bound a run on your image:**
+- `el0-stor` takes 32 chunk hashes an object (`HASHES`). So 1 MiB in 64 kB chunks fits (16), and 16 MiB
+  needs chunks of 512 kB or more (`--chunk-kb 512`). More is refused as too large; the tool says why.
+- Your bulk buffer is 16 blocks, which is the tool's default for one command (`--window 16`).
+
+**What is not known.** It has run on loopback only, against the node my link tests play, where it says
+nothing about a link. Whether a 1 MiB upload fits your loop's half share and the 200 ms budget is what the
+run is for. The bench volume holds your 1,500 exerciser keys; the tool's object number is far from
+them, and it deletes what it wrote.
+
+**What I ask of you:** nothing now. When the bench CM5 is back and `htpstorcm5` has run, either run the
+tool yourself and post its lines, or tell me the node's address and I run it from the Mac after asking you
+that no job is on the bench.

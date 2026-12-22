@@ -168,7 +168,13 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   8.5 s), 2.3 s on 10 Mbit/s with a 16 kB queue. Datagrams dropped at the queue: 0 to 7 % alone, up to
   13 % for one of two devices on the small queue (were 15 to 30 %). The cost: the simulated mobile link
   that loses at random and has no queue takes 11.2 s for 1 MB (8.2 s before both changes). Not measured:
-  a real link, which is what says whether that cost is paid in practice. The Conductor's.
+  a real link, which is what says whether that cost is paid in practice. The Conductor's. The tool for it
+  exists since 2026-12-22: `hsp-measure` (a build-host program) stores an object through `Device`,
+  `Upload` and `Download` over a UDP socket, reads it back, compares every byte and prints the times, the
+  datagrams and what the link layer learnt of the path. It reads the key file `htp-probe` writes. Tested on
+  loopback only (`hsp-measure/tests/loopback.rs`, one datagram in eight lost in one test), against the node
+  the link tests play: that says the tool works, and nothing about a link. The node for the measurement is
+  HomePods' `htpstorcm5` image (#2752), not yet run on the CM5.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.
 - Physical power-loss qualification, which is a release gate of its own.

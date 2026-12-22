@@ -1,0 +1,31 @@
+# hsp-measure: a build-host tool that stores an object on a heqk device's storage service over a real link and
+# reads it back, and says how long each took: the measurement STATUS.md 7.3 lists as missing ("a real link").
+# It is the device's own library unchanged (hsp-link's `Device`, hsp-client's `Upload` and `Download`) around a
+# UDP socket and the host's clock. It reads the key file `tools/build/htp-probe` writes when it pairs, so one
+# pairing serves both. Never on a device. The bytes it stores are a pattern, not sealed: bench data only.
+[package]
+name = "hsp-measure"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hsp-measure"
+path = "src/main.rs"
+
+[dependencies]
+hsp-link = { path = "../hsp-link" }
+hsp-client = { path = "../hsp-client", default-features = false }
+htp-wire = { path = "../htp-wire", default-features = false }
+htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["noise"] }
+ed25519-compact = { version = "2", default-features = false }
+
+[dev-dependencies]
+hsp-core = { path = "../hsp-core" }
+hpsf = { path = "../hpsf", features = ["sim"] }
+htp-wire = { path = "../htp-wire", default-features = false, features = ["pair"] }
+htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["test-seeds", "suite2"] }
