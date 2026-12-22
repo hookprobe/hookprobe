@@ -93,7 +93,8 @@ node. A client shell uses the platform's own interfaces because the system loads
   - **What to expect on a real link** (simulated with delay, `hsp-link/tests/wire.rs`): 1 MB goes up in
     about 1.5 s on Wi-Fi that loses 1 datagram in 16, and in about 8 s on a mobile link with 40 to 90 ms each
     way and the same loss. On a link with 150 to 400 ms each way that loses 1 in 8 it takes about a minute
-    (HSP specification, section 3a).
+    (HSP specification, section 3a). Measured on one real link, a quiet 5 GHz Wi-Fi hop to the bench CM5
+    (2026-12-22): 1 MiB up in 0.5 to 0.7 s and down in 0.3 to 0.4 s, nothing sent again.
   - **A newly paired device waits for the owner** (2026-12-20). Until the owner confirms it in Mission
     Control, the node answers its commands with `WAIT`. `pending()` is then true and a command under way
     ends at once. Show "confirm this device on your HookProbe" and try a status command every few seconds;

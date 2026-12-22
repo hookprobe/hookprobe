@@ -13,9 +13,17 @@ use std::time::{Duration, Instant};
 #[path = "../../hsp-link/tests/common/mod.rs"]
 mod common;
 
+/// A node that is slow to take a datagram: each one, or a stall at every fortieth.
+#[derive(Clone, Copy)]
+enum Slow {
+    No,
+    Each(Duration),
+    Stall(Duration),
+}
+
 /// A node on a loopback port until `stop`. `lose`: one datagram in that many is dropped, in each direction
-/// (0: none). How many commands it ran.
-fn serve(sock: UdpSocket, enrolled: [u8; 32], lose: u32, stop: Arc<AtomicBool>) -> usize {
+/// (0: none). `slow`: how it keeps the device waiting. How many commands it ran.
+fn serve(sock: UdpSocket, enrolled: [u8; 32], lose: u32, slow: Slow, stop: Arc<AtomicBool>) -> usize {
     let mut node = common::node();
     node.enrolled = Some(enrolled);
     let (t0, mut buf, mut peer, mut count) = (Instant::now(), [0u8; 2048], None, 0u32);
@@ -30,6 +38,12 @@ fn serve(sock: UdpSocket, enrolled: [u8; 32], lose: u32, stop: Arc<AtomicBool>) 
         let mut out = vec![];
         if let Ok((n, from)) = sock.recv_from(&mut buf) {
             peer = Some(from);
+            match slow {
+                Slow::No => {}
+                Slow::Each(d) => std::thread::sleep(d),
+                Slow::Stall(d) if count % 40 == 0 => std::thread::sleep(d),
+                Slow::Stall(_) => {}
+            }
             if n >= 8 && !lost(&mut count) {
                 out = node.datagram(t0.elapsed().as_millis() as i64, &buf[..n]);
             }
@@ -46,14 +60,14 @@ fn serve(sock: UdpSocket, enrolled: [u8; 32], lose: u32, stop: Arc<AtomicBool>) 
     node.sessions.iter().map(|s| s.commands).sum()
 }
 
-fn measure(lose: u32, plan: Plan) -> (hsp_measure::Report, usize) {
+fn measure_slow(lose: u32, slow: Slow, plan: Plan) -> (hsp_measure::Report, usize) {
     let id = KeyPair::from_seed(Seed::new([1; 32]));
     let keys = common::node().keys.public();
     let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = sock.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let (pk, s) = (*id.pk, stop.clone());
-    let node = std::thread::spawn(move || serve(sock, pk, lose, s));
+    let node = std::thread::spawn(move || serve(sock, pk, lose, slow, s));
     let mut device = Device::new(&id, &keys);
     let mut link = Udp::open(addr).unwrap();
     let mut entropy = OsEntropy::open().unwrap();
@@ -61,6 +75,10 @@ fn measure(lose: u32, plan: Plan) -> (hsp_measure::Report, usize) {
     stop.store(true, Ordering::Relaxed);
     let commands = node.join().unwrap();
     (report.unwrap(), commands)
+}
+
+fn measure(lose: u32, plan: Plan) -> (hsp_measure::Report, usize) {
+    measure_slow(lose, Slow::No, plan)
 }
 
 fn plan(blocks: u64, chunk: u32) -> Plan {
@@ -94,4 +112,32 @@ fn every_byte_comes_back_when_one_datagram_in_eight_is_lost() {
     assert_eq!((r.bytes, r.generation, r.deleted), (1 << 20, 1, true));
     // The link layer sends lost parts again; whatever it could not, the shell did, and nothing ran twice.
     assert_eq!(commands, 36);
+}
+
+/// What the 1 MiB of the first test sends with nothing sent again: 1,611 datagrams, 1,123,396 bytes.
+const CLEAN_BYTES: u64 = 1_123_396;
+
+#[test]
+fn a_node_that_is_slow_is_not_sent_its_parts_again() {
+    // A node that needs half a millisecond a datagram (a second for the megabyte), and one that stops for
+    // 100 ms at every fortieth datagram: the wait follows what the node showed, or the stall is within the
+    // shortest wait. Next to nothing goes out twice. (The kernel's node on the CM5 was measured at a worst
+    // turn of 10.5 ms.)
+    for slow in [Slow::Each(Duration::from_micros(500)), Slow::Stall(Duration::from_millis(100))] {
+        let (r, commands) = measure_slow(0, slow, plan(256, 16));
+        assert_eq!((r.generation, r.again, commands), (1, 0, 36));
+        assert!(r.sent_bytes < CLEAN_BYTES + CLEAN_BYTES / 50, "{} bytes went out", r.sent_bytes);
+    }
+}
+
+/// The limit, measured and not asserted on a clock: a node that stops for a whole second at a time is sent
+/// its window again while it sleeps (the wait starts at 100 ms on a fast path and doubles), and takes each
+/// repeat as one more datagram to be slow on. 1 MiB then sends about three times its bytes. Seen first by
+/// HomePods under QEMU with a debug kernel (3,097,140 bytes, 2026-12-22). `cargo test -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes more than a minute; prints figures"]
+fn a_node_that_stalls_for_a_second_is_sent_about_three_times_the_bytes() {
+    let (r, commands) = measure_slow(0, Slow::Stall(Duration::from_secs(1)), plan(256, 16));
+    println!("stalls of 1 s: up {} ms, down {} ms, {} datagrams and {} bytes out ({} with nothing sent again), {} commands sent again", r.up.ms, r.down.ms, r.sent, r.sent_bytes, CLEAN_BYTES, r.again);
+    assert_eq!((r.generation, commands), (1, 36), "every byte came back and no command ran twice");
 }

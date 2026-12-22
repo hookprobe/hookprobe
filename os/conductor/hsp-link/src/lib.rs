@@ -55,7 +55,9 @@
 //! Limits: the window is a simple rule and not a studied congestion control. On a simulated link that is full
 //! two devices share it evenly and 1 to 13 % of the datagrams fall out of the queue (`tests/shared.rs`). On
 //! a simulated link that loses at random and has no queue, holding the window to the measured rate costs
-//! time (`tests/wire.rs`, the mobile row). It has not been run on a real link. The device has no timer of its own while the node runs a command: how long it waits
+//! time (`tests/wire.rs`, the mobile row). On one real link, a quiet 5 GHz Wi-Fi hop to the CM5, 1 MiB crossed with no part sent again (2026-12-22); it has
+//! not run beside other traffic, nor on a mobile link. A node that stops for a second at a time is sent its window
+//! again while it sleeps (`hsp-measure/tests/loopback.rs`). The device has no timer of its own while the node runs a command: how long it waits
 //! for an answer is the caller's.
 #![no_std]
 #![forbid(unsafe_code)]

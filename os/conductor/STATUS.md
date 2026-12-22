@@ -173,8 +173,13 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   `Upload` and `Download` over a UDP socket, reads it back, compares every byte and prints the times, the
   datagrams and what the link layer learnt of the path. It reads the key file `htp-probe` writes. Tested on
   loopback only (`hsp-measure/tests/loopback.rs`, one datagram in eight lost in one test), against the node
-  the link tests play: that says the tool works, and nothing about a link. The node for the measurement is
-  HomePods' `htpstorcm5` image (#2752), not yet run on the CM5.
+  the link tests play. **First figures on a real link (HomePods, 2026-12-22 21:14Z, image `htpstorcm5`):**
+  1 MiB went up in 0.50 to 0.73 s (11 to 17 Mbit/s) and came back in 0.27 to 0.38 s (22 to 31 Mbit/s), three runs, nothing sent again, a round trip of 3 to 4 ms; bench CM5, store on its eMMC, the device a Pi 4 on the CM5's own 5 GHz Wi-Fi with no other traffic. The node's storage turn took 269 µs on average and 10.5 ms at
+  worst of a 200 ms budget, no frame dropped. The rate rule does not act
+  on a round trip under 16 ms, so this link says nothing of the cost named above. Still not
+  measured: other traffic through the access point, a mobile link, 16 MiB (the bench service formats 16 MiB
+  at most; HomePods raise that). A node that stalls for a second at a time is sent about three times the
+  bytes (HSP specification 3a, "A slow node"); not seen on the CM5.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.
 - Physical power-loss qualification, which is a release gate of its own.

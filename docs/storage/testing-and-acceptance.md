@@ -126,6 +126,6 @@ A 72-hour soak on the CM5 appliance; a power-cut loop per drive model and firmwa
 2. No writable NVMe on real hardware, no USB host stack, no memory above 4 GiB on the CM5 (K1 to K4).
 3. ~~No production-grade QUIC implementation has been chosen or evaluated for heqk~~: withdrawn 2026-12-16
    (ADR 0078 amendment 1). In its place: `hsp-link`, the resend layer under HSP, has had no external review
-   and has not run on a real link.
+   and has run on one quiet Wi-Fi link only (HSP specification 3a).
 4. No client exists; the Finder, Files and Explorer integrations each need platform signing and distribution.
 5. No power-cut rig exists.

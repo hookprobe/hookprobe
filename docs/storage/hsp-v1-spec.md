@@ -99,7 +99,7 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
 - **An answer is sent only when it is true.** The service gives an answer to this layer once the commit it names
   is on the disk (section 8).
 - **What this layer does not do.** Secrecy, authenticity and replay are the record's. Its window is a simple
-  rule and not a studied congestion control: it has not run beside other traffic on a real link.
+  rule and not a studied congestion control: it has run on one quiet real link (below) and not beside other traffic.
 - **What the window is worth (simulated, 5 ms each way, no loss):** 1 MiB up takes 660 ms with the window held
   at 16 and 230 ms with it grown to 64. A 16-block part of a chunk then crosses in one round trip, and its
   answer in another.
@@ -168,8 +168,17 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
       with two devices, and 1 MB takes 2.7 times the link's best. Four stronger answers to a loss seen
       (two fewer, an eighth, a quarter, a half of the window) were measured on 2026-12-21 with and
       without pacing and changed nothing beyond the runs' spread.
-  - **Not measured:** a real link. The window is 64 parts (87 kB)
-    at most, as before.
+  - **A real link, first figures (2026-12-22, `hsp-measure`):** 1 MiB went up in 0.50 to 0.73 s (11 to 17 Mbit/s) and came back in 0.27 to 0.38 s (22 to 31 Mbit/s), three runs, nothing sent again, a round trip of 3 to 4 ms (HomePods, 2026-12-22: bench CM5, store on its eMMC, the device a Pi 4 on the CM5's own 5 GHz Wi-Fi with no other traffic). The upload is slower than the
+    download because the node writes the eMMC, not because of the link. One quiet link, three runs: a
+    first reading. **Not measured:** other traffic through the access point, a mobile link, a larger
+    object (the bench service formats 16 MiB at most).
+  - **A slow node.** A node that needs longer for every datagram, or stops for 100 ms at a time, is not
+    sent its parts again. A node that stops for a whole second at a time is: the wait is 100 ms on a fast
+    path and doubles, so the window goes out again while the node sleeps, and 1 MiB sends about three
+    times its bytes (seen under QEMU with a debug kernel, and with a stalling node on loopback). Sending
+    one part as a probe after a wait ran out was tried: it saved a third of those bytes and made two
+    devices share a full link unevenly, and was not kept. The kernel's node on the CM5 took 10.5 ms for
+    its worst turn. The window is 64 parts (87 kB) at most, as before.
 
 Tested (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2 records and `hsp-core` on
 a link that loses one datagram in five, repeats one in ten and reorders them; two devices on one port; a device
