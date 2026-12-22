@@ -163,7 +163,11 @@ case ",$FEATX," in *,graphsrv,*)
     grep -qa "\[P-graphfeed\] PASS" "$LOG" && ok "ADR 0089 KN-6 the graph's feed: frames become asked / connected / answered-on-use events, the server stores them, bounded memories and slots ([P-graphfeed], bench)" || bad "graphfeed: $(grep -a 'P-graphfeed\]' "$LOG" | head -2)"
     GR=$(curl -s -m 30 $C "$B/api/graph")
     echo "$GR" | jget "d['loaded'] and d['info']['edge_slots']==40960 and d['info']['abi'].startswith('0.') and d['stats'] is not None and d['faults']>=1 and d['timeouts']>=1 and d['feed']['delivered']==0 and d['feed']['dropped']==0" | grep -q True && ok "GET /api/graph: the server loaded, A2's table, its fault and timeout counted (bench)" || bad "/api/graph: $GR"
-    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph")" = 401 ] && ok "/api/graph needs the owner session" || bad "/api/graph reachable without a session" ;;
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph")" = 401 ] && ok "/api/graph needs the owner session" || bad "/api/graph reachable without a session"
+    echo "$GR" | jget "set(d['feed']['tap'])=={'from_station','to_station'} and set(d['feed']['tap']['from_station'])=={'calls','avg_ns','worst_ns'}" | grep -q True && ok "GET /api/graph: the tap's own time is served (calls, average and worst ns, each way)" || bad "/api/graph tap: $(echo "$GR" | cut -c1-300)"
+    GW=$(curl -s -m 30 $C "$B/api/graph/walk?dev=1")
+    echo "$GW" | jget "d['device']==1 and d['complete'] is True and d['served']==len(d['edges']) and d['total']>=d['served'] and all(e['class'] in ('declared','observed','verified','inferred','unset') and 0<e['confidence_permille']<=1000 for e in d['edges'])" | grep -q True && ok "GET /api/graph/walk?dev=1 (ADR 0089 KN-5): the walk as JSON, every edge with class and confidence ($(echo "$GW" | jget "len(d['edges'])") edges)" || bad "/api/graph/walk: $(echo "$GW" | cut -c1-300)"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph/walk?dev=1")" = 401 ] && ok "/api/graph/walk needs the owner session" || bad "/api/graph/walk reachable without a session" ;;
 esac
 case ",$FEATX," in *,graphtab,*)
     GC=$(curl -s -m 60 $C "$B/api/graphcost")
