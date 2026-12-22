@@ -363,6 +363,12 @@ htpstor = ["storsvc", "htpwire", "hsp-link/connect", "hsp-link/pairing"]
 # BENCH (QEMU only): the HTP v2 node on a live NIC (UDP 7654 on the Mission Control loop) and the owner's "Add a
 # device" API (/api/htp/...); gate [P-htp-live]. TEST SRK and TEST entropy (QEMU has neither). Never shipped.
 htplive = ["htpstor", "htpcm5"]
+# BENCH, CM5 metal (operator-run): storage inside HTP v2 sessions LIVE on the CM5. The access point image opens the
+# eMMC storage volume (MBR type 0xDD) and the store on it, and the storage service gets a turn in the AP loop beside
+# the node's (storsvc.rs, the block at the end). One service call per loop iteration, and no more than half the
+# loop's time. A volume without a store stays closed until the owner formats it (POST /api/htp/storage/format,
+# refused when a store is there). Never shipped.
+htpstorcm5 = ["htpcm5", "storsvc", "stormulti"]
 # HTP v2's framing on the built record layer and handshake (securechannel::htp_hs, htp_rec), without the Conductor's
 # crate: what the host simulator also compiles. BENCH; pulled by `htpwire`, never shipped.
 htpframe = ["securechannel"]

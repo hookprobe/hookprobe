@@ -3107,6 +3107,13 @@ pub fn emmc_selftest() -> bool {
 /// its own address space. The virtio disk and NVMe gates stay QEMU's (the CM5 has neither).
 #[cfg(feature = "cm5")]
 pub fn cm5_gates() {
+    // bench `htpstorcm5` (live storage in the AP loop): the image has no room for the gates beside the live turn
+    // (5,298,704 B against HBoot's 5,242,880), and they format and fill RAM volumes the live store does not need.
+    // The gates' image stays `storsvc` without `htpstorcm5`.
+    if cfg!(feature = "htpstorcm5") {
+        arch_aarch64::_print(format_args!(" [P-stor-cm5] not in this image (bench htpstorcm5: the live turn only; the gates run in the storsvc image)\n"));
+        return;
+    }
     // the eMMC gate runs last: [P-stor-lat] (bench storlat) in its place, after the RAM-volume gates (run first, it
     // left the service with work and [P-stor-svc]'s "no event, no call" failed; metal 2026-12-21)
     #[cfg(not(feature = "storlat"))]
@@ -3291,9 +3298,8 @@ pub fn htplive_volume(now_ms: u64) -> bool {
 #[cfg(feature = "htplive")]
 pub fn htplive_turn(now_ms: u64) {
     let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
-    let none = |_: u8| None;
     for _ in 0..16 {
-        if !poll(now_ms, Some(&mut vol), &none, &mut |_, _| true) {
+        if !live_step(&mut vol, now_ms) {
             break;
         }
     }
@@ -3320,4 +3326,207 @@ fn hold<V: Volume>(vol: &mut V, now: u64) -> bool {
     }
     let h = engine_ask(vol, b"h", now);
     h.0 == b'h' && h.1 == 0 && h.2[0] == 1
+}
+
+// ---- bench `htpstorcm5`: the storage service's live turn in the CM5's access point loop ---------------------------
+//
+// Until here the CM5 ran the service in boot gates only. This is its turn in the AP loop, for storage frames of
+// HTP v2 sessions (htpstor.rs). What it does and does not do:
+// - The volume is the eMMC storage volume (MBR type 0xDD, `EmmcVol`). The store on it is OPENED (`a`), never
+//   formatted here: a volume without a store stays closed, frames are refused, and the owner formats it with
+//   `cm5_live_format` (POST /api/htp/storage/format), which is refused when a store is there.
+// - The service's UDP port 7443 is NOT taken from the LAN in this loop (`on_frame` is not called): the bench
+//   exerciser's commands (`f`, `p`, ...) cannot be sent by a client. Only session frames reach the service.
+// - ONE service call per loop iteration, and after a call that took T the next is not made before T has passed
+//   again: storage takes at most half the loop's time. One call is one EL0 excursion (budget `LIVE_BUDGET_US`)
+//   and the block requests of that call: the ABI carries at most `BLK_BUFS` (32) blocks, the engine as built asks
+//   for at most 16 writes or 20 reads. Its time is measured and served (`cm5_live_status`).
+// - A restarted service (fault, budget, the engine's own close after refused writes) has no store: it is opened again.
+
+/// One step of a live loop on `vol`: at most one call of the service, session frames only (no datagram leaves,
+/// no port identity). True if the service was called.
+#[cfg(any(feature = "htplive", all(feature = "cm5", feature = "htpstorcm5")))]
+fn live_step<V: Volume>(vol: &mut V, now_ms: u64) -> bool {
+    let none = |_: u8| None;
+    poll(now_ms, Some(vol), &none, &mut |_, _| false)
+}
+
+#[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
+mod cm5live {
+    use super::*;
+    /// A service call in the AP loop that runs longer than this is cut and the service restarted. The boot gates'
+    /// budget is 2 s (a watchdog); the loop cannot stand still that long. Not measured on a device yet: the worst
+    /// call seen is served, and a restart is counted.
+    pub const LIVE_BUDGET_US: u64 = 200_000;
+    /// The store is asked whether it is still open this often (the engine closes it after refused writes).
+    const CHECK_MS: u64 = 10_000;
+    pub struct Live {
+        pub vol: EmmcVol,
+        pub open: bool,
+        pub generation: u64,
+        pub held: bool,
+        next_ms: u64,
+        check_ms: u64,
+        restarts_seen: u32,
+        pub reopened: u32,
+        pub calls: u64,
+        ticks: u64,
+        worst: u64,
+    }
+    static mut LIVE: core::mem::MaybeUninit<Live> = core::mem::MaybeUninit::uninit();
+    static mut UP: bool = false;
+    pub fn live() -> Option<&'static mut Live> {
+        // SAFETY: core 0 only (the AP loop and its start); `UP` is set after `LIVE` was written.
+        unsafe {
+            if UP {
+                Some((*core::ptr::addr_of_mut!(LIVE)).assume_init_mut())
+            } else {
+                None
+            }
+        }
+    }
+    /// Ask the engine with the boot budget (an open or a format reads and writes a handful of blocks at once).
+    fn ask(l: &mut Live, pl: &[u8], now_ms: u64) -> Ans {
+        host().budget_us = BUDGET_US;
+        let a = engine_ask(&mut l.vol, pl, now_ms);
+        host().budget_us = LIVE_BUDGET_US;
+        a
+    }
+    /// Open what is on the volume. Never formats.
+    fn open(l: &mut Live, now_ms: u64) -> u32 {
+        let a = ask(l, b"a", now_ms);
+        l.open = a.0 == b'a' && a.1 == 0;
+        l.generation = if l.open { a.2[0] } else { 0 };
+        // bench `storhold`: the engine holds changes to the tree (off unless the feature is built in)
+        l.held = l.open && cfg!(feature = "storhold") && { host().budget_us = BUDGET_US; let h = hold(&mut l.vol, now_ms); host().budget_us = LIVE_BUDGET_US; h };
+        l.restarts_seen = host().st.restarts;
+        a.1
+    }
+    pub fn init(now_ms: u64) {
+        let vol = match EmmcVol::open() {
+            Ok(Some(v)) => v,
+            Ok(None) => {
+                arch_aarch64::_print(format_args!(" [STOR-LIVE] storage in HTP v2 sessions is OFF (bench htpstorcm5): the eMMC has no storage volume (no partition of type 0xDD)\n"));
+                return;
+            }
+            Err(why) => {
+                arch_aarch64::_print(format_args!(" [STOR-LIVE] storage in HTP v2 sessions is OFF (bench htpstorcm5): the storage volume is not usable: {}\n", why));
+                return;
+            }
+        };
+        let mut l = Live { vol, open: false, generation: 0, held: false, next_ms: 0, check_ms: now_ms + CHECK_MS, restarts_seen: 0, reopened: 0, calls: 0, ticks: 0, worst: 0 };
+        let _ = ask(&mut l, b"P", now_ms); // the service starts from its signed image: nothing of the boot gates is left in it
+        let st = open(&mut l, now_ms);
+        if l.open {
+            arch_aarch64::_print(format_args!(" [STOR-LIVE] storage in HTP v2 sessions (bench htpstorcm5): the store on the eMMC storage volume {:#x} ({} blocks) is open at generation {}; one service call per loop turn, budget {} ms; changes to the tree {}\n",
+                l.vol.id(), l.vol.blocks(), l.generation, LIVE_BUDGET_US / 1000, if l.held { "held" } else { "written one by one" }));
+        } else {
+            arch_aarch64::_print(format_args!(" [STOR-LIVE] storage in HTP v2 sessions (bench htpstorcm5): the eMMC storage volume {:#x} ({} blocks) holds no store that opens (answer {}): CLOSED, frames are refused; the owner formats it with POST /api/htp/storage/format\n",
+                l.vol.id(), l.vol.blocks(), st));
+        }
+        // SAFETY: core 0, before the loop.
+        unsafe {
+            (*core::ptr::addr_of_mut!(LIVE)).write(l);
+            UP = true;
+        }
+    }
+    pub fn turn(now_ms: u64) {
+        let Some(l) = live() else { return };
+        if now_ms < l.next_ms {
+            return;
+        }
+        if l.open && (host().st.restarts != l.restarts_seen || now_ms >= l.check_ms) {
+            // a restarted service has no store; the engine may also have closed it (`q` answers 20 then)
+            l.check_ms = now_ms + CHECK_MS;
+            if host().st.restarts != l.restarts_seen || ask(l, b"q", now_ms).1 != 0 {
+                let _ = open(l, now_ms);
+                l.reopened = l.reopened.wrapping_add(1);
+                arch_aarch64::_print(format_args!(" [STOR-LIVE] the storage service lost its store ({} restart(s) so far): opened again={} (generation {})\n", host().st.restarts, l.open, l.generation));
+            }
+        }
+        if !due(now_ms) {
+            return;
+        }
+        let st = crate::mcserve::state();
+        if st.epoch_at_ms(0) != 0 {
+            set_wall(st.epoch_at_ms(now_ms), now_ms, st.clock_synced);
+        }
+        let t0 = crate::clock::ticks();
+        if live_step(&mut l.vol, now_ms) {
+            let d = crate::clock::ticks().wrapping_sub(t0);
+            l.calls += 1;
+            l.ticks += d;
+            l.worst = l.worst.max(d);
+            // no more than half the loop's time: the next call not before this one's time has passed again
+            l.next_ms = now_ms + d.saturating_mul(1000) / crate::clock::freq().max(1);
+        }
+    }
+    /// The owner's format: only on a volume that holds NO store (the engine's open answers 10, "no root").
+    pub fn format(now_ms: u64) -> Result<u64, &'static str> {
+        let Some(l) = live() else { return Err("no storage volume") };
+        if l.open {
+            return Err("a store is open on the volume");
+        }
+        match open(l, now_ms) {
+            0 => return Err("a store is on the volume"),
+            10 => {}
+            _ => return Err("the volume does not answer as an empty one"),
+        }
+        let f = ask(l, b"f", now_ms);
+        if f.0 != b'f' || f.1 != 0 {
+            return Err("the format failed");
+        }
+        l.open = true;
+        l.generation = f.2[0];
+        l.restarts_seen = host().st.restarts;
+        arch_aarch64::_print(format_args!(" [STOR-LIVE] the owner formatted the storage volume {:#x}: open at generation {}\n", l.vol.id(), l.generation));
+        Ok(l.generation)
+    }
+    pub fn us(t: u64) -> u64 {
+        t.saturating_mul(1_000_000) / crate::clock::freq().max(1)
+    }
+    pub fn times(l: &Live) -> (u64, u64) {
+        (us(l.ticks / l.calls.max(1)), us(l.worst))
+    }
+}
+
+/// The CM5 (bench `htpstorcm5`): open the eMMC storage volume and the store on it, once, before the AP loop and
+/// after the boot gates (`cm5_gates`, which leave the volume to this handle).
+#[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
+pub fn cm5_live_init(now_ms: u64) {
+    cm5live::init(now_ms)
+}
+/// The CM5: the service's turn in the AP loop, before the HTP v2 node's (`htplive::poll` seals what it answered).
+#[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
+pub fn cm5_live_turn(now_ms: u64) {
+    cm5live::turn(now_ms)
+}
+/// The CM5: a storage frame of a session, taken only while the store is open.
+#[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
+pub fn cm5_live_on_session(device: u64, slot: u8, gen: u32, frame: &[u8]) -> bool {
+    cm5live::live().is_some_and(|l| l.open) && on_session(device, slot, gen, frame)
+}
+/// The CM5: the owner's format of a volume that holds no store. The new generation, or why not.
+#[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
+pub fn cm5_live_format(now_ms: u64) -> Result<u64, &'static str> {
+    cm5live::format(now_ms)
+}
+/// The CM5: `GET /api/htp/storage`.
+#[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
+pub fn cm5_live_render(w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let st = host().st;
+    match cm5live::live() {
+        Some(l) => {
+            let (avg, worst) = cm5live::times(l);
+            let _ = write!(w, "{{\"volume\":true,\"blocks\":{},\"open\":{},\"generation\":{},\"changes_held\":{},\"turn\":{{\"calls\":{},\"avg_us\":{},\"worst_us\":{},\"budget_us\":{}}},\"service\":{{\"calls\":{},\"restarts\":{},\"reopened\":{},\"frames_in\":{},\"frames_dropped\":{},\"frames_out\":{},\"blk_ok\":{},\"blk_failed\":{},\"blk_retries\":{}}}}}",
+                l.vol.blocks(), l.open, l.generation, l.held, l.calls, avg, worst, cm5live::LIVE_BUDGET_US, st.calls, st.restarts, l.reopened, st.rx, st.rx_dropped, st.tx, st.blk_ok, st.blk_failed, st.blk_retries);
+        }
+        None => w.raw("{\"volume\":false,\"open\":false}"),
+    }
+}
+/// The CM5: true while the store is open (a confirmed device's storage frames are taken).
+#[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
+pub fn cm5_live_open() -> bool {
+    cm5live::live().is_some_and(|l| l.open)
 }
