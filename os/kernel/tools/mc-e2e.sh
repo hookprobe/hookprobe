@@ -268,6 +268,19 @@ LR=$(curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data "op=set&kind=
 curl -s -m 10 $C "$B/api/owner-rules" | jget "any(r['kind']=='device_label' and r['target']=='02:00:00:00:00:47' and r['value']==\"Mia's iPad\" for r in d['rules'])" | grep -q True && ok "G47: an owner rename is stored and listed (device_label)" || bad "device_label: $LR"
 BLR=$(curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data "op=set&kind=device_label&target=02:00:00:00:00:48&value=bad%22quote&reason=rename+test&permanent=true&seq=$((SQN+1))" --data-urlencode "owner_key=$TOKEN" "$B/api/owner-rules")
 grep -q '"refused":"value' <<<"$BLR" && ok "G47: a label outside the grammar is refused" || bad "bad label accepted: $BLR"
+# Bench `htplive`: the HTP v2 node's "Add a device" API (owner session; writes need this Origin + the session CSRF). Its [P-htp-live] row runs under validate.sh, not in the mcserve boot.
+case ",$FEATX," in *,htplive,*)
+    grep -qa "\[HTP-LIVE\] HTP v2 node on UDP 7654.*: up" "$LOG" && ok "the HTP v2 node is up on UDP 7654 in the serving loop" || bad "htp-live node: $(grep -a 'HTP-LIVE' "$LOG" | head -1)"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/htp/devices")" = 401 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 --data '' "$B/api/htp/pair")" = 401 ] && ok "/api/htp/devices and /api/htp/pair need the owner session" || bad "/api/htp reachable without a session"
+    curl -s -m 10 $C "$B/api/htp/devices" | jget "d['port']==7654 and d['window_open'] is False and d['expires_ms'] is None and d['pending']==[] and d['confirmed']==[] and d['sessions']==0" | grep -q True && ok "GET /api/htp/devices: no window, no devices" || bad "htp devices: $(curl -s -m 10 $C "$B/api/htp/devices")"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $CSRF" --data '' "$B/api/htp/pair")" = 403 ] && ok "POST /api/htp/pair refuses a foreign Origin" || bad "/api/htp/pair foreign origin"
+    HP=$(curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data '' "$B/api/htp/pair")
+    echo "$HP" | jget "d['port']==7654 and d['expires_ms']>0 and len(d['invite'])>=2*(1+32+16) and all(c in '0123456789abcdef' for c in d['invite'])" | grep -q True && ok "POST /api/htp/pair opens the window and answers the invite" || bad "htp pair: $HP"
+    curl -s -m 10 $C "$B/api/htp/devices" | jget "d['window_open'] is True and d['expires_ms']>0" | grep -q True && ok "GET /api/htp/devices: the window is open" || bad "htp window: $(curl -s -m 10 $C "$B/api/htp/devices")"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data '' "$B/api/htp/devices/0123456789abcdef/confirm")" = 404 ] \
+      && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data '' "$B/api/htp/devices/0123456789abcdef/remove")" = 404 ] \
+      && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data '' "$B/api/htp/devices/nothex/confirm")" = 404 ] && ok "confirm / remove of an unknown device id: 404" || bad "htp unknown id" ;;
+esac
 # G49 reboot: refused without re-authentication (the QEMU run must not actually restart here)
 RB=$(curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data "reason=apply+now&permanent=true&seq=$((SQN+2))&owner_key=wrong-key-000000000" "$B/api/reboot")
 grep -q 're-authentication failed' <<<"$RB" && ok "G49: /api/reboot refuses without owner re-authentication" || bad "reboot guard: $RB"

@@ -349,6 +349,9 @@ htpwire = ["securechannel-selftest", "dep:htp-wire", "htp-wire/pair", "htpframe"
 # BENCH (QEMU only): storage inside HTP v2 sessions, the node's side put together (src/htpstor.rs), and the
 # journey gate [P-htp-stor] with the device's own library (hsp-link `connect`) against it.
 htpstor = ["storsvc", "htpwire", "hsp-link/connect", "hsp-link/pairing"]
+# BENCH (QEMU only): the HTP v2 node on a live NIC (UDP 7654 on the Mission Control loop) and the owner's "Add a
+# device" API (/api/htp/...); gate [P-htp-live]. TEST SRK and TEST entropy (QEMU has neither). Never shipped.
+htplive = ["htpstor"]
 # HTP v2's framing on the built record layer and handshake (securechannel::htp_hs, htp_rec), without the Conductor's
 # crate: what the host simulator also compiles. BENCH; pulled by `htpwire`, never shipped.
 htpframe = ["securechannel"]
