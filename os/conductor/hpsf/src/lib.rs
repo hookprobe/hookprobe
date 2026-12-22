@@ -665,7 +665,8 @@ impl Survey {
 
     /// Carry the survey on as far as the device allows. Done: the newest whole root, and the newest root's
     /// generation (whole or not).
-    fn step<D: BlockDev>(&mut self, dev: &mut D, space: &mut Space<'_>, node: &mut Block, working: Ptr, pinned: Ptr) -> Result<(Root, u64), FsError> {
+    #[allow(clippy::too_many_arguments)]
+    fn step<D: BlockDev>(&mut self, dev: &mut D, space: &mut Space<'_>, node: &mut Block, working: Ptr, held: &[tree::Change], path: &[u64], pinned: Ptr) -> Result<(Root, u64), FsError> {
         if !self.started {
             space.clear();
             self.started = true;
@@ -720,6 +721,13 @@ impl Survey {
         if self.goal == Goal::Check {
             // Blocks of the working tree that no commit names yet.
             mark_tree(dev, node, &mut scratch, space, working, tree::LEVELS - 1, 0)?;
+            // Changes held outside the working tree, and the blocks taken for their path.
+            for c in held.iter().filter(|c| !c.value.is_none()) {
+                mark_value(dev, node, &mut scratch, space, c.key, c.value)?;
+            }
+            for n in path {
+                space.mark(*n);
+            }
             // A tree a replication pass is still reading, which may have left the ring.
             mark_tree(dev, node, &mut scratch, space, pinned, tree::LEVELS - 1, 0)?;
         }
@@ -749,7 +757,16 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) scrubbing: Option<scrub::Scrub>,
     /// The running operation stopped in a step that keeps its progress (a scrub): [`Fs::run`] does not undo it.
     pub(crate) keep: bool,
-    pub(crate) tree: Ptr,
+    /// The working tree, without the changes held ([`Fs::keep_changes`]). Read it through [`Fs::tree`].
+    work: Ptr,
+    /// Changes the working tree does not hold yet, if the caller gave memory for them ([`Fs::keep_changes`]): the
+    /// first half of the memory. All lie under one bottom node of the tree. The second half is what
+    /// [`Fs::run`] puts back if the operation is undone.
+    held: Held<'m>,
+    nheld: usize,
+    /// The blocks the held changes' path will be written to, taken when the first of them was held: a volume that
+    /// is full says so when a change is made, never when it is written.
+    path: [u64; tree::PATH_BLOCKS],
     pub(crate) dirty: bool,
     /// The identity the next commit writes: the last commit's, unless replication advanced what it mirrors.
     pub(crate) id: Identity,
@@ -769,6 +786,40 @@ pub struct Fs<'m, D: BlockDev> {
     dead_load: Ptr,
     /// The next reclaim walks: the store was opened from a map that may keep blocks a walk freed.
     walk_wanted: bool,
+}
+
+/// Where held changes are kept.
+enum Held<'m> {
+    /// Memory the caller gave ([`Fs::keep_changes`]); empty: changes are not held.
+    Given(&'m mut [tree::Change]),
+    /// For this crate's tests (feature `hold`): every store holds changes, so every test runs with them held.
+    #[cfg(feature = "hold")]
+    Own([tree::Change; 32]),
+}
+
+impl Held<'_> {
+    fn start() -> Self {
+        #[cfg(feature = "hold")]
+        return Held::Own([tree::Change::default(); 32]);
+        #[cfg(not(feature = "hold"))]
+        Held::Given(Default::default())
+    }
+
+    fn all(&self) -> &[tree::Change] {
+        match self {
+            Held::Given(m) => m,
+            #[cfg(feature = "hold")]
+            Held::Own(m) => m,
+        }
+    }
+
+    fn all_mut(&mut self) -> &mut [tree::Change] {
+        match self {
+            Held::Given(m) => m,
+            #[cfg(feature = "hold")]
+            Held::Own(m) => m,
+        }
+    }
 }
 
 /// What [`Fs::keep_map`] keeps.
@@ -859,7 +910,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
         let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default(), map: Ptr::NONE, dead: Ptr::NONE, dead_whole: false, sweep: u64::MAX };
         let goal = Goal::Mount { strict, map };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(goal)), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE, ring: [None; RING as usize], map: None, map_mounted: false, mount_dead_whole: false, dead_load: Ptr::NONE, walk_wanted: false })
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(goal)), newest: 0, scrubbing: None, keep: false, work: Ptr::NONE, held: Held::start(), nheld: 0, path: [0; tree::PATH_BLOCKS], dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE, ring: [None; RING as usize], map: None, map_mounted: false, mount_dead_whole: false, dead_load: Ptr::NONE, walk_wanted: false })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -869,7 +920,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Ok(());
         };
         self.space.quiet = true;
-        let r = sv.step(&mut self.dev, &mut self.space, self.node, self.tree, self.pinned);
+        let (held, path) = (self.held.all().get(..self.nheld).unwrap_or(&[]), if self.nheld > 0 { &self.path[..] } else { &[] });
+        let r = sv.step(&mut self.dev, &mut self.space, self.node, self.work, held, path, self.pinned);
         self.space.quiet = false;
         match r {
             Err(FsError::Io(IoError::Pending)) => {
@@ -883,7 +935,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             Ok((best, newest)) => {
                 let ok = match sv.goal {
                     Goal::Mount { strict, .. } => {
-                        (self.committed, self.tree, self.newest, self.id) = (best, best.tree, newest, best.id);
+                        (self.committed, self.work, self.nheld, self.newest, self.id) = (best, best.tree, 0, newest, best.id);
                         !strict || best.generation == newest
                     }
                     // The state this store is at must still be readable from the device.
@@ -965,7 +1017,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         // A survey under way comes first; it only reads, so a run that stops in it has nothing to undo.
         self.step_survey()?;
-        let (tree, dirty, committed, id, dead_load) = (self.tree, self.dirty, self.committed, self.id, self.dead_load);
+        let (tree, dirty, committed, id, dead_load) = (self.work, self.dirty, self.committed, self.id, self.dead_load);
+        // The changes held, as they are now: the second half of their memory.
+        let (nheld, path) = (self.nheld, self.path);
+        let half = self.held.all().len() / 2;
+        self.held.all_mut().copy_within(..nheld.min(half), half);
         let cp = self.dev.checkpoint();
         self.space.begin_op();
         self.keep = false;
@@ -977,7 +1033,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 Err(FsError::Io(IoError::Pending))
             }
             Err(e) if e == FsError::Io(IoError::Pending) || (self.committed.generation == committed.generation && self.survey.is_none()) => {
-                (self.tree, self.dirty, self.committed, self.id, self.dead_load) = (tree, dirty, committed, id, dead_load);
+                (self.work, self.dirty, self.committed, self.id, self.dead_load) = (tree, dirty, committed, id, dead_load);
+                (self.nheld, self.path) = (nheld, path);
+                self.held.all_mut().copy_within(half..half + nheld.min(half), 0);
                 self.dev.rollback(cp);
                 if !self.space.abort_op() {
                     self.needs_survey = true;
@@ -1009,7 +1067,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// The block stored under `key`, if any.
     pub fn get(&mut self, key: u64, out: &mut Block) -> Result<bool, FsError> {
         raw_key(key)?;
-        let p = tree::lookup(&mut self.dev, self.node, self.tree, key)?;
+        let p = self.find(key)?;
         if p.is_none() {
             return Ok(false);
         }
@@ -1045,13 +1103,90 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     fn set_inner(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
         if self.space.ledger_on() {
             // The value replaced, and the new one, with everything each names.
-            let old = tree::lookup(&mut self.dev, self.node, self.tree, key)?;
+            let old = self.find(key)?;
             self.space.follow(&mut self.dev, key, old, -1)?;
             self.space.follow(&mut self.dev, key, p, 1)?;
         }
-        self.tree = tree::update(&mut self.dev, self.node, &mut self.space, self.tree, key, p)?;
+        let room = self.held.all().len() / 2;
+        if room == 0 {
+            self.work = tree::update(&mut self.dev, self.node, &mut self.space, self.work, key, p)?;
+            self.dirty = true;
+            return Ok(());
+        }
+        tree::key_ok(key)?;
+        if let Some(c) = self.held.all_mut().iter_mut().take(self.nheld).find(|c| c.key == key) {
+            c.value = p;
+            self.dirty = true;
+            return Ok(());
+        }
+        // Another bottom node, or no room: what is held is written first.
+        if self.nheld > 0 && self.held.all().first().is_some_and(|c| self.nheld == room || c.key >> tree::BITS != key >> tree::BITS) {
+            self.settle()?;
+        }
+        if self.nheld == 0 {
+            // The path's blocks are taken now, in the order a write of it takes them.
+            let mut path = [0u64; tree::PATH_BLOCKS];
+            for b in path.iter_mut() {
+                *b = self.space.take().ok_or(FsError::Full)?;
+            }
+            self.path = path;
+        }
+        if let Some(c) = self.held.all_mut().get_mut(self.nheld) {
+            *c = tree::Change { key, value: p };
+            self.nheld += 1;
+        }
         self.dirty = true;
         Ok(())
+    }
+
+    /// Hold changes to the working tree and write them a bottom node at a time ([`tree::update_group`]), not a
+    /// path for every change: a path is six nodes in two copies, twelve blocks, and on a device that writes a
+    /// block in milliseconds that is what a change costs (the CM5's eMMC, 2026-12-21: 52 ms for a one-block put).
+    /// With `changes` (two entries for each change held at once; at most [`tree::FANOUT`] are), changes to keys
+    /// under the same bottom node share one path. It is written when a change under another node comes, when the
+    /// memory is full, before the tree is read as a whole, and in every commit. Nothing on the device differs
+    /// in form, and no operation writes more blocks than it did before, except one that only read: that one may
+    /// write the path held (twelve blocks).
+    pub fn keep_changes(&mut self, changes: &'m mut [tree::Change]) {
+        let n = changes.len().min(2 * tree::FANOUT) & !1;
+        if self.nheld == 0 {
+            self.held = Held::Given(changes.get_mut(..n).unwrap_or_default());
+        }
+    }
+
+    /// The value under `key` in the working tree, held changes included.
+    pub(crate) fn find(&mut self, key: u64) -> Result<Ptr, FsError> {
+        if let Some(c) = self.held.all().iter().take(self.nheld).find(|c| c.key == key) {
+            return Ok(c.value);
+        }
+        tree::lookup(&mut self.dev, self.node, self.work, key)
+    }
+
+    /// Write the held changes into the working tree.
+    fn settle(&mut self) -> Result<(), FsError> {
+        if self.nheld == 0 {
+            return Ok(());
+        }
+        let changes = self.held.all().get(..self.nheld).unwrap_or(&[]);
+        self.work = tree::update_group(&mut self.dev, self.node, &mut self.space, self.work, changes, Some(&self.path)).inspect_err(|_| self.space.ledger_off())?;
+        self.nheld = 0;
+        Ok(())
+    }
+
+    /// The working tree, with every change made.
+    pub(crate) fn tree(&mut self) -> Result<Ptr, FsError> {
+        self.settle()?;
+        Ok(self.work)
+    }
+
+    /// Make `top` the working tree. Changes held for the tree it replaces are dropped with it; the blocks taken
+    /// for their path wait for a walk.
+    pub(crate) fn set_tree(&mut self, top: Ptr) {
+        if self.nheld > 0 {
+            self.nheld = 0;
+            self.space.ledger_off();
+        }
+        self.work = top;
     }
 
     /// Make everything since the last commit the device's state: flush what the new root names, write the
@@ -1075,6 +1210,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 
     fn commit_inner(&mut self) -> Result<(), FsError> {
+        self.settle()?;
         self.load_dead()?;
         let generation = (self.committed.generation + 1).max(self.floor);
         if !self.space.logging {
@@ -1127,7 +1263,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             Some(k) if k.sweep < leaves => k.sweep.saturating_add(map::SWEEP),
             _ => u64::MAX,
         };
-        let next = Root { generation, tree: self.tree, blocks: self.committed.blocks, id: self.id, map: map_top, dead, dead_whole, sweep };
+        let next = Root { generation, tree: self.work, blocks: self.committed.blocks, id: self.id, map: map_top, dead, dead_whole, sweep };
         next.encode(self.node);
         self.dev.write(Root::slot(next.generation), self.node)?;
         self.dev.flush_commit(next.generation)?;
@@ -1338,10 +1474,28 @@ fn mark_subtree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block,
             tree::reread(dev, p, node)?;
             continue;
         }
+        if !space.used(e.a) && matches!(k >> object::TABLE_SHIFT, object::OBJECTS | object::STAGED) {
+            want_records(dev, node, space, prefix, i);
+        }
+        if mark_value(dev, node, scratch, space, k, e)? {
+            tree::reread(dev, p, node)?;
+        }
+    }
+    space.mark(p.a);
+    if p.b != 0 {
+        space.mark(p.b);
+    }
+    Ok(())
+}
+
+/// Mark the value `e` under key `k` and what it names: a data block, the extents of an object record or staged
+/// chunk, the whole tree of a snapshot. Whether `node` was used for it (the caller's node is then read again).
+fn mark_value<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, space: &mut Space<'_>, k: u64, e: Ptr) -> Result<bool, FsError> {
+    let mut used = false;
+    {
         if !space.used(e.a) {
             match k >> object::TABLE_SHIFT {
                 object::OBJECTS | object::STAGED => {
-                    want_records(dev, node, space, prefix, i);
                     read_checked(dev, e, scratch)?;
                     let mut mark = |x: object::Extent| {
                         for b in x.start..x.start.saturating_add(u64::from(x.blocks)) {
@@ -1362,7 +1516,7 @@ fn mark_subtree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block,
                                     mark(object::Extent { start: l.b, blocks: 1, hash: [0; 32] });
                                 }
                             }
-                            tree::reread(dev, p, node)?;
+                            used = true;
                         }
                         None => object::each_extent(scratch, &mut mark)?,
                     }
@@ -1372,7 +1526,7 @@ fn mark_subtree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block,
                     read_checked(dev, e, scratch)?;
                     let top = object::snapshot_tree(scratch)?;
                     mark_tree(dev, node, scratch, space, top, tree::LEVELS - 1, 0)?;
-                    tree::reread(dev, p, node)?;
+                    used = true;
                 }
                 _ => {}
             }
@@ -1382,11 +1536,7 @@ fn mark_subtree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block,
             space.mark(e.b);
         }
     }
-    space.mark(p.a);
-    if p.b != 0 {
-        space.mark(p.b);
-    }
-    Ok(())
+    Ok(used)
 }
 
 /// Records a walk reads one per entry, none depending on another: hint the next ones under the bottom node `node`

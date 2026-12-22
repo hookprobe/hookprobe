@@ -187,10 +187,11 @@ fn replicate_with<A: BlockDev, B: BlockDev>(primary: &mut Fs<'_, A>, secondary: 
         return Err(FsError::Stale);
     }
     // The primary's last commit, not the changes since: put its working tree aside for the pass (reads only).
-    let (tree, dirty) = (primary.tree, primary.dirty);
-    primary.tree = primary.committed.tree;
+    let (tree, dirty) = (primary.tree()?, primary.dirty);
+    primary.set_tree(primary.committed.tree);
     let r = pass(primary, secondary, buf, Dir::Out, verify);
-    (primary.tree, primary.dirty) = (tree, dirty);
+    primary.set_tree(tree);
+    primary.dirty = dirty;
     if r.is_err() {
         secondary.discard();
     }
@@ -243,10 +244,11 @@ pub fn restore<A: BlockDev, B: BlockDev>(secondary: &mut Fs<'_, A>, primary: &mu
             return Err(FsError::Exists);
         }
     }
-    let (tree, dirty) = (secondary.tree, secondary.dirty);
-    secondary.tree = secondary.committed.tree;
+    let (tree, dirty) = (secondary.tree()?, secondary.dirty);
+    secondary.set_tree(secondary.committed.tree);
     let r = pass(secondary, primary, buf, Dir::Back { floor: s.mirrors }, false);
-    (secondary.tree, secondary.dirty) = (tree, dirty);
+    secondary.set_tree(tree);
+    secondary.dirty = dirty;
     if r.is_err() {
         primary.discard();
     }
@@ -274,7 +276,8 @@ fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mu
 impl<'m, D: BlockDev> Fs<'m, D> {
     /// Drop every change since the last commit.
     pub(crate) fn discard(&mut self) {
-        (self.tree, self.dirty, self.id, self.floor) = (self.committed.tree, false, self.committed.id, 0);
+        self.set_tree(self.committed.tree);
+        (self.dirty, self.id, self.floor) = (false, self.committed.id, 0);
         if let Some(l) = self.space.ledger.as_mut() {
             l.drop_transaction();
         }
@@ -1021,7 +1024,7 @@ impl Pass {
                                 self.at = At::PubNext;
                             }
                             List::Snap(_) => {
-                                self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(w.info.id, r).map(|_| f.tree))?;
+                                self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(w.info.id, r).and_then(|_| f.tree()))?;
                                 self.at = At::SnAddNext;
                             }
                         }
@@ -1054,11 +1057,11 @@ impl Pass {
                 self.tree = match self.plan.prev(n) {
                     Some(m) => s.snapshot_top(m)?.ok_or(FsError::Corrupt)?,
                     None => {
-                        let w = s.tree;
+                        let w = s.tree()?;
                         s.with_tree(w, |f| {
                             f.clear_table(crate::object::SNAPSHOTS)?;
                             f.clear_table(crate::object::STAGED)?;
-                            Ok(f.tree)
+                            f.tree()
                         })?
                     }
                 };
@@ -1080,7 +1083,7 @@ impl Pass {
             }
             At::SnRm => {
                 let id = self.id;
-                self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(id, Ptr::NONE).map(|_| f.tree))?;
+                self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(id, Ptr::NONE).and_then(|_| f.tree()))?;
                 self.at = At::SnRmNext;
             }
             At::SnAdd => {
@@ -1090,7 +1093,7 @@ impl Pass {
                     self.at = At::SnAddNext;
                 } else if self.flag {
                     let r = s.object_ptr(id)?;
-                    self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(id, r).map(|_| f.tree))?;
+                    self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(id, r).and_then(|_| f.tree()))?;
                     self.at = At::SnAddNext;
                 } else {
                     self.start_build();
@@ -1133,7 +1136,7 @@ impl Pass {
             At::RbDestNext => match s.next_object(self.from)? {
                 Some(id) => {
                     self.from = id + 1;
-                    let t = s.tree;
+                    let t = s.tree()?;
                     self.want = Some(Want::read_in(s, t, id)?.ok_or(FsError::Corrupt)?);
                     self.at = At::RbDestCheck;
                 }

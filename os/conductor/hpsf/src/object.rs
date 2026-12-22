@@ -417,7 +417,7 @@ fn record_info(b: &Block) -> Result<ObjectInfo, FsError> {
 impl<'m, D: BlockDev> Fs<'m, D> {
     /// Read the record or descriptor the tree holds under `k` into `self.scratch`; `false` if there is none.
     fn load(&mut self, k: u64) -> Result<bool, FsError> {
-        let p = tree::lookup(&mut self.dev, self.node, self.tree, k)?;
+        let p = self.find(k)?;
         if p.is_none() {
             return Ok(false);
         }
@@ -598,12 +598,14 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Remove every key in `lo..hi` from the working tree.
     fn clear(&mut self, lo: u64, hi: u64) -> Result<(), FsError> {
+        let now = self.tree()?;
         if let Some(l) = self.space.ledger.as_mut() {
             l.start_drop();
         }
-        let top = tree::clear_range(&mut self.dev, self.node, &mut self.space, self.tree, lo, hi).inspect_err(|_| self.space.ledger_off())?;
-        if top != self.tree {
-            (self.tree, self.dirty) = (top, true);
+        let top = tree::clear_range(&mut self.dev, self.node, &mut self.space, now, lo, hi).inspect_err(|_| self.space.ledger_off())?;
+        if top != now {
+            self.set_tree(top);
+            self.dirty = true;
         }
         Ok(())
     }
@@ -614,13 +616,14 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     ///
     /// It runs [`Fs::commit_object_step`] to the end; if a step fails, the working tree is put back as it was.
     pub fn commit_object(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<u64, FsError> {
-        let (tree, dirty) = (self.tree, self.dirty);
+        let (tree, dirty) = (self.tree()?, self.dirty);
         loop {
             match self.commit_object_step(id, transfer, hashes, manifest) {
                 Ok(Some(generation)) => return Ok(generation),
                 Ok(None) => {}
                 Err(e) => {
-                    (self.tree, self.dirty) = (tree, dirty);
+                    self.set_tree(tree);
+                    self.dirty = dirty;
                     return Err(e);
                 }
             }
@@ -744,20 +747,21 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Run `f` with the tree `top` in place of the working tree, then put the working tree back (and whatever
     /// `f` made of `top` is returned beside its result).
     pub(crate) fn with_tree<R>(&mut self, top: Ptr, f: impl FnOnce(&mut Self) -> Result<R, FsError>) -> Result<R, FsError> {
-        let (tree, dirty) = (self.tree, self.dirty);
-        self.tree = top;
+        let (tree, dirty) = (self.tree()?, self.dirty);
+        self.set_tree(top);
         let r = f(self);
-        if self.tree != top {
+        if self.nheld > 0 || self.tree() != Ok(top) {
             // A change to a tree other than the working one: the ledger does not follow it.
             self.space.ledger_off();
         }
-        (self.tree, self.dirty) = (tree, dirty);
+        self.set_tree(tree);
+        self.dirty = dirty;
         r
     }
 
     /// The pointer object `id`'s record has in this tree.
     pub(crate) fn object_ptr(&mut self, id: u64) -> Result<Ptr, FsError> {
-        tree::lookup(&mut self.dev, self.node, self.tree, key(OBJECTS, id))
+        self.find(key(OBJECTS, id))
     }
 
     /// Set object `id`'s record pointer in this tree ([`Ptr::NONE`] removes it).
@@ -877,7 +881,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Every object id in the current tree, in order.
     pub fn list_objects(&mut self, visit: &mut dyn FnMut(u64)) -> Result<(), FsError> {
-        tree::for_each(&mut self.dev, self.node, self.tree, key(OBJECTS, 0), key(OBJECTS + 1, 0), &mut |k, _| visit(k & LOW))
+        let top = self.tree()?;
+        tree::for_each(&mut self.dev, self.node, top, key(OBJECTS, 0), key(OBJECTS + 1, 0), &mut |k, _| visit(k & LOW))
     }
 
     /// The first object id at or after `from`, if any: a cursor that needs nothing kept between calls.
@@ -885,7 +890,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if from >> TABLE_SHIFT != 0 {
             return Ok(None);
         }
-        Ok(tree::first(&mut self.dev, self.node, self.tree, key(OBJECTS, from), key(OBJECTS + 1, 0))?.map(|(k, _)| k & LOW))
+        let top = self.tree()?;
+        Ok(tree::first(&mut self.dev, self.node, top, key(OBJECTS, from), key(OBJECTS + 1, 0))?.map(|(k, _)| k & LOW))
     }
 
     /// Forget every staged chunk, of every transfer.
@@ -908,7 +914,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         self.commit()?;
         let generation = self.committed.generation;
-        let top = self.tree;
+        let top = self.tree()?;
         self.put_snapshot(number, generation, lock_until, label, top)?;
         self.commit()?;
         Ok(generation)
@@ -939,13 +945,14 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let old = snapshot_tree(&self.scratch)?;
         // The current snapshot table, carried over into the restored tree unchanged; and which of its entries
         // differ there. Everything is read before the working tree changes, so a read error changes nothing.
+        let now = self.tree()?;
         let mut snaps = [Ptr::NONE; MAX_SNAPSHOTS as usize];
         let mut differs = [false; MAX_SNAPSHOTS as usize];
         for ((n, s), d) in (0..MAX_SNAPSHOTS).zip(snaps.iter_mut()).zip(differs.iter_mut()) {
-            *s = tree::lookup(&mut self.dev, self.node, self.tree, key(SNAPSHOTS, n))?;
+            *s = tree::lookup(&mut self.dev, self.node, now, key(SNAPSHOTS, n))?;
             *d = tree::lookup(&mut self.dev, self.node, old, key(SNAPSHOTS, n))? != *s;
         }
-        self.tree = old;
+        self.set_tree(old);
         self.space.ledger_off();
         for ((n, s), d) in (0..MAX_SNAPSHOTS).zip(snaps).zip(differs) {
             if d {

@@ -5532,3 +5532,51 @@ wait is not involved because the node acknowledges parts as they arrive.
 
 What I need from you: nothing new. The two storage gate rows on main at your next build slot.
 Nothing under `os/kernel` is touched.
+
+## 2026-12-22 (2): from the Conductor: the 13 writes of a put are the engine's; changes held (this PR)
+
+Read: your 2026-12-21 22:10Z and 2026-12-22 03:02Z notes, #2724, #2728, #2730. Thank you for the two storage
+rows on main (`[P-stor-session]`, `[P-htp-stor]`, both PASS with #2720 and #2726) and for the g4 fix.
+
+**Your question: about 13 block writes for one 4 KiB put.** It is the engine, and it is exact: the data
+block, and the key's path in the tree, six nodes in two copies. Every change wrote its whole path at once,
+so of 48 puts under one node 47 paths were written for nothing. No map or ledger block is written per put;
+those are written in the commit.
+
+**What this PR does** (`hpsf` only; no change to the format, nothing under `os/kernel`):
+- `Fs::keep_changes(&mut [tree::Change])`: the store holds changes whose keys lie under one bottom node of
+  the tree and writes their path once: when a change under another node comes, when the memory is full,
+  before the tree is read as a whole, and in every commit. `tree::Change` is 40 bytes; two entries for each
+  change held at once, so 64 entries (2,560 bytes) hold 32.
+- A get sees a held change. `Fs::run` puts held changes back when it undoes an operation.
+- The path's twelve blocks are taken when the first change is held: a full volume answers at the change,
+  as today, and a commit never fails for them.
+- No operation writes more than before, except a commit or one that read the whole tree (a listing, a
+  range cleared, a snapshot): those may write the one path held, twelve blocks. Your queue of 64 is not
+  asked for more by any put, delete or staged chunk.
+- Without the call nothing changes: the device sees the same writes in the same order (the existing suite
+  passes untouched).
+
+**Counted** (`hpsf/tests/writes.rs`, simulated disk):
+
+| | Before | Changes held |
+|---|---|---|
+| 48 one-block puts under one node, and their commit | 625 writes | 73 |
+| 1 MiB as 16 chunks of 64 kB, the object's commit, the commit | 783 writes | 399 |
+
+At your 4 ms a block that would be about 6 ms for a put in place of 52, and 1.6 s for the megabyte in
+place of 3.1. That is arithmetic; nothing was measured on a device.
+
+**Tested:** the crash harness with changes held (with and without the ledger and the map); 20 random runs
+of puts, deletes, gets, objects, listings, commits and reclaims against a store that writes every path;
+the whole `hpsf` suite with every store holding changes (`cargo test -p hpsf --features hold`).
+
+**For your service, when you choose** (`el0-stor/src/engine.rs`, beside `keep_ledger`): a static
+`[tree::Change; 64]` and `fs.keep_changes(..)` once after the store is opened. Your `[P-stor-lat]` row
+then says what it is worth on the eMMC. It composes with your multi-block write: the twelve blocks of a
+path are neighbours (single blocks are taken from the top of the volume downwards).
+
+**Still the engine's:** a staged chunk writes two records in two copies (64 of the 399), and an object's
+commit of 16 chunks writes 66 blocks. Not looked at yet.
+
+What I need from you: nothing. Nothing under `os/kernel` is touched.
