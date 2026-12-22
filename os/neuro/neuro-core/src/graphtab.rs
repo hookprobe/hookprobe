@@ -278,6 +278,7 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
     }
 
     /// The evidence class new edges get from now on (a `CLASS_*` number; anything else is `CLASS_UNSET`).
+    /// For `answered` it also selects which edge a sighting touches (see `answered`).
     /// The holder of the table calls this from who the writer is, never from a field the writer sent.
     pub fn set_write_class(&mut self, class: u8) {
         self.write_class = if class <= CLASS_INFERRED { class } else { CLASS_UNSET };
@@ -459,7 +460,9 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
                 if e.kind == K_EMPTY {
                     break;
                 }
-                if e.kind == kind && e.from == from && e.to == to && e.port == port {
+                // An answered edge is also told apart by its class: the same name and address written with
+                // two classes are two edges (ADR 0089 D2 rule 2, no promotion in place).
+                if e.kind == kind && e.from == from && e.to == to && e.port == port && (kind != K_ANSWERED || e.class == self.write_class) {
                     return Some(i);
                 }
             }
@@ -657,7 +660,11 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
     }
 
     /// The name `by` was given for `addr`, written when `by` connects to it (call after `connected` returned
-    /// true, with the name from the answer memory). Ignored when the address is not a node.
+    /// true). Ignored when the address is not a node.
+    ///
+    /// The write class is part of this edge's identity. A name the connection itself said (write class
+    /// `Observed`) and the same name joined through the answer memory (`Inferred`) are two edges beside each
+    /// other, each touched only by its own kind of sighting; neither is ever rewritten as the other.
     pub fn answered(&mut self, name: u64, addr: u64, by: u8, ts: u32) {
         let Some(a) = self.node_find(N_ADDR, addr) else { return };
         let h = mix3(1, name, addr);
@@ -702,6 +709,20 @@ mod tests {
         let class_of = |t: &GraphTab<64, 64>, to: u64| t.edges().find(|e| e.to == to).unwrap().class;
         assert_eq!((class_of(&t, 77), class_of(&t, 78), class_of(&t, 79)), (CLASS_UNSET, CLASS_OBSERVED, CLASS_UNSET));
         assert_eq!(t.edge_count(), 3);
+        // One name and address, written with two classes: two edges, each touched by its own class only.
+        t.set_write_class(CLASS_INFERRED);
+        t.answered(5, 77, 1, 30);
+        t.set_write_class(CLASS_OBSERVED);
+        t.answered(5, 77, 1, 31);
+        t.answered(5, 77, 1, 32);
+        t.set_write_class(CLASS_INFERRED);
+        t.answered(5, 77, 1, 33);
+        let ans = |t: &GraphTab<64, 64>, class: u8| t.edges().find(|e| e.kind == Kind::Answered && e.class == class).map(|e| (e.last, e.count));
+        assert_eq!((ans(&t, CLASS_INFERRED), ans(&t, CLASS_OBSERVED)), (Some((33, 2)), Some((32, 2))));
+        assert_eq!(t.edges().filter(|e| e.kind == Kind::Answered).count(), 2);
+        assert_eq!(t.nodes().find(|n| n.is_name && n.id == 5).unwrap().refs, 2, "both hold the name node");
+        t.sweep(32 + 7 * 86_400); // the Observed one (last 32) is a window old and goes; the Inferred one (last 33) stays
+        assert_eq!((ans(&t, CLASS_INFERRED).is_some(), ans(&t, CLASS_OBSERVED)), (true, None));
         t.set_write_class(CLASS_INFERRED);
         t.init(A2);
         t.connected(1, 80, Proto::Tcp, 443, 14);

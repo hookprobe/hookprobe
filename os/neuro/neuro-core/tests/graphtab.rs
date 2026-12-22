@@ -24,6 +24,13 @@ struct Cfg {
     addrs: u64,
     names: u64,
     seed: u64,
+    /// The reference's "classes" workload: every answer is written Observed or Inferred.
+    classes: bool,
+}
+
+/// The reference keeps an answered edge's class where a connection has its port.
+fn port_or_class(x: &EdgeView) -> u64 {
+    if x.kind == Kind::Answered { x.class as u64 } else { x.port as u64 }
 }
 
 fn fnv(mut h: u64, v: u64, nbytes: u32) -> u64 {
@@ -35,10 +42,10 @@ fn fnv(mut h: u64, v: u64, nbytes: u32) -> u64 {
 
 fn line<const E: usize, const N: usize>(t: &GraphTab<E, N>, ops: u64, ts: u32) -> String {
     let mut edges: Vec<EdgeView> = t.edges().collect();
-    edges.sort();
+    edges.sort_by_key(|x| (x.kind, x.from, x.to, port_or_class(x)));
     let mut e = 0xCBF2_9CE4_8422_2325u64;
     for x in &edges {
-        e = fnv(fnv(fnv(fnv(fnv(e, x.kind as u64, 1), x.from, 8), x.to, 8), x.port as u64, 2), x.last as u64, 4);
+        e = fnv(fnv(fnv(fnv(fnv(e, x.kind as u64, 1), x.from, 8), x.to, 8), port_or_class(x), 2), x.last as u64, 4);
     }
     let mut nodes: Vec<NodeView> = t.nodes().collect();
     nodes.sort();
@@ -94,6 +101,9 @@ fn run<const E: usize, const N: usize>(t: &mut GraphTab<E, N>, cfg: &Cfg, golden
                 let proto = if (y >> 40) % 4 != 0 { Proto::Tcp } else { Proto::Udp };
                 t.connected(dev, addr, proto, port, ts);
             } else {
+                if cfg.classes {
+                    t.set_write_class(if (z >> 52) % 3 != 0 { CLASS_INFERRED } else { CLASS_OBSERVED });
+                }
                 t.answered(name, addr, dev, ts);
             }
         }
@@ -122,7 +132,7 @@ fn walks<const E: usize, const N: usize>(t: &GraphTab<E, N>, devs: u64, golden: 
         });
         spent += t0.elapsed().as_nanos();
         own.sort();
-        named.sort();
+        named.sort_by_key(|(x, _)| (x.from, x.to, x.class));
         let mut h = 0xCBF2_9CE4_8422_2325u64;
         for x in &own {
             assert_eq!(x.from, dev);
@@ -131,6 +141,9 @@ fn walks<const E: usize, const N: usize>(t: &GraphTab<E, N>, devs: u64, golden: 
         for (x, asked) in &named {
             assert_eq!(x.kind, Kind::Answered);
             h = fnv(fnv(fnv(fnv(h, x.from, 8), x.to, 8), x.last as u64, 4), *asked as u64, 1);
+            if x.class != 0 {
+                h = fnv(h, x.class as u64, 1);
+            }
         }
         assert_eq!(own.len(), t.device_edges(dev as u8) as usize);
         let got = format!("{} {} {} {} {:016x}", dev, own.len(), named.len(), named.iter().filter(|x| x.1).count(), h);
@@ -144,11 +157,25 @@ fn walks<const E: usize, const N: usize>(t: &GraphTab<E, N>, devs: u64, golden: 
 fn graphtab_golden_small() {
     let p = Params { edge_quota: 300, addr_quota: 200, name_quota: 60, name_cap: 256, port_cap: 4, window_s: 7 * 86_400 };
     let mut t: GraphTab<2048, 1024> = GraphTab::new(p);
-    let cfg = Cfg { devs: 24, ops: 200_000, every: 1000, addrs: 500, names: 150, seed: 0x0089A2 };
+    let cfg = Cfg { devs: 24, ops: 200_000, every: 1000, addrs: 500, names: 150, seed: 0x0089A2, classes: false };
     run(&mut t, &cfg, include_str!("graphtab_small.txt"));
     walks(&t, cfg.devs, include_str!("graphtab_small_walk.txt"));
     let c = &t.c;
     assert!(c.evictions > 0 && c.folded_ports > 0 && c.quota_replacements > 0 && c.edge_quota_drop > 0 && c.node_quota_drop > 0);
+}
+
+/// The small table with every answer written Observed (the connection said the name) or Inferred (joined
+/// through the answer memory): the two are separate edges, checkpoint for checkpoint as the reference has them.
+#[test]
+fn graphtab_golden_classes() {
+    let p = Params { edge_quota: 300, addr_quota: 200, name_quota: 60, name_cap: 256, port_cap: 4, window_s: 7 * 86_400 };
+    let mut t: GraphTab<2048, 1024> = GraphTab::new(p);
+    let cfg = Cfg { devs: 24, ops: 200_000, every: 1000, addrs: 500, names: 150, seed: 0x0089D2, classes: true };
+    run(&mut t, &cfg, include_str!("graphtab_classes.txt"));
+    walks(&t, cfg.devs, include_str!("graphtab_classes_walk.txt"));
+    let of = |c: u8| t.edges().filter(|e| e.kind == Kind::Answered && e.class == c).map(|e| (e.from, e.to)).collect::<std::collections::BTreeSet<_>>();
+    let (said, joined) = (of(CLASS_OBSERVED), of(CLASS_INFERRED));
+    assert!(said.intersection(&joined).count() > 0 && of(CLASS_UNSET).is_empty());
 }
 
 /// `zeroed()` then `init(p)` is the table `new(p)` makes: the same checkpoints, the first time and again
@@ -156,7 +183,7 @@ fn graphtab_golden_small() {
 #[test]
 fn graphtab_init_in_place_equals_new() {
     let p = Params { edge_quota: 300, addr_quota: 200, name_quota: 60, name_cap: 256, port_cap: 4, window_s: 7 * 86_400 };
-    let cfg = Cfg { devs: 24, ops: 200_000, every: 1000, addrs: 500, names: 150, seed: 0x0089A2 };
+    let cfg = Cfg { devs: 24, ops: 200_000, every: 1000, addrs: 500, names: 150, seed: 0x0089A2, classes: false };
     static T: Mutex<GraphTab<2048, 1024>> = Mutex::new(GraphTab::zeroed());
     let mut t = T.lock().unwrap();
     // Before `init` it stores nothing and counts the refusals.
@@ -178,7 +205,7 @@ static A2TAB: Mutex<A2Tab> = Mutex::new(GraphTab::zeroed());
 fn graphtab_golden_a2() {
     let mut t = A2TAB.lock().unwrap();
     t.init(A2); // the way the kernel will hold it: a zeroed static, initialised in place
-    let cfg = Cfg { devs: 64, ops: 600_000, every: 20_000, addrs: 60_000, names: 6000, seed: 0x0089_A2A2 };
+    let cfg = Cfg { devs: 64, ops: 600_000, every: 20_000, addrs: 60_000, names: 6000, seed: 0x0089_A2A2, classes: false };
     let ns = run(&mut t, &cfg, include_str!("graphtab_a2.txt"));
     assert!(t.c.cap_drop > 0 && t.c.bucket_drop > 0 && t.c.folded_ports > 0);
     let wns = walks(&t, cfg.devs, include_str!("graphtab_a2_walk.txt"));

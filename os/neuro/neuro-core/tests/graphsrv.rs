@@ -42,13 +42,15 @@ fn stats(s: &mut Small) -> Stats {
 }
 
 /// The checkpoint line of the reference, from what the server serves and (the two digests) from its table.
-fn line(s: &mut Small, ops: u64, ts: u32) -> String {
+fn line(s: &mut Small, ops: u64, ts: u32, classes: bool) -> String {
     let x = stats(s);
     let mut edges: Vec<EdgeView> = s.tab.edges().collect();
-    edges.sort();
+    // The reference keeps an answered edge's class where a connection has its port; 0 when classes are not in play.
+    let poc = move |v: &EdgeView| if v.kind == Kind::Answered && classes { v.class as u64 } else { v.port as u64 };
+    edges.sort_by_key(|v| (v.kind, v.from, v.to, poc(v)));
     let mut e = 0xCBF2_9CE4_8422_2325u64;
     for v in &edges {
-        e = fnv(fnv(fnv(fnv(fnv(e, v.kind as u64, 1), v.from, 8), v.to, 8), v.port as u64, 2), v.last as u64, 4);
+        e = fnv(fnv(fnv(fnv(fnv(e, v.kind as u64, 1), v.from, 8), v.to, 8), poc(v), 2), v.last as u64, 4);
     }
     let mut nodes: Vec<NodeView> = s.tab.nodes().collect();
     nodes.sort();
@@ -63,13 +65,14 @@ fn line(s: &mut Small, ops: u64, ts: u32) -> String {
     )
 }
 
-/// The reference's "small" workload through CMD_EVENTS and CMD_SWEEP, in batches of uneven size.
-fn feed(s: &mut Small) -> (u64, u32) {
+/// The reference's "small" workload through CMD_EVENTS and CMD_SWEEP, in batches of uneven size. With
+/// `classes` it is the "classes" workload: every answer is sent as a said name or as a joined one.
+fn feed(s: &mut Small, classes: bool) -> (u64, u32) {
     const PORTS: [u16; 4] = [443, 80, 53, 123];
     const DAY: u32 = 86_400;
     let (n, devs, addrs, names, every) = (200_000u64, 24u64, 500u64, 150u64, 1000u64);
-    let mut want = include_str!("graphtab_small.txt").lines();
-    let mut r = Rng(0x0089A2);
+    let mut want = if classes { include_str!("graphtab_classes.txt") } else { include_str!("graphtab_small.txt") }.lines();
+    let mut r = Rng(if classes { 0x0089D2 } else { 0x0089A2 });
     let mut ts: u32 = 1_000_000;
     let mut day_end = (ts / DAY + 1) * DAY;
     let mut batch: Vec<u8> = Vec::new();
@@ -107,7 +110,12 @@ fn feed(s: &mut Small) -> (u64, u32) {
                 let port = if (z >> 44) % 16 != 0 { PORTS[((z >> 40) % 4) as usize] } else { ((z >> 48) & 0xFFFF) as u16 };
                 encode_event(if (y >> 40) % 4 != 0 { EV_TCP } else { EV_UDP }, dev, port, ts, addr, 0)
             } else {
-                encode_event(EV_ANSWERED, dev, 0, ts, name, addr)
+                let kind = match (classes, (z >> 52) % 3 != 0) {
+                    (false, _) => EV_ANSWERED,
+                    (true, true) => EV_NAME_JOINED,
+                    (true, false) => EV_NAME_SAID,
+                };
+                encode_event(kind, dev, 0, ts, name, addr)
             }
         };
         batch.extend_from_slice(&ev.unwrap());
@@ -115,7 +123,7 @@ fn feed(s: &mut Small) -> (u64, u32) {
             flush(s, &mut batch);
         }
         if (i + 1) % every == 0 {
-            assert_eq!(Some(line(s, i + 1, ts).as_str()), want.next(), "checkpoint at operation {}", i + 1);
+            assert_eq!(Some(line(s, i + 1, ts, classes).as_str()), want.next(), "checkpoint at operation {}", i + 1);
         }
     }
     assert_eq!(want.next(), None);
@@ -128,7 +136,7 @@ static SRV: Mutex<Small> = Mutex::new(Server::zeroed());
 fn the_server_gives_the_reference_table_and_walks() {
     let mut g = SRV.lock().unwrap();
     let s = &mut *g;
-    let (sent, last_ts) = feed(s);
+    let (sent, last_ts) = feed(s, false);
     let x = stats(s);
     assert_eq!((x.events_ok as u64, x.events_bad, x.batches_bad, x.last_ts, x.resets), (sent, 0, 0, last_ts, 0));
     assert!(x.sweeps > 0);
@@ -200,7 +208,57 @@ fn the_server_gives_the_reference_table_and_walks() {
     assert_eq!(cmd(s, CMD_RESET, &[]), (ST_OK, vec![]));
     let x = stats(s);
     assert_eq!((x.edges, x.addrs, x.names, x.devices, x.counters, x.resets), (0, 0, 0, 0, [0; 8], 1));
-    feed(s);
+    feed(s, false);
+}
+
+/// Format 0.4: a name the connection said is Observed, a name joined through the answer memory is Inferred,
+/// and the two are separate edges. The old `EV_ANSWERED` is the Observed one, as before.
+#[test]
+fn said_and_joined_names_are_two_edges_with_two_classes() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let ev = |k, dev, port, ts, a, b| encode_event(k, dev, port, ts, a, b).unwrap();
+    assert!(encode_event(EV_NAME_SAID, 1, 1, 0, 5, 6).is_none() && encode_event(7, 1, 0, 0, 5, 6).is_none());
+    let mut b = Vec::new();
+    b.extend_from_slice(&ev(EV_NAME_JOINED, 1, 0, 99, 500, 600)); // before its connection: nothing, counted
+    b.extend_from_slice(&ev(EV_TCP, 1, 443, 100, 600, 0));
+    b.extend_from_slice(&ev(EV_NAME_JOINED, 1, 0, 100, 500, 600));
+    b.extend_from_slice(&ev(EV_NAME_SAID, 1, 0, 101, 500, 600));
+    b.extend_from_slice(&ev(EV_NAME_SAID, 1, 0, 102, 501, 600)); // the join was wrong: the connection meant 501
+    b.extend_from_slice(&ev(EV_NAME_JOINED, 1, 0, 103, 500, 600));
+    b.extend_from_slice(&ev(EV_ANSWERED, 1, 0, 104, 500, 600)); // the old kind touches the Observed edge
+    assert_eq!(cmd(s, CMD_EVENTS, &b), (ST_OK, vec![]));
+    let x = stats(s);
+    assert_eq!((x.edges, x.addrs, x.names, x.events_ok, x.events_bad, x.answers_unused), (4, 1, 2, 7, 0, 1));
+    let (st, o) = cmd(s, CMD_WALK, &[1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!((st, o.len()), (ST_OK, WALK_HDR + 4 * WALK_REC));
+    let mut named: Vec<(u64, u8, u32, u16)> = o[WALK_HDR..]
+        .chunks(WALK_REC)
+        .map(|r| decode_walk(r, 1).unwrap())
+        .filter(|r| r.hop != Hop::Own)
+        .map(|r| (r.edge.from, r.edge.class, r.edge.last, r.edge.count))
+        .collect();
+    named.sort();
+    assert_eq!(named, [(500, CLASS_OBSERVED, 104, 2), (500, CLASS_INFERRED, 103, 2), (501, CLASS_OBSERVED, 102, 1)]);
+    // the connection edge itself is Observed whatever the event before it was
+    let own = decode_walk(&o[WALK_HDR..WALK_HDR + WALK_REC], 1).unwrap();
+    assert_eq!((own.hop, own.edge.kind, own.edge.class), (Hop::Own, Kind::Tcp, CLASS_OBSERVED));
+    // answered edges are in no device's edge count
+    let (_, d) = cmd(s, CMD_DEVICE, &[1]);
+    assert_eq!((u16::from_le_bytes([d[0], d[1]]), u16::from_le_bytes([d[4], d[5]])), (1, 2));
+
+    // the reference's "classes" workload through the wire format: the same 200 checkpoints
+    assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
+    feed(s, true);
+    let (mut said, mut joined) = (0, 0);
+    s.tab.edges().filter(|e| e.kind == Kind::Answered).for_each(|e| match e.class {
+        CLASS_OBSERVED => said += 1,
+        CLASS_INFERRED => joined += 1,
+        c => panic!("an answered edge of class {c}"),
+    });
+    assert!(said > 0 && joined > said);
+    assert!(s.tab.edges().filter(|e| e.kind != Kind::Answered).all(|e| e.class == CLASS_OBSERVED));
 }
 
 #[test]

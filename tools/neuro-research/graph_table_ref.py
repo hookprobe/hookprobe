@@ -101,13 +101,16 @@ class LayoutTable(g3.Table):
         self.conn(proto, dev, addr, port, g2.mix3(proto, dev, addr), ts)
         return addr in self.addr
 
-    def answered(self, name, addr, by, ts):
+    def answered(self, name, addr, by, ts, cls=0):
+        """`cls` is the evidence class the edge is written with (the Rust table's write class). It is part
+        of an `answered` edge's identity and sits in the key's last place, where a connection has its port:
+        the same name and address written with two classes are two edges (ADR 0089 D2 rule 2)."""
         if addr in self.addr:
-            self.touch((ANSWERED, name, addr, 0), g2.mix3(ANSWERED, name, addr), ts, by)
+            self.touch((ANSWERED, name, addr, cls), g2.mix3(ANSWERED, name, addr), ts, by)
 
     def digests(self):
         e = 0xCBF29CE484222325
-        for (kind, a, b, port), last in sorted(self.last.items()):
+        for (kind, a, b, port), last in sorted(self.last.items()):          # for an answered edge `port` is its class
             e = fnv(fnv(fnv(fnv(fnv(e, kind, 1), a, 8), b, 8), port, 2), last, 4)
         n = 0xCBF29CE484222325
         for is_name, tab in ((0, self.addr), (1, self.name)):
@@ -129,8 +132,10 @@ class LayoutTable(g3.Table):
         h = 0xCBF29CE484222325
         for (kind, _, b, port), last in own:
             h = fnv(fnv(fnv(fnv(h, kind, 1), b, 8), port, 2), last, 4)
-        for (_, name, addr, _), last, asked in named:
+        for (_, name, addr, cls), last, asked in named:
             h = fnv(fnv(fnv(fnv(h, name, 8), addr, 8), last, 4), 1 if asked else 0, 1)
+            if cls:
+                h = fnv(h, cls, 1)
         return "%d %d %d %d %016x" % (dev, len(own), len(named), sum(1 for x in named if x[2]), h)
 
     def line(self, ops, ts):
@@ -158,6 +163,10 @@ CONFIGS = {
                   ops=200000, every=1000, addrs=500, names=150, seed=0x0089A2),
     "a2": dict(edges=40960, nodes=16384, name_cap=2048, q_edge=4096, q_addr=3072, q_name=1024, devs=64,
                ops=600000, every=20000, addrs=60000, names=6000, seed=0x0089A2A2),
+    # the small table again, with every answer written as Observed (2: the connection said the name) or
+    # Inferred (4: joined through the answer memory)
+    "classes": dict(edges=2048, nodes=1024, name_cap=256, q_edge=300, q_addr=200, q_name=60, devs=24,
+                    ops=200000, every=1000, addrs=500, names=150, seed=0x0089D2, classes=True),
 }
 PORTS = (443, 80, 53, 123)
 DAY = 86400
@@ -196,7 +205,7 @@ def workload(cfg):
                 port = PORTS[(z >> 40) % 4] if (z >> 44) % 16 else (z >> 48) & 0xFFFF
                 yield (1, ts, dev, addr, CONN_TCP if (y >> 40) % 4 else CONN_UDP, port)
             else:
-                yield (2, ts, name, addr, dev, 0)
+                yield (2, ts, name, addr, dev, (4 if (z >> 52) % 3 else 2) if cfg.get("classes") else 0)
 
 
 def table_for(cfg):
@@ -217,7 +226,7 @@ def golden(name):
             elif op == 1:
                 t.connected(a, b, c, d, ts)
             elif op == 2:
-                t.answered(a, b, c, ts)
+                t.answered(a, b, c, ts, d)
             else:
                 t.sweep(ts)
                 continue
@@ -326,6 +335,17 @@ def selftest():
     check("walk (small): a device with no edges walks to nothing; names reach addresses, some asked for and some not",
           sum(1 for x in w if int(x[1]) > 0) == 23 and w[23][1:4] == ["0", "0", "0"]
           and 0 < sum(int(x[3]) for x in w) < sum(int(x[2]) for x in w))
+    t3.answered(70, 900, 1, 8, 4)
+    t3.answered(70, 900, 1, 9, 2)
+    t3.answered(70, 900, 1, 10, 4)
+    own, named = t3.walk(1)
+    check("class: one name and address written with two classes are two more edges, each touched by its own",
+          [(k[1], k[2], k[3], last) for k, last, _ in named] == [(70, 900, 0, 7), (70, 900, 2, 9), (70, 900, 4, 10), (71, 901, 0, 7)]
+          and t3.name[70][0] == 4 and t3.addr[900][0] == 4)
+    lines3, t4 = golden("classes")
+    both = {(k[1], k[2]) for k in t4.last if k[0] == ANSWERED and k[3] == 2} & {(k[1], k[2]) for k in t4.last if k[0] == ANSWERED and k[3] == 4}
+    check("workload (classes): 200 checkpoints; no answer without a class; some pairs held with both classes",
+          len(lines3) == 200 and not any(k[0] == ANSWERED and k[3] == 0 for k in t4.last) and len(both) > 0)
     check("workload: deterministic", golden("small")[0] == lines)
     print("selftest: %s" % ("PASS" if ok else "FAIL"))
     return ok
