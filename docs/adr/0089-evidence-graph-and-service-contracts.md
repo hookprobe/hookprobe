@@ -96,6 +96,10 @@ Rules:
    engine's contract (`docs/research/neuro/20_TEMPORAL_EVIDENCE_CONTRACT.md`) made general.
 4. **Confidence in an analytic and confidence in a fact are separate fields** when both exist.
 
+*(2026-12-22, operator: for the edges of the graph tables of Amendment A2, the class is stored per edge and
+the confidence is not. It is a fixed value per edge kind, added by the kernel where the edge is served. See
+the KN-5 row of the state table.)*
+
 ### D3. Service contracts in the supervisor
 
 The supervisor's table gains, per row (KN-1 to KN-3, as accepted by HomePods):
@@ -433,6 +437,15 @@ a finding about the network, not a silent gap.
    AP's own flood rule 132, not by the link, so they do not show the feed's cost at the link's rate; that
    needs a two-way UDP run. Not run on metal: the hourly sweep, slot reuse,
    many clients or many flows at once.
+7. **The two-way UDP run (HomePods, CM5, 2026-12-22, #2664):** one client offering about 114 Mbit/s with a
+   reverse stream beside it, so rule 132 stayed out (`ids_drop` 0 throughout). Six runs of one flow and
+   three of eight flows on each image.
+   - Received rate, one flow: 106.6 Mbit/s without the graph, 107.5 with it. Not separable.
+   - **Loss, one flow: 0.25 % without the graph, 0.78 % with it.** Eight flows: under 0.05 % on both.
+   - The two images were not the same commit and were run one after the other, not in alternation, so the
+     loss difference is **not attributed**. It is open until a same-commit pair is run in alternation.
+   - The feed's tap is the first thing done with a station's frame, before the IDS verdict: it sees every
+     packet a client sends, a flood included. Worst excursion 98 µs; 0 dropped, 0 malformed.
 
 ## State of the work against D10's gates (2026-12-20)
 
@@ -448,7 +461,7 @@ request carried the shipping payload hash, unchanged.
 | KN-2 service-level probes | Done on the bench, measured on the CM5 | #2601, #2614, #2623, #2661; the figures under A1.1 |
 | KN-3 `Blocked` and `cause` in the journal and `/api/recoveries` | **Open.** Shadow only: the verdict is printed and served by `/api/svcdeps`; nothing is journaled and no rung is withheld | HomePods placed it after the REL-05 soak |
 | KN-4 dependency-fault rows | QEMU rows done (`[P-svcdeps]`, `[P-svcdeps-live]`, `[P-wandns]`); CM5 check 1 passed; **checks 2 and 3 open** | #2639, #2661, comment on #2662 |
-| KN-5 class and confidence in the served JSON | **Class: stored, not yet served.** Every edge the kernel's events create is stamped `Observed` by the server (the record has no class field, D2 rule 1) and comes back in the walk record. **Confidence: not stored**, a 16-byte edge has no room; open whether it is a fixed value per edge kind in the kernel's JSON or needs a wider entry | `neuro_core::graphtab::set_write_class`, `graphsrv` format 0.3 |
+| KN-5 class and confidence in the served JSON | **Class: stored, not yet served.** Every edge the kernel's events create is stamped `Observed` by the server (the record has no class field, D2 rule 1) and comes back in the walk record. **Confidence: not stored, by decision.** A 16-byte edge has no room. The operator decided 2026-12-22: confidence is a fixed value per edge kind, added by the kernel where it serves the edge; no wider entry, the budget of A2 stands. The values themselves are not set yet (HomePods proposes them with KN-5) | `neuro_core::graphtab::set_write_class`, `graphsrv` format 0.3 |
 | KN-6 the records an edge store needs | **On the bench:** the server is hosted and fed from traffic, run on the CM5 with one client. Open: the id-to-name record for Mission Control, the sweep and slot reuse on metal | #2719, #2723, #2725, #2729; comments on #2664 |
 | KN-7 QUIC Initial decoder | Done on the bench: decoder fuzzed, on the datapath for IPv4 and IPv6, load-tested | #2626, #2632, #2636, #2645, #2658 |
 | KN-8 certificates | Waiting, as decided | |
