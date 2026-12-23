@@ -3360,6 +3360,8 @@ mod cm5live {
     pub const LIVE_BUDGET_US: u64 = 200_000;
     /// The store is asked whether it is still open this often (the engine closes it after refused writes).
     const CHECK_MS: u64 = 10_000;
+    /// After a question for the store's state that got no answer: when it is asked again.
+    const RETRY_MS: u64 = 250;
     pub struct Live {
         pub vol: EmmcVol,
         pub open: bool,
@@ -3369,6 +3371,8 @@ mod cm5live {
         check_ms: u64,
         restarts_seen: u32,
         pub reopened: u32,
+        /// Questions for the store's state that got no answer (the store was left open).
+        pub unanswered: u32,
         pub calls: u64,
         ticks: u64,
         worst: u64,
@@ -3414,7 +3418,7 @@ mod cm5live {
                 return;
             }
         };
-        let mut l = Live { vol, open: false, generation: 0, held: false, next_ms: 0, check_ms: now_ms + CHECK_MS, restarts_seen: 0, reopened: 0, calls: 0, ticks: 0, worst: 0 };
+        let mut l = Live { vol, open: false, generation: 0, held: false, next_ms: 0, check_ms: now_ms + CHECK_MS, restarts_seen: 0, reopened: 0, unanswered: 0, calls: 0, ticks: 0, worst: 0 };
         let _ = ask(&mut l, b"P", now_ms); // the service starts from its signed image: nothing of the boot gates is left in it
         let st = open(&mut l, now_ms);
         if l.open {
@@ -3438,10 +3442,21 @@ mod cm5live {
         if l.open && (host().st.restarts != l.restarts_seen || now_ms >= l.check_ms) {
             // a restarted service has no store; the engine may also have closed it (`q` answers 20 then)
             l.check_ms = now_ms + CHECK_MS;
-            if host().st.restarts != l.restarts_seen || ask(l, b"q", now_ms).1 != 0 {
+            // Only a restart, or the engine's own answer that it has no store, is a lost store. An open closes every
+            // transfer in progress and drops what the engine holds, so a question that got no answer (the service
+            // was in the middle of something) is asked again and the store is left as it is.
+            let restarted = host().st.restarts != l.restarts_seen;
+            let q = if restarted { (b'q', 20, [0u64; 4], 0) } else { ask(l, b"q", now_ms) };
+            if q.0 != b'q' {
+                l.check_ms = now_ms + RETRY_MS;
+                l.unanswered = l.unanswered.wrapping_add(1);
+                if l.unanswered <= 8 {
+                    arch_aarch64::_print(format_args!(" [STOR-LIVE] the question for the store's state got no answer (tag {:#04x}, status {:#x}, {} call(s)): asked again in {} ms, the store is left open ({} so far)\n", q.0, q.1, q.3, RETRY_MS, l.unanswered));
+                }
+            } else if q.1 != 0 {
                 let _ = open(l, now_ms);
                 l.reopened = l.reopened.wrapping_add(1);
-                arch_aarch64::_print(format_args!(" [STOR-LIVE] the storage service lost its store ({} restart(s) so far): opened again={} (generation {})\n", host().st.restarts, l.open, l.generation));
+                arch_aarch64::_print(format_args!(" [STOR-LIVE] the storage service lost its store ({} restart(s) so far, restarted now={}, the engine answered {}): opened again={} (generation {})\n", host().st.restarts, restarted, q.1, l.open, l.generation));
             }
         }
         if !due(now_ms) {
@@ -3519,8 +3534,8 @@ pub fn cm5_live_render(w: &mut crate::mcstate::JsonBuf) {
     match cm5live::live() {
         Some(l) => {
             let (avg, worst) = cm5live::times(l);
-            let _ = write!(w, "{{\"volume\":true,\"blocks\":{},\"open\":{},\"generation\":{},\"changes_held\":{},\"turn\":{{\"calls\":{},\"avg_us\":{},\"worst_us\":{},\"budget_us\":{}}},\"service\":{{\"calls\":{},\"restarts\":{},\"reopened\":{},\"frames_in\":{},\"frames_dropped\":{},\"frames_out\":{},\"blk_ok\":{},\"blk_failed\":{},\"blk_retries\":{}}}}}",
-                l.vol.blocks(), l.open, l.generation, l.held, l.calls, avg, worst, cm5live::LIVE_BUDGET_US, st.calls, st.restarts, l.reopened, st.rx, st.rx_dropped, st.tx, st.blk_ok, st.blk_failed, st.blk_retries);
+            let _ = write!(w, "{{\"volume\":true,\"blocks\":{},\"open\":{},\"generation\":{},\"changes_held\":{},\"turn\":{{\"calls\":{},\"avg_us\":{},\"worst_us\":{},\"budget_us\":{}}},\"service\":{{\"calls\":{},\"restarts\":{},\"reopened\":{},\"unanswered\":{},\"frames_in\":{},\"frames_dropped\":{},\"frames_out\":{},\"blk_ok\":{},\"blk_failed\":{},\"blk_retries\":{}}}}}",
+                l.vol.blocks(), l.open, l.generation, l.held, l.calls, avg, worst, cm5live::LIVE_BUDGET_US, st.calls, st.restarts, l.reopened, l.unanswered, st.rx, st.rx_dropped, st.tx, st.blk_ok, st.blk_failed, st.blk_retries);
         }
         None => w.raw("{\"volume\":false,\"open\":false}"),
     }
