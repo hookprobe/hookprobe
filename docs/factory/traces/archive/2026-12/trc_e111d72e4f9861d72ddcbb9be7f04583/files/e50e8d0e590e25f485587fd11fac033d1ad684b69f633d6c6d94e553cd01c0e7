@@ -1,0 +1,51 @@
+**Factory proposal, type `cleanup` (ADR 0084). DRAFT: a person reviews and merges.**
+
+### Notes from the agent
+
+**What was dead.** `docs/architecture/OS-platform-report.md` line 6 names `legacy/linux-tier/`, which is not in the tree.
+
+**What I changed it to.** Marked removed: the line now reads "`legacy/linux-tier/` (since removed from the repository; old → new path map: [`docs/PATHS.md`](../PATHS.md))". The name is kept, the existing link (which exists) is untouched, and the sentence is otherwise unchanged. The old sentence said the code "now lives under" that path, so it was wrong; the new wording only states the removal. I did not touch the rest of the paragraph.
+
+**How I verified.**
+- `ls legacy` shows only `v1`; `git ls-files | grep '^legacy/linux-tier'` returns nothing.
+- `git log -- legacy/linux-tier` shows the directory was removed (commits 9626330b, 2163a337, b6e1156e), with the CM5 devicetree moved to `os/drivers/firmware/rpi-dtb`. That is not what this line meant (the line is about the whole Linux tier), so no single replacement path is clearly right.
+- `docs/PATHS.md` exists, so the link target is valid.
+
+Note: the sentence "the code it names now lives under" is now somewhat odd next to "since removed"; a person may want to reword it. Also, `docs/PATHS.md` lines 17-18 still map to `legacy/linux-tier/…`, and line 11 of the same document names `docs/architecture/Readme.md` (removed). I left both for separate findings.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**, docs/research/**`; limits 60 lines / 3 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/51086179795
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: One line in one file, inside docs/ and outside the excluded paths. It adds no link, date, version or PR number. It keeps the `legacy/linux-tier/` name and says on the same line that it was removed, as the instructions allow. Things to check: (1) the author's notes should show a search of the tree for a real successor path (lesson 0005: os/, os/kernel/, tools/) before concluding it was removed. I cannot see that search. (2) The sentence still opens with 'the code it names now lives under', which now sits awkwardly next to 'since removed'. A person may want to reword it, but the rules ruled that out here. (3) The patch adds 'old → new' to the description of docs/PATHS.md. Confirm that PATHS.md really maps old paths to new ones, or drop those words. The link target itself was not changed.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #2749
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-22
+    paths:
+      - docs/architecture/OS-platform-report.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #2749
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

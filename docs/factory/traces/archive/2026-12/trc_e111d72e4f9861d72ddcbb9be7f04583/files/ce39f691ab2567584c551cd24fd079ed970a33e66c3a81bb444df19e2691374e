@@ -1,0 +1,10 @@
+**What was dead.** `docs/architecture/OS-platform-report.md` line 6 names `legacy/linux-tier/`, which is not in the tree.
+
+**What I changed it to.** Marked removed: the line now reads "`legacy/linux-tier/` (since removed from the repository; old → new path map: [`docs/PATHS.md`](../PATHS.md))". The name is kept, the existing link (which exists) is untouched, and the sentence is otherwise unchanged. The old sentence said the code "now lives under" that path, so it was wrong; the new wording only states the removal. I did not touch the rest of the paragraph.
+
+**How I verified.**
+- `ls legacy` shows only `v1`; `git ls-files | grep '^legacy/linux-tier'` returns nothing.
+- `git log -- legacy/linux-tier` shows the directory was removed (commits 9626330b, 2163a337, b6e1156e), with the CM5 devicetree moved to `os/drivers/firmware/rpi-dtb`. That is not what this line meant (the line is about the whole Linux tier), so no single replacement path is clearly right.
+- `docs/PATHS.md` exists, so the link target is valid.
+
+Note: the sentence "the code it names now lives under" is now somewhat odd next to "since removed"; a person may want to reword it. Also, `docs/PATHS.md` lines 17-18 still map to `legacy/linux-tier/…`, and line 11 of the same document names `docs/architecture/Readme.md` (removed). I left both for separate findings.

@@ -1,0 +1,9 @@
+**What was dead.** `docs/architecture/Architecture.md` line 156 named `legacy/linux-tier/crates/hookprobe-api` as the API contract. That path is not in the tree.
+
+**What I changed it to.** Marked removed. The name stays, and the line now says "(since removed from the repository) was the API contract". Only that one line changed.
+
+**How I verified.**
+- `ls legacy` shows only `v1`, so `legacy/linux-tier/` does not exist.
+- `git ls-files | grep -i hookprobe-api` returns nothing.
+- Searching tracked files for api/contract names found only `os/mission-control/tests/ui/specs/api-contract.mjs`, a UI test spec. It is not the contract and not clearly what was meant, so I did not point the line at it.
+- Lesson 0005 check: no copy of the crate exists under `os/`, `os/kernel/` or `tools/`.
