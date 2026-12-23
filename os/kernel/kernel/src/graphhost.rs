@@ -357,10 +357,14 @@ pub fn forget() -> Option<u32> {
 ///   errors are shared addresses (a delivery network's own name, another name of the same owner). The
 ///   pre-registered rule gives 900. 850 is served: the recording is 2016 traffic, shared front ends are more
 ///   common now, and its one modern laptop measured 0.711. A judgement below the rule's figure, stated as one.
-pub const fn confidence(kind: Kind) -> u16 {
+///   That is the JOINED name (class Inferred, format 0.4). An `answered` edge the connection SAID itself (its TLS or
+///   QUIC server name; class Observed) is one packet the data plane saw from a bound station, as `asked` and `tcp`
+///   are: 950. Proposed by Neuro on #2664 (2026-12-23 20:58Z), decided by the operator 2026-12-24.
+pub const fn confidence(kind: Kind, class: u8) -> u16 {
     match kind {
         Kind::Asked | Kind::Tcp | Kind::ManyTcp => 950,
         Kind::Udp | Kind::ManyUdp => 900,
+        Kind::Answered if class == neuro_core::graphtab::CLASS_OBSERVED => 950,
         Kind::Answered => 850,
     }
 }
@@ -404,7 +408,7 @@ pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8) {
                 },
             );
             let _ = write!(w, "{}{{\"hop\":\"{}\",\"kind\":\"{}\",\"class\":\"{}\",\"confidence_permille\":{},\"from\":\"{:x}\",\"to\":\"{:x}\",\"port\":{},\"count\":{},\"last_s\":{}}}",
-                if n == 0 { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind), e.from, e.to, e.port, e.count, e.last);
+                if n == 0 { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind, e.class), e.from, e.to, e.port, e.count, e.last);
         }
         n += 1;
     });
@@ -468,7 +472,7 @@ pub fn selftest() -> bool {
         let mut jw = crate::mcstate::JsonBuf::new(&mut wb);
         render_walk(&mut jw, 1);
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
-        t.matches("\"class\":\"observed\"").count() == 3 && t.matches("\"confidence_permille\":").count() == 3 && t.contains("\"kind\":\"answered\",\"class\":\"observed\",\"confidence_permille\":850")
+        t.matches("\"class\":\"observed\"").count() == 3 && t.matches("\"confidence_permille\":").count() == 3 && t.contains("\"kind\":\"answered\",\"class\":\"observed\",\"confidence_permille\":950")
             && t.contains("\"hop\":\"named_asked\"") && t.ends_with("\"total\":3,\"served\":3,\"complete\":true}")
     };
     // 3c. a joined name (format 0.4, the name from an answer only): stored Inferred, served with the join's confidence
@@ -514,7 +518,7 @@ pub fn selftest() -> bool {
     let forgot = forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0);
     let pass = identity && applied && walked && served && skipped && paged && recovered && timed_out && swept && forgot;
     arch_aarch64::_print(format_args!(
-        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence (KN-5), a said name observed and a joined one inferred (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
+        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence (KN-5), a said name observed at 950 and a joined one inferred at 850 (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
         if pass { "PASS" } else { "FAIL" }, identity, applied, served, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
     ));
     pass
