@@ -118,7 +118,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | HPSF, the on-disk format (v2): copy-on-write trees, chunks, the allocation map on disk, snapshots, scrub, a USB secondary with replication, repair and restore | `hpsf`; `docs/storage/hpsf-v1-spec.md`; ADR 0079 with amendment 1 |
 | Crash consistency of the commit machinery, simulated: 584 sequences, 18,185 cuts, 669,589 disks, every one a whole commit | `hpsf` tests; `docs/storage/security-validation.md`, row "Power interruption" |
 | Every HPSF operation in bounded steps for an event loop (a cache of 32 blocks at any volume size) | `hpsf` sans-IO form (#2202 to #2277) |
-| Changes to the tree held and written a path at a time, not a path for every change: 48 small puts 73 block writes (625); 16 MiB uploaded in 64 kB chunks 4,979 (8,591), in 4 MiB chunks 4,131 (4,239), for 4,096 blocks of data. Changes under two bottom nodes are held at once, so an object's commit in steps writes 274 blocks for 256 chunks (898 with one). Simulated here; the kernel's bench build (`storhold`, HomePods #2739) measured one-block puts on the CM5's eMMC: 48 puts and their commit in about 35 ms (356). Not the service's default. | `hpsf/tests/writes.rs`; the whole `hpsf` suite with `--features hold`; `hsp-core` with `--features hpsf/hold`: all pass (2026-12-22) |
+| Changes to the tree held and written a path at a time, not a path for every change: 48 small puts 73 block writes (625); 16 MiB uploaded in 64 kB chunks 4,979 (8,591), in 4 MiB chunks 4,131 (4,239), for 4,096 blocks of data. Changes under two bottom nodes are held at once, so an object's commit in steps writes 274 blocks for 256 chunks (898 with one). Simulated here; the kernel's bench build (`storhold`, HomePods #2739) measured one-block puts on the CM5's eMMC: 48 puts and their commit in about 35 ms (356). The service's default since 2026-12-23 (HomePods #2769), after the eMMC row passed across a power cut. | `hpsf/tests/writes.rs`; the whole `hpsf` suite with `--features hold`; `hsp-core` with `--features hpsf/hold`: all pass (2026-12-22) |
 | A small volume is filled with objects: 113 of the 124 that fit on 8,192 blocks (89 before; with changes held 114, 69 before). Two faults fixed: a key removed alone left empty tree nodes behind (four blocks for every transfer ever made), and object records were taken among short-lived tree nodes | `hpsf/tests/space.rs` (2026-12-22) |
 | A block the device does not answer for no longer stops an operation that reads it twice (the cache answered once, and an event loop whose device stayed away was asked without end; reachable on main before, with or without held changes) | `hpsf/tests/sansio.rs` (2026-12-22) |
 | HSP, the node's command core: objects up and down in parts, resume, abort, lists, delete, status, verify, snapshots, rights and tokens | `hsp-core`; `docs/storage/hsp-v1-spec.md` |
@@ -176,9 +176,13 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   the link tests play. **First figures on a real link (HomePods, 2026-12-22 21:14Z, image `htpstorcm5`):**
   1 MiB went up in 0.50 to 0.73 s (11 to 17 Mbit/s) and came back in 0.27 to 0.38 s (22 to 31 Mbit/s), three runs, nothing sent again, a round trip of 3 to 4 ms; bench CM5, store on its eMMC, the device a Pi 4 on the CM5's own 5 GHz Wi-Fi with no other traffic. The node's storage turn took 269 µs on average and 10.5 ms at
   worst of a 200 ms budget, no frame dropped. The rate rule does not act
-  on a round trip under 16 ms, so this link says nothing of the cost named above. Still not
-  measured: other traffic through the access point, a mobile link, 16 MiB (the bench service formats 16 MiB
-  at most; HomePods raise that). A node that stalls for a second at a time is sent about three times the
+  on a round trip under 16 ms, so this link says nothing of the cost named above. **16 MiB (2026-12-23, chunks of 512 kB):** up at 29 Mbit/s and down at 28 to 31, two runs; beside a 60 Mbit/s flow
+  through the same access point and radio, 23 up and 21 down, one run. Nothing sent again in any run; the
+  node's storage turn took 12 ms at worst. With changes held (the service's default since #2769) the same:
+  27 to 29 up, 25 to 28 down.
+  The 1 MiB runs were slower going up because of their 64 kB chunks with changes not held (2.10 block
+  writes for a block of data against 1.25 at 512 kB; HSP specification 3a). Still not measured: a mobile
+  link, 1 MiB in small chunks with changes held. A node that stalls for a second at a time is sent about three times the
   bytes (HSP specification 3a, "A slow node"); not seen on the CM5.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.

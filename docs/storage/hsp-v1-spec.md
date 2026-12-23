@@ -170,8 +170,15 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
       without pacing and changed nothing beyond the runs' spread.
   - **A real link, first figures (2026-12-22, `hsp-measure`):** 1 MiB went up in 0.50 to 0.73 s (11 to 17 Mbit/s) and came back in 0.27 to 0.38 s (22 to 31 Mbit/s), three runs, nothing sent again, a round trip of 3 to 4 ms (HomePods, 2026-12-22: bench CM5, store on its eMMC, the device a Pi 4 on the CM5's own 5 GHz Wi-Fi with no other traffic). The upload is slower than the
     download because the node writes the eMMC, not because of the link. One quiet link, three runs: a
-    first reading. **Not measured:** other traffic through the access point, a mobile link, a larger
-    object (the bench service formats 16 MiB at most).
+    first reading. **16 MiB (2026-12-23, chunks of 512 kB):** up at 29 Mbit/s and down at 28 to 31, two runs; beside a 60 Mbit/s flow
+    through the same access point and radio, 23 up and 21 down, one run. Nothing sent again in any run; the
+    node's storage turn took 12 ms at worst. With changes held (the service's default since #2769) the same:
+    27 to 29 up, 25 to 28 down.
+    **Why 1 MiB went up slower than 16 MiB:** the chunk size, not the object's start. Those 1 MiB runs
+    used chunks of 64 kB and changes were not held: the engine then writes 2.10 blocks for every block of
+    data, against 1.25 with chunks of 512 kB (`hpsf/tests/writes.rs`), a ratio of 1.68 where the rates
+    measured differ by 1.65. With changes held the two are 1.22 and 1.04, so small chunks should now cost
+    little; that has not been measured. **Not measured:** a mobile link, more than one run beside traffic.
   - **A slow node.** A node that needs longer for every datagram, or stops for 100 ms at a time, is not
     sent its parts again. A node that stops for a whole second at a time is: the wait is 100 ms on a fast
     path and doubles, so the window goes out again while the node sleeps, and 1 MiB sends about three
