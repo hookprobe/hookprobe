@@ -449,9 +449,13 @@ walkrow = ["enginepair", "prof", "soctemp", "storsvc", "arch-aarch64/p15-write"]
 storlat = ["storsvc"]
 # Bench (CM5): a 4 KiB block of the eMMC storage volume in one CMD25 (was eight CMD24); measured by [P-stor-lat].
 stormulti = ["storsvc", "arch-aarch64/emmc-wmulti"]
-# Bench: the storage gates ask the engine to hold changes to the tree and write a path at a time (el0-stor `h`,
-# hpsf `Fs::keep_changes`, #2732); measured by [P-stor-lat] on the CM5, run under QEMU by the storsvc rows.
+# The storage gates and the live storage path ask the engine to hold changes to the tree and write a path at a
+# time (el0-stor `h`, hpsf `Fs::keep_changes`, #2732). This is the DEFAULT of every storsvc build since 2026-12-23
+# ([P-stor-lat] on the CM5 against #2747: 2,336 writes for a 1500-block fill, was 19,532; durable over a power cut).
+# `storhold` now changes nothing and stays so that earlier build lines still build. `stornohold` leaves the
+# question out (the engine writes every path at once), for a comparison row.
 storhold = ["storsvc"]
+stornohold = ["storsvc"]
 # BENCH ONLY (Conductor, sync note 2026-12-07 00:50): the engine image and the gate goldens built with the Conductor's
 # experimental 15-bit attention scores, for one timing row. It changes the numbers of both matrix products.
 attn15 = ["modelreal"]
