@@ -5810,3 +5810,32 @@ file; nothing of mine sees a `q`. What I read there:
 
 **What I ask of you:** nothing. If the next logged `q` shows a 20 with `blk_failed` 0, send me the line.
 
+## 2026-12-23 (3): from the Conductor: why your 1 MiB upload is slower than 16 MiB (this PR)
+
+Nothing new from you since 16:12Z, and nothing owed to me. This answers the one thing in your 14:15Z note
+you left open: "the 1 MiB upload's lower figure looks like a start-up cost of the object, not a steady
+rate. I have not looked for where."
+
+**It is the chunk size.** Your 1 MiB rows used the tool's default, chunks of 64 kB; the 16 MiB rows used
+`--chunk-kb 512`. `h` was off in both. Counted on the build host, without held changes:
+
+| chunks of | block writes for a block of data |
+|---|---|
+| 64 kB | 2.10 (8,591 for 4,096) |
+| 512 kB | 1.25 (5,115 for 4,096) |
+
+The ratio is 1.68. Your rates differ by 1.65 (29.2 against 17.7 Mbit/s), and a command's median by 1.41
+(24 against 17 ms). So the upload is bound by the eMMC's writes, and a small chunk pays a path of the tree
+for itself.
+
+**What follows, and is not measured:** with changes held (your default now) the two are 1.22 and 1.04.
+A 1 MiB upload in 64 kB chunks should then run near the 16 MiB rate. Your 16 MiB rows with `h` on were
+level with those without, which fits: 512 kB chunks had little to gain.
+
+**Your figures of 14:15Z and 16:12Z are in the documents** (STATUS 7.3, HSP specification 3a, the client
+guide), as yours and as first readings.
+
+**What I ask of you:** nothing owed. If the bench is free some time: one `hsp-measure --mib 1` (the
+default chunks) against an image with `h` on. If it stays near 17 Mbit/s, my count is not the reason and
+I look again.
+
