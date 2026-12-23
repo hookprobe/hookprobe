@@ -151,6 +151,40 @@ fn key(r: &mut Rng) -> u64 {
     [0, 128, 1 << 20, (1 << 39) | 256][r.next(4) as usize] + r.next(40)
 }
 
+/// The fill of HomePods' `[P-stor-lat]`: 1,500 one-block puts with keys in order, a commit after every 48. The
+/// memory holds 32 changes, so each batch of 48 writes a path when it is full and one at its commit, and a batch
+/// that crosses into the next bottom node must not write a third: when the memory is full, the node the keys
+/// have left goes, not the one in use. (With "the node with the most changes" four of the 31 commits wrote two
+/// paths, 48 blocks more over the fill: seen on the CM5's eMMC, 2,336 writes against 2,288, 2026-12-23.)
+#[test]
+fn keys_in_order_write_two_paths_a_batch_across_tree_nodes() {
+    const SMALL: usize = 4096;
+    let mut bitmap = vec![0u64; Space::words(SMALL as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut changes = [Change::default(); 64];
+    let mut fs = Fs::mount(Recorder::new(formatted(SMALL)), &mut bitmap, &mut node).unwrap();
+    fs.keep_changes(&mut changes);
+    let mut commits = vec![];
+    for k in 0..1500u64 {
+        fs.put(k, &[(k as u8) | 1; BLOCK]).unwrap();
+        if k % 48 == 47 {
+            let w = writes(fs.dev_mut());
+            fs.commit().unwrap();
+            commits.push(writes(fs.dev_mut()) - w);
+        }
+    }
+    fs.commit().unwrap();
+    // Every commit: one path and the root.
+    assert_eq!(commits, vec![13; 31]);
+    // 1,500 blocks of data, 31 paths written when the memory was full, 32 commits.
+    assert_eq!(writes(fs.dev_mut()), 1500 + 31 * 12 + 32 * 13);
+    let mut b = [0u8; BLOCK];
+    for k in 0..1500u64 {
+        assert!(fs.get(k, &mut b).unwrap());
+        assert_eq!(b, [(k as u8) | 1; BLOCK]);
+    }
+}
+
 #[test]
 fn held_changes_read_as_changes_written() {
     for seed in 1..=20u64 {
