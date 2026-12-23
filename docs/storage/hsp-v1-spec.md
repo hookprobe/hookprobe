@@ -178,7 +178,14 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
     used chunks of 64 kB and changes were not held: the engine then writes 2.10 blocks for every block of
     data, against 1.25 with chunks of 512 kB (`hpsf/tests/writes.rs`), a ratio of 1.68 where the rates
     measured differ by 1.65. With changes held the two are 1.22 and 1.04, so small chunks should now cost
-    little; that has not been measured. **Not measured:** a mobile link, more than one run beside traffic.
+    little. **Measured with changes held (HomePods, 2026-12-23, three boots, two runs each):** 1 MiB in
+    chunks of 64 kB went up at 20.9 to 28.9 Mbit/s (27.4 and 28.3 on main with #2770) against 17.7 to 18.0
+    without, 1.55 to 1.60 times where the counts say 1.72; a command's median fell from 24 ms to 16 or
+    17 ms. 16 MiB again at 28.5 to 29.1 each way, and beside 60 Mbit/s of UDP through the access point
+    26.1 up and 18.2 down. The first run after each boot was the slower one (20.9 to 24.7 up); why is not
+    known. `hsp-measure --runs N` (2026-12-23) stores the object N times in one session and prints each
+    run with its first and last command, which says whether that is the session's first object, the
+    object's first command or the store's first write. **Not measured:** a mobile link.
   - **A slow node.** A node that needs longer for every datagram, or stops for 100 ms at a time, is not
     sent its parts again. A node that stops for a whole second at a time is: the wait is 100 ms on a fast
     path and doubles, so the window goes out again while the node sleeps, and 1 MiB sends about three
