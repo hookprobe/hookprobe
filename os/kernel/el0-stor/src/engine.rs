@@ -31,8 +31,11 @@ const _: () = assert!(FS_BLOCK == BLOCK);
 /// The engine's measured need (HPSF spec 11a): every operation completes with these.
 const SLOTS: usize = 32;
 const QUEUE: usize = 64;
-/// The largest volume this exerciser opens: 4096 blocks (16 MiB), one bit each.
-const MAX_BLOCKS: u64 = 4096;
+/// The largest store this service opens: 262,144 blocks (1 GiB), one bit each (32 KiB of bitmap). A larger volume
+/// is used up to here. It was 4096 blocks (16 MiB) until 2026-12-22, which a 16 MiB object could not fit; a store
+/// formatted at that size on a larger volume does not open at this one (the root names its size) and is formatted
+/// again.
+const MAX_BLOCKS: u64 = 262_144;
 /// Request ids of the engine (the exerciser's own jobs use small numbers).
 pub const ID_BIT: u32 = 0x8000_0000;
 
