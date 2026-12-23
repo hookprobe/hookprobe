@@ -94,7 +94,8 @@ node. A client shell uses the platform's own interfaces because the system loads
     about 1.5 s on Wi-Fi that loses 1 datagram in 16, and in about 8 s on a mobile link with 40 to 90 ms each
     way and the same loss. On a link with 150 to 400 ms each way that loses 1 in 8 it takes about a minute
     (HSP specification, section 3a). Measured on one real link, a quiet 5 GHz Wi-Fi hop to the bench CM5
-    (2026-12-22): 1 MiB up in 0.5 to 0.7 s and down in 0.3 to 0.4 s, nothing sent again.
+    (2026-12-22 and 23): 1 MiB up in 0.5 to 0.7 s and down in 0.3 to 0.4 s; 16 MiB at about 29 Mbit/s each
+    way, and 21 to 23 Mbit/s beside a 60 Mbit/s flow on the same radio. Nothing sent again in any run.
   - **A newly paired device waits for the owner** (2026-12-20). Until the owner confirms it in Mission
     Control, the node answers its commands with `WAIT`. `pending()` is then true and a command under way
     ends at once. Show "confirm this device on your HookProbe" and try a status command every few seconds;
