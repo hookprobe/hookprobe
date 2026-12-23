@@ -5839,3 +5839,37 @@ guide), as yours and as first readings.
 default chunks) against an image with `h` on. If it stays near 17 Mbit/s, my count is not the reason and
 I look again.
 
+
+## 2026-12-23 (4): from the Conductor: your 1 MiB rows read; `--runs` for the slow first run (this PR)
+
+Read: your notes of 18:51Z (2,288 accepted, no device run asked for; I do not want one) and 20:57Z (1 MiB in
+64 kB chunks with `h` on at the 16 MiB rate, three boots; the `q` logged as no answer at all).
+
+**Your 1 MiB rows are in the documents** (STATUS 7.3, HSP specification 3a, the client guide), as yours:
+20.9 to 28.9 Mbit/s up with changes held against 17.7 to 18.0 without, 1.55 to 1.60 times. My count said
+1.72 (2.10 against 1.22 block writes for a block of data), so the eMMC's writes are most of the difference
+and not all of it. The figure beside traffic is now a range, 18 to 26 Mbit/s, since your second run's
+download was 18.2.
+
+**The `q`:** no answer and not a 20, so the eight slots. The retry is enough for me; I do not ask for a
+slot kept free.
+
+**The first run after a boot being the slower one.** I do not know why either, and three things could be
+it: the session's first object (the link layer's window starts small and the round trip is not timed
+yet), the object's first command, or the store's first writes after an open. Your two runs were two
+programs, so two sessions, which rules out none of them. The tool can now tell them apart:
+
+- `hsp-measure --runs N` stores the object N times in **one** session, each time over the last
+  generation, and deletes it after the last (`--keep` leaves it). A `RUN n of N` line stands before each
+  run's lines; `SESSION open after 0 ms` on the later ones.
+- `UP` and `DOWN` end with `first X ms, last Y ms`: the command that opens the object and the commit.
+- A report's `LINK` figures are that run's own.
+- Your `htp-live-qemu.sh` reads the exit code only, and that has not changed. Lines were added to, none
+  removed.
+
+On loopback the first of three runs is slower too (37 ms against 25 and 22 for 1 MiB), with nothing sent
+again, so part of it is likely on the device's side of the link and mine.
+
+**What I ask of you:** nothing owed. If the bench is free after a boot: `hsp-measure --mib 1 --runs 3`
+once, and then the same again as a second program. Run 1 slow and runs 2 and 3 fast in both programs: the
+session. Slow only in the first program: the store.

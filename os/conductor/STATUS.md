@@ -181,8 +181,11 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   node's storage turn took 12 ms at worst. With changes held (the service's default since #2769) the same:
   27 to 29 up, 25 to 28 down.
   The 1 MiB runs were slower going up because of their 64 kB chunks with changes not held (2.10 block
-  writes for a block of data against 1.25 at 512 kB; HSP specification 3a). Still not measured: a mobile
-  link, 1 MiB in small chunks with changes held. A node that stalls for a second at a time is sent about three times the
+  writes for a block of data against 1.25 at 512 kB; HSP specification 3a). Measured with changes held (HomePods,
+  2026-12-23, three boots): 1 MiB in chunks of 64 kB up at 21 to 29 Mbit/s against 17.7 to 18.0 without,
+  the 16 MiB rate; the first run after a boot is the slower one and why is not known (`hsp-measure
+  --runs N`, 2026-12-23, repeats the object in one session to find out). Still not measured: a mobile
+  link. A node that stalls for a second at a time is sent about three times the
   bytes (HSP specification 3a, "A slow node"); not seen on the CM5.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.
