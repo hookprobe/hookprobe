@@ -1,0 +1,26 @@
+From ca676536a9fc11028a4f243064aefe83113b681c Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 13:40:56 +0000
+Subject: [PATCH] factory(cleanup): issue #2709
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ docs/architecture/Architecture.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/docs/architecture/Architecture.md b/docs/architecture/Architecture.md
+index b0bb5f25..784355fd 100644
+--- a/docs/architecture/Architecture.md
++++ b/docs/architecture/Architecture.md
+@@ -153,7 +153,7 @@ The spine maps onto the Readme's target layout:
+ | Platform Manifest | `manifest/` → runtime `/var/lib/hookprobe/manifest.json` |
+ | Supervisor + reconciler | `supervisor/` |
+ | Modules (Wasm/container/sysext) | `modules/{napse,hydra,ovs,…}` |
+-| Local backend + Mission Control | `os/mission-control/` (served by heqk; `legacy/linux-tier/crates/hookprobe-api` is the API contract) |
++| Local backend + Mission Control | `os/mission-control/` (served by heqk; `legacy/linux-tier/crates/hookprobe-api` (since removed from the repository) was the API contract) |
+ | Fleet (additive) | `fleet/` |
+ | Supply chain / PQC | `security/` |
+ 
+-- 
+2.56.1
+

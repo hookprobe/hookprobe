@@ -1,0 +1,50 @@
+**Factory proposal, type `cleanup` (ADR 0084). DRAFT: a person reviews and merges.**
+
+### Notes from the agent
+
+**What was dead.** `docs/architecture/Architecture.md` line 156 named `legacy/linux-tier/crates/hookprobe-api` as the API contract. That path is not in the tree.
+
+**What I changed it to.** Marked removed. The name stays, and the line now says "(since removed from the repository) was the API contract". Only that one line changed.
+
+**How I verified.**
+- `ls legacy` shows only `v1`, so `legacy/linux-tier/` does not exist.
+- `git ls-files | grep -i hookprobe-api` returns nothing.
+- Searching tracked files for api/contract names found only `os/mission-control/tests/ui/specs/api-contract.mjs`, a UI test spec. It is not the contract and not clearly what was meant, so I did not point the line at it.
+- Lesson 0005 check: no copy of the crate exists under `os/`, `os/kernel/` or `tools/`.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**, docs/research/**`; limits 60 lines / 3 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/51071520441
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: One line in docs/architecture/Architecture.md, in scope. It keeps the name, adds 'since removed from the repository' on the same line, and changes 'is' to 'was'. It adds no new paths, links, claims or dates. Please check three things. First, that no other file in the tree (for example under os/kernel/ or os/, per lesson 0005) is plainly the intended API contract. I cannot search the tree, and the patch alone does not show the author did. Second, that the dead-refs finder accepts a line saying 'since removed' as no longer dead, since the fixture needs fewer dead references than before. Third, that the sentence still makes sense: it now says the removed crate 'was the API contract', but does not say what the contract is now. That is a possible follow-up, not a reason to stop this change.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #2709
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-22
+    paths:
+      - docs/architecture/Architecture.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #2709
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**
