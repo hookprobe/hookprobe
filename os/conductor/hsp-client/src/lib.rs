@@ -4,6 +4,7 @@
 //! - [`Client`] writes requests; [`Answer`] reads what the node says.
 //! - [`Listing`] reads a namespace's objects page by page; [`Client::delete_object`] and
 //!   [`Client::storage_status`] write the two single requests, and [`deleted`] and [`status`] read their answers.
+//! - [`index::Index`] is what the device remembers of a node between sessions, for the rollback checks.
 //! - [`Upload`] and [`Download`] carry one object up or down as state machines: the caller sends what
 //!   [`Step::Send`] gives and feeds the answer back. A chunk goes in parts no larger than the caller's window (the
 //!   kernel's storage service takes 16 blocks of bulk data a command), and every chunk's SHA-256 is checked: on
@@ -18,6 +19,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod index;
 #[cfg(feature = "seal")]
 pub mod seal;
 

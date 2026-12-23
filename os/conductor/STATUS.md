@@ -142,7 +142,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | Piece | What exists | What is missing | Whose next step |
 |---|---|---|---|
 | End-to-end encryption of objects | `hsp_client::seal`, suite 1 of ADR 0081: a file sealed as it goes up and opened as it comes down, names in sealed manifests. A simulated disk and everything handed to the node searched after 24 files in 32 versions: nothing of the owner's found | a cryptographic review; key distribution, roster, revocation, recovery, signed checkpoints | operator (keys, review) |
-| Rollback seen by the client | the three checks of 7.1 | an object only another device has seen, and a first contact: both need signed checkpoints. No client keeps the index between sessions | operator (keys), then the Conductor |
+| Rollback seen by the client | the three checks of 7.1 | an object only another device has seen, and a first contact: both need signed checkpoints. The index a device keeps between sessions is a library since 2026-12-24 (`hsp_client::index`: the newest root and every object's generation as a file's bytes; a file cut short, damaged or another node's is refused); no shell writes that file yet | operator (keys), then the Conductor |
 | Ransomware | a test run: 120 objects rewritten, half deleted, three days; the locked snapshot cannot be deleted and brings all 120 back | a measured bound for the alert (100 is a first value); a real disk | the Conductor, with bench data |
 | The storage service in the kernel | `storsvc` runs `hsp-core`; 8 `[P-stor-*]` gates in QEMU; rule 149 fires once per device and hour on different objects, event only, bench (#2498) | a real disk; the switch to `Core::idle` and `start`; rows for chunks of 1,024 blocks in parts | HomePods |
 | The snapshot schedule | fixed defaults, set by the service | an owner command to change it: a new stored field, which ADR 0079 gives to the operator | operator |
@@ -183,9 +183,9 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   The 1 MiB runs were slower going up because of their 64 kB chunks with changes not held (2.10 block
   writes for a block of data against 1.25 at 512 kB; HSP specification 3a). Measured with changes held (HomePods,
   2026-12-23, three boots): 1 MiB in chunks of 64 kB up at 21 to 29 Mbit/s against 17.7 to 18.0 without,
-  the 16 MiB rate; the first run after a boot is the slower one and why is not known (`hsp-measure
-  --runs N`, 2026-12-23, repeats the object in one session to find out). Still not measured: a mobile
-  link. A node that stalls for a second at a time is sent about three times the
+  the 16 MiB rate. The first run after a boot was the slower one on the two images without #2770 and not
+  on the two with it (`hsp-measure --runs 3`, 21:38Z: 27.0 Mbit/s first, 26.3 and 27.4 after); two boots
+  against two, so the reason is not shown. Still not measured: a mobile link, a first run after a format. A node that stalls for a second at a time is sent about three times the
   bytes (HSP specification 3a, "A slow node"); not seen on the CM5.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.

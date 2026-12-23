@@ -47,6 +47,7 @@ node. A client shell uses the platform's own interfaces because the system loads
 | `Client::create_snapshot`, `delete_snapshot`, `restore_snapshot`, `Snapshots` | Snapshots of the whole volume: take one (numbers 0 to 31, an optional lock, a label), list them page by page (the node's scheduled ones too), delete an unlocked one, restore one (the owner only). `snapshot_made`, `snapshot_gone` and `snapshot_restored` read the answers |
 | `Verify` | Has the node read an object again and check each chunk against its hash (`VERIFY_OBJECT`), about 16 MiB a command. Names every damaged chunk and goes on after it. Nothing of the object is sent |
 | `Newest` | The highest root generation seen from the node. An answer from a lower one is refused as a rollback (`hsp-v1-spec.md` section 9, the first half) |
+| `index::Index` | What the device remembers of one namespace of one node between sessions: the newest root generation and each object's generation, written to bytes (`store`) and read back (`open`). The caller gives the room, 12 bytes an object in the file |
 | `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
 
 - **The session with the node** (`hsp_link::remote::Remote`, 2026-12-16; HSP is carried inside HTP v2, ADR 0078
@@ -233,7 +234,23 @@ node. A client shell uses the platform's own interfaces because the system loads
     owner and shows nothing of the answer.
   - Not caught: an older version of an object only another device has seen, and a device's first contact.
     Both need the owner's signed checkpoints, which wait for key distribution.
-- **Not in it:** key distribution, revocation and recovery, the local index, and any transport. A
+- **Keeping it between sessions** (`index::Index`, 2026-12-24). Everything above is only as good as what the
+  client still knows when it starts again.
+  - The shell opens the file's bytes with `Index::open` for the node's identity and the namespace, or begins
+    with `Index::new` at a first contact. It gives every root generation to `see`, an object's generation
+    after its own commit to `hold`, takes an object out with `forget` after its own delete, and takes
+    `floor(object)` to `Download::at_least` and as an upload's base. `known()` is what `Audit::new` takes.
+  - `accept` takes an audit's finding in. `New` and `Newer` need no question. `Stale` and `Gone` are given
+    to it only after the owner was asked: the floor that refused the answer is then gone.
+  - **Write a new file and rename it over the old one**, before the change is shown as done. A file cut
+    short or damaged is refused whole (`Damaged`), and so is another node's (`Other`). A device with no
+    file is at its first contact again.
+  - **The hash finds damage, not a file put back.** Whoever can write the device's files can put an older
+    index back. Keep it where the device's key is kept, and do not restore it from a backup without asking.
+  - Tested with a second session that has the file's bytes and nothing else: a node on an old disk is
+    refused at its first answer, and one that made its root grow at the object and in the listing.
+- **Not in it:** key distribution, revocation and recovery, the local index of names (the generations are
+  in `index::Index`), and any transport. A
   listing is not one consistent view: the namespace can change between pages, and each page says the root
   generation it was read in. The download's own hash check catches damage between the node's disk and the client; that the
   bytes are the owner's is shown by opening them with `seal` (each chunk, the chunk count and the root).
