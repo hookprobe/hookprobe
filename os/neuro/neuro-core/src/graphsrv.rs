@@ -31,16 +31,25 @@
 //! Charging: an `answered` edge belongs to no device's edge quota and is not in `CMD_DEVICE`'s `edges`.
 //! The name node it creates, if it creates one, is charged to `dev` and is in that device's `names`.
 //!
-//! Class (ADR 0089 D2): every edge `CMD_EVENTS` creates is `CLASS_OBSERVED`, because the kernel's data plane
-//! is the only writer. The record has no class field, so a record cannot claim one. There is no command
-//! that writes an `Inferred` edge yet. An edge has no stored confidence: 16 bytes are full.
+//! Class (ADR 0089 D2): the record has no class field, so a record cannot claim a class. The server gives
+//! the class from what the event says happened (rule 1):
+//! - `EV_ASKED`, `EV_TCP`, `EV_UDP`, `EV_NAME_SAID`: a packet the data plane saw. `CLASS_OBSERVED`.
+//! - `EV_NAME_JOINED`: a name attached to an address because the device was given that address in a DNS
+//!   answer. The connection did not say the name. `CLASS_INFERRED`.
+//! - `EV_ANSWERED` (format 0.1 to 0.3): the same join, stamped `CLASS_OBSERVED` as before 0.4, so that a
+//!   kernel that has not moved sees no change. It goes when the kernel's feed sends the two kinds above.
+//!
+//! A said name and a joined name for one (name, address) are two `answered` edges beside each other (rule
+//! 2, no promotion in place). On the 20-day recording a joined name was the name the connection said in
+//! 3,361 of 3,666 cases (`docs/research/knir-answered-confidence-results-2026-12-22.md`).
+//! An edge has no stored confidence: 16 bytes are full.
 //!
 //! Time: `ts` and `now` are seconds on one clock the kernel chooses. The table does not order events; an
 //! event older than one already stored only fails to refresh it.
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 3; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves)
+pub const ABI_MINOR: u16 = 4; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -91,11 +100,17 @@ pub const ST_PANIC: u32 = 6;
 /// - `EV_ANSWERED`: name `a` was answered with address `b`, used by device `dev` (ADR 0089 A2.2: written
 ///   when the device connects while the answer is remembered). `port` is 0.
 /// - `EV_TCP`, `EV_UDP`: device `dev` connected to address `a` on `port`. `b` is 0.
+/// - `EV_NAME_SAID`: device `dev`'s connection to address `b` said name `a` itself (the server name of a TLS
+///   ClientHello or of a QUIC Initial, an HTTP Host). `port` is 0. Writes an `answered` edge, Observed.
+/// - `EV_NAME_JOINED`: as `EV_ANSWERED` (a name from the answer memory), written Inferred. Send it only
+///   for a connection that said no name.
 pub const EV_SIZE: usize = 24;
 pub const EV_ASKED: u8 = 1;
 pub const EV_ANSWERED: u8 = 2;
 pub const EV_TCP: u8 = 3;
 pub const EV_UDP: u8 = 4;
+pub const EV_NAME_SAID: u8 = 5;
+pub const EV_NAME_JOINED: u8 = 6;
 
 /// Walk record, 32 bytes:
 /// `[hop u8][kind u8][class u8][0 u8][port u16][count u16][last u32][first_h u16][0 u16][from u64][to u64]`.
@@ -126,7 +141,7 @@ fn le64(b: &[u8]) -> u64 {
 pub fn encode_event(kind: u8, dev: u8, port: u16, ts: u32, a: u64, b: u64) -> Option<[u8; EV_SIZE]> {
     let ok = match kind {
         EV_ASKED => b == 0 && port == 0,
-        EV_ANSWERED => port == 0,
+        EV_ANSWERED | EV_NAME_SAID | EV_NAME_JOINED => port == 0,
         EV_TCP | EV_UDP => b == 0,
         _ => false,
     };
@@ -280,17 +295,17 @@ impl<const E: usize, const N: usize> Server<E, N> {
     }
 
     fn events(&mut self, inb: &[u8]) -> u32 {
-        // Events come only from the kernel's data plane (the kernel is the one caller of this server), so
-        // what they write is Observed. The class is this line, not a field of the record (ADR 0089 D2 rule 1).
-        self.tab.set_write_class(CLASS_OBSERVED);
+        // Events come only from the kernel's data plane (the kernel is the one caller of this server). The
+        // class is set here from the kind of event, not from a field of the record (ADR 0089 D2 rule 1).
         let (recs, rest) = inb.as_chunks::<EV_SIZE>();
         let mut bad = !rest.is_empty();
         for r in recs {
             let (kind, dev, port, ts) = (r[0], r[1], le16(&r[2..]), le32(&r[4..]));
             let (a, b) = (le64(&r[8..]), le64(&r[16..]));
+            self.tab.set_write_class(if kind == EV_NAME_JOINED { CLASS_INFERRED } else { CLASS_OBSERVED });
             match kind {
                 EV_ASKED if b == 0 && port == 0 => self.tab.asked(dev, a, ts),
-                EV_ANSWERED if port == 0 => {
+                EV_ANSWERED | EV_NAME_SAID | EV_NAME_JOINED if port == 0 => {
                     if !self.tab.has_addr(b) {
                         self.answers_unused = self.answers_unused.wrapping_add(1);
                     }
