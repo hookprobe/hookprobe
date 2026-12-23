@@ -1143,7 +1143,7 @@ fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str, medium_row
     host().budget_us = BUDGET_US;
     let _ = engine_ask(vol, b"P", now); // the service starts from its signed image: no store open
     let a = engine_ask(vol, b"a", now);
-    let kept = a.1 != 0 || hold(vol, now); // an opened store holds changes from here (bench storhold)
+    let kept = a.1 != 0 || hold(vol, now); // an opened store holds changes from here (off with bench stornohold)
     if a.0 == b'a' && a.1 == 10 {
         // no root on the volume: the first boot
         let f = engine_ask(vol, b"f", now);
@@ -3278,7 +3278,7 @@ pub fn lat_row() -> bool {
         arch_aarch64::_print(format_args!("   [stor-lat] {}: {} commands, average {} us, worst {} us\n", n, x.0, x.1 / u64::from(x.0.max(1)), x.2));
     }
     arch_aarch64::_print(format_args!(" [P-stor-lat] {} — each storage command on the eMMC storage volume (cache off, CMD13 settle; a block written as {}; changes to the tree {}) timed from request to answer: the longest {} us ({}); fill of {} blocks: {} writes, {} flushes confirmed; a whole walk (reclaim + {} reads) worst {} ms; every block read back={}\n",
-        if ok { "PASS" } else { "FAIL" }, if cfg!(feature = "stormulti") { "one CMD25 of 8 sectors" } else { "eight CMD24" }, if cfg!(feature = "storhold") { "held, a path at a time" } else { "written one by one" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
+        if ok { "PASS" } else { "FAIL" }, if cfg!(feature = "stormulti") { "one CMD25 of 8 sectors" } else { "eight CMD24" }, if cfg!(not(feature = "stornohold")) { "held, a path at a time" } else { "written one by one" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
     ok
 }
 
@@ -3318,10 +3318,10 @@ pub fn htplive_frame(frame: &[u8], ip: [u8; 4], now_ms: u64) -> bool {
     }
 }
 
-/// Bench `storhold`: ask the engine to hold changes to the tree (`h`, once per open). True when it does, and always
-/// true without the feature (nothing is asked, the engine writes every path as before).
+/// Ask the engine to hold changes to the tree (`h`, once per open; the default since 2026-12-23, bench `stornohold` leaves it out). True when it does, and always
+/// true with `stornohold` (nothing is asked, the engine writes every path as it did before).
 fn hold<V: Volume>(vol: &mut V, now: u64) -> bool {
-    if !cfg!(feature = "storhold") {
+    if cfg!(feature = "stornohold") {
         return true;
     }
     let h = engine_ask(vol, b"h", now);
@@ -3397,8 +3397,8 @@ mod cm5live {
         let a = ask(l, b"a", now_ms);
         l.open = a.0 == b'a' && a.1 == 0;
         l.generation = if l.open { a.2[0] } else { 0 };
-        // bench `storhold`: the engine holds changes to the tree (off unless the feature is built in)
-        l.held = l.open && cfg!(feature = "storhold") && { host().budget_us = BUDGET_US; let h = hold(&mut l.vol, now_ms); host().budget_us = LIVE_BUDGET_US; h };
+        // the engine holds changes to the tree (the default; bench `stornohold` leaves it out)
+        l.held = l.open && cfg!(not(feature = "stornohold")) && { host().budget_us = BUDGET_US; let h = hold(&mut l.vol, now_ms); host().budget_us = LIVE_BUDGET_US; h };
         l.restarts_seen = host().st.restarts;
         a.1
     }
