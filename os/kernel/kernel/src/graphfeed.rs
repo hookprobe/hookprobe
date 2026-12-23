@@ -9,11 +9,13 @@
 //! - **answered**: a reply's A/AAAA records go into a bounded memory, (device, address) -> name, for 24 h. When that
 //!   device connects to the address the name is joined to the connection, **after** the connection's event (A2.2,
 //!   written on use). Since graph format 0.4 (ADR 0089 D2) the feed says which of two things happened:
-//!   - **said** (`EV_NAME_SAID`, stored Observed): the connection named its server itself. Read here from the server
-//!     name of a TLS ClientHello a device sends to TCP 443, when that name is in the hello's first segment.
-//!   - **joined** (`EV_NAME_JOINED`, stored Inferred): the name comes from the answer memory only. A join for TCP 443
-//!     waits up to 3 s for the hello; a hello cancels it (the said name stands alone, whether or not it is the same).
-//!   Not read yet: the server name of a QUIC Initial (UDP 443 is joined), an HTTP Host.
+//!   - **said** (`EV_NAME_SAID`, stored Observed): the connection named its server itself. Read from the server name
+//!     of a TLS ClientHello a device sends to TCP 443, when that name is in the hello's first segment, and (with the
+//!     bench `quictap`) of a QUIC Initial's ClientHello to UDP 443, once `quictap` has opened and assembled it.
+//!   - **joined** (`EV_NAME_JOINED`, stored Inferred): the name comes from the answer memory only. A join for TCP or
+//!     UDP 443 waits up to 3 s for the hello; a hello cancels it (the said name stands alone, whether or not it is
+//!     the same). A hello that comes first leaves a mark for 3 s, so the connection's join is not sent after it.
+//!   Not read yet: an HTTP Host. Without `quictap` a QUIC connection is joined.
 //!
 //! What the boundary holds:
 //! - **Ids only.** A name or an address leaves here as SipHash-2-4 of itself under the boot key (`srckey`). The table is
@@ -63,6 +65,8 @@ struct Pend {
     addr: u64,
     name: u64,
     ts: u32,
+    /// A mark: this connection said its name already; no join for it.
+    said: bool,
 }
 #[derive(Clone, Copy)]
 struct Flow {
@@ -84,8 +88,10 @@ pub struct Counts {
     pub said_other: u64,
     /// A ClientHello to TCP 443 whose server name was not read (none, or not in the first segment).
     pub hello_unread: u64,
-    /// A waiting join sent early because 64 were waiting.
+    /// A waiting join sent early (or a mark dropped) because 64 entries were taken.
     pub pend_full: u64,
+    /// Of `said`: from a QUIC Initial (bench `quictap`).
+    pub said_quic: u64,
     pub tcp: u64,
     pub udp: u64,
     pub remembered: u64,
@@ -116,7 +122,7 @@ struct Feed {
     c: Counts,
 }
 
-const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
+const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, said_quic: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
 // All zero: .bss, not in the image.
 static mut FEED: Feed = Feed {
     macs: [[0; 6]; DEVS],
@@ -125,7 +131,7 @@ static mut FEED: Feed = Feed {
     hint: 0,
     ans: [Ans { key: 0, name: 0, ts: 0 }; ANS_N],
     udp: [Flow { key: 0, ts: 0 }; UDP_N],
-    pend: [Pend { key: 0, slot: 0, addr: 0, name: 0, ts: 0 }; PEND_N],
+    pend: [Pend { key: 0, slot: 0, addr: 0, name: 0, ts: 0, said: false }; PEND_N],
     batch: [0; BATCH * gs::EV_SIZE],
     n: 0,
     swept: 0,
@@ -337,8 +343,8 @@ impl Feed {
         self.push(if syn { gs::EV_TCP } else { gs::EV_UDP }, slot, p.dport, now, aid, 0);
         if let Some(nid) = self.recall(slot, aid, now) {
             self.c.answered += 1;
-            if syn && p.dport == 443 {
-                self.wait(slot, aid, nid, now); // its hello may say the name itself
+            if p.dport == 443 {
+                self.wait(slot, aid, nid, now); // its hello (TLS, or QUIC with quictap) may say the name itself
             } else {
                 self.c.joined += 1;
                 self.push(gs::EV_NAME_JOINED, slot, 0, now, nid, aid);
@@ -356,12 +362,23 @@ impl Feed {
         let rn = neuro_dp::registered_domain(&h.sni[..h.sni_len as usize], &mut rd);
         let nid = id(b'n', &[&rd[..rn]]);
         let key = ans_key(slot, aid);
-        if let Some(e) = self.pend.iter_mut().find(|e| e.key == key) {
-            e.key = 0;
-            if e.name == nid {
-                self.c.said_same += 1;
-            } else {
-                self.c.said_other += 1;
+        match self.pend.iter().position(|e| e.key == key) {
+            Some(j) if !self.pend[j].said => {
+                let e = &mut self.pend[j];
+                if e.name == nid {
+                    self.c.said_same += 1;
+                } else {
+                    self.c.said_other += 1;
+                }
+                // the join is not sent; the entry stays as a mark until PEND_S, so a join after it is not sent either
+                e.said = true;
+                e.ts = now;
+            }
+            Some(_) => {}
+            None => {
+                // the hello came before the connection's join (or the join has none): a mark for PEND_S
+                let j = self.free_pend(now);
+                self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now, said: true };
             }
         }
         self.c.said += 1;
@@ -372,20 +389,26 @@ impl Feed {
     fn wait(&mut self, slot: usize, aid: u64, nid: u64, now: u32) {
         let key = ans_key(slot, aid);
         if self.pend.iter().any(|e| e.key == key) {
-            return;
+            return; // waiting already, or its connection said the name
         }
-        let j = match self.pend.iter().position(|e| e.key == 0) {
-            Some(j) => j,
-            None => {
-                let j = (0..PEND_N).min_by_key(|&i| self.pend[i].ts).unwrap_or(0);
-                let e = self.pend[j];
-                self.c.pend_full += 1;
-                self.c.joined += 1;
-                self.push(gs::EV_NAME_JOINED, e.slot as usize, 0, now, e.name, e.addr);
-                j
-            }
-        };
-        self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now };
+        let j = self.free_pend(now);
+        self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now, said: false };
+    }
+
+    /// A free entry; when all are taken, the oldest goes (a waiting join is sent early, a mark is dropped).
+    fn free_pend(&mut self, now: u32) -> usize {
+        if let Some(j) = self.pend.iter().position(|e| e.key == 0) {
+            return j;
+        }
+        let j = (0..PEND_N).min_by_key(|&i| self.pend[i].ts).unwrap_or(0);
+        let e = self.pend[j];
+        self.c.pend_full += 1;
+        if !e.said {
+            self.c.joined += 1;
+            self.push(gs::EV_NAME_JOINED, e.slot as usize, 0, now, e.name, e.addr);
+        }
+        self.pend[j].key = 0;
+        j
     }
 
     /// The joins whose connection said no name in `PEND_S`.
@@ -394,8 +417,10 @@ impl Feed {
             let e = self.pend[j];
             if e.key != 0 && now.saturating_sub(e.ts) >= PEND_S {
                 self.pend[j].key = 0;
-                self.c.joined += 1;
-                self.push(gs::EV_NAME_JOINED, e.slot as usize, 0, now, e.name, e.addr);
+                if !e.said {
+                    self.c.joined += 1;
+                    self.push(gs::EV_NAME_JOINED, e.slot as usize, 0, now, e.name, e.addr);
+                }
             }
         }
     }
@@ -437,6 +462,32 @@ pub fn tap(f: &[u8], from_station: bool) {
 /// (calls, ticks in all, worst ticks) of `tap`: [frames to a station, frames from a station].
 static mut TAP_TIME: [(u64, u64, u64); 2] = [(0, 0, 0); 2];
 
+/// A ClientHello `quictap` assembled from a device's QUIC Initials (`record` as `tlshello::quic_client_hello` takes
+/// it), sent to `dst` (an IPv4 address in the first 4 bytes, or IPv6). Only a device the feed already knows: its
+/// UDP 443 flow passed `tap` first on the same frame.
+#[cfg(feature = "quictap")]
+pub fn said_quic(mac: &[u8; 6], dst: &[u8; 16], v6: bool, record: &[u8]) {
+    let f = feed();
+    let Some(slot) = f.find(mac) else { return };
+    let ip = if v6 { Ip::V6(*dst) } else { Ip::V4([dst[0], dst[1], dst[2], dst[3]]) };
+    let now = now_s();
+    let before = f.c.said;
+    f.said(slot, addr_id(&ip), record, now);
+    if f.c.said != before {
+        f.c.said_quic += 1;
+    }
+}
+/// `said` so far (the QUIC tap's self-test).
+#[cfg(all(feature = "quictap", not(feature = "cm5")))]
+pub fn said_count() -> u64 {
+    feed().c.said
+}
+/// The QUIC tap's self-test: a device the feed knows, as `tap` would have made it.
+#[cfg(all(feature = "quictap", not(feature = "cm5")))]
+pub fn know(mac: &[u8; 6]) {
+    let _ = feed().slot(mac, now_s());
+}
+
 /// The AP loop's beat.
 #[cfg_attr(not(feature = "apmode"), allow(dead_code))] // as `tap`
 pub fn beat() {
@@ -451,8 +502,8 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let tt = unsafe { *core::ptr::addr_of!(TAP_TIME) };
     let freq = crate::clock::freq().max(1);
     let ns = |t: u64| t.saturating_mul(1_000_000_000) / freq;
-    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
-        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0).count(), c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
+    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
+        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
 }
 
 /// `[P-graphfeed]` (QEMU has no AP loop): built frames through the real feed into the real server.
@@ -503,6 +554,8 @@ pub fn selftest() -> bool {
         r[o..o + 12].copy_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
         r[o + 12..o + 16].copy_from_slice(a);
     }
+    // start from nothing: an earlier self-test (the QUIC tap's) may have left a device and an event here
+    unsafe { core::ptr::write_bytes(core::ptr::addr_of_mut!(FEED), 0, 1) };
     let _ = crate::graphhost::forget();
     let ok0 = crate::graphhost::stats().map_or(0, |s| s.events_ok);
     let f = feed();
@@ -584,6 +637,16 @@ pub fn selftest() -> bool {
         Hop::Named { asked } => named += u32::from(asked),
     });
     let stored = f.c.delivered == 8 && f.c.dropped == 0 && st.is_some_and(|s| s.events_ok.wrapping_sub(ok0) == 8 && s.edges == 6 && s.answers_unused == 0) && total == Some(5) && own == 3 && named == 2;
+    // 5b. a hello that comes before its connection's join (QUIC: quictap after the tap) leaves a mark: the join that
+    // follows is not sent, and the mark goes after 3 s without an event
+    let a3 = addr_id(&Ip::V4([198, 51, 100, 3]));
+    let (n0, j0) = (f.n, f.c.joined);
+    let hn = hello(&mut hb, b"example.org");
+    f.said(0, a3, &hb[..hn], 700);
+    f.wait(0, a3, 77, 700);
+    f.joins_due(703);
+    let marked = f.n == n0 + 1 && f.batch[n0 * gs::EV_SIZE] == gs::EV_NAME_SAID && f.c.joined == j0 && f.pend.iter().all(|e| e.key == 0);
+    let stored = stored && marked;
     // 6. 256 devices at most; a slot is free again only once its device is older than the window and a sweep has run
     for i in 0..DEVS as u32 {
         let _ = f.slot(&[2, 1, 0, 0, (i >> 8) as u8, i as u8], 90_000);
@@ -600,7 +663,7 @@ pub fn selftest() -> bool {
     let _ = crate::graphhost::forget();
     let pass = asked && used && udp && aged && stored && slots;
     arch_aarch64::_print(format_args!(
-        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer={} | 256 device slots, reused only past the window and a sweep={}\n",
+        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent={} | 256 device slots, reused only past the window and a sweep={}\n",
         if pass { "PASS" } else { "FAIL" }, asked, used, udp, aged, stored, slots
     ));
     pass

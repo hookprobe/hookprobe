@@ -57,6 +57,17 @@ fn ms() -> u64 {
     c.saturating_mul(1000) / f.max(1)
 }
 
+/// The destination of the datagram `datagram` is handling, for the evidence graph's feed (bench `graphsrv`): set by
+/// `observe` / `observe6` around their call, so a hello completed by that datagram is said to its own address. The
+/// self-test calls `datagram` directly and leaves it unset: nothing reaches the feed.
+#[cfg(feature = "graphsrv")]
+static mut DST: Option<([u8; 16], bool)> = None;
+#[cfg(feature = "graphsrv")]
+fn set_dst(d: Option<([u8; 16], bool)>) {
+    // SAFETY: core 0 only, as `TAP` (the datapath and its self-test).
+    unsafe { *core::ptr::addr_of_mut!(DST) = d };
+}
+
 /// From `packet::verdict`, for every frame it classifies (IPv4 path).
 #[inline(always)]
 pub fn observe(frame: &[u8], m: &crate::net::PacketMeta, src: u32) {
@@ -71,7 +82,22 @@ pub fn observe(frame: &[u8], m: &crate::net::PacketMeta, src: u32) {
     mac.copy_from_slice(&frame[6..12]);
     // the LAN side as rule 126 judges it for TCP (`ja4::lan_src`): the ingress port, else the address
     let lan = crate::packet::ingress_side().unwrap_or_else(|| crate::net::is_lan_v4(src));
+    #[cfg(feature = "graphsrv")]
+    set_dst(match frame.get(12..14) {
+        // the IPv4 destination: after an untagged or a single 802.1Q header
+        Some([0x08, 0x00]) if frame.len() >= 34 => Some((v4_in_16(&frame[30..34]), false)),
+        Some([0x81, 0x00]) if frame.len() >= 38 && frame[16..18] == [0x08, 0x00] => Some((v4_in_16(&frame[34..38]), false)),
+        _ => None,
+    });
     datagram(&frame[p..end], src, [0; 16], m.src_port, &mac, lan, ms());
+    #[cfg(feature = "graphsrv")]
+    set_dst(None);
+}
+#[cfg(feature = "graphsrv")]
+fn v4_in_16(a: &[u8]) -> [u8; 16] {
+    let mut d = [0u8; 16];
+    d[..4].copy_from_slice(a);
+    d
 }
 
 /// From `apcore`'s client-IPv6 path (a LAN device, no extension headers): `attrib` is the device's attribution
@@ -88,7 +114,15 @@ pub fn observe6(frame: &[u8], attrib: u32) {
     let (mut mac, mut s6) = ([0u8; 6], [0u8; 16]);
     mac.copy_from_slice(&frame[6..12]);
     s6.copy_from_slice(&frame[22..38]);
+    #[cfg(feature = "graphsrv")]
+    set_dst({
+        let mut d = [0u8; 16];
+        d.copy_from_slice(&frame[38..54]);
+        Some((d, true))
+    });
     datagram(&frame[62..end], attrib, s6, u16::from_be_bytes([frame[54], frame[55]]), &mac, true, ms()); // a LAN client by contract
+    #[cfg(feature = "graphsrv")]
+    set_dst(None);
 }
 
 /// One UDP payload from a LAN client to port 443.
@@ -128,6 +162,11 @@ pub fn datagram(d: &[u8], src: u32, src6: [u8; 16], sport: u16, mac: &[u8; 6], l
             if let Some(rec) = t.asm[i].record() {
                 if crate::ja4::observe_quic(rec, src, src6, mac, lan) {
                     st.hellos += 1;
+                }
+                // the server name this connection said, to the evidence graph (bench graphsrv; observe only)
+                #[cfg(feature = "graphsrv")]
+                if let Some((dst, v6)) = unsafe { *core::ptr::addr_of!(DST) } {
+                    crate::graphfeed::said_quic(mac, &dst, v6, rec);
                 }
             }
             t.keys[i].used = false;
@@ -218,11 +257,20 @@ pub fn selftest() -> bool {
     f[56..58].copy_from_slice(&443u16.to_be_bytes());
     f[58..60].copy_from_slice(&((8 + n) as u16).to_be_bytes());
     f[62..62 + n].copy_from_slice(&d[..n]);
+    #[cfg(feature = "graphsrv")]
+    crate::graphfeed::know(&mac); // as the feed's tap makes it, on the same frame, first
+    #[cfg(feature = "graphsrv")]
+    let said0 = crate::graphfeed::said_count();
     observe6(&f[..62 + n], v);
+    // with the graph's feed built in: the hello's name is said to the device's destination (2000::1), once
+    #[cfg(feature = "graphsrv")]
+    let to_graph = crate::graphfeed::said_count() == said0 + 1;
+    #[cfg(not(feature = "graphsrv"))]
+    let to_graph = true;
     let mut v6 = false;
     crate::ja4::for_each(&mut |e| v6 |= e.client == v && e.client6[0] == 0xfd && e.client6[15] == 0x54 && e.ja4[0] == b'q');
     let s2 = unsafe { core::ptr::read(core::ptr::addr_of!(STATS)) };
-    let ipv6 = v6 && s2.hellos == s1.hellos + 1;
+    let ipv6 = v6 && s2.hellos == s1.hellos + 1 && to_graph;
     let st = || unsafe { core::ptr::read(core::ptr::addr_of!(STATS)) };
     let (mut d1, mut d2) = ([0u8; 1300], [0u8; 1300]);
     let n1 = hex(include_str!("../../hal/testdata/quic/split_d1.hex"), &mut d1);
@@ -328,7 +376,7 @@ pub fn selftest() -> bool {
         SLOTS, concurrent, retransmit, evict, stale, isolated, benign, core::mem::size_of::<Tap>(), flight_us, pair_note, pair
     ));
     arch_aarch64::_print(format_args!(
-        " [P-quictap] {} — ADR 0089 D7 / KN-7 on the datapath (bench, observe only): RFC 9001's client Initial recorded as a q ClientHello for example.com={} | a first flight split across two datagrams recorded once complete={} | a tampered Initial refused, nothing recorded={} | counters={} | an IPv6 client's Initial recorded under its address={} | the live /api/tls ring left without a self-test client={}\n",
+        " [P-quictap] {} — ADR 0089 D7 / KN-7 on the datapath (bench, observe only): RFC 9001's client Initial recorded as a q ClientHello for example.com={} | a first flight split across two datagrams recorded once complete={} | a tampered Initial refused, nothing recorded={} | counters={} | an IPv6 client's Initial recorded under its address (and, with graphsrv, its name said to the graph's feed)={} | the live /api/tls ring left without a self-test client={}\n",
         if pass { "PASS" } else { "FAIL" }, rfc, split, tamper, counted, ipv6, clean
     ));
     pass
