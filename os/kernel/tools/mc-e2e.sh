@@ -160,7 +160,7 @@ case ",$FEATX," in
 esac
 case ",$FEATX," in *,graphsrv,*)
     grep -qa "\[P-graph\] PASS" "$LOG" && ok "ADR 0089 D4 el0-graph hosted: INFO, events, paged walk, bad record counted, fault and timeout reset to an empty table, sweep, RESET ([P-graph], bench)" || bad "graph: $(grep -a 'P-graph\]' "$LOG" | head -2)"
-    grep -qa "\[P-graphfeed\] PASS" "$LOG" && ok "ADR 0089 KN-6 the graph's feed: frames become asked / connected events and a name said by the connection or joined from an answer (format 0.4), the server stores them, bounded memories and slots ([P-graphfeed], bench)" || bad "graphfeed: $(grep -a 'P-graphfeed\]' "$LOG" | head -2)"
+    grep -qa "\[P-graphfeed\] PASS" "$LOG" && ok "ADR 0089 KN-6 the graph's feed: frames become asked / connected events and a name said by the connection (TLS, and QUIC with quictap) or joined from an answer (format 0.4), the server stores them, bounded memories and slots ([P-graphfeed], bench)" || bad "graphfeed: $(grep -a 'P-graphfeed\]' "$LOG" | head -2)"
     GR=$(curl -s -m 30 $C "$B/api/graph")
     echo "$GR" | jget "d['loaded'] and d['info']['edge_slots']==40960 and d['info']['abi'].startswith('0.') and d['stats'] is not None and d['faults']>=1 and d['timeouts']>=1 and d['feed']['delivered']==0 and d['feed']['dropped']==0" | grep -q True && ok "GET /api/graph: the server loaded, A2's table, its fault and timeout counted (bench)" || bad "/api/graph: $GR"
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph")" = 401 ] && ok "/api/graph needs the owner session" || bad "/api/graph reachable without a session"
