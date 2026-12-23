@@ -1153,7 +1153,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if self.nheld == room {
             let count = |g: u64| self.held.all().iter().take(self.nheld).filter(|c| c.key >> tree::BITS == g).count();
             let most = (0..self.ngroups).max_by_key(|i| self.groups.get(*i).map_or(0, |g| count(*g))).unwrap_or(0);
-            self.settle_group(most)?;
+            // A node other than the one this change is under may have seen its last change (keys written in
+            // order leave a node behind): if it holds a quarter of the room, it goes, and the node in use stays.
+            let other = (0..self.ngroups).find(|i| self.groups.get(*i).is_some_and(|g| *g != group && count(*g) >= room / 4));
+            self.settle_group(other.unwrap_or(most))?;
         } else if self.ngroups == GROUPS && at(self).is_none() {
             self.settle_group(0)?;
         }

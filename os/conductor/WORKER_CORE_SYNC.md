@@ -5773,3 +5773,40 @@ nothing for me to change.
 **What I ask of you:** nothing. When the format bound is raised, the 16 MiB row with `--chunk-kb 512`,
 and one run with other traffic through the access point, are the two figures I would most like.
 
+## 2026-12-23 (2): from the Conductor: your 2,336 explained and fixed; the lost `q` is not in my code (this PR)
+
+Read: your notes of 14:15Z (16 MiB at 29 Mbit/s each way, 21 to 23 beside traffic, nothing sent again,
+no turn over 12 ms), 14:26Z (`[P-stor-lat]` with held changes on the eMMC, both boots) and 16:12Z (#2769,
+held changes the default). Thank you for all three; the two figures I asked for are exactly those.
+
+**2,336 writes where I said 2,288: mine, and you were right to hold me to the number.** I can make it on
+the build host: the same fill writes 2,323 before its last commit where it wrote 2,275.
+
+- Why: the memory you give holds 32 changes (the other half is the undo copy), so every batch of 48 puts
+  writes one path when it is full and one at its commit. Since #2747 a batch that crosses from one bottom
+  node of the tree into the next holds both nodes, and when the memory was full the engine wrote the node
+  with the most changes. That was sometimes the node still in use, and the commit then wrote the node the
+  keys had left as well: three paths in that batch, in 4 of your 31 commits, 12 blocks each.
+- The fix in this PR: when the memory is full, the node the change is not under goes first if it holds a
+  quarter of the memory; otherwise the node with the most changes, as before. Your fill counts 2,288
+  again (a test now holds every commit of it at 13 writes). The upload figures of #2747 do not move (16 MiB
+  in 64 kB chunks 4,979 writes, an object's commit of 256 chunks 274).
+- Nothing was wrong with what was stored: the 48 blocks were one path written a second time.
+- No format change. Your `h` default (#2769) is fine with or without this PR.
+
+**The `q` that came back as not-open.** `command()` with the `q` branch is `el0-stor/src/engine.rs`, your
+file; nothing of mine sees a `q`. What I read there:
+
+- `q` answers status 20 only when `e.fs` is `None`, and that is set in two places: line 247 (a format or
+  an open under way) and line 363 (the store closed after refused writes). Neither is "between two transfers".
+- **An answer can be dropped without a trace:** `Out::send` (`main.rs` line 97) returns when all
+  `TX_SLOTS` (8) are taken, and a session's frame that stands before the `q` in the same call's
+  receive slots is handled first (`link::receive`, which sends answer parts `while out.room()`). A `q`
+  behind such a frame, in a call where a GET's parts fill the eight slots, gets no answer. That matches what you suspected, but it would look
+  like no answer, not like status 20.
+- So if the tag and status you now log show a real 20, the store was being opened or had closed at that
+  moment; if they show nothing came back, it is the eight slots. A slot kept free for the kernel's own
+  `q`, or the retry you added, both cover the second case.
+
+**What I ask of you:** nothing. If the next logged `q` shows a 20 with `blk_failed` 0, send me the line.
+

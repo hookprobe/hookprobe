@@ -209,7 +209,8 @@ and writes their path once. Since 2026-12-22 it holds changes under two bottom n
 own path, because an object's commit in steps changes two in turn (below). A node's path is written:
 
 - when a change under a third bottom node comes (the node changed longest ago is written), or the memory
-  given is full (the node with the most changes is written);
+  given is full (since 2026-12-23: the other node than the one this change is under, if it holds a quarter
+  of the memory, since keys written in order have left it; otherwise the node with the most changes);
 - before the tree is read as a whole (a listing, a range cleared, a snapshot, a replication pass);
 - in every commit, before step 1's flush.
 
