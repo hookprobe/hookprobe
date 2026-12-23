@@ -447,10 +447,10 @@ pub fn selftest() -> bool {
     // 1. loaded, the right server, A2's table
     let inf = info();
     let identity = inf.is_some_and(|i| i.abi_major == gs::ABI_MAJOR && i.edge_slots == 40_960 && i.node_slots == 16_384);
-    // 2. known events: device 1 asks a name and connects to the answer, then the answer is written (A2.2: on use; an
-    // answer sent before the connection stores nothing); device 2 connects to another address
+    // 2. known events: device 1 asks a name and connects to the answer, and the connection says the name (format 0.4:
+    // a said name, Observed; written after the connection, A2.2); device 2 connects to another address
     let mut b = [0u8; 4 * gs::EV_SIZE];
-    for (i, e) in [ev(gs::EV_ASKED, 1, 0, 100, name, 0), ev(gs::EV_TCP, 1, 443, 101, addr, 0), ev(gs::EV_ANSWERED, 1, 0, 101, name, addr), ev(gs::EV_UDP, 2, 53, 101, addr2, 0)].iter().enumerate() {
+    for (i, e) in [ev(gs::EV_ASKED, 1, 0, 100, name, 0), ev(gs::EV_TCP, 1, 443, 101, addr, 0), ev(gs::EV_NAME_SAID, 1, 0, 101, name, addr), ev(gs::EV_UDP, 2, 53, 101, addr2, 0)].iter().enumerate() {
         b[i * gs::EV_SIZE..(i + 1) * gs::EV_SIZE].copy_from_slice(e);
     }
     let applied = events(&b) == Some(gs::ST_OK) && stats().is_some_and(|s| s.events_ok == 4 && s.edges == 4);
@@ -471,11 +471,20 @@ pub fn selftest() -> bool {
         t.matches("\"class\":\"observed\"").count() == 3 && t.matches("\"confidence_permille\":").count() == 3 && t.contains("\"kind\":\"answered\",\"class\":\"observed\",\"confidence_permille\":850")
             && t.contains("\"hop\":\"named_asked\"") && t.ends_with("\"total\":3,\"served\":3,\"complete\":true}")
     };
+    // 3c. a joined name (format 0.4, the name from an answer only): stored Inferred, served with the join's confidence
+    let joined = events(&ev(gs::EV_NAME_JOINED, 2, 0, 101, name, addr2)) == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 5) && {
+        let mut jb = [0u8; 1024];
+        let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
+        render_walk(&mut jw, 2);
+        let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+        t.contains("\"kind\":\"answered\",\"class\":\"inferred\",\"confidence_permille\":850") && t.matches("\"class\":\"observed\"").count() == 1
+    };
+    let served = served && joined;
     // 4. a bad record among good ones: the good one applied, the bad one counted, ST_BAD_INPUT
     let mut bad = [0u8; 2 * gs::EV_SIZE];
     bad[..gs::EV_SIZE].copy_from_slice(&ev(gs::EV_TCP, 2, 80, 102, addr, 0));
     bad[gs::EV_SIZE] = 9; // a kind outside the format
-    let skipped = events(&bad) == Some(gs::ST_BAD_INPUT) && stats().is_some_and(|s| s.events_bad == 1 && s.edges == 5);
+    let skipped = events(&bad) == Some(gs::ST_BAD_INPUT) && stats().is_some_and(|s| s.events_bad == 1 && s.edges == 6);
     // 5. a long walk comes in pages: device 3 connects to 700 addresses (one page holds 637 records)
     let mut big = [0u8; gs::IN_MAX];
     let per = gs::IN_MAX / gs::EV_SIZE;
@@ -505,7 +514,7 @@ pub fn selftest() -> bool {
     let forgot = forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0);
     let pass = identity && applied && walked && served && skipped && paged && recovered && timed_out && swept && forgot;
     arch_aarch64::_print(format_args!(
-        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence (KN-5)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
+        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence (KN-5), a said name observed and a joined one inferred (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
         if pass { "PASS" } else { "FAIL" }, identity, applied, served, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
     ));
     pass
