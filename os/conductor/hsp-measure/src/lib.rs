@@ -172,6 +172,13 @@ impl Phase {
     pub fn worst(&self) -> i64 {
         self.commands.iter().copied().max().unwrap_or(0)
     }
+    /// The first command (going up, the one that opens the object) and the last (going up, the commit).
+    pub fn first(&self) -> i64 {
+        self.commands.first().copied().unwrap_or(0)
+    }
+    pub fn last(&self) -> i64 {
+        self.commands.last().copied().unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -298,6 +305,9 @@ impl Shell<'_, '_> {
 }
 
 /// Store the plan's object, read it back and compare every byte, and delete it if the plan says so.
+///
+/// It may be called again on the same device and link: the session stays, so the second call's
+/// `connect_ms` is 0, and the datagrams and bytes of a report are that call's own.
 pub fn run(device: &mut Device<'_>, link: &mut Udp, entropy: &mut dyn EntropySource, plan: &Plan) -> Result<Report, String> {
     if plan.blocks == 0 || plan.chunk == 0 || plan.chunk > MAX_CHUNK_BLOCKS || plan.window == 0 || plan.window > WINDOW_MAX {
         return Err(format!("the plan cannot be: a chunk is 1 to {MAX_CHUNK_BLOCKS} blocks, a command 1 to {WINDOW_MAX}, and the object is not empty"));
@@ -307,6 +317,7 @@ pub fn run(device: &mut Device<'_>, link: &mut Udp, entropy: &mut dyn EntropySou
         return Err("more chunks than an object has (65,535): take larger chunks".into());
     }
     let bulk_max = plan.window as usize * BLOCK;
+    let before = (link.sent, link.sent_bytes, link.received, link.received_bytes);
     let mut shell = Shell { device, link, entropy, answer: vec![0u8; STREAM_MAX], again: 0, silent: 0, command_ms: plan.command_ms };
     let mut report = Report { bytes: plan.blocks * BLOCK as u64, connect_ms: shell.connect(plan.connect_ms)?, ..Report::default() };
     let (mut msg, mut bulk) = (vec![0u8; MSG_MAX], vec![0u8; bulk_max]);
@@ -363,6 +374,7 @@ pub fn run(device: &mut Device<'_>, link: &mut Udp, entropy: &mut dyn EntropySou
     if let Some(s) = shell.device.session() {
         (report.round_trip_ms, report.window_parts) = (s.path().round_trip_ms(), s.path().window());
     }
-    (report.sent, report.sent_bytes, report.received, report.received_bytes) = (shell.link.sent, shell.link.sent_bytes, shell.link.received, shell.link.received_bytes);
+    (report.sent, report.sent_bytes) = (shell.link.sent - before.0, shell.link.sent_bytes - before.1);
+    (report.received, report.received_bytes) = (shell.link.received - before.2, shell.link.received_bytes - before.3);
     Ok(report)
 }

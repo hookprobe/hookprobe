@@ -3,12 +3,15 @@
 //!
 //! ```text
 //! hsp-measure --node IP:7654 --key-file F [--mib N] [--chunk-kb K] [--window BLOCKS]
-//!             [--object N] [--base GENERATION] [--namespace N] [--keep] [--wait SECONDS]
+//!             [--object N] [--base GENERATION] [--namespace N] [--keep] [--wait SECONDS] [--runs N]
 //! ```
 //!
 //! The key file is the one `htp-probe pair` wrote: the device must be paired and confirmed by the owner. The
 //! object (default number 0x4d454153, 1 MiB in chunks of 64 kB, 16 blocks a command) is a pattern; it is read
 //! back and compared, then deleted unless `--keep`. `--base` is the generation the object has now (0: none).
+//!
+//! `--runs N` (1 to 100) stores the object N times in one session, each time over the last; the lines of a run
+//! follow a `RUN` line. A first run that is slower than the rest in one session is not the handshake.
 //!
 //! A node bounds the chunks of one object: the kernel's bench service takes 32 (`el0-stor`, `HASHES`), so 16 MiB
 //! there needs `--chunk-kb 512` or more. More is refused as too large, and the tool says so.
@@ -50,11 +53,11 @@ fn key_file(path: &str) -> Result<([u8; 32], [u8; 32], Vec<u8>), String> {
 
 fn phase(name: &str, p: &Phase, bytes: u64) {
     let rate = if p.ms > 0 { bytes as f64 * 8.0 / 1e6 / (p.ms as f64 / 1e3) } else { 0.0 };
-    println!("{name} {} ms ({rate:.2} Mbit/s), {} commands, median {} ms, worst {} ms", p.ms, p.commands.len(), p.median(), p.worst());
+    println!("{name} {} ms ({rate:.2} Mbit/s), {} commands, median {} ms, worst {} ms, first {} ms, last {} ms", p.ms, p.commands.len(), p.median(), p.worst(), p.first(), p.last());
 }
 
 fn main_inner(argv: &[String]) -> Result<(), String> {
-    let (mut node, mut key, mut mib, mut chunk_kb, mut wait_s, mut keep) = (None, None, 1u64, 64u64, 20i64, false);
+    let (mut node, mut key, mut mib, mut chunk_kb, mut wait_s, mut keep, mut runs) = (None, None, 1u64, 64u64, 20i64, false, 1u64);
     let mut plan = Plan { namespace: 1, object: 0x4d45_4153, base: 0, blocks: 0, chunk: 0, window: 16, delete: true, connect_ms: 0, command_ms: 120_000, seed: 0 };
     let mut it = argv.iter();
     while let Some(a) = it.next() {
@@ -71,6 +74,7 @@ fn main_inner(argv: &[String]) -> Result<(), String> {
             "--namespace" => plan.namespace = num(val()?)? as u8,
             "--wait" => wait_s = num(val()?)? as i64,
             "--keep" => keep = true,
+            "--runs" => runs = num(val()?)?,
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -83,6 +87,9 @@ fn main_inner(argv: &[String]) -> Result<(), String> {
     if plan.window == 0 || plan.window > WINDOW_MAX {
         return Err(format!("--window is 1 to {WINDOW_MAX} blocks"));
     }
+    if runs == 0 || runs > 100 {
+        return Err("--runs is 1 to 100".into());
+    }
 
     let (seed, x, ek) = key_file(&key)?;
     let pair = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
@@ -93,13 +100,21 @@ fn main_inner(argv: &[String]) -> Result<(), String> {
     let mut link = Udp::open(node)?;
     let mut device = Device::new(&pair, &keys);
     println!("PLAN {} bytes in chunks of {} kB, {} blocks a command, object {:#x} in namespace {}", plan.blocks * BLOCK as u64, chunk_kb, plan.window, plan.object, plan.namespace);
-    let r = run(&mut device, &mut link, &mut entropy, &plan)?;
-    println!("SESSION open after {} ms ({} in all)", r.connect_ms, r.sessions);
-    phase("UP", &r.up, r.bytes);
-    phase("DOWN", &r.down, r.bytes);
-    println!("OBJECT generation {}, every byte came back, {}", r.generation, if r.deleted { "deleted" } else { "kept" });
-    println!("LINK {} datagrams out ({} bytes), {} in ({} bytes); {} commands sent again, {} handshakes unanswered", r.sent, r.sent_bytes, r.received, r.received_bytes, r.again, r.silent);
-    println!("PATH round trip {}, window {} parts", r.round_trip_ms.map_or("not timed".into(), |m| format!("{m} ms")), r.window_parts);
+    for n in 1..=runs {
+        if runs > 1 {
+            println!("RUN {n} of {runs}");
+        }
+        // Every run but the last leaves its object, and the next writes over that generation.
+        plan.delete = !keep && n == runs;
+        let r = run(&mut device, &mut link, &mut entropy, &plan)?;
+        plan.base = r.generation;
+        println!("SESSION open after {} ms ({} in all)", r.connect_ms, r.sessions);
+        phase("UP", &r.up, r.bytes);
+        phase("DOWN", &r.down, r.bytes);
+        println!("OBJECT generation {}, every byte came back, {}", r.generation, if r.deleted { "deleted" } else { "kept" });
+        println!("LINK {} datagrams out ({} bytes), {} in ({} bytes); {} commands sent again, {} handshakes unanswered", r.sent, r.sent_bytes, r.received, r.received_bytes, r.again, r.silent);
+        println!("PATH round trip {}, window {} parts", r.round_trip_ms.map_or("not timed".into(), |m| format!("{m} ms")), r.window_parts);
+    }
     Ok(())
 }
 

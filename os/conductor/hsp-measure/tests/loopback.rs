@@ -61,6 +61,12 @@ fn serve(sock: UdpSocket, enrolled: [u8; 32], lose: u32, slow: Slow, stop: Arc<A
 }
 
 fn measure_slow(lose: u32, slow: Slow, plan: Plan) -> (hsp_measure::Report, usize) {
+    let (mut reports, commands) = measure_runs(lose, slow, &[plan]);
+    (reports.remove(0), commands)
+}
+
+/// The plans one after another on one device and one socket.
+fn measure_runs(lose: u32, slow: Slow, plans: &[Plan]) -> (Vec<hsp_measure::Report>, usize) {
     let id = KeyPair::from_seed(Seed::new([1; 32]));
     let keys = common::node().keys.public();
     let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -71,10 +77,10 @@ fn measure_slow(lose: u32, slow: Slow, plan: Plan) -> (hsp_measure::Report, usiz
     let mut device = Device::new(&id, &keys);
     let mut link = Udp::open(addr).unwrap();
     let mut entropy = OsEntropy::open().unwrap();
-    let report = run(&mut device, &mut link, &mut entropy, &plan);
+    let reports: Vec<_> = plans.iter().map(|plan| run(&mut device, &mut link, &mut entropy, plan)).collect();
     stop.store(true, Ordering::Relaxed);
     let commands = node.join().unwrap();
-    (report.unwrap(), commands)
+    (reports.into_iter().map(|r| r.unwrap()).collect(), commands)
 }
 
 fn measure(lose: u32, plan: Plan) -> (hsp_measure::Report, usize) {
@@ -112,6 +118,19 @@ fn every_byte_comes_back_when_one_datagram_in_eight_is_lost() {
     assert_eq!((r.bytes, r.generation, r.deleted), (1 << 20, 1, true));
     // The link layer sends lost parts again; whatever it could not, the shell did, and nothing ran twice.
     assert_eq!(commands, 36);
+}
+
+#[test]
+fn three_runs_in_one_session_each_over_the_last() {
+    // What `--runs 3` does: the object is kept twice and written over, then deleted.
+    let first = Plan { delete: false, ..plan(256, 16) };
+    let plans = [first, Plan { base: 1, ..first }, Plan { base: 2, delete: true, ..first }];
+    let (r, commands) = measure_runs(0, Slow::No, &plans);
+    assert_eq!(r.iter().map(|r| (r.generation, r.deleted, r.sessions, r.again)).collect::<Vec<_>>(), [(1, false, 1, 0), (2, false, 1, 0), (3, true, 1, 0)]);
+    assert_eq!(commands, 35 + 35 + 36, "no command ran twice");
+    // The session was opened once, and a run's datagrams are its own: the same object costs the same.
+    assert_eq!((r[1].connect_ms, r[2].connect_ms), (0, 0));
+    assert!(r[1].sent_bytes.abs_diff(r[2].sent_bytes) < CLEAN_BYTES / 50, "{} and {}", r[1].sent_bytes, r[2].sent_bytes);
 }
 
 /// What the 1 MiB of the first test sends with nothing sent again: 1,611 datagrams, 1,123,396 bytes.
