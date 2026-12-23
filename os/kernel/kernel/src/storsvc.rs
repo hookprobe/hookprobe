@@ -1143,7 +1143,7 @@ fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str, medium_row
     host().budget_us = BUDGET_US;
     let _ = engine_ask(vol, b"P", now); // the service starts from its signed image: no store open
     let a = engine_ask(vol, b"a", now);
-    let kept = a.1 != 0 || hold(vol, now); // an opened store holds changes from here (bench storhold)
+    let kept = a.1 != 0 || hold(vol, now); // an opened store holds changes from here (off with bench stornohold)
     if a.0 == b'a' && a.1 == 10 {
         // no root on the volume: the first boot
         let f = engine_ask(vol, b"f", now);
@@ -3278,7 +3278,7 @@ pub fn lat_row() -> bool {
         arch_aarch64::_print(format_args!("   [stor-lat] {}: {} commands, average {} us, worst {} us\n", n, x.0, x.1 / u64::from(x.0.max(1)), x.2));
     }
     arch_aarch64::_print(format_args!(" [P-stor-lat] {} — each storage command on the eMMC storage volume (cache off, CMD13 settle; a block written as {}; changes to the tree {}) timed from request to answer: the longest {} us ({}); fill of {} blocks: {} writes, {} flushes confirmed; a whole walk (reclaim + {} reads) worst {} ms; every block read back={}\n",
-        if ok { "PASS" } else { "FAIL" }, if cfg!(feature = "stormulti") { "one CMD25 of 8 sectors" } else { "eight CMD24" }, if cfg!(feature = "storhold") { "held, a path at a time" } else { "written one by one" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
+        if ok { "PASS" } else { "FAIL" }, if cfg!(feature = "stormulti") { "one CMD25 of 8 sectors" } else { "eight CMD24" }, if cfg!(not(feature = "stornohold")) { "held, a path at a time" } else { "written one by one" }, worst, worst_kind, KEYS, writes, flushes, KEYS, walk_worst / 1000, ok));
     ok
 }
 
@@ -3318,10 +3318,10 @@ pub fn htplive_frame(frame: &[u8], ip: [u8; 4], now_ms: u64) -> bool {
     }
 }
 
-/// Bench `storhold`: ask the engine to hold changes to the tree (`h`, once per open). True when it does, and always
-/// true without the feature (nothing is asked, the engine writes every path as before).
+/// Ask the engine to hold changes to the tree (`h`, once per open; the default since 2026-12-23, bench `stornohold` leaves it out). True when it does, and always
+/// true with `stornohold` (nothing is asked, the engine writes every path as it did before).
 fn hold<V: Volume>(vol: &mut V, now: u64) -> bool {
-    if !cfg!(feature = "storhold") {
+    if cfg!(feature = "stornohold") {
         return true;
     }
     let h = engine_ask(vol, b"h", now);
@@ -3360,6 +3360,8 @@ mod cm5live {
     pub const LIVE_BUDGET_US: u64 = 200_000;
     /// The store is asked whether it is still open this often (the engine closes it after refused writes).
     const CHECK_MS: u64 = 10_000;
+    /// After a question for the store's state that got no answer: when it is asked again.
+    const RETRY_MS: u64 = 250;
     pub struct Live {
         pub vol: EmmcVol,
         pub open: bool,
@@ -3369,6 +3371,8 @@ mod cm5live {
         check_ms: u64,
         restarts_seen: u32,
         pub reopened: u32,
+        /// Questions for the store's state that got no answer (the store was left open).
+        pub unanswered: u32,
         pub calls: u64,
         ticks: u64,
         worst: u64,
@@ -3397,8 +3401,8 @@ mod cm5live {
         let a = ask(l, b"a", now_ms);
         l.open = a.0 == b'a' && a.1 == 0;
         l.generation = if l.open { a.2[0] } else { 0 };
-        // bench `storhold`: the engine holds changes to the tree (off unless the feature is built in)
-        l.held = l.open && cfg!(feature = "storhold") && { host().budget_us = BUDGET_US; let h = hold(&mut l.vol, now_ms); host().budget_us = LIVE_BUDGET_US; h };
+        // the engine holds changes to the tree (the default; bench `stornohold` leaves it out)
+        l.held = l.open && cfg!(not(feature = "stornohold")) && { host().budget_us = BUDGET_US; let h = hold(&mut l.vol, now_ms); host().budget_us = LIVE_BUDGET_US; h };
         l.restarts_seen = host().st.restarts;
         a.1
     }
@@ -3414,7 +3418,7 @@ mod cm5live {
                 return;
             }
         };
-        let mut l = Live { vol, open: false, generation: 0, held: false, next_ms: 0, check_ms: now_ms + CHECK_MS, restarts_seen: 0, reopened: 0, calls: 0, ticks: 0, worst: 0 };
+        let mut l = Live { vol, open: false, generation: 0, held: false, next_ms: 0, check_ms: now_ms + CHECK_MS, restarts_seen: 0, reopened: 0, unanswered: 0, calls: 0, ticks: 0, worst: 0 };
         let _ = ask(&mut l, b"P", now_ms); // the service starts from its signed image: nothing of the boot gates is left in it
         let st = open(&mut l, now_ms);
         if l.open {
@@ -3438,10 +3442,21 @@ mod cm5live {
         if l.open && (host().st.restarts != l.restarts_seen || now_ms >= l.check_ms) {
             // a restarted service has no store; the engine may also have closed it (`q` answers 20 then)
             l.check_ms = now_ms + CHECK_MS;
-            if host().st.restarts != l.restarts_seen || ask(l, b"q", now_ms).1 != 0 {
+            // Only a restart, or the engine's own answer that it has no store, is a lost store. An open closes every
+            // transfer in progress and drops what the engine holds, so a question that got no answer (the service
+            // was in the middle of something) is asked again and the store is left as it is.
+            let restarted = host().st.restarts != l.restarts_seen;
+            let q = if restarted { (b'q', 20, [0u64; 4], 0) } else { ask(l, b"q", now_ms) };
+            if q.0 != b'q' {
+                l.check_ms = now_ms + RETRY_MS;
+                l.unanswered = l.unanswered.wrapping_add(1);
+                if l.unanswered <= 8 {
+                    arch_aarch64::_print(format_args!(" [STOR-LIVE] the question for the store's state got no answer (tag {:#04x}, status {:#x}, {} call(s)): asked again in {} ms, the store is left open ({} so far)\n", q.0, q.1, q.3, RETRY_MS, l.unanswered));
+                }
+            } else if q.1 != 0 {
                 let _ = open(l, now_ms);
                 l.reopened = l.reopened.wrapping_add(1);
-                arch_aarch64::_print(format_args!(" [STOR-LIVE] the storage service lost its store ({} restart(s) so far): opened again={} (generation {})\n", host().st.restarts, l.open, l.generation));
+                arch_aarch64::_print(format_args!(" [STOR-LIVE] the storage service lost its store ({} restart(s) so far, restarted now={}, the engine answered {}): opened again={} (generation {})\n", host().st.restarts, restarted, q.1, l.open, l.generation));
             }
         }
         if !due(now_ms) {
@@ -3519,8 +3534,8 @@ pub fn cm5_live_render(w: &mut crate::mcstate::JsonBuf) {
     match cm5live::live() {
         Some(l) => {
             let (avg, worst) = cm5live::times(l);
-            let _ = write!(w, "{{\"volume\":true,\"blocks\":{},\"open\":{},\"generation\":{},\"changes_held\":{},\"turn\":{{\"calls\":{},\"avg_us\":{},\"worst_us\":{},\"budget_us\":{}}},\"service\":{{\"calls\":{},\"restarts\":{},\"reopened\":{},\"frames_in\":{},\"frames_dropped\":{},\"frames_out\":{},\"blk_ok\":{},\"blk_failed\":{},\"blk_retries\":{}}}}}",
-                l.vol.blocks(), l.open, l.generation, l.held, l.calls, avg, worst, cm5live::LIVE_BUDGET_US, st.calls, st.restarts, l.reopened, st.rx, st.rx_dropped, st.tx, st.blk_ok, st.blk_failed, st.blk_retries);
+            let _ = write!(w, "{{\"volume\":true,\"blocks\":{},\"open\":{},\"generation\":{},\"changes_held\":{},\"turn\":{{\"calls\":{},\"avg_us\":{},\"worst_us\":{},\"budget_us\":{}}},\"service\":{{\"calls\":{},\"restarts\":{},\"reopened\":{},\"unanswered\":{},\"frames_in\":{},\"frames_dropped\":{},\"frames_out\":{},\"blk_ok\":{},\"blk_failed\":{},\"blk_retries\":{}}}}}",
+                l.vol.blocks(), l.open, l.generation, l.held, l.calls, avg, worst, cm5live::LIVE_BUDGET_US, st.calls, st.restarts, l.reopened, l.unanswered, st.rx, st.rx_dropped, st.tx, st.blk_ok, st.blk_failed, st.blk_retries);
         }
         None => w.raw("{\"volume\":false,\"open\":false}"),
     }
