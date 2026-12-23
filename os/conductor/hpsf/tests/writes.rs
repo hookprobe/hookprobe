@@ -107,12 +107,13 @@ fn upload(hold: bool, chunk: usize) -> [usize; 3] {
     [staged, object - staged, writes(fs.dev_mut()) - object]
 }
 
-/// What 16 MiB costs at each chunk size, and what is left: with small chunks the object's commit writes more than
+/// What 16 MiB costs at each chunk size (128 blocks, 512 kB, is the size of HomePods' real-link rows of
+/// 2026-12-23), and what is left: with small chunks the object's commit writes more than
 /// three blocks for every chunk (a path for the staged entries it takes and one for its build block, each step of
 /// eight chunks).
 #[test]
 fn an_upload_by_chunk_size() {
-    for (chunk, before, held) in [(16, 8591, 4979), (64, 6123, 4455), (1024, 4239, 4131)] {
+    for (chunk, before, held) in [(16, 8591, 4979), (64, 6123, 4455), (128, 5115, 4275), (1024, 4239, 4131)] {
         let (a, b) = (upload(false, chunk), upload(true, chunk));
         println!("16 MiB in chunks of {chunk} blocks: a path for every change {a:?}, held {b:?}");
         if !cfg!(feature = "hold") {
