@@ -6,8 +6,14 @@
 //! - **asked**: a DNS query (UDP 53) a device sends, one event per query. The name is its registered domain.
 //! - **connected**: a TCP SYN without ACK, or the first packet of a UDP flow (device, source, destination, ports) and
 //!   again after 120 s of silence. Broadcast and multicast are left out, and UDP to port 53 is `asked` only.
-//! - **answered**: a reply's A/AAAA records go into a bounded memory, (device, address) -> name, for 24 h. The event is
-//!   sent when that device connects to the address, **after** the connection's event (A2.2, written on use).
+//! - **answered**: a reply's A/AAAA records go into a bounded memory, (device, address) -> name, for 24 h. When that
+//!   device connects to the address the name is joined to the connection, **after** the connection's event (A2.2,
+//!   written on use). Since graph format 0.4 (ADR 0089 D2) the feed says which of two things happened:
+//!   - **said** (`EV_NAME_SAID`, stored Observed): the connection named its server itself. Read here from the server
+//!     name of a TLS ClientHello a device sends to TCP 443, when that name is in the hello's first segment.
+//!   - **joined** (`EV_NAME_JOINED`, stored Inferred): the name comes from the answer memory only. A join for TCP 443
+//!     waits up to 3 s for the hello; a hello cancels it (the said name stands alone, whether or not it is the same).
+//!   Not read yet: the server name of a QUIC Initial (UDP 443 is joined), an HTTP Host.
 //!
 //! What the boundary holds:
 //! - **Ids only.** A name or an address leaves here as SipHash-2-4 of itself under the boot key (`srckey`). The table is
@@ -37,12 +43,24 @@ const SWEEP_S: u32 = 3600;
 /// The graph's window (7 days) and one sweep more.
 const SLOT_IDLE_S: u32 = 7 * 86_400 + SWEEP_S;
 const HOLD_S: u32 = 60;
+/// Joins for TCP 443 that wait for the connection's own name, and for how long.
+const PEND_N: usize = 64;
+const PEND_S: u32 = 3;
 /// `neuro_dp`'s name buffer (255 octets, a replaced byte takes three).
 const NAME: usize = 3 * 255;
 
 #[derive(Clone, Copy)]
 struct Ans {
     key: u64, // 0 = free
+    name: u64,
+    ts: u32,
+}
+/// A join that waits for the hello of its connection.
+#[derive(Clone, Copy)]
+struct Pend {
+    key: u64, // 0 = free
+    slot: u8,
+    addr: u64,
     name: u64,
     ts: u32,
 }
@@ -57,6 +75,17 @@ struct Flow {
 pub struct Counts {
     pub asked: u64,
     pub answered: u64,
+    /// A name the connection said itself (sent as `EV_NAME_SAID`).
+    pub said: u64,
+    /// A name from the answer memory only (sent as `EV_NAME_JOINED`).
+    pub joined: u64,
+    /// A said name whose waiting join had the same name / another name.
+    pub said_same: u64,
+    pub said_other: u64,
+    /// A ClientHello to TCP 443 whose server name was not read (none, or not in the first segment).
+    pub hello_unread: u64,
+    /// A waiting join sent early because 64 were waiting.
+    pub pend_full: u64,
     pub tcp: u64,
     pub udp: u64,
     pub remembered: u64,
@@ -79,6 +108,7 @@ struct Feed {
     hint: usize,
     ans: [Ans; ANS_N],
     udp: [Flow; UDP_N],
+    pend: [Pend; PEND_N],
     batch: [u8; BATCH * gs::EV_SIZE],
     n: usize,
     swept: u32,
@@ -86,7 +116,7 @@ struct Feed {
     c: Counts,
 }
 
-const C0: Counts = Counts { asked: 0, answered: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
+const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
 // All zero: .bss, not in the image.
 static mut FEED: Feed = Feed {
     macs: [[0; 6]; DEVS],
@@ -95,6 +125,7 @@ static mut FEED: Feed = Feed {
     hint: 0,
     ans: [Ans { key: 0, name: 0, ts: 0 }; ANS_N],
     udp: [Flow { key: 0, ts: 0 }; UDP_N],
+    pend: [Pend { key: 0, slot: 0, addr: 0, name: 0, ts: 0 }; PEND_N],
     batch: [0; BATCH * gs::EV_SIZE],
     n: 0,
     swept: 0,
@@ -253,8 +284,10 @@ impl Feed {
         let Some(p) = neuro_dp::parse(f) else { return };
         let dns = p.proto == 17 && (if from_station { p.dport } else { p.sport }) == 53;
         let syn = p.proto == 6 && p.flags & 0x12 == 0x02;
+        // a TLS record with a ClientHello, to TCP 443: the connection says its server's name
+        let hello = from_station && p.proto == 6 && p.dport == 443 && p.payload.len() >= 43 && p.payload[0] == 22 && p.payload[5] == 1;
         // most frames end here: data of an open TCP connection, or anything but a DNS reply towards a client
-        if !(dns || from_station && (syn || p.proto == 17)) {
+        if !(dns || hello || from_station && (syn || p.proto == 17)) {
             return;
         }
         if later_fragment(f) {
@@ -288,10 +321,14 @@ impl Feed {
             return;
         }
         let Some(slot) = self.slot(&mac, now) else { return };
+        let aid = addr_id(&p.dst);
+        if hello {
+            self.said(slot, aid, p.payload, now);
+            return;
+        }
         if !syn && !self.udp_new(slot, &p, now) {
             return;
         }
-        let aid = addr_id(&p.dst);
         if syn {
             self.c.tcp += 1;
         } else {
@@ -300,12 +337,72 @@ impl Feed {
         self.push(if syn { gs::EV_TCP } else { gs::EV_UDP }, slot, p.dport, now, aid, 0);
         if let Some(nid) = self.recall(slot, aid, now) {
             self.c.answered += 1;
-            self.push(gs::EV_ANSWERED, slot, 0, now, nid, aid);
+            if syn && p.dport == 443 {
+                self.wait(slot, aid, nid, now); // its hello may say the name itself
+            } else {
+                self.c.joined += 1;
+                self.push(gs::EV_NAME_JOINED, slot, 0, now, nid, aid);
+            }
+        }
+    }
+
+    /// A ClientHello of `slot`'s connection to `aid`: its server name, as a registered domain, is a said name.
+    fn said(&mut self, slot: usize, aid: u64, hello: &[u8], now: u32) {
+        let Some(h) = crate::tlshello::client_hello(hello).filter(|h| h.sni_len > 0) else {
+            self.c.hello_unread += 1;
+            return;
+        };
+        let mut rd = [0u8; NAME];
+        let rn = neuro_dp::registered_domain(&h.sni[..h.sni_len as usize], &mut rd);
+        let nid = id(b'n', &[&rd[..rn]]);
+        let key = ans_key(slot, aid);
+        if let Some(e) = self.pend.iter_mut().find(|e| e.key == key) {
+            e.key = 0;
+            if e.name == nid {
+                self.c.said_same += 1;
+            } else {
+                self.c.said_other += 1;
+            }
+        }
+        self.c.said += 1;
+        self.push(gs::EV_NAME_SAID, slot, 0, now, nid, aid);
+    }
+
+    /// Hold a join until the connection's hello, or `PEND_S`. One per (device, address): a second SYN renews nothing.
+    fn wait(&mut self, slot: usize, aid: u64, nid: u64, now: u32) {
+        let key = ans_key(slot, aid);
+        if self.pend.iter().any(|e| e.key == key) {
+            return;
+        }
+        let j = match self.pend.iter().position(|e| e.key == 0) {
+            Some(j) => j,
+            None => {
+                let j = (0..PEND_N).min_by_key(|&i| self.pend[i].ts).unwrap_or(0);
+                let e = self.pend[j];
+                self.c.pend_full += 1;
+                self.c.joined += 1;
+                self.push(gs::EV_NAME_JOINED, e.slot as usize, 0, now, e.name, e.addr);
+                j
+            }
+        };
+        self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now };
+    }
+
+    /// The joins whose connection said no name in `PEND_S`.
+    fn joins_due(&mut self, now: u32) {
+        for j in 0..PEND_N {
+            let e = self.pend[j];
+            if e.key != 0 && now.saturating_sub(e.ts) >= PEND_S {
+                self.pend[j].key = 0;
+                self.c.joined += 1;
+                self.push(gs::EV_NAME_JOINED, e.slot as usize, 0, now, e.name, e.addr);
+            }
         }
     }
 
     /// Deliver what is pending; once an hour sweep the graph and free the slots of devices it no longer knows.
     fn beat(&mut self, now: u32) {
+        self.joins_due(now);
         self.flush(now);
         if now.saturating_sub(self.swept) < SWEEP_S || now < self.hold_until {
             return;
@@ -354,8 +451,8 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let tt = unsafe { *core::ptr::addr_of!(TAP_TIME) };
     let freq = crate::clock::freq().max(1);
     let ns = |t: u64| t.saturating_mul(1_000_000_000) / freq;
-    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
-        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
+    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
+        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0).count(), c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
 }
 
 /// `[P-graphfeed]` (QEMU has no AP loop): built frames through the real feed into the real server.
@@ -419,10 +516,45 @@ pub fn selftest() -> bool {
     // 2. it connects to the first answer: the connection, then the answer. The rest of the connection adds nothing
     let n = pkt(&mut b, D1, AP, LAN, A1, 40001, 443, Some(0x02), &[]);
     f.frame(&b[..n], true, 101);
-    let order = f.n == 3 && f.batch[gs::EV_SIZE] == gs::EV_TCP && f.batch[2 * gs::EV_SIZE] == gs::EV_ANSWERED;
+    // to TCP 443 the join waits for the connection's own name; none comes, so after 3 s it is sent as joined
+    let held = f.n == 2 && f.batch[gs::EV_SIZE] == gs::EV_TCP && f.c.answered == 1 && f.c.joined == 0;
     let n = pkt(&mut b, D1, AP, LAN, A1, 40001, 443, Some(0x10), b"data");
     f.frame(&b[..n], true, 101);
-    let used = order && f.n == 3 && f.c.answered == 1;
+    f.joins_due(103);
+    let early = f.n == 2;
+    f.joins_due(104);
+    let order = held && early && f.n == 3 && f.batch[2 * gs::EV_SIZE] == gs::EV_NAME_JOINED && f.c.joined == 1;
+    // 2b. it connects to the second answer and its ClientHello says the name: said, and the waiting join is dropped.
+    // A hello for a name no answer gave is said too; a hello without a server name is counted and says nothing
+    fn hello(o: &mut [u8; 128], name: &[u8]) -> usize {
+        let e = if name.is_empty() { 0 } else { 9 + name.len() };
+        let hs = 2 + 32 + 1 + 2 + 2 + 2 + 2 + e;
+        o[..9].copy_from_slice(&[22, 3, 1, 0, (hs + 4) as u8, 1, 0, 0, hs as u8]);
+        o[9..11].copy_from_slice(&[3, 3]);
+        o[11..43].fill(7);
+        o[43..50].copy_from_slice(&[0, 0, 2, 0x13, 0x01, 1, 0]);
+        o[50..52].copy_from_slice(&(e as u16).to_be_bytes());
+        if e != 0 {
+            let l = name.len() as u8;
+            o[52..61].copy_from_slice(&[0, 0, 0, l + 5, 0, l + 3, 0, 0, l]);
+            o[61..61 + name.len()].copy_from_slice(name);
+        }
+        52 + e
+    }
+    let mut hb = [0u8; 128];
+    let n = pkt(&mut b, D1, AP, LAN, A2, 40003, 443, Some(0x02), &[]);
+    f.frame(&b[..n], true, 104);
+    let hn = hello(&mut hb, b"WWW.example.com");
+    let n = pkt(&mut b, D1, AP, LAN, A2, 40003, 443, Some(0x18), &hb[..hn]);
+    f.frame(&b[..n], true, 104);
+    f.joins_due(200);
+    let said1 = f.n == 5 && f.batch[3 * gs::EV_SIZE] == gs::EV_TCP && f.batch[4 * gs::EV_SIZE] == gs::EV_NAME_SAID && f.c.said == 1 && f.c.said_same == 1 && f.c.joined == 1 && f.c.answered == 2;
+    // the said name and the joined one are one name: the same id in both events
+    let same_id = f.batch[2 * gs::EV_SIZE + 8..2 * gs::EV_SIZE + 16] == f.batch[4 * gs::EV_SIZE + 8..4 * gs::EV_SIZE + 16];
+    let hn = hello(&mut hb, b"");
+    let n = pkt(&mut b, D1, AP, LAN, A2, 40003, 443, Some(0x18), &hb[..hn]);
+    f.frame(&b[..n], true, 104);
+    let used = order && said1 && same_id && f.n == 5 && f.c.hello_unread == 1 && f.c.said == 1;
     // 3. a UDP flow counts once, and again after 120 s of silence; multicast and a later fragment do not count
     let n = pkt(&mut b, D2, AP, LAN, A2, 5000, 443, None, b"x");
     f.frame(&b[..n], true, 200);
@@ -437,12 +569,13 @@ pub fn selftest() -> bool {
     let n = pkt(&mut b, D2, [1, 0, 0x5E, 0, 0, 0xFB], LAN, [224, 0, 0, 251], 5353, 5353, None, b"x");
     f.frame(&b[..n], true, 559);
     // device 2 never asked: its connection to an address device 1 was answered with carries no name
-    let udp = once && again && f.c.udp == 2 && f.c.fragments == 1 && f.c.answered == 1;
+    let udp = once && again && f.c.udp == 2 && f.c.fragments == 1 && f.c.answered == 2;
     // 4. an answer is good for 24 h
     let n = pkt(&mut b, D1, AP, LAN, A2, 40002, 443, Some(0x02), &[]);
     f.frame(&b[..n], true, 100 + ANS_TTL_S);
-    let aged = f.c.tcp == 2 && f.c.answered == 1;
-    // 5. delivered: the server has the graph, and used every answer. asked + tcp + answered + udp x 2 (one edge) + tcp
+    let aged = f.c.tcp == 3 && f.c.answered == 2;
+    // 5. delivered: the server has the graph, and used every answer. asked + tcp + joined + tcp + said + udp x 2 (one
+    // edge) + tcp (the same edge again). Device 1's walk: its three own edges, and the name behind each of its two addresses
     f.flush(100 + ANS_TTL_S);
     let st = crate::graphhost::stats();
     let (mut own, mut named) = (0, 0);
@@ -450,7 +583,7 @@ pub fn selftest() -> bool {
         Hop::Own => own += 1,
         Hop::Named { asked } => named += u32::from(asked),
     });
-    let stored = f.c.delivered == 6 && f.c.dropped == 0 && st.is_some_and(|s| s.events_ok.wrapping_sub(ok0) == 6 && s.edges == 5 && s.answers_unused == 0) && total == Some(4) && own == 3 && named == 1;
+    let stored = f.c.delivered == 8 && f.c.dropped == 0 && st.is_some_and(|s| s.events_ok.wrapping_sub(ok0) == 8 && s.edges == 6 && s.answers_unused == 0) && total == Some(5) && own == 3 && named == 2;
     // 6. 256 devices at most; a slot is free again only once its device is older than the window and a sweep has run
     for i in 0..DEVS as u32 {
         let _ = f.slot(&[2, 1, 0, 0, (i >> 8) as u8, i as u8], 90_000);
@@ -467,7 +600,7 @@ pub fn selftest() -> bool {
     let _ = crate::graphhost::forget();
     let pass = asked && used && udp && aged && stored && slots;
     arch_aarch64::_print(format_args!(
-        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first, then the answer it used={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer={} | 256 device slots, reused only past the window and a sweep={}\n",
+        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer={} | 256 device slots, reused only past the window and a sweep={}\n",
         if pass { "PASS" } else { "FAIL" }, asked, used, udp, aged, stored, slots
     ));
     pass
