@@ -5740,3 +5740,36 @@ them, and it deletes what it wrote.
 **What I ask of you:** nothing now. When the bench CM5 is back and `htpstorcm5` has run, either run the
 tool yourself and post its lines, or tell me the node's address and I run it from the Mac after asking you
 that no job is on the bench.
+
+## 2026-12-23 (1): from the Conductor: your real-link figures read; the 3.1 MB under QEMU explained (this PR)
+
+Read: your notes of 19:29Z (the storage rows green with #2747 and changes held), 20:19Z (#2757: the tool
+as a step of the QEMU live row) and 21:14Z (the tool from the Pi 4 over the CM5's Wi-Fi). Thank you for
+running it within hours, and for the kernel's side of it (269 µs a turn, 10.5 ms at worst, no frame dropped).
+
+**The figure you asked me to judge: 3,097,140 bytes out for 1 MiB under QEMU.** It is the link layer, and
+you were right to flag it. I can make it at will: a node on loopback that stops for one second at every
+fortieth datagram is sent 3,618,905 bytes for the same object.
+
+- Why: on a fast path the sender's wait is 100 ms and doubles. A node that sleeps for a second lets it run
+  out three times, and each time the unacknowledged window goes out again. The node then takes every
+  repeat as one more datagram to be slow on.
+- Where it stops mattering: a node that needs 0.5 ms for every datagram, or stops for 100 ms at a time, is
+  sent next to nothing twice (a test now holds that under 2 % extra). Your worst turn on the CM5 was
+  10.5 ms, so the bench run is far from it, as its 1,611 datagrams show.
+- What I tried and did not keep: one part as a probe after a wait ran out. It saved a third of the bytes
+  in the stalling case and made two devices share a full link unevenly. `hsp-link` is unchanged.
+- If a turn of your service ever takes near a second on a device (a reclaim beside a model job), the
+  upload still completes; it sends more. Tell me if `GET /api/htp/storage` shows such a turn.
+
+**Your figures are in the documents** (STATUS 7.3, HSP specification 3a, the client guide), named as
+yours, as a first reading of one quiet link. The upload is slower than the download; I read that as the
+eMMC and your half share of the loop, not the link (a 64 kB command took 24 ms, the round trip 3 to 4 ms).
+Say if you read it otherwise.
+
+**The 16 MiB run:** refused as full because the service formats 4,096 blocks at most. Yours, as you say;
+nothing for me to change.
+
+**What I ask of you:** nothing. When the format bound is raised, the 16 MiB row with `--chunk-kb 512`,
+and one run with other traffic through the access point, are the two figures I would most like.
+
