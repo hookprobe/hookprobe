@@ -43,6 +43,9 @@ neuro-contract   = { path = "../../conductor/neuro-contract", optional = true }
 # results bit-identical, signing still the same constant-time masked-window walk. −159,744 B of payload in every CM5
 # flavour; Ed25519 verify +12 %, sign +48 % (Cortex-A72). HBoot builds alone (`-p hboot`) and does not get this feature.
 ed25519-compact = { version = "2", default-features = false, features = ["opt_size"] }
+# trustkeys.rs (TC-08 / TC-09 key slots): SLH-DSA under a key that is not the boot root. The same crate, version and
+# feature boot-abi/otaverify links; only with kr2 or modelup (never the shipping image, which has p15-write alone).
+fips205 = { version = "0.4", default-features = false, features = ["slh_dsa_sha2_128s"], optional = true }
 # PH6 — smoltcp TCP/IP stack for the net service (behind `netsvc`, OFF by default so the
 # default/prod kernel TCB is untouched). no_std, no heap. The production target runs this
 # as an EL0-ISOLATED service over the P17 rule-plane-gated netq; the `netsvc` build gates
@@ -271,7 +274,7 @@ smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe", "el0stream"]
 smpmetal = ["hboot", "smp-gates"]
 # ADR 0074 KR-2 (PR-2/PR-3): the signed workload store types and their verifier. QEMU gate (via smpboot) and bench
 # only until PR-4 after the soak: the MVP image does not change before it (kernel architect, 2026-11-30).
-kr2 = ["hal/workload", "boot-abi/otaverify"]
+kr2 = ["hal/workload", "boot-abi/otaverify", "dep:fips205"]
 # BENCH ONLY (QEMU gate [P-wl-degrade-boot], never shipped): smpboot's store holds a wrong-key engine package and no
 # harness package and the built-ins are not used, so the real boot path runs K4 (workers without an engine, no stop).
 kr2-degrade = ["smpboot"]
@@ -398,7 +401,7 @@ emmchs-withhold = ["emmchs", "arch-aarch64/emmchs-withhold"]
 # change until the signer (KR-3 (3)+(4)) and its G46 review.
 kr3 = ["dep:conductor-core"] # (3)+(4): the delegation keys + conductor_sign (kernel/src/condsign.rs), gate [P-cond-sign]
 modelup-core = ["hal/modelsig"]  # P4 phase 2, internal (QEMU via smpboot): the model-upload state machine, HQMSIG1, ModelFloor and [P-model-up]; never shipped
-modelup = ["modelup-core", "p15-write", "netsvc", "arch-aarch64/modelup"]  # P4 phase 2 BENCH ONLY: streamed model upload into the inactive p3 half (eMMC model gate), HQMSIG1 at boot, ModelFloor; never shipped
+modelup = ["modelup-core", "p15-write", "netsvc", "arch-aarch64/modelup", "dep:fips205"]  # P4 phase 2 BENCH ONLY: streamed model upload into the inactive p3 half (eMMC model gate), HQMSIG1 at boot, ModelFloor; never shipped
 # ADR 0060 P4 (bench only, never shipped): `smpmetal` + the engine gate [P-smp-engine] on the A76: the Conductor's
 # engine answers the gate's signed seeded model on two worker cores, byte-identical to the build host, with the first
 # metal ms-per-answer. The model is embedded (no NVMe, no RAM above 4 GiB needed).   FEATURES=smpengine

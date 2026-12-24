@@ -354,9 +354,11 @@ pub fn check(t: Ty, pkg: &[u8], desc_gen: u64, floor: u64) -> Result<(wl::Manife
     if m.svn != desc_gen {
         return Err(Why::SvnMismatch);
     }
-    // The boot trust root only: the same pair HBoot verifies the OS image with, over the HQ-workload-v1 digest.
+    // Kind 2 (the engine): the boot trust root only, the pair HBoot verifies the OS image with. Kind 1: the workload
+    // key's slot (TC-08), which is the boot root while it is empty. Over the HQ-workload-v1 digest.
     let d = w.digest();
-    if !(boot_abi::verify::verify_ed25519(&d, w.ed25519) && boot_abi::verify::verify_slhdsa(&d, w.slhdsa)) {
+    let sig_ok = if kind == wl::KIND_EL0 { crate::trustkeys::verify(crate::trustkeys::Use::Workload, &d, w.ed25519, w.slhdsa) } else { boot_abi::verify::verify_ed25519(&d, w.ed25519) && boot_abi::verify::verify_slhdsa(&d, w.slhdsa) };
+    if !sig_ok {
         return Err(Why::Signature);
     }
     if m.svn < floor {
@@ -726,6 +728,7 @@ pub mod qemu {
 #[cfg(feature = "smpboot")]
 pub fn boot_engine_qemu(builtin: &'static [u8]) {
     unsafe { BUILTIN_ENGINE = builtin };
+    crate::trustkeys::line();
     let _ = admit_engine(&*qemu::store(), !builtin.is_empty() && !cfg!(feature = "kr2-degrade"));
 }
 
@@ -757,6 +760,7 @@ fn metal_dev() -> Result<arch_aarch64::emmc::Emmc, &'static str> {
 /// that cannot be read is K4: the built-in when the image has one, else no engine; never a stop.
 #[cfg(any(feature = "wlmetal", feature = "apengine"))]
 pub fn boot_engine_metal(builtin: &'static [u8]) {
+    crate::trustkeys::line();
     unsafe { BUILTIN_ENGINE = builtin };
     let t0 = now();
     match metal_dev() {
@@ -856,6 +860,8 @@ pub fn gates() {
     p_wl_update();
     #[cfg(not(feature = "kr2-degrade"))]
     p_wl_degrade();
+    #[cfg(not(feature = "kr2-degrade"))]
+    p_trust_slot();
     // leave a fresh store behind (nothing after this reads it)
     #[cfg(not(feature = "kr2-degrade"))]
     qemu::store().reset();
@@ -913,6 +919,41 @@ fn refused_as(t: Ty, pkg: &[u8], gen: Option<u64>, floor: u64, builtin: bool) ->
         return D0;
     }
     decide(&*d, t, builtin, scratch(), false)
+}
+
+#[cfg(feature = "smpboot")]
+/// `[P-trust-slot]` (TC-08 / TC-09, the slot's logic): the dev boot pair stands in for a dedicated key. Not a proof
+/// that a real key is in place.
+#[cfg(not(feature = "kr2-degrade"))]
+fn p_trust_slot() {
+    use crate::trustkeys::{self as tk, Use};
+    use qemu::*;
+    let other = { let mut p = tk::BOOT_PAIR; p.ed[0] ^= 1; p.slh[0] ^= 1; p };
+    let half_ed = { let mut p = tk::BOOT_PAIR; p.ed[0] ^= 1; p };
+    let half_slh = { let mut p = tk::BOOT_PAIR; p.slh[0] ^= 1; p };
+    let h = |t, pkg| check(t, pkg, 1, 0);
+    // the slots as built: empty, so both uses verify under the boot root and the dev packages are admitted
+    let empty = !tk::dedicated(Use::Workload) && !tk::dedicated(Use::Model) && h(Ty::WlHarness, H1).is_ok() && h(Ty::WlEngine, E1).is_ok();
+    // a filled workload slot holding the signer's key: the kind 1 package is admitted through the slot's verifier
+    let own = tk::with_test(Use::Workload, tk::BOOT_PAIR, || tk::dedicated(Use::Workload) && h(Ty::WlHarness, H1).is_ok());
+    // a filled slot holding another key: the package signed under the boot root is refused for its signature; one
+    // wrong half is enough
+    let refused = [other, half_ed, half_slh].iter().all(|p| tk::with_test(Use::Workload, *p, || h(Ty::WlHarness, H1) == Err(Why::Signature)));
+    // kind 2 stays under the boot root whatever the workload slot holds; the model slot is another slot
+    let engine = tk::with_test(Use::Workload, other, || h(Ty::WlEngine, E1).is_ok());
+    let apart = tk::with_test(Use::Model, other, || !tk::dedicated(Use::Workload) && h(Ty::WlHarness, H1).is_ok());
+    // the model use, on the same verifier: its slot filled with the signer's key verifies, with another refuses
+    let model = wl::parse(H1).is_ok_and(|w| {
+        let d = w.digest();
+        tk::verify(Use::Model, &d, w.ed25519, w.slhdsa)
+            && tk::with_test(Use::Model, tk::BOOT_PAIR, || tk::verify(Use::Model, &d, w.ed25519, w.slhdsa))
+            && tk::with_test(Use::Model, other, || !tk::verify(Use::Model, &d, w.ed25519, w.slhdsa))
+    });
+    let pass = empty && own && refused && engine && apart && model && !tk::dedicated(Use::Workload) && !tk::dedicated(Use::Model);
+    kprint!(
+        " [P-trust-slot] {} — TC-08 / TC-09 key slots, their logic only (the dev boot pair stands in for a dedicated key; no real key is in place): both slots empty, the boot root verifies={} | a filled workload slot with the signer's key admits the kind 1 package={} | with another key (both halves, or either one) the boot-root package is refused for its signature={} | kind 2 stays under the boot root={} | the model slot does not change the workload's={} | the model use: verifies under its key, refuses under another={}\n",
+        if pass { "PASS" } else { "FAIL" }, empty, own, refused, engine, apart, model
+    );
 }
 
 #[cfg(feature = "smpboot")]

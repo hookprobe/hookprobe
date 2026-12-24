@@ -1783,7 +1783,7 @@ fn verify_workload<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_l
     {
         let ed: &[u8; 64] = sigs[..64].try_into().unwrap();
         let pq: &[u8; boot_abi::SLHDSA_SIG_LEN] = sigs[64..].try_into().unwrap();
-        if boot_abi::verify::verify_ed25519(&digest, ed) && boot_abi::verify::verify_slhdsa(&digest, pq) {
+        let ok = if m.kind == wl::KIND_EL0 { crate::trustkeys::verify(crate::trustkeys::Use::Workload, &digest, ed, pq) } else { boot_abi::verify::verify_ed25519(&digest, ed) && boot_abi::verify::verify_slhdsa(&digest, pq) }; if ok { // kind 1: the workload key slot (TC-08)
             return Ok((m.svn, len));
         }
     }

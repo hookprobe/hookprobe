@@ -422,9 +422,9 @@ fn sigs_ok(digest: &[u8; 32], sigs: &[u8]) -> bool {
         let Ok(s) = ed25519_compact::Signature::from_slice(ed) else { return false };
         return ed25519_compact::PublicKey::new(pk).verify(digest, &s).is_ok();
     }
-    #[cfg(any(feature = "p15-write", feature = "kr2"))] // boot_abi::verify (otaverify): p15-write on the bench, kr2 in the QEMU gate
-    let real = boot_abi::verify::verify_ed25519(digest, ed) && boot_abi::verify::verify_slhdsa(digest, pq);
-    #[cfg(not(any(feature = "p15-write", feature = "kr2")))]
+    #[cfg(any(feature = "modelup", feature = "kr2"))] // boot_abi::verify (otaverify): modelup (p15-write) on the bench, kr2 in the QEMU gate
+    let real = crate::trustkeys::verify(crate::trustkeys::Use::Model, digest, ed, pq); // the model key slot (TC-09); the boot root while it is empty
+    #[cfg(not(any(feature = "modelup", feature = "kr2")))]
     let real = {
         let _ = (digest, ed, pq); // no verifier in this build: nothing verifies
         false

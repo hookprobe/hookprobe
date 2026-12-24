@@ -324,7 +324,7 @@ mod dnslog;
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
 #[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
-mod harness; #[cfg(feature = "kr2")] mod wlboot; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
+mod harness; #[cfg(feature = "kr2")] mod wlboot; #[cfg(any(feature = "kr2", feature = "modelup"))] mod trustkeys; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
 // Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
 #[cfg(feature = "apjoin")]
 mod apjoin;
