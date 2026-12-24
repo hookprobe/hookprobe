@@ -1195,6 +1195,38 @@ fn measure_the_stack_the_core_needs() {
     println!("the Core is {} bytes", std::mem::size_of::<Core<'static>>());
 }
 
+/// The smallest stack each script passes on, found by this test itself on whatever architecture it runs: the
+/// measurement above as a child process (a stack too small ends that process, not this one), over a ladder
+/// of sizes. The figures go to the real standard error, which the test harness does not hold back, so a CI
+/// run on x86-64 shows what x86-64 needs. Release builds only, as above.
+///
+/// The bound is the kernel service's stack when #2369 overflowed it (64 KiB) on aarch64's half: 32 KiB there.
+/// On other architectures it is 128 KiB until their figures are read from a run and written here.
+#[test]
+#[cfg(not(debug_assertions))]
+fn the_stack_each_script_needs_is_found() {
+    use std::io::Write;
+    const LADDER: [usize; 12] = [16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128];
+    let bound = if cfg!(target_arch = "aarch64") { 32 } else { 128 };
+    let exe = std::env::current_exe().unwrap();
+    let passes = |kb: usize, which: &str| {
+        let mut c = std::process::Command::new(&exe);
+        c.args(["measure_the_stack_the_core_needs", "--exact", "--ignored", "--test-threads", "1"]);
+        c.env("STACK_KB", kb.to_string()).env("SCRIPT", which);
+        c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        c.status().is_ok_and(|s| s.success())
+    };
+    let mut line = format!("STACK {}:", std::env::consts::ARCH);
+    let mut worst = 0;
+    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort"] {
+        let need = LADDER.into_iter().find(|kb| passes(*kb, which));
+        line.push_str(&format!(" {which} {}", need.map_or("more than 128".into(), |k| k.to_string())));
+        worst = worst.max(need.unwrap_or(usize::MAX));
+    }
+    let _ = writeln!(std::io::stderr(), "{line} (KiB, the smallest of {LADDER:?} that passes)");
+    assert!(worst <= bound, "{line}: more than {bound} KiB");
+}
+
 /// A core in a static, started in place: nothing before the start, the data script after it, and a second start
 /// makes it new again.
 #[test]
