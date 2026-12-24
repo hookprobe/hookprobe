@@ -5,11 +5,17 @@
 //! identifier and the position arrive in different advertisements. This table keeps a
 //! short-lived record per transmitter address and folds each new payload into it.
 //!
+//! The pages of a multi-page Authentication message are joined the same way, per
+//! transmitter ([`remoteid_decoder::AuthAssembler`]). Nothing is verified: a complete
+//! set is still an unauthenticated claim. The joined bytes stay in this table, are not
+//! copied into the evidence, and are forgotten with the entry.
+//!
 //! The address is a **reassembly key only**: it is how the standard expects a receiver
 //! to group one sender's messages. It is not copied into the evidence, it is forgotten
 //! when the entry expires, and it must not be used to create, select or merge a device
 //! identity (RF evidence schema, section 7). Bluetooth addresses may be random.
 
+use remoteid_decoder::{AuthAssembler, AuthStatus, Message};
 use rf_evidence::{Provenance, RfEvidence};
 
 /// The radio transport a payload arrived on.
@@ -35,6 +41,9 @@ pub struct Track {
     pub first_seen_us: u64,
     /// Frames folded in that carried a usable message.
     pub frames: u32,
+    /// Where this transmitter's Authentication pages stand, if it sent any. A summary
+    /// only; the bytes are read with [`Reassembler::auth`]. Never verified.
+    pub auth: Option<AuthStatus>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -42,6 +51,22 @@ struct Slot {
     key: TransmitterKey,
     last_seen_us: u64,
     track: Track,
+    auth: AuthAssembler,
+}
+
+impl Slot {
+    /// Add the Authentication pages a payload carries. Returns whether a page changed
+    /// the set held.
+    fn fold_auth(&mut self, payload: &[u8]) -> bool {
+        let mut changed = false;
+        for msg in remoteid_decoder::messages(payload).flatten() {
+            if let Message::Auth(page) = msg {
+                changed |= matches!(self.auth.push(&page), Ok(push) if push != remoteid_decoder::AuthPush::Duplicate);
+            }
+        }
+        self.track.auth = self.auth.status();
+        changed
+    }
 }
 
 /// A fixed-size reassembly table for one sensor: `N` transmitters, no allocation.
@@ -76,9 +101,20 @@ impl<const N: usize> Reassembler<N> {
         }
     }
 
+    /// The Authentication pages collected for `key`, if that transmitter is in the
+    /// table. Its `data()` is the joined bytes once every page has arrived. Unverified;
+    /// treat the bytes as personal data.
+    pub fn auth(&self, key: &TransmitterKey) -> Option<&AuthAssembler> {
+        self.slots.iter().flatten().find(|s| s.key == *key).map(|s| &s.auth)
+    }
+
     /// Fold one Remote ID payload (a single message or a Message Pack) from `key` into
     /// the table and return that transmitter's merged track. Returns `None` if the
     /// payload carried nothing usable; such a payload never creates an entry.
+    ///
+    /// An Authentication page counts as usable only for a transmitter already in the
+    /// table: a page that arrives before any identifier or position is dropped, and is
+    /// picked up when the transmitter repeats it.
     ///
     /// When the table is full, the entry heard longest ago is replaced.
     pub fn ingest(&mut self, key: TransmitterKey, payload: &[u8], provenance: Provenance) -> Option<Track> {
@@ -86,7 +122,9 @@ impl<const N: usize> Reassembler<N> {
         self.expire(now);
 
         if let Some(slot) = self.slots.iter_mut().flatten().find(|s| s.key == key) {
-            if !slot.track.evidence.update_from_remote_id_payload(payload, provenance) {
+            let written = slot.track.evidence.update_from_remote_id_payload(payload, provenance);
+            let auth_changed = slot.fold_auth(payload);
+            if !written && !auth_changed {
                 return None;
             }
             slot.last_seen_us = now;
@@ -95,8 +133,10 @@ impl<const N: usize> Reassembler<N> {
         }
 
         let evidence = rf_evidence::from_remote_id_payload(payload, provenance)?;
-        let track = Track { evidence, first_seen_us: now, frames: 1 };
-        let slot = Slot { key, last_seen_us: now, track };
+        let track = Track { evidence, first_seen_us: now, frames: 1, auth: None };
+        let mut slot = Slot { key, last_seen_us: now, track, auth: AuthAssembler::new() };
+        slot.fold_auth(payload);
+        let track = slot.track;
         let at = match self.slots.iter().position(|s| s.is_none()) {
             Some(free) => free,
             None => self.oldest()?,

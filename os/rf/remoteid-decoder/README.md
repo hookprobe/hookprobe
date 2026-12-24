@@ -12,6 +12,9 @@ boundaries.
   (`from_wifi_beacon_ies`) and Wi-Fi NAN service info (`from_nan_service_info`).
 - Walks a payload with one iterator whether it holds one message or a Message Pack
   (`messages`).
+- Joins the pages of a multi-page Authentication message (`AuthAssembler`): up to 16 pages
+  in any order, the declared data length, and any additional (for example error-correction)
+  bytes. It verifies nothing; a complete set is still an unauthenticated claim.
 - No floating point by default: positions in 1e-7 degree (`position_e7`,
   `operator_position_e7`), altitudes in decimetres, speeds in cm/s. Degree, metre and m/s
   accessors are behind the `float` feature. Positions off the globe are rejected.
@@ -22,4 +25,4 @@ parser and `opendroneid-core-c` `wifi.c`.
 
 Still to check against the ASTM F3411 text and a real capture: multi-byte endianness
 (little-endian is assumed) and the transport framing as a whole. Authentication messages are
-parsed but not verified. Remote ID covers only aircraft that choose to broadcast.
+parsed and joined but not verified: no signature is checked and no key is held. Remote ID covers only aircraft that choose to broadcast.

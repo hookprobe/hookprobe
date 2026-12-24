@@ -37,8 +37,12 @@
 //! Until both are confirmed against a capture, treat decoded output as provisional
 //! evidence (an *observation*), never as an identity or an attribution.
 //!
-//! Authentication messages are parsed but **not verified**: no signature is checked and
-//! multi-page authentication data is not reassembled.
+//! Authentication messages are parsed and their pages can be joined
+//! ([`AuthAssembler`]), but they are **not verified**: no signature is checked.
+
+pub mod auth;
+
+pub use auth::{auth_type_name, AuthAssembler, AuthError, AuthPush, AuthStatus, AUTH_MAX_DATA, AUTH_MAX_PAGES};
 
 /// Size of a single Open Drone ID message, in bytes.
 pub const MESSAGE_SIZE: usize = 25;

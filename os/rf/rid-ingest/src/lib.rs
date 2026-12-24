@@ -9,7 +9,7 @@
 //! command.
 //!
 //! ```text
-//! HCI LE Meta event ──► hci::le_reports ──► advertising data ─┐
+//! HCI LE Meta event ──► hci::le_reports ──► hci::ExtAssembler ─┐
 //!                                                              ├─► remoteid-decoder ─► track::Reassembler ─► RfEvidence
 //! escan result event ─► escan::bss_from_escan_result ─► IEs ──┘
 //! ```
@@ -24,9 +24,11 @@
 //! Limits:
 //! - Only inputs built from the layouts have been parsed — no capture from a real
 //!   controller, chip or aircraft.
-//! - Extended advertising reports are parsed, but `bt.rs` enables legacy scanning only,
-//!   so Bluetooth 5 long-range Remote ID would not reach this code on CM5 today.
-//!   Fragmented extended reports are skipped, not reassembled.
+//! - Extended advertising reports are parsed and a fragmented one is joined
+//!   ([`hci::ExtAssembler`]), but `bt.rs` enables legacy scanning only, so Bluetooth 5
+//!   long-range Remote ID would not reach this code on CM5 today.
+//! - The pages of a multi-page Authentication message are joined per transmitter and
+//!   **never verified**; see [`track`].
 //! - Wi-Fi NAN Remote ID is carried in action frames, which a scan result does not
 //!   deliver; only the beacon transport is reachable this way.
 //!
@@ -37,14 +39,14 @@ pub mod hci;
 pub mod track;
 
 pub use escan::Bss;
-pub use hci::AdvReport;
+pub use hci::{AdvReport, ExtAssembler, ExtStats};
 pub use track::{Reassembler, Track, TransmitterKey, Transport};
 
 use remoteid_decoder::Framed;
 use rf_evidence::Provenance;
 
 /// The Remote ID payload of one advertising report, if it carries one. A fragment of an
-/// extended advertisement yields nothing.
+/// extended advertisement yields nothing here; [`Ingest`] joins fragments first.
 pub fn remote_id_from_adv<'a>(report: &AdvReport<'a>) -> Option<Framed<'a>> {
     if !report.is_complete() {
         return None;
@@ -65,6 +67,7 @@ pub struct Ingest<const N: usize> {
     sensor_id: u32,
     time_uncertainty_us: u32,
     table: Reassembler<N>,
+    ext: ExtAssembler,
 }
 
 impl<const N: usize> Ingest<N> {
@@ -72,7 +75,7 @@ impl<const N: usize> Ingest<N> {
     /// may be) go into every record's provenance; `ttl_us` is how long a transmitter is
     /// remembered after its last frame.
     pub const fn new(sensor_id: u32, time_uncertainty_us: u32, ttl_us: u64) -> Self {
-        Ingest { sensor_id, time_uncertainty_us, table: Reassembler::new(ttl_us) }
+        Ingest { sensor_id, time_uncertainty_us, table: Reassembler::new(ttl_us), ext: ExtAssembler::new(hci::EXT_FRAGMENT_TIMEOUT_US) }
     }
 
     fn provenance(&self, rx_time_us: u64) -> Provenance {
@@ -89,14 +92,28 @@ impl<const N: usize> Ingest<N> {
         self.table.expire(now_us);
     }
 
-    /// Feed one HCI event (starting at the event code, as in [`hci::le_reports`]).
-    /// `sink` is called once per Remote ID frame with that transmitter's merged track.
+    /// The Authentication pages collected for one transmitter (see
+    /// [`Reassembler::auth`]). Unverified.
+    pub fn auth(&self, key: &TransmitterKey) -> Option<&remoteid_decoder::AuthAssembler> {
+        self.table.auth(key)
+    }
+
+    /// What the joining of fragmented extended reports has done so far.
+    pub fn ext_stats(&self) -> ExtStats {
+        self.ext.stats()
+    }
+
+    /// Feed one HCI event (starting at the event code, as in [`hci::le_reports`]), in
+    /// the order the controller sent it: a fragmented extended report is joined across
+    /// events. `sink` is called once per Remote ID frame with that transmitter's merged
+    /// track.
     /// Returns the number of Remote ID frames found; any other event returns 0.
     pub fn on_hci_event(&mut self, event: &[u8], rx_time_us: u64, mut sink: impl FnMut(&Track)) -> usize {
         let provenance = self.provenance(rx_time_us);
         let mut found = 0;
         for report in hci::le_reports(event) {
-            let Some(framed) = remote_id_from_adv(&report) else { continue };
+            let Some(data) = self.ext.push(&report, rx_time_us) else { continue };
+            let Some(framed) = remoteid_decoder::from_bt_service_data(data) else { continue };
             let key = TransmitterKey { transport: Transport::Bluetooth, addr: report.addr };
             if let Some(track) = self.table.ingest(key, framed.payload, provenance) {
                 found += 1;
@@ -465,5 +482,230 @@ mod tests {
         let plain = escan_result(1, &bss_info(109, A, 0x1001, -40, &[0x00, 0x04, b'H', b'O', b'M', b'E']));
         assert_eq!(ingest.on_escan_result(&plain, 9_100, |_| panic!("no Remote ID here")), 0);
         assert_eq!(ingest.tracked(), 1);
+    }
+
+    // ---- multi-page authentication ----
+
+    /// The pages of one authentication set: type 1, `sig` as its data.
+    fn auth_pages(timestamp: u32, sig: &[u8]) -> Vec<[u8; 25]> {
+        let last = if sig.len() <= 17 { 0 } else { (sig.len() - 17).div_ceil(23) };
+        let mut area = vec![0u8; 17 + last * 23];
+        area[..sig.len()].copy_from_slice(sig);
+        (0..=last)
+            .map(|p| {
+                let mut m = [0u8; 25];
+                m[0] = header(2);
+                m[1] = (1 << 4) | p as u8;
+                if p == 0 {
+                    m[2] = last as u8;
+                    m[3] = sig.len() as u8;
+                    m[4..8].copy_from_slice(&timestamp.to_le_bytes());
+                    m[8..25].copy_from_slice(&area[..17]);
+                } else {
+                    m[2..25].copy_from_slice(&area[17 + (p - 1) * 23..17 + p * 23]);
+                }
+                m
+            })
+            .collect()
+    }
+
+    fn sig(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 250) as u8 + 1).collect()
+    }
+
+    #[test]
+    fn authentication_pages_sent_one_per_advertisement_are_joined_and_not_verified() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        let pages = auth_pages(123_456, &sig(60));
+        assert_eq!(pages.len(), 3);
+
+        let first = table.ingest(bt(A), &basic_id(b"SN-AUTH"), at(1_000)).unwrap();
+        assert!(first.auth.is_none());
+        let t = table.ingest(bt(A), &pages[1], at(2_000)).unwrap();
+        let st = t.auth.unwrap();
+        assert_eq!((st.auth_type, st.pages_received, st.last_page_index, st.complete), (1, 1, None, false));
+        assert_eq!(t.frames, 2);
+        assert_eq!(t.evidence.provenance.rx_time_us, 1_000, "a page writes nothing into the evidence");
+        table.ingest(bt(A), &pages[0], at(3_000)).unwrap();
+        assert!(table.auth(&bt(A)).unwrap().data().is_none());
+        let t = table.ingest(bt(A), &pages[2], at(4_000)).unwrap();
+        let st = t.auth.unwrap();
+        assert_eq!((st.pages_received, st.last_page_index, st.length, st.timestamp, st.complete), (3, Some(2), Some(60), Some(123_456), true));
+        assert!(!st.verified());
+        assert!(!t.evidence.integrity_verified, "joining pages verifies nothing");
+        assert_eq!(table.auth(&bt(A)).unwrap().data().unwrap(), &sig(60)[..]);
+
+        // the same page again changes nothing and is not a usable frame
+        assert!(table.ingest(bt(A), &pages[2], at(5_000)).is_none());
+        // another transmitter has no pages
+        assert!(table.auth(&bt(B)).is_none());
+        // the joined bytes go when the entry does
+        table.expire(1_000_000_000);
+        assert!(table.auth(&bt(A)).is_none());
+    }
+
+    #[test]
+    fn an_authentication_page_alone_creates_no_entry() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        let pages = auth_pages(1, &sig(30));
+        assert!(table.ingest(bt(A), &pages[0], at(1_000)).is_none());
+        assert!(table.is_empty());
+        // once the transmitter is known, the repeated page is kept
+        table.ingest(bt(A), &location(450_000_000, 250_000_000), at(2_000)).unwrap();
+        assert!(table.ingest(bt(A), &pages[0], at(3_000)).unwrap().auth.is_some());
+    }
+
+    #[test]
+    fn a_message_pack_with_every_page_gives_a_complete_set_at_once() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        let pages = auth_pages(9, &sig(40));
+        let p = pack(&[basic_id(b"PACKED"), location(1, 2), pages[0], pages[1]]);
+        let t = table.ingest(bt(A), &p, at(1_000)).unwrap();
+        assert!(t.auth.unwrap().complete);
+        assert_eq!(table.auth(&bt(A)).unwrap().data().unwrap(), &sig(40)[..]);
+    }
+
+    // ---- fragmented extended reports ----
+
+    const PARTIAL: u16 = (hci::DATA_PARTIAL as u16) << 5;
+    const TRUNCATED: u16 = (hci::DATA_TRUNCATED as u16) << 5;
+
+    fn report<'a>(event_type: u16, addr: [u8; 6], sid: u8, data: &'a [u8]) -> AdvReport<'a> {
+        AdvReport { extended: true, event_type, addr_type: 1, addr, rssi_dbm: -70, primary_phy: hci::PHY_CODED, secondary_phy: hci::PHY_CODED, sid: Some(sid), data }
+    }
+
+    #[test]
+    fn the_extended_report_fields_are_read_from_their_offsets() {
+        let mut r = ext_report(PARTIAL, A, -70, &[2, 0x01, 0x06]);
+        r[9] = 3; // primary PHY
+        r[10] = 2; // secondary PHY
+        r[11] = 5; // advertising set
+        let ev = le_meta(hci::SUBEV_EXT_ADV_REPORT, &[r]);
+        let got: Vec<_> = hci::le_reports(&ev).collect();
+        assert_eq!((got[0].primary_phy, got[0].secondary_phy, got[0].sid), (3, 2, Some(5)));
+        assert!(got[0].on_coded_phy() && !got[0].is_legacy_pdu());
+        assert_eq!(got[0].data_status(), hci::DATA_PARTIAL);
+
+        let legacy = le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(A, -50, &[2, 0x01, 0x06])]);
+        let got: Vec<_> = hci::le_reports(&legacy).collect();
+        assert_eq!((got[0].primary_phy, got[0].sid, got[0].data_status()), (0, None, hci::DATA_COMPLETE));
+        assert!(!got[0].on_coded_phy());
+    }
+
+    #[test]
+    fn fragments_of_one_advertisement_are_joined_in_order() {
+        let whole: Vec<u8> = (0..150u8).collect();
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &whole[..60]), 1_000), None);
+        assert!(ext.is_joining());
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &whole[60..120]), 1_100), None);
+        assert_eq!(ext.push(&report(0, A, 1, &whole[120..]), 1_200), Some(&whole[..]));
+        assert!(!ext.is_joining());
+        assert_eq!(ext.stats(), ExtStats { joined: 1, ..ExtStats::default() });
+        // an unfragmented report is handed on as it is and is not counted as joined
+        assert_eq!(ext.push(&report(0, A, 1, &whole[..10]), 1_300), Some(&whole[..10]));
+        assert_eq!(ext.stats().joined, 1);
+    }
+
+    #[test]
+    fn whole_reports_pass_while_another_advertisement_is_being_joined() {
+        let whole: Vec<u8> = (0..100u8).collect();
+        let other = [7u8; 20];
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &whole[..50]), 1_000), None);
+        // a whole report from another advertiser, and a legacy one
+        assert_eq!(ext.push(&report(0, B, 1, &other), 1_010), Some(&other[..]));
+        let legacy = AdvReport { extended: false, event_type: 3, addr_type: 1, addr: B, rssi_dbm: -60, primary_phy: 0, secondary_phy: 0, sid: None, data: &other };
+        assert_eq!(ext.push(&legacy, 1_020), Some(&other[..]));
+        // a legacy advertisement inside an extended report, from the advertiser being joined
+        assert_eq!(ext.push(&report(hci::EXT_EVT_LEGACY, A, 1, &other), 1_030), Some(&other[..]));
+        // a fragment from another advertiser, or from another set of the same one, is dropped
+        assert_eq!(ext.push(&report(PARTIAL, B, 1, &other), 1_040), None);
+        assert_eq!(ext.push(&report(PARTIAL, A, 2, &other), 1_050), None);
+        assert_eq!(ext.stats().interleaved, 2);
+        assert_eq!(ext.push(&report(0, A, 1, &whole[50..]), 1_060), Some(&whole[..]));
+    }
+
+    #[test]
+    fn a_truncated_advertisement_is_dropped_whole() {
+        let data = [5u8; 40];
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), 1_000), None);
+        assert_eq!(ext.push(&report(TRUNCATED, A, 1, &data), 1_010), None);
+        assert!(!ext.is_joining());
+        assert_eq!(ext.stats().truncated, 1);
+        // a truncated report with nothing held is dropped too
+        assert_eq!(ext.push(&report(TRUNCATED, B, 1, &data), 1_020), None);
+        assert_eq!(ext.stats().truncated, 2);
+        // the next advertisement from the same advertiser is joined from its start
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data[..10]), 1_030), None);
+        assert_eq!(ext.push(&report(0, A, 1, &data[..5]), 1_040).unwrap().len(), 15);
+    }
+
+    #[test]
+    fn an_advertisement_longer_than_the_buffer_is_dropped_to_its_end() {
+        let chunk = [1u8; 200];
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &chunk), 1_000), None);
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &chunk), 1_010), None);
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &chunk), 1_020), None, "600 bytes do not fit in {}", hci::EXT_JOIN_MAX);
+        assert_eq!(ext.stats().too_long, 1);
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &chunk), 1_030), None);
+        assert_eq!(ext.push(&report(0, A, 1, &chunk), 1_040), None, "its last fragment goes too");
+        assert_eq!(ext.stats(), ExtStats { too_long: 1, ..ExtStats::default() });
+        // and the one after it is whole again
+        assert_eq!(ext.push(&report(0, A, 1, &chunk[..8]), 1_050), Some(&chunk[..8]));
+    }
+
+    #[test]
+    fn an_overdue_advertisement_is_given_up() {
+        let data = [3u8; 30];
+        let late = 1_000 + hci::EXT_FRAGMENT_TIMEOUT_US + 1;
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), 1_000), None);
+        // its next fragment comes too late: dropped, and so is the rest of it
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), late), None);
+        assert_eq!(ext.stats().timed_out, 1);
+        assert_eq!(ext.push(&report(0, A, 1, &data), late + 10), None);
+        assert_eq!(ext.stats().joined, 0);
+        // then a fresh advertisement is joined
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), late + 20), None);
+        assert_eq!(ext.push(&report(0, A, 1, &data), late + 30).unwrap().len(), 60);
+
+        // an overdue advertisement does not block another advertiser
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), 1_000), None);
+        assert_eq!(ext.push(&report(PARTIAL, B, 1, &data), late), None);
+        assert_eq!(ext.push(&report(0, B, 1, &data), late + 10).unwrap().len(), 60);
+        assert_eq!((ext.stats().timed_out, ext.stats().interleaved, ext.stats().joined), (1, 0, 1));
+    }
+
+    #[test]
+    fn a_long_range_message_pack_split_across_events_becomes_one_track() {
+        let mut ingest: Ingest<8> = Ingest::new(42, 1_000, 10_000_000);
+        let pages = auth_pages(77, &sig(40));
+        let p = pack(&[basic_id(b"LR-SN"), location(471_000_000, 287_000_000), pages[0], pages[1]]);
+        let ad = odid_ad(3, &p);
+        assert!(ad.len() > 100);
+        let (head, tail) = ad.split_at(60);
+
+        let first = le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(PARTIAL, A, -88, head)]);
+        assert_eq!(ingest.on_hci_event(&first, 1_000, |_| panic!("half an advertisement is not a frame")), 0);
+        assert_eq!(ingest.tracked(), 0);
+
+        let second = le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(0, A, -88, tail)]);
+        let mut got = None;
+        assert_eq!(ingest.on_hci_event(&second, 1_500, |t| got = Some(*t)), 1);
+        let t = got.unwrap();
+        assert_eq!(t.evidence.aircraft_id.unwrap().as_bytes(), b"LR-SN");
+        assert_eq!(t.evidence.drone_position, Some(GeoE7 { lat_e7: 471_000_000, lon_e7: 287_000_000 }));
+        assert!(t.auth.unwrap().complete && !t.evidence.integrity_verified);
+        assert_eq!(ingest.auth(&bt(A)).unwrap().data().unwrap(), &sig(40)[..]);
+        assert_eq!(ingest.ext_stats(), ExtStats { joined: 1, ..ExtStats::default() });
+
+        // a truncated advertisement never reaches the decoder
+        let cut = le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(PARTIAL, B, -90, head), ext_report(TRUNCATED, B, -90, &tail[..10])]);
+        assert_eq!(ingest.on_hci_event(&cut, 2_000, |_| panic!("truncated")), 0);
+        assert_eq!((ingest.tracked(), ingest.ext_stats().truncated), (1, 1));
     }
 }

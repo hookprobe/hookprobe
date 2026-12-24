@@ -17,19 +17,19 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band and by packet timing, so the two detectors above each see one emitter | None needed |
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
-| [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, and joins one transmitter's frames into a track | Linux headers, cross-checked against heqk's own CYW43455 drivers |
+| [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, joins a fragmented Bluetooth 5 report, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline: spectra in; per-window measurements, rule firings and reception-quality facts out | None needed |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 130 tests, on the host
+cargo test --workspace --release --locked      # 153 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 130 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 153 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -81,8 +81,12 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 
 ## Known gaps, by crate
 
-- `remoteid-decoder`: multi-byte endianness is assumed little-endian; authentication messages
-  are parsed but not verified and multi-page data is not reassembled.
+- `remoteid-decoder`: multi-byte endianness is assumed little-endian; authentication pages
+  are joined but never verified (no signature is checked, no key is held).
+- `rid-ingest`: an authentication page that arrives before any identifier or position is
+  dropped until it is repeated; fragments of two long advertisements interleaved by the
+  controller lose the second; the 200 ms fragment limit and the 512-byte join buffer are
+  chosen values.
 - `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a
   plausibility gate stands in for it); unit scaling of height, altitude and velocity is
   unknown; only the v2 frame is handled.
