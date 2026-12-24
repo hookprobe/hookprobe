@@ -1,0 +1,14 @@
+# systemd unit for the NanoPi M5 bench DHCP + TFTP server. Fill <HOME>, copy to
+# /etc/systemd/system/hq-m5-bench-dnsmasq.service, then: sudo systemctl daemon-reload && sudo systemctl enable --now hq-m5-bench-dnsmasq
+[Unit]
+Description=NanoPi M5 bench DHCP + TFTP (dnsmasq, bench port only)
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=<HOME>/heqk-m5-bench/dnsmasq-m5.conf --pid-file=
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
