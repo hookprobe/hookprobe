@@ -111,7 +111,7 @@ fn feed(s: &mut Small, classes: bool) -> (u64, u32) {
                 encode_event(if (y >> 40) % 4 != 0 { EV_TCP } else { EV_UDP }, dev, port, ts, addr, 0)
             } else {
                 let kind = match (classes, (z >> 52) % 3 != 0) {
-                    (false, _) => EV_ANSWERED,
+                    (false, _) => EV_NAME_SAID, // every answer Observed: the reference's "small" workload
                     (true, true) => EV_NAME_JOINED,
                     (true, false) => EV_NAME_SAID,
                 };
@@ -212,7 +212,7 @@ fn the_server_gives_the_reference_table_and_walks() {
 }
 
 /// Format 0.4: a name the connection said is Observed, a name joined through the answer memory is Inferred,
-/// and the two are separate edges. The old `EV_ANSWERED` is the Observed one, as before.
+/// and the two are separate edges. Kind 2, the `EV_ANSWERED` of formats up to 0.4, is refused since 0.5.
 #[test]
 fn said_and_joined_names_are_two_edges_with_two_classes() {
     static S: Mutex<Small> = Mutex::new(Server::zeroed());
@@ -220,6 +220,14 @@ fn said_and_joined_names_are_two_edges_with_two_classes() {
     let s = &mut *g;
     let ev = |k, dev, port, ts, a, b| encode_event(k, dev, port, ts, a, b).unwrap();
     assert!(encode_event(EV_NAME_SAID, 1, 1, 0, 5, 6).is_none() && encode_event(7, 1, 0, 0, 5, 6).is_none());
+    // kind 2 was EV_ANSWERED up to format 0.4: not encoded, and refused as a bad record
+    assert!(encode_event(2, 1, 0, 0, 5, 6).is_none());
+    let mut old = ev(EV_NAME_SAID, 1, 0, 50, 500, 600);
+    old[0] = 2;
+    assert_eq!(cmd(s, CMD_EVENTS, &old).0, ST_BAD_INPUT);
+    let x = stats(s);
+    assert_eq!((x.edges, x.events_ok, x.events_bad, x.batches_bad), (0, 0, 1, 1));
+    assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
     let mut b = Vec::new();
     b.extend_from_slice(&ev(EV_NAME_JOINED, 1, 0, 99, 500, 600)); // before its connection: nothing, counted
     b.extend_from_slice(&ev(EV_TCP, 1, 443, 100, 600, 0));
@@ -227,10 +235,10 @@ fn said_and_joined_names_are_two_edges_with_two_classes() {
     b.extend_from_slice(&ev(EV_NAME_SAID, 1, 0, 101, 500, 600));
     b.extend_from_slice(&ev(EV_NAME_SAID, 1, 0, 102, 501, 600)); // the join was wrong: the connection meant 501
     b.extend_from_slice(&ev(EV_NAME_JOINED, 1, 0, 103, 500, 600));
-    b.extend_from_slice(&ev(EV_ANSWERED, 1, 0, 104, 500, 600)); // the old kind touches the Observed edge
+    b.extend_from_slice(&ev(EV_NAME_SAID, 1, 0, 104, 500, 600));
     assert_eq!(cmd(s, CMD_EVENTS, &b), (ST_OK, vec![]));
     let x = stats(s);
-    assert_eq!((x.edges, x.addrs, x.names, x.events_ok, x.events_bad, x.answers_unused), (4, 1, 2, 7, 0, 1));
+    assert_eq!((x.edges, x.addrs, x.names, x.events_ok, x.events_bad, x.answers_unused), (4, 1, 2, 7, 1, 1)); // the bad one is from before the reset
     let (st, o) = cmd(s, CMD_WALK, &[1, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!((st, o.len()), (ST_OK, WALK_HDR + 4 * WALK_REC));
     let mut named: Vec<(u64, u8, u32, u16)> = o[WALK_HDR..]
@@ -280,7 +288,7 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     let x = stats(s);
     assert_eq!((x.edges, x.events_ok, x.events_bad, x.batches_bad), (1, 1, 2, 1));
     // an answer before its connection stores nothing and is counted; after the connection it is stored
-    let ans = encode_event(EV_ANSWERED, 3, 0, 101, 500, 600).unwrap();
+    let ans = encode_event(EV_NAME_JOINED, 3, 0, 101, 500, 600).unwrap();
     assert_eq!(cmd(s, CMD_EVENTS, &ans).0, ST_OK);
     let x = stats(s);
     assert_eq!((x.edges, x.names, x.events_ok, x.answers_unused), (1, 0, 2, 1));
@@ -324,7 +332,7 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
                 let (dev, ts, a, b) = ((y % 8) as u8, 1000 + (y >> 8) as u32 % 2_000_000, 1 + (y >> 32) % 300, 1 + (y >> 44) % 300);
                 let e = match (y >> 4) % 4 {
                     0 => encode_event(EV_ASKED, dev, 0, ts, a, 0),
-                    1 => encode_event(EV_ANSWERED, dev, 0, ts, a, b),
+                    1 => encode_event(if x & 1 == 0 { EV_NAME_SAID } else { EV_NAME_JOINED }, dev, 0, ts, a, b),
                     k => encode_event(if k == 2 { EV_TCP } else { EV_UDP }, dev, (y >> 56) as u16, ts, b, 0),
                 };
                 v.extend_from_slice(&e.unwrap());

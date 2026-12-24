@@ -25,7 +25,7 @@
 //! - `CMD_INFO`    OUT = 40 bytes (`Info`).
 //! - `CMD_RESET`   Forgets everything.
 //!
-//! Order: send a device's connection before the answer it used. An `EV_ANSWERED` whose address no device
+//! Order: send a device's connection before the name it used. A name event whose address no device
 //! has connected to stores nothing and is counted in `Stats::answers_unused`.
 //!
 //! Charging: an `answered` edge belongs to no device's edge quota and is not in `CMD_DEVICE`'s `edges`.
@@ -36,8 +36,8 @@
 //! - `EV_ASKED`, `EV_TCP`, `EV_UDP`, `EV_NAME_SAID`: a packet the data plane saw. `CLASS_OBSERVED`.
 //! - `EV_NAME_JOINED`: a name attached to an address because the device was given that address in a DNS
 //!   answer. The connection did not say the name. `CLASS_INFERRED`.
-//! - `EV_ANSWERED` (format 0.1 to 0.3): the same join, stamped `CLASS_OBSERVED` as before 0.4, so that a
-//!   kernel that has not moved sees no change. It goes when the kernel's feed sends the two kinds above.
+//! - Kind 2 (`EV_ANSWERED` of formats 0.1 to 0.4: the join, stamped Observed) is gone since 0.5 and is refused
+//!   as a bad record. The number is not reused.
 //!
 //! A said name and a joined name for one (name, address) are two `answered` edges beside each other (rule
 //! 2, no promotion in place). On the 20-day recording a joined name was the name the connection said in
@@ -49,7 +49,7 @@
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 4; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`
+pub const ABI_MINOR: u16 = 5; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -97,16 +97,15 @@ pub const ST_PANIC: u32 = 6;
 
 /// Event, 24 bytes: `[kind u8][dev u8][port u16][ts u32][a u64][b u64]`.
 /// - `EV_ASKED`: device `dev` asked for name `a`. `b` and `port` are 0.
-/// - `EV_ANSWERED`: name `a` was answered with address `b`, used by device `dev` (ADR 0089 A2.2: written
-///   when the device connects while the answer is remembered). `port` is 0.
 /// - `EV_TCP`, `EV_UDP`: device `dev` connected to address `a` on `port`. `b` is 0.
 /// - `EV_NAME_SAID`: device `dev`'s connection to address `b` said name `a` itself (the server name of a TLS
 ///   ClientHello or of a QUIC Initial, an HTTP Host). `port` is 0. Writes an `answered` edge, Observed.
-/// - `EV_NAME_JOINED`: as `EV_ANSWERED` (a name from the answer memory), written Inferred. Send it only
+/// - `EV_NAME_JOINED`: name `a` was answered with address `b` and device `dev` then connected to `b` (ADR
+///   0089 A2.2: a name from the answer memory). `port` is 0. Writes an `answered` edge, Inferred. Send it only
 ///   for a connection that said no name.
 pub const EV_SIZE: usize = 24;
 pub const EV_ASKED: u8 = 1;
-pub const EV_ANSWERED: u8 = 2;
+// 2 was `EV_ANSWERED` (formats 0.1 to 0.4). Not reused.
 pub const EV_TCP: u8 = 3;
 pub const EV_UDP: u8 = 4;
 pub const EV_NAME_SAID: u8 = 5;
@@ -141,7 +140,7 @@ fn le64(b: &[u8]) -> u64 {
 pub fn encode_event(kind: u8, dev: u8, port: u16, ts: u32, a: u64, b: u64) -> Option<[u8; EV_SIZE]> {
     let ok = match kind {
         EV_ASKED => b == 0 && port == 0,
-        EV_ANSWERED | EV_NAME_SAID | EV_NAME_JOINED => port == 0,
+        EV_NAME_SAID | EV_NAME_JOINED => port == 0,
         EV_TCP | EV_UDP => b == 0,
         _ => false,
     };
@@ -221,7 +220,7 @@ pub struct Stats {
     /// The largest `ts` or `now` seen.
     pub last_ts: u32,
     pub resets: u32,
-    /// `EV_ANSWERED` events whose address no device had connected to: well-formed, counted in `events_ok`,
+    /// Name events (`EV_NAME_SAID`, `EV_NAME_JOINED`) whose address no device had connected to: well-formed, counted in `events_ok`,
     /// and nothing was stored (ADR 0089 A2.2, written on use). A feed that sends answers before the
     /// connection shows up here.
     pub answers_unused: u32,
@@ -305,7 +304,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
             self.tab.set_write_class(if kind == EV_NAME_JOINED { CLASS_INFERRED } else { CLASS_OBSERVED });
             match kind {
                 EV_ASKED if b == 0 && port == 0 => self.tab.asked(dev, a, ts),
-                EV_ANSWERED | EV_NAME_SAID | EV_NAME_JOINED if port == 0 => {
+                EV_NAME_SAID | EV_NAME_JOINED if port == 0 => {
                     if !self.tab.has_addr(b) {
                         self.answers_unused = self.answers_unused.wrapping_add(1);
                     }
