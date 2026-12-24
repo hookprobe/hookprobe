@@ -315,11 +315,8 @@ fn walk(
 
 /// Sort `bursts`, then run the Layer-3 detectors on each group. `sink` is called for
 /// every group that a detector recognised. Returns how many were recognised.
-///
-/// `elrs_seed` is passed to the ExpressLRS detector for every group.
 pub fn classify_all(
     bursts: &[Burst],
-    elrs_seed: Option<u32>,
     cfg: &Config,
     elrs_cfg: &elrs_detector::Config,
     hop_cfg: &hop_detector::Config,
@@ -330,7 +327,7 @@ pub fn classify_all(
     let mut recognised = 0;
     for (g, group) in sorted.groups().iter().enumerate() {
         let n = sorted.copy_group(bursts, g as u8, &mut scratch);
-        if let Some(found) = hop_detector::classify(&scratch[..n], elrs_seed, elrs_cfg, hop_cfg) {
+        if let Some(found) = hop_detector::classify(&scratch[..n], elrs_cfg, hop_cfg) {
             recognised += 1;
             sink(group, &found);
         }
@@ -341,7 +338,7 @@ pub fn classify_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elrs_detector::{HopSequence, DOMAINS};
+    use elrs_detector::{sim, DOMAINS};
 
     struct Rng(u64);
     impl Rng {
@@ -351,12 +348,11 @@ mod tests {
         }
     }
 
-    /// An ExpressLRS link: `domain`, FHSS `seed`, a packet every `interval` µs, a new
-    /// channel every `hop` packets, starting at `t0`.
+    /// A link on an ExpressLRS channel plan: `domain`, test transmitter `seed`, a packet
+    /// every `interval` µs, a new channel every `hop` packets, starting at `t0`.
     fn elrs(domain: &str, seed: u32, interval: u64, hop: u64, packets: u64, t0: u64) -> Vec<Burst> {
         let dom = DOMAINS.iter().find(|d| d.name == domain).unwrap();
-        let seq = HopSequence::build(seed, dom);
-        (0..packets).map(|n| Burst { t_us: t0 + n * interval, freq_hz: dom.channel_hz(seq.channel_at((n / hop) as usize)) }).collect()
+        (0..packets).map(|n| Burst { t_us: t0 + n * interval, freq_hz: dom.channel_hz(sim::hop_channel(seed, n / hop, dom.channels)) }).collect()
     }
 
     /// A hopper on no known plan.
@@ -420,7 +416,7 @@ mod tests {
 
         // and the recovered group is recognised as what it is
         let mut found = Vec::new();
-        let n = classify_all(&all, None, &Config::default(), &elrs_detector::Config::default(), &hop_detector::Config::default(), |g, c| {
+        let n = classify_all(&all, &Config::default(), &elrs_detector::Config::default(), &hop_detector::Config::default(), |g, c| {
             found.push((*g, matches!(c, Classification::ExpressLrs(_))))
         });
         assert_eq!(n, 1);
@@ -444,7 +440,7 @@ mod tests {
         }
 
         let mut kinds = Vec::new();
-        classify_all(&all, None, &Config::default(), &elrs_detector::Config::default(), &hop_detector::Config::default(), |_, c| {
+        classify_all(&all, &Config::default(), &elrs_detector::Config::default(), &hop_detector::Config::default(), |_, c| {
             kinds.push(matches!(c, Classification::ExpressLrs(_)))
         });
         assert_eq!(kinds, [false, true], "an unknown hopper below 1 GHz, ExpressLRS at 2.4 GHz");
@@ -466,7 +462,7 @@ mod tests {
         assert!(own_a >= 100 && own_b >= 60, "most of each link recovered: {own_a}, {own_b}");
 
         let mut n_elrs = 0;
-        classify_all(&all, None, &Config::default(), &elrs_detector::Config::default(), &hop_detector::Config::default(), |_, c| {
+        classify_all(&all, &Config::default(), &elrs_detector::Config::default(), &hop_detector::Config::default(), |_, c| {
             n_elrs += matches!(c, Classification::ExpressLrs(_)) as u32
         });
         assert_eq!(n_elrs, 2);
