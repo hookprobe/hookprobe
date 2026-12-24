@@ -306,7 +306,12 @@ node. A client shell uses the platform's own interfaces because the system loads
     (`Download::resume`): the state's `fetching` says how many chunks are whole in the side file, written
     after each chunk is on the disk. Those chunks go into `Opening::held`, so the object is still checked
     as a whole. If the object was written meanwhile, or the side file is not its chunks, the object is
-    fetched whole.
+    fetched whole. The object a download stopped in is fetched first: until 2026-12-24 an object ahead of
+    it that was refused or fetched took the side file away, which the bench run of that day showed (nine
+    objects under other keys, and `0 taken up again`).
+  - A chunk holds 20 bytes less than its sealed size (`seal::CHUNK_OVERHEAD`), so a file is one chunk more
+    than its length divided by `--chunk-kb` suggests when it is an exact multiple: 16 MiB is 33 chunks at
+    512 kB, and a node that takes 32 refuses it. The refusal names the file's number of chunks.
   - A second device joins with keys of its own (2026-12-24, `hsp_client::keys`, `key-management.md`
     section 5a). `enrol` on the first device makes the roster and shows the recovery key once; `request` on
     the new device prints its public keys and their fingerprint; `admit` on the first, given both, adds it
