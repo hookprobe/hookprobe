@@ -117,7 +117,10 @@ and it interrupts a USB-PD contract (see §3.1).
    `M5_FORBID=<CM5 rig Nano path>` so the M5 tools can never drive the CM5 relays.
 3. Relay Nano: `make -C tools/diagnostics/cm5-relay-nano flash PORT=<M5 Nano>` (same firmware), then
    `tools/diagnostics/m5-relay.py status` → `power=1 mask=0`. Paper-test the sequence first: `m5-relay.py --dry-run maskrom`.
-4. Netboot: copy `m5-netboot/dnsmasq-m5.conf.example`, fill the bench interface, M5 GMAC0 MAC and home path.
+4. Bench network (permanent on the bench host since 2026-12-24): the bench port's NetworkManager profile holds
+   `172.31.250.1/24` (the `nmcli` line is in `m5-netboot/dnsmasq-m5.conf.example`), and DHCP + TFTP run as the systemd
+   unit `hq-m5-bench-dnsmasq` (`m5-netboot/hq-m5-bench-dnsmasq.service.example`) from `~/heqk-m5-bench/dnsmasq-m5.conf`.
+   The M5's stock Linux gets `172.31.250.10`; any other client on that cable (our U-Boot) gets a pool address.
    Compile the boot script:
    `~/heqk-m5-bench/fw/mkimage -A arm64 -T script -C none -n heqk-m5 -d tools/diagnostics/m5-netboot/boot.cmd ~/heqk-m5-bench/tftp/heqk-m5/boot.scr.uimg`.
 
@@ -162,6 +165,22 @@ Keep the stock microSD: with the switch on UFS/SD it always brings back a known-
 | 3 inventory | 8 CPUs (4× A53 + 4× A72); **4 GB RAM = the LPDDR4X board**; 2× RTL8211F (`0x001cc916`); PCIe0 windows, 8+8 iATU and 32 MSI vectors as in the data pack; `rockchip-otp0` present. NVMe: none fitted yet (LTSSM stays at 0x3, detect) |
 | timer | **1000 MHz under the vendor chain**, confirming the vendor loader's boot1 = 0x100 (1 GHz hrtimer). Our chain runs at 24 MHz; heqk reads CNTFRQ |
 | network | `eth0` (the port the cable was in) works both ways: DHCP lease, ping 0.5 ms, SSH as the vendor default user |
+
+More results from the same day:
+
+| Check | Result |
+|---|---|
+| 7 watchdog | **PASS**: `/dev/watchdog` opened and not fed → the board reset itself after **~42 s** and answered ping again 19 s later. The DW-WDT reset is routed. The pstore/ramoops area was **empty** after that reset, so RAM contents are not a safe crash record across a watchdog reset |
+| NVMe | Verbatim Vi3000 512 GB, Gen2 ×1, formatted GPT + ext4 `m5-data` |
+| SPI-NOR content | **blank** (16 MiB, all 0xFF): the vendor chain does not use it, so nothing is lost when our first stage is written |
+
+**Reference capture for driver work** (`tools/diagnostics/m5-reference-capture.sh`, run once on the stock system; result
+in `~/heqk-m5-bench/reference/`): the SPI-NOR backup, the live device tree, the clock tree with rates, regulator
+voltages, pin mux per pin, power domains, the RK806 register dump, CPU/DDR/GPU frequency tables, SD/SDIO bus settings,
+PCIe config space, GMAC register dumps and PHY ids. These are the known-good values to compare heqk bring-up against.
+Lesson: dumping the MMIO regmaps of blocks whose clock or power domain is off **hangs the SoC and resets the board**,
+so that mode is opt-in (`--risky-regmaps`) and every stage is named and synced before it runs. heqk drivers must turn
+on a block's clock and power domain before the first register access.
 
 **First boot of our own chain, 2026-12-24 (no serial console yet).** `u-boot-rockchip-spi.bin` (`5e11a463…`, DDR at
 1866 MHz) was written to the blank SPI-NOR from the stock Linux (`dd` to `/dev/mtd0`, read-back identical; the switch

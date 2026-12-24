@@ -1,17 +1,21 @@
-# dnsmasq for the NanoPi M5 bench netboot: DHCP + TFTP on ONE dedicated bench interface only.
-# Copy to ~/heqk-m5-bench/dnsmasq-m5.conf, fill the three <...> values, and run it
-# (DHCP 67 and TFTP 69 are privileged ports, so run it with sudo):
+# dnsmasq for the NanoPi M5 bench: DHCP + TFTP on ONE dedicated bench port only (a direct cable to the M5).
+# Copy to ~/heqk-m5-bench/dnsmasq-m5.conf and fill the <...> values. Run it as the systemd unit
+# hq-m5-bench-dnsmasq.service.example (permanent), or by hand:
 #   sudo dnsmasq --conf-file=$HOME/heqk-m5-bench/dnsmasq-m5.conf --no-daemon
-# Never point this at a production LAN: it answers only the M5's GMAC0 MAC (dhcp-ignore below).
+# The bench port itself needs the address 172.31.250.1/24 (NetworkManager owns the ports on the bench host and
+# removes hand-added addresses, so set it in the port's NM profile):
+#   sudo nmcli connection modify <BENCH_IFACE> connection.autoconnect yes ipv4.method manual \
+#        ipv4.addresses 172.31.250.1/24 ipv4.never-default yes ipv6.method link-local
+# Never point this at a shared LAN: it answers every client on its port.
 
 port=0                                  # no DNS
-interface=<BENCH_IFACE>                 # host NIC cabled to the M5's GMAC0 (WAN port)
-bind-interfaces
+interface=<BENCH_IFACE>                 # host NIC cabled to the M5 (ETH0 = GMAC0)
+bind-dynamic                            # survive the link dropping while the board reboots
 except-interface=lo
+user=<USER>                             # owner of the TFTP files (tftp-secure serves only that user's files)
 
 dhcp-range=172.31.250.100,172.31.250.150,255.255.255.0,10m
-dhcp-host=<M5_GMAC0_MAC>,m5-bench,172.31.250.10
-dhcp-ignore=tag:!known                  # serve the M5 and nobody else
+dhcp-host=<M5_LINUX_MAC>,m5-bench,172.31.250.10   # the stock Linux MAC; U-Boot may use another one and gets a pool address
 dhcp-option=option:router               # no default route handed out
 dhcp-boot=heqk-m5/boot.scr.uimg
 
@@ -19,3 +23,4 @@ enable-tftp
 tftp-root=<HOME>/heqk-m5-bench/tftp
 tftp-secure
 log-dhcp
+dhcp-leasefile=<HOME>/heqk-m5-bench/dnsmasq-m5.leases
