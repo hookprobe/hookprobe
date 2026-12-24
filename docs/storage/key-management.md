@@ -147,6 +147,24 @@ made from one the node made by itself.
 A new recovery key is named with `new-recovery`, which also begins a new epoch: the old recovery key is on
 the roster no longer and reads nothing stored from then on.
 
+**What a device with a session can do to these records (tested 2026-12-24).** The roster, the envelopes,
+the links and the checkpoints are ordinary objects, and the node stores what any device of the namespace
+writes, a revoked device among them until its session is ended. Such a device can write over them. What
+that costs and what it gives:
+
+- It gains no key and no membership. A roster it writes is refused by every device that saw the real one
+  ("cut short or replaced"), and those devices stop before storing or fetching anything.
+- It can stop the others until a member runs `repair`, which puts the roster back from the copy each device
+  now keeps, makes every link again from the keys the device holds, and wraps the newest key to every member
+  again. The member whose copy is the longest must be the one: a shorter copy is refused by those who saw
+  more, the revoked device's own copy included.
+- Three weak spots were found and closed while testing this: bytes that are no envelope, written among the
+  envelopes, hid every envelope added after them; links were added to what the node held, so links written
+  over stayed lost; and a member could hand out an envelope for a far epoch, which left no number for the
+  next revocation (now no epoch above the roster's length is taken).
+- Not closed: two envelopes for one epoch with different keys. A device keeps the first it opens. Only a
+  member can make one, and it is listed for the review.
+
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its
 writes; the other devices would read a file it stores under an old epoch's key.

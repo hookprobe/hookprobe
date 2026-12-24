@@ -320,6 +320,8 @@ node. A client shell uses the platform's own interfaces because the system loads
     device in with the recovery key, typed at the terminal. `check` reports when a member signed a newer
     root than the node answers.
   - `new-recovery` names a new recovery key and begins a new epoch.
+  - `repair` puts the roster, the links and the newest key's envelopes back after a device with a session
+    wrote over them. Each device keeps a copy of the roster for this.
   - What it leaves out: ending a revoked device's session at the node, the keys are
     files, and two devices can pick the same number for a new object (the second is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
