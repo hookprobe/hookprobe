@@ -12,3 +12,9 @@ Topic docs: [`Architecture.md`](Architecture.md) (connections spine) ·
 [`runtime-engine-map.md`](runtime-engine-map.md) · [`driver-strategy.md`](driver-strategy.md) ·
 [`OS-platform-report.md`](OS-platform-report.md) · HTP: [`htp-v2-handshake.md`](htp-v2-handshake.md),
 [`htp-v2-formal-analysis.md`](htp-v2-formal-analysis.md)
+
+**Proposals for review (2026-12-24, not decided):**
+[`HOOKPROBE_FULL_STACK_VS_HEQK_ONLY.md`](HOOKPROBE_FULL_STACK_VS_HEQK_ONLY.md) (core and full profiles) ·
+[`HEQK_UNIFIED_SERVICE_PLANES.md`](HEQK_UNIFIED_SERVICE_PLANES.md) ·
+[`DISTRIBUTED_RF_NETWORK_INTELLIGENCE.md`](DISTRIBUTED_RF_NETWORK_INTELLIGENCE.md) ·
+ADR drafts awaiting the operator: [`adr-proposals/`](adr-proposals/)

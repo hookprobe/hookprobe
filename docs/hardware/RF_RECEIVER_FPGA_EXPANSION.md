@@ -1,0 +1,155 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# Receive-only RF receiver and FPGA expansion
+
+**Status:** proposal for review, 2026-12-24. Nothing here is decided. Baseline: `main` at `dbe43b8`.
+Proof levels P0 to P4 are defined in [`HARDWARE_CAPABILITY_ASSESSMENT.md`](HARDWARE_CAPABILITY_ASSESSMENT.md).
+
+**Boundary.** Everything here is receive-only. No jamming, no interference generation, no interception of
+communications content, no cellular subscriber or equipment identity collection, no profiling of persons. An
+active RF programme would be a separate, government-authorised effort with its own legal and safety case, and is
+not prepared for by anything below.
+
+"Receive-only" describes the **sensing subsystem**. The appliance itself contains licensed transmitters (Wi-Fi,
+Bluetooth, and on the HookProbe board 5G and Thread), so the product as a whole must not be described as
+non-emitting.
+
+## 1. Three steps, each smaller than the next
+
+| Step | What | New hardware | Platform |
+|---|---|---|---|
+| R0 | Sense with the radios already present: Bluetooth advertising, Wi-Fi scan results | None | CM5 now |
+| R1 | Repurpose the 802.15.4 / Bluetooth LE radio already in the HookProbe board design as a receive-only sensor | None on the board | HookProbe board, after it exists |
+| R2 | A separate wideband receiver with an FPGA, attached by Ethernet ("RF Scout") | A new unit, not a new motherboard | Any platform with a working Ethernet port; CM5 first |
+
+R0 is detailed in the assessment (section 5). The rest of this document is about R2, and why it is not a card.
+
+## 2. Where the FPGA should be
+
+| Option | Finding | Verdict |
+|---|---|---|
+| Inside an existing programmable subsystem | Neither board has an FPGA or CPLD. The ESP32-H2 is a microcontroller; the NPU is not programmable logic | Not available |
+| M.2 card in slot J2 of the HookProbe board | The only candidate slot: PCIe Gen3 ×1, about 10 W, 3.3 V rail shared with the NVMe drive. Costs the AI accelerator. Sits beside the board's own 5G and Wi-Fi 7 transmitters. Needs a PCIe root-complex driver that does not exist, a new DMA driver, and the RK3588 port (gates H1, H2). Not possible on the CM5 at all (its one lane feeds the LAN port) | Possible later; not first |
+| External FPGA over USB | heqk has no USB host stack | Rejected for now |
+| **External unit over Ethernet** | No new bus driver and no new DMA device in heqk; works on the CM5 today; places the antenna away from the appliance's transmitters; fault-isolated by construction | **Recommended** |
+
+The owner chose the Ethernet unit on 2026-12-24, and chose bare-metal firmware (not heqk) for the unit's own
+processor in the first prototype. Both are recorded in ADR draft 0091 for ratification.
+
+## 3. Definition of the Ethernet-attached unit
+
+| Topic | Definition | Status |
+|---|---|---|
+| Hardware interface | One Ethernet port to the appliance. Records travel inside the existing post-quantum secure channel (`htp-noise`) | Channel is P2 in heqk; measured on a bare 32-bit core below |
+| DMA architecture | In the unit: receiver → FPGA → a fixed ring the firmware drains. In heqk: none added; frames arrive through the Ethernet driver that already exists | Proposed |
+| Buffer ownership | FPGA owns sample buffers; firmware owns the record ring; heqk's ingest service owns a fixed ring of received records. Nothing is shared across the cable but authenticated records | Proposed |
+| Data throughput | Features and events only. Gigabit Ethernet could carry about 25 million 16-bit I/Q samples per second raw, so raw capture exists only as a bounded, off-by-default diagnostic | Arithmetic, not a measurement |
+| Clock synchronisation | The unit timestamps at its sample clock. Transfer to the appliance needs a time service heqk does not have (SNTP only today). The CM5's Ethernet controller exposes hardware timestamp fields (`gem.rs:142`); the HookProbe board wires no 1588 or PPS pin | Gap; ADR draft 0092 |
+| Timestamping | Every record carries sensor time, wall-clock estimate, uncertainty and synchronisation source | Proposed |
+| Calibration | Per-unit record: front-end identity, gain table, temperature, calibration date; referenced by every record | Proposed |
+| Power | 802.3at PoE at the unit (25.5 W). Neither board can source PoE, so an injector or PoE switch is required | Constraint |
+| Thermal | Unknown until a receiver and FPGA are chosen and measured | Open |
+| FPGA firmware signing | Bitstream and firmware signed with the same hybrid scheme as heqk images or a dedicated key (open decision); the unit reports their measurement at enrolment; a recovery image is kept | Proposed |
+| Driver architecture | One EL0 ingest service: terminates the channel, checks signature, sequence and replay, quarantines malformed records, aggregates, and writes to the evidence graph. No kernel driver | Proposed |
+| Failure isolation | A dead or hostile unit can at worst fill its own quota. The ingest service is not critical in the supervisor table; its failure removes the capability and nothing else | Proposed; to be proven by fault injection |
+
+## 4. Receiver and FPGA candidates
+
+Figures are second-hand (search summaries of maker and distributor pages on 2026-12-24); no datasheet was opened.
+
+| Receiver | Receive-only | Range | Max bandwidth | Link to FPGA |
+|---|---|---|---|---|
+| ADI ADRV9008-1 | Yes | 75 MHz to 6 GHz | 200 MHz | JESD204B, up to 12.288 Gbit/s per lane |
+| ADI ADRV9006 | **Sources conflict**; settle in the datasheet | 30 MHz to 6 GHz | 40 MHz | LVDS or CMOS |
+| ADI AD9364 / AD9361 | No (transceivers; usable only with the transmit side unconnected, if counsel accepts that as receive-only by design) | 70 MHz to 6 GHz | 56 MHz | LVDS or CMOS |
+
+| FPGA | Logic | Fast serial | Processor | Open toolchain |
+|---|---|---|---|---|
+| Lattice ECP5-5G (85F) | About 84,000 LUTs | 4 × 5 Gbit/s | Soft core | Yes |
+| Cologne Chip GateMate CCGM1A1 | 20,480 cells | 1 × 5 Gbit/s | Soft core | Yes; made in Dresden |
+| Lattice CertusPro-NX (100) | About 96,000 | Up to 8 × 10.3 Gbit/s | Soft core | Early |
+| Microchip PolarFire SoC (250T) | 250,000 | 4 × 12.7 Gbit/s | Five RISC-V cores | No |
+| AMD Zynq UltraScale+ | Not checked | Yes | 64-bit Arm | No |
+
+Two architectures go to the bench: **A**, an LVDS receiver with an open-toolchain FPGA; **B**, the ADRV9008-1 with
+a larger FPGA that has hard processor cores.
+
+## 5. First measurements (2026-12-24)
+
+These were run on a development machine. **They are emulation and tool results, not hardware measurements**, and
+they do not count as physical validation of anything.
+
+### 5.1 Firmware fit: the secure channel on a bare 32-bit processor
+
+Method: `os/kernel/htp-noise` (features `noise`, `test-seeds`) built without an operating system and without
+`alloc`, linked into a minimal program that runs one full handshake between its own initiator and responder and
+seals and opens one 256-byte record. Run under QEMU 11.1.4 (`virt`, `-icount shift=0`), counting retired
+instructions. The handshake completed and both sides derived the same transcript hash in every run.
+
+| Target | Optimisation | Code size (both roles + test vectors) | Sensor-side handshake (two steps) | Seal one 256-byte record | Peak stack |
+|---|---|---|---|---|---|
+| RV32IMAC | size (`z`) | 175 KiB | 17.4 M instructions | 36,855 | 88 KiB |
+| RV32IMAC | speed (`2`) | 1,266 KiB | 13.5 M instructions | 20,336 | 83 KiB |
+| RV32I (no multiplier) | `s` | 1,690 KiB | 375 M instructions | 232,987 | 83 KiB |
+| Arm Cortex-M4 class (`thumbv7em`) | `s` | 444 KiB | not run | not run | not run |
+
+Reading:
+
+- **It fits.** The post-quantum channel runs unchanged on a small 32-bit core with about 175 KiB of code and
+  under 100 KiB of stack. That answers the open question of whether a soft core or microcontroller can carry it.
+- **A hardware multiplier is required.** Without one the handshake costs over 20 times more instructions.
+- Instruction counts are not seconds. As an illustration only: at 50 MHz and two cycles per instruction, 17.4 M
+  instructions is about 0.7 s. Real timing needs a real core.
+- The size-optimised build is seven times smaller for about 30 % more instructions. The large builds are
+  dominated by inlined Ed25519 code.
+- Not measured: per-record signing, entropy generation on the unit, and side-channel behaviour.
+
+### 5.2 Logic fit: a representative receive channel
+
+Method: one channel = numerically controlled oscillator, complex mixer, four-stage decimating filter and a power
+detector with threshold trigger, for 12-bit I/Q input. This is a sizing model written for this test, **not a
+product design and not verified by simulation**. Synthesised with Yosys 0.72 and placed and routed with nextpnr.
+
+| Device | Channels | Logic used | Multipliers | Block RAM | Timing after routing |
+|---|---|---|---|---|---|
+| ECP5-5G 85F | 8 | 9,581 of 83,640 LUTs (11 %); 12,338 flip-flops (14 %) | 48 of 156 (30 %) | 8 of 208 | 139 MHz |
+| GateMate CCGM1A1 | 1 | 3,918 of 40,960 logic halves (9 %) | built from logic | 1 of 64 halves | 48 MHz |
+| GateMate CCGM1A1 | 8 | 30,802 of 40,960 logic halves (75 %) after placement | built from logic | 8 of 64 halves | **No result**: the router (WebAssembly build of nextpnr) crashed after 40 iterations with one net still unrouted |
+
+Reading:
+
+- **ECP5-5G has ample room**: eight channels use about a tenth of the device and run at 139 MHz, above the
+  61.44 MHz sample rate of the LVDS receivers. It does not reach 245.76 MHz, the sample rate of the wide receiver's
+  default profile, without pipelining work.
+- **GateMate is marginal**: a single channel reached 48 MHz, below 61.44 MHz, with no timing effort, and eight
+  channels fill three quarters of the device with routing unproven. It has no hard multipliers, so each channel is
+  expensive. It remains a stretch goal, not a baseline.
+- Hardware multipliers, not logic, are the scarce resource on the ECP5: 30 % for eight channels.
+
+The test sources are kept outside this repository for now; they can be added under `tools/` if wanted.
+
+## 6. Performance requirements still to be measured on hardware
+
+No number is proposed for any of these; each needs a bench measurement on a chosen receiver.
+
+| Requirement | Test |
+|---|---|
+| Noise figure and sensitivity per band | Conducted, signal generator and noise source |
+| Behaviour beside a strong signal (the appliance's own radios) | Two-tone and blocker test |
+| Spurious and image responses | Swept generator |
+| Leakage from the receiver's oscillator at the antenna port | Spectrum analyser; evidence for the receive-only claim |
+| Sample loss under sustained load | Counter pattern through the FPGA |
+| Timestamp repeatability | Against a pulse-per-second reference |
+| Power and temperature at steady load | PoE meter, thermocouples |
+
+All bench work is conducted over cable with transmit ports terminated; no antenna is fitted to any
+transmit-capable evaluation board.
+
+## 7. Open decisions
+
+| Decision | Owner |
+|---|---|
+| Which bands must be covered | Use-case matrix; not yet written |
+| Whether a transceiver chip with its transmit side unconnected counts as receive-only by design | Counsel |
+| Purpose of slot J2 on the HookProbe board | Operator |
+| Key used to sign unit firmware and bitstreams | Operator and security role |
+| Export classification of a 6 GHz, 200 MHz receiver | Dual-use review |
