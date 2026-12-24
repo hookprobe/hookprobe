@@ -129,15 +129,8 @@ pub enum Classification {
 
 /// Classify `bursts` (sorted by time): ExpressLRS if that detector accepts them,
 /// otherwise an unknown hopper if they hop on a steady clock, otherwise nothing.
-///
-/// `elrs_seed` is passed to the ExpressLRS detector unchanged.
-pub fn classify(
-    bursts: &[Burst],
-    elrs_seed: Option<u32>,
-    elrs_cfg: &elrs_detector::Config,
-    cfg: &Config,
-) -> Option<Classification> {
-    if let Some(det) = elrs_detector::detect(bursts, elrs_seed, elrs_cfg) {
+pub fn classify(bursts: &[Burst], elrs_cfg: &elrs_detector::Config, cfg: &Config) -> Option<Classification> {
+    if let Some(det) = elrs_detector::detect(bursts, elrs_cfg) {
         return Some(Classification::ExpressLrs(det));
     }
     detect_hopper(bursts, cfg).map(Classification::UnknownHopper)
@@ -303,7 +296,7 @@ fn grid_spacing(centre: &[u64], freq_tol: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elrs_detector::{HopSequence, DOMAINS, RATES};
+    use elrs_detector::{sim, DOMAINS, RATES};
 
     /// A small deterministic generator for test inputs.
     struct Rng(u64);
@@ -350,7 +343,7 @@ mod tests {
     #[test]
     fn classify_reports_an_unknown_hopper_when_expresslrs_does_not_fit() {
         let b = hopper(860_165_000, 260_000, 100, 6_667, 1, 120, 0);
-        match classify(&b, None, &elrs_detector::Config::default(), &Config::default()) {
+        match classify(&b, &elrs_detector::Config::default(), &Config::default()) {
             Some(Classification::UnknownHopper(h)) => assert_eq!(h.interval_us, 6_667),
             other => panic!("expected an unknown hopper, got {other:?}"),
         }
@@ -360,14 +353,13 @@ mod tests {
     fn classify_prefers_expresslrs_when_it_explains_the_bursts() {
         let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
         let rate = RATES.iter().find(|r| r.name == "LORA_2G4_250HZ").unwrap();
-        let seq = HopSequence::build(0xABCD, dom);
         let b: Vec<Burst> = (0..200u64)
             .map(|n| Burst {
                 t_us: 1_000_000 + n * rate.interval_us as u64,
-                freq_hz: dom.channel_hz(seq.channel_at((n / rate.hop_interval as u64) as usize)),
+                freq_hz: dom.channel_hz(sim::hop_channel(0xABCD, n / rate.hop_interval as u64, dom.channels)),
             })
             .collect();
-        match classify(&b, None, &elrs_detector::Config::default(), &Config::default()) {
+        match classify(&b, &elrs_detector::Config::default(), &Config::default()) {
             Some(Classification::ExpressLrs(d)) => assert_eq!(d.domain.name, "ISM2G4"),
             other => panic!("expected ExpressLRS, got {other:?}"),
         }

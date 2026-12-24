@@ -11,7 +11,7 @@
 //! how they behave on a real receiver.
 
 use burst_extract::{power_to_db10, Config, Extracted, Extractor, Window};
-use elrs_detector::{HopSequence, DOMAINS};
+use elrs_detector::{sim, DOMAINS};
 use hop_detector::Classification;
 use rf_evidence::{Provenance, Source, Stage};
 
@@ -83,8 +83,7 @@ fn capture(seed: u64, frames: u64, tx: Option<&Tx>) -> (Vec<Extracted>, burst_ex
 #[test]
 fn an_expresslrs_link_in_noise_goes_from_spectra_to_an_evidence_record() {
     let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
-    let seq = HopSequence::build(0x00C0_FFEE, dom);
-    let freq = |n: u64| dom.channel_hz(seq.channel_at((n / 4) as usize));
+    let freq = |n: u64| dom.channel_hz(sim::hop_channel(0x00C0_FFEE, n / 4, dom.channels));
     let tx = Tx { t0: 5_017, interval: 4_000, airtime: 1_500, packets: 100, half_width: 406_000, freq: &freq };
     let (found, stats) = capture(1, 6_600, Some(&tx));
 
@@ -119,7 +118,6 @@ fn an_expresslrs_link_in_noise_goes_from_spectra_to_an_evidence_record() {
     let mut evidence = Vec::new();
     burst_sorter::classify_all(
         window.as_slice(),
-        None,
         &burst_sorter::Config::default(),
         &elrs_detector::Config::default(),
         &hop_detector::Config::default(),
@@ -152,7 +150,6 @@ fn noise_alone_yields_few_bursts_and_no_detection() {
         }
         let n = burst_sorter::classify_all(
             window.as_slice(),
-            None,
             &burst_sorter::Config::default(),
             &elrs_detector::Config::default(),
             &hop_detector::Config::default(),

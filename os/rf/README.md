@@ -12,7 +12,7 @@ driver change. It is the part that can be built and tested before the radio hard
 |---|---|---|---|
 | [`remoteid-decoder/`](remoteid-decoder/) | 1 | Decodes ASTM F3411 / EN 4709-002 Remote ID messages and lifts them out of Bluetooth, Wi-Fi beacon and Wi-Fi NAN framing | Open standard and its reference library |
 | [`dji-droneid-decoder/`](dji-droneid-decoder/) | 2 | Parses the DJI DroneID v2 payload | Reverse-engineered by others; no official specification |
-| [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence, hop sequence | Open-source firmware, ported |
+| [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence | Channel plans and packet timing read from the firmware's source (GPL-3.0); no code from it |
 | [`hop-detector/`](hop-detector/) | 3 | Decides whether a list of observed bursts is one emitter hopping in frequency on a steady clock, with no protocol knowledge; tries the ExpressLRS detector first | None needed |
 | [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band and by packet timing, so the two detectors above each see one emitter | None needed |
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
@@ -22,14 +22,14 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 136 tests, on the host
+cargo test --workspace --release --locked      # 130 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 136 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| The code matches the references it was written from | **unit-tested on the host** | 130 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -59,7 +59,7 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   `cargo test` runs (`tests/rule_vectors.rs`). The other two — a signed rule set and a place
   in the deployment-profile manifest — do not exist, so no rule here is authorised.
 - Neither can raise a threat alert alone, and neither creates, selects or merges a device
-  identity (section 7). A matched hop sequence is a signal feature, not a device key.
+  identity (section 7). A channel plan and a packet timing are signal features, not a device key.
 - `rid-ingest` groups one transmitter's frames by its address to reassemble them, as the
   standard intends. That address is a short-lived reassembly key: it is not copied into the
   evidence and is not a device identity.
@@ -86,11 +86,13 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a
   plausibility gate stands in for it); unit scaling of height, altitude and velocity is
   unknown; only the v2 frame is handled.
-- `elrs-detector`: the seed is derived from a link's 6-byte UID as the firmware does, but the
-  firmware's protocol-version constant that enters it was not found in the files read and is
-  an input, and the step from a binding phrase to the UID is not included; the `BR915` domain
-  (excluded channels) and the LR1121 / LR2021 dual-band rates are not included; confidence
-  thresholds are heuristics.
+- `elrs-detector`: it does not reproduce a link's hop sequence, so it cannot confirm one
+  particular link and its highest result is `Medium`; any emitter on the same channel plan
+  and packet timing matches. An earlier version held a port of the firmware's hop-sequence
+  build and seed derivation and called the firmware MIT-licensed; the firmware is GPL-3.0,
+  and both functions were removed (rule version 2). The `BR915` domain (excluded channels)
+  and the LR1121 / LR2021 dual-band rates are not included; confidence thresholds are
+  heuristics.
 - `hop-detector`: Bluetooth and every other legitimate frequency hopper match (declared
   false positives); one emitter per burst list is assumed; closely spaced channels merge;
   thresholds are heuristics. Closed links such as TBS Crossfire or ImmersionRC Ghost would

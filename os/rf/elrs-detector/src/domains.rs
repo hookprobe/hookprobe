@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ExpressLRS regulatory domains (FHSS channel plans).
 //!
-//! Values are the `domains[]` table of ExpressLRS `src/lib/FHSS/FHSS.cpp` (master,
-//! read 2026-12-24). `BR915` is omitted: it excludes channels 8 to 20 of its 42, and the
-//! sequence build for a plan with excluded channels has not been ported. Channel centres here are computed in Hz with integer
+//! The frequencies and channel counts are facts about how an ExpressLRS link appears on
+//! air. They were read from the `domains[]` table of the firmware's
+//! `src/lib/FHSS/FHSS.cpp` (master, 2026-12-24); the firmware is GPL-3.0 and no code from
+//! it is in this crate. `BR915` is omitted: it leaves out channels 8 to 20 of its 42,
+//! which this table cannot express. Channel centres here are computed in Hz with integer
 //! arithmetic; the firmware computes them in radio register units, so a real emitter
 //! can differ from these by a small quantisation step.
 
@@ -29,7 +31,7 @@ pub struct Domain {
     pub channels: u8,
 }
 
-/// The verified domain table.
+/// The domain table.
 pub const DOMAINS: [Domain; 10] = [
     Domain { name: "AU915", band: Band::Sub1G, start_hz: 915_500_000, stop_hz: 926_900_000, channels: 20 },
     Domain { name: "FCC915", band: Band::Sub1G, start_hz: 903_500_000, stop_hz: 926_900_000, channels: 40 },
@@ -44,11 +46,6 @@ pub const DOMAINS: [Domain; 10] = [
 ];
 
 impl Domain {
-    /// The sync channel: `channels / 2` (no excluded channels in these domains).
-    pub const fn sync_channel(&self) -> u8 {
-        self.channels / 2
-    }
-
     /// Centre frequency of channel `ch`, in Hz.
     pub fn channel_hz(&self, ch: u8) -> u64 {
         let span = self.stop_hz - self.start_hz;
