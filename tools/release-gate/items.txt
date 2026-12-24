@@ -25,7 +25,7 @@ REL-02 | reliability | Crash record survives the EL2-gate reset (J10) | phase:Pc
 REL-03 | reliability | Board RTC wall clock across a warm reset (J13) | metal:docs/design/metal-evidence/20261110-batch30.md:wall clock .* from the board RTC
 REL-04 | reliability | Randomized power-loss torture: every acknowledged owner rule survives (J12) | metal:docs/design/metal-evidence/20261110-batch30.md:POWERLOSS-TORTURE: PASS
 REL-05 | reliability | 72 h soak under real traffic (final acceptance, after every build phase) | metal:docs/design/metal-evidence/soak-72h.md:SOAK: PASS
-REL-06 | reliability | Thermal in the enclosure at sustained throughput | blocked:not run
+REL-06 | reliability | Thermal in the enclosure at sustained throughput | metal:docs/design/metal-evidence/rel06-thermal-enclosure.md:THERMAL-24H: PASS peak=[0-7][0-9]\.[0-9]C limit=80C throttled=0x0 sheds=0 tput-down=-?[0-9]\.[0-9]% tput-up=-?[0-9]\.[0-9]% reboots=0 panics=0
 REL-07 | reliability | Client scale (many mixed clients, roaming, sleeping phones) | blocked:2 bench clients only
 REL-08a | reliability | Wi-Fi TX-stall root cause (recovery: kick + wifiheal ladder) | blocked:root cause open — needs a documented trigger + self-heal metal evidence
 REL-08b | reliability | CYW43455 PMKID-cache use-after-free (WPA3 AP, ~10 h): RAM correction wifi-pmkid-fix | blocked:needs the REL-08 regression matrix on metal + CMP-02 firmware clearance
