@@ -244,7 +244,22 @@ class Records(unittest.TestCase):
                 own = [json.loads(ln) for ln in f]
             with open(os.path.join(t, "report.json")) as f:
                 report = json.load(f)
+            with open(os.path.join(t, "report.md")) as f:
+                self.report_md = f.read()
         return own, report
+
+    def test_the_report_says_why_an_attempt_ended_without_a_proposal(self):
+        self.events([
+            {"status": "blocked_needs_human", "branch": "autofix/x-a1",
+             "detail": "the fix is a lockfile override\nand this agent\thas no npm"},
+            {"status": "proposed", "branch": "autofix/x-a2", "detail": "not a reason: it was proposed"},
+            {"status": "stopped_at_limit", "detail": "w" * 5000}])
+        md = self.report_md
+        self.assertIn("**blocked_needs_human**", md)                       # the table is as it was
+        self.assertIn(": blocked_needs_human\n\nthe fix is a lockfile override and this agent has no npm\n", md)
+        self.assertNotIn("not a reason", md)                               # a proposal has its pull request
+        self.assertIn("w" * heal.REPORT_WHY_MAX + "\n", md)                # cut, on one line
+        self.assertNotIn("w" * (heal.REPORT_WHY_MAX + 1), md)
 
     def test_the_heal_lifecycle_event_carries_the_cost(self):
         own, report = self.events([

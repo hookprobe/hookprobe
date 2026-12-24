@@ -242,6 +242,11 @@ def gateway_config(env=None):
     return {"on": False, "problem": ""}
 
 
+NPM_TOOLS = ("Bash(npm audit:*),Bash(npm ls:*),Bash(npm view:*),Bash(npm explain:*),"
+             "Bash(npm install --package-lock-only --ignore-scripts:*)")
+REPORT_WHY_MAX = 1500   # characters of an attempt's reason written to report.md
+
+
 def direct_credential(env=None, on_request=False) -> dict:
     """Gateway off: the ONE credential the model process gets ({variable: value}, or {} for the local session).
     tools/factory/gateway.py decides; without that module, the API key as before."""
@@ -294,7 +299,10 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
         cmd = ["claude", "-p", prompt, "--permission-mode", "acceptEdits",
                "--max-budget-usd", os.environ.get("HEAL_MAX_BUDGET_USD", "5"),
                "--allowedTools", "Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(python3:*),"
-               "Bash(tools/ci/gates.sh:*),Bash(./validate.sh),Bash(git diff:*),Bash(git status),Bash(rg:*),Bash(grep:*)",
+               "Bash(tools/ci/gates.sh:*),Bash(./validate.sh),Bash(git diff:*),Bash(git status),Bash(rg:*),Bash(grep:*),"
+               # npm, for a vulnerable dependency: read-only queries, and the one install form that rewrites the
+               # lockfile and runs no package script (nothing is downloaded into node_modules, nothing executes)
+               + NPM_TOOLS,
                "--max-turns", str(HEAL_MAX_TURNS)]
         if not gw["on"] and heal_model()[0]:
             cmd += ["--model", heal_model()[0]]   # the variable HEAL_AGENT_MODEL; unset = the CLI's default
@@ -685,6 +693,12 @@ def main() -> int:
         for r in report:
             d = r["decision"]
             f.write(f"| {d['gate']} | {d['category']} | {d['action']} | **{r['status']}** | {r.get('branch', '')} |\n")
+        # Why an attempt ended without a proposal (the agent's AUTOFIX-BLOCKED.md, a limit, a guard verdict): the
+        # table alone left a person told "needs a human" with nothing to act on. The text passed leaked() above.
+        for r in report:
+            why = " ".join(str(r.get("detail") or "").split())[:REPORT_WHY_MAX]
+            if why and r["status"] not in ("proposed", "transient_cleared", "dry_run"):
+                f.write(f"\n## {r['decision']['gate']} {r['decision']['signature']}: {r['status']}\n\n{why}\n")
     with open(os.path.join(a.out, "cortex-events.jsonl"), "a") as f:
         for r in report:
             d = r["decision"]

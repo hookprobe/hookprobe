@@ -98,6 +98,24 @@ def is_protected(path, protected):
 
 UNPARSED = "<unparseable diff header>"
 
+# A1's one exception. A vulnerable transitive npm dependency is fixed by a version pin in package.json
+# (`overrides`) and a regenerated lockfile, and os/mission-control/package.json is protected because g3 runs its
+# `scripts`. A change to one of these files passes A1 when EVERY changed line is a version pin, or the opening or
+# closing of the `overrides` block: `"name": "^1.2.3"`. A script command, a URL, a path, an alias (`npm:other`), a
+# git reference or a tag is not a version, so no such line passes. The lockfile was never protected; the gate
+# re-run and the pull request's own CI build and test the result, and a person merges.
+PIN_ONLY = ("os/mission-control/package.json",)
+PIN_LINE = re.compile(r'''\s*"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*"\s*:\s*"[\^~]?\d+\.\d+\.\d+"\s*,?\s*''')
+PIN_BLOCK = re.compile(r'''\s*(?:"overrides"\s*:\s*\{|\},?)\s*''')
+
+
+def pin_only(path, ch) -> bool:
+    """Is this a PIN_ONLY file whose every changed line is a version pin (or the `overrides` block's braces)?"""
+    lines = ch["add"] + ch["del"]
+    return (path in PIN_ONLY and bool(lines) and not ch.get("flags")
+            and all(PIN_LINE.fullmatch(l) or PIN_BLOCK.fullmatch(l) for l in lines)
+            and any(PIN_LINE.fullmatch(l) for l in ch["add"]))
+
 
 def parse_diff(diff_text):
     """Unified diff → {path: {"add": [lines], "del": [lines]}}. Pure.
@@ -175,7 +193,7 @@ def evaluate(files, protected, branch=None, require_branch=False):
         if path == UNPARSED:
             v.append("A1 a diff header could not be parsed (quoted/odd path) — fail-closed")
             continue
-        if is_protected(path, protected):
+        if is_protected(path, protected) and not pin_only(path, ch):
             v.append(f"A1 touches protected path {path}")
         for fl in sorted(ch.get("flags", ())):
             v.append(f"A7 {path}: {fl} change — not reviewable as text")
