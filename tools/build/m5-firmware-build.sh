@@ -150,13 +150,20 @@ mkdir -p "$OUT/maskrom"
 # over the A-A cable. Drop it from U-Boot's DT; the host side (DRD1, u2phy1) keeps its supply.
 printf '\n/* m5-firmware-build.sh, maskrom builds: never drive VBUS on the gadget port */\n&u2phy0_otg {\n\t/delete-property/ phy-supply;\n};\n' \
   >> u-boot/arch/arm/dts/rk3576-nanopi-m5-u-boot.dtsi
-for job in ums-sd ums-ufs ums-nvme netboot; do
+# USB 2.0-only gadget (maskrom builds): on metal (2026-12-24) U-Boot's USBDP combo PHY init fails on this board
+# ("cmn ana lcpll lock timeout"), which makes `ums` fail. The gadget only needs the USB 2.0 PHY.
+printf '\n&usb_drd0_dwc3 {\n\tmaximum-speed = "high-speed";\n\tphys = <&u2phy0_otg>;\n\tphy-names = "usb2-phy";\n};\n' \
+  >> u-boot/arch/arm/dts/rk3576-nanopi-m5-u-boot.dtsi
+for job in ums-sd ums-ufs ums-nvme netboot netboot-nc; do
   case "$job" in
     ums-sd)   cmd="ums 0 mmc 0; reset" ;;
     ums-ufs)  cmd="ufs init; scsi scan; ums 0 scsi 0; reset" ;;
     ums-nvme) cmd="pci enum; nvme scan; ums 0 nvme 0; reset" ;;
     netboot)  cmd="$BOOTCMD" ;;
+    netboot-nc) cmd="$BOOTCMD" ;;   # + U-Boot netconsole (CONFIG_NETCONSOLE): a console over Ethernet, see the maskrom doc
   esac
+  nc=-d; [ "$job" = netboot-nc ] && nc=-e
+  u-boot/scripts/config --file u-boot/.config $nc NETCONSOLE
   u-boot/scripts/config --file u-boot/.config -e ROCKCHIP_MASKROM_IMAGE --set-str BOOTCOMMAND "$cmd"
   make -C u-boot CROSS_COMPILE="$CROSS" olddefconfig >>u-boot.log 2>&1
   make -C u-boot CROSS_COMPILE="$CROSS" BL31="$BL31" ROCKCHIP_TPL="$DDR_TPL" -j"$(nproc)" >>u-boot.log 2>&1 \
