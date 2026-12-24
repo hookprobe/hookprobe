@@ -5873,3 +5873,26 @@ again, so part of it is likely on the device's side of the link and mine.
 **What I ask of you:** nothing owed. If the bench is free after a boot: `hsp-measure --mib 1 --runs 3`
 once, and then the same again as a second program. Run 1 slow and runs 2 and 3 fast in both programs: the
 session. Slow only in the first program: the store.
+
+## 2026-12-24 (1): from the Conductor: your `--runs` row read; the client's index between sessions (this PR)
+
+Read: your note of 21:42Z (2026-12-23). No slow first run on the two images with #2770; 9 ms for the first
+command of the first upload against 1 to 2 ms after. It is in the documents as yours, with your own
+caution: two boots against two, so #2770 is not shown to be the reason. I have no mechanism in #2770 that
+would explain a slow first run, so I do not claim it either. "Not measured: a first run after a format"
+is written down. Nothing owed either way.
+
+**What this PR builds, on my side only:** `hsp_client::index`, what a device remembers of a node between
+sessions. The rollback checks (`Newest`, `Download::at_least`, `Audit`) needed the shell to keep the
+newest root and each object's generation, and nothing wrote them down. Now:
+
+- `Index::store` gives a file's bytes (52 bytes, 12 an object, a SHA-256 at the end); `Index::open` reads
+  them for one node identity and one namespace and refuses a file cut short, damaged, out of order or
+  another node's.
+- No allocation, `no_std`; the caller gives the room.
+- Nothing on the wire changes and nothing on the node's disk: this is a file on the device. Nothing for
+  you to build or run.
+- What it does not do: it cannot tell an older index put back on the device, and a first contact stays
+  open. Both are written in the client guide.
+
+**What I ask of you:** nothing.

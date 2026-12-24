@@ -1053,3 +1053,103 @@ fn an_entry_out_of_range_ends_the_page_for_good() {
     assert_eq!(page.next().map(|e| e.object), None);
     assert_eq!(page.next().map(|e| e.object), None, "the page went on behind the entry that ended it");
 }
+
+/// The checks above with nothing carried over in the test's own variables: one session fills an index and
+/// writes it out, and the next one has the file's bytes and nothing else. A node put back on an old disk is
+/// then refused at the first answer, and one that made its root grow at the object and in the listing.
+#[test]
+fn an_index_kept_in_a_file_catches_the_old_disk_in_the_next_session() {
+    use hsp_client::index::{self, Index};
+    use hsp_client::{deleted, status, Audit, Finding, Listing};
+    const ID: [u8; 32] = [7; 32];
+    let root = |n: &mut Node, client: &mut Client| {
+        let mut msg = vec![0u8; 256];
+        let (len, request) = client.storage_status(&mut msg).unwrap();
+        status(&n.call(&msg[..len], &[]).0, request).unwrap().root_generation
+    };
+    let mut n = node();
+
+    // Session 1. Objects 1 to 6 stored, and the disk as it is then.
+    let file = {
+        let mut room = [(0, 0); 16];
+        let mut index = Index::new(ID, 1, &mut room);
+        let mut client = Client::new(1);
+        for o in 1..=6u32 {
+            let (g, c) = up(&mut n, client, o, index.floor(o), &mut Chunks(vec![chunk(1, o as u8)]), |_, _| false);
+            index.hold(o, g.unwrap()).unwrap();
+            client = c;
+        }
+        index.see(root(&mut n, &mut client)).unwrap();
+        // Object 2 replaced twice, 4 deleted, 9 stored: the index follows each.
+        for o in [2, 2, 9] {
+            let (g, c) = up(&mut n, client, o, index.floor(o), &mut Chunks(vec![chunk(1, 50 + o as u8)]), |_, _| false);
+            index.hold(o, g.unwrap()).unwrap();
+            client = c;
+        }
+        let mut msg = vec![0u8; 256];
+        let (len, request) = client.delete_object(&mut msg, 4, index.floor(4)).unwrap();
+        index.see(deleted(&n.call(&msg[..len], &[]).0, request).unwrap()).unwrap();
+        assert_eq!(index.forget(4), Some(1));
+        index.see(root(&mut n, &mut client)).unwrap();
+        let mut file = vec![0u8; index::stored_len(index.len())];
+        index.store(&mut file).unwrap();
+        file
+    };
+    let old = {
+        // What the disk was before the replacements: made again, since the first session kept no copy.
+        let mut early = node();
+        let mut client = Client::new(1);
+        for o in 1..=6u32 {
+            let (g, c) = up(&mut early, client, o, 0, &mut Chunks(vec![chunk(1, o as u8)]), |_, _| false);
+            assert_eq!(g, Ok(1));
+            client = c;
+        }
+        early.fs.dev_mut().blocks.clone()
+    };
+
+    // Session 2 has the file. The honest node: the root passes, the listing shows nothing.
+    let mut room = [(0, 0); 16];
+    let mut index = Index::open(&file, ID, 1, &mut room).unwrap();
+    assert_eq!(index.known(), [(1, 1), (2, 3), (3, 1), (5, 1), (6, 1), (9, 1)]);
+    let audit = |n: &mut Node, known: &[(u32, u64)]| {
+        let (mut l, mut a) = (Listing::new(Client::new(1), 0), Audit::new(known, 0).unwrap());
+        let (mut msg, mut found, mut roots) = (vec![0u8; 256], vec![], vec![]);
+        while let Some(len) = l.next(&mut msg).unwrap() {
+            let answer = n.call(&msg[..len], &[]).0;
+            let page = l.answer(&answer).unwrap();
+            roots.push(page.root_generation);
+            a.page(page, &mut |f| found.push(f)).unwrap();
+        }
+        a.end(&mut |f| found.push(f));
+        (found, roots)
+    };
+    let (found, roots) = audit(&mut n, index.known());
+    assert!(found.is_empty() && roots.iter().all(|r| index.see(*r).is_ok()));
+
+    // The node on the old disk: its first answer is from a lower root than the file holds.
+    let mut back = mounted(Ram { blocks: old });
+    let answered = root(&mut back, &mut Client::new(1));
+    assert_eq!(index.see(answered), Err(index::Error::Rollback { seen: index.newest(), answered }));
+    // It makes its root grow past that with commits elsewhere. The root passes; the objects do not.
+    let (mut c, mut o) = (Client::new(1), 100);
+    while root(&mut back, &mut c) <= index.newest() {
+        let (g, next) = up(&mut back, c, o, 0, &mut Chunks(vec![chunk(1, 7)]), |_, _| false);
+        assert_eq!(g, Ok(1));
+        (c, o) = (next, o + 1);
+    }
+    assert_eq!(index.see(root(&mut back, &mut c)), Ok(()));
+    let mut d = Download::new(c, 2, WINDOW).at_least(index.floor(2));
+    let mut msg = vec![0u8; 4096];
+    let s = d.next(&mut msg).unwrap().unwrap();
+    let (answer, data) = back.call(&msg[..s.msg], &[]);
+    assert_eq!(d.answer(&answer, &data).err(), Some(Error::Stale { known: 3, answered: 1 }));
+    let (found, _) = audit(&mut back, index.known());
+    assert_eq!(found[..3], [Finding::Stale { object: 2, known: 3, answered: 1 }, Finding::New { object: 4, generation: 1 }, Finding::Gone { object: 9, known: 1 }]);
+    assert!(found[3..].iter().all(|f| matches!(f, Finding::New { object: 100.., .. })));
+
+    // A session with no file: the same node is taken at its word. That is the first contact, and stays open.
+    let mut empty = [(0, 0); 16];
+    let mut first = Index::new(ID, 1, &mut empty);
+    assert_eq!(first.see(answered), Ok(()));
+    assert_eq!(Download::new(Client::new(1), 2, WINDOW).at_least(first.floor(2)).next(&mut msg).unwrap().map(|s| s.msg > 0), Some(true));
+}

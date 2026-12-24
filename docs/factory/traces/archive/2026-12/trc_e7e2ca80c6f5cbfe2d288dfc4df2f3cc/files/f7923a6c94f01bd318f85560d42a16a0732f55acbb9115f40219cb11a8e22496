@@ -1,0 +1,10 @@
+## What was dead
+`docs/architecture/OS-platform-report.md` line 11 names `docs/architecture/Readme.md`, which is not in the tree.
+
+## What I changed it to
+Marked removed: the name is kept and the line now says "(since removed from the repository)". One line changed, one file.
+
+## How I verified
+- Listed `docs/architecture/*`: there is no `Readme.md`. The only similar file is `README.md`, which is a different name, and I did not assume it was the target.
+- `CLAUDE.md` states that the legacy `docs/architecture/Readme.md` was removed (#1386) and is only in git history. So no file in the tree is clearly what was meant.
+- Other mention (line 92, bare `Readme.md`, not a path) left untouched.
