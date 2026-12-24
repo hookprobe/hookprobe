@@ -436,9 +436,9 @@ a finding about the network, not a silent gap.
    - **One device saying a new name on every connection (1,000,000 names):** it takes every free name
      place (848; its quota is 1,024 of the cap of 2,048). **New names from any device are then refused**
      for as long as it keeps them fresh; connections are still stored (a newcomer keeps 150 of 190 edges).
-     **Open, operator:** leave it (the graph loses new names, nothing else), or let a full name table give
-     up the least recent name of the device holding the most, which changes the table's rules and needs
-     the budget runs again.
+     **Decided (operator, 2026-12-24): left as it is for now.** The graph loses new names and nothing else;
+     no detection or enforcement reads it. The other choice, a full name table giving up the least recent
+     name of the device holding the most, changes the table's rules and needs the budget runs again.
    - **Pinning:** a device stays charged for an address it created while another device keeps it alive
      (150 here). It can cost a device only places it took itself; left as it is.
    - Not measured: the same on recorded traffic, and a flood of the feed's own answer memory (HomePods').
