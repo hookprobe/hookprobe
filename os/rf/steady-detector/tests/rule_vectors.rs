@@ -23,9 +23,10 @@ impl Lcg {
 
 static PLAN: [Plan; 1] = [Plan { name: "vector-plan", channels_hz: &[2_410_000_000, 2_420_500_000], min_width_hz: 2_000_000, max_width_hz: 10_000_000 }];
 
-/// Bins of 250 kHz from 2400 MHz: 16 MHz in all.
+/// Bins of 250 kHz from 2400 MHz: 16 MHz in all. Bin 0 is centred 125 kHz above the
+/// start of the band.
 fn config() -> Config {
-    Config { window_frames: WINDOW, plans: &PLAN, ..Config::new(2_400_000_000, 250_000, 50) }
+    Config { window_frames: WINDOW, plans: &PLAN, ..Config::new(2_400_125_000, 250_000, 50) }
 }
 
 /// Level 400 ± 20 everywhere; `add(frame, bin)` is added on top.

@@ -15,4 +15,5 @@ burst-extract = { path = "../burst-extract" }
 burst-sorter = { path = "../burst-sorter" }
 hop-detector = { path = "../hop-detector" }
 elrs-detector = { path = "../elrs-detector" }
+steady-detector = { path = "../steady-detector" }
 rf-evidence = { path = "../rf-evidence" }
