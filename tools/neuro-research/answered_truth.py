@@ -16,6 +16,13 @@ domain, as the join is.
 
   python3 -I answered_truth.py --selftest
   python3 -I answered_truth.py <captures dir> --macs <device list> --out result.json
+  python3 -I answered_truth.py <captures dir> --auto-devices --out result.json
+
+`--auto-devices` is for a capture set with no device list in the repository: a device is every MAC address
+that sends from a private IPv4 address (10/8, 172.16/12, 192.168/16) to an address that is not local, and a
+DNS answer belongs to the MAC it is sent to at a local address (IPv4 or IPv6). Judged frame by frame: what
+a gateway forwards inwards has a public source, so the gateway is not a device. Connections are IPv4 only:
+a device's connections from a global IPv6 address are not seen.
 """
 import argparse
 import json
@@ -93,11 +100,17 @@ def _name(raw):
     return s
 
 
+def _private4(ip):
+    return len(ip) == 4 and (ip[0] == 10 or (ip[0] == 172 and 16 <= ip[1] <= 31) or (ip[0] == 192 and ip[1] == 168))
+
+
 class Pass1:
     """One capture -> answers and truth-bearing connections. Parallel per capture; no table state here."""
 
     def __init__(self, macs):
-        self.dev_of_mac = {m: i for i, (m, _) in enumerate(macs)}
+        """`macs` None: devices are found in the traffic (`--auto-devices`), and a device's id is its MAC."""
+        self.auto = macs is None
+        self.dev_of_mac = {} if self.auto else {m: i for i, (m, _) in enumerate(macs)}
         self.pend = {}
         self.out = []                               # ("A", ts, dev, addr, name) / ("C", syn_ts, dev, addr, port, src, name)
         self.c = dict.fromkeys(("packets", "later_fragments", "syn", "first_data", "client_hello", "client_hello_no_sni",
@@ -113,7 +126,10 @@ class Pass1:
         if p is None:
             return
         smac, dmac, _ver, src, dst, proto, sp, dp, flags, payload, _len = p
-        dev = self.dev_of_mac.get(smac)
+        if self.auto:                                   # judged frame by frame: a gateway's forwarded frames have a public source
+            dev = int.from_bytes(bytes(smac), "big") if _private4(src) and not u.is_local(bytes(dst)) else None
+        else:
+            dev = self.dev_of_mac.get(bytes(smac))
         if dev is not None and proto == 6 and not u.is_bcast_mcast(bytes(dst)):
             key = (dev, bytes(src), sp, bytes(dst), dp)
             if flags & 0x02 and not flags & 0x10:
@@ -140,7 +156,7 @@ class Pass1:
                             c["other_first_data"] += 1
                     if name is not None:
                         self.out.append(("C", int(t0), dev, bytes(dst).hex(), dp, srcname, u.registered_domain(name)))
-        to = self.dev_of_mac.get(dmac)
+        to = (int.from_bytes(bytes(dmac), "big") if u.is_local(bytes(dst)) else None) if self.auto else self.dev_of_mac.get(bytes(dmac))
         if to is not None and proto == 17 and sp == 53:
             q = u.dns_question(payload)
             if q and q[2]:
@@ -152,7 +168,7 @@ class Pass1:
 
 def pass1(args):
     path, macs_path = args
-    x = Pass1(g1.read_macs(macs_path))
+    x = Pass1(g1.read_macs(macs_path) if macs_path else None)
     with open(path, "rb") as f:
         for ts, fr, lt in u.packets(f):
             x.packet(ts, fr, lt)
@@ -275,6 +291,15 @@ def selftest():
                     ("C", 11, 0, a1.hex(), 443, "sni", "vendor.com"), ("C", 12, 0, a2.hex(), 80, "http", "elsewhere.net")]
           and (c["syn"], c["first_data"], c["client_hello"], c["http_request"], c["other_first_data"]) == (4, 3, 1, 1, 1))
 
+    y = Pass1(None)
+    pub = bytes([198, 51, 100, 9])
+    for ts, fr in pk + [(70.0, u._eth(gw, dev, 0x0800, u._ipv4(pub, me, 6, tcp(443, 40000, 0x12)))),      # from outside: no device
+                        (71.0, u._eth(gw, dev, 0x0800, u._ipv4(pub, a1, 6, tcp(41000, 443, 0x02))))]:      # forwarded, public source
+        y.packet(ts, fr, 1)
+    d0 = int.from_bytes(dev, "big")
+    check("auto devices: the same events under the device's MAC as id; frames forwarded from outside add none",
+          y.out == [(e[0], e[1], d0) + e[3:] for e in x.out])
+
     r = judge(x.out + [("C", 20, 0, bytes([198, 51, 100, 1]).hex(), 443, "sni", "nowhere.org")], 1)
     check("judge: one match, one mismatch, one with no name; two joins, one correct",
           r["connections"] == {"match": 1, "mismatch": 1, "no_name": 1} and r["joins_judged"] == 2 and r["joins_correct"] == 1
@@ -300,13 +325,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src", nargs="?")
     ap.add_argument("--macs")
+    ap.add_argument("--auto-devices", action="store_true")
     ap.add_argument("--out")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(0 if selftest() else 1)
-    files = sorted(os.path.join(a.src, x) for x in os.listdir(a.src))
+    if bool(a.macs) == a.auto_devices:
+        sys.exit("give --macs <device list> or --auto-devices, one of them")
+    files = sorted(os.path.join(a.src, x) for x in os.listdir(a.src) if x.endswith((".pcap", ".pcapng", ".cap")))
     events, totals = [], {}
     with ProcessPoolExecutor(max_workers=a.jobs) as ex:
         for name, out, c in ex.map(pass1, [(p, a.macs) for p in files]):
@@ -315,7 +343,9 @@ def main():
                 totals[k] = totals.get(k, 0) + v
             print("  %s: %d packets, %d SYN, %d answers, %d connections with a name said" % (
                 name, c["packets"], c["syn"], c["answers"], sum(1 for e in out if e[0] == "C")), flush=True)
-    res = judge(events, len(g1.read_macs(a.macs)))
+    res = judge(events, len(g1.read_macs(a.macs)) if a.macs else len({e[2] for e in events}))
+    res["devices"] = "auto" if a.auto_devices else "list"
+    res["files"] = [os.path.basename(p) for p in files]
     res["pass1"] = totals
     res["captures"] = len(files)
     for k in ("connections_with_truth", "connections", "connections_by_source", "connections_unlimited_memory", "connection_precision",
