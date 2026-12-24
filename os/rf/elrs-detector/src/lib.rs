@@ -33,7 +33,7 @@ pub mod domains;
 pub mod fhss;
 pub mod rates;
 
-pub use detect::{detect, Burst, Confidence, Config, Detection, SequenceMatch};
+pub use detect::{detect, Burst, Confidence, Config, Detection, SequenceMatch, MAX_CONFIDENCE, RULE_NAME, RULE_VERSION};
 pub use domains::{Band, Domain, DOMAINS};
 pub use fhss::{seed_from_uid, HopSequence, Lcg};
 pub use rates::{AirRate, Modulation, RATES};

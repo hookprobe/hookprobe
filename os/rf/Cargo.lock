@@ -27,6 +27,7 @@ version = "0.0.26"
 dependencies = [
  "dji-droneid-decoder",
  "elrs-detector",
+ "hop-detector",
  "remoteid-decoder",
 ]
 

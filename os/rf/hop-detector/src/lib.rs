@@ -56,6 +56,7 @@ pub const RULE_VERSION: u16 = 1;
 /// The highest confidence (0 to 100) this rule may assign. Deliberately low: it has no
 /// protocol knowledge and several everyday false positives.
 pub const MAX_CONFIDENCE: u8 = 40;
+const _: () = assert!(MAX_CONFIDENCE <= 100 && Confidence::Low.pct() <= MAX_CONFIDENCE);
 
 /// Detector tolerances.
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +85,16 @@ pub enum Confidence {
     /// Also: at least 8 frequencies, at least 24 bursts, and the frequencies sit on a
     /// regular grid.
     Medium,
+}
+
+impl Confidence {
+    /// The step on the 0-to-100 scale, never above [`MAX_CONFIDENCE`].
+    pub const fn pct(self) -> u8 {
+        match self {
+            Confidence::Low => 20,
+            Confidence::Medium => MAX_CONFIDENCE,
+        }
+    }
 }
 
 /// A frequency-hopping emitter of unknown protocol.
@@ -329,7 +340,7 @@ mod tests {
         assert_eq!(h.interval_us, 6_667);
         assert_eq!(h.interval_fit_pct, 100);
         let spacing = h.spacing_hz.unwrap();
-        assert!(spacing % 260_000 == 0, "a multiple of the true spacing, got {spacing}");
+        assert!(spacing.is_multiple_of(260_000), "a multiple of the true spacing, got {spacing}");
         assert!(h.low_hz >= 860_165_000 && h.high_hz <= 860_165_000 + 99 * 260_000);
         assert!(h.distinct_channels >= 40 && h.channel_changes > 100);
         assert_eq!(h.bursts_used, 120);
@@ -467,11 +478,5 @@ mod tests {
         let h = detect_hopper(&b, &Config::default()).expect("a hopper is a hopper");
         assert_eq!(h.interval_us, 625);
         assert_eq!(h.spacing_hz, Some(1_000_000));
-    }
-
-    #[test]
-    fn the_rule_constants_are_within_their_bounds() {
-        assert!(MAX_CONFIDENCE <= 100);
-        assert!(RULE_VERSION >= 1 && !RULE_NAME.is_empty());
     }
 }

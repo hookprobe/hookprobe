@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: five
+Drone detection in three layers, joined by one evidence record. Written for heqk: six
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -13,18 +13,19 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`remoteid-decoder/`](remoteid-decoder/) | 1 | Decodes ASTM F3411 / EN 4709-002 Remote ID messages and lifts them out of Bluetooth, Wi-Fi beacon and Wi-Fi NAN framing | Open standard and its reference library |
 | [`dji-droneid-decoder/`](dji-droneid-decoder/) | 2 | Parses the DJI DroneID v2 payload | Reverse-engineered by others; no official specification |
 | [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence, hop sequence | Open-source firmware, ported |
-| [`rf-evidence/`](rf-evidence/) | — | Maps all three outputs into one `RfEvidence` value | — |
+| [`hop-detector/`](hop-detector/) | 3 | Decides whether a list of observed bursts is one emitter hopping in frequency on a steady clock, with no protocol knowledge; tries the ExpressLRS detector first | None needed |
+| [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, and joins one transmitter's frames into a track | Linux headers, cross-checked against heqk's own CYW43455 drivers |
 
 ```
-cargo test --workspace --release --locked      # 66 tests, on the host
+cargo test --workspace --release --locked      # 90 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 66 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| The code matches the references it was written from | **unit-tested on the host** | 90 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -47,16 +48,22 @@ is a proposal, and the kernel owner fixes the record formats (ADR 0089 D4). `RfE
 in-memory hand-off type that follows the schema's rules; it is **not** the section 8 record.
 
 - A decoded Remote ID or DroneID frame maps to an **Observation** of kind "protocol message".
-- An ExpressLRS match is the output of a deterministic rule. It becomes a schema **Detection**
-  only once that rule is authorised under section 5 (signed rule set, identifier and version,
-  replayed test vectors, named in the deployment-profile manifest). None of that exists yet.
+- An ExpressLRS or unknown-hopper match is the output of a deterministic rule. Of the six
+  conditions section 5 sets for an authorised rule, the detectors meet the ones code can
+  meet alone: a name and version carried on every record, fixed integer arithmetic, a
+  declared maximum confidence and declared false positives, and replay vectors that
+  `cargo test` runs (`tests/rule_vectors.rs`). The other two — a signed rule set and a place
+  in the deployment-profile manifest — do not exist, so no rule here is authorised.
 - Neither can raise a threat alert alone, and neither creates, selects or merges a device
   identity (section 7). A matched hop sequence is a signal feature, not a device key.
 - `rid-ingest` groups one transmitter's frames by its address to reassemble them, as the
   standard intends. That address is a short-lived reassembly key: it is not copied into the
   evidence and is not a device identity.
-- Not carried yet: schema version, record identifier, time uncertainty, privacy class, rule
-  identifier and version, and the 0–100 confidence scale.
+- Carried: sensor, receive time and its uncertainty, privacy class, and for a detection the
+  rule name and version and a 0–100 confidence capped by the rule's declared maximum.
+- Not carried yet: an assigned schema version, a record identifier, a wall-clock estimate
+  and synchronisation source, hardware state, and references from a detection to the
+  observations it fired on.
 
 ## Known gaps, by crate
 
@@ -70,6 +77,10 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   an input, and the step from a binding phrase to the UID is not included; the `BR915` domain
   (excluded channels) and the LR1121 / LR2021 dual-band rates are not included; confidence
   thresholds are heuristics.
+- `hop-detector`: Bluetooth and every other legitimate frequency hopper match (declared
+  false positives); one emitter per burst list is assumed; closely spaced channels merge;
+  thresholds are heuristics. Closed links such as TBS Crossfire or ImmersionRC Ghost would
+  surface here only if a front end delivers their bursts, which has not been tried.
 - Floating point: `elrs-detector` and `rf-evidence` use integers only. The two decoders keep
   integer fields and integer position accessors, and also offer `f64` convenience accessors
   (degrees, metres, m/s). A kernel or EL0 caller should use the integer ones.

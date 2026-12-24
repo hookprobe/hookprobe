@@ -14,14 +14,18 @@
 //! | 1 | `remoteid-decoder` (ASTM F3411 Remote ID) | an **Observation** |
 //! | 2 | `dji-droneid-decoder` (DJI DroneID v2) | an **Observation** |
 //! | 3 | `elrs-detector` (ExpressLRS link) | a **Detection** |
+//! | 3 | `hop-detector` (frequency hopper of unknown protocol) | a **Detection** |
 //!
 //! ## Relation to the RF evidence schema
 //!
 //! `docs/architecture/RF_EVIDENCE_AND_ALERT_SCHEMA.md` is a proposal, and the kernel owner
 //! fixes the record formats (ADR 0089 D4). [`RfEvidence`] is an in-memory hand-off type
-//! that follows the schema's rules. It is **not** the section 8 record: it carries no
-//! schema version, record identifier, time uncertainty, privacy class, or rule identifier
-//! and version, and its confidence is three steps, not 0 to 100.
+//! that follows the schema's rules and carries the section 8 fields it can fill: sensor,
+//! time and time uncertainty, privacy class, and for a detection the rule's name and
+//! version and a 0-to-100 confidence capped by the rule's declared maximum. It is still
+//! **not** the section 8 record: it has no assigned schema version, no record
+//! identifier, no wall-clock estimate or synchronisation source, no hardware state and
+//! no references from a detection to the observations it fired on.
 //!
 //! - A decoded broadcast is an **Observation** (kind "protocol message"): it records what
 //!   a frame *claimed*. Nothing here verified that claim —
@@ -51,6 +55,8 @@ pub enum Source {
     RemoteId,
     DjiDroneId,
     ElrsSignature,
+    /// A frequency hopper that no protocol-specific detector explained.
+    UnknownHopper,
 }
 
 /// Where the record sits in the evidence progression.
@@ -78,6 +84,29 @@ pub struct Provenance {
     pub sensor_id: u32,
     /// Receive time on that sensor's clock, microseconds.
     pub rx_time_us: u64,
+    /// How far off that time may be, microseconds. The schema requires it on every
+    /// record; only the sensor knows it.
+    pub time_uncertainty_us: u32,
+}
+
+/// The schema's privacy class of a record (section 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PrivacyClass {
+    /// Nothing that singles out a device or a person.
+    PublicBroadcast,
+    /// Carries a claimed identifier, an operator or home position, or a feature that is
+    /// specific to one device.
+    DeviceIdentifier,
+    /// Raw samples. Never produced by this crate.
+    RawSamples,
+}
+
+/// The rule a detection came from. The name is the detector crate's proposal; the
+/// signed rule set assigns the identifier a device uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleRef {
+    pub name: &'static str,
+    pub version: u16,
 }
 
 /// A position in units of 1e-7 degree (WGS-84).
@@ -119,9 +148,17 @@ impl ClaimedId {
 /// Summary of a classified emitter (Layer 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Emitter {
+    /// The rule that fired.
+    pub rule: RuleRef,
+    /// 0 to 100, never above the rule's declared maximum.
+    pub confidence_pct: u8,
     pub protocol: &'static str,
-    /// Channel plan the bursts fit.
+    /// Channel plan the bursts fit; empty when no plan is known.
     pub domain: &'static str,
+    /// Lowest frequency of the band the emitter occupies, Hz.
+    pub band_low_hz: u64,
+    /// Highest frequency of that band, Hz.
+    pub band_high_hz: u64,
     /// More than one channel plan fits.
     pub domain_ambiguous: bool,
     pub interval_us: u32,
@@ -183,6 +220,19 @@ impl RfEvidence {
     /// a radio configuration, not a person.
     pub const fn establishes_identity(&self) -> bool {
         false
+    }
+
+    /// The schema's privacy class of this record as it stands. A record that has been
+    /// [`minimised`](Self::minimised) and carries no device-specific feature drops to
+    /// `PublicBroadcast`. A hop sequence confirmed against a seed is specific to one
+    /// link, so it counts as a device identifier.
+    pub fn privacy_class(&self) -> PrivacyClass {
+        let link_specific = self.emitter.is_some_and(|e| e.sequence_confirmed);
+        if self.contains_personal_data() || link_specific {
+            PrivacyClass::DeviceIdentifier
+        } else {
+            PrivacyClass::PublicBroadcast
+        }
     }
 
     /// True if the record holds operator/home positions or claimed identifiers.
@@ -310,8 +360,12 @@ pub fn from_elrs_detection(det: &Detection, provenance: Provenance) -> RfEvidenc
     };
     let mut ev = RfEvidence::empty(Source::ElrsSignature, Stage::Detection, confidence, provenance);
     ev.emitter = Some(Emitter {
+        rule: RuleRef { name: elrs_detector::RULE_NAME, version: elrs_detector::RULE_VERSION },
+        confidence_pct: core::cmp::min(det.confidence.pct(), elrs_detector::MAX_CONFIDENCE),
         protocol: "ExpressLRS",
         domain: det.domain.name,
+        band_low_hz: det.domain.start_hz,
+        band_high_hz: det.domain.stop_hz,
         domain_ambiguous: det.domain_ambiguous,
         interval_us: det.interval_us,
         hop_interval: det.hop_interval,
@@ -321,12 +375,44 @@ pub fn from_elrs_detection(det: &Detection, provenance: Provenance) -> RfEvidenc
     ev
 }
 
+/// Layer 3: a frequency hopper of unknown protocol becomes a Detection record. It
+/// carries no position and no identifier, and it says nothing about what the emitter is.
+pub fn from_hopper(hopper: &hop_detector::Hopper, provenance: Provenance) -> RfEvidence {
+    let confidence = match hopper.confidence {
+        hop_detector::Confidence::Low => Confidence::Low,
+        hop_detector::Confidence::Medium => Confidence::Medium,
+    };
+    let mut ev = RfEvidence::empty(Source::UnknownHopper, Stage::Detection, confidence, provenance);
+    ev.emitter = Some(Emitter {
+        rule: RuleRef { name: hop_detector::RULE_NAME, version: hop_detector::RULE_VERSION },
+        confidence_pct: core::cmp::min(hopper.confidence.pct(), hop_detector::MAX_CONFIDENCE),
+        protocol: "unknown frequency hopper",
+        domain: "",
+        band_low_hz: hopper.low_hz,
+        band_high_hz: hopper.high_hz,
+        domain_ambiguous: false,
+        interval_us: hopper.interval_us,
+        hop_interval: 0,
+        rate_candidates: 0,
+        sequence_confirmed: false,
+    });
+    ev
+}
+
+/// Layer 3: whatever [`hop_detector::classify`] found becomes one Detection record.
+pub fn from_classification(found: &hop_detector::Classification, provenance: Provenance) -> RfEvidence {
+    match found {
+        hop_detector::Classification::ExpressLrs(det) => from_elrs_detection(det, provenance),
+        hop_detector::Classification::UnknownHopper(h) => from_hopper(h, provenance),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use elrs_detector::{detect, Burst, Config, HopSequence, DOMAINS, RATES};
 
-    const PROV: Provenance = Provenance { sensor_id: 7, rx_time_us: 123_456 };
+    const PROV: Provenance = Provenance { sensor_id: 7, rx_time_us: 123_456, time_uncertainty_us: 500 };
 
     fn odid_header(t: u8) -> u8 {
         (t << 4) | 2
@@ -455,18 +541,56 @@ mod tests {
         let e = ev.emitter.unwrap();
         assert_eq!((e.protocol, e.domain, e.interval_us, e.hop_interval), ("ExpressLRS", "ISM2G4", 4000, 4));
         assert!(e.sequence_confirmed);
+        assert_eq!(e.rule, RuleRef { name: "expresslrs-fhss", version: 1 });
+        assert_eq!(e.confidence_pct, 90);
+        assert_eq!((e.band_low_hz, e.band_high_hz), (2_400_400_000, 2_479_400_000));
         assert!(ev.drone_position.is_none());
         assert!(!ev.contains_personal_data());
+        // a sequence confirmed against a seed is specific to one link
+        assert_eq!(ev.privacy_class(), PrivacyClass::DeviceIdentifier);
 
         let no_seed = detect(&bursts, None, &Config::default()).unwrap();
         let ev = from_elrs_detection(&no_seed, PROV);
         assert_eq!(ev.confidence, Confidence::Medium);
         assert!(!ev.emitter.unwrap().sequence_confirmed);
+        assert_eq!(ev.emitter.unwrap().confidence_pct, 60);
+        assert_eq!(ev.privacy_class(), PrivacyClass::PublicBroadcast);
+    }
+
+    #[test]
+    fn an_unknown_hopper_becomes_a_low_ceiling_detection() {
+        // 100 channels 260 kHz apart, a new channel every packet: no ExpressLRS plan
+        let mut state = 7u64;
+        let bursts: Vec<Burst> = (0..120u64)
+            .map(|p| {
+                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                Burst { t_us: 1_000_000 + p * 6_667, freq_hz: 860_165_000 + ((state >> 33) % 100) * 260_000 }
+            })
+            .collect();
+        let found = hop_detector::classify(&bursts, None, &Config::default(), &hop_detector::Config::default()).unwrap();
+        let ev = from_classification(&found, PROV);
+        assert_eq!((ev.source, ev.stage), (Source::UnknownHopper, Stage::Detection));
+        let e = ev.emitter.unwrap();
+        assert_eq!(e.rule, RuleRef { name: "unknown-frequency-hopper", version: 1 });
+        assert!(e.confidence_pct <= hop_detector::MAX_CONFIDENCE && e.confidence_pct > 0);
+        assert_eq!((e.protocol, e.domain, e.interval_us), ("unknown frequency hopper", "", 6_667));
+        assert!(e.band_low_hz >= 860_165_000 && e.band_high_hz <= 885_905_000);
+        assert!(!e.sequence_confirmed);
+        assert_eq!(ev.privacy_class(), PrivacyClass::PublicBroadcast);
+        assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity());
+    }
+
+    #[test]
+    fn privacy_class_follows_what_the_record_holds() {
+        let rid = from_remote_id_payload(&remote_id_pack(), PROV).unwrap();
+        assert_eq!(rid.privacy_class(), PrivacyClass::DeviceIdentifier);
+        assert_eq!(rid.minimised().privacy_class(), PrivacyClass::PublicBroadcast);
+        assert_eq!(rid.provenance.time_uncertainty_us, 500);
     }
 
     #[test]
     fn update_only_applies_to_remote_id_records() {
-        let later = Provenance { sensor_id: 7, rx_time_us: 999 };
+        let later = Provenance { sensor_id: 7, rx_time_us: 999, time_uncertainty_us: 500 };
         let mut dji = from_dji_droneid(&dji_droneid_decoder::decode(&dji_payload()).unwrap(), PROV).unwrap();
         let before = dji;
         assert!(!dji.update_from_remote_id_payload(&remote_id_pack(), later));
