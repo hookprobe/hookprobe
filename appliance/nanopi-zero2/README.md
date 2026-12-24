@@ -64,7 +64,7 @@ third party: every value from it is checked on the board before heqk relies on i
 
 | Item | CM5 (exists in heqk) | NanoPi Zero2 | Gap |
 |---|---|---|---|
-| First stage | Pi firmware in SPI EEPROM reads `config.txt`, loads `heqk8.img` | Rockchip boot ROM loads a loader (DDR setup + TF-A + U-Boot) from the eMMC first, then microSD | A pinned first stage, as built for the NanoPi M5 |
+| First stage | Pi firmware in SPI EEPROM reads `config.txt`, loads `heqk8.img` | Rockchip boot ROM loads a loader (DDR setup + TF-A + U-Boot) from the eMMC first, then microSD | A pinned first stage, as built for the NanoPi M5. Mainline U-Boot v2026.10 (the release pinned for the M5) carries `nanopi-zero2-rk3528_defconfig` |
 | Entry | EL2, MMU off, load address fixed by the Pi firmware | From U-Boot, with a device tree. Exception level and load address to be measured | New boot entry + MMU map |
 | A/B update | `tryboot.txt` one-shot + `hboot` | No tryboot. The A/B choice and the one-shot try must live in our own stage | New mechanism |
 | Signed boot | `hboot` verifies Ed25519 + SLH-DSA | The same `hboot` check; who starts `hboot` differs | Port, not redesign |
