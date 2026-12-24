@@ -722,7 +722,7 @@ every version.
 under the boot root. It is checked under a dedicated model key in the kernel's slot (`kernel/src/trustkeys.rs`,
 `MODEL`, fingerprint `aaf1cf65…79eb17`), and a package signed under the boot root is refused at once. QEMU
 builds read the slot as empty. Whether that pair is also the pair of answer 1 above (the release signature
-inside the file) is not decided; the two signatures stay two checks either way, because the release leg's
+inside the file) was decided by the operator the same day: one pair for now (posted on #2856). The two signatures stay two checks, because the release leg's
 message and SLH-DSA context (`HEQK-MODEL-v1`) are its own. The paragraph below is the text of 2026-12-05.
 
 `HQMSIG1` (`hal::modelsig`, `heqk-sign model`) is the boot root's signature over a model container for an
@@ -845,6 +845,46 @@ header's `required_features`, failing closed.
 The release files (`explainer-v2`, `investigation-v2`, KR-9) are not re-signed here: they are signed with the
 bench's rehearsal key, and the real ones wait for the vendor model key pair. When that ceremony happens the
 release files are packed with `--product kqf` too.
+
+### The release requests for the ceremony (2026-12-24)
+
+The operator decided on 2026-12-24 that the kernel's model key (#2850) signs the release signature for now,
+and that the investigation line is ftN. Both lines are packed with `--release-detached`, version 3 (the bench
+rehearsal files were version 2 and never left the bench). They are on the build host, unsigned: such a file
+opens nowhere (`container refused: Signature`, checked).
+
+| | `explainer-v3.hnx` | `investigation-v3.hnx` |
+|---|---|---|
+| Weights | ftFg, `ftFg-q4_k_m.gguf` `15b0cd0b…7660939a` | ftN, `ftN-q4_k_m.gguf` `08f24ea9…bce3cb3a4b` |
+| Line id, version | `08c0c54a4bdadb56f70c456c3cf676f0`, 3 | `873574a76aef6fc205568986076132e2`, 3 |
+| Target, context, layout | `cm5-a76`, 4,096, packed | the same |
+| Matrix product | `kqf` (gated under it on the CM5) | exact (the cheaper product was never run for ftN) |
+| Evaluation report (`eval_sha256`) | `docs/research/neuro/59_Q4_WEIGHTS_PREREGISTRATION.md` at `8829eca88`, `89187a26…462fa975` | `docs/research/neuro/91_SCOPED_STOP_PREREGISTRATION.md` at `8f2fd0fb1`, `52c539af…a7d9a50b` |
+| Name in a job (signed header digest) | `b0d5235c475880e7610a7a9d5c973adf7d8a34a75be8d698b4001528dfd2fee6` | `f38646cad5b4b99b1da5581431dda9b60875c05257bc160504dc14d47a20961d` |
+| Request, SHA-256 of its 59 bytes | `becfdbf5832051a4f651aab4361bd94de6ec85788a14251bd8db7152a20b7f70` | `7a926951e1fb4ff14410adf0d118135b27e786c0154c083bcc00f9c910782c63` |
+
+Neuro named the two reports and confirmed both source files (2026-12-24). The notice beside each file names
+Qwen/Qwen3-1.7B under Apache-2.0 and carries the text of upstream's `LICENSE` (11,343 bytes, SHA-256
+`832dd9e0…d292e92e`); upstream has no `NOTICE` file.
+
+**A request is 59 bytes:** the 26 bytes `hookprobe/model-release/v1` and a zero byte, then the 32 bytes of
+the name in a job above. So the ceremony can write both requests from this table and need take no file from
+the build host.
+
+**What the ceremony does, where the secret keys are:**
+1. Check each request against this table (its last 32 bytes are the name in a job).
+2. Sign each: Ed25519 over the 59 bytes (64 bytes out); SLH-DSA-SHA2-128s over the same 59 bytes with the
+   context `HEQK-MODEL-v1` (7,856 bytes out). `hnx-lm sign-req --req FILE.sigreq --release KEYDIR --ed25519
+   OUT --slhdsa OUT` does both from a key directory with the file names `heqk-sign keygen` writes. Not
+   `heqk-sign model`: that makes `HQMSIG1`, under the boot context, which a release device refuses here.
+3. Hand back the four signature files. They are not secret.
+
+Then on the build host: `hnx-lm attach-sig --hnx FILE --ed25519 SIG --slhdsa SIG --release-keys PUBDIR` checks
+both legs under the public keys of `trustkeys.rs` before it writes, and puts the final hash into the notice.
+
+**Rehearsed 2026-12-24 on copies, with the bench release key:** both files took their signatures, opened for
+their own turn under the release policy and answered; a floor of 4 refused version 3 (`Rollback`). The copies
+are deleted. Not done: a run of either signed file on a device, and the cheaper product for ftN.
 
 ## KR-11 — The device's own model is a provider of its own (P0), and one job goes the whole way (2026-12-07)
 

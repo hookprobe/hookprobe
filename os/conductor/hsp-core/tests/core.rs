@@ -149,6 +149,7 @@ trait Node {
     fn schedule(&mut self, s: Option<Schedule>);
     /// Flip one bit of the stored block that holds exactly `block`.
     fn damage(&mut self, block: &[u8]);
+    fn staged(&self) -> (usize, u64);
 }
 
 fn flip(disk: &mut Ram, block: &[u8]) {
@@ -208,6 +209,9 @@ impl Node for Direct {
     }
     fn damage(&mut self, block: &[u8]) {
         flip(self.fs.dev_mut(), block);
+    }
+    fn staged(&self) -> (usize, u64) {
+        self.core.staged()
     }
     fn schedule(&mut self, s: Option<Schedule>) {
         self.core.set_schedule(s);
@@ -315,6 +319,9 @@ impl Node for Looped {
         self.serve();
         assert!(self.fs.dev_mut().durable() >= r.durable_after, "answer before its commit is durable: {:?}, durable {} < {}", parse(&out[..r.len]), self.fs.dev_mut().durable(), r.durable_after);
         (parse(&out[..r.len]), data_out[..r.data].to_vec())
+    }
+    fn staged(&self) -> (usize, u64) {
+        self.core.staged()
     }
     fn schedule(&mut self, s: Option<Schedule>) {
         self.core.set_schedule(s);
@@ -552,6 +559,49 @@ fn an_idle_transfer_is_dropped_with_its_chunks() {
         node.tick(231);
         let (r, _) = node.call(&me, 231, &req(msg::RESUME_TRANSFER, 3, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
         assert_eq!(r.error, code::BAD_TRANSFER);
+    }
+}
+
+/// What an upload that is never finished keeps: the node can say it without reading the disk.
+#[test]
+fn the_blocks_unfinished_uploads_hold_are_counted() {
+    let me = dev(1);
+    for node in [&mut direct() as &mut dyn Node, &mut looped()] {
+        assert_eq!(node.staged(), (0, 0));
+        let (a, _) = node.call(&me, 100, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(3)), (2, V::U(0))]), &[]);
+        let (t, token) = (a.u(0), a.b(1));
+        let put = |node: &mut dyn Node, request: u64, index: u64, part: Option<(u64, u64)>, data: &[u8]| {
+            let mut f = vec![(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(index))];
+            if let Some((of, at)) = part {
+                f.push((3, V::U(of)));
+                f.push((4, V::U(at)));
+            }
+            node.call(&me, 110, &req(msg::PUT_CHUNK, request, 1, &f), data).0
+        };
+        assert_eq!(node.staged(), (1, 0));
+        // A small chunk, and one large enough to be written in steps.
+        assert_eq!(put(node, 2, 0, None, &chunk(4, 0)).error, 0);
+        assert_eq!(node.staged(), (1, 4));
+        assert_eq!(put(node, 3, 1, None, &chunk(40, 1)).error, 0);
+        assert_eq!(node.staged(), (1, 44));
+        // The same chunk staged again, shorter: counted once, at its new length.
+        assert_eq!(put(node, 4, 0, None, &chunk(2, 2)).error, 0);
+        assert_eq!(node.staged(), (1, 42));
+        // A chunk in parts is counted whole from its first part: its blocks are reserved.
+        let whole = chunk(8, 3);
+        assert_eq!(put(node, 5, 2, Some((8, 0)), &whole[..2 * 4096]).error, 0);
+        assert_eq!(node.staged(), (1, 50));
+        assert_eq!(put(node, 6, 2, Some((8, 2)), &whole[2 * 4096..]).error, 0);
+        assert_eq!(node.staged(), (1, 50));
+        // A second upload, left alone until it goes idle.
+        let (b, _) = node.call(&me, 120, &req(msg::BEGIN_PUT, 7, 1, &[(0, V::U(2)), (1, V::U(1)), (2, V::U(0))]), &[]);
+        node.call(&me, 120, &req(msg::PUT_CHUNK, 8, 1, &[(0, V::U(b.u(0))), (1, V::B(b.b(1))), (2, V::U(0))]), &chunk(3, 4));
+        assert_eq!(node.staged(), (2, 53));
+        let hashes = [sha(&chunk(2, 2)), sha(&chunk(40, 1)), sha(&whole)];
+        assert_eq!(commit(node, &me, 1, t, &token, 1, 0, &hashes, b"m").error, 0);
+        assert_eq!(node.staged(), (1, 3), "a committed upload is an object, not staged space");
+        node.tick(181);
+        assert_eq!(node.staged(), (0, 0), "an upload that went idle is dropped");
     }
 }
 
@@ -1281,6 +1331,9 @@ fn a_core_is_started_in_place() {
         }
         fn damage(&mut self, block: &[u8]) {
             self.0.damage(block)
+        }
+        fn staged(&self) -> (usize, u64) {
+            self.0.staged()
         }
         fn schedule(&mut self, s: Option<Schedule>) {
             self.0.schedule(s)

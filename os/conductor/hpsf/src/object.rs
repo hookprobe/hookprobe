@@ -510,6 +510,18 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(Some(x.hash))
     }
 
+    /// The blocks chunk `index` of `transfer` holds, staged or reserved by an upload under way ([`Fs::stage_begin`]);
+    /// 0 if there is none. What a caller that counts staged space asks before it stages the chunk again.
+    pub fn staged_len(&mut self, transfer: u32, index: u16) -> Result<u32, FsError> {
+        if !self.load(staged_key(transfer, index))? {
+            return Ok(0);
+        }
+        match partial(&self.scratch) {
+            Some(x) => Ok(x.blocks),
+            None => Ok(staged_extent(&self.scratch)?.map_or(0, |x| x.blocks)),
+        }
+    }
+
     /// The hash of chunk `index` of `transfer`, if it is staged: what an upload that resumes asks for.
     pub fn staged(&mut self, transfer: u32, index: u16) -> Result<Option<[u8; 32]>, FsError> {
         if !self.load(staged_key(transfer, index))? {
