@@ -280,9 +280,14 @@ node. A client shell uses the platform's own interfaces because the system loads
     not listed is named and left alone until the owner decides (`check --accept-gone` for the second). A
     file another device stored a newer generation of is not written over.
   - A fetched file is written beside its place and takes its name only after `Opening::finish`.
-  - What it leaves out: the namespace key is a file (key distribution is not built), nothing is deleted on
-    the node, a stopped transfer is begun again under a new key, a file is read whole into memory, and
-    two devices can pick the same number for a new object (the second is refused).
+  - `remove --name FILE` deletes one object by the name this state stored it under. It is refused when the
+    node lists the object older or not at all, and when another device has stored a newer generation. The
+    index forgets the object and keeps the root the delete answered; the state keeps the highest number
+    it has used, so a removed object's number is not given to a new file. A folder's file that is gone is
+    not removed by `push`: removing is always asked for by name.
+  - What it leaves out: the namespace key is a file (key distribution is not built), a stopped transfer is
+    begun again under a new key, a file is read whole into memory, and two devices can pick the same
+    number for a new object (the second is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
 - No platform shell exists. The platform decisions that block one are unchanged.
 

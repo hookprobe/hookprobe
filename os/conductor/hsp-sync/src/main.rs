@@ -6,6 +6,7 @@
 //! hsp-sync check --node IP:7654 --key-file F --state DIR [--accept-gone]
 //! hsp-sync push  --node IP:7654 --key-file F --state DIR --folder DIR [--chunk-kb K]
 //! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
+//! hsp-sync remove --node IP:7654 --key-file F --state DIR --name FILE
 //!                [--namespace N] [--window BLOCKS] [--wait SECONDS]
 //! ```
 //!
@@ -16,6 +17,9 @@
 //! `FOUND` lines name what the listing showed; `stale` and `gone` are for the owner, and `check --accept-gone`
 //! is the owner saying the objects not listed were deleted on purpose.
 //!
+//! `remove` deletes one file's object on the node, by the name it was stored under. A file missing from the
+//! folder is never a reason to delete: `push` leaves its object where it is.
+//!
 //! `--chunk-kb` (default 256, a multiple of 4, at most 4,096) is the sealed size of a chunk. A node bounds the
 //! chunks of one object (the kernel's bench service: 32), so the largest file is that many chunks.
 //!
@@ -24,7 +28,7 @@
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{key_file, OsEntropy, Shell, Udp, WINDOW_MAX};
-use hsp_sync::{check, init, pull, push, Checked, Config};
+use hsp_sync::{check, init, pull, push, remove, Checked, Config};
 use htp_noise::entropy::EntropySource;
 use htp_noise::ResponderPub;
 use std::net::SocketAddr;
@@ -44,8 +48,8 @@ fn checked(c: &Checked) {
 
 /// Whether everything asked for was done.
 fn main_inner(argv: &[String]) -> Result<bool, String> {
-    let Some((command, rest)) = argv.split_first() else { return Err("a command is needed: init, check, push or pull".into()) };
-    let (mut node, mut key, mut state, mut folder, mut to) = (None, None, None, None, None);
+    let Some((command, rest)) = argv.split_first() else { return Err("a command is needed: init, check, push, pull or remove".into()) };
+    let (mut node, mut key, mut state, mut folder, mut to, mut name) = (None, None, None, None, None, None);
     let (mut namespace, mut window, mut chunk_kb, mut wait_s, mut accept_gone) = (1u8, 16u32, 256u64, 20i64, false);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -57,6 +61,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--state" => state = Some(PathBuf::from(val()?)),
             "--folder" => folder = Some(PathBuf::from(val()?)),
             "--to" => to = Some(PathBuf::from(val()?)),
+            "--name" => name = Some(val()?),
             "--namespace" => namespace = u8::try_from(num(val()?)?).map_err(|_| "--namespace is 0 to 255")?,
             "--window" => window = u32::try_from(num(val()?)?).map_err(|_| "--window is too large")?,
             "--chunk-kb" => chunk_kb = num(val()?)?,
@@ -116,7 +121,13 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("PULL {} written, {} refused", p.files.len(), p.refused.len());
             Ok(p.refused.is_empty() && p.checked.open() == 0)
         }
-        _ => Err(format!("unknown command {command}: init, check, push or pull")),
+        "remove" => {
+            let name = name.ok_or("--name FILE is needed")?;
+            let (object, generation) = remove(&mut shell, &cfg, &name)?;
+            println!("REMOVED {name}: object {object}, generation {generation}");
+            Ok(true)
+        }
+        _ => Err(format!("unknown command {command}: init, check, push, pull or remove")),
     }
 }
 
