@@ -45,6 +45,9 @@ fn checked(c: &Checked) {
             Finding::Gone { object, known } => println!("FOUND gone: object {object} is not listed, and this device holds generation {known}"),
         }
     }
+    if c.withheld > 0 {
+        println!("FOUND checkpoints: the node serves {} member(s)' checkpoints older than this device read them, or not at all: written over, or an older state of its disk. `repair` puts them back", c.withheld);
+    }
     if let Some((seen, answered)) = c.behind {
         println!("FOUND behind: a member signed that it saw root generation {seen}, and the node answers {answered}: an older state of its disk");
     }

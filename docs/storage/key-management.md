@@ -171,8 +171,13 @@ writes; the other devices would read a file it stores under an old epoch's key.
 
 **Limits.** Every member may add and revoke; there is no owner apart from the members. A device on first
 contact has nothing to compare the roster with: it checks that the chain is whole, is for the node it paired
-with, and names itself. The node can serve an older set of checkpoints; a device does not yet keep the
-checkpoints it has read. Keys are in
+with, and names itself. A device keeps the checkpoints it has read (`hsp-sync`, the state's `marks`,
+2026-12-25): for every member the one that names the newest root generation, from the node or from its own
+copy. So a node that once showed a device that it is behind what a member stored cannot take that back by
+serving older checkpoints or none; `check` then also says how many members' checkpoints are served older than
+they were read, and `repair`, or the next run that stores, puts them back. What this does not cover: a device
+that never read the newer checkpoint, and a member that signs a root generation far ahead (every device that
+reads it is told the node is behind until that member is revoked; only a member can). Keys are in
 a file, not a platform key store. No interoperability test against a second HPKE implementation (section 8).
 No cryptographic review.
 
