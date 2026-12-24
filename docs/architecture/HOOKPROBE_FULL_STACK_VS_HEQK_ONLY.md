@@ -1,7 +1,15 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Full Stack and HEQK Only: two profiles of one system
 
-**Status:** proposal for review, 2026-12-24. Nothing here is decided. Baseline: `main` at `dbe43b8`.
+**Status:** proposal for review, 2026-12-24. Baseline: `main` at `dbe43b8`.
+
+> **Update 2026-12-24.** The operator has since decided the naming and the mechanism (DEC-01): the two deployment
+> profiles are `heqk-only` and `hookprobe-full`, on one image and build lineage, selected by signed, versioned
+> capability manifests ([`adr-proposals/RATIFICATION_2026-12-24.md`](adr-proposals/RATIFICATION_2026-12-24.md)).
+> Read "core profile" below as `heqk-only` and "full profile" as `hookprobe-full`. The capability and dependency
+> matrix, the gaps and the first build-and-boot results are in
+> [`PROFILE_CAPABILITY_MATRIX.md`](PROFILE_CAPABILITY_MATRIX.md).
+
 Proof levels P0 to P4 are defined in
 [`../hardware/HARDWARE_CAPABILITY_ASSESSMENT.md`](../hardware/HARDWARE_CAPABILITY_ASSESSMENT.md).
 

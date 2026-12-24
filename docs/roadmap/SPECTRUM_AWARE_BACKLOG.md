@@ -21,8 +21,8 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 
 | ID | Item | Depends on | Acceptance (measurable) | V1 | V2 | V3 | Start |
 |---|---|---|---|---|---|---|---|
-| P-1 | Core profile feature list and CI build | ADR draft 0090 | Image builds with no RF, graph, conductor or mesh crate linked; symbol check in CI | Build check | Boots to the core marker set | Core image passes the CM5 metal gate | now |
-| P-2 | Measure the core profile's RAM and image size | P-1 | Figures recorded with method | — | QEMU figure | CM5 figure | now |
+| P-1 | `heqk-only` feature list, manifest and CI build (first local result: [`PROFILE_CAPABILITY_MATRIX.md`](../architecture/PROFILE_CAPABILITY_MATRIX.md) section 8) | ADR draft 0090 | Image builds with no RF, graph, conductor or mesh crate linked; symbol check in CI | Build check | Boots to the core marker set | Core image passes the CM5 metal gate | now |
+| P-2 | Measure the `heqk-only` profile's RAM and image size | P-1 | Figures recorded with method | — | QEMU figure | CM5 figure | now |
 | R0-1 | Keep Bluetooth advertising payload in the scan path | — | Payload bytes delivered to an EL0 consumer; bounded ring; loss counter | Unit test on recorded HCI events | QEMU with injected events | CM5 scan shows payloads | now |
 | R0-2 | Remote ID message parser (isolated, no allocation) | R0-1; counsel for storage of fields | Parses valid messages; rejects invalid, truncated and malformed without panic | Unit tests + fuzz target with a seed corpus | QEMU injection | CM5 with a compliant test source | now (parse only) |
 | R0-3 | Wi-Fi scan-result element tap for Remote ID beacons | Confirmation that the vendor element is present in firmware scan results | Element extracted when present; absent case counted | Unit test on recorded scan replies | QEMU | CM5 with a test beacon | now |
