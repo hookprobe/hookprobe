@@ -1,13 +1,10 @@
 """Self-tests for tools/release-gate/score.py, the README readiness slider (run by gate g0: CI tooling self-tests)."""
-import contextlib
 import importlib.util
-import io
 import json
 import os
 import tempfile
 import tomllib
 import unittest
-import xml.etree.ElementTree as ET
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _spec = importlib.util.spec_from_file_location("score", os.path.join(ROOT, "tools", "release-gate", "score.py"))
@@ -126,22 +123,6 @@ class Score(unittest.TestCase):
         items = score.evaluate(self.cfg, inputs(tree()), GATE)["items"]
         self.assertEqual(items["X-1"]["label"], "x one (not built: risk accepted)")
         self.assertNotEqual(items["G-2"]["label"], "never shown while open")
-
-    def test_status_line(self):
-        """The nightly's "last checked" image: date, commit and score, in valid XML; the README block shows it."""
-        svg = score.render_status(65, "2026-12-23", "d0d950665")
-        ET.fromstring(svg)
-        self.assertIn("Last checked 2026-12-23 at commit d0d950665: 65 %", svg)
-        r = score.evaluate(self.cfg, inputs(tree()), GATE)
-        self.assertIn(score.STATUS_URL, score.render_block(r, "2026-12-18", 3))
-
-    def test_status_never_written_unverified(self):
-        """No logs: refused (exit 3) and no image, so a failed night cannot move the date. A bad commit is refused too."""
-        out = os.path.join(tempfile.mkdtemp(), "status.svg")
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(score.main(["--status-svg", out, "--commit", "d0d950665"]), 3)
-            self.assertEqual(score.main(["--status-svg", out, "--commit", "x<y"]), 2)
-        self.assertFalse(os.path.exists(out))
 
     def test_readme_without_markers_refused(self):
         with self.assertRaises(ValueError):

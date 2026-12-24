@@ -37,8 +37,6 @@
   <img src="docs/assets/readiness-slider.svg" alt="Production readiness 72 %: ✓ Bring-Up → ✓ Datapath → ✓ Security / IPS → ▶ Hardening → Production" width="880"/>
 </p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/hookprobe/hookprobe/readiness-status/status.svg" alt="Date, commit and score of the last nightly check" width="440"/></p>
-
 <p align="center"><code>██████████████▍░░░░░ 72 %</code> · score last changed 2026-12-24 · recomputed every night from the 37-item release gate
 (<a href="tools/release-gate/score.toml"><code>tools/release-gate</code></a>) ·
 <a href="docs/design/heqk-readiness-2026-12-16.md">how the number is made</a></p>
