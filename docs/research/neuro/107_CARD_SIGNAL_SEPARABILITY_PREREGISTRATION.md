@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
 
-Status: **pre-registered 2026-12-24** for class L on the Wednesday capture (§4, amendment 1 in §9, script pinned
-in §9). Nothing has been run but the header check of §4a (one look at column names). The look needs this doc
-merged and the operator's go. Operator's go for the work, typed to Neuro on 2026-12-24 after three options were
+Status: **look run 2026-12-24: STOPPED at the boundary step, no figure.** The capture shows no flow from a
+published attacker as a local device, so no class L card exists on the harmful side and neither stage was scored
+(§9, "The look"). Not SIGNAL, not NO SIGNAL. G1 stays open. The Wednesday capture is spent for class L. Operator's go for the work, typed to Neuro on 2026-12-24 after three options were
 laid out (a new card
 signal, a fine-tune at another size, leave as is): "New card signal".
 
@@ -306,6 +306,31 @@ The external disk had dropped off USB four times that day; the operator moved it
   drop and restarts only on the operator's word, and the record then says "interrupted by a disk drop at T,
   restarted".
 - Stage 1's output hash is committed to this doc's branch before stage 2 is run.
+
+**The look (2026-12-24, one window, 14:43:02Z to 15:02:00Z).**
+- **Hash first:** `pcap.zip: OK` against its sums file, 14:26:49Z to 14:42:48Z. Script on main at its pin.
+- **`extract`:** 450 members, 449 read as captures, 1 skipped (not a classic pcap; its name not printed), every
+  member's CRC correct; 87,783,014 frames, 48,558,053,078 bytes unzipped. The disk held.
+- **Flows kept:** 20. That is every TCP flow in the day from a private source to a login port, after the rules of
+  §4. Flow table SHA-256 `2902848febc5fe6d09026fc4b375d7bcd07fd409c4efb0ff9ba9bed7239cbec6` (cache only).
+- **`stage1`:** stopped, as §4 says it must: "an attacker has no flow to the victim from a private source (run 1:
+  0, run 2: 0)". Output SHA-256 `c8b86510f010018fd25cac0e27324dfd2c74a604f82882b03c1032991c3d1eda`. No boundary,
+  no card, no threshold.
+- **`stage2`:** not run. There is nothing to freeze.
+
+**What it means.** The capture was taken on the victim's side of the laboratory. The attack arrives from outside,
+so its source is not a local device, and a class L card is about a local device's own flows. With 20 such flows
+in the whole day there is also no harmless class L card. The test of §6 cannot be made on this capture. It says
+nothing for or against facts A, B and C.
+
+**Neuro's mistake, stated.** Doc 97 already records that this dataset's Thursday capture shows the attacker by its
+public address. Neuro wrote the label rule to accept either address form and the stop for this case, but did not
+draw the conclusion before asking for the capture and the look: that the stop was the likely end. The day is
+now spent for class L and nothing was learned from it.
+
+**What the look did not read.** Flows to a local login port from outside (the attack as the victim sees it) were
+not kept: `extract` drops every flow whose source is not private. Nothing is known here about them. A test on
+that side would be a new pre-registration and a second look at this capture, to be disclosed as such.
 
 **The day's attack schedule, pinned before any look (2026-12-24).** Transcribed by the intel-data session from the
 dataset's page (`https://www.unb.ca/cic/datasets/ids-2018.html`, Table 2), cells verbatim; SHA-256 of the cells
