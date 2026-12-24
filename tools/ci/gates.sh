@@ -127,6 +127,9 @@ gate_g1() {
   # The Conductor workspace (ADR 0071): its own pinned toolchain (os/conductor/rust-toolchain.toml), host target. Its drift
   # gates read Neuro's Python sources in tools/neuro-research, so a Neuro change the mirror has not followed fails here.
   step "host tests: heqk Conductor (os/conductor)" bash -c "cd os/conductor && CARGO_TARGET_DIR=$(tdir conductor) cargo test --workspace --release --locked --target $HOST_TRIPLE"
+  # Receive-only RF sensing decision cores (os/rf): Remote ID and DJI DroneID parsers, the ExpressLRS burst-list
+  # detector, and the evidence hand-off type. no_std, no dependencies, not wired into the kernel; host tests only.
+  step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) cargo +stable test --workspace --release --locked --target $HOST_TRIPLE"
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then
     step "host tests: browser flasher (WebUSB rpiboot, node --test)" bash -c "node --test tools/flash/web/test/*.test.mjs"
