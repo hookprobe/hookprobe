@@ -33,6 +33,26 @@ This page is only how HookProbe OS sees the board. Facts and procedures:
 | USB-A, lower socket | DWC3 DRD1 (host: `USB2/3_HOST1`) | xHCI (planned, radio plan M1) | USB devices |
 | USB-C | VBUS + CC only (FUSB302 PD), **no USB data lines**, schematic p16 | none | **power only**: PD 9/20 V or plain DC 6–20 V |
 
+## What the bench unit actually has (checked on the board, 2026-12-24)
+
+| Part | Fact | Consequence |
+|---|---|---|
+| RAM | 4 GB = the **LPDDR4X** variant | the firmware build derates DDR to FriendlyElec's 1866 MHz (`tools/build/m5-firmware-build.sh`) |
+| SPI-NOR | **fitted**: Winbond W25Q128FW, 16 MiB, 1.8 V | the SPI first-stage plan holds |
+| NVMe | Verbatim Vi3000 512 GB (controller `1e4b:1202`), link trained at **Gen2 ×1** (5.0 GT/s); GPT + one ext4 partition `m5-data`, 469 GB usable | the data volume; the BootROM cannot boot from it |
+| Wi-Fi/BT module (E-key) | FriendlyElec's own **AC200 = Realtek RTL8822CS** (SDIO `0x024c:0xc822`), SDR104 at 198 MHz on the SDIO controller `2a320000`; BT on UART5 (`hci_uart`, RTL8822CS firmware) | see below |
+
+**The RTL8822CS module as shipped** (vendor kernel 6.1, out-of-tree `rtl88x2cs` driver, `iw phy phy0 info`):
+- 2×2 802.11ac: HT20/40 on 2.4 GHz, VHT80 on 5 GHz (no 160 MHz, no Wi-Fi 6), MCS 0–9, 867 Mb/s PHY rate.
+- Modes: managed, **AP**, IBSS, P2P. Combinations: up to 2 interfaces, at most 1 AP/GO, **one channel**.
+  SAE (WPA3) is supported.
+- **No monitor mode is exposed** by this driver, so it cannot be the receive-only wireless sensor in this form.
+- The driver manages its own regulatory domain and starts on world (`00`): 5 GHz is passive-scan / no-IR until a
+  country is set.
+- heqk has **no driver for this chip family**. ADR 0064 A1 D-M5-2 picked a BCM43456-class SDIO module (Radxa A2)
+  because it reuses heqk's existing CYW stack. This module is useful on the bench as a known-good SDIO reference
+  (bus timing, power sequencing, BT UART), not as the heqk radio.
+
 ## Capabilities the board would grant (once each driver passes its metal gate)
 
 Granted from the Platform Manifest, never from the board name. Everything starts absent.
