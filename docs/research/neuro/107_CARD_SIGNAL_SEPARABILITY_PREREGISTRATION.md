@@ -191,6 +191,19 @@ at 11:25Z and got the same). Read-only, on the external disk. Not opened; no lin
 **The operator's go for §4a** (typed to Neuro, 2026-12-24): "Go, header only". The check runs after this doc and
 the seal record are merged, which is the intel-data session's condition for recording the look.
 
+**The header check, run once (2026-12-24 11:29:51Z).** Both this doc (#2801) and the seal record (#2803) were merged
+first. The script on main hashed to its pin, and the file to `acff8bc6…8147`, immediately before the run. Output,
+whole: `columns: 80`, then these names in order:
+
+> Dst Port, Protocol, Timestamp, Flow Duration, Tot Fwd Pkts, Tot Bwd Pkts, TotLen Fwd Pkts, TotLen Bwd Pkts, Fwd Pkt Len Max, Fwd Pkt Len Min, Fwd Pkt Len Mean, Fwd Pkt Len Std, Bwd Pkt Len Max, Bwd Pkt Len Min, Bwd Pkt Len Mean, Bwd Pkt Len Std, Flow Byts/s, Flow Pkts/s, Flow IAT Mean, Flow IAT Std, Flow IAT Max, Flow IAT Min, Fwd IAT Tot, Fwd IAT Mean, Fwd IAT Std, Fwd IAT Max, Fwd IAT Min, Bwd IAT Tot, Bwd IAT Mean, Bwd IAT Std, Bwd IAT Max, Bwd IAT Min, Fwd PSH Flags, Bwd PSH Flags, Fwd URG Flags, Bwd URG Flags, Fwd Header Len, Bwd Header Len, Fwd Pkts/s, Bwd Pkts/s, Pkt Len Min, Pkt Len Max, Pkt Len Mean, Pkt Len Std, Pkt Len Var, FIN Flag Cnt, SYN Flag Cnt, RST Flag Cnt, PSH Flag Cnt, ACK Flag Cnt, URG Flag Cnt, CWE Flag Count, ECE Flag Cnt, Down/Up Ratio, Pkt Size Avg, Fwd Seg Size Avg, Bwd Seg Size Avg, Fwd Byts/b Avg, Fwd Pkts/b Avg, Fwd Blk Rate Avg, Bwd Byts/b Avg, Bwd Pkts/b Avg, Bwd Blk Rate Avg, Subflow Fwd Pkts, Subflow Fwd Byts, Subflow Bwd Pkts, Subflow Bwd Byts, Init Fwd Win Byts, Init Bwd Win Byts, Fwd Act Data Pkts, Fwd Seg Size Min, Active Mean, Active Std, Active Max, Active Min, Idle Mean, Idle Std, Idle Max, Idle Min, Label
+
+- **There is no source address and no destination address.** The only endpoint field is `Dst Port`.
+- **As registered in §4a:** no card can be built from this CSV. It is read no further by this doc; its rows are
+  unread and stay sealed. Stage 2 needs the capture of the same day (39,913,353,098 bytes zipped), which is a new
+  approval by the operator.
+- The CSV would still serve as the label source beside the capture (`Timestamp`, `Dst Port`, `Label`), if §4 says so
+  before the look.
+
 **The Conductor's answer (2026-12-24, before any look).**
 - A, D and E can be mirrored in integers at little cost. E's two values are new inputs to the window, not derivable
   from flows.
