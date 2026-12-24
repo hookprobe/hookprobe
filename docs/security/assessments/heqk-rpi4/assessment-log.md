@@ -17,3 +17,5 @@ Times are UTC. Every action on the bench is listed, including ones whose results
 | ~21:25 | SA | Rule 126 / SNI review | source | F-09 confirmed (64-character head kept, suffix lost); H-10 raised (multi-segment ClientHello) |
 | ~21:35 | SA | Shield parse review (N7) | source | F-10 (fragments, split/pipelined TCP); pointer/QDCOUNT/opcode forms judged not practical (resolvers reject them) |
 | ~21:45 | SA | Wired eth1 / lease ownership review (N4) | source | F-11 |
+| ~21:50 | REV | Read-only review of the kernel session's draft fixes for F-01 (`~/wt-mbox`) and F-03/F-04 (`~/wt-devpol`) | source | Both look right; remarks sent (OTP words linger in HBoot's buffer, TCP/53 to the AP in quarantine, remote-IP holds have no IPv6 counterpart) |
+| ~21:55 | SA-03 | Synthetic model of ClientHello segmentation for H-10 | dev host, offline | SNI outside segment 1 in about 43–47% of Chrome-like post-quantum orders |

@@ -11,3 +11,5 @@ not in this public repository. This index lets anyone holding the archive check 
 | `sa01-nat-cluster.txt` | `36d8f0e6eab3fa31b976e971ad79a44417dc2ab4958cffd329abce973f868b6a` | 2026-12-24 | SA-01 | dev host (offline model) | `8aa47b83f` | Python 3.12 | Source analysis |
 | `pcg_recover.c` | `de385895f704d070e7417a66bc0f0b5d2a0376397912b3dd2dc110562ea65a81` | 2026-12-24 | SA-02 | dev host (offline model) | smoltcp 0.13.1 | gcc -O2 | Source analysis |
 | `sa02-pcg-recover.txt` | `eec58c937168e4f0eb9e88a70d86f60aed360a02d77b3ee3a3cd8bc72e0d2262` | 2026-12-24 | SA-02 | dev host (offline model) | smoltcp 0.13.1 | gcc -O2 | Source analysis |
+| `h10_model.py` | `34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6` | 2026-12-24 | SA-03 | dev host (synthetic model) | `8aa47b83f` | Python 3.12 | Source analysis |
+| `sa03-h10-model.txt` | `ca042a61c80ca77420736dd2eb3107481c3a62728979164e75fe8245a48b87b0` | 2026-12-24 | SA-03 | dev host (synthetic model) | `8aa47b83f` | Python 3.12 | Source analysis |

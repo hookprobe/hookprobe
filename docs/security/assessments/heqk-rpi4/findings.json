@@ -318,14 +318,18 @@
     {
       "id": "HQ-RPI4-H10",
       "title": "Rule 126 never sees the SNI when a ClientHello spans two TCP segments",
-      "confidence": "Strong indication (source; prevalence unmeasured)",
+      "confidence": "Strong indication (synthetic model: SNI outside the first 1460-byte segment in about 43-47% of Chrome-like post-quantum ClientHello orders); real-browser confirmation pending",
       "locations": [
         "os/kernel/kernel/src/packet.rs (one segment per call to ja4::observe_dev)",
         "os/kernel/kernel/src/tlshello.rs:137-142 (the extension walk stops at the segment end)"
       ],
       "question": "Post-quantum ClientHellos (X25519MLKEM768 key share of about 1.2 KB) exceed the 1460-byte MSS, and browsers randomize extension order, so the SNI extension often lands in the second segment, which is never parsed. What share of real browser connections escape rule 126 this way?",
       "validation": "Host test replaying recorded browser ClientHellos (Chrome, Firefox, Safari) segmented at MSS 1460; count hellos where the SNI is missed.",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "evidence": [
+        "sa03-h10-model.txt",
+        "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
+      ]
     }
   ],
   "pending_hypotheses": [
