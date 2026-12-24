@@ -39,6 +39,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "iq-spectrum"
+version = "0.0.26"
+dependencies = [
+ "burst-extract",
+ "elrs-detector",
+ "rf-evidence",
+ "spectrum-ingest",
+]
+
+[[package]]
 name = "remoteid-decoder"
 version = "0.0.26"
 dependencies = [

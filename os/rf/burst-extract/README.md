@@ -5,8 +5,9 @@ Turns a stream of power spectra into a list of bursts — when each one started,
 frequency, how long it lasted and how wide it was — by energy detection. See the workspace
 [README](../README.md) for scope, verification status and boundaries.
 
-This is the software half of the Layer-3 front end. The radio half (sampling and the FFT
-that produce the spectra) is hardware and is not here.
+This is the software half of the Layer-3 front end. The spectra come from a radio's sampler
+and a Fourier transform; `iq-spectrum` is a software model of that transform, and the
+real-time version is hardware and is not here.
 
 ```text
 antenna → sampling and FFT → power spectra → burst-extract → burst list → detectors
