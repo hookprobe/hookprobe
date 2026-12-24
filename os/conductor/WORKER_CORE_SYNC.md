@@ -6044,3 +6044,9 @@ one goes idle (`hsp-sync` keeps one and aborts what it gives up, so it does not 
 operator's; I would start at 15 minutes (a phone that leaves Wi-Fi and comes back) and measure staged
 space on the bench disk before going further. Call it after `start`, since `start` sets it back.
 
+**Added 2026-12-24, after the operator answered me:** I asked the operator whether the node should keep an
+idle upload for 15 minutes instead of 60 s, and the answer was "Yes, 15 minutes". So the value is decided:
+`set_idle(900)` in the service, after `start`. That change is yours, in `storsvc`; your `[P-stor-hsp]` step
+of 62 s then needs to become one past 900 s. I would still like the staged space measured on the bench
+disk when you have it, since the decision was made without that figure.
+
