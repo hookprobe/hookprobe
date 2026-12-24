@@ -9,8 +9,10 @@ scope, verification status and boundaries.
 |---|---|---|
 | `hci` | An HCI LE Meta event (legacy or extended advertising report) | Each report's address, RSSI, PHY, advertising set and data; `ExtAssembler` joins a fragmented extended report |
 | `escan` | A Broadcom FullMAC scan result (`brcmf_escan_result_le`) | The BSS's BSSID, chanspec, RSSI and information elements |
+| `nan` | A Wi-Fi NAN service discovery frame (an action frame) | The sender and the Remote ID service info |
 | `track` | Remote ID payloads keyed by transmitter | One merged `RfEvidence` per transmitter, in a fixed-size table |
-| `Ingest` | Either kind of event | Calls back with the merged track |
+| `Ingest` | Any of these events | Calls back with the merged track |
+| `replay` (feature `replay`) | — | A fixed sequence of 13 made-up events with the track each must yield, for a bench row |
 
 A legacy Bluetooth advertisement carries one 25-byte Remote ID message, so the identifier and
 the position arrive in separate advertisements. `track` joins them: the newest value wins, a
@@ -82,6 +84,7 @@ order they arrived. It keeps no reference to the buffer after the call returns.
 |---|---|---|
 | Bluetooth | `on_hci_event(event, rx_time_us, sink)` | One HCI event, starting at the event code: `0x3E`, parameter length, subevent, report count, then the reports. No packet-type byte in front. At most 257 bytes. The reports of one event stay together, as the controller batched them |
 | Wi-Fi | `on_escan_result(result, rx_time_us, sink)` | One `brcmf_escan_result_le`: the payload of a partial scan-result event after the event header. Only the bytes that were received. The first BSS of a result is read |
+| Wi-Fi NAN | `on_nan_action_frame(frame, rx_time_us, sink)` | One received management frame, 24-byte header first, no radio header in front. Or `on_nan_action_body(sa, body, …)` if the driver gets the sender and the action body apart. **No heqk driver delivers these today** |
 
 - **Order matters for Bluetooth.** Fragments are joined across events, so events must come
   in the controller's order and none may be skipped silently. If the queue between driver
@@ -99,6 +102,23 @@ order they arrived. It keeps no reference to the buffer after the call returns.
   with a nine-message pack took about 70 ns per event. That is a laptop figure and says
   nothing about the CM5; it has to be measured there before a queue is sized from it.
 
+## Replaying before a radio is involved
+
+With the `replay` feature the crate carries `replay::STEPS`: 13 events for the three entry
+points, each with its time and the tracks it must yield, and `replay::run`, which feeds
+them to an `Ingest` and reports the first step that differs. It covers a legacy identifier
+and position joined into one track, a fragmented long-range message pack with a whole
+report from another sender between its fragments, two authentication pages, a truncated
+advertisement, a beacon, a NAN frame, and six events that must yield nothing.
+
+A bench row can push the same bytes through the path from driver to ingest and compare. A
+lost event, two events out of order, a table too small and one flipped bit are each
+noticed; the crate's tests check that.
+
+**The bytes are made up**, built from the layouts by the test builders, and a test fails
+if the constants drift from what the builders give. Passing the replay shows that bytes
+arrive whole and in order. It says nothing about a real controller, chip or aircraft.
+
 ## What a Wi-Fi scan does and does not receive
 
 - **Beacon transport: a passive scan is enough.** The Remote ID payload is in a
@@ -114,9 +134,13 @@ order they arrived. It keeps no reference to the buffer after the call returns.
   frame (category `0x04`, action `0x09`, type `0x13`), not a beacon. A scan result lists
   access points from beacons and probe responses. Receiving NAN needs the chip to hand up
   received action frames while tuned to channel 6 or 149. Whether the CYW43455 firmware
-  can do that in a mode heqk uses is not known here, and the walk from the action frame to
-  the service info is not built (`remoteid-decoder` reads the service info once located).
+  can do that in a mode heqk uses is not known here. The reading is built (`nan`): it
+  checks that the frame is an action frame to the NAN network address, walks the
+  attributes to the Remote ID service descriptor and hands its service info to the
+  decoder. It accepts only the service-control value the reference library sends
+  (`0x10`); with other values the descriptor may hold more fields, whose layout is not in
+  the source it was written from.
 
-Source for the last two: `opendroneid-core-c` (Apache-2.0), `README.md` comparison table
-and `libopendroneid/wifi.c`, read 2026-12-24. Not checked against the ASTM or ASD-STAN
-texts.
+Source for the last two: `opendroneid-core-c` (Apache-2.0), `README.md` comparison table,
+`libopendroneid/odid_wifi.h` and `libopendroneid/wifi.c`, read 2026-12-24. No code from it
+is here. Not checked against the ASTM, ASD-STAN or Wi-Fi Aware texts.

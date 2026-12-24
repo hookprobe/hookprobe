@@ -10,8 +10,8 @@
 //!
 //! ```text
 //! HCI LE Meta event ──► hci::le_reports ──► hci::ExtAssembler ─┐
-//!                                                              ├─► remoteid-decoder ─► track::Reassembler ─► RfEvidence
-//! escan result event ─► escan::bss_from_escan_result ─► IEs ──┘
+//! escan result event ─► escan::bss_from_escan_result ─► IEs ──┼─► remoteid-decoder ─► track::Reassembler ─► RfEvidence
+//! NAN action frame ───► nan::service_info ────────────────────┘
 //! ```
 //!
 //! The byte layouts are the ones heqk's own CYW43455 drivers already read on CM5
@@ -30,12 +30,16 @@
 //! - The pages of a multi-page Authentication message are joined per transmitter and
 //!   **never verified**; see [`track`].
 //! - Wi-Fi NAN Remote ID is carried in action frames, which a scan result does not
-//!   deliver; only the beacon transport is reachable this way.
+//!   deliver. [`nan`] reads such a frame, but no heqk driver receives one today, and
+//!   whether the CYW43455 firmware can hand them up is not known here.
 //!
 //! `no_std`, no heap, no floating point.
 
 pub mod escan;
 pub mod hci;
+pub mod nan;
+#[cfg(any(test, feature = "replay"))]
+pub mod replay;
 pub mod track;
 
 pub use escan::Bss;
@@ -57,6 +61,12 @@ pub fn remote_id_from_adv<'a>(report: &AdvReport<'a>) -> Option<Framed<'a>> {
 /// The Remote ID payload of one scanned BSS, if its elements carry one.
 pub fn remote_id_from_bss<'a>(bss: &Bss<'a>) -> Option<Framed<'a>> {
     remoteid_decoder::from_wifi_beacon_ies(bss.ies)
+}
+
+/// The Remote ID payload of the body of one NAN service discovery frame (from the
+/// category byte on), if it carries one.
+pub fn remote_id_from_nan_body(body: &[u8]) -> Option<Framed<'_>> {
+    remoteid_decoder::from_nan_service_info(nan::service_info(body)?)
 }
 
 /// One sensor's Layer-1 front end: feed it scan events, get merged tracks.
@@ -131,6 +141,31 @@ impl<const N: usize> Ingest<N> {
         let Some(bss) = escan::bss_from_escan_result(escan_result) else { return 0 };
         let Some(framed) = remote_id_from_bss(&bss) else { return 0 };
         let key = TransmitterKey { transport: Transport::WifiBeacon, addr: bss.bssid };
+        match self.table.ingest(key, framed.payload, provenance) {
+            Some(track) => {
+                sink(&track);
+                1
+            }
+            None => 0,
+        }
+    }
+
+    /// Feed one received management frame, header first (as in [`nan::action_frame`]).
+    /// `sink` is called if it is a NAN service discovery frame that carried Remote ID.
+    /// Returns 1 if it did, otherwise 0. No heqk driver delivers such frames today.
+    pub fn on_nan_action_frame(&mut self, frame: &[u8], rx_time_us: u64, sink: impl FnMut(&Track)) -> usize {
+        match nan::action_frame(frame) {
+            Some(f) => self.on_nan_action_body(f.sa, f.body, rx_time_us, sink),
+            None => 0,
+        }
+    }
+
+    /// The same for a driver that delivers the sender's address and the action body
+    /// (from the category byte on) apart from the header.
+    pub fn on_nan_action_body(&mut self, sa: [u8; 6], body: &[u8], rx_time_us: u64, mut sink: impl FnMut(&Track)) -> usize {
+        let provenance = self.provenance(rx_time_us);
+        let Some(framed) = remote_id_from_nan_body(body) else { return 0 };
+        let key = TransmitterKey { transport: Transport::WifiNan, addr: sa };
         match self.table.ingest(key, framed.payload, provenance) {
             Some(track) => {
                 sink(&track);
@@ -565,6 +600,267 @@ mod tests {
         assert_eq!(table.auth(&bt(A)).unwrap().data().unwrap(), &sig(40)[..]);
     }
 
+    // ---- Wi-Fi NAN ----
+
+    const NAN_CLUSTER: [u8; 6] = [0x50, 0x6F, 0x9A, 0x01, 0x00, 0xFF];
+
+    fn nan_attr(id: u8, body: &[u8]) -> Vec<u8> {
+        let mut a = vec![id];
+        a.extend_from_slice(&(body.len() as u16).to_le_bytes());
+        a.extend_from_slice(body);
+        a
+    }
+
+    /// A service descriptor attribute for `service_id` carrying `info`.
+    fn nan_descriptor(service_id: [u8; 6], control: u8, info: &[u8]) -> Vec<u8> {
+        let mut d = service_id.to_vec();
+        d.extend_from_slice(&[0x01, 0x00, control, info.len() as u8]); // instance, requestor, control, info length
+        d.extend_from_slice(info);
+        nan_attr(nan::ATTR_SERVICE_DESCRIPTOR, &d)
+    }
+
+    fn nan_body(attrs: &[Vec<u8>]) -> Vec<u8> {
+        let mut b = vec![0x04, 0x09, 0x50, 0x6F, 0x9A, 0x13];
+        for a in attrs {
+            b.extend_from_slice(a);
+        }
+        b
+    }
+
+    fn mgmt_frame(frame_control: u16, da: [u8; 6], sa: [u8; 6], body: &[u8]) -> Vec<u8> {
+        let mut f = frame_control.to_le_bytes().to_vec();
+        f.extend_from_slice(&[0, 0]); // duration
+        f.extend_from_slice(&da);
+        f.extend_from_slice(&sa);
+        f.extend_from_slice(&NAN_CLUSTER);
+        f.extend_from_slice(&[0, 0]); // sequence control
+        assert_eq!(f.len(), nan::MGMT_HEADER);
+        f.extend_from_slice(body);
+        f
+    }
+
+    /// The frame as the reference library builds it: the service descriptor, then the
+    /// descriptor extension.
+    fn nan_frame(sa: [u8; 6], counter: u8, pack: &[u8]) -> Vec<u8> {
+        let mut info = vec![counter];
+        info.extend_from_slice(pack);
+        let extension = nan_attr(0x0E, &[0x01, 0x00, 0x02, counter]);
+        let body = nan_body(&[nan_descriptor(remoteid_decoder::NAN_SERVICE_ID, nan::SERVICE_CONTROL, &info), extension]);
+        mgmt_frame(nan::FC_MGMT_ACTION, nan::NAN_NETWORK_ADDR, sa, &body)
+    }
+
+    #[test]
+    fn a_nan_service_discovery_frame_becomes_a_track() {
+        let p = pack(&[basic_id(b"NAN-SN"), location(444_268_000, 261_025_000)]);
+        let frame = nan_frame(A, 9, &p);
+        let f = nan::action_frame(&frame).unwrap();
+        assert_eq!(f.sa, A);
+        let info = nan::service_info(f.body).unwrap();
+        assert_eq!((info[0], &info[1..]), (9, &p[..]));
+        assert_eq!(remote_id_from_nan_body(f.body).unwrap().counter, 9);
+
+        let mut ingest: Ingest<4> = Ingest::new(42, 1_000, 10_000_000);
+        let mut got = None;
+        assert_eq!(ingest.on_nan_action_frame(&frame, 5_000, |t| got = Some(*t)), 1);
+        let t = got.unwrap();
+        assert_eq!(t.evidence.aircraft_id.unwrap().as_bytes(), b"NAN-SN");
+        assert_eq!(t.evidence.drone_position, Some(GeoE7 { lat_e7: 444_268_000, lon_e7: 261_025_000 }));
+        assert!(!t.evidence.integrity_verified);
+
+        // a driver that hands over the sender and the body apart reaches the same entry
+        assert_eq!(ingest.on_nan_action_body(A, f.body, 6_000, |t| assert_eq!(t.frames, 2)), 1);
+        // the same address on another transport is another entry
+        let ies = beacon_ies(1, &p);
+        let er = escan_result(1, &bss_info(109, A, 0x1006, -60, &ies));
+        assert_eq!(ingest.on_escan_result(&er, 7_000, |t| assert_eq!(t.frames, 1)), 1);
+        assert_eq!(ingest.tracked(), 2);
+    }
+
+    #[test]
+    fn the_service_descriptor_is_found_wherever_it_stands() {
+        let p = pack(&[basic_id(b"NAN-2")]);
+        let mut info = vec![3];
+        info.extend_from_slice(&p);
+        let ours = nan_descriptor(remoteid_decoder::NAN_SERVICE_ID, nan::SERVICE_CONTROL, &info);
+        let other_service = nan_descriptor([1, 2, 3, 4, 5, 6], nan::SERVICE_CONTROL, &[0xAA; 12]);
+        let unknown = nan_attr(0x7F, &[0x55; 40]);
+        let empty = nan_attr(0x01, &[]);
+        let body = nan_body(&[empty, other_service, unknown, ours.clone()]);
+        assert_eq!(nan::service_info(&body), Some(&info[..]));
+        // bytes after the service info inside the descriptor are left alone
+        let mut longer = ours.clone();
+        longer.extend_from_slice(&[0xEE; 5]);
+        let len = (longer.len() - 3) as u16;
+        longer[1..3].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(nan::service_info(&nan_body(&[longer])), Some(&info[..]));
+    }
+
+    #[test]
+    fn frames_that_are_not_remote_id_over_nan_are_refused() {
+        let p = pack(&[basic_id(b"NAN-3")]);
+        let good = nan_frame(A, 1, &p);
+        let body = good[nan::MGMT_HEADER..].to_vec();
+        assert!(nan::service_info(&body).is_some());
+
+        // not an action frame (a beacon), or not sent to the NAN network address
+        assert!(nan::action_frame(&mgmt_frame(0x0080, nan::NAN_NETWORK_ADDR, A, &body)).is_none());
+        assert!(nan::action_frame(&mgmt_frame(nan::FC_MGMT_ACTION, [0xFF; 6], A, &body)).is_none());
+        // other bits of the frame control do not matter
+        assert!(nan::action_frame(&mgmt_frame(nan::FC_MGMT_ACTION | 0x0800, nan::NAN_NETWORK_ADDR, A, &body)).is_some());
+
+        // each of the six bytes of the action header
+        for (at, wrong) in [(0, 0x7F), (1, 0x0A), (2, 0x51), (3, 0x00), (4, 0x00), (5, 0x12)] {
+            let mut b = body.clone();
+            b[at] = wrong;
+            assert!(nan::service_info(&b).is_none(), "byte {at}");
+        }
+
+        let mut info = vec![1];
+        info.extend_from_slice(&p);
+        // another service, and a control value whose layout is not known
+        assert!(nan::service_info(&nan_body(&[nan_descriptor([1, 2, 3, 4, 5, 6], nan::SERVICE_CONTROL, &info)])).is_none());
+        assert!(nan::service_info(&nan_body(&[nan_descriptor(remoteid_decoder::NAN_SERVICE_ID, 0x1C, &info)])).is_none());
+        // a service-info length that runs past its attribute
+        let mut d = nan_descriptor(remoteid_decoder::NAN_SERVICE_ID, nan::SERVICE_CONTROL, &info);
+        d[3 + 9] = info.len() as u8 + 1;
+        assert!(nan::service_info(&nan_body(&[d])).is_none());
+        // an attribute that runs past the frame hides everything after it
+        let mut liar = nan_attr(0x01, &[0; 4]);
+        liar[1..3].copy_from_slice(&500u16.to_le_bytes());
+        let ours = nan_descriptor(remoteid_decoder::NAN_SERVICE_ID, nan::SERVICE_CONTROL, &info);
+        assert!(nan::service_info(&nan_body(&[liar, ours])).is_none());
+        // service info too short to hold a pack header
+        assert!(remote_id_from_nan_body(&nan_body(&[nan_descriptor(remoteid_decoder::NAN_SERVICE_ID, nan::SERVICE_CONTROL, &[1, 2])])).is_none());
+
+        let mut ingest: Ingest<4> = Ingest::new(1, 100, 1_000_000);
+        assert_eq!(ingest.on_nan_action_frame(&mgmt_frame(0x0080, nan::NAN_NETWORK_ADDR, A, &body), 0, |_| panic!("a beacon")), 0);
+        assert_eq!(ingest.tracked(), 0);
+    }
+
+    #[test]
+    fn a_nan_frame_cut_short_anywhere_is_refused_without_a_panic() {
+        let p = pack(&[basic_id(b"NAN-4"), location(1, 2)]);
+        let frame = nan_frame(A, 1, &p);
+        // the service info ends where the descriptor extension (7 bytes) begins
+        let whole_from = frame.len() - 7;
+        let mut ingest: Ingest<4> = Ingest::new(1, 100, 1_000_000);
+        for cut in 0..=frame.len() {
+            let found = ingest.on_nan_action_frame(&frame[..cut], cut as u64, |_| {});
+            assert_eq!(found, usize::from(cut >= whole_from), "cut at {cut}");
+        }
+    }
+
+    // ---- the replay sequence ----
+
+    const RP_A: [u8; 6] = [0xC0, 0x00, 0x00, 0x00, 0x00, 0x0A];
+    const RP_B: [u8; 6] = [0xC0, 0x00, 0x00, 0x00, 0x00, 0x0B];
+    const RP_C: [u8; 6] = [0xC0, 0x00, 0x00, 0x00, 0x00, 0x0C];
+    const RP_D: [u8; 6] = [0xC0, 0x00, 0x00, 0x00, 0x00, 0x0D];
+    const RP_E: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x0E];
+    const RP_F: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x0F];
+    const RP_X: [u8; 6] = [0xC0, 0x00, 0x00, 0x00, 0x00, 0x99];
+
+    /// The bytes of [`replay::STEPS`], built again from the layouts.
+    fn replay_bytes() -> Vec<Vec<u8>> {
+        const PARTIAL: u16 = (hci::DATA_PARTIAL as u16) << 5;
+        const TRUNCATED: u16 = (hci::DATA_TRUNCATED as u16) << 5;
+        let flags_only = [2u8, 0x01, 0x06];
+        let pages = auth_pages(1_000, &sig(40));
+        let long = odid_ad(4, &pack(&[basic_id(b"HP-REPLAY-BT5"), location(444_270_000, 261_030_000), pages[0], pages[1]]));
+        let (head, tail) = long.split_at(70);
+        let short = odid_ad(5, &pack(&[basic_id(b"HP-REPLAY-EXT"), location(444_280_000, 261_040_000)]));
+        let wifi = pack(&[basic_id(b"HP-REPLAY-BCN"), location(444_290_000, 261_050_000)]);
+        let nan_pack = pack(&[basic_id(b"HP-REPLAY-NAN"), location(444_300_000, 261_060_000)]);
+        let mut other_info = vec![1u8];
+        other_info.extend_from_slice(&nan_pack);
+        let other_nan = mgmt_frame(nan::FC_MGMT_ACTION, nan::NAN_NETWORK_ADDR, RP_X, &nan_body(&[nan_descriptor([1, 2, 3, 4, 5, 6], nan::SERVICE_CONTROL, &other_info)]));
+        vec![
+            le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(RP_A, -60, &odid_ad(1, &basic_id(b"HP-REPLAY-BT4")))]),
+            le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(RP_X, -80, &flags_only)]),
+            le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(RP_A, -61, &odid_ad(2, &location(444_268_000, 261_025_000)))]),
+            vec![0x0E, 4, 1, 0x0C, 0x20, 0],
+            le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(PARTIAL, RP_B, -85, head)]),
+            le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(0, RP_C, -70, &short)]),
+            le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(0, RP_B, -85, tail)]),
+            le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(PARTIAL, RP_D, -90, head), ext_report(TRUNCATED, RP_D, -90, &tail[..10])]),
+            escan_result(1, &bss_info(109, RP_E, 0x1006, -55, &beacon_ies(6, &wifi))),
+            escan_result(1, &bss_info(109, RP_X, 0x1001, -40, &[0x00, 0x04, b'H', b'O', b'M', b'E'])),
+            escan_result(0, &[]),
+            nan_frame(RP_F, 7, &nan_pack),
+            other_nan,
+        ]
+    }
+
+    #[test]
+    fn the_replay_bytes_are_what_the_layouts_give() {
+        let built = replay_bytes();
+        assert_eq!(built.len(), replay::STEPS.len());
+        for (i, (b, s)) in built.iter().zip(replay::STEPS.iter()).enumerate() {
+            assert_eq!(&b[..], s.bytes, "step {i}: {}", s.what);
+        }
+        // times only go forward
+        assert!(replay::STEPS.windows(2).all(|w| w[0].t_us < w[1].t_us));
+    }
+
+    #[test]
+    fn the_replay_passes_and_notices_what_goes_wrong() {
+        let mut ingest: Ingest<8> = Ingest::new(1, 1_000, 10_000_000);
+        assert_eq!(replay::run(&mut ingest), Ok(()));
+        assert_eq!((ingest.tracked(), ingest.ext_stats()), (replay::TRACKED, replay::EXT_STATS));
+
+        // an event lost on the way: B's first fragment never arrives
+        let mut ingest: Ingest<8> = Ingest::new(1, 1_000, 10_000_000);
+        let mut failed = None;
+        for (i, s) in replay::STEPS.iter().enumerate() {
+            if i == 4 {
+                continue;
+            }
+            let mut ok = 0;
+            let found = replay::feed(&mut ingest, s, |t| ok += usize::from(s.expect.iter().any(|e| replay::matches(t, e))));
+            if failed.is_none() && (found != s.expect.len() || ok != found) {
+                failed = Some(i);
+            }
+        }
+        assert_eq!(failed, Some(6), "the tail alone is not B's advertisement");
+
+        // two events swapped: B's last fragment before its first
+        let mut ingest: Ingest<8> = Ingest::new(1, 1_000, 10_000_000);
+        let mut order: Vec<usize> = (0..replay::STEPS.len()).collect();
+        order.swap(4, 6);
+        let mut failed = None;
+        for i in order {
+            let s = &replay::STEPS[i];
+            let found = replay::feed(&mut ingest, s, |_| {});
+            if failed.is_none() && found != s.expect.len() {
+                failed = Some(i);
+            }
+        }
+        assert_eq!(failed, Some(6));
+
+        // a table too small for the sequence is noticed at the end
+        let mut small: Ingest<4> = Ingest::new(1, 1_000, 10_000_000);
+        assert_eq!(replay::run(&mut small), Err(replay::Mismatch::Tracked(4)));
+
+        // one flipped bit in a position is noticed at its step
+        let mut ingest: Ingest<8> = Ingest::new(1, 1_000, 10_000_000);
+        let mut bytes = replay::STEPS[2].bytes.to_vec();
+        let at = bytes.len() - 1 - 25 + 5; // the latitude of the Location message, before the RSSI byte
+        bytes[at] ^= 1;
+        let mut ok = true;
+        ingest.on_hci_event(replay::STEPS[0].bytes, replay::STEPS[0].t_us, |_| {});
+        ingest.on_hci_event(&bytes, replay::STEPS[2].t_us, |t| ok = replay::matches(t, &replay::STEPS[2].expect[0]));
+        assert!(!ok);
+    }
+
+    #[test]
+    #[ignore = "prints the replay bytes as Rust source; run by hand when the sequence changes"]
+    fn print_replay_bytes() {
+        for (i, b) in replay_bytes().iter().enumerate() {
+            let body: Vec<String> = b.chunks(16).map(|c| format!("    {}", c.iter().map(|x| format!("0x{x:02X},")).collect::<Vec<_>>().join(" "))).collect();
+            println!("const STEP_{i}: [u8; {}] = [\n{}\n];", b.len(), body.join("\n"));
+        }
+    }
+
     // ---- fragmented extended reports ----
 
     const PARTIAL: u16 = (hci::DATA_PARTIAL as u16) << 5;
@@ -822,6 +1118,17 @@ mod tests {
             }
             let t = if rng.next(50) == 0 { rng.next(u64::MAX) } else { i * 1_000 };
             ingest.on_hci_event(&buf[..len], t, |_| {});
+            ingest.on_escan_result(&buf[..len], t, |_| {});
+            if len >= nan::MGMT_HEADER + 6 && rng.next(4) != 0 {
+                buf[0..2].copy_from_slice(&nan::FC_MGMT_ACTION.to_le_bytes());
+                buf[4..10].copy_from_slice(&nan::NAN_NETWORK_ADDR);
+                buf[24..30].copy_from_slice(&[0x04, 0x09, 0x50, 0x6F, 0x9A, 0x13]);
+                if rng.next(2) == 0 {
+                    buf[30] = nan::ATTR_SERVICE_DESCRIPTOR;
+                }
+            }
+            ingest.on_nan_action_frame(&buf[..len], t, |_| {});
+            ingest.on_nan_action_body([1; 6], &buf[..len], t, |_| {});
         }
         assert!(ingest.tracked() <= 4);
     }
