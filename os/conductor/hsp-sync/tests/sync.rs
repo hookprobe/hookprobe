@@ -6,6 +6,7 @@ use ed25519_compact::{KeyPair, Seed};
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{OsEntropy, Shell, Udp};
+use hsp_sync::members::{admit, enrol, join, request};
 use hsp_sync::{check, init, pull, push, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -450,4 +451,62 @@ fn a_download_the_link_ended_is_taken_up_again_by_the_next_run() {
     let got = node.run(|s| pull(s, &cfg(&state.0), &late.0)).unwrap();
     assert_eq!((got.files.len(), got.resumed, got.refused.len()), (1, 0, 0), "{got:?}");
     assert!(late.read("film.bin") == other);
+}
+
+#[test]
+fn a_second_device_joins_with_its_own_keys_and_reads_what_the_first_stored() {
+    let node = Served::start();
+    let (first, second, third) = (Dir::new("j-first"), Dir::new("j-second"), Dir::new("j-third"));
+    let (folder, out) = (Dir::new("j-folder"), Dir::new("j-out"));
+    init(&first.0, &mut entropy()).unwrap();
+    folder.write("plan.txt", b"what the first device stored");
+    node.run(|s| push(s, &cfg(&first.0), &folder.0, &mut entropy())).unwrap();
+
+    // The first device makes the roster and is shown the recovery key once. Not twice.
+    let enrolled = node.run(|s| enrol(s, &cfg(&first.0), &mut entropy())).unwrap();
+    assert_eq!((enrolled.recovery.len(), enrolled.fingerprint.len()), (65, 19));
+    assert!(hsp_client::keys::recovery_from_text(enrolled.recovery.as_bytes()).is_some());
+    assert!(node.run(|s| enrol(s, &cfg(&first.0), &mut entropy())).err().unwrap().contains("a roster already"));
+
+    // A new device draws its keys. Until it is admitted it gets nothing, and it holds no namespace key.
+    let (keys, fingerprint) = request(&second.0, &mut entropy()).unwrap();
+    assert!(!second.0.join("key").exists());
+    assert!(node.run(|s| join(s, &cfg(&second.0))).unwrap_err().contains("not on the roster"));
+    assert!(node.run(|s| pull(s, &cfg(&second.0), &out.0)).is_err());
+
+    // The first device admits it, given the fingerprint read from the new device. Another fingerprint, or
+    // another device's keys under this fingerprint, adds nothing.
+    let (other_keys, other_fingerprint) = request(&third.0, &mut entropy()).unwrap();
+    assert!(node.run(|s| admit(s, &cfg(&first.0), &keys, &other_fingerprint, &mut entropy())).unwrap_err().contains("fingerprint"));
+    assert!(node.run(|s| admit(s, &cfg(&first.0), &other_keys, &fingerprint, &mut entropy())).unwrap_err().contains("fingerprint"));
+    assert_eq!(node.run(|s| admit(s, &cfg(&first.0), &keys, &fingerprint.to_lowercase(), &mut entropy())), Ok(2));
+    assert!(node.run(|s| admit(s, &cfg(&first.0), &keys, &fingerprint, &mut entropy())).unwrap_err().contains("a member already"));
+
+    // It joins: the key reaches it through the node, which never held it, and it reads the first device's file.
+    assert_eq!(node.run(|s| join(s, &cfg(&second.0))), Ok(2));
+    assert_eq!(std::fs::read(second.0.join("key")).unwrap(), std::fs::read(first.0.join("key")).unwrap());
+    assert_ne!(std::fs::read(second.0.join("device")).unwrap(), std::fs::read(first.0.join("device")).unwrap());
+    #[cfg(unix)]
+    for f in ["key", "device"] {
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(second.0.join(f)).unwrap().permissions()) & 0o777, 0o600, "{f}");
+    }
+    let got = node.run(|s| pull(s, &cfg(&second.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (1, 0), "the roster and the envelopes are not files: {got:?}");
+    assert_eq!(out.read("plan.txt"), b"what the first device stored");
+
+    // And it stores: its new file takes the next file number, not one beside the records, and the first reads it.
+    let theirs = Dir::new("j-theirs");
+    theirs.write("plan.txt", b"what the first device stored");
+    theirs.write("reply.txt", b"what the second device stored");
+    let p = node.run(|s| push(s, &cfg(&second.0), &theirs.0, &mut entropy())).unwrap();
+    assert_eq!(p.stored.iter().map(|f| (f.0.as_str(), f.1)).collect::<Vec<_>>(), [("reply.txt", 2)], "{p:?}");
+    let back = Dir::new("j-back");
+    node.run(|s| pull(s, &cfg(&first.0), &back.0)).unwrap();
+    assert_eq!(back.read("reply.txt"), b"what the second device stored");
+
+    // The third device was never admitted: it is not on the roster and no envelope is its own.
+    assert!(node.run(|s| join(s, &cfg(&third.0))).unwrap_err().contains("not on the roster"));
+    // A device that saw the roster refuses one that does not pass through what it saw.
+    std::fs::write(first.0.join("roster"), format!("3\t{}\n", "ab".repeat(32))).unwrap();
+    assert!(node.run(|s| admit(s, &cfg(&first.0), &other_keys, &other_fingerprint, &mut entropy())).unwrap_err().contains("cut short or replaced"));
 }

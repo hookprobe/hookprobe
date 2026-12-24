@@ -307,8 +307,16 @@ node. A client shell uses the platform's own interfaces because the system loads
     after each chunk is on the disk. Those chunks go into `Opening::held`, so the object is still checked
     as a whole. If the object was written meanwhile, or the side file is not its chunks, the object is
     fetched whole.
-  - What it leaves out: the namespace key is a file (key distribution is not built), and two devices can
-    pick the same number for a new object (the second is refused).
+  - A second device joins with keys of its own (2026-12-24, `hsp_client::keys`, `key-management.md`
+    section 5a). `enrol` on the first device makes the roster and shows the recovery key once; `request` on
+    the new device prints its public keys and their fingerprint; `admit` on the first, given both, adds it
+    and wraps the namespace key to it; `join` on the new device checks the roster and takes its key. The
+    roster and the envelopes are two objects in a reserved range of numbers, which `push` and `pull` pass over.
+  - A file a device fetched and did not change is not stored again by its `push`; changed, it becomes the
+    next generation of the object it came from.
+  - What it leaves out: revoking a device, recovery and checkpoints (the library has them; the shell holds
+    one key of one epoch), the keys are files, and two devices can pick the same number for a new object
+    (the second is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
 - No platform shell exists. The platform decisions that block one are unchanged.
 

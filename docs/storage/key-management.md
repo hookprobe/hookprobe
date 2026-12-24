@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Storage: key management (specification baseline v0.1.0)
 
-Status: specification for review. Section 2 has a draft implementation (section 2a, 2026-12-13); nothing else
-here is implemented. The suite is the initial candidate of ADR 0081 and has had no independent cryptographic
+Status: specification for review. Section 2 has a draft implementation (section 2a, 2026-12-13), and sections
+3 to 5 and 9 have one as a library (section 5a, 2026-12-24); nothing else here is implemented. The suite is the initial candidate of ADR 0081 and has had no independent cryptographic
 review, and neither has the draft.
 
 ## 1. Hierarchy
@@ -97,6 +97,41 @@ separate, costly operation. The product says so.
 - Recovery does not depend on any server of the vendor.
 - A lost recovery key cannot be replaced by an administrator or by the vendor. **All devices and the recovery key
   lost means the data is lost.**
+
+## 5a. The draft of sections 3 to 5 and 9 (2026-12-24)
+
+`os/conductor/hsp-client`, module `keys` (cargo feature `keys`). X25519 is `x25519-dalek` and Ed25519 is
+`ed25519-compact`, the versions the handshake links; no primitive is written here. HPKE is RFC 9180's base
+mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305, composed from those crates and checked
+against the RFC's vectors (appendix A.2.1). It sends one message a context. The operator approved these five
+choices on 2026-12-24; two of them depart from the text above and are marked.
+
+| Point | The draft's choice | Why |
+|---|---|---|
+| Which key signs | The device's Ed25519 key signs roster entries, envelopes and checkpoints; a separate X25519 key receives namespace keys. Both come from 32 secret bytes the device keeps | One identity to compare when a device is added |
+| The recovery key | 256 random bits, written down as 55 letters and digits in 11 groups with a 16-bit check. It gives a signing key and an X25519 key, and the roster names it like a member | A passphrase would need a password hash, which suite 1 has not. Named on the roster, it is sent every epoch's key and can sign a device in when none is left |
+| **Revocation (departs from section 4, step 3)** | The new epoch's key seals the old epoch's key (a link). No object key is wrapped again | Wrapping every object key again needs a node command that replaces a manifest, which HSP has not. Section 4 already says what revocation cannot take back; this adds nothing to that list. Wrapping again stays a later, separate operation |
+| **Where the records live (departs from section 9, "append-only")** | The roster and the envelopes are two ordinary objects of the namespace, in a reserved range of numbers. The node does not treat them specially | No new node command and no change to the format. The node cannot write a valid entry or envelope. It can serve an older version: a device that saw the roster keeps its length and head and refuses a chain that does not pass through them |
+| An envelope is signed | HPKE's base mode says nothing of the sender, and the node knows every public key. An envelope carries its maker's signature, and is opened only if the maker is a member now | Without it the node could hand a device a namespace key of its own choosing |
+
+**Built and tested** (`hsp-client/tests/keys.rs`): the roster as a chain (an entry by a stranger, out of
+order, for another node or namespace, or with any one bit changed is refused; the last device cannot be
+revoked; a revoked device signs nothing more); a chain cut short before a revocation, seen by a device that
+kept the longer head; an envelope that opens for its member alone, with every bit changed, from a stranger and
+from a device since revoked; a revocation followed by a new epoch the revoked device cannot read and the
+others read back through the link; a new device signed in by the recovery key alone, from the written text;
+a checkpoint by a member, by a stranger and by a revoked device.
+
+**A finding for section 4 of the protocol (pairing, step 5):** a short code compared by eye is safe only if
+both sides commit to their keys before the code is shown. Nothing here does, so a six-digit code could be
+matched by trying keys. `keys::fingerprint` is 80 bits for that reason. A shorter code needs a commitment
+exchange, which is a protocol change.
+
+**Limits.** Every member may add and revoke; there is no owner apart from the members. A device on first
+contact has nothing to compare the roster with: it checks that the chain is whole, is for the node it paired
+with, and names itself. Checkpoints are signed and read, and nothing yet stores or compares them. Keys are in
+a file, not a platform key store. No interoperability test against a second HPKE implementation (section 8).
+No cryptographic review.
 
 ## 6. Agility and post-quantum
 

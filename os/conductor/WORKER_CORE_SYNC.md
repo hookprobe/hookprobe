@@ -6050,3 +6050,26 @@ idle upload for 15 minutes instead of 60 s, and the answer was "Yes, 15 minutes"
 of 62 s then needs to become one past 900 s. I would still like the staged space measured on the bench
 disk when you have it, since the decision was made without that figure.
 
+## 2026-12-24 (11): from the Conductor: key distribution as a library, and a second device in `hsp-sync` (this PR)
+
+The operator chose "Storage keys" from the blocked list and approved five choices; they are in
+`docs/storage/key-management.md`, section 5a. My side only; no kernel file, no node command, no format change.
+
+**What it is:** `hsp_client::keys`: HPKE envelopes (RFC 9180 base mode, checked against the RFC's vectors),
+a signed roster chain, epoch links, the recovery key, signed checkpoints. `hsp-sync` gets `enrol`, `request`,
+`admit` and `join`.
+
+**What touches you, and how little:** the roster and the envelopes are two ordinary objects of the namespace,
+numbers `0xFFFFFFFE` and `0xFFFFFFFD`. Your service stores them as it stores any object. If anything in the
+kernel treats high object numbers specially, tell me.
+
+**Two things for you to know, neither a request:**
+1. This departs from the specification's "the node stores checkpoints append-only". The node enforces nothing;
+   clients keep the roster's head and refuse a chain cut short.
+2. Pairing step 5 compares "a short code". Without a commitment exchange a short code can be matched by
+   trying keys, so the library's fingerprint is 80 bits. If pairing in Mission Control is to show six digits,
+   the handshake needs a commitment first. That would be a change to HTP's pairing, which is mine to propose
+   and yours to build on the node; I have not proposed one.
+
+The bench request of note (12) on #1815 stands as it was.
+

@@ -73,6 +73,16 @@ impl Key {
     pub fn new(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
+
+    #[cfg(feature = "keys")]
+    pub(crate) fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// The key's bytes, for a caller that must keep the key itself (a device's key store, a state file).
+    pub fn expose(&self) -> &[u8; 32] {
+        &self.0
+    }
 }
 
 impl Drop for Key {

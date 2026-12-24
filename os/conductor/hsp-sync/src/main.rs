@@ -50,6 +50,7 @@ fn checked(c: &Checked) {
 fn main_inner(argv: &[String]) -> Result<bool, String> {
     let Some((command, rest)) = argv.split_first() else { return Err("a command is needed: init, check, push, pull or remove".into()) };
     let (mut node, mut key, mut state, mut folder, mut to, mut name) = (None, None, None, None, None, None);
+    let (mut new_device, mut shown): (Option<String>, Option<String>) = (None, None);
     let (mut namespace, mut window, mut chunk_kb, mut wait_s, mut accept_gone) = (1u8, 16u32, 256u64, 20i64, false);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -62,6 +63,8 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--folder" => folder = Some(PathBuf::from(val()?)),
             "--to" => to = Some(PathBuf::from(val()?)),
             "--name" => name = Some(val()?),
+            "--device" => new_device = Some(val()?),
+            "--fingerprint" => shown = Some(val()?),
             "--namespace" => namespace = u8::try_from(num(val()?)?).map_err(|_| "--namespace is 0 to 255")?,
             "--window" => window = u32::try_from(num(val()?)?).map_err(|_| "--window is too large")?,
             "--chunk-kb" => chunk_kb = num(val()?)?,
@@ -76,6 +79,13 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     if command == "init" {
         init(&state, &mut entropy)?;
         println!("KEY drawn in {}: keep a copy; without it nothing that is stored opens", state.join("key").display());
+        return Ok(true);
+    }
+    if command == "request" {
+        let (keys, fingerprint) = hsp_sync::members::request(&state, &mut entropy)?;
+        println!("DEVICE {keys}");
+        println!("FINGERPRINT {fingerprint}");
+        println!("On an enrolled device: hsp-sync admit --device <the DEVICE line> --fingerprint <the FINGERPRINT, read from this screen>");
         return Ok(true);
     }
     if chunk_kb == 0 || chunk_kb % 4 != 0 || chunk_kb > 4096 || window == 0 || window > WINDOW_MAX {
@@ -127,7 +137,24 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("REMOVED {name}: object {object}, generation {generation}");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, check, push, pull or remove")),
+        "enrol" => {
+            let e = hsp_sync::members::enrol(&mut shell, &cfg, &mut entropy)?;
+            println!("ENROLLED this device: {}", e.fingerprint);
+            println!("RECOVERY KEY, shown this once. Write it down and keep it away from this device:");
+            println!("{}", e.recovery);
+            Ok(true)
+        }
+        "admit" => {
+            let devices = hsp_sync::members::admit(&mut shell, &cfg, &new_device.ok_or("--device KEYS is needed")?, &shown.ok_or("--fingerprint F is needed: read it from the new device")?, &mut entropy)?;
+            println!("ADMITTED: the roster has {devices} devices. Run `join` on the new one");
+            Ok(true)
+        }
+        "join" => {
+            let devices = hsp_sync::members::join(&mut shell, &cfg)?;
+            println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
+            Ok(true)
+        }
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, check, push, pull or remove")),
     }
 }
 

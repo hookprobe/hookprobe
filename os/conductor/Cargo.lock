@@ -347,6 +347,7 @@ dependencies = [
  "fiat-crypto",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -668,11 +669,13 @@ name = "hsp-client"
 version = "0.0.26"
 dependencies = [
  "chacha20poly1305",
+ "ed25519-compact",
  "hkdf",
  "hpsf",
  "hsp-core",
  "hsp-wire",
  "sha2 0.10.9",
+ "x25519-dalek",
  "zeroize",
 ]
 
@@ -1726,6 +1729,7 @@ checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
  "curve25519-dalek",
  "rand_core 0.10.1",
+ "zeroize",
 ]
 
 [[package]]

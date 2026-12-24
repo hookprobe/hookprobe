@@ -20,13 +20,20 @@ sha2 = { version = "0.10.9", default-features = false }
 chacha20poly1305 = { version = "0.10.1", default-features = false, optional = true }
 hkdf = { version = "0.12.4", default-features = false, optional = true }
 zeroize = { version = "1.8", default-features = false, optional = true }
+# `keys`: the same crates and versions the handshake links (os/kernel/htp-noise), so one copy of each is built.
+x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"], optional = true }
+ed25519-compact = { version = "2", default-features = false, optional = true }
 
 # `seal`: the end-to-end layer's object encryption (suite 1 of ADR 0081, a draft). A build that only speaks the
 # protocol sets `default-features = false` and links no cipher from here.
 [features]
-default = ["seal"]
+default = ["seal", "keys"]
 seal = ["dep:chacha20poly1305", "dep:hkdf", "dep:zeroize"]
+# `keys` (src/keys.rs): how a device comes to hold a namespace key: HPKE envelopes, the signed roster, epochs,
+# recovery, checkpoints. A draft like `seal`, without a cryptographic review.
+keys = ["seal", "dep:x25519-dalek", "dep:ed25519-compact"]
 
 [dev-dependencies]
+x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }
 hsp-core = { path = "../hsp-core" }
 hpsf = { path = "../hpsf", features = ["sim"] }
