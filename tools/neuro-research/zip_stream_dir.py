@@ -8,7 +8,7 @@ is run unchanged with that directory in place of `{dir}`. Nothing of the members
 
   python3 -I zip_stream_dir.py --member A --member B <zip> -- python3 -I tool.py {dir} --out r.json
 
-Exit status: the tool's, or 3 when a feeder failed (missing member, CRC mismatch, short read).
+Exit status: the tool's, or 3 when a feeder failed (CRC mismatch, short read, a member the tool never read).
 """
 import argparse
 import multiprocessing as mp
@@ -62,12 +62,19 @@ def main():
             procs.append(p)
         rc = subprocess.call([c.replace("{dir}", d) for c in cmd])
         bad = 0
-        for _ in procs:
-            member, n, size, state = q.get(timeout=600)
+        seen = 0
+        while seen < len(procs):                    # the tool has exited: a feeder that has not reported within
+            try:                                    # 10 s never had a reader (it is blocked opening its pipe)
+                member, n, size, state = q.get(timeout=10)
+            except Exception:                       # noqa: BLE001  (queue.Empty)
+                print("stream: %d member(s) never read by the tool" % (len(procs) - seen), flush=True)
+                bad += len(procs) - seen
+                break
+            seen += 1
             print("stream %s: %d of %d bytes, %s" % (member, n, size, state), flush=True)
             bad += state != "ok"
         for p in procs:
-            p.join(10)
+            p.join(2)
         return 3 if bad else rc
     finally:
         for p in procs:
