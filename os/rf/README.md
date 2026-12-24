@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: eight
+Drone detection in three layers, joined by one evidence record. Written for heqk: nine
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -18,16 +18,17 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, and joins one transmitter's frames into a track | Linux headers, cross-checked against heqk's own CYW43455 drivers |
+| [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline: spectra in; per-window measurements, rule firings and reception-quality facts out | None needed |
 
 ```
-cargo test --workspace --release --locked      # 114 tests, on the host
+cargo test --workspace --release --locked      # 123 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 114 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| The code matches the references it was written from | **unit-tested on the host** | 123 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -41,7 +42,7 @@ meaning). The decision stages are here, and the parts of the front ends that nee
 |---|---|
 | 1 | The parsing is built (`rid-ingest`); the **kernel hand-off is not**. Today `arch-aarch64` `bt.rs` (`ble_scan`) walks the legacy advertising reports and drops their data, and `cyw43.rs` reads each scanned BSS's fixed fields and not its elements. Passing those bytes to `rid-ingest` is a kernel change, not made here. Also open: `bt.rs` enables legacy scanning only, so Bluetooth 5 long-range Remote ID is not received; Wi-Fi NAN Remote ID does not arrive in a scan result |
 | 2 | OFDM demodulation of the DroneID burst (I/Q → payload bytes): SDR and FPGA |
-| 3 | Finding bursts in power spectra is built (`burst-extract`) and tested on synthetic spectra only. Still to build: the sampling and FFT that produce those spectra (I/Q → power spectra), fast enough to give a frame well under 100 µs: SDR and FPGA |
+| 3 | Finding bursts in power spectra is built (`burst-extract`), and so is the pipeline from spectra to events (`spectrum-ingest`); both are tested on synthetic spectra only. Still to build: the sampling and FFT that produce those spectra (I/Q → power spectra), fast enough to give a frame well under 100 µs: SDR and FPGA |
 
 ## Relation to the RF evidence schema
 
@@ -65,7 +66,12 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   rule name and version and a 0–100 confidence capped by the rule's declared maximum.
 - Not carried yet: an assigned schema version, a record identifier, a wall-clock estimate
   and synchronisation source, hardware state, and references from a detection to the
-  observations it fired on.
+  observation records it fired on. `spectrum-ingest` names the window a detection fired
+  on; a reference to a record needs record identifiers, which do not exist.
+- `spectrum-ingest` also reports two facts the schema's operational conditions rest on:
+  bursts lost to a full table (OP-08) and a noise floor outside its calibrated range
+  (OP-12, worded as the schema fixes it: reception degraded, never a cause). It raises no
+  alert; that is the kernel's.
 
 ## Known gaps, by crate
 
@@ -89,6 +95,8 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `burst-extract`: start times are good to one frame, two when a noise spike directly
   precedes a burst; overlapping transmissions within the merge margin are one burst; the
   thresholds are starting points, not measured operating points.
+- `spectrum-ingest`: an emitter that stays on air fires once per window, with nothing
+  linking the firings; a reception event lags a sudden change by a window or more.
 - Floating point: the default build of every crate has none. The two decoders offer `f64`
   and `f32` convenience accessors (degrees, metres, m/s) behind a `float` feature that is
   off by default; every such value also has an integer accessor (1e-7 degree, decimetres,

@@ -62,3 +62,14 @@ dependencies = [
  "remoteid-decoder",
  "rf-evidence",
 ]
+
+[[package]]
+name = "spectrum-ingest"
+version = "0.0.26"
+dependencies = [
+ "burst-extract",
+ "burst-sorter",
+ "elrs-detector",
+ "hop-detector",
+ "rf-evidence",
+]
