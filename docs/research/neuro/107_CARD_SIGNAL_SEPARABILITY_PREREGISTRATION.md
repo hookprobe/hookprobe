@@ -80,6 +80,30 @@ and an unread part. The rules the choice must meet:
 - **No download without the operator's approval.** Untrusted files are parsed with `python3 -I`.
 - **Only aggregates in the tree.** No address, MAC, name or payload leaves the cache.
 
+**The intel-data session's answer (2026-12-24; registry and seal record on main, and the public bucket's listing;
+nothing opened or downloaded).**
+- One source is unread, labelled and cleared for evaluation: **CSE-CIC-IDS2018, any day except Thursday 22-02**
+  (spent by doc 97). CIC terms, research class, evaluation only, never training. Wednesday 14-02 holds FTP and SSH
+  brute force with the same network's ordinary traffic: class L, both sides in one place.
+- Its flow CSV (358,223,333 bytes) has a label, bytes each way, duration, flag counts and the destination port. It has
+  no connection state and no server name. It is reported, and not verified, that the 2018 CSVs carry no addresses on
+  most days; without a source and destination no card can be built from the CSV alone.
+- The capture itself is 39,913,353,098 bytes zipped. The Mac had 86 GiB free on 2026-12-24, which does not hold the
+  zip and its contents.
+- Every other fitting set is read: IoT-23 test, CTU-13 test, Kitsune, the 12 homes. CIC-IDS2017 was read in full
+  for web rules (docs 95, 96); a flow test on it would have to disclose that.
+- No set is labelled for heavy ordinary login-port use and unread. The clean source is the attack lab with an
+  ordinary administration profile added (interactive SSH, file backups), labelled by construction.
+
+**Plan, not yet fixed (needs the operator's approval of a download).**
+- **Scope of the first look: class L only**, the class doc 85 measured. Classes P, O and F each need another day of
+  the same source (Friday 02-03, Wednesday 28-02, Thursday 01-03) and are not judged by this doc unless §4 is
+  extended before the look.
+- **Stage 1 (development):** IoT-23 dev captures (login-port attacks) and a new lab capture of ordinary
+  administration traffic. The two sides come from different places, which is allowed for fixing a threshold and
+  not for judging.
+- **Stage 2 (confirmation, one look):** CSE-CIC-IDS2018 Wednesday 14-02.
+
 ## 5. Pair classes
 
 A class is a set of cards that today's card writes alike. Class membership uses today's card facts only.
