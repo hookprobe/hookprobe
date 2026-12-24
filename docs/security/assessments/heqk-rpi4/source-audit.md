@@ -9,6 +9,7 @@ Every item here comes from **source analysis**; none has been reproduced in QEMU
 |---|---|---|---|---|
 | F-01 | High | HBoot EL2 mailbox proxy checks only the first property tag (OTP read/burn, RTC guard bypass, double fetch under SMP) | `hboot/src/mailbox.rs:161-202` | P0 |
 | F-03 | High | IPv6 forwarding skips device policy, SOAR isolation and holds | `kernel/src/apcore.rs:1453-1564` vs `:359-379` | P1 |
+| F-11 | Medium | A wired LAN host can take over a Wi-Fi station's identity: the audit F5 port check exists only behind the bench `lanbridge` feature | `main.rs:5993-5997`; `dhcpd.rs:162-208`; `nat.rs:238-243` | P1 |
 | F-02 | Medium | Seal keys not bound to the boot measurement against other signed kernels (raw SRK handed over; SVN 1 everywhere) | `hboot/src/main.rs:430-445`; `kernel/src/seal.rs:104-110` | P1 |
 | F-04 | Medium | A quarantined device keeps UDP/53 to any destination; Shield passes what it cannot parse | `apcore.rs:369-373`; `shield.rs:896-903` | P1 |
 | F-05 | Medium | NAT mapping hash floodable by one client (strong indication: an offline model proves the clustering) | `arch-aarch64/src/nat.rs:121-158` | P1 |

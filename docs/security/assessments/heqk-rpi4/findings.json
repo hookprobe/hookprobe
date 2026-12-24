@@ -260,6 +260,33 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F11",
+      "title": "A wired LAN host can take over a Wi-Fi station's identity (shared lease table, no port ownership check in shipping)",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Medium",
+      "confidence": "Confirmed (source); metal check pending (needs a wired host on eth1)",
+      "component": "eth1 ingress + DHCP lease binding + NAT mapping",
+      "locations": [
+        "os/kernel/kernel/src/main.rs:5993-5997 (wired_ok is just n >= 14 without lanbridge; audit F5 guard is lanbridge-only)",
+        "os/kernel/arch-aarch64/src/dhcpd.rs:162-165 binding_ok (keyed on MAC only)",
+        "os/kernel/arch-aarch64/src/dhcpd.rs:202-208 chaddr_ok (compares with the attacker-controlled source MAC)",
+        "os/kernel/arch-aarch64/src/nat.rs:238-243 (lookup rewrites in_mac/in_if)",
+        "tools/ci/shipping-features.txt (eth1-rx-ack shipping, lanbridge not)"
+      ],
+      "impact": "A compromised wired device spoofs an associated station's MAC and IP. Its traffic passes the lease binding, is attributed to the victim (alerts, devpolicy, quarantine) and uses the victim's policy, so a quarantined wired device can escape by borrowing a full-policy station. Sending on the victim's (proto, ip, port) rewrites the NAT mapping's interface, so the victim's return traffic goes to the wire. A forged DHCPRELEASE drops the victim's lease.",
+      "preconditions": "A device on the wired LAN port (eth1) under attacker control, e.g. a compromised TV or IoT box.",
+      "reproduction": "Source trace. Planned QEMU: frames on the eth1 path with a Wi-Fi lease's MAC/IP; check binding, NAT in_if and attribution. Metal needs a wired host on eth1 (not available from the Pi 4 over Wi-Fi).",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "A MAC learned on the radio is not accepted from the wire (the audit F5 behaviour), in every shipping build.",
+      "observed": "The guard exists only behind the bench lanbridge feature.",
+      "remediation": "Apply the F5 port-ownership check (lanport::heard_wired with the associated-station list) on eth1 whenever eth1 is live, not only with lanbridge; record the ingress port in the lease and refuse a binding from the other port; do not let a lookup move a NAT mapping to another interface without that check.",
+      "regression_test": "Self-test: a wired frame carrying an associated station's MAC/IP is refused and counted; the station's NAT mapping keeps its interface; DHCPRELEASE from the wire for a radio lease is ignored.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24"
     }
   ],
   "open_hypotheses_reported": [
@@ -309,7 +336,6 @@
     "H8 plaintext :80 login when TLS is unavailable",
     "H9 config anchor record unauthenticated; floor reset on double corruption",
     "H11 replayed Noise msg1 evicts sessions",
-    "H12 PSKs compiled into images; zero pseudonym key on blank-OTP units",
-    "N4 cross-port MAC/lease spoofing via eth1 (no lanbridge)"
+    "H12 PSKs compiled into images; zero pseudonym key on blank-OTP units"
   ]
 }
