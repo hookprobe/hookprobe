@@ -15,6 +15,7 @@
 //! | 2 | `dji-droneid-decoder` (DJI DroneID v2) | an **Observation** |
 //! | 3 | `elrs-detector` (ExpressLRS link) | a **Detection** |
 //! | 3 | `hop-detector` (frequency hopper of unknown protocol) | a **Detection** |
+//! | 3 | `steady-detector` (emitter that stays on air on one frequency) | a **Detection** |
 //!
 //! ## Relation to the RF evidence schema
 //!
@@ -57,6 +58,8 @@ pub enum Source {
     ElrsSignature,
     /// A frequency hopper that no protocol-specific detector explained.
     UnknownHopper,
+    /// An emitter that stays on air on one frequency. What it is, is not known.
+    SteadyEmitter,
 }
 
 /// Where the record sits in the evidence progression.
@@ -392,6 +395,35 @@ pub fn from_hopper(hopper: &hop_detector::Hopper, provenance: Provenance) -> RfE
     ev
 }
 
+/// Layer 3: an emitter that stays on air on one frequency becomes a Detection record.
+/// It carries no position and no identifier, and it says nothing about what the emitter
+/// is. `domain` is the channel plan it was labelled with, if the caller supplied one;
+/// the timing fields are zero, since nothing about packets was measured.
+pub fn from_steady(found: &steady_detector::Steady, provenance: Provenance) -> RfEvidence {
+    let confidence = match found.confidence {
+        steady_detector::Confidence::Low => Confidence::Low,
+        steady_detector::Confidence::Medium => Confidence::Medium,
+    };
+    let half = (found.width_hz / 2) as u64;
+    let mut ev = RfEvidence::empty(Source::SteadyEmitter, Stage::Detection, confidence, provenance);
+    ev.emitter = Some(Emitter {
+        rule: RuleRef { name: steady_detector::RULE_NAME, version: steady_detector::RULE_VERSION },
+        confidence_pct: core::cmp::min(found.confidence.pct(), steady_detector::MAX_CONFIDENCE),
+        protocol: "unknown steady emitter",
+        domain: match found.plan {
+            Some(p) => p.plan,
+            None => "",
+        },
+        band_low_hz: found.centre_hz.saturating_sub(half),
+        band_high_hz: found.centre_hz.saturating_add(half),
+        domain_ambiguous: false,
+        interval_us: 0,
+        hop_interval: 0,
+        rate_candidates: 0,
+    });
+    ev
+}
+
 /// Layer 3: whatever [`hop_detector::classify`] found becomes one Detection record.
 pub fn from_classification(found: &hop_detector::Classification, provenance: Provenance) -> RfEvidence {
     match found {
@@ -561,6 +593,43 @@ mod tests {
         assert!(e.band_low_hz >= 860_165_000 && e.band_high_hz <= 885_905_000);
         assert_eq!(ev.privacy_class(), PrivacyClass::PublicBroadcast);
         assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity());
+    }
+
+    #[test]
+    fn a_steady_emitter_becomes_a_detection_that_names_no_protocol() {
+        let found = steady_detector::Steady {
+            window_start_us: 1_200_000,
+            first_seen_us: 0,
+            centre_hz: 5_803_000_000,
+            width_hz: 6_000_000,
+            level_db10: 175,
+            duty_pct: 100,
+            steady_windows: 3,
+            confidence: steady_detector::Confidence::Low,
+            plan: None,
+        };
+        let ev = from_steady(&found, PROV);
+        assert_eq!((ev.source, ev.stage, ev.confidence), (Source::SteadyEmitter, Stage::Detection, Confidence::Low));
+        let e = ev.emitter.unwrap();
+        assert_eq!(e.rule, RuleRef { name: "steady-emitter", version: 1 });
+        assert_eq!((e.confidence_pct, e.protocol, e.domain), (30, "unknown steady emitter", ""));
+        assert_eq!((e.band_low_hz, e.band_high_hz), (5_800_000_000, 5_806_000_000));
+        assert_eq!((e.interval_us, e.hop_interval, e.rate_candidates, e.domain_ambiguous), (0, 0, 0, false));
+        assert_eq!(ev.privacy_class(), PrivacyClass::PublicBroadcast);
+        assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.integrity_verified);
+        assert!(ev.drone_position.is_none() && !ev.contains_personal_data());
+
+        // the longest-standing emitter on a labelled channel still stops at the rule's ceiling
+        let labelled = steady_detector::Steady {
+            steady_windows: 500,
+            confidence: steady_detector::Confidence::Medium,
+            plan: Some(steady_detector::PlanMatch { plan: "site-plan", channel: 3 }),
+            ..found
+        };
+        let ev = from_steady(&labelled, PROV);
+        let e = ev.emitter.unwrap();
+        assert_eq!((ev.confidence, e.confidence_pct, e.domain), (Confidence::Medium, steady_detector::MAX_CONFIDENCE, "site-plan"));
+        assert!(e.confidence_pct <= 50);
     }
 
     #[test]
