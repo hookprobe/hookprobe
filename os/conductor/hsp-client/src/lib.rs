@@ -20,6 +20,8 @@
 #![forbid(unsafe_code)]
 
 pub mod index;
+#[cfg(feature = "keys")]
+pub mod keys;
 #[cfg(feature = "seal")]
 pub mod seal;
 

@@ -25,6 +25,9 @@
 //! - `pending`: an upload the node has begun and no run has seen end, with that one object's key, so that the
 //!   next run takes it up again. One at a time, readable by its owner alone.
 //! - `fetching`: how many chunks of a download that stopped are whole in the folder's side file.
+//! - `device`: this device's own secret, from which its signing key and its key-wrapping key come ([`members`]).
+//!   Readable by its owner alone.
+//! - `roster`: the length and head of the roster as this device last saw it.
 //!
 //! What it does not do: it removes an object only when told to by name ([`remove`]), never because a file is
 //! missing from the folder; it does not take up a transfer that stopped (a file is
@@ -39,6 +42,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+
+pub mod members;
 
 /// The most objects the index of this shell holds.
 pub const ROOM: usize = 65_536;
@@ -104,6 +109,7 @@ pub fn init(state: &Path, entropy: &mut dyn EntropySource) -> Result<(), String>
     if path.exists() {
         return Err(format!("{} is there already: it is the only key to what is stored", path.display()));
     }
+    members::draw_device(state, entropy)?;
     let key = entropy.fill_32().map_err(|_| "no random numbers")?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -463,13 +469,14 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut table = open_table(cfg.state, "table")?;
+    let fetched = open_table(cfg.state, "fetched")?;
     let mut client = Client::new(cfg.namespace);
     let findings = refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
     let mut done = Pushed::default();
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;
-    let mut free = index.known().last().map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0)).max(highest(cfg.state));
+    let mut free = index.known().iter().rev().find(|k| k.0 < members::RESERVED).map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0)).max(highest(cfg.state));
     // An upload an earlier run left unfinished. Its number is taken, whether or not it is taken up again.
     let mut left = pending(cfg.state);
     free = free.max(left.as_ref().map_or(0, |p| p.object));
@@ -484,7 +491,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 continue;
             }
         };
-        let (object, base) = match table.get(&name) {
+        // A file this state did not store but fetched is the object it was fetched from: unchanged it is left,
+        // changed it becomes that object's next generation.
+        let (object, base) = match table.get(&name).or_else(|| fetched.get(&name)) {
             Some(row) => {
                 let held = index.floor(row.object);
                 if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
@@ -721,7 +730,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     // is left out when the index holds the same generation and the file in `to` still has that hash.
     let mut fetched = open_table(cfg.state, "fetched")?;
 
-    for &(object, held) in index.known() {
+    for &(object, held) in index.known().iter().filter(|k| k.0 < members::RESERVED) {
         let have = fetched.iter().find(|(_, r)| r.object == object && r.generation == held).map(|(n, r)| (n.clone(), r.sha));
         if let Some((name, sha)) = have {
             let path = to.join(&name);
