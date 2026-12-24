@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The shell against a node on this machine's loopback: real UDP sockets, real files, and the node
+//! `hsp-link`'s tests play, on the storage engine in memory. Every run is a new session, as a new start of
+//! the program would be; what carries over is the state folder.
+use ed25519_compact::{KeyPair, Seed};
+use hsp_client::Finding;
+use hsp_link::device::Device;
+use hsp_measure::{OsEntropy, Shell, Udp};
+use hsp_sync::{check, init, pull, push, Config};
+use std::net::{SocketAddr, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[path = "../../hsp-link/tests/common/mod.rs"]
+mod common;
+
+/// A node with an empty volume on a loopback port, until it is dropped.
+struct Served {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Served {
+    fn start() -> Served {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = sock.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let mut node = common::node();
+            node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
+            let (t0, mut buf, mut peer) = (Instant::now(), [0u8; 2048], None);
+            while !s.load(Ordering::Relaxed) {
+                let now = t0.elapsed().as_millis() as i64;
+                let wait = node.deadline().map_or(20, |d| (d - now).clamp(1, 20));
+                sock.set_read_timeout(Some(Duration::from_millis(wait as u64))).unwrap();
+                let mut out = vec![];
+                if let Ok((n, from)) = sock.recv_from(&mut buf) {
+                    peer = Some(from);
+                    if n >= 8 {
+                        out = node.datagram(t0.elapsed().as_millis() as i64, &buf[..n]);
+                    }
+                }
+                out.extend(node.tick(t0.elapsed().as_millis() as i64));
+                if let Some(p) = peer {
+                    for d in out {
+                        sock.send_to(&d, p).unwrap();
+                    }
+                }
+            }
+        });
+        Served { addr, stop, thread: Some(thread) }
+    }
+
+    /// One run of the program: a new device object, a new socket, a new session.
+    fn run<T>(&self, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> T {
+        let id = KeyPair::from_seed(Seed::new([1; 32]));
+        let keys = common::node().keys.public();
+        let mut device = Device::new(&id, &keys);
+        let mut link = Udp::open(self.addr).unwrap();
+        let mut entropy = OsEntropy::open().unwrap();
+        let mut shell = Shell::new(&mut device, &mut link, &mut entropy, 60_000);
+        shell.connect(10_000).unwrap();
+        f(&mut shell)
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// A folder of this test, empty, removed when dropped.
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let p = std::env::temp_dir().join(format!("hsp-sync-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Dir(p)
+    }
+    fn write(&self, name: &str, bytes: &[u8]) {
+        let p = self.0.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+    fn read(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.0.join(name)).unwrap()
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const NODE: [u8; 32] = [7; 32];
+
+/// Chunks of 64 blocks (256 kB sealed), 16 blocks a command.
+fn cfg(state: &Path) -> Config<'_> {
+    Config { state, namespace: 1, node: NODE, chunk_blocks: 64, window: 16 }
+}
+
+fn entropy() -> OsEntropy {
+    OsEntropy::open().unwrap()
+}
+
+fn big() -> Vec<u8> {
+    (0..700_000u32).map(|i| i.wrapping_mul(2_246_822_519).to_le_bytes()[2]).collect()
+}
+
+#[test]
+fn a_folder_goes_up_sealed_and_comes_back_with_nothing_but_the_key() {
+    let node = Served::start();
+    let (state, folder) = (Dir::new("a-state"), Dir::new("a-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    assert!(init(&state.0, &mut entropy()).is_err(), "a key is never drawn over another");
+    folder.write("notes.txt", b"the first text");
+    folder.write("empty", b"");
+    folder.write("films/big.bin", &big());
+
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    // In the order of the names; 700,000 bytes are three chunks.
+    assert_eq!(p.stored, [("empty".into(), 1, 1, 0), ("films/big.bin".into(), 2, 1, 700_000), ("notes.txt".into(), 3, 1, 14)]);
+    assert_eq!((p.same, p.skipped.len(), p.checked.findings.len()), (0, 0, 0));
+    // Nothing changed: nothing goes up, and the listing agrees with the index file.
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), p.same, p.checked.objects, p.checked.findings.len()), (0, 3, 3, 0));
+    // One file changes: it alone goes up, as the next generation.
+    folder.write("notes.txt", b"the second text, longer");
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored, p.same), (vec![("notes.txt".into(), 3, 2, 23)], 2));
+    let root = p.checked.newest;
+
+    // Another machine with the key and nothing else: the names come from the manifests.
+    let (other, out) = (Dir::new("a-other"), Dir::new("a-out"));
+    std::fs::copy(state.0.join("key"), other.0.join("key")).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&other.0), &out.0)).unwrap();
+    assert_eq!(got.files, [("empty".into(), 1, 1, 0), ("films/big.bin".into(), 2, 1, 700_000), ("notes.txt".into(), 3, 2, 23)]);
+    assert_eq!(got.checked.findings, [Finding::New { object: 1, generation: 1 }, Finding::New { object: 2, generation: 1 }, Finding::New { object: 3, generation: 2 }]);
+    assert!(got.refused.is_empty() && got.checked.newest >= root);
+    assert!(out.read("films/big.bin") == big() && out.read("empty").is_empty());
+    assert_eq!(out.read("notes.txt"), b"the second text, longer");
+    assert!(!out.0.join(".hsp-sync.partial").exists());
+
+    // Another key: every object is refused, and no file appears.
+    let (stranger, none) = (Dir::new("a-stranger"), Dir::new("a-none"));
+    init(&stranger.0, &mut entropy()).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&stranger.0), &none.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (0, 3));
+    assert_eq!(std::fs::read_dir(&none.0).unwrap().count(), 0);
+}
+
+#[test]
+fn a_node_back_on_an_empty_disk_is_refused_by_the_next_run() {
+    let (state, folder, out) = (Dir::new("b-state"), Dir::new("b-folder"), Dir::new("b-out"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("one", b"one");
+    folder.write("two", b"two");
+    {
+        let node = Served::start();
+        let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+        assert_eq!(p.stored.len(), 2);
+    }
+    let index = std::fs::read(state.0.join("index")).unwrap();
+    // The same node's keys on a volume that has seen none of it: a lower root generation.
+    let node = Served::start();
+    folder.write("three", b"three");
+    let refused = |e: String| assert!(e.contains("an older state of its disk"), "{e}");
+    refused(node.run(|s| check(s, &cfg(&state.0), false)).unwrap_err());
+    refused(node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap_err());
+    refused(node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap_err());
+    // Nothing was taken, nothing forgotten, nothing written.
+    assert_eq!(std::fs::read(state.0.join("index")).unwrap(), index);
+    assert_eq!(std::fs::read_dir(&out.0).map(Iterator::count).unwrap_or(0), 0);
+    // A damaged index file is not replaced by an empty one.
+    let mut damaged = index.clone();
+    damaged[40] ^= 1;
+    std::fs::write(state.0.join("index"), &damaged).unwrap();
+    assert!(node.run(|s| check(s, &cfg(&state.0), false)).unwrap_err().contains("damaged"));
+    // Nor is another node's index taken for this node's.
+    std::fs::write(state.0.join("index"), &index).unwrap();
+    let other = Config { node: [8; 32], ..cfg(&state.0) };
+    assert!(node.run(|s| check(s, &other, false)).unwrap_err().contains("another node"));
+}
+
+#[test]
+fn what_another_device_stored_is_not_written_over() {
+    let node = Served::start();
+    let (mine, theirs, folder, other) = (Dir::new("c-mine"), Dir::new("c-theirs"), Dir::new("c-folder"), Dir::new("c-other"));
+    init(&mine.0, &mut entropy()).unwrap();
+    folder.write("plan.txt", b"as both devices have it");
+    node.run(|s| push(s, &cfg(&mine.0), &folder.0, &mut entropy())).unwrap();
+    // A second device that began from the same state changes the file and stores it.
+    for f in ["key", "index", "table"] {
+        std::fs::copy(mine.0.join(f), theirs.0.join(f)).unwrap();
+    }
+    other.write("plan.txt", b"as the second device changed it");
+    let p = node.run(|s| push(s, &cfg(&theirs.0), &other.0, &mut entropy())).unwrap();
+    assert_eq!(p.stored, [("plan.txt".into(), 1, 2, 31)]);
+    // The first device changed it too. Its listing shows the newer generation, and its file stays where it is.
+    folder.write("plan.txt", b"as the first device changed it");
+    let p = node.run(|s| push(s, &cfg(&mine.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!(p.checked.findings, [Finding::Newer { object: 1, known: 1, answered: 2 }]);
+    assert!(p.stored.is_empty() && p.skipped.len() == 1 && p.skipped[0].1.contains("another device stored generation 2"), "{:?}", p.skipped);
+    // And again in the next run, when the listing has nothing new to say.
+    let p = node.run(|s| push(s, &cfg(&mine.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.checked.findings.is_empty() && p.stored.is_empty() && p.skipped.len() == 1);
+    // What the node holds is the second device's.
+    let out = Dir::new("c-out");
+    node.run(|s| pull(s, &cfg(&mine.0), &out.0)).unwrap();
+    assert_eq!(out.read("plan.txt"), b"as the second device changed it");
+}

@@ -265,7 +265,24 @@ node. A client shell uses the platform's own interfaces because the system loads
   whole. If the object was written meanwhile the node's record says so (`Changed`), and the download starts
   anew. With object encryption the chunks already held in the clear go into `seal::Opening::held`, so the
   object is still checked as a whole at the end; a held chunk that is not the object's fails `finish`.
-- No shell exists. The platform decisions that block one are unchanged.
+- **A reference shell on the build host** (`os/conductor/hsp-sync`, 2026-12-24). It is not a product and not
+  a platform shell: it shows the order of calls a shell has, with real files and a real socket.
+  - `hsp-sync init` draws a namespace key into a state folder; `push` stores every new or changed file of a
+    folder, each sealed under its own key; `pull` fetches every object into a folder under the name its
+    manifest carries, and needs the key and nothing else; `check` lists and reports.
+  - Every command begins by taking the node's listing into the index (`index::Refresh`) and writes the
+    index file to a new file renamed over the old one. After storing, it asks for the node's status and
+    keeps that root too: `Sent::Done` does not hand out the root a commit answers, and without it the
+    index would know only the root from before the run.
+  - A node on an older disk ends the command before anything is sent or fetched. An object listed older or
+    not listed is named and left alone until the owner decides (`check --accept-gone` for the second). A
+    file another device stored a newer generation of is not written over.
+  - A fetched file is written beside its place and takes its name only after `Opening::finish`.
+  - What it leaves out: the namespace key is a file (key distribution is not built), nothing is deleted on
+    the node, a stopped transfer is begun again under a new key, a file is read whole into memory, and
+    two devices can pick the same number for a new object (the second is refused).
+  - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
+- No platform shell exists. The platform decisions that block one are unchanged.
 
 ## 3. How the extension maps to HSP
 

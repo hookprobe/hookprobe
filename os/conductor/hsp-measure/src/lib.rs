@@ -87,6 +87,33 @@ impl Udp {
     }
 }
 
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim();
+    if s.len() % 2 != 0 || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
+}
+
+/// The key file of `htp-probe`: `seed=`, `node_x25519=`, `node_mlkem768=`, hex, one a line.
+pub fn key_file(path: &str) -> Result<([u8; 32], [u8; 32], Vec<u8>), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let (mut seed, mut x, mut ek) = (None, None, None);
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let v = unhex(v).ok_or_else(|| format!("{path}: {k} is not hex"))?;
+        match k.trim() {
+            "seed" => seed = Some(v),
+            "node_x25519" => x = Some(v),
+            "node_mlkem768" => ek = Some(v),
+            _ => {}
+        }
+    }
+    let seed = seed.and_then(|s| <[u8; 32]>::try_from(s).ok()).ok_or_else(|| format!("{path}: no 32-byte seed"))?;
+    let x = x.and_then(|x| <[u8; 32]>::try_from(x).ok()).ok_or_else(|| format!("{path}: no node keys (pair first)"))?;
+    Ok((seed, x, ek.ok_or_else(|| format!("{path}: no node keys (pair first)"))?))
+}
+
 /// The pattern: block `block` of the object, different in every block and in every run of `seed`.
 fn pattern(seed: u64, block: u64, out: &mut [u8]) {
     let mut x = seed ^ block.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x2545_f491_4f6c_dd1d;
@@ -121,7 +148,7 @@ impl Source for Pattern {
 }
 
 /// A failure of the client library in words: a refusal with the name the specification's error table gives it.
-fn why(what: &str, e: hsp_client::Error) -> String {
+pub fn why(what: &str, e: hsp_client::Error) -> String {
     use hsp_client::code;
     let hsp_client::Error::Refused(c, detail) = e else { return format!("{what}: {e:?}") };
     let name = match c {
@@ -202,17 +229,26 @@ pub struct Report {
     pub received_bytes: u64,
 }
 
-struct Shell<'d, 'k> {
-    device: &'d mut Device<'k>,
-    link: &'d mut Udp,
+/// The shell around the device's library: the socket, the clock, and the rule for a command that times out.
+/// Another host tool (`hsp-sync`) carries its commands with it too.
+pub struct Shell<'d, 'k> {
+    pub device: &'d mut Device<'k>,
+    pub link: &'d mut Udp,
     entropy: &'d mut dyn EntropySource,
-    answer: Vec<u8>,
-    again: u32,
-    silent: u32,
+    /// The last answer: the message, then its bulk data ([`Shell::command`] gives the two lengths).
+    pub answer: Vec<u8>,
+    /// Commands that timed out and were sent again; handshakes the node did not answer.
+    pub again: u32,
+    pub silent: u32,
     command_ms: i64,
 }
 
-impl Shell<'_, '_> {
+impl<'d, 'k> Shell<'d, 'k> {
+    /// `command_ms`: how long one command may take with its repeats.
+    pub fn new(device: &'d mut Device<'k>, link: &'d mut Udp, entropy: &'d mut dyn EntropySource, command_ms: i64) -> Self {
+        Shell { device, link, entropy, answer: vec![0u8; STREAM_MAX], again: 0, silent: 0, command_ms }
+    }
+
     /// Everything due now goes out; then one datagram is waited for, at most until the device's next deadline.
     /// The answer's lengths if it came whole. `Err(None)`: the command timed out at the link layer.
     fn turn(&mut self, request: &[u8]) -> Result<Option<(usize, usize)>, Option<String>> {
@@ -261,7 +297,7 @@ impl Shell<'_, '_> {
     }
 
     /// Wait for a session.
-    fn connect(&mut self, within_ms: i64) -> Result<i64, String> {
+    pub fn connect(&mut self, within_ms: i64) -> Result<i64, String> {
         let began = self.link.now();
         while !self.device.connected(self.link.now()) {
             if self.link.now() - began > within_ms {
@@ -275,7 +311,7 @@ impl Shell<'_, '_> {
     /// One command to its answer: the message's length and the whole length in `self.answer`, and the time it
     /// took. A command that times out is sent again, the same bytes: the node answers a request it has seen,
     /// it does not run it twice.
-    fn command(&mut self, msg: &[u8], bulk: &[u8]) -> Result<(usize, usize, i64), String> {
+    pub fn command(&mut self, msg: &[u8], bulk: &[u8]) -> Result<(usize, usize, i64), String> {
         let request = [msg, bulk].concat();
         let began = self.link.now();
         loop {
@@ -318,7 +354,7 @@ pub fn run(device: &mut Device<'_>, link: &mut Udp, entropy: &mut dyn EntropySou
     }
     let bulk_max = plan.window as usize * BLOCK;
     let before = (link.sent, link.sent_bytes, link.received, link.received_bytes);
-    let mut shell = Shell { device, link, entropy, answer: vec![0u8; STREAM_MAX], again: 0, silent: 0, command_ms: plan.command_ms };
+    let mut shell = Shell::new(device, link, entropy, plan.command_ms);
     let mut report = Report { bytes: plan.blocks * BLOCK as u64, connect_ms: shell.connect(plan.connect_ms)?, ..Report::default() };
     let (mut msg, mut bulk) = (vec![0u8; MSG_MAX], vec![0u8; bulk_max]);
 
