@@ -19,11 +19,13 @@ LOCK="$HERE/m5-firmware.sha256"
 WORK="$HOME/heqk-m5-bench/fw-build"
 OUT="$HOME/heqk-m5-bench/fw"
 PIN=0
+DDR_STOCK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT="$2"; shift ;;
     --work) WORK="$2"; shift ;;
     --pin) PIN=1 ;;
+    --ddr-stock) DDR_STOCK=1 ;;   # use the rkbin DDR blob unmodified (LPDDR4/4X at 2112 MHz)
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -34,6 +36,7 @@ UBOOT_TAG=v2026.10          # nanopi-m5-rk3576_defconfig since v2026.01; SPL UFS
 TFA_TAG=v2.15.0             # plat/rockchip/rk3576 since v2.13.0 (PSCI + SCMI clock server)
 RKBIN_REV=master            # replaced by a commit id when pinned; the blob itself is pinned by sha256
 DDR_BLOB=rk3576_ddr_lp4_2112MHz_lp5_2736MHz_v1.13.bin   # one blob for LPDDR4/4X/5 (both M5 variants)
+DDR_LP4X1866_SHA256=d4168c77a98c7ed9f4382eb93524144300079828a5d19711a90e1054e43f2f5b  # derived, see "DDR init" below
 USBPLUG=rk3576_usbplug_fspi1_v1.03.bin                  # maskrom download stub for the SPI-NOR (FSPI1) path
 RKDEV_REV=304f073752fd25c854e1bcf05d8e7f925b1f4e14      # rkdeveloptool master 2025-03-07
 CROSS=${CROSS_COMPILE:-aarch64-linux-gnu-}
@@ -82,6 +85,29 @@ fi
 export PYTHONPATH="$WORK/pydeps${PYTHONPATH:+:$PYTHONPATH}"
 export PATH="$WORK/pydeps/bin:$PATH"
 
+# ---- DDR init: FriendlyElec's LPDDR4/4X derate (default) ----
+# FriendlyElec ships the same rkbin v1.13 blob with ONE field changed: the LPDDR4/4X frequency, u16 LE at 0x11C7C,
+# 0x0840 (2112 MHz) -> 0x074A (1866 MHz); LPDDR5 (2736 MHz) is untouched. The bench board is the 4 GB LPDDR4X one
+# (day one, 2026-12-24), so we run the memory at the speed the board maker validated. The result is byte-identical
+# to the DDR image in FriendlyElec's own idbloader (docs/design/heqk-nanopi-m5-vendor-firmware-findings-2026-11-26.md)
+# and is pinned below. --ddr-stock keeps the unmodified rkbin blob.
+DDR_TPL="$WORK/dl/$DDR_BLOB"
+DDR_NOTE="unmodified"
+if [ "$DDR_STOCK" = 0 ]; then
+  DDR_TPL="$WORK/dl/${DDR_BLOB%.bin}-lp4x1866.bin"
+  python3 -I - "$WORK/dl/$DDR_BLOB" "$DDR_TPL" <<'PY' || exit 1
+import struct, sys
+d = bytearray(open(sys.argv[1], "rb").read())
+if struct.unpack_from("<H", d, 0x11C7C)[0] != 0x0840:
+    sys.exit("DDR blob: LPDDR4 frequency field at 0x11C7C is not 0x0840 (2112 MHz): wrong blob, refusing to patch")
+struct.pack_into("<H", d, 0x11C7C, 0x074A)
+open(sys.argv[2], "wb").write(d)
+PY
+  [ "$(sha256sum "$DDR_TPL" | cut -d' ' -f1)" = "$DDR_LP4X1866_SHA256" ] \
+    || { echo "derived LPDDR4X-1866 DDR blob does not match the pinned sha256 (FriendlyElec's shipped blob)" >&2; exit 1; }
+  DDR_NOTE="LPDDR4/4X derated 2112 -> 1866 MHz (u16 @0x11C7C), == FriendlyElec's shipped blob, sha256 ${DDR_LP4X1866_SHA256:0:16}…"
+fi
+
 # ---- TF-A BL31 ----
 rm -rf tf-a && mkdir tf-a && tar -xzf "dl/tf-a-$TFA_TAG.tar.gz" -C tf-a --strip-components=1
 make -C tf-a CROSS_COMPILE="$CROSS" PLAT=rk3576 DEBUG=0 bl31 -j"$(nproc)" >tf-a.log 2>&1 || { tail -30 tf-a.log; exit 1; }
@@ -98,7 +124,7 @@ u-boot/scripts/config --file u-boot/.config -d TOOLS_MKEFICAPSULE -d TOOLS_MKFWU
 BOOTCMD="$(tr -d '\n' < "$HERE/../diagnostics/m5-netboot/bootcommand.txt")"
 u-boot/scripts/config --file u-boot/.config -e USE_BOOTCOMMAND -d BOOTSTD_BOOTCOMMAND --set-str BOOTCOMMAND "$BOOTCMD"
 make -C u-boot CROSS_COMPILE="$CROSS" olddefconfig >>u-boot.log 2>&1
-make -C u-boot CROSS_COMPILE="$CROSS" BL31="$BL31" ROCKCHIP_TPL="$WORK/dl/$DDR_BLOB" -j"$(nproc)" >>u-boot.log 2>&1 \
+make -C u-boot CROSS_COMPILE="$CROSS" BL31="$BL31" ROCKCHIP_TPL="$DDR_TPL" -j"$(nproc)" >>u-boot.log 2>&1 \
   || { tail -40 u-boot.log; exit 1; }
 for f in u-boot-rockchip-spi.bin u-boot-rockchip.bin; do
   [ -f "u-boot/$f" ] || { echo "U-Boot did not produce $f" >&2; exit 1; }
@@ -133,7 +159,7 @@ for job in ums-sd ums-ufs ums-nvme netboot; do
   esac
   u-boot/scripts/config --file u-boot/.config -e ROCKCHIP_MASKROM_IMAGE --set-str BOOTCOMMAND "$cmd"
   make -C u-boot CROSS_COMPILE="$CROSS" olddefconfig >>u-boot.log 2>&1
-  make -C u-boot CROSS_COMPILE="$CROSS" BL31="$BL31" ROCKCHIP_TPL="$WORK/dl/$DDR_BLOB" -j"$(nproc)" >>u-boot.log 2>&1 \
+  make -C u-boot CROSS_COMPILE="$CROSS" BL31="$BL31" ROCKCHIP_TPL="$DDR_TPL" -j"$(nproc)" >>u-boot.log 2>&1 \
     || { tail -40 u-boot.log; exit 1; }
   grep -qF "CONFIG_BOOTCOMMAND=\"$cmd\"" u-boot/.config || { echo "maskrom $job: BOOTCOMMAND did not stick" >&2; exit 1; }
   n=$(dtc -q -I dtb -O dts u-boot/u-boot.dtb | awk '/otg-port \{/{o=1} o&&/phy-supply/{c++} o&&/\};/{o=0} END{print c+0}')
@@ -149,7 +175,7 @@ python3 -I "$HERE/../diagnostics/m5-mkloader.py" --selftest "$HOME/heqk-m5-bench
   echo "# NanoPi M5 bench firmware, built $(date -Is) on $(uname -m)"
   echo "u-boot $UBOOT_TAG (GPL-2.0, open) defconfig nanopi-m5-rk3576_defconfig"
   echo "tf-a   $TFA_TAG (BSD-3-Clause, open) PLAT=rk3576 bl31"
-  echo "ddr    $DDR_BLOB (Rockchip binary, CLOSED vendor blob — unverifiable)"
+  echo "ddr    $DDR_BLOB (Rockchip binary, CLOSED vendor blob — unverifiable); $DDR_NOTE"
   echo "usbplug $USBPLUG (Rockchip binary, CLOSED, host-side maskrom stub only)"
   echo "rkdeveloptool $RKDEV_REV (GPL-2.0, host tool)"
   ( cd "$OUT" && sha256sum u-boot-rockchip-spi.bin u-boot-rockchip.bin mkimage rkdeveloptool "$USBPLUG" maskrom/*.bin )
