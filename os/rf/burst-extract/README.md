@@ -1,0 +1,30 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# burst-extract
+
+Turns a stream of power spectra into a list of bursts — when each one started, its centre
+frequency, how long it lasted and how wide it was — by energy detection. See the workspace
+[README](../README.md) for scope, verification status and boundaries.
+
+This is the software half of the Layer-3 front end. The radio half (sampling and the FFT
+that produce the spectra) is hardware and is not here.
+
+```text
+antenna → sampling and FFT → power spectra → burst-extract → burst list → detectors
+```
+
+It measures that something transmitted, when and where in the band. It demodulates nothing
+and never looks at what a transmission carries.
+
+- `Extractor<N>` reads one frame of `N` bins at a time and reports each burst as it ends.
+- `Window<M>` keeps the most recent bursts in time order, as the detectors need them.
+- `power_to_db10` converts a linear power reading to tenths of a decibel without floating
+  point.
+
+`tests/chain.rs` runs the whole Layer-3 path on a synthetic capture: spectra → bursts →
+`burst-sorter` → detectors → an `RfEvidence` record.
+
+**Limits.** Tested on synthetic spectra only (modelled noise with rectangular signals
+added); real receivers have spurs, gain steps and impulsive noise. A burst's start time is
+good to one frame, two when a noise spike directly precedes it, so the frame period must be
+well under the detectors' 100–150 µs timing tolerance. The thresholds are starting points;
+no false-alarm or detection rate is claimed.
