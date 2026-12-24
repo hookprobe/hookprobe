@@ -1,0 +1,11 @@
+# Evidence index
+
+Raw captures and logs contain bench addresses, so they stay in the operator's local evidence archive,
+not in this public repository. This index lets anyone holding the archive check each file.
+
+| Artefact | SHA-256 | Created (UTC) | Test | Source → target | Commit | Tool | Origin |
+|---|---|---|---|---|---|---|---|
+| `rc0-passive-20261224T204035Z.pcap` | `5482894865dcd4bf1335b9d2aafb66c08da35b135419678381dca73c36cd6bf3` | 2026-12-24 20:40:35 | RC-01 | Pi 4 `wlan0` (passive) | `8aa47b83f` | tcpdump 4.99.5 | CM5 metal (traffic is another session's iperf3; not used as evidence of target behaviour) |
+| `rc0.log` | `b6f2b2289efc6559f286bd4b789d1e0edf2011f8c27a9d9c5d7f222fdfbb31e9` | 2026-12-24 20:41 | RC-01 | Pi 4 → `<target-lan-ip>` | `8aa47b83f` | ping (iputils), tcpdump 4.99.5 | CM5 metal |
+| `nat_cluster.py` | `1623cc2acd6823399c9b1537e7c3d82acd90fae344cc1e9ea27e377520f37a1e` | 2026-12-24 | SA-01 | dev host (offline model) | `8aa47b83f` | Python 3.12 | Source analysis |
+| `sa01-nat-cluster.txt` | `36d8f0e6eab3fa31b976e971ad79a44417dc2ab4958cffd329abce973f868b6a` | 2026-12-24 | SA-01 | dev host (offline model) | `8aa47b83f` | Python 3.12 | Source analysis |

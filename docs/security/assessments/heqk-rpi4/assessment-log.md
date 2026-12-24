@@ -1,0 +1,14 @@
+# Assessment log
+
+Times are UTC. Every action on the bench is listed, including ones whose results were thrown away.
+
+| Time (2026-12-24) | ID | Action | Origin | Result |
+|---|---|---|---|---|
+| 20:37 | — | Pinned source at `8aa47b83f` (origin/main) | source | — |
+| 20:39 | RC-00 | Read-only survey of the Pi 4 over SSH (OS, interfaces, routes, DNS, tools, sudo rules, ARP/ND table) | Pi 4 | Recorded in [environment.md](environment.md) |
+| 20:40:30–20:41:08 | RC-01 | 3 × ICMP echo to `<target-lan-ip>` at 1/s; 2 × ICMPv6 echo to the target's link-local address; `tcpdump -s 256` on `wlan0`, filter = target host/MAC + ICMPv6/DHCPv6, stopped at 2000 packets after 2.3 s | Pi 4 → CM5 | Reachable on both. The capture holds only another session's iperf3 flow (port 5201, mis-decoded as HTTP); no conclusion drawn. Evidence: `rc0-passive-20261224T204035Z.pcap` sha256 `5482894865dcd4bf1335b9d2aafb66c08da35b135419678381dca73c36cd6bf3`, log `rc0.log` sha256 `b6f2b2289efc6559f286bd4b789d1e0edf2011f8c27a9d9c5d7f222fdfbb31e9` (local archive) |
+| 20:41:15–20:42:05 | RC-02 | tshark summary of the RC-01 capture on the Pi; `ss`/`ps` to identify the load | Pi 4 | The load is `iperf3 -c <bench-iperf-server> --bind-dev wlan0 -t 60` from the kernel session |
+| ~20:45 | — | The kernel session reports the REL-06 24-hour thermal run (20:30Z 12-24 to ~21:45Z 12-25) and asks for no Pi or CM5 activity; RC-00..RC-02 timings sent so it can mark the cycles | — | **All Pi/CM5 activity stopped.** Static audit only. |
+| 20:50–22:30 | SA | Static audit at `8aa47b83f` by three read-only mapping passes (network surface, trust chain, supervision/memory safety); every reported item re-read in source before acceptance | source | F-01..F-07, H-05/H-07/H-08; each sent to the kernel session the same evening |
+| ~22:10 | SA-01 | Offline model of the NAT mapping hash for one client address | dev host, offline | Single probe run of 4,096 vs 24 for uniform keys (F-05) |
+| ~22:40 | — | The kernel session confirms F-01, F-03 and F-04 in source and is drafting fixes. It corrects the timeline: RC-00..RC-02 fell in its 30-minute trial; REL-06 began 21:01Z. It asks that findings stay off GitHub until fixes merge | — | **This folder stays uncommitted until fixes are merged and the operator agrees.** F-05 model path sent for the fix's unit test |
