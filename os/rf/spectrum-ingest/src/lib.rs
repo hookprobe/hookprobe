@@ -55,8 +55,6 @@ pub struct Config {
     pub clock_uncertainty_us: u32,
     /// Length of one analysis window, microseconds.
     pub window_us: u32,
-    /// An ExpressLRS seed to confirm, if one is known.
-    pub elrs_seed: Option<u32>,
     pub sorter: burst_sorter::Config,
     pub elrs: elrs_detector::Config,
     pub hopper: hop_detector::Config,
@@ -75,7 +73,6 @@ impl Config {
             sensor_id,
             clock_uncertainty_us,
             window_us: 400_000,
-            elrs_seed: None,
             sorter: burst_sorter::Config::default(),
             elrs: elrs_detector::Config::default(),
             hopper: hop_detector::Config::default(),
@@ -246,7 +243,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         let mut detections = 0u8;
         for (g, group) in sorted.groups().iter().enumerate() {
             let n = sorted.copy_group(bursts, g as u8, &mut scratch);
-            let Some(found) = hop_detector::classify(&scratch[..n], self.cfg.elrs_seed, &self.cfg.elrs, &self.cfg.hopper) else { continue };
+            let Some(found) = hop_detector::classify(&scratch[..n], &self.cfg.elrs, &self.cfg.hopper) else { continue };
             let provenance = Provenance {
                 sensor_id: self.cfg.sensor_id,
                 rx_time_us: scratch[0].t_us,

@@ -7,9 +7,17 @@
 //! Receive-only detector for **ExpressLRS** radio-control links — Layer 3 of the drone
 //! detection model, starting with the one link family whose protocol is fully open.
 //!
-//! ExpressLRS is MIT-licensed open source, so nothing here is reverse-engineered: the
-//! channel plans, air rates, PRNG and hop-sequence build are ported from the firmware
-//! source (see each module for the file it came from).
+//! ## Relation to the ExpressLRS firmware
+//!
+//! The ExpressLRS firmware is open source under **GPL-3.0**. **This crate contains no
+//! code from it.** What it takes from the firmware's source are facts about how a link
+//! appears on air — channel-plan frequencies and channel counts, packet intervals and
+//! hop intervals — and each table names the file the values were read from.
+//!
+//! An earlier version of this crate also held a port of the firmware's hop-sequence
+//! build and seed derivation, and wrongly described the firmware as MIT-licensed. Both
+//! functions were removed (rule version 2). The detector therefore no longer confirms a
+//! particular link's hop sequence, and its highest result is `Medium`.
 //!
 //! ## Scope
 //!
@@ -30,12 +38,11 @@
 
 pub mod detect;
 pub mod domains;
-pub mod fhss;
 pub mod rates;
+pub mod sim;
 
-pub use detect::{detect, Burst, Confidence, Config, Detection, SequenceMatch, MAX_CONFIDENCE, RULE_NAME, RULE_VERSION};
+pub use detect::{detect, Burst, Confidence, Config, Detection, MAX_CONFIDENCE, RULE_NAME, RULE_VERSION};
 pub use domains::{Band, Domain, DOMAINS};
-pub use fhss::{seed_from_uid, HopSequence, Lcg};
 pub use rates::{AirRate, Modulation, RATES};
 
 #[cfg(test)]
@@ -49,19 +56,10 @@ mod tests {
         RATES.iter().enumerate().find(|(_, r)| r.name == name).unwrap()
     }
 
-    /// Synthesise the bursts an ExpressLRS transmitter would produce.
+    /// Synthesise the bursts a link on `dom` at `rate` would produce. The channel of
+    /// each hop comes from [`sim::hop_channel`]: an arbitrary pattern, not a real link's.
     #[allow(clippy::too_many_arguments)]
-    fn simulate(
-        seed: u32,
-        dom: &Domain,
-        rate: &AirRate,
-        seq_offset: usize,
-        first_slot: u64,
-        slots: u64,
-        tlm_every: u64,
-        drop_mod: u64,
-    ) -> Vec<Burst> {
-        let seq = HopSequence::build(seed, dom);
+    fn simulate(seed: u32, dom: &Domain, rate: &AirRate, hop_offset: u64, first_slot: u64, slots: u64, tlm_every: u64, drop_mod: u64) -> Vec<Burst> {
         let mut out = Vec::new();
         for n in first_slot..first_slot + slots {
             if tlm_every > 0 && n % tlm_every == tlm_every - 1 {
@@ -70,8 +68,7 @@ mod tests {
             if drop_mod > 0 && (n * 7 + 3) % drop_mod == 0 {
                 continue; // a burst the sensor missed
             }
-            let block = (n / rate.hop_interval as u64) as usize;
-            let ch = seq.channel_at(seq_offset + block);
+            let ch = sim::hop_channel(seed, hop_offset + n / rate.hop_interval as u64, dom.channels);
             let jitter = ((n * 37) % 41) as i64 - 20;
             let t = (1_000_000 + n * rate.interval_us as u64) as i64 + jitter;
             out.push(Burst { t_us: t as u64, freq_hz: dom.channel_hz(ch) });
@@ -79,58 +76,16 @@ mod tests {
         out
     }
 
-    // ---- PRNG and sequence ----
-
-    #[test]
-    fn seed_from_uid_follows_the_firmware_expression() {
-        let uid = [0xAA, 0xBB, 0x12, 0x34, 0x56, 0x78];
-        // the first two UID bytes do not enter the seed
-        assert_eq!(seed_from_uid(&uid, 0), 0x1234_5678);
-        assert_eq!(seed_from_uid(&[0, 0, 0x12, 0x34, 0x56, 0x78], 0), 0x1234_5678);
-        // the protocol version is XORed into the last byte only
-        assert_eq!(seed_from_uid(&uid, 4), 0x1234_567C);
-        assert_eq!(seed_from_uid(&[0xFF; 6], 15), 0xFFFF_FFF0);
-    }
-
-    #[test]
-    fn lcg_matches_known_sequence() {
-        // a=214013, c=2531011, m=2^31, output seed>>16. First two checked by hand:
-        // 2531011>>16 = 38; (214013*2531011 + 2531011) mod 2^31 = 505908858, >>16 = 7719.
-        let mut g = Lcg::new(0);
-        assert_eq!(g.next(), 38);
-        assert_eq!(g.next(), 7719);
-        assert_eq!(g.next(), 21238);
-        assert_eq!(g.next(), 2437);
-    }
-
-    #[test]
-    fn sequence_lengths_match_firmware_rule() {
-        for (name, len) in [("ISM2G4", 240), ("FCC915", 240), ("AU915", 240), ("EU868", 247), ("US433", 256), ("IN866", 256), ("AU433", 255)] {
-            assert_eq!(HopSequence::build(1, domain(name)).len(), len, "{name}");
+    /// A small generator for irregular test inputs.
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
         }
     }
 
-    #[test]
-    fn every_block_starts_on_sync_and_is_a_permutation() {
-        for dom in DOMAINS.iter() {
-            let seq = HopSequence::build(0xC0FFEE, dom);
-            let c = dom.channels as usize;
-            for block in seq.as_slice().chunks(c) {
-                assert_eq!(block[0], dom.sync_channel(), "{}", dom.name);
-                let mut seen = vec![false; c];
-                for &ch in block {
-                    assert!(!seen[ch as usize], "{} repeats a channel", dom.name);
-                    seen[ch as usize] = true;
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn different_seeds_give_different_sequences() {
-        let d = domain("ISM2G4");
-        assert_ne!(HopSequence::build(1, d).as_slice(), HopSequence::build(2, d).as_slice());
-    }
+    // ---- channel plans and the test transmitter ----
 
     #[test]
     fn channel_frequency_round_trips() {
@@ -142,63 +97,66 @@ mod tests {
         assert_eq!(domain("ISM2G4").channel_of(2_440_900_000, 100_000), None); // between channels
     }
 
+    #[test]
+    fn the_test_transmitter_stays_in_range_repeats_and_keeps_moving() {
+        for channels in [2u8, 3, 13, 80] {
+            let mut seen = vec![false; channels as usize];
+            for hop in 0..1_500u64 {
+                let c = sim::hop_channel(0xC0FFEE, hop, channels);
+                assert!(c < channels);
+                assert_eq!(c, sim::hop_channel(0xC0FFEE, hop, channels));
+                assert!(hop == 0 || c != sim::hop_channel(0xC0FFEE, hop - 1, channels), "{channels} channels: hop {hop} did not move");
+                seen[c as usize] = true;
+            }
+            assert!(seen.iter().all(|&s| s), "{channels} channels: every one is visited");
+        }
+        assert_eq!((sim::hop_channel(1, 5, 0), sim::hop_channel(1, 5, 1)), (0, 0));
+        assert_ne!(
+            (0..40).map(|h| sim::hop_channel(1, h, 80)).collect::<Vec<_>>(),
+            (0..40).map(|h| sim::hop_channel(2, h, 80)).collect::<Vec<_>>()
+        );
+    }
+
     // ---- detector ----
 
     #[test]
-    fn detects_2g4_lora_250hz_with_seed() {
+    fn the_ceiling_is_medium() {
+        assert_eq!((MAX_CONFIDENCE, Confidence::Medium.pct(), Confidence::Low.pct()), (60, 60, 30));
+        assert_eq!((RULE_NAME, RULE_VERSION), ("expresslrs-fhss", 2));
+    }
+
+    #[test]
+    fn detects_2g4_lora_250hz() {
         let (idx, r) = rate("LORA_2G4_250HZ");
         let bursts = simulate(0xDEADBEEF, domain("ISM2G4"), r, 17, 0, 200, 64, 11);
-        let d = detect(&bursts, Some(0xDEADBEEF), &Config::default()).unwrap();
+        let d = detect(&bursts, &Config::default()).unwrap();
         assert_eq!(d.domain.name, "ISM2G4");
         assert_eq!(d.interval_us, 4000);
         assert_eq!(d.hop_interval, 4);
         assert_eq!(d.rate_candidates, 1 << idx);
-        assert_eq!(d.confidence, Confidence::High);
-        let s = d.sequence.unwrap();
-        assert_eq!(s.matched, s.compared);
-        assert_eq!(s.offset, 17);
-    }
-
-    #[test]
-    fn without_seed_the_ceiling_is_medium() {
-        let (_, r) = rate("LORA_2G4_250HZ");
-        let bursts = simulate(0xDEADBEEF, domain("ISM2G4"), r, 0, 0, 200, 64, 11);
-        let d = detect(&bursts, None, &Config::default()).unwrap();
         assert_eq!(d.confidence, Confidence::Medium);
-        assert!(d.sequence.is_none());
-        assert_eq!(d.hop_interval, 4);
     }
 
     #[test]
-    fn wrong_seed_does_not_reach_high() {
-        let (_, r) = rate("LORA_2G4_250HZ");
-        let bursts = simulate(0xDEADBEEF, domain("ISM2G4"), r, 0, 0, 200, 64, 11);
-        let d = detect(&bursts, Some(0x12345678), &Config::default()).unwrap();
-        assert_eq!(d.confidence, Confidence::Medium);
-        let s = d.sequence.unwrap();
-        assert!((s.matched as u32) * 2 < s.compared as u32, "matched {} of {}", s.matched, s.compared);
-    }
-
-    #[test]
-    fn hop_phase_is_recovered_when_capture_starts_mid_hop() {
+    fn hop_cadence_is_recovered_when_capture_starts_mid_hop() {
         let (_, r) = rate("LORA_2G4_250HZ");
         // start at slot 2: the first hop is seen for only two of its four slots
         let bursts = simulate(7, domain("ISM2G4"), r, 0, 2, 200, 0, 0);
-        let d = detect(&bursts, Some(7), &Config::default()).unwrap();
+        let d = detect(&bursts, &Config::default()).unwrap();
         assert_eq!(d.hop_interval, 4);
-        assert_eq!(d.confidence, Confidence::High);
+        assert_eq!(d.confidence, Confidence::Medium);
     }
 
     #[test]
     fn detects_eu868_50hz() {
         let (idx, r) = rate("LORA_900_50HZ");
         let bursts = simulate(42, domain("EU868"), r, 5, 0, 180, 16, 13);
-        let d = detect(&bursts, Some(42), &Config::default()).unwrap();
+        let d = detect(&bursts, &Config::default()).unwrap();
         assert_eq!(d.domain.name, "EU868");
         assert_eq!(d.interval_us, 20_000);
         assert_eq!(d.hop_interval, 4);
         assert_eq!(d.rate_candidates, 1 << idx);
-        assert_eq!(d.confidence, Confidence::High);
+        assert_eq!(d.confidence, Confidence::Medium);
     }
 
     #[test]
@@ -207,7 +165,7 @@ mod tests {
         // timing alone cannot tell them apart, and the detector must say so.
         let (_, r) = rate("FLRC_2G4_1000HZ");
         let bursts = simulate(99, domain("ISM2G4"), r, 0, 0, 240, 128, 0);
-        let d = detect(&bursts, None, &Config::default()).unwrap();
+        let d = detect(&bursts, &Config::default()).unwrap();
         assert_eq!(d.interval_us, 1000);
         assert_eq!(d.hop_interval, 2);
         assert_eq!(d.rate_candidates.count_ones(), 3);
@@ -218,8 +176,8 @@ mod tests {
         let cfg = Config::default();
         let (fi, f) = rate("FLRC_2G4_500HZ");
         let (li, l) = rate("LORA_2G4_500HZ");
-        let df = detect(&simulate(3, domain("ISM2G4"), f, 0, 0, 200, 0, 0), None, &cfg).unwrap();
-        let dl = detect(&simulate(3, domain("ISM2G4"), l, 0, 0, 200, 0, 0), None, &cfg).unwrap();
+        let df = detect(&simulate(3, domain("ISM2G4"), f, 0, 0, 200, 0, 0), &cfg).unwrap();
+        let dl = detect(&simulate(3, domain("ISM2G4"), l, 0, 0, 200, 0, 0), &cfg).unwrap();
         assert_eq!((df.hop_interval, df.rate_candidates), (2, 1 << fi));
         assert_eq!((dl.hop_interval, dl.rate_candidates), (4, 1 << li));
     }
@@ -228,21 +186,21 @@ mod tests {
     fn fixed_frequency_periodic_emitter_is_not_a_detection() {
         let d = domain("ISM2G4");
         let bursts: Vec<Burst> = (0..100).map(|n| Burst { t_us: 1_000_000 + n * 4000, freq_hz: d.channel_hz(40) }).collect();
-        assert!(detect(&bursts, None, &Config::default()).is_none());
+        assert!(detect(&bursts, &Config::default()).is_none());
     }
 
     #[test]
     fn aperiodic_bursts_are_not_a_detection() {
         let d = domain("ISM2G4");
-        let mut g = Lcg::new(5);
+        let mut g = Rng(5);
         let mut t = 1_000_000u64;
         let bursts: Vec<Burst> = (0..120)
             .map(|_| {
-                t += 300 + g.next() as u64 % 9000;
-                Burst { t_us: t, freq_hz: d.channel_hz(g.next_n(80)) }
+                t += 300 + g.below(9000);
+                Burst { t_us: t, freq_hz: d.channel_hz(g.below(80) as u8) }
             })
             .collect();
-        assert!(detect(&bursts, None, &Config::default()).is_none());
+        assert!(detect(&bursts, &Config::default()).is_none());
     }
 
     #[test]
@@ -252,23 +210,13 @@ mod tests {
         let bursts: Vec<Burst> = (0..120u64)
             .map(|n| Burst { t_us: 1_000_000 + n * 4000, freq_hz: d.channel_hz(((n / 4) * 7 % 80) as u8) + 400_000 })
             .collect();
-        assert!(detect(&bursts, None, &Config::default()).is_none());
+        assert!(detect(&bursts, &Config::default()).is_none());
     }
 
     #[test]
     fn too_few_bursts_is_not_a_detection() {
         let (_, r) = rate("LORA_2G4_250HZ");
         let bursts = simulate(1, domain("ISM2G4"), r, 0, 0, 8, 0, 0);
-        assert!(detect(&bursts, None, &Config::default()).is_none());
-    }
-
-    #[test]
-    fn small_channel_plan_needs_many_hops_before_high() {
-        // AU433 has 3 channels, so a seed's sequence matches by chance easily: a short
-        // capture must not be called High even when every hop agrees.
-        let (_, r) = rate("LORA_900_200HZ");
-        let bursts = simulate(11, domain("AU433"), r, 0, 0, 120, 0, 0); // 30 hops
-        let d = detect(&bursts, Some(11), &Config::default()).unwrap();
-        assert_ne!(d.confidence, Confidence::High);
+        assert!(detect(&bursts, &Config::default()).is_none());
     }
 }

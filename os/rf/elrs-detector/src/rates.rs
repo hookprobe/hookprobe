@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ExpressLRS air rates.
 //!
-//! Rows are `ExpressLRS_AirRateConfig[]` from ExpressLRS `src/src/common.cpp` (master,
-//! read 2026-12-24) for the SX127x (sub-GHz) and SX128x (2.4 GHz) builds. The LR1121 /
-//! LR2021 dual-band tables are not included.
+//! The packet intervals and hop intervals are facts about how an ExpressLRS link appears
+//! on air. They were read from `ExpressLRS_AirRateConfig[]` in the firmware's
+//! `src/src/common.cpp` (master, 2026-12-24) for the SX127x (sub-GHz) and SX128x
+//! (2.4 GHz) builds; the firmware is GPL-3.0 and no code from it is in this crate. The
+//! LR1121 / LR2021 dual-band tables are not included.
 
 use crate::domains::Band;
 

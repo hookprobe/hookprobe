@@ -456,7 +456,7 @@ impl<const A: usize> Correlator<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elrs_detector::{Burst, HopSequence, DOMAINS};
+    use elrs_detector::{sim, Burst, DOMAINS};
     use hop_detector::Classification;
     use rf_evidence::Provenance;
     use spectrum_ingest::{Group, WindowRef};
@@ -469,7 +469,7 @@ mod tests {
 
     /// Classify a burst list with the real detectors and wrap the result as the pipeline would.
     fn detection(seq: u32, bursts: &[Burst]) -> Detection {
-        let found = hop_detector::classify(bursts, None, &elrs_detector::Config::default(), &hop_detector::Config::default()).expect("a detection");
+        let found = hop_detector::classify(bursts, &elrs_detector::Config::default(), &hop_detector::Config::default()).expect("a detection");
         let provenance = Provenance { sensor_id: 7, rx_time_us: bursts[0].t_us, time_uncertainty_us: 84 };
         let group = Group { bursts: bursts.len() as u16, interval_us: 0, fill_pct: 100, low_hz: 0, high_hz: 0 };
         let evidence = rf_evidence::from_classification(&found, provenance);
@@ -480,9 +480,8 @@ mod tests {
     /// An ExpressLRS link firing in window `seq`: 100 packets at `interval` µs.
     fn elrs(seq: u32, domain: &str, interval: u64) -> Detection {
         let dom = DOMAINS.iter().find(|d| d.name == domain).unwrap();
-        let hops = HopSequence::build(0xABCD, dom);
         let t0 = seq as u64 * WINDOW_US;
-        let bursts: Vec<Burst> = (0..100u64).map(|n| Burst { t_us: t0 + n * interval, freq_hz: dom.channel_hz(hops.channel_at((n / 4) as usize)) }).collect();
+        let bursts: Vec<Burst> = (0..100u64).map(|n| Burst { t_us: t0 + n * interval, freq_hz: dom.channel_hz(sim::hop_channel(0xABCD, n / 4, dom.channels)) }).collect();
         let d = detection(seq, &bursts);
         assert_eq!(d.evidence.source, Source::ElrsSignature);
         d
@@ -524,7 +523,7 @@ mod tests {
             h.emitter,
             Support {
                 source: Source::ElrsSignature,
-                rule: Some(RuleRef { name: "expresslrs-fhss", version: 1 }),
+                rule: Some(RuleRef { name: "expresslrs-fhss", version: 2 }),
                 handle: None,
                 first_seen_us: 0,
                 last_seen_us: 1_200_000,

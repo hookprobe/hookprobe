@@ -37,7 +37,7 @@
 //!   the deployment-profile manifest). No such authorisation exists yet.
 //! - **Neither raises a threat alert on its own**, and **neither establishes an identity
 //!   or an intent** — see [`RfEvidence::raises_threat_alert_alone`] and
-//!   [`RfEvidence::establishes_identity`]. A matched hop sequence is a signal feature and
+//!   [`RfEvidence::establishes_identity`]. A channel plan and a packet timing are signal features and
 //!   must never be used as a key that creates, selects or merges a device (section 7).
 //! - Operator and home positions and claimed identifiers are **personal data**.
 //!   [`RfEvidence::minimised`] drops them; keyed-hash pseudonymisation needs a key and
@@ -166,8 +166,6 @@ pub struct Emitter {
     pub hop_interval: u8,
     /// Bitmask over `elrs_detector::RATES`.
     pub rate_candidates: u16,
-    /// The hops followed the sequence of the seed that was tested.
-    pub sequence_confirmed: bool,
 }
 
 /// One piece of receive-only RF evidence, whatever layer it came from.
@@ -216,19 +214,17 @@ impl RfEvidence {
     }
 
     /// RF evidence never establishes an identity, an intent or an attribution. Always
-    /// `false` — a claimed identifier is a claim, and a matched hop sequence identifies
-    /// a radio configuration, not a person.
+    /// `false` — a claimed identifier is a claim, and a channel plan with a packet
+    /// timing names a radio configuration, not a person.
     pub const fn establishes_identity(&self) -> bool {
         false
     }
 
     /// The schema's privacy class of this record as it stands. A record that has been
-    /// [`minimised`](Self::minimised) and carries no device-specific feature drops to
-    /// `PublicBroadcast`. A hop sequence confirmed against a seed is specific to one
-    /// link, so it counts as a device identifier.
+    /// [`minimised`](Self::minimised) drops to `PublicBroadcast`. An emitter summary
+    /// names a kind of signal, not one transmitter, so it is `PublicBroadcast` too.
     pub fn privacy_class(&self) -> PrivacyClass {
-        let link_specific = self.emitter.is_some_and(|e| e.sequence_confirmed);
-        if self.contains_personal_data() || link_specific {
+        if self.contains_personal_data() {
             PrivacyClass::DeviceIdentifier
         } else {
             PrivacyClass::PublicBroadcast
@@ -356,7 +352,6 @@ pub fn from_elrs_detection(det: &Detection, provenance: Provenance) -> RfEvidenc
     let confidence = match det.confidence {
         elrs_detector::Confidence::Low => Confidence::Low,
         elrs_detector::Confidence::Medium => Confidence::Medium,
-        elrs_detector::Confidence::High => Confidence::High,
     };
     let mut ev = RfEvidence::empty(Source::ElrsSignature, Stage::Detection, confidence, provenance);
     ev.emitter = Some(Emitter {
@@ -370,7 +365,6 @@ pub fn from_elrs_detection(det: &Detection, provenance: Provenance) -> RfEvidenc
         interval_us: det.interval_us,
         hop_interval: det.hop_interval,
         rate_candidates: det.rate_candidates,
-        sequence_confirmed: det.confidence == elrs_detector::Confidence::High,
     });
     ev
 }
@@ -394,7 +388,6 @@ pub fn from_hopper(hopper: &hop_detector::Hopper, provenance: Provenance) -> RfE
         interval_us: hopper.interval_us,
         hop_interval: 0,
         rate_candidates: 0,
-        sequence_confirmed: false,
     });
     ev
 }
@@ -410,7 +403,7 @@ pub fn from_classification(found: &hop_detector::Classification, provenance: Pro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elrs_detector::{detect, Burst, Config, HopSequence, DOMAINS, RATES};
+    use elrs_detector::{detect, sim, Burst, Config, DOMAINS, RATES};
 
     const PROV: Provenance = Provenance { sensor_id: 7, rx_time_us: 123_456, time_uncertainty_us: 500 };
 
@@ -525,35 +518,26 @@ mod tests {
     fn elrs_detection_becomes_a_detection_record() {
         let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
         let rate = RATES.iter().find(|r| r.name == "LORA_2G4_250HZ").unwrap();
-        let seq = HopSequence::build(0xABCD, dom);
         let bursts: Vec<Burst> = (0..200u64)
             .map(|n| Burst {
                 t_us: 1_000_000 + n * rate.interval_us as u64,
-                freq_hz: dom.channel_hz(seq.channel_at((n / rate.hop_interval as u64) as usize)),
+                freq_hz: dom.channel_hz(sim::hop_channel(0xABCD, n / rate.hop_interval as u64, dom.channels)),
             })
             .collect();
 
-        let with_seed = detect(&bursts, Some(0xABCD), &Config::default()).unwrap();
-        let ev = from_elrs_detection(&with_seed, PROV);
+        let det = detect(&bursts, &Config::default()).unwrap();
+        let ev = from_elrs_detection(&det, PROV);
         assert_eq!(ev.source, Source::ElrsSignature);
         assert_eq!(ev.stage, Stage::Detection);
-        assert_eq!(ev.confidence, Confidence::High);
+        assert_eq!(ev.confidence, Confidence::Medium);
         let e = ev.emitter.unwrap();
         assert_eq!((e.protocol, e.domain, e.interval_us, e.hop_interval), ("ExpressLRS", "ISM2G4", 4000, 4));
-        assert!(e.sequence_confirmed);
-        assert_eq!(e.rule, RuleRef { name: "expresslrs-fhss", version: 1 });
-        assert_eq!(e.confidence_pct, 90);
+        assert_eq!(e.rule, RuleRef { name: "expresslrs-fhss", version: 2 });
+        assert_eq!(e.confidence_pct, 60);
         assert_eq!((e.band_low_hz, e.band_high_hz), (2_400_400_000, 2_479_400_000));
         assert!(ev.drone_position.is_none());
         assert!(!ev.contains_personal_data());
-        // a sequence confirmed against a seed is specific to one link
-        assert_eq!(ev.privacy_class(), PrivacyClass::DeviceIdentifier);
-
-        let no_seed = detect(&bursts, None, &Config::default()).unwrap();
-        let ev = from_elrs_detection(&no_seed, PROV);
-        assert_eq!(ev.confidence, Confidence::Medium);
-        assert!(!ev.emitter.unwrap().sequence_confirmed);
-        assert_eq!(ev.emitter.unwrap().confidence_pct, 60);
+        // an emitter summary names a kind of signal, not one transmitter
         assert_eq!(ev.privacy_class(), PrivacyClass::PublicBroadcast);
     }
 
@@ -567,7 +551,7 @@ mod tests {
                 Burst { t_us: 1_000_000 + p * 6_667, freq_hz: 860_165_000 + ((state >> 33) % 100) * 260_000 }
             })
             .collect();
-        let found = hop_detector::classify(&bursts, None, &Config::default(), &hop_detector::Config::default()).unwrap();
+        let found = hop_detector::classify(&bursts, &Config::default(), &hop_detector::Config::default()).unwrap();
         let ev = from_classification(&found, PROV);
         assert_eq!((ev.source, ev.stage), (Source::UnknownHopper, Stage::Detection));
         let e = ev.emitter.unwrap();
@@ -575,7 +559,6 @@ mod tests {
         assert!(e.confidence_pct <= hop_detector::MAX_CONFIDENCE && e.confidence_pct > 0);
         assert_eq!((e.protocol, e.domain, e.interval_us), ("unknown frequency hopper", "", 6_667));
         assert!(e.band_low_hz >= 860_165_000 && e.band_high_hz <= 885_905_000);
-        assert!(!e.sequence_confirmed);
         assert_eq!(ev.privacy_class(), PrivacyClass::PublicBroadcast);
         assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity());
     }

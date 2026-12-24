@@ -7,7 +7,7 @@
 //! holds together over several windows. It says nothing about a real receiver.
 
 use burst_extract::power_to_db10;
-use elrs_detector::{HopSequence, DOMAINS};
+use elrs_detector::{sim, DOMAINS};
 use rf_evidence::{Source, Stage};
 use spectrum_ingest::{Config, Event, Ingest};
 
@@ -68,8 +68,7 @@ fn capture(seed: u64, frames: u64, link: Option<&dyn Fn(u64) -> u64>) -> Vec<Eve
 #[test]
 fn a_link_in_noise_fires_in_every_window() {
     let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
-    let seq = HopSequence::build(0x00C0_FFEE, dom);
-    let freq = |n: u64| dom.channel_hz(seq.channel_at((n / 4) as usize));
+    let freq = |n: u64| dom.channel_hz(sim::hop_channel(0x00C0_FFEE, n / 4, dom.channels));
     let events = capture(1, 20_313, Some(&freq)); // 1.3 s: three full windows and a short one
 
     let mut windows = 0;
