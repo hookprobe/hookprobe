@@ -27,7 +27,17 @@
 //! - `CMD_DEVICE`  IN = `[dev u8]`. OUT = `[edges u16][addrs u16][names u16][0 u16][refused u32]`.
 //! - `CMD_STATS`   OUT = 112 bytes (`Stats`).
 //! - `CMD_INFO`    OUT = 40 bytes (`Info`).
-//! - `CMD_RESET`   Forgets everything.
+//! - `CMD_RESET`   Forgets everything, the learning record included.
+//! - `CMD_LABEL`   IN = `[target kind u8][verdict u8][reason u8][0 u8][ts u32][target u64]`. The owner's
+//!   judgement (ADR 0089 D6, `labeltab`). **Only the owner's capability may reach this command**: the kernel
+//!   sends it from the owner's authenticated route and from nowhere else. Stored as `Declared`. Values not
+//!   on the closed lists, or a non-zero pad byte, are refused and counted.
+//! - `CMD_OUTCOME` IN = `[what u8][0; 3][ts u32][target u64]`. What became of an action on a detection
+//!   (`W_HELD`, `W_RETURNED`: `Observed`; `W_RESTORED`: `Verified`). Written by the kernel. It cannot write
+//!   a label.
+//! - `CMD_LABELS`  IN = `[skip u32]`. OUT = `[total u32][next u32][replaced u32][evicted u32][refused u32]
+//!   [0 u32]` then 24-byte records `[target u64][ts u32][target kind u8][what u8][verdict u8][reason u8]
+//!   [class u8][0; 7]`, from record `skip` on, as many as fit.
 //!
 //! Order: send a device's connection before the name it used. A name event whose address no device
 //! has connected to stores nothing and is counted in `Stats::answers_unused`.
@@ -50,10 +60,11 @@
 //!
 //! Time: `ts` and `now` are seconds on one clock the kernel chooses. The table does not order events; an
 //! event older than one already stored only fails to refresh it.
+use crate::labeltab::{class_of, LabelTab, Rec};
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 6; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS
+pub const ABI_MINOR: u16 = 7; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -90,6 +101,9 @@ pub const CMD_STATS: u32 = 5;
 pub const CMD_INFO: u32 = 6;
 pub const CMD_RESET: u32 = 7;
 pub const CMD_EVENTS_INFERRED: u32 = 8;
+pub const CMD_LABEL: u32 = 9;
+pub const CMD_OUTCOME: u32 = 10;
+pub const CMD_LABELS: u32 = 11;
 /// Test only, handled by the shell: the server panics, so the kernel can show fault containment.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -125,6 +139,9 @@ pub const HOP_OWN: u8 = 0;
 pub const HOP_NAMED: u8 = 1;
 pub const HOP_NAMED_ASKED: u8 = 2;
 
+pub const LABEL_IN: usize = 16;
+pub const LABELS_HDR: usize = 24;
+pub const LABEL_REC: usize = 24;
 pub const DEVICE_LEN: usize = 12;
 pub const STATS_LEN: usize = 112;
 pub const INFO_LEN: usize = 40;
@@ -287,6 +304,8 @@ pub fn decode_info(b: &[u8]) -> Option<Info> {
 /// The server's state. All-zero bytes are a server that has not started: it can live in `.bss`.
 pub struct Server<const E: usize, const N: usize> {
     pub tab: GraphTab<E, N>,
+    /// The learning record (ADR 0089 D6). All-zero bytes are an empty one.
+    pub labels: LabelTab,
     ready: bool,
     events_ok: u32,
     events_bad: u32,
@@ -300,7 +319,7 @@ pub struct Server<const E: usize, const N: usize> {
 
 impl<const E: usize, const N: usize> Server<E, N> {
     pub const fn zeroed() -> Self {
-        Server { tab: GraphTab::zeroed(), ready: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0, events_refused: 0 }
+        Server { tab: GraphTab::zeroed(), labels: LabelTab::zeroed(), ready: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0, events_refused: 0 }
     }
 
     /// `inferred_only`: the writer holds only the `Inferred` capability (`CMD_EVENTS_INFERRED`).
@@ -444,13 +463,69 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 o[38..40].fill(0);
                 (ST_OK, INFO_LEN)
             }
+            CMD_LABEL if inb.len() == LABEL_IN => {
+                let ok = inb[3] == 0 && self.labels.label(inb[0], le64(&inb[8..]), inb[1], inb[2], le32(&inb[4..]));
+                if inb[3] != 0 {
+                    self.labels.refused = self.labels.refused.wrapping_add(1);
+                }
+                (if ok { ST_OK } else { ST_BAD_INPUT }, 0)
+            }
+            CMD_OUTCOME if inb.len() == LABEL_IN => {
+                let ok = inb[1..4] == [0; 3] && self.labels.outcome(inb[0], le64(&inb[8..]), le32(&inb[4..]));
+                if inb[1..4] != [0; 3] {
+                    self.labels.refused = self.labels.refused.wrapping_add(1);
+                }
+                (if ok { ST_OK } else { ST_BAD_INPUT }, 0)
+            }
+            CMD_LABELS if inb.len() == 4 && out.len() >= LABELS_HDR => {
+                let (skip, total) = (le32(inb) as usize, self.labels.len());
+                let room = (out.len() - LABELS_HDR) / LABEL_REC;
+                let mut n = 0;
+                for r in self.labels.iter().skip(skip).take(room) {
+                    let o = &mut out[LABELS_HDR + n * LABEL_REC..LABELS_HDR + (n + 1) * LABEL_REC];
+                    o[0..8].copy_from_slice(&r.target.to_le_bytes());
+                    o[8..12].copy_from_slice(&r.ts.to_le_bytes());
+                    o[12..17].copy_from_slice(&[r.tkind, r.what, r.verdict, r.reason, class_of(r.what)]);
+                    o[17..].fill(0);
+                    n += 1;
+                }
+                let next = skip.min(total) + n;
+                for (i, v) in [total as u32, next as u32, self.labels.replaced, self.labels.evicted, self.labels.refused, 0].iter().enumerate() {
+                    out[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+                }
+                (ST_OK, LABELS_HDR + n * LABEL_REC)
+            }
             CMD_RESET if inb.is_empty() => {
+                self.labels.clear();
                 self.tab.init(p);
                 self.resets = self.resets.wrapping_add(1);
                 (ST_OK, 0)
             }
-            CMD_SWEEP..=CMD_RESET => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
+            CMD_SWEEP..=CMD_RESET | CMD_LABEL..=CMD_LABELS => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
             _ => (ST_BAD_CMD, 0),
         }
     }
+}
+
+/// One record of `CMD_LABELS`, with its class.
+pub fn decode_label(b: &[u8]) -> Option<(Rec, u8)> {
+    (b.len() == LABEL_REC && b[17..] == [0; 7]).then(|| (Rec { target: le64(b), ts: le32(&b[8..]), tkind: b[12], what: b[13], verdict: b[14], reason: b[15] }, b[16]))
+}
+
+/// The IN of `CMD_LABEL`.
+pub fn encode_label(tkind: u8, target: u64, verdict: u8, reason: u8, ts: u32) -> [u8; LABEL_IN] {
+    let mut b = [0u8; LABEL_IN];
+    b[..3].copy_from_slice(&[tkind, verdict, reason]);
+    b[4..8].copy_from_slice(&ts.to_le_bytes());
+    b[8..].copy_from_slice(&target.to_le_bytes());
+    b
+}
+
+/// The IN of `CMD_OUTCOME`.
+pub fn encode_outcome(what: u8, target: u64, ts: u32) -> [u8; LABEL_IN] {
+    let mut b = [0u8; LABEL_IN];
+    b[0] = what;
+    b[4..8].copy_from_slice(&ts.to_le_bytes());
+    b[8..].copy_from_slice(&target.to_le_bytes());
+    b
 }
