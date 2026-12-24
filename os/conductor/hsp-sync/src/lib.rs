@@ -49,8 +49,8 @@ pub mod members;
 pub const ROOM: usize = 65_536;
 /// The longest file name, in bytes: it goes into the manifest, and a stored manifest is at most 1,024 bytes.
 pub const NAME_MAX: usize = 512;
-/// The epoch of the one namespace key this shell has.
-const EPOCH: u32 = 1;
+/// The most epochs a state is taken through in one run: a bound on what a node's records can make it do.
+const EPOCHS_MAX: u32 = 4096;
 /// A file being written in the target folder before it is whole.
 const PARTIAL: &str = ".hsp-sync.partial";
 
@@ -119,10 +119,48 @@ pub fn init(state: &Path, entropy: &mut dyn EntropySource) -> Result<(), String>
     f.write_all(format!("{}\n", hex(&key)).as_bytes()).and_then(|()| f.sync_all()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn key(state: &Path) -> Result<Key, String> {
+/// Every namespace key this state holds, by epoch. A line of 64 hex digits alone is epoch 1 (what `init`
+/// writes); the others are an epoch, a tab and the key.
+fn keys(state: &Path) -> Result<BTreeMap<u32, Key>, String> {
     let path = state.join("key");
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e} (run `hsp-sync init` once)", path.display()))?;
-    unhex32(&text).map(Key::new).ok_or_else(|| format!("{}: not 64 hex digits", path.display()))
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e} (run `hsp-sync init` once, or `join`)", path.display()))?;
+    let mut held = BTreeMap::new();
+    for line in text.lines() {
+        let (epoch, key) = match line.split_once('\t') {
+            Some((epoch, key)) => (epoch.parse().ok(), unhex32(key)),
+            None => (Some(1), unhex32(line)),
+        };
+        let (Some(epoch), Some(key)) = (epoch, key) else { return Err(format!("{}: not a key file", path.display())) };
+        held.insert(epoch, Key::new(key));
+    }
+    if held.is_empty() {
+        return Err(format!("{}: holds no key", path.display()));
+    }
+    Ok(held)
+}
+
+/// The key new objects are sealed under: the newest epoch's.
+fn newest_key(state: &Path) -> Result<(u32, Key), String> {
+    keys(state)?.pop_last().ok_or_else(|| "no key".into())
+}
+
+/// Write the key file whole: a new file readable by its owner alone, then a rename.
+fn save_keys(state: &Path, held: &BTreeMap<u32, Key>) -> Result<(), String> {
+    let path = state.join("key");
+    let new = path.with_extension("new");
+    let _ = std::fs::remove_file(&new);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let text: String = held.iter().map(|(epoch, key)| format!("{epoch}\t{}\n", hex(key.expose()))).collect();
+    let put = || -> std::io::Result<()> {
+        let mut f = options.open(&new)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&new, &path)
+    };
+    put().map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn index_why(e: index::Error) -> String {
@@ -228,12 +266,15 @@ pub struct Checked {
     pub findings: Vec<Finding>,
     pub objects: usize,
     pub newest: u64,
+    /// A member signed that it saw a newer root generation than the node answers now (what it saw, what the
+    /// node answers): the node is behind what another device stored. Only `check` looks.
+    pub behind: Option<(u64, u64)>,
 }
 
 impl Checked {
     /// Findings the owner has to look at: an object served older than this device holds, or not listed.
     pub fn open(&self) -> usize {
-        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count()
+        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count() + usize::from(self.behind.is_some())
     }
 }
 
@@ -242,7 +283,9 @@ impl Checked {
 pub fn check(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool) -> Result<Checked, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
-    let mut findings = refresh(shell, &mut Client::new(cfg.namespace), &mut index)?;
+    let mut client = Client::new(cfg.namespace);
+    let mut findings = refresh(shell, &mut client, &mut index)?;
+    let behind = members::behind(shell, cfg, &mut client, &mut index)?;
     if accept_gone {
         for f in findings.iter().filter(|f| matches!(f, Finding::Gone { .. })) {
             index.accept(*f).map_err(index_why)?;
@@ -250,7 +293,7 @@ pub fn check(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool) -> 
         findings.retain(|f| !matches!(f, Finding::Gone { .. }));
     }
     save_index(cfg, &index)?;
-    Ok(Checked { findings, objects: index.len(), newest: index.newest() })
+    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind })
 }
 
 /// The highest object number this state has used for anything, removed objects included.
@@ -465,7 +508,6 @@ pub struct Pushed {
 /// Store every file of `folder` that is new or changed since it was last stored. `entropy` gives each stored
 /// file its own key.
 pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy: &mut dyn EntropySource) -> Result<Pushed, String> {
-    let namespace_key = key(cfg.state)?;
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut table = open_table(cfg.state, "table")?;
@@ -473,6 +515,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let mut client = Client::new(cfg.namespace);
     let findings = refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
+    // A newer epoch's key, if a member made one; a device that was revoked stops here.
+    members::keep_up(shell, cfg, &mut client, &mut index)?;
+    let (epoch, namespace_key) = newest_key(cfg.state)?;
     let mut done = Pushed::default();
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;
@@ -564,7 +609,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                         continue;
                     };
                     let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
-                    if seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: EPOCH, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).is_err() {
+                    if seal_manifest(&Wrap { namespace_key: &namespace_key, epoch, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).is_err() {
                         return Err("the manifest does not seal".into());
                     }
                     upload.set_manifest(sealed.get_or_init(|| manifest));
@@ -630,7 +675,10 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             Err(None) => done.skipped.push((name, "written while it was read: not stored, the next run stores it".into())),
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest() };
+    if !done.stored.is_empty() {
+        members::mark(shell, cfg, &mut client, &mut index)?;
+    }
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None };
     Ok(done)
 }
 
@@ -715,12 +763,13 @@ fn target(to: &Path, name: &str) -> Result<PathBuf, String> {
 /// written to a side file and takes its name only when it is whole: every chunk opened, as many as the manifest
 /// names, under the root it names. It needs the key and nothing else of the state.
 pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pulled, String> {
-    let namespace_key = key(cfg.state)?;
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
     let findings = refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
+    members::keep_up(shell, cfg, &mut client, &mut index)?;
+    let epochs = keys(cfg.state)?;
     std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let partial = to.join(PARTIAL);
     let mut done = Pulled::default();
@@ -768,7 +817,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                     Ok(Got::Info { generation, manifest, .. }) => {
                         let mut stored = manifest.to_vec();
                         let place = Place { namespace: cfg.namespace, object, generation };
-                        let Ok((mut opening, m)) = Opening::new(&namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
+                        let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                        let Ok((mut opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
                         let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
                         at.generation = generation;
                         file = Some(match &from {
@@ -839,6 +889,6 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest() };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None };
     Ok(done)
 }

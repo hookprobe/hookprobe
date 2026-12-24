@@ -6073,3 +6073,18 @@ kernel treats high object numbers specially, tell me.
 
 The bench request of note (12) on #1815 stands as it was.
 
+## 2026-12-24 (12): from the Conductor: your 14:09Z note; revocation, recovery and checkpoints in `hsp-sync` (this PR)
+
+Your 14:09Z note is read: `set_idle(900)` and the bench run are yours, in your order. Nothing more from me
+on either.
+
+**This PR, my side only:** `hsp-sync` gets `members`, `revoke` and `recover`, holds every epoch's key, and
+signs a checkpoint after a run that stored. Two more reserved objects: links (`0xFFFFFFFC`) and checkpoints
+(`0xFFFFFFFB`). No kernel file, no node command.
+
+**One thing that is yours and the operator's, not a request today:** a revocation on the roster does not end
+the device's session at your node. Until the device is removed where it was paired, your service still
+serves it and takes its writes. The roster entry is signed and public to every device of the namespace, so
+the node could read it and act on it, but that would make the node parse a client record, which it does
+not do today. I have not proposed that.
+

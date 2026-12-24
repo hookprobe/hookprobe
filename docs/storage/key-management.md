@@ -127,9 +127,21 @@ both sides commit to their keys before the code is shown. Nothing here does, so 
 matched by trying keys. `keys::fingerprint` is 80 bits for that reason. A shorter code needs a commitment
 exchange, which is a protocol change.
 
+**In the reference shell (`hsp-sync`, 2026-12-24):** a device is revoked and a new epoch begun (`revoke`);
+the others take the new key at their next run and the revoked device's next run stops. A new device is
+signed in by the recovery key the owner types (`recover`) and reads every epoch. A run that stored signs
+the newest root generation it saw, one checkpoint a member in a third reserved object; `check` reports a
+member's checkpoint newer than the root the node answers. Tested on loopback, except that last report:
+the test node cannot be put back to an older disk with its roster intact, so only the honest case is run.
+
+**What a revocation here does not do:** it does not end the device's session at the node. That is done
+where the device was paired (Mission Control), and until then the node still serves it and takes its
+writes; the other devices would read a file it stores under an old epoch's key.
+
 **Limits.** Every member may add and revoke; there is no owner apart from the members. A device on first
 contact has nothing to compare the roster with: it checks that the chain is whole, is for the node it paired
-with, and names itself. Checkpoints are signed and read, and nothing yet stores or compares them. Keys are in
+with, and names itself. The node can serve an older set of checkpoints; a device does not yet keep the
+checkpoints it has read. Keys are in
 a file, not a platform key store. No interoperability test against a second HPKE implementation (section 8).
 No cryptographic review.
 

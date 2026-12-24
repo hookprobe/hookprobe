@@ -43,6 +43,9 @@ fn checked(c: &Checked) {
             Finding::Gone { object, known } => println!("FOUND gone: object {object} is not listed, and this device holds generation {known}"),
         }
     }
+    if let Some((seen, answered)) = c.behind {
+        println!("FOUND behind: a member signed that it saw root generation {seen}, and the node answers {answered}: an older state of its disk");
+    }
     println!("INDEX {} objects, newest root generation {}", c.objects, c.newest);
 }
 
@@ -149,12 +152,34 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("ADMITTED: the roster has {devices} devices. Run `join` on the new one");
             Ok(true)
         }
+        "members" => {
+            for m in hsp_sync::members::list(&mut shell, &cfg)? {
+                let saw = m.saw.map_or(String::new(), |root| format!(", signed root generation {root}"));
+                println!("MEMBER {}{}{}{saw}", m.fingerprint, if m.recovery { " (the recovery key)" } else { "" }, if m.this_device { " (this device)" } else { "" });
+            }
+            Ok(true)
+        }
+        "revoke" => {
+            let (devices, epoch) = hsp_sync::members::revoke(&mut shell, &cfg, &shown.ok_or("--fingerprint F is needed: `hsp-sync members` lists them")?, &mut entropy)?;
+            println!("REVOKED: the roster has {devices} devices, and new files are sealed under the key of epoch {epoch}");
+            println!("The device keeps what it already read, and the node serves it until it is removed in Mission Control too.");
+            Ok(true)
+        }
+        "recover" => {
+            // Read from the terminal, not from the command line: the command line stays in the shell's history.
+            println!("Type the recovery key and press Enter:");
+            let mut typed = String::new();
+            std::io::stdin().read_line(&mut typed).map_err(|e| format!("the recovery key is not read: {e}"))?;
+            let (devices, epochs) = hsp_sync::members::recover(&mut shell, &cfg, typed.trim(), &mut entropy)?;
+            println!("RECOVERED: this device holds the keys of {epochs} epochs. The roster has {devices} devices");
+            Ok(true)
+        }
         "join" => {
             let devices = hsp_sync::members::join(&mut shell, &cfg)?;
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, check, push, pull or remove")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, check, push, pull or remove")),
     }
 }
 

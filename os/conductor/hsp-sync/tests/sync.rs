@@ -6,7 +6,7 @@ use ed25519_compact::{KeyPair, Seed};
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{OsEntropy, Shell, Udp};
-use hsp_sync::members::{admit, enrol, join, request};
+use hsp_sync::members::{admit, enrol, join, list, recover, request, revoke};
 use hsp_sync::{check, init, pull, push, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -484,7 +484,7 @@ fn a_second_device_joins_with_its_own_keys_and_reads_what_the_first_stored() {
 
     // It joins: the key reaches it through the node, which never held it, and it reads the first device's file.
     assert_eq!(node.run(|s| join(s, &cfg(&second.0))), Ok(2));
-    assert_eq!(std::fs::read(second.0.join("key")).unwrap(), std::fs::read(first.0.join("key")).unwrap());
+    assert!(std::fs::read_to_string(second.0.join("key")).unwrap().ends_with(&std::fs::read_to_string(first.0.join("key")).unwrap()), "the same key, by its epoch");
     assert_ne!(std::fs::read(second.0.join("device")).unwrap(), std::fs::read(first.0.join("device")).unwrap());
     #[cfg(unix)]
     for f in ["key", "device"] {
@@ -509,4 +509,91 @@ fn a_second_device_joins_with_its_own_keys_and_reads_what_the_first_stored() {
     // A device that saw the roster refuses one that does not pass through what it saw.
     std::fs::write(first.0.join("roster"), format!("3\t{}\n", "ab".repeat(32))).unwrap();
     assert!(node.run(|s| admit(s, &cfg(&first.0), &other_keys, &other_fingerprint, &mut entropy())).unwrap_err().contains("cut short or replaced"));
+}
+
+#[test]
+fn a_revoked_device_reads_nothing_new_and_the_recovery_key_brings_a_device_back() {
+    let node = Served::start();
+    let (a, b, c, d) = (Dir::new("k-a"), Dir::new("k-b"), Dir::new("k-c"), Dir::new("k-d"));
+    let folder = Dir::new("k-folder");
+    init(&a.0, &mut entropy()).unwrap();
+    folder.write("before.txt", b"stored before the revocation");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    let recovery = node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap().recovery;
+    let mut prints = vec![];
+    for state in [&b, &c] {
+        let (keys, fingerprint) = request(&state.0, &mut entropy()).unwrap();
+        node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+        node.run(|s| join(s, &cfg(&state.0))).unwrap();
+        prints.push(fingerprint);
+    }
+    let out_c = Dir::new("k-out-c");
+    assert_eq!(node.run(|s| pull(s, &cfg(&c.0), &out_c.0)).unwrap().files.len(), 1);
+
+    // Three devices and the recovery key. Nobody has signed a root yet: nothing was stored since.
+    let members = node.run(|s| list(s, &cfg(&a.0))).unwrap();
+    assert_eq!((members.len(), members.iter().filter(|m| m.recovery).count(), members.iter().filter(|m| m.this_device).count()), (4, 1, 1));
+    assert!(members.iter().all(|m| m.saw.is_none()));
+
+    // The first device revokes the third. What it may not: an unknown fingerprint, and itself.
+    assert!(node.run(|s| revoke(s, &cfg(&a.0), "AAAA-AAAA-AAAA-AAAA", &mut entropy())).unwrap_err().contains("no device"));
+    let mine = members.iter().find(|m| m.this_device).unwrap().fingerprint.clone();
+    assert!(node.run(|s| revoke(s, &cfg(&a.0), &mine, &mut entropy())).unwrap_err().contains("does not revoke itself"));
+    assert_eq!(node.run(|s| revoke(s, &cfg(&a.0), &prints[1], &mut entropy())), Ok((2, 2)));
+    folder.write("after.txt", b"stored after the revocation");
+    let p = node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), p.same), (1, 1));
+
+    // The second device's next run takes the new key by itself, and reads both files.
+    let out_b = Dir::new("k-out-b");
+    let got = node.run(|s| pull(s, &cfg(&b.0), &out_b.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (2, 0), "{got:?}");
+    assert_eq!(out_b.read("after.txt"), b"stored after the revocation");
+    assert_eq!(std::fs::read_to_string(b.0.join("key")).unwrap().lines().count(), 2);
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(b.0.join("key")).unwrap().permissions()) & 0o777, 0o600);
+    // It stores under the new epoch, and the first reads that.
+    let theirs = Dir::new("k-theirs");
+    theirs.write("reply.txt", b"from the second device");
+    node.run(|s| push(s, &cfg(&b.0), &theirs.0, &mut entropy())).unwrap();
+    let out_a = Dir::new("k-out-a");
+    node.run(|s| pull(s, &cfg(&a.0), &out_a.0)).unwrap();
+    assert_eq!(out_a.read("reply.txt"), b"from the second device");
+
+    // The revoked device's next run stops: it is told so, takes no key, and writes nothing.
+    for _ in 0..2 {
+        assert!(node.run(|s| pull(s, &cfg(&c.0), &out_c.0)).unwrap_err().contains("revoked"));
+        assert!(node.run(|s| push(s, &cfg(&c.0), &folder.0, &mut entropy())).unwrap_err().contains("revoked"));
+    }
+    assert_eq!(std::fs::read_to_string(c.0.join("key")).unwrap().lines().count(), 1);
+    assert!(!out_c.0.join("after.txt").exists());
+    // And with the roster check taken out of its way, the key it has opens nothing stored since.
+    std::fs::remove_file(c.0.join("roster")).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&c.0), &out_c.0)).unwrap();
+    assert_eq!(got.files.len(), 0, "{got:?}");
+    assert_eq!(got.refused.len(), 2);
+    assert!(got.refused.iter().all(|r| r.1.contains("epoch this device does not hold")));
+
+    // Both devices that stored have signed what they saw; the recovery key and nobody else has not.
+    let members = node.run(|s| list(s, &cfg(&a.0))).unwrap();
+    assert_eq!(members.len(), 3);
+    assert_eq!(members.iter().filter(|m| m.saw.is_some()).count(), 2);
+    assert!(members.iter().all(|m| m.recovery == m.saw.is_none()));
+    assert_eq!(node.run(|s| check(s, &cfg(&b.0), false)).unwrap().behind, None);
+
+    // Every device is lost. A new one, and the 65 characters the owner wrote down.
+    let (_, _) = request(&d.0, &mut entropy()).unwrap();
+    let mut wrong = recovery.clone().into_bytes();
+    wrong[0] = if wrong[0] == b'A' { b'B' } else { b'A' };
+    assert!(node.run(|s| recover(s, &cfg(&d.0), std::str::from_utf8(&wrong).unwrap(), &mut entropy())).unwrap_err().contains("not a recovery key"));
+    let other = String::from_utf8(hsp_client::keys::recovery_text(&[5; 32]).to_vec()).unwrap();
+    assert!(node.run(|s| recover(s, &cfg(&d.0), &other, &mut entropy())).unwrap_err().contains("does not name this recovery key"));
+    assert_eq!(node.run(|s| recover(s, &cfg(&d.0), &recovery.to_lowercase(), &mut entropy())), Ok((3, 2)));
+    let out_d = Dir::new("k-out-d");
+    let got = node.run(|s| pull(s, &cfg(&d.0), &out_d.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (3, 0), "{got:?}");
+    assert_eq!(out_d.read("before.txt"), b"stored before the revocation");
+    assert_eq!(out_d.read("after.txt"), b"stored after the revocation");
+    // The others see it on the roster at their next run, and it can admit and revoke like them.
+    assert_eq!(node.run(|s| list(s, &cfg(&b.0))).unwrap().len(), 4);
 }
