@@ -2040,7 +2040,7 @@
     "evtx/logs"
    ],
    "machine_readable": true,
-   "records": "Not stated. Each day is one pcap.zip and one logs.zip. Web-attack days (bucket listing 2026-12-08): Thursday-22-02-2018/pcap.zip 50,240,938,251 bytes; Friday-23-02-2018/pcap.zip 59,093,922,810 bytes; logs.zip 204,766,212 and 209,495,495 bytes.",
+   "records": "Each day is one pcap.zip, one logs.zip, one CICFlowMeter CSV. Sizes in bytes (listing 2026-12-24): Thu 22-02 pcap 50,240,938,251; Fri 23-02 pcap 59,093,922,810; Wed 14-02 pcap 39,913,353,098, CSV 358,223,333 (acquired 2026-12-24, sealed).",
    "collection_period": "2018-02-14 to 2018-03-02 (ten capture days in the bucket)",
    "publication_date": "2018",
    "last_update": null,
@@ -4617,7 +4617,7 @@
    "label_quality": "by construction: each capture is one known tool run, tagged by the lab script",
    "known_limitations": "Lab traffic from default or near-default tool settings on an idle network; it shows what the tools emit, not how real attackers tune them. Benign background is absent unless the experiment adds it.",
    "license_id": "hookprobe-hrl-1.0",
-   "license_class": "OPEN",
+   "license_class": "COMMERCIAL",
    "commercial_use": "yes",
    "training_use": "no",
    "redistribution": "no",
