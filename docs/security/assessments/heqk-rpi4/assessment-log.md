@@ -14,3 +14,4 @@ Times are UTC. Every action on the bench is listed, including ones whose results
 | ~22:40 | — | The kernel session confirms F-01, F-03 and F-04 in source and is drafting fixes. It corrects the timeline: RC-00..RC-02 fell in its 30-minute trial; REL-06 began 21:01Z. It asks that findings stay off GitHub until fixes merge | — | **This folder stays uncommitted until fixes are merged and the operator agrees.** F-05 model path sent for the fix's unit test |
 | 21:02 | — | Operator: approve the test plan; keep the assessment local and push only after the F-01/F-03/F-04 fixes merge | — | Committed locally (`5236520cf`), not pushed |
 | ~21:10 | SA-02 | Offline sPCG32 state recovery (exact smoltcp 0.13.1 algorithm), 4 runs | dev host, offline | True state recovered from two outputs every time, 10–16 s each; H-08 becomes F-08 |
+| ~21:25 | SA | Rule 126 / SNI review | source | F-09 confirmed (64-character head kept, suffix lost); H-10 raised (multi-segment ClientHello) |

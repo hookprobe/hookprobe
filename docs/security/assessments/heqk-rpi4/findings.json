@@ -209,6 +209,32 @@
       "regression_test": "Host test: two consecutive ISNs from the node's generator do not let the model above recover the state (candidate set empty or astronomically large).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F09",
+      "title": "Rule 126 misses a blocked name whose SNI exceeds 64 characters",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Medium",
+      "confidence": "Confirmed (source); metal check pending",
+      "component": "tlshello SNI extraction + ja4 rule 126 + Shield suffix matching",
+      "locations": [
+        "os/kernel/kernel/src/tlshello.rs:148-166 (SNI copied from the start, capped at 64 after filtering)",
+        "os/kernel/kernel/src/tlshello.rs:197 (truncated covers only ciphers/extensions/sigalgs)",
+        "os/kernel/kernel/src/ja4.rs:248-256 (block decision on the cut SNI)",
+        "os/kernel/kernel/src/shield.rs:722-760 (suffix matching)"
+      ],
+      "impact": "A device that bypasses Shield's DNS (DoH or a hard-coded address), the very case rule 126 exists for, reaches a Shield-blocked destination by using a name whose first label is long enough to push the blocked suffix past 64 characters, e.g. <63-char label>.blocked.example under a wildcard certificate.",
+      "preconditions": "The device has Shield on; the destination answers a long name (wildcard certificate or catch-all SNI routing).",
+      "reproduction": "Source trace. Planned host test: client_hello() on a hello whose SNI is a 63-character label + a blocked suffix, then shield::decide on the result is not Blocked. Planned metal test (Stage C, AC-4) after REL-06.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "A name that cannot be judged completely is treated as unknown (observe) or blocked by policy, never silently judged on its prefix.",
+      "observed": "The prefix is judged as if it were the full name.",
+      "remediation": "Keep the SNI's tail instead of its head (suffix matching needs the end), or store up to 253 bytes; flag SNI truncation and, for Shield-on devices, judge a truncated SNI on its retained suffix. Reject, do not silently drop, characters outside the hostname alphabet.",
+      "regression_test": "tlshello unit test: a 63-char label + blocked suffix gives Blocked; the KAT still passes.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24"
     }
   ],
   "open_hypotheses_reported": [
@@ -235,6 +261,18 @@
       ],
       "question": "Can a compromised EL0 excursion server (e.g. el0-tlshost) corrupt the kernel's tid-0 scheduler state through p12_task_exit?",
       "validation": "QEMU: an EL0 fixture issues SYS_TASK_EXIT inside a bounded excursion; check scheduler state and the next excursion.",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-H10",
+      "title": "Rule 126 never sees the SNI when a ClientHello spans two TCP segments",
+      "confidence": "Strong indication (source; prevalence unmeasured)",
+      "locations": [
+        "os/kernel/kernel/src/packet.rs (one segment per call to ja4::observe_dev)",
+        "os/kernel/kernel/src/tlshello.rs:137-142 (the extension walk stops at the segment end)"
+      ],
+      "question": "Post-quantum ClientHellos (X25519MLKEM768 key share of about 1.2 KB) exceed the 1460-byte MSS, and browsers randomize extension order, so the SNI extension often lands in the second segment, which is never parsed. What share of real browser connections escape rule 126 this way?",
+      "validation": "Host test replaying recorded browser ClientHellos (Chrome, Firefox, Safari) segmented at MSS 1460; count hellos where the SNI is missed.",
       "reported_to_kernel_session": "2026-12-24"
     }
   ],

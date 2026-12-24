@@ -14,6 +14,7 @@ Every item here comes from **source analysis**; none has been reproduced in QEMU
 | F-05 | Medium | NAT mapping hash floodable by one client (strong indication: an offline model proves the clustering) | `arch-aarch64/src/nat.rs:121-158` | P1 |
 | F-06 | Low | The global login-failure budget locks out the owner | `kernel/src/mcauth.rs:162-185` | P2 |
 | F-07 | Low | No reboot-loop limiter for panics and kernel faults | `kernel/src/rtwdog.rs:204-206` | P2 |
+| F-09 | Medium | Rule 126 misses a blocked name whose SNI exceeds 64 characters (head kept, suffix lost; Shield matches suffixes) | `tlshello.rs:148-197`; `ja4.rs:248-256` | P1 |
 | F-08 | Low | Mission Control TCP sequence numbers and DNS/DHCP IDs predictable: smoltcp sPCG32 state recovered offline from two outputs in ~10–16 s | `smoltcp-0.13.1/src/rand.rs`; `socket/tcp.rs:1060` | P2 |
 
 ## Hypotheses reported, not yet proven
@@ -21,6 +22,7 @@ Every item here comes from **source analysis**; none has been reproduced in QEMU
 | ID | Question | How to settle it |
 |---|---|---|
 | H-05 | Does station ARP fed to the Mission Control node (no lease check) poison or churn its 8-entry neighbour cache? | QEMU |
+| H-10 | Does a ClientHello split over two TCP segments (post-quantum key share + random extension order) hide the SNI from rule 126? | Host replay of real browser hellos |
 | H-07 | Can an EL0 excursion server corrupt tid-0 scheduler state via `SYS_TASK_EXIT`? | QEMU EL0 fixture |
 
 ## Still to verify
