@@ -29,6 +29,7 @@
 //! - Any other legitimate hopper: cordless phones, telemetry radios, some industrial
 //!   links, radio-control equipment of every kind.
 //! - **Several emitters at once.** The analysis assumes the burst list is one emitter.
+//!   The `burst-sorter` crate splits a mixed list into per-emitter groups first.
 //!   A front end that hands over a mix (for example three Wi-Fi networks on three
 //!   channels) is usually rejected by the timing test, but it is not guaranteed.
 //!

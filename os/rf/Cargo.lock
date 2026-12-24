@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "burst-sorter"
+version = "0.0.26"
+dependencies = [
+ "elrs-detector",
+ "hop-detector",
+]
+
+[[package]]
 name = "dji-droneid-decoder"
 version = "0.0.26"
 dependencies = [

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: six
+Drone detection in three layers, joined by one evidence record. Written for heqk: seven
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -14,18 +14,19 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`dji-droneid-decoder/`](dji-droneid-decoder/) | 2 | Parses the DJI DroneID v2 payload | Reverse-engineered by others; no official specification |
 | [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence, hop sequence | Open-source firmware, ported |
 | [`hop-detector/`](hop-detector/) | 3 | Decides whether a list of observed bursts is one emitter hopping in frequency on a steady clock, with no protocol knowledge; tries the ExpressLRS detector first | None needed |
+| [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band and by packet timing, so the two detectors above each see one emitter | None needed |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, and joins one transmitter's frames into a track | Linux headers, cross-checked against heqk's own CYW43455 drivers |
 
 ```
-cargo test --workspace --release --locked      # 91 tests, on the host
+cargo test --workspace --release --locked      # 99 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 91 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| The code matches the references it was written from | **unit-tested on the host** | 99 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -81,6 +82,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   false positives); one emitter per burst list is assumed; closely spaced channels merge;
   thresholds are heuristics. Closed links such as TBS Crossfire or ImmersionRC Ghost would
   surface here only if a front end delivers their bursts, which has not been tried.
+- `burst-sorter`: groups are mostly, not purely, one emitter (a stray burst can land on a
+  lattice by chance); dense irregular traffic forms lattices of its own; an emitter much
+  quieter than the rest of its band is missed; same interval and phase cannot be split.
 - Floating point: the default build of every crate has none. The two decoders offer `f64`
   and `f32` convenience accessors (degrees, metres, m/s) behind a `float` feature that is
   off by default; every such value also has an integer accessor (1e-7 degree, decimetres,
