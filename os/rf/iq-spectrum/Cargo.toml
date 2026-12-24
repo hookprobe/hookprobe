@@ -17,3 +17,4 @@ burst-extract = { path = "../burst-extract" }
 spectrum-ingest = { path = "../spectrum-ingest" }
 elrs-detector = { path = "../elrs-detector" }
 rf-evidence = { path = "../rf-evidence" }
+steady-detector = { path = "../steady-detector" }
