@@ -409,8 +409,17 @@ pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8, from: u32) {
                     Kind::ManyUdp => "many_udp",
                 },
             );
-            let _ = write!(w, "{}{{\"hop\":\"{}\",\"kind\":\"{}\",\"class\":\"{}\",\"confidence_permille\":{},\"from\":\"{:x}\",\"to\":\"{:x}\",\"port\":{},\"count\":{},\"last_s\":{}}}",
+            let _ = write!(w, "{}{{\"hop\":\"{}\",\"kind\":\"{}\",\"class\":\"{}\",\"confidence_permille\":{},\"from\":\"{:x}\",\"to\":\"{:x}\",\"port\":{},\"count\":{},\"last_s\":{}",
                 if served == 1 { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind, e.class), e.from, e.to, e.port, e.count, e.last);
+            // the name of an `asked` or `answered` edge, from the feed's id-to-name record (KN-6), when it is held
+            if matches!(e.kind, Kind::Asked | Kind::Answered) {
+                if let Some((nm, cut)) = [e.to, e.from].into_iter().find_map(crate::graphfeed::name_of) {
+                    if nm.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')) {
+                        let _ = write!(w, ",\"name\":\"{}\"{}", core::str::from_utf8(nm).unwrap_or(""), if cut { ",\"name_cut\":true" } else { "" });
+                    }
+                }
+            }
+            let _ = write!(w, "}}");
         }
         n += 1;
     });
