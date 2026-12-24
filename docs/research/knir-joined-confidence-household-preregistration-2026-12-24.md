@@ -52,50 +52,52 @@ Wanted per device as well as in total. Nothing else is needed: no capture, no na
 - **One household.** Its mix of services sets the figure. A second household would be a second figure.
 - A device that resolves names elsewhere (DNS over HTTPS, a relay) has few waiting joins and adds little.
 
-## Addendum A (2026-12-24): bench sessions added together, in place of 7 days in a row
+## Addendum A (2026-12-24): no private device. University captures Neuro already holds, in its place
 
-**Written before any session that counts under it.** The operator has no device that can carry household
-traffic for 7 days. This addendum lets the measurement be made on the bench CM5 from shorter sessions. It
-replaces the section "The run" above. "What is counted" and "The figure and the rule" do not change.
+**Written before any figure under it exists.** The operator's objection, the same day: this asks for
+traffic from a private household or the operator's own devices, when the question can be put to public
+university captures that Neuro's work already uses. That is right. **The run described above ("The run")
+is withdrawn, and so is any series of bench sessions with personal devices.** Nothing is to be collected
+from a private machine for this question.
 
-### The sessions
+### The question, restated
 
-- A session is a stretch on one boot of one image during which client devices on the bench CM5's access
-  point are **used as their owners normally use them**: browsing, video, apps, mail. Not a script, and not
-  a list of sites chosen for the test.
-- It is read at its end from `GET /api/graph`: `since_s`, the totals, and `per_device`. A reboot ends a
-  session; what was not read before it is lost and is not estimated.
-- **Each session is posted when it is read** (#2664 or its successor): the time, the image's commit, the
-  devices by kind (phone, laptop, tablet, other), and the counts. A session that was started is reported
-  whatever it shows. None is left out afterwards.
-- The image may change between sessions. A change to how `said_same` or `said_other` is counted ends the
-  series: the sessions before it are reported as they are and a new series starts.
+One number: when a name is attached to an address through a DNS answer, how often is it the name the
+connection itself said. It decides one served value, the confidence of a joined `answered` edge (850
+today). A joined edge is class Inferred: it opens no incident, raises no alert and feeds no decision (ADR
+0089 D2 rule 3). So the number changes a label an operator reads, nothing else.
 
-### What makes it enough
+### The data, fixed now
 
-- Sessions on **at least 5 different days**.
-- **At least 3 client devices** over the series, at least one of them a phone and one a laptop or tablet.
-- **At least 2,000** connections in `said_same + said_other`, summed.
-- **No one device holds more than 60 %** of that sum. If one does, its connections above 60 % are not
-  dropped; the run goes on until the others catch up.
-- The series stops at the first session after which all four hold. The value is proposed from the sum at
-  that point and not from a later, larger sum.
-- If the four do not hold by **2027-02-28**, the series is reported as it stands and no value is proposed.
+**CICIoT2023 (University of New Brunswick, Canadian Institute for Cybersecurity, 2023), the four benign
+captures** `Benign_Final/BenignTraffic*.pcap`, from the archive pinned in doc 94 and doc 99
+(`docs/research/neuro/94_…`, `99_…`). Full packets, 105 lab IoT devices, traffic seven years newer than
+the UNSW recording. Docs 94 and 99 spent these files for the kernel's detectors; they have not been read
+for names, and this use does not train or tune anything.
 
-### Not counted
+The archive is on the operator's capture host. It is not reachable from the session that wrote this, so
+the run is for whoever holds the archive (Neuro's runner for docs 94 and 99).
 
-- The session of 2026-12-24, 09:38Z to 09:58Z (one iPhone, 285 and 67). Its result was seen before this
-  was written. It is why the question is asked; it is not part of the answer.
-- The scripted runs of 2026-12-23 and 2026-12-24.
+### The method, unchanged
 
-### What this gives up against a household week, known now
+`tools/neuro-research/answered_truth.py` as it is on main, with the dataset's own device list as `--macs`.
+Definitions and figures are those of
+[`knir-answered-confidence-preregistration-2026-12-22.md`](knir-answered-confidence-preregistration-2026-12-22.md):
+the join is the answer memory (4,096 in sets of 4, 24 h); the truth is the TLS server name or HTTP Host
+of the connection's first data packet; the figure for the table is **edge precision**.
 
-- **Fewer devices and fewer people**, and they know they are on a test network. The mix of services is
-  what their owners happen to do in those sessions.
-- **No idle traffic over days**: what devices do overnight, updates, background sync at their own times.
-  That traffic is mostly to a device's own vendor and is where the join was right on the 2016 recording
-  (96 of 96 for the IoT devices). Leaving it out likely makes this figure lower than a household's.
-- **Short sessions meet a cold answer memory.** A device that resolved a name before the session has no
-  waiting join for it; those connections are said with no join and are not in either count.
-- The limits of the main text stand: it measures the join only where a name was said, and it is per
-  connection.
+### The rule, fixed now
+
+- At least **200** joins judged: the value proposed for a joined name is the edge precision in per mille,
+  rounded down to a multiple of 50, **never above 850**. Fewer: no value is proposed.
+- It is a proposal to the operator. No threshold is moved after the run is read.
+
+### What this cannot show, known now
+
+- **A lab, not a home.** Scripted and idle device traffic, no people browsing. The one phone session of
+  2026-12-24 (0.81 per connection) was personal browsing, which is where shared front ends are thickest;
+  this data may well give a higher figure than a person's phone would.
+- **No QUIC truth.** The tool reads TLS over TCP and HTTP; a device that speaks QUIC is judged only on its
+  TCP connections.
+- The captures are hours, not days: the 24 h answer memory is never full and never ages out.
+- If the captures hold fewer than 200 judged joins, the question stays open and 850 stays.
