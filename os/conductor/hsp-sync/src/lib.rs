@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! A folder kept on a node's storage service: the shell a client application has around the client library.
+//!
+//! Three things, each the library's own, unchanged:
+//!
+//! - **The session** is [`hsp_measure::Shell`]: a socket, a clock, and a command sent again when it times out.
+//! - **Every file is sealed here** before a byte of it leaves ([`hsp_client::seal`]): the node holds chunks it
+//!   cannot read and a manifest it cannot read, which carries the file's name.
+//! - **The index is a file** ([`hsp_client::index`]): the newest root generation this device has seen and the
+//!   generation it holds of every object. Every run begins by taking a listing into it ([`refresh`]), so a node
+//!   on an older disk is refused before anything is sent or fetched, and a single object served older is named.
+//!
+//! What is in the state folder:
+//!
+//! - `key`: the namespace key, 64 hex digits. **A file, because nothing else is built**: how a device gets a
+//!   namespace key, its epochs and its recovery are `docs/storage/key-management.md`, and wait for decisions.
+//!   Whoever has this file reads every object; without it no object opens.
+//! - `index`: the index, written to a new file and renamed over the old one after every object stored.
+//! - `table`: which file is which object, with the SHA-256 of what was last stored. A convenience: it can be
+//!   lost. [`pull`] needs only the key, because the names are in the manifests.
+//!
+//! What it does not do: it deletes nothing on the node, it does not take up a transfer that stopped (a file is
+//! sent again from its start, under a new key), it reads a file whole into memory, and two devices that store
+//! new files at the same moment can pick the same object number (the second is refused and says so).
+use hsp_client::index::{self, Index, Refresh};
+use hsp_client::seal::{seal_manifest, sealed_len, Content, Key, Opening, Place, Plain, Sealing, Tree, Wrap, CHUNK_MAX, CHUNK_OVERHEAD, MANIFEST_OVERHEAD};
+use hsp_client::{code, Client, Download, Finding, Got, Listing, Sent, Upload, BLOCK};
+use hsp_measure::{why, Shell, MSG_MAX};
+use htp_noise::entropy::EntropySource;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+
+/// The most objects the index of this shell holds.
+pub const ROOM: usize = 65_536;
+/// The longest file name, in bytes: it goes into the manifest, and a stored manifest is at most 1,024 bytes.
+pub const NAME_MAX: usize = 512;
+/// The epoch of the one namespace key this shell has.
+const EPOCH: u32 = 1;
+/// A file being written in the target folder before it is whole.
+const PARTIAL: &str = ".hsp-sync.partial";
+
+/// What every command needs.
+pub struct Config<'a> {
+    /// The state folder: `key`, `index`, `table`.
+    pub state: &'a Path,
+    pub namespace: u8,
+    /// The node this state belongs to: its X25519 key from the pairing. An index of another node is refused.
+    pub node: [u8; 32],
+    /// The sealed size of a whole chunk in blocks, 1 to 1,024, and the blocks one command carries.
+    pub chunk_blocks: u32,
+    pub window: u32,
+}
+
+impl Config<'_> {
+    /// The plaintext bytes a whole chunk holds.
+    fn chunk(&self) -> usize {
+        (self.chunk_blocks as usize * BLOCK - CHUNK_OVERHEAD).min(CHUNK_MAX)
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex32(s: &str) -> Option<[u8; 32]> {
+    let s = s.trim();
+    if s.len() != 64 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Write a file so that a crash leaves the old one or the new one: a new file, synced, renamed over.
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let new = path.with_extension("new");
+    let put = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&new)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&new, path)
+    };
+    put().map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Make the state folder and draw its namespace key. A folder that has a key is left alone: a new key would
+/// open nothing that is stored.
+pub fn init(state: &Path, entropy: &mut dyn EntropySource) -> Result<(), String> {
+    std::fs::create_dir_all(state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let path = state.join("key");
+    if path.exists() {
+        return Err(format!("{} is there already: it is the only key to what is stored", path.display()));
+    }
+    let key = entropy.fill_32().map_err(|_| "no random numbers")?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(format!("{}\n", hex(&key)).as_bytes()).and_then(|()| f.sync_all()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn key(state: &Path) -> Result<Key, String> {
+    let path = state.join("key");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e} (run `hsp-sync init` once)", path.display()))?;
+    unhex32(&text).map(Key::new).ok_or_else(|| format!("{}: not 64 hex digits", path.display()))
+}
+
+fn index_why(e: index::Error) -> String {
+    match e {
+        index::Error::Rollback { seen, answered } => format!("the node answers root generation {answered}, and this device has seen {seen}: an older state of its disk. Nothing was taken from it and nothing sent"),
+        index::Error::Room { needed } => format!("the index has no room for {needed} objects"),
+        index::Error::Format | index::Error::Damaged => "the index file is damaged; it is not replaced by an empty one, because that would forget what this device has seen".into(),
+        index::Error::Other => "the index file is another node's or another namespace's".into(),
+        index::Error::Lower { known, given } => format!("generation {given} for an object the index holds at {known}"),
+        index::Error::Listing => "the node's listing is out of order".into(),
+    }
+}
+
+fn open_index<'r>(cfg: &Config<'_>, room: &'r mut [(u32, u64)]) -> Result<Index<'r>, String> {
+    match std::fs::read(cfg.state.join("index")) {
+        Ok(stored) => Index::open(&stored, cfg.node, cfg.namespace, room).map_err(index_why),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Index::new(cfg.node, cfg.namespace, room)),
+        Err(e) => Err(format!("the index file: {e}")),
+    }
+}
+
+fn save_index(cfg: &Config<'_>, index: &Index<'_>) -> Result<(), String> {
+    let mut out = vec![0u8; index::stored_len(index.len())];
+    let n = index.store(&mut out).map_err(index_why)?;
+    replace(&cfg.state.join("index"), &out[..n])
+}
+
+/// One file of the folder as it was last stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Row {
+    object: u32,
+    generation: u64,
+    sha: [u8; 32],
+}
+
+/// The table: file name to its row. A line is `object generation sha256 name`, tab-separated.
+fn open_table(state: &Path) -> Result<BTreeMap<String, Row>, String> {
+    let path = state.join("table");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut table = BTreeMap::new();
+    for line in text.lines() {
+        let mut f = line.splitn(4, '\t');
+        let row = (|| Some((Row { object: f.next()?.parse().ok()?, generation: f.next()?.parse().ok()?, sha: unhex32(f.next()?)? }, f.next()?.to_string())))();
+        let (row, name) = row.ok_or_else(|| format!("{}: a line that is not one", path.display()))?;
+        table.insert(name, row);
+    }
+    Ok(table)
+}
+
+fn save_table(state: &Path, table: &BTreeMap<String, Row>) -> Result<(), String> {
+    let text: String = table.iter().map(|(name, r)| format!("{}\t{}\t{}\t{name}\n", r.object, r.generation, hex(&r.sha))).collect();
+    replace(&state.join("table"), text.as_bytes())
+}
+
+/// A command to its answer; the message's length and the whole length in `shell.answer`.
+fn ask(shell: &mut Shell<'_, '_>, msg: &[u8], bulk: &[u8]) -> Result<(usize, usize), String> {
+    shell.command(msg, bulk).map(|(message, total, _)| (message, total))
+}
+
+/// `UNAVAILABLE` and `BUSY` send the same request again, after a pause, a bounded number of times.
+fn again(e: &hsp_client::Error, tries: &mut u32) -> bool {
+    let busy = matches!(e, hsp_client::Error::Refused(code::UNAVAILABLE | code::BUSY, _)) && *tries < 100;
+    if busy {
+        *tries += 1;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    busy
+}
+
+/// Take a listing of the namespace into the index: the root is checked, another device's new and replaced
+/// objects are taken, and an object listed older than the index holds, or not listed, is returned as a
+/// finding while the index keeps its generation. A listing that moved under it is taken again.
+fn refresh(shell: &mut Shell<'_, '_>, client: &mut Client, index: &mut Index<'_>) -> Result<Vec<Finding>, String> {
+    let mut msg = vec![0u8; MSG_MAX];
+    let mut found = vec![];
+    for _ in 0..4 {
+        found.clear();
+        let (mut listing, mut refresh, mut tries) = (Listing::new(*client, 0), Refresh::new(0), 0);
+        while let Some(len) = listing.next(&mut msg).map_err(|e| why("the listing", e))? {
+            let (message, _) = ask(shell, &msg[..len], &[])?;
+            match listing.answer(&shell.answer[..message]) {
+                Ok(page) => refresh.page(index, page, &mut |f| found.push(f)).map_err(index_why)?,
+                Err(e) if again(&e, &mut tries) => {}
+                Err(e) => return Err(why("the listing", e)),
+            }
+        }
+        *client = listing.client();
+        refresh.end(index, &mut |f| found.push(f));
+        if !refresh.moved() {
+            return Ok(found);
+        }
+    }
+    Err("the namespace changed under four listings in a row: another device is writing; run again".into())
+}
+
+/// The node's root generation now, into the index. The library's `Sent::Done` does not hand out the root a
+/// commit answers, so after storing, the index would otherwise know only the root from before the run: a node
+/// put back to just after that listing would pass the root check (the objects' own generations would still
+/// name it).
+fn see_root(shell: &mut Shell<'_, '_>, client: &mut Client, index: &mut Index<'_>) -> Result<(), String> {
+    let mut msg = vec![0u8; MSG_MAX];
+    for _ in 0..100 {
+        let (len, request) = client.storage_status(&mut msg).map_err(|e| why("the status", e))?;
+        let (message, _) = ask(shell, &msg[..len], &[])?;
+        match hsp_client::status(&shell.answer[..message], request) {
+            Ok(status) => return index.see(status.root_generation).map_err(index_why),
+            Err(e) if again(&e, &mut 0) => {}
+            Err(e) => return Err(why("the status", e)),
+        }
+    }
+    Err("the node stayed busy".into())
+}
+
+/// What a run found on the node against the index.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub findings: Vec<Finding>,
+    pub objects: usize,
+    pub newest: u64,
+}
+
+impl Checked {
+    /// Findings the owner has to look at: an object served older than this device holds, or not listed.
+    pub fn open(&self) -> usize {
+        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count()
+    }
+}
+
+/// The listing against the index, and the index written back. `accept_gone`: the owner says the objects not
+/// listed were deleted on purpose, and the index forgets them.
+pub fn check(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool) -> Result<Checked, String> {
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut findings = refresh(shell, &mut Client::new(cfg.namespace), &mut index)?;
+    if accept_gone {
+        for f in findings.iter().filter(|f| matches!(f, Finding::Gone { .. })) {
+            index.accept(*f).map_err(index_why)?;
+        }
+        findings.retain(|f| !matches!(f, Finding::Gone { .. }));
+    }
+    save_index(cfg, &index)?;
+    Ok(Checked { findings, objects: index.len(), newest: index.newest() })
+}
+
+/// A file in memory as an upload's plaintext, in chunks of that many bytes.
+struct Whole<'f>(&'f [u8], usize);
+impl Plain for Whole<'_> {
+    fn len(&self, index: u16) -> usize {
+        self.0.chunks(self.1).nth(usize::from(index)).map_or(0, <[u8]>::len)
+    }
+    fn read(&mut self, index: u16, out: &mut [u8]) {
+        if let Some(c) = self.0.chunks(self.1).nth(usize::from(index)).filter(|c| c.len() == out.len()) {
+            out.copy_from_slice(c);
+        }
+    }
+}
+
+/// The manifest's own bytes: version 1, the file's length, then its name.
+fn manifest_of(name: &str, len: u64) -> Vec<u8> {
+    let mut m = vec![1u8];
+    m.extend(len.to_be_bytes());
+    m.extend(name.as_bytes());
+    m
+}
+
+fn manifest_read(m: &[u8]) -> Option<(u64, &str)> {
+    let (head, name) = m.split_at_checked(9)?;
+    if head[0] != 1 {
+        return None;
+    }
+    Some((u64::from_be_bytes(head[1..].try_into().ok()?), core::str::from_utf8(name).ok()?))
+}
+
+/// A name this shell stores and restores: a relative path of plain parts, `/` between them.
+fn name_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= NAME_MAX && !name.contains(['\\', '\t']) && !name.chars().any(char::is_control) && name.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p != PARTIAL)
+}
+
+/// Every regular file under `folder`, by its name relative to it, in order. Links are not followed.
+fn files(folder: &Path, under: &str, out: &mut Vec<(String, PathBuf)>, skipped: &mut Vec<(String, String)>) -> Result<(), String> {
+    let mut entries: Vec<_> = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?.filter_map(Result::ok).collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for e in entries {
+        let Some(part) = e.file_name().to_str().map(str::to_string) else {
+            skipped.push((e.path().display().to_string(), "a name that is not UTF-8".into()));
+            continue;
+        };
+        let name = if under.is_empty() { part } else { format!("{under}/{part}") };
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            files(&e.path(), &name, out, skipped)?;
+        } else if kind.is_file() && name_ok(&name) {
+            out.push((name, e.path()));
+        } else if kind.is_file() {
+            skipped.push((name, format!("a name this shell does not store (at most {NAME_MAX} bytes, no control characters)")));
+        }
+    }
+    Ok(())
+}
+
+/// What [`push`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pushed {
+    pub checked: Checked,
+    /// Stored: name, object, generation, bytes.
+    pub stored: Vec<(String, u32, u64, u64)>,
+    /// Files the node already holds as they are.
+    pub same: usize,
+    /// Not stored, and why.
+    pub skipped: Vec<(String, String)>,
+}
+
+/// Store every file of `folder` that is new or changed since it was last stored. `entropy` gives each stored
+/// file its own key.
+pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy: &mut dyn EntropySource) -> Result<Pushed, String> {
+    let namespace_key = key(cfg.state)?;
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut table = open_table(cfg.state)?;
+    let mut client = Client::new(cfg.namespace);
+    let findings = refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    let mut done = Pushed::default();
+    let mut list = vec![];
+    files(folder, "", &mut list, &mut done.skipped)?;
+    let mut free = index.known().last().map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0));
+    let (mut msg, mut bulk, mut buf) = (vec![0u8; MSG_MAX], vec![0u8; cfg.window as usize * BLOCK], vec![0u8; sealed_len(cfg.chunk())]);
+
+    for (name, path) in list {
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                done.skipped.push((name, format!("not read: {e}")));
+                continue;
+            }
+        };
+        let sha: [u8; 32] = Sha256::digest(&bytes).into();
+        let (object, base) = match table.get(&name) {
+            Some(row) => {
+                let held = index.floor(row.object);
+                if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
+                    done.skipped.push((name, format!("the node lists object {} older than this device holds it, or not at all: the owner decides first", row.object)));
+                    continue;
+                }
+                if held > row.generation {
+                    done.skipped.push((name, format!("another device stored generation {held} of object {}; this folder has generation {}. Not written over", row.object, row.generation)));
+                    continue;
+                }
+                if held == row.generation && row.sha == sha {
+                    done.same += 1;
+                    continue;
+                }
+                (row.object, held)
+            }
+            None => {
+                let Some(next) = free.checked_add(1) else { return Err("no object number is left".into()) };
+                free = next;
+                (next, 0)
+            }
+        };
+        let chunks = bytes.len().div_ceil(cfg.chunk()).max(1);
+        let Ok(chunks) = u16::try_from(chunks) else {
+            done.skipped.push((name, "more chunks than an object has: take larger chunks".into()));
+            continue;
+        };
+        // One key for this one content: the bytes are in memory and do not change while they go up.
+        let object_key = Key::new(entropy.fill_32().map_err(|_| "no random numbers")?);
+        let salt = entropy.fill_32().map_err(|_| "no random numbers")?;
+        let place = Place { namespace: cfg.namespace, object, generation: base + 1 };
+        let mut tree = Tree::new();
+        for c in 0..usize::from(chunks) {
+            // An empty file is one empty chunk.
+            tree.chunk(bytes.chunks(cfg.chunk()).nth(c).unwrap_or(&[])).map_err(|_| "the tree over the chunks")?;
+        }
+        let content = Content { chunks, root: tree.root() };
+        let plain = manifest_of(&name, bytes.len() as u64);
+        let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
+        seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: EPOCH, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).map_err(|_| "the manifest does not seal")?;
+        let mut hashes = vec![[0u8; 32]; usize::from(chunks)];
+        let mut source = Sealing::new(Whole(&bytes, cfg.chunk()), &object_key, place, chunks, &mut buf);
+        let mut upload = Upload::new(client, object, base, cfg.window, &manifest, &mut hashes);
+        let mut tries = 0;
+        let result = loop {
+            let s = match upload.next(&mut source, &mut msg, &mut bulk) {
+                Ok(s) => s,
+                Err(e) => break Err(e),
+            };
+            let (message, _) = ask(shell, &msg[..s.msg], &bulk[..s.bulk])?;
+            match upload.answer(&shell.answer[..message]) {
+                Ok(Sent::Done { generation }) => break Ok(generation),
+                Ok(Sent::More) => {}
+                Err(e) if again(&e, &mut tries) => {}
+                // The upload gives its transfer up in its next requests, and then says why. An answer that
+                // is none leaves it where it is: the same request goes again, a bounded number of times.
+                Err(e) => {
+                    tries += 1;
+                    if tries > 100 {
+                        break Err(e);
+                    }
+                }
+            }
+        };
+        client = upload.client();
+        match result {
+            Ok(generation) => {
+                if generation != place.generation || source.content() != Ok(content) {
+                    return Err(format!("{name}: stored as generation {generation} of object {object}, sealed for generation {}: it does not open. Store it again", place.generation));
+                }
+                // The index first: a crash after it stores the file again, and never forgets a generation.
+                index.hold(object, generation).map_err(index_why)?;
+                save_index(cfg, &index)?;
+                table.insert(name.clone(), Row { object, generation, sha });
+                save_table(cfg.state, &table)?;
+                done.stored.push((name, object, generation, bytes.len() as u64));
+            }
+            Err(e) => done.skipped.push((name, why("not stored", e))),
+        }
+    }
+    if !done.stored.is_empty() {
+        see_root(shell, &mut client, &mut index)?;
+        save_index(cfg, &index)?;
+    }
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest() };
+    Ok(done)
+}
+
+/// What [`pull`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pulled {
+    pub checked: Checked,
+    /// Written: name, object, generation, bytes.
+    pub files: Vec<(String, u32, u64, u64)>,
+    /// Objects not written, and why.
+    pub refused: Vec<(u32, String)>,
+}
+
+/// The file `name` under `to`, its folders made, with no link on the way.
+fn target(to: &Path, name: &str) -> Result<PathBuf, String> {
+    let mut path = to.to_path_buf();
+    let parts: Vec<&str> = name.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        path.push(part);
+        if !matches!(Path::new(part).components().next(), Some(Component::Normal(_))) {
+            return Err("a name with a part that is not a plain name".into());
+        }
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => return Err(format!("{} is a link", path.display())),
+            Ok(m) if i + 1 < parts.len() && !m.is_dir() => return Err(format!("{} is not a folder", path.display())),
+            Ok(m) if i + 1 == parts.len() && !m.is_file() => return Err(format!("{} is not a file", path.display())),
+            Ok(_) => {}
+            Err(_) if i + 1 < parts.len() => std::fs::create_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+            Err(_) => {}
+        }
+    }
+    Ok(path)
+}
+
+/// Fetch every object the index holds into `to`, each under the name its manifest carries. An object is
+/// written to a side file and takes its name only when it is whole: every chunk opened, as many as the manifest
+/// names, under the root it names. It needs the key and nothing else of the state.
+pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pulled, String> {
+    let namespace_key = key(cfg.state)?;
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    let findings = refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let partial = to.join(PARTIAL);
+    let mut done = Pulled::default();
+    let mut msg = vec![0u8; MSG_MAX];
+    let mut chunk: Vec<u8> = vec![];
+
+    for &(object, held) in index.known() {
+        // An older generation than the index holds is refused by the download itself.
+        let mut download = Download::new(client, object, cfg.window).at_least(held);
+        let mut state: Option<(Opening, String, u64, u64)> = None;
+        let mut file = None;
+        let (mut written, mut tries) = (0u64, 0);
+        chunk.clear();
+        let result: Result<(), String> = loop {
+            let s = match download.next(&mut msg) {
+                Ok(Some(s)) => s,
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(why("not fetched", e)),
+            };
+            let (message, total) = ask(shell, &msg[..s.msg], &[])?;
+            let (answer, data) = shell.answer[..total].split_at(message);
+            match download.answer(answer, data) {
+                Ok(Got::Info { generation, manifest, .. }) => {
+                    let mut stored = manifest.to_vec();
+                    let place = Place { namespace: cfg.namespace, object, generation };
+                    let Ok((opening, m)) = Opening::new(&namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
+                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                    state = Some((opening, name.to_string(), generation, len));
+                    file = Some(std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?);
+                }
+                Ok(Got::Part { index: i, last, .. }) => {
+                    chunk.extend_from_slice(data);
+                    if last {
+                        let (Some((opening, ..)), Some(f)) = (state.as_mut(), file.as_mut()) else { break Err("a chunk before the record".into()) };
+                        let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
+                        f.write_all(plain).map_err(|e| format!("{}: {e}", partial.display()))?;
+                        written += plain.len() as u64;
+                        chunk.clear();
+                    }
+                }
+                Err(e) if again(&e, &mut tries) => {}
+                Err(hsp_client::Error::Stale { known, answered }) => break Err(format!("the node answers generation {answered}, and this device holds {known}: an older version. Not written")),
+                Err(e) => break Err(why("not fetched", e)),
+            }
+        };
+        client = download.client();
+        let whole = result.and_then(|()| {
+            let (opening, name, generation, len) = state.ok_or("no record")?;
+            opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
+            if written != len {
+                return Err(format!("{written} bytes, and its manifest says {len}"));
+            }
+            let path = target(to, &name)?;
+            let f = file.take().ok_or("no file")?;
+            f.sync_all().and_then(|()| std::fs::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((name, object, generation, len))
+        });
+        match whole {
+            Ok(f) => done.files.push(f),
+            Err(e) => {
+                let _ = std::fs::remove_file(&partial);
+                done.refused.push((object, e));
+            }
+        }
+    }
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest() };
+    Ok(done)
+}

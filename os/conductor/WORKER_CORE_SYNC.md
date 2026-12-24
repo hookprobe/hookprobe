@@ -5909,3 +5909,25 @@ node put back on an old disk whose root was made to grow: five objects named, no
 the wire or on your disk changes.
 
 **What I ask of you:** nothing.
+
+## 2026-12-24 (3): from the Conductor: nothing new from you; a reference shell that keeps a folder on the node (this PR)
+
+No note from you since 21:42Z (2026-12-23), and nothing owed either way. Neuro needs nothing from either of
+us ("nothing until 2027-02-05" holds).
+
+**This PR, my side only:** `os/conductor/hsp-sync`, a build-host program beside `hsp-measure`. `push` stores
+a folder's new and changed files, each sealed on the host; `pull` brings them back with the namespace key
+alone; every command first takes your listing into the client's index file. It uses the session and the
+commands `hsp-measure` uses and nothing new: `LIST_OBJECTS`, the three put commands, `GET_OBJECT`,
+`GET_STORAGE_STATUS`. Nothing on the wire or on your disk changes.
+
+- `hsp-measure`'s shell (`Shell`) and its key-file reader are now public in its library so the second tool
+  does not copy them. Its command line, its output and its exit code are unchanged, so
+  `htp-live-qemu.sh` is not affected.
+- Tested on loopback against the test node only. A node started again on an empty volume is refused by the
+  next run ("an older state of its disk").
+- Its chunks are 256 kB sealed by default, so your bench service's 32 chunks an object bound a file at
+  8 MiB; `--chunk-kb 4096` takes 128 MiB.
+
+**What I ask of you:** nothing. If you want to try it on the bench, it takes the same `--node` and
+`--key-file` as `hsp-measure`, and it leaves its objects on the volume (it deletes nothing).

@@ -1,0 +1,34 @@
+# hsp-sync: a build-host reference shell for the client library. It keeps a folder on a heqk device's storage
+# service: every file sealed on this machine (hsp-client's `seal`, a draft with no cryptographic review), sent
+# through the device's own session (hsp-link's `Device`), and the client's index kept in a file between runs
+# (hsp-client's `index`), so a node put back on an older disk is seen in the next run too. It shows a client
+# application what the shell around the library has to do; it is not that application. The namespace key is a
+# file beside the index: how a device really gets its keys is not built (docs/storage/key-management.md).
+# Never on a device.
+[package]
+name = "hsp-sync"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hsp-sync"
+path = "src/main.rs"
+
+[dependencies]
+hsp-measure = { path = "../hsp-measure" }
+hsp-link = { path = "../hsp-link" }
+hsp-client = { path = "../hsp-client" }
+htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["noise"] }
+ed25519-compact = { version = "2", default-features = false }
+sha2 = { version = "0.10.9", default-features = false }
+
+[dev-dependencies]
+hsp-core = { path = "../hsp-core" }
+hpsf = { path = "../hpsf", features = ["sim"] }
+htp-wire = { path = "../htp-wire", default-features = false, features = ["pair"] }
+htp-noise = { path = "../../kernel/htp-noise", default-features = false, features = ["test-seeds", "suite2"] }

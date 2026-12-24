@@ -19,37 +19,10 @@
 //! One line a figure, on standard output; `RESULT ok` last and exit code 0 when every byte came back.
 use hsp_client::BLOCK;
 use hsp_link::device::Device;
-use hsp_measure::{run, OsEntropy, Phase, Plan, Udp, WINDOW_MAX};
+use hsp_measure::{key_file, run, OsEntropy, Phase, Plan, Udp, WINDOW_MAX};
 use htp_noise::entropy::EntropySource;
 use htp_noise::ResponderPub;
 use std::net::SocketAddr;
-
-fn unhex(s: &str) -> Option<Vec<u8>> {
-    let s = s.trim();
-    if s.len() % 2 != 0 || !s.is_ascii() {
-        return None;
-    }
-    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
-}
-
-/// The key file of `htp-probe`: `seed=`, `node_x25519=`, `node_mlkem768=`, hex, one a line.
-fn key_file(path: &str) -> Result<([u8; 32], [u8; 32], Vec<u8>), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let (mut seed, mut x, mut ek) = (None, None, None);
-    for line in text.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
-        let v = unhex(v).ok_or_else(|| format!("{path}: {k} is not hex"))?;
-        match k.trim() {
-            "seed" => seed = Some(v),
-            "node_x25519" => x = Some(v),
-            "node_mlkem768" => ek = Some(v),
-            _ => {}
-        }
-    }
-    let seed = seed.and_then(|s| <[u8; 32]>::try_from(s).ok()).ok_or_else(|| format!("{path}: no 32-byte seed"))?;
-    let x = x.and_then(|x| <[u8; 32]>::try_from(x).ok()).ok_or_else(|| format!("{path}: no node keys (pair first)"))?;
-    Ok((seed, x, ek.ok_or_else(|| format!("{path}: no node keys (pair first)"))?))
-}
 
 fn phase(name: &str, p: &Phase, bytes: u64) {
     let rate = if p.ms > 0 { bytes as f64 * 8.0 / 1e6 / (p.ms as f64 / 1e3) } else { 0.0 };
