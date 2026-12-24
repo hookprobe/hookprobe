@@ -163,6 +163,14 @@ Keep the stock microSD: with the switch on UFS/SD it always brings back a known-
 | timer | **1000 MHz under the vendor chain**, confirming the vendor loader's boot1 = 0x100 (1 GHz hrtimer). Our chain runs at 24 MHz; heqk reads CNTFRQ |
 | network | `eth0` (the port the cable was in) works both ways: DHCP lease, ping 0.5 ms, SSH as the vendor default user |
 
+**First boot of our own chain, 2026-12-24 (no serial console yet).** `u-boot-rockchip-spi.bin` (`5e11a463…`, DDR at
+1866 MHz) was written to the blank SPI-NOR from the stock Linux (`dd` to `/dev/mtd0`, read-back identical; the switch
+on UFS/SD ignores the SPI flash, so this cannot affect the SD boot). With the switch on **FSPI**, the bench server log
+shows U-Boot (its own MAC, a pool address) doing DHCP, then fetching `boot.scr.uimg` and `heqk-m5.img` (the probe)
+over TFTP; the SYS LED (red) then blinks at the probe's 1 Hz. So: BootROM → SPI → rkbin DDR init → mainline SPL →
+upstream TF-A → mainline U-Boot → GMAC0 netboot → `booti` → probe, all on metal. **Not yet seen:** the probe's report
+(EL, CNTFRQ, RAM, PSCI) — that needs the serial adapter. Switch back to UFS/SD for the stock Linux.
+
 Bench-host lesson: on the Fortress host, NetworkManager owns the spare ports and removes hand-added addresses.
 Give the bench port a **runtime-only** NM config (`nmcli connection modify --temporary … connection.autoconnect yes
 ipv4.method manual ipv4.addresses 172.31.250.1/24 ipv4.never-default yes`) and run `dnsmasq --bind-dynamic` on that
