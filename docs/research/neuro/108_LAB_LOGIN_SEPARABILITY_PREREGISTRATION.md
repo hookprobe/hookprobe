@@ -145,4 +145,21 @@ connections in 300 s (SSH ~5,100, FTP ~1,460). A single `ncrack` SSH process alo
 `MaxStartups` throttle holds one-process SSH brute force near the floor, which is why the lab raises `MaxStartups`
 and runs several processes per device.
 
-**The capture, stage 1, stage 2, and the end-to-end run — filled after they run.**
+**Volume pilot (capture 1, `run1.pcap`, 2026-12-24).** The first capture (lab script
+`c17ea709546e2f61831d95a09b0ec23ad704c11ea53d197fa46dca40edc202df`, SHA-256 of the pcap
+`b3f39882059b193dc143356ff4151cfa9c3cad1d53bd4e9529522652a5a00916`, 60,701,765,313 bytes, sealed as the doc 108
+set) was a **volume pilot**: `extract` + the descriptive `counts`/per-device flow counts only. **No threshold was
+fit.** It showed several generator profiles below the 1,000-flow floor in a 300 s window — hydra ~771, admin ~864,
+backup ~808 (per source, busiest window) — so only medusa and monitor cleared the floor, one source per side per
+stage, short of S1. The separability facts (A, B, C values) were **not** looked at. The floor is unchanged
+(changing it to fit the data is forbidden); instead the generators are given more concurrency, and the capture is
+cut to a 96-byte snap length (the scorer needs only IP headers — lengths and TCP flags — never payload), which
+also shrinks the capture from 60 GB to a few GB.
+
+**Lab script v2, pinned before capture 2 (2026-12-24).** `tools/neuro-research/lab/m108_lab.sh` SHA-256
+`b0b0d14a06649318594cebe0d27387410363e3fc85efeea32707ef6040682cee`. Changes from v1: hydra `-t 48`; admin, backup
+run more parallel sessions; capture snap length 96 bytes. Calibrated: hydra ~3,340, admin ~3,390, backup ~2,160
+new connections per 300 s, all above the floor. The scorer `m108_score.py`
+(`cfe4c7f22b5cd91badc4da08b034e1315d6328221d5c66268696656fcaab8b6a`) and `m107_score.py` rules are **unchanged**.
+
+**Capture 2, stage 1, stage 2, and the end-to-end run — filled after they run.**

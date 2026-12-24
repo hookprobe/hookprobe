@@ -55,7 +55,7 @@ target_up(){
 startcap(){ # startcap <tag>
   docker rm -f m108-cap >/dev/null 2>&1 || true
   docker run -d --name m108-cap --network "container:m108-tgt" -v "$PCAP:/cap" "$IMG" \
-    tcpdump -i eth0 -s0 -U -w "/cap/$1.pcap" 'tcp port 22 or tcp port 21' >/dev/null
+    tcpdump -i eth0 -s96 -U -w "/cap/$1.pcap" 'tcp port 22 or tcp port 21' >/dev/null
   sleep 2
 }
 stopcap(){ docker stop m108-cap >/dev/null 2>&1 || true; docker rm m108-cap >/dev/null 2>&1 || true; }
@@ -64,8 +64,8 @@ stopcap(){ docker stop m108-cap >/dev/null 2>&1 || true; docker rm m108-cap >/de
 PAR="${PAR:-4}"
 dev_hydra(){ local ip=$1; docker run -d --name "m108-$2" --network $NET --ip "$ip" -v "$M/tgt:/w" "$IMG" sh -c "
   end=\$((\$(date +%s)+$DUR_ATTACK)); while [ \$(date +%s) -lt \$end ]; do
-    for i in \$(seq $PAR); do hydra -l labuser -P /w/pw.txt -t 32 -o /dev/null $TGT ssh >/dev/null 2>&1 & done
-    for i in \$(seq $PAR); do hydra -l labuser -P /w/pw.txt -t 32 -o /dev/null $TGT ftp >/dev/null 2>&1 & done
+    for i in \$(seq $PAR); do hydra -l labuser -P /w/pw.txt -t 48 -o /dev/null $TGT ssh >/dev/null 2>&1 & done
+    for i in \$(seq $PAR); do hydra -l labuser -P /w/pw.txt -t 48 -o /dev/null $TGT ftp >/dev/null 2>&1 & done
     wait; done" >/dev/null; }
 dev_medusa(){ local ip=$1; docker run -d --name "m108-$2" --network $NET --ip "$ip" -v "$M/tgt:/w" "$IMG" sh -c "
   end=\$((\$(date +%s)+$DUR_ATTACK)); while [ \$(date +%s) -lt \$end ]; do
@@ -93,9 +93,9 @@ dev_monitor(){ local ip=$1; docker run -d --name "m108-$2" --network $NET --ip "
     for i in \$(seq $((PAR*4))); do nc -w2 $TGT 22 </dev/null >/dev/null 2>&1 & nc -w2 $TGT 21 </dev/null >/dev/null 2>&1 & done
     wait; done" >/dev/null; }
 dev_backup(){ local ip=$1; docker run -d --name "m108-$2" --network $NET --ip "$ip" "$IMG" sh -c "
-  head -c 4000000 /dev/urandom > /tmp/f.bin
+  head -c 2000000 /dev/urandom > /tmp/f.bin
   end=\$((\$(date +%s)+$DUR_BENIGN)); while [ \$(date +%s) -lt \$end ]; do
-    for i in \$(seq $PAR); do sshpass -p labpass sftp -o StrictHostKeyChecking=no labuser@$TGT >/dev/null 2>&1 <<SFTP &
+    for i in \$(seq $((PAR+2))); do sshpass -p labpass sftp -o StrictHostKeyChecking=no labuser@$TGT >/dev/null 2>&1 <<SFTP &
 put /tmp/f.bin r\$i.bin
 get r\$i.bin /tmp/b\$i.bin
 SFTP
