@@ -115,6 +115,12 @@ output is recorded in §9.
 - Class L only; P, O, F not covered. Facts A, B, C only; D, E not covered.
 - SSH and FTP only; RDP/VNC/telnet login ports not exercised.
 - The scorer and its self-test (synthetic captures) are pinned in §9 before the run.
+- **Capture vantage.** The capture is taken in the target host's own network namespace, not at a gateway, so it is
+  not literally "what the box sees" inline between device and server. It is equivalent for the facts judged here:
+  the same TCP packets, resets, byte counts and durations pass the victim's stack, and the device's private source
+  address is intact (no NAT). What a gateway capture would add — NAT effects, both directions of asymmetric
+  routing, flows that never reach the server — is not exercised. A gateway-vantage repeat is a later option, not
+  dropped on principle; it is left out here only to keep the lab to one network.
 
 ## 9. Record
 
