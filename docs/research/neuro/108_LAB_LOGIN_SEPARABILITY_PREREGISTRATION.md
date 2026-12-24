@@ -287,4 +287,29 @@ these counts, to reach the floor.
 **Pinned.** `m108_lab.sh` (v7) SHA-256 `c32eeafe28837634c634f46f0e4fe7d1bcaa0a7c6288b40ee1f055103388a7a6`; `m108_device.py` SHA-256
 `fee4eecdacff7a510b3ab9601e5b2ac5b1a3043f2d365185619d8f77f7607a9c`; scorers and lab image as in §9.
 
-**Capture 7, stage 1, stage 2 and the end-to-end run: filled after they run.**
+### 11.1 Capture 7 and stage 1 (written and pushed before stage 2 is scored)
+
+Capture 7 ran from 21:25 to 23:10 UTC on 2026-12-24, after this amendment was pushed (`cc8f89ffc`). `run7.pcap`
+SHA-256 `c9f11dd3b63720b2aded29b67af5be1e8fd7caf6cfc54c307e3a4eb355247a05`, manifest `3401178e…68b2`, flow table
+`2e1fdfe4…6671`. **Valid** by rule 2: 15,106,963 packets, none dropped; harmless login jobs succeeded in 99.8% of
+cases in stage 1 (139 of 59,856 failed) and 98.9% in stage 2 (653 of 59,757 failed). The stage 2 monitor, which is
+not in that rule, failed 18% of its SSH connects (2,740 of 15,000).
+
+Cards: stage 1 has 80 harmful from 4 devices and 60 harmless from 5, so S1 holds there; stage 2 has 60 and 60.
+
+Thresholds, fixed on stage 1 (file SHA-256 `38df4f2871112e7d6b6e2ebd5b5c8c53be0bab9997430319ec3b7a7e5b9c9712`):
+
+| Number | Harmful if | Precision | Recall | False rate | Balanced accuracy |
+|---|---|---|---|---|---|
+| `a_answered` | ≤ 42.0 | 1.000 | 0.500 | 0.000 | 0.750 |
+| `a_noreply` | ≤ 0.5 | 0.590 | 0.988 | 0.917 | 0.535 |
+| `a_rst_dev` | ≤ 0.5 | 0.594 | 0.950 | 0.867 | 0.542 |
+| `a_rst_far` | ≥ 48.0 | 1.000 | 0.500 | 0.000 | 0.750 |
+| `b_med_in` | ≤ 4757.0 | 0.727 | 1.000 | 0.500 | 0.750 |
+| `b_ratio` | ≥ 93.0 | 0.727 | 1.000 | 0.500 | 0.750 |
+| `c_med_ms` | ≥ 2590.5 | 1.000 | 1.000 | 0.000 | 1.000 |
+| `fail` | ≥ 57.0 | 1.000 | 0.500 | 0.000 | 0.750 |
+| `n` | ≥ 1510.5 | 1.000 | 0.700 | 0.000 | 0.850 |
+| `out` | ≥ 1489155.5 | 0.727 | 1.000 | 0.500 | 0.750 |
+
+**Stage 2 and the end-to-end run: filled after they run.**
