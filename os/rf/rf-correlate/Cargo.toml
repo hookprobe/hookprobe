@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "rf-correlate"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Turns rule firings and location broadcasts into hypotheses with their alternatives; a hypothesis never opens an alert"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+spectrum-ingest = { path = "../spectrum-ingest" }
+rf-evidence = { path = "../rf-evidence" }
+
+[dev-dependencies]
+elrs-detector = { path = "../elrs-detector" }
+hop-detector = { path = "../hop-detector" }
+burst-extract = { path = "../burst-extract" }

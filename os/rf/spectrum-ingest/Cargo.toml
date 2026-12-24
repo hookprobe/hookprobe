@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "spectrum-ingest"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "The Layer-3 front end as one pipeline: power spectra in; window reports, rule firings and reception-quality facts out"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+burst-extract = { path = "../burst-extract" }
+burst-sorter = { path = "../burst-sorter" }
+hop-detector = { path = "../hop-detector" }
+elrs-detector = { path = "../elrs-detector" }
+rf-evidence = { path = "../rf-evidence" }

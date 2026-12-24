@@ -46,6 +46,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-correlate"
+version = "0.0.26"
+dependencies = [
+ "burst-extract",
+ "elrs-detector",
+ "hop-detector",
+ "rf-evidence",
+ "spectrum-ingest",
+]
+
+[[package]]
 name = "rf-evidence"
 version = "0.0.26"
 dependencies = [
@@ -60,5 +71,16 @@ name = "rid-ingest"
 version = "0.0.26"
 dependencies = [
  "remoteid-decoder",
+ "rf-evidence",
+]
+
+[[package]]
+name = "spectrum-ingest"
+version = "0.0.26"
+dependencies = [
+ "burst-extract",
+ "burst-sorter",
+ "elrs-detector",
+ "hop-detector",
  "rf-evidence",
 ]
