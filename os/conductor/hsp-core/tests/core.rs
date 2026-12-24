@@ -1172,7 +1172,7 @@ fn on_a_stack_of(kb: usize, which: &'static str) {
 /// every temporary on the stack and says nothing about the service.
 ///
 /// aarch64 only. The figures above are aarch64's (the CM5's architecture); on CI's x86-64 host the same scripts
-/// overflow 32 KiB (#2376's own g1 run), and what x86-64 needs has not been measured.
+/// overflow 32 KiB (#2376's own g1 run) and pass on 40 (`the_stack_each_script_needs_is_found`, 2026-12-24).
 #[test]
 #[cfg(all(not(debug_assertions), target_arch = "aarch64"))]
 fn the_core_runs_on_a_small_stack() {
@@ -1200,14 +1200,23 @@ fn measure_the_stack_the_core_needs() {
 /// of sizes. The figures go to the real standard error, which the test harness does not hold back, so a CI
 /// run on x86-64 shows what x86-64 needs. Release builds only, as above.
 ///
-/// The bound is the kernel service's stack when #2369 overflowed it (64 KiB) on aarch64's half: 32 KiB there.
-/// On other architectures it is 128 KiB until their figures are read from a run and written here.
+/// Measured (2026-12-24): aarch64 20 KiB (an M5 Pro), x86-64 40 KiB (CI's host, #2793's g1 run), the same for
+/// every script on each, so the figure is the path they share (the event loop and one command), not what
+/// one script does. The bounds are one step of margin above: 32 KiB on aarch64, 48 KiB on x86-64. Any other
+/// architecture has 128 KiB until its figure is read from a run and written here. These are the host's
+/// builds; the kernel's service measures its own.
 #[test]
 #[cfg(not(debug_assertions))]
 fn the_stack_each_script_needs_is_found() {
     use std::io::Write;
     const LADDER: [usize; 12] = [16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128];
-    let bound = if cfg!(target_arch = "aarch64") { 32 } else { 128 };
+    let bound = if cfg!(target_arch = "aarch64") {
+        32
+    } else if cfg!(target_arch = "x86_64") {
+        48
+    } else {
+        128
+    };
     let exe = std::env::current_exe().unwrap();
     let passes = |kb: usize, which: &str| {
         let mut c = std::process::Command::new(&exe);

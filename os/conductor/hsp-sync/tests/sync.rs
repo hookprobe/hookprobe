@@ -6,7 +6,7 @@ use ed25519_compact::{KeyPair, Seed};
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{OsEntropy, Shell, Udp};
-use hsp_sync::{check, init, pull, push, Config};
+use hsp_sync::{check, init, pull, push, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -217,4 +217,43 @@ fn what_another_device_stored_is_not_written_over() {
     let out = Dir::new("c-out");
     node.run(|s| pull(s, &cfg(&mine.0), &out.0)).unwrap();
     assert_eq!(out.read("plan.txt"), b"as the second device changed it");
+}
+
+#[test]
+fn a_file_is_removed_by_name_and_its_number_is_not_used_again() {
+    let node = Served::start();
+    let (mine, theirs, folder) = (Dir::new("d-mine"), Dir::new("d-theirs"), Dir::new("d-folder"));
+    init(&mine.0, &mut entropy()).unwrap();
+    folder.write("keep", b"kept");
+    folder.write("old", b"to be removed");
+    let p = node.run(|s| push(s, &cfg(&mine.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!(p.stored.iter().map(|f| (f.0.as_str(), f.1)).collect::<Vec<_>>(), [("keep", 1), ("old", 2)]);
+    let root = p.checked.newest;
+    // A second device knows both.
+    for f in ["key", "index", "table"] {
+        std::fs::copy(mine.0.join(f), theirs.0.join(f)).unwrap();
+    }
+    // A name never stored is an error and removes nothing.
+    assert!(node.run(|s| remove(s, &cfg(&mine.0), "never")).unwrap_err().contains("no file of that name"));
+    assert_eq!(node.run(|s| remove(s, &cfg(&mine.0), "old")), Ok((2, 1)));
+    // The index forgot it and holds the root the delete answered; the next listing agrees.
+    let c = node.run(|s| check(s, &cfg(&mine.0), false)).unwrap();
+    assert_eq!((c.findings.len(), c.objects), (0, 1));
+    assert!(c.newest > root);
+    assert!(node.run(|s| remove(s, &cfg(&mine.0), "old")).is_err(), "it is not in the table any more");
+    // The file is still in the folder, so the next push stores it again: as a new object, not as number 2.
+    let p = node.run(|s| push(s, &cfg(&mine.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!(p.stored, [("old".into(), 3, 1, 13)]);
+    // The second device is told object 2 is gone and keeps its generation until its owner accepts; it takes 3.
+    let c = node.run(|s| check(s, &cfg(&theirs.0), false)).unwrap();
+    assert_eq!(c.findings, [Finding::Gone { object: 2, known: 1 }, Finding::New { object: 3, generation: 1 }]);
+    assert_eq!(c.open(), 1);
+    // It cannot remove what it is told is gone, nor a version it did not store.
+    assert!(node.run(|s| remove(s, &cfg(&theirs.0), "old")).unwrap_err().contains("the owner decides first"));
+    let c = node.run(|s| check(s, &cfg(&theirs.0), true)).unwrap();
+    assert_eq!((c.findings.len(), c.objects), (0, 2));
+    let other = Dir::new("d-other");
+    other.write("keep", b"kept, and changed by the first device");
+    node.run(|s| push(s, &cfg(&mine.0), &other.0, &mut entropy())).unwrap();
+    assert!(node.run(|s| remove(s, &cfg(&theirs.0), "keep")).unwrap_err().contains("not removed unseen"));
 }
