@@ -932,7 +932,8 @@ fn p_trust_slot() {
     let half_ed = { let mut p = tk::BOOT_PAIR; p.ed[0] ^= 1; p };
     let half_slh = { let mut p = tk::BOOT_PAIR; p.slh[0] ^= 1; p };
     let h = |t, pkg| check(t, pkg, 1, 0);
-    // the slots as built: empty, so both uses verify under the boot root and the dev packages are admitted
+    // in this build the slots read as empty whatever is committed (the committed keys apply to CM5 builds only), so
+    // both uses verify under the boot root and the dev packages are admitted
     let empty = !tk::dedicated(Use::Workload) && !tk::dedicated(Use::Model) && h(Ty::WlHarness, H1).is_ok() && h(Ty::WlEngine, E1).is_ok();
     // a filled workload slot holding the signer's key: the kind 1 package is admitted through the slot's verifier
     let own = tk::with_test(Use::Workload, tk::BOOT_PAIR, || tk::dedicated(Use::Workload) && h(Ty::WlHarness, H1).is_ok());
@@ -951,8 +952,8 @@ fn p_trust_slot() {
     });
     let pass = empty && own && refused && engine && apart && model && !tk::dedicated(Use::Workload) && !tk::dedicated(Use::Model);
     kprint!(
-        " [P-trust-slot] {} — TC-08 / TC-09 key slots, their logic only (the dev boot pair stands in for a dedicated key; no real key is in place): both slots empty, the boot root verifies={} | a filled workload slot with the signer's key admits the kind 1 package={} | with another key (both halves, or either one) the boot-root package is refused for its signature={} | kind 2 stays under the boot root={} | the model slot does not change the workload's={} | the model use: verifies under its key, refuses under another={}\n",
-        if pass { "PASS" } else { "FAIL" }, empty, own, refused, engine, apart, model
+        " [P-trust-slot] {} — TC-08 / TC-09 key slots, their logic only (the dev boot pair stands in for a dedicated key; this row does not show that a real key works). Committed: workload key {}, model key {} (they apply to CM5 builds only). In this build both slots read empty and the boot root verifies={} | a filled workload slot with the signer's key admits the kind 1 package={} | with another key (both halves, or either one) the boot-root package is refused for its signature={} | kind 2 stays under the boot root={} | the model slot does not change the workload's={} | the model use: verifies under its key, refuses under another={}\n",
+        if pass { "PASS" } else { "FAIL" }, if tk::committed(Use::Workload).is_some() { "FILLED" } else { "empty" }, if tk::committed(Use::Model).is_some() { "FILLED" } else { "empty" }, empty, own, refused, engine, apart, model
     );
 }
 
