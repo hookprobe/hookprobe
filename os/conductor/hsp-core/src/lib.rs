@@ -158,6 +158,8 @@ pub const PER_DEVICE: usize = 8;
 /// A transfer idle this long is dropped, in the caller's time unit as given to [`Core::handle`] (section 7: 60 s;
 /// the caller's unit is seconds).
 pub const IDLE: u64 = 60;
+/// The longest idle time a node may be given ([`Core::set_idle`]): a day.
+pub const IDLE_MAX: u64 = 86_400;
 /// Entries one `LIST_OBJECTS` answers at most: one engine step reads them all, and must fit the event loop's cache.
 pub const LIST_MAX: usize = 8;
 /// What an answer takes besides a list's entries, at most: the envelope, the payload's keys, a cursor and a root
@@ -321,6 +323,8 @@ pub struct Core<'c> {
     /// The chunk each transfer is sending in parts, if it is (the transfer's id, the chunk's index, the upload).
     /// It lives here only: a restart, or the transfer's place given to another, and the chunk begins again.
     open: [Option<(u32, u16, Upload)>; TRANSFERS],
+    /// How long a transfer may be idle ([`Core::set_idle`]).
+    idle_after: u64,
     next: u32,
     /// Chunk hashes of the `COMMIT_OBJECT` under way (the caller's memory).
     hashes: &'c mut [[u8; 32]],
@@ -472,7 +476,7 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
     }
 
     /// A core that is not started: for a `static`, so that the core (about 16 KiB) is never built on a stack
@@ -481,7 +485,7 @@ impl<'c> Core<'c> {
     ///
     /// `static mut CORE: Core<'static> = Core::idle();` then, once, `CORE.start(secret, hashes)`.
     pub const fn idle() -> Self {
-        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
+        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
     }
 
     /// Start a core in place, as [`Core::new`] would make it: `secret` and the room for hashes are set, and
@@ -496,6 +500,7 @@ impl<'c> Core<'c> {
         for o in &mut self.open {
             *o = None;
         }
+        self.idle_after = IDLE;
         (self.next, self.work, self.schedule, self.scheduled, self.due, self.not_before, self.wall) = (1, None, None, None, None, 0, None);
         self.ready = true;
         self.activity.iter_mut().for_each(|a| *a = None);
@@ -517,6 +522,17 @@ impl<'c> Core<'c> {
     /// Limit: whoever can set the node's clock forward can run a lock out early. The core cannot tell.
     pub fn set_wall_clock(&mut self, seconds: Option<u64>) {
         self.wall = seconds;
+    }
+
+    /// How long a transfer that receives nothing is kept, in the unit of `now` (seconds). [`IDLE`] until it is
+    /// set, and again after [`Core::start`]; held between [`IDLE`] and [`IDLE_MAX`]. A device that was away
+    /// for less takes its upload up again (`RESUME_TRANSFER`); one away for longer sends the object whole.
+    ///
+    /// The cost of a longer time: the chunks of an abandoned transfer hold their blocks that long, and so does
+    /// its place among the [`PER_DEVICE`] and [`TRANSFERS`] under way. Transfers live in memory only, so a
+    /// restart of the node ends them whatever this says.
+    pub fn set_idle(&mut self, time: u64) {
+        self.idle_after = time.clamp(IDLE, IDLE_MAX);
     }
 
     /// Take the node's own snapshots on `schedule` from the next [`Core::tick`] on (`None`: stop; the snapshots
@@ -692,7 +708,7 @@ impl<'c> Core<'c> {
         same(&self.token(&t), token).then_some(i)
     }
 
-    /// Drop transfers idle since before `now - IDLE`, one engine step each: their staged chunks are forgotten.
+    /// Drop transfers idle for longer than the idle time ([`Core::set_idle`]), one engine step each: their staged chunks are forgotten.
     /// Then the node's own snapshots, if a schedule is set ([`Core::set_schedule`]).
     pub fn tick<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Wait> {
         if !self.ready {
@@ -713,7 +729,7 @@ impl<'c> Core<'c> {
     fn drop_idle<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Wait> {
         for i in 0..TRANSFERS {
             let Some(t) = self.transfers.get(i).copied().flatten() else { continue };
-            if now.saturating_sub(t.last) <= IDLE {
+            if now.saturating_sub(t.last) <= self.idle_after {
                 continue;
             }
             match step(fs, |fs| fs.abandon_transfer(t.id, t.chunks)) {
