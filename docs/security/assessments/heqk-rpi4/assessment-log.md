@@ -15,3 +15,4 @@ Times are UTC. Every action on the bench is listed, including ones whose results
 | 21:02 | — | Operator: approve the test plan; keep the assessment local and push only after the F-01/F-03/F-04 fixes merge | — | Committed locally (`5236520cf`), not pushed |
 | ~21:10 | SA-02 | Offline sPCG32 state recovery (exact smoltcp 0.13.1 algorithm), 4 runs | dev host, offline | True state recovered from two outputs every time, 10–16 s each; H-08 becomes F-08 |
 | ~21:25 | SA | Rule 126 / SNI review | source | F-09 confirmed (64-character head kept, suffix lost); H-10 raised (multi-segment ClientHello) |
+| ~21:35 | SA | Shield parse review (N7) | source | F-10 (fragments, split/pipelined TCP); pointer/QDCOUNT/opcode forms judged not practical (resolvers reject them) |

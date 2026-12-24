@@ -15,6 +15,7 @@ Every item here comes from **source analysis**; none has been reproduced in QEMU
 | F-06 | Low | The global login-failure budget locks out the owner | `kernel/src/mcauth.rs:162-185` | P2 |
 | F-07 | Low | No reboot-loop limiter for panics and kernel faults | `kernel/src/rtwdog.rs:204-206` | P2 |
 | F-09 | Medium | Rule 126 misses a blocked name whose SNI exceeds 64 characters (head kept, suffix lost; Shield matches suffixes) | `tlshello.rs:148-197`; `ja4.rs:248-256` | P1 |
+| F-10 | Low | Shield fails open on crafted DNS: fragmented UDP and split/pipelined TCP queries (resolvers accept them) | `shield.rs:880-899,936-956` | P2 |
 | F-08 | Low | Mission Control TCP sequence numbers and DNS/DHCP IDs predictable: smoltcp sPCG32 state recovered offline from two outputs in ~10–16 s | `smoltcp-0.13.1/src/rand.rs`; `socket/tcp.rs:1060` | P2 |
 
 ## Hypotheses reported, not yet proven

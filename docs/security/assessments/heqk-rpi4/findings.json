@@ -235,6 +235,31 @@
       "regression_test": "tlshello unit test: a 63-char label + blocked suffix gives Blocked; the KAT still passes.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F10",
+      "title": "Shield fails open on crafted DNS: fragmented UDP queries and split or pipelined TCP queries",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Low",
+      "confidence": "Confirmed (source); resolver acceptance assumed from RFC behaviour, not tested",
+      "component": "Shield client-frame inspection (shield.rs)",
+      "locations": [
+        "os/kernel/kernel/src/shield.rs:880-882 (non-first fragments pass)",
+        "os/kernel/kernel/src/shield.rs:893-899 (a first fragment's UDP length exceeds the packet: counted unparsable, passes)",
+        "os/kernel/kernel/src/shield.rs:936-956 (TCP/53: only the start of each segment is parsed; a length-only segment passes)"
+      ],
+      "impact": "A client that deliberately crafts its queries resolves Shield-blocked names through a normal resolver: by IP-fragmenting a UDP query, by splitting the TCP length prefix from the query, or by pipelining a second query in one TCP segment (RFC 7766). This matters most when encrypted DNS is blocked, because these paths are then what remains. Malformed forms that resolvers reject (compression pointer in the question, QDCOUNT != 1, other opcodes) are not a practical bypass.",
+      "preconditions": "A client that crafts DNS deliberately (malware or an evasion tool); Shield on for that device.",
+      "reproduction": "Source trace. Planned Stage C (AC-5): a fragmented UDP query and a split-prefix TCP query for a blocked test name from the Pi 4, after REL-06.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "Queries Shield cannot judge are refused for Shield-on devices (or at least recorded), not forwarded.",
+      "observed": "They are forwarded and only counted.",
+      "remediation": "For Shield-on devices: drop or reassemble fragmented UDP/53; for TCP/53, keep a small per-connection buffer to reassemble the length-prefixed stream (or refuse TCP/53 except to the AP and inspect there); walk pipelined messages in a segment.",
+      "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
+      "priority": "P2",
+      "reported_to_kernel_session": "2026-12-24"
     }
   ],
   "open_hypotheses_reported": [
@@ -285,8 +310,6 @@
     "H9 config anchor record unauthenticated; floor reset on double corruption",
     "H11 replayed Noise msg1 evicts sessions",
     "H12 PSKs compiled into images; zero pseudonym key on blank-OTP units",
-    "N6 rule 126: SNI 64-byte truncation and multi-segment ClientHello",
-    "N7 Shield fail-open parses (compression pointer, fragments, split TCP length, DoQ, no IPv6)",
     "N4 cross-port MAC/lease spoofing via eth1 (no lanbridge)"
   ]
 }
