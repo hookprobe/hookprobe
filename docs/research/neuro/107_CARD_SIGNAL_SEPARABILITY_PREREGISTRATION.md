@@ -2,8 +2,8 @@
 # 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
 
 Status: **DRAFT, not in force.** Sections 1 to 8 are fixed, the data in §4 on 2026-12-24. Still open before any
-figure is computed: the attack schedule and the script, both pinned in §9. Until this line says "pre-registered", nothing in
-this doc has been run. Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
+figure is computed: the attack schedule and the script, both pinned in §9. Until this line says "pre-registered", nothing has
+been run but the header check of §4a (one look at column names, §9). Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
 signal, a fine-tune at another size, leave as is): "New card signal".
 
 ## 1. Why
