@@ -1,0 +1,222 @@
+{
+ "_note": "per_device keys were the devices' MAC addresses as integers; replaced by device-NN in ascending order of that integer. Nothing else changed. Original kept by the runner.",
+ "answer_memory_lost_early": 655,
+ "captures": 4,
+ "connection_precision": 0.9992454517508313,
+ "connections": {
+  "match": 35756,
+  "mismatch": 27,
+  "no_name": 22
+ },
+ "connections_by_source": {
+  "http": {
+   "match": 16967,
+   "mismatch": 1,
+   "no_name": 3
+  },
+  "sni": {
+   "match": 18789,
+   "mismatch": 26,
+   "no_name": 19
+  }
+ },
+ "connections_unlimited_memory": {
+  "match": 35758,
+  "mismatch": 27,
+  "no_name": 20
+ },
+ "connections_with_truth": 35805,
+ "devices": "auto",
+ "devices_with_joins": 27,
+ "edge_precision": 0.9824970828471412,
+ "files": [
+  "BenignTraffic.pcap",
+  "BenignTraffic1.pcap",
+  "BenignTraffic2.pcap",
+  "BenignTraffic3.pcap"
+ ],
+ "joins_correct": 842,
+ "joins_judged": 857,
+ "ndev": 48,
+ "pass1": {
+  "answers": 298756,
+  "client_hello": 39312,
+  "client_hello_no_sni": 20478,
+  "first_data": 60116,
+  "http_no_host": 133,
+  "http_request": 17104,
+  "later_fragments": 3,
+  "other_first_data": 3700,
+  "packets": 11102705,
+  "syn": 82469
+ },
+ "per_device": {
+  "device-01": {
+   "correct": 10,
+   "joins": 10
+  },
+  "device-02": {
+   "correct": 76,
+   "joins": 76
+  },
+  "device-03": {
+   "correct": 25,
+   "joins": 25
+  },
+  "device-04": {
+   "correct": 105,
+   "joins": 105
+  },
+  "device-05": {
+   "correct": 14,
+   "joins": 18
+  },
+  "device-06": {
+   "correct": 14,
+   "joins": 14
+  },
+  "device-07": {
+   "correct": 14,
+   "joins": 14
+  },
+  "device-08": {
+   "correct": 143,
+   "joins": 144
+  },
+  "device-09": {
+   "correct": 3,
+   "joins": 3
+  },
+  "device-10": {
+   "correct": 18,
+   "joins": 18
+  },
+  "device-11": {
+   "correct": 79,
+   "joins": 79
+  },
+  "device-12": {
+   "correct": 2,
+   "joins": 2
+  },
+  "device-13": {
+   "correct": 34,
+   "joins": 34
+  },
+  "device-14": {
+   "correct": 107,
+   "joins": 117
+  },
+  "device-15": {
+   "correct": 15,
+   "joins": 15
+  },
+  "device-16": {
+   "correct": 40,
+   "joins": 40
+  },
+  "device-17": {
+   "correct": 5,
+   "joins": 5
+  },
+  "device-18": {
+   "correct": 2,
+   "joins": 2
+  },
+  "device-19": {
+   "correct": 82,
+   "joins": 82
+  },
+  "device-20": {
+   "correct": 8,
+   "joins": 8
+  },
+  "device-21": {
+   "correct": 2,
+   "joins": 2
+  },
+  "device-22": {
+   "correct": 3,
+   "joins": 3
+  },
+  "device-23": {
+   "correct": 27,
+   "joins": 27
+  },
+  "device-24": {
+   "correct": 3,
+   "joins": 3
+  },
+  "device-25": {
+   "correct": 3,
+   "joins": 3
+  },
+  "device-26": {
+   "correct": 3,
+   "joins": 3
+  },
+  "device-27": {
+   "correct": 5,
+   "joins": 5
+  }
+ },
+ "proposed_permille": 950,
+ "top_mismatches": [
+  {
+   "connections": 6,
+   "joined": "youtube.com",
+   "truth": "google.com"
+  },
+  {
+   "connections": 4,
+   "joined": "media-amazon.com",
+   "truth": "ssl-images-amazon.com"
+  },
+  {
+   "connections": 4,
+   "joined": "ssl-images-amazon.com",
+   "truth": "media-amazon.com"
+  },
+  {
+   "connections": 3,
+   "joined": "apple-dns.net",
+   "truth": "icloud.com"
+  },
+  {
+   "connections": 2,
+   "joined": "aaplimg.com",
+   "truth": "apple.com"
+  },
+  {
+   "connections": 2,
+   "joined": "akamaiedge.net",
+   "truth": "apple.com"
+  },
+  {
+   "connections": 2,
+   "joined": "icloud.com",
+   "truth": "apple.com"
+  },
+  {
+   "connections": 1,
+   "joined": "ocsp.pki.goog",
+   "truth": "googleapis.com"
+  },
+  {
+   "connections": 1,
+   "joined": "amazon.com",
+   "truth": "amazon.ca"
+  },
+  {
+   "connections": 1,
+   "joined": "aic-ngfts.lge.com",
+   "truth": "ngfts.lge.com"
+  },
+  {
+   "connections": 1,
+   "joined": "apple.com",
+   "truth": "mzstatic.com"
+  }
+ ],
+ "worst_device_20plus": 0.9145299145299145
+}
