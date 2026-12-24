@@ -295,6 +295,18 @@ cache), `stage1` (boundary, cards, thresholds; its output's SHA-256 is written h
 between neighbouring values on stage 1, both directions tried, the first best kept. Today-rules for S5: `n`,
 `fail`, `out`, fitted the same way.
 
+**Before the look (2026-12-24).** Operator, typed to Neuro after #2821 merged (14:06:06Z): "Merged, run the look".
+The external disk had dropped off USB four times that day; the operator moved it to another cable and port
+(mounted 14:26:34Z). Rules written here before `extract` starts:
+- The capture's SHA-256 is checked against its sums file first. No match: stop, nothing read.
+- Only `extract` reads the disk. It writes the flow table once, at its end, after every member's CRC. A drop
+  during `extract` therefore leaves no flow table, no threshold and no figure; the log holds per-member frame
+  counts only.
+- If the disk drops during `extract`, the run stops there. Neuro does not restart on its own: it reports the
+  drop and restarts only on the operator's word, and the record then says "interrupted by a disk drop at T,
+  restarted".
+- Stage 1's output hash is committed to this doc's branch before stage 2 is run.
+
 **The day's attack schedule, pinned before any look (2026-12-24).** Transcribed by the intel-data session from the
 dataset's page (`https://www.unb.ca/cic/datasets/ids-2018.html`, Table 2), cells verbatim; SHA-256 of the cells
 as compact JSON `ad9b139cd24b5c5b41c80a99a32415b97be09a92e0eac74529c94a47747187fc`, in its seal record as
