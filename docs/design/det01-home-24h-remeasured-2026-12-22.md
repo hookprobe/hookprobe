@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # DET-01 re-measured: the same 24 household hours on the 2026-12-21 kernel
 
-**Status: for operator review. DET-01 stays BLOCKED; no rule was changed.** First measurement and method:
+**Status: accepted by the operator on 2026-12-24; the gate passes once the sign-off file `det01-false-positives` is
+merged. No rule was changed.** First measurement and method:
 `det01-home-24h-2026-11-13.md`. Same corpus (24 hourly captures, headers only, kept on the capture host, never uploaded),
 same tool (`tools/detbench/run.sh`, QEMU, one image per hour, state starts fresh each hour). Kernel: main `bc1bad342`.
 Content rules (DNS names, TLS ClientHello / JA4, 125, 126) cannot be measured on headers.

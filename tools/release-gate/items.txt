@@ -38,7 +38,7 @@ SEC-02 | isolation | Coverage-guided fuzzing of the network-facing parsers: kern
 SEC-03 | management | Mission Control end to end (HTTPS PQ hybrid, browser, actions) | e2e
 SEC-04 | management | Replay guard + write rate limit + login throttle | phase:Pseqfloor,phase:Pwriterate
 SEC-05 | management | ADR 0058 owner-signed configuration: verify-before-apply, A/B store + rollback, owner configuration key enroll/rotate (G46) — security review of docs/design/adr0058-implementation.md required before shipping | phase:Partstore,phase:Panchor,phase:Pupload,signoff:g46-security-review,metal:docs/design/metal-evidence/20261111-batch59-63.md:Config journey \(ADR 0058\): PASS \(20/20\)
-DET-01 | detection | Benign-corpus false-positive rate per rule (household captures) | blocked:benign corpus not collected
+DET-01 | detection | Benign-corpus false-positive rate per rule (household captures): 77 alerts in 24 h on one household, headers only; the operator judges it sufficient | metal:docs/design/det01-home-24h-remeasured-2026-12-22.md:24 of 24 hours: 77 alerts,signoff:det01-false-positives
 DET-02 | detection | Rule 112 per source device; rule-pack reloads do not leak the heap | phase:Pverifyheap,phase:P8l2struct
 DET-03 | detection | Owner alert delivery (signed webhook, ntfy/Gotify-compatible) | phase:Palerthook,metal:docs/design/metal-evidence/20261110-batch34-35.md:ALERT-HOOK: PASS
 CMP-01 | compliance | EU RED art. 3.3(d)(e)(f) via EN 18031-1/-2/-3 — engineering evidence docs/compliance/en18031-matrix.md; needs the lab / notified-body assessment, not a test run (operator 2026-11-10) | signoff:eu-red-en18031

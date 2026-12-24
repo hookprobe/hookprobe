@@ -11,6 +11,7 @@ Decision: <what was decided, e.g. "OTP provisioned on the factory station for ba
 Evidence: <link to the provisioning log / ceremony record / certificate>
 ```
 
-Pending sign-offs: key-custody, otp-provisioning, sec3-secure-boot, rpmb, certification, firmware-licence.
+Pending sign-offs: key-custody, otp-provisioning, sec3-secure-boot, rpmb, certification, firmware-licence,
+det01-false-positives.
 Signed off 2026-12-17: g46-security-review (SEC-05), sec01-scope (SEC-01).
 Decision records: `docs/design/heqk-decision-record-otp-rpmb-2026-11-10.md`.
