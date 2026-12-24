@@ -50,6 +50,19 @@ is closed: a fact not listed here is not tested in this doc.
 | D | Share of flows that said a server name; distinct client fingerprints toward the destination | TLS ClientHello in the capture |
 | E | Device kind, and whether the port is new for the device | `devbase`'s rule, applied to the capture's earlier days |
 
+**Exact forms** (integers only, as the Conductor asked on 2026-12-24, so that `neuro_contract::cards` could mirror a
+fact that passes without floats):
+- A: each share is ⌊100·k/n⌋ for k of the card's n flows. The four need not sum to 100.
+- B: the median is the lower middle of the sorted values (element ⌊(n−1)/2⌋). The ratio is
+  ⌊100·bytes back/bytes sent⌋, capped at 9,999; a card with 0 bytes sent has no ratio and is counted apart.
+- C: duration is last packet minus first packet in whole milliseconds; the median as in B.
+- D: the share is ⌊100·k/n⌋; distinct fingerprints are counted to 8 and written as 8 for 8 or more.
+- E: kind is 1 (single-purpose) or 2 (general-purpose), 0 when unknown; "new port" is one bit.
+
+Each fact is tested as an addition to today's card. If A passes, whether it replaces `fail=` is decided with the
+card grammar, not here. §9 states, for every fact that passes, the bytes it adds to a card line: the context budget
+is 512 estimated tokens (about 2,048 bytes), so each byte a card gains is a byte fewer for other cards.
+
 Mapping for A: `S0` is no reply; `REJ`, `RSTR`, `RSTRH` are reset by the far side; `RSTO`, `RSTOS0` are reset by
 the device; every other state is answered. HomePods was asked whether the NAT bits would say the same.
 
@@ -123,4 +136,16 @@ when S1 to S5 hold.
 
 ## 9. Record (empty until the look)
 
-HomePods' and the Conductor's answers; the data and its hashes; the frozen thresholds; the result.
+HomePods' answer; the data and its hashes; the frozen thresholds; the result.
+
+**The Conductor's answer (2026-12-24, before any look).**
+- A, D and E can be mirrored in integers at little cost. E's two values are new inputs to the window, not derivable
+  from flows.
+- B and C can be mirrored but are the costly ones: the mirror allocates nothing, so a median per pair needs another
+  ordering pass or more scratch from the caller. C also needs a last-packet time in `Flow`, which today holds the
+  first packet's time of day only, and a rule for a flow that crosses midnight.
+- A line with A to E added still fits `LINE_MAX` 512 unless a quoted name is at its cap; the worst case is not
+  measured. The real cost is the budget (see §3).
+- `baseline_pairs` says "seen before, yes or no". No first-seen time for a pair is in the window.
+- Any new input changes the shape of `Flow::new` and `Window`, so HomePods' caller changes with it. Nothing in the
+  mirror changes until a fact has passed and its vectors exist.
