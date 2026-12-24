@@ -106,7 +106,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             for (name, reason) in &p.skipped {
                 println!("SKIPPED {name}: {reason}");
             }
-            println!("PUSH {} stored, {} as they were, {} skipped", p.stored.len(), p.same, p.skipped.len());
+            println!("PUSH {} stored ({} taken up again), {} as they were, {} skipped", p.stored.len(), p.resumed, p.same, p.skipped.len());
             Ok(p.skipped.is_empty() && p.checked.open() == 0)
         }
         "pull" => {

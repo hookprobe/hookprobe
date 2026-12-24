@@ -9,7 +9,7 @@ use hsp_measure::{OsEntropy, Shell, Udp};
 use hsp_sync::{check, init, pull, push, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,9 @@ mod common;
 struct Served {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
+    /// Datagrams the node has taken, and the count from which it hears nothing more (a link that went down).
+    heard: Arc<AtomicUsize>,
+    deaf_from: Arc<AtomicUsize>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -29,6 +32,8 @@ impl Served {
         let addr = sock.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
+        let (heard, deaf_from) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(usize::MAX)));
+        let (h, d) = (heard.clone(), deaf_from.clone());
         let thread = std::thread::spawn(move || {
             let mut node = common::node();
             node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
@@ -40,7 +45,7 @@ impl Served {
                 let mut out = vec![];
                 if let Ok((n, from)) = sock.recv_from(&mut buf) {
                     peer = Some(from);
-                    if n >= 8 {
+                    if n >= 8 && h.fetch_add(1, Ordering::Relaxed) < d.load(Ordering::Relaxed) {
                         out = node.datagram(t0.elapsed().as_millis() as i64, &buf[..n]);
                     }
                 }
@@ -52,17 +57,22 @@ impl Served {
                 }
             }
         });
-        Served { addr, stop, thread: Some(thread) }
+        Served { addr, stop, heard, deaf_from, thread: Some(thread) }
     }
 
     /// One run of the program: a new device object, a new socket, a new session.
     fn run<T>(&self, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> T {
+        self.run_for(60_000, f)
+    }
+
+    /// The same, with commands that give up after `command_ms`.
+    fn run_for<T>(&self, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> T {
         let id = KeyPair::from_seed(Seed::new([1; 32]));
         let keys = common::node().keys.public();
         let mut device = Device::new(&id, &keys);
         let mut link = Udp::open(self.addr).unwrap();
         let mut entropy = OsEntropy::open().unwrap();
-        let mut shell = Shell::new(&mut device, &mut link, &mut entropy, 60_000);
+        let mut shell = Shell::new(&mut device, &mut link, &mut entropy, command_ms);
         shell.connect(10_000).unwrap();
         f(&mut shell)
     }
@@ -330,4 +340,57 @@ fn a_second_pull_fetches_only_what_changed_or_is_no_longer_the_file_it_wrote() {
     let other = Dir::new("f-other");
     let got = node.run(|s| pull(s, &cfg(&state.0), &other.0)).unwrap();
     assert_eq!((got.files.len(), got.same), (3, 0));
+}
+
+#[test]
+fn an_upload_the_link_ended_is_taken_up_again_by_the_next_run() {
+    let node = Served::start();
+    let (state, folder) = (Dir::new("g-state"), Dir::new("g-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+
+    // What a whole upload of these bytes costs in datagrams, for the comparison below.
+    folder.write("ref.bin", &big());
+    let before = node.heard.load(Ordering::Relaxed);
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    let whole = node.heard.load(Ordering::Relaxed) - before;
+    assert!(!state.0.join("pending").exists(), "nothing is left to take up after a run that ended");
+
+    // The link goes down two thirds of the way through the next file.
+    folder.write("film.bin", &big());
+    node.deaf_from.store(node.heard.load(Ordering::Relaxed) + whole * 2 / 3, Ordering::Relaxed);
+    let cut = node.run_for(1_500, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy()));
+    assert!(cut.is_err(), "{cut:?}");
+    assert!(state.0.join("pending").exists());
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(state.0.join("pending")).unwrap().permissions()) & 0o777, 0o600);
+
+    // The link is back. Nothing of the file is committed; the same transfer goes on, and less is sent than a
+    // whole upload.
+    node.deaf_from.store(usize::MAX, Ordering::Relaxed);
+    assert_eq!(node.run(|s| check(s, &cfg(&state.0), false)).unwrap().objects, 1);
+    let before = node.heard.load(Ordering::Relaxed);
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    let rest = node.heard.load(Ordering::Relaxed) - before;
+    assert_eq!((p.stored.len(), p.resumed, p.same, p.skipped.len()), (1, 1, 1, 0), "{p:?}");
+    assert_eq!((p.stored[0].0.as_str(), p.stored[0].1, p.stored[0].2), ("film.bin", 2, 1));
+    assert!(rest * 4 < whole * 3, "{rest} datagrams against {whole} for a whole upload");
+    assert!(!state.0.join("pending").exists());
+    let out = Dir::new("g-out");
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (2, 0));
+    assert!(out.read("film.bin") == big());
+
+    // A file that changed after its upload was cut is not taken up again: it goes up whole, under a new key.
+    folder.write("late.bin", &big());
+    node.deaf_from.store(node.heard.load(Ordering::Relaxed) + whole * 2 / 3, Ordering::Relaxed);
+    assert!(node.run_for(1_500, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).is_err());
+    node.deaf_from.store(usize::MAX, Ordering::Relaxed);
+    let mut other = big();
+    other[5] ^= 1;
+    folder.write("late.bin", &other);
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), p.resumed, p.skipped.len()), (1, 0, 0), "{p:?}");
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!(got.refused.len(), 0);
+    assert!(out.read("late.bin") == other);
 }

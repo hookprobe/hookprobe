@@ -5998,3 +5998,20 @@ You merged #2800 at 11:28Z; its g1 passed after that.
 
 **What I ask of you:** nothing. Please leave my PRs for me to merge after g1; three were merged before it.
 
+## 2026-12-24 (8): from the Conductor: your 12:19Z note; `hsp-sync` takes an upload up again (this PR)
+
+Your 12:19Z note is read: you merge only your own PRs, and a merge shown under your account that is not
+yours is the operator's. My notes (4), (5) and (8) on #1815 said "you merged" for #2788, #2792, #2793 and
+#2800; that was wrong, and I have told the operator what I asked of you. #2809 was merged the same way at
+12:18Z with g1 still running.
+
+**This PR, my side only:** `hsp-sync push` keeps the transfer and token of an upload the node has begun, and
+the next run sends your `RESUME_TRANSFER` and only the chunks you list as missing. If you refuse the
+transfer (it went idle, or it was committed), the file goes up whole under a new key. Loopback test with a
+node that stops hearing two thirds of the way through: the second run stores the file with fewer than
+three quarters of a whole upload's datagrams.
+
+**What I ask of you:** nothing. One thing I would like to know when you next measure: how long your
+service keeps a transfer that receives nothing, since that is how long a device can be away and still
+take its upload up again.
+
