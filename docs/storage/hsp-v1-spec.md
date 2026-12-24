@@ -384,7 +384,10 @@ detail is a generation or an index, never a secret.
 - **Answers after durability.** An answer that reports a commit is released only once the device has confirmed
   that commit (section 8).
 - **Transfers.**
-  - At most 8 under way per device and 64 on the node; one idle 60 s is dropped with its chunks.
+  - At most 8 under way per device and 64 on the node; one idle for the idle time is dropped with its
+    chunks. The idle time is 60 s unless the node's service sets another, between 60 s and a day
+    (`Core::set_idle`). Any command of the transfer counts as use, `RESUME_TRANSFER` included.
+  - Transfers are held in memory: a restart of the node ends them all, whatever the idle time.
   - The token is an HMAC of the transfer, device, namespace and object under a node secret from the DRBG (K9).
     Another device's transfer is refused, even with its token.
 
@@ -408,7 +411,7 @@ and only then answers. **An object is visible only after its commit; a partial u
 | Default chunk | 4 MiB |
 | Largest chunk | 16 MiB |
 | Concurrent uploads per device | 8 |
-| Idle time-out | 60 s |
+| Idle time-out | 60 s (the service may set up to a day) |
 | Data in flight | Per hardware profile |
 
 Interruption: the node keeps the staged chunks and their indices. The client carries on in its session (HTP v2

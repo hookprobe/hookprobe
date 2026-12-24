@@ -556,6 +556,37 @@ fn an_idle_transfer_is_dropped_with_its_chunks() {
 }
 
 #[test]
+fn a_node_given_a_longer_idle_time_keeps_a_transfer_that_long() {
+    let me = dev(1);
+    let mut n = direct();
+    n.core.set_idle(900);
+    let (a, _) = n.call(&me, 100, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(2)), (2, V::U(0))]), &[]);
+    let (t, token) = (a.u(0), a.b(1));
+    n.call(&me, 110, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(0))]), &chunk(1, 0));
+    // Ten minutes away: the transfer is there and says which chunk it lacks. Asking counts as use.
+    n.tick(710);
+    let (r, _) = n.call(&me, 710, &req(msg::RESUME_TRANSFER, 3, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+    assert_eq!(r.error, 0);
+    n.tick(1610);
+    let (r, _) = n.call(&me, 1610, &req(msg::RESUME_TRANSFER, 4, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+    assert_eq!(r.error, 0, "900 s idle is not over the limit");
+    n.tick(2511);
+    let (r, _) = n.call(&me, 2511, &req(msg::RESUME_TRANSFER, 5, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+    assert_eq!(r.error, code::BAD_TRANSFER);
+    // The time is held between a minute and a day.
+    for (asked, kept) in [(0, 60), (10, 60), (1 << 40, 86_400)] {
+        for (at, error) in [(kept, 0), (kept + 1, code::BAD_TRANSFER)] {
+            let mut n = direct();
+            n.core.set_idle(asked);
+            let (a, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(2)), (2, V::U(0))]), &[]);
+            let (t, token) = (a.u(0), a.b(1));
+            n.tick(at);
+            assert_eq!(n.call(&me, at, &req(msg::RESUME_TRANSFER, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]).0.error, error, "{asked} {at}");
+        }
+    }
+}
+
+#[test]
 fn malformed_messages_are_refused_and_never_panic() {
     let mut n = direct();
     let me = dev(1);
