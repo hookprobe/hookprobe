@@ -197,6 +197,17 @@ impl<const N: usize> Extractor<N> {
         self.floor_q.get(i).map(|q| (q >> FLOOR_SHIFT) as i16)
     }
 
+    /// The mean of the learned floors across the band, tenths of a dB.
+    pub fn floor_mean_db10(&self) -> i16 {
+        let sum: i64 = self.floor_q.iter().map(|q| (q >> FLOOR_SHIFT) as i64).sum();
+        (sum / N as i64) as i16
+    }
+
+    /// The configuration the extractor was made with.
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
     /// Read one frame taken at `t_us`: `bins[i]` is the level of bin `i` in tenths of a
     /// dB. `sink` is called for every burst that ends with this frame.
     pub fn push(&mut self, t_us: u64, bins: &[i16], mut sink: impl FnMut(Extracted)) -> Result<(), FrameError> {
@@ -416,6 +427,21 @@ impl<const M: usize> Window<M> {
         &self.buf[..self.len]
     }
 
+    /// How many bursts are held.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether nothing is held.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Whether the next burst would push the oldest one out.
+    pub fn is_full(&self) -> bool {
+        self.len == M
+    }
+
     /// Bursts that did not fit.
     pub fn dropped(&self) -> u32 {
         self.dropped
@@ -536,6 +562,7 @@ mod tests {
         assert!(got.is_empty());
         assert_eq!((ex.stats().carriers, ex.stats().bursts), (1, 0));
         // and its bin's floor has risen until it is no longer above the threshold
+        assert_eq!(ex.floor_mean_db10(), FLOOR + (ex.floor_db10(30).unwrap() - FLOOR) / BINS as i16);
         let floor = ex.floor_db10(30).unwrap();
         assert!(floor > FLOOR + 200 - 120, "floor {floor}");
         assert_eq!(ex.floor_db10(31), Some(FLOOR));
@@ -605,7 +632,8 @@ mod tests {
         w.push(Burst { t_us: 5, freq_hz: 0 }); // older than everything held: not kept
         assert_eq!(w.as_slice().iter().map(|b| b.t_us).collect::<Vec<_>>(), [20, 25, 30, 40]);
         assert_eq!(w.dropped(), 2);
+        assert!(w.is_full() && w.len() == 4);
         w.clear();
-        assert!(w.as_slice().is_empty());
+        assert!(w.as_slice().is_empty() && w.is_empty() && !w.is_full());
     }
 }
