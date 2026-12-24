@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+//! # rid-ingest
+//!
+//! The Layer-1 front end: from what a Bluetooth controller and a Wi-Fi chip report
+//! while scanning, to Remote ID evidence. Receive-only; it sends nothing and builds no
+//! command.
+//!
+//! ```text
+//! HCI LE Meta event ──► hci::le_reports ──► advertising data ─┐
+//!                                                              ├─► remoteid-decoder ─► track::Reassembler ─► RfEvidence
+//! escan result event ─► escan::bss_from_escan_result ─► IEs ──┘
+//! ```
+//!
+//! The byte layouts are the ones heqk's own CYW43455 drivers already read on CM5
+//! (`arch-aarch64` `bt.rs` and `cyw43.rs`), checked against the Linux headers they were
+//! written from. **This crate is not called by the kernel.** Today `bt.rs` walks the
+//! advertising reports and drops their data, and `cyw43.rs` reads each BSS's fixed
+//! fields and not its elements; handing those bytes to [`Ingest`] is a kernel change
+//! that has not been made.
+//!
+//! Limits:
+//! - Only inputs built from the layouts have been parsed — no capture from a real
+//!   controller, chip or aircraft.
+//! - Extended advertising reports are parsed, but `bt.rs` enables legacy scanning only,
+//!   so Bluetooth 5 long-range Remote ID would not reach this code on CM5 today.
+//!   Fragmented extended reports are skipped, not reassembled.
+//! - Wi-Fi NAN Remote ID is carried in action frames, which a scan result does not
+//!   deliver; only the beacon transport is reachable this way.
+//!
+//! `no_std`, no heap, no floating point.
+
+pub mod escan;
+pub mod hci;
+pub mod track;
+
+pub use escan::Bss;
+pub use hci::AdvReport;
+pub use track::{Reassembler, Track, TransmitterKey, Transport};
+
+use remoteid_decoder::Framed;
+use rf_evidence::Provenance;
+
+/// The Remote ID payload of one advertising report, if it carries one. A fragment of an
+/// extended advertisement yields nothing.
+pub fn remote_id_from_adv<'a>(report: &AdvReport<'a>) -> Option<Framed<'a>> {
+    if !report.is_complete() {
+        return None;
+    }
+    remoteid_decoder::from_bt_service_data(report.data)
+}
+
+/// The Remote ID payload of one scanned BSS, if its elements carry one.
+pub fn remote_id_from_bss<'a>(bss: &Bss<'a>) -> Option<Framed<'a>> {
+    remoteid_decoder::from_wifi_beacon_ies(bss.ies)
+}
+
+/// One sensor's Layer-1 front end: feed it scan events, get merged tracks.
+///
+/// `N` is the number of transmitters followed at once.
+#[derive(Debug, Clone)]
+pub struct Ingest<const N: usize> {
+    sensor_id: u32,
+    table: Reassembler<N>,
+}
+
+impl<const N: usize> Ingest<N> {
+    /// `sensor_id` goes into every record's provenance; `ttl_us` is how long a
+    /// transmitter is remembered after its last frame.
+    pub const fn new(sensor_id: u32, ttl_us: u64) -> Self {
+        Ingest { sensor_id, table: Reassembler::new(ttl_us) }
+    }
+
+    /// Transmitters currently followed.
+    pub fn tracked(&self) -> usize {
+        self.table.len()
+    }
+
+    /// Forget transmitters not heard for longer than the time to live.
+    pub fn expire(&mut self, now_us: u64) {
+        self.table.expire(now_us);
+    }
+
+    /// Feed one HCI event (starting at the event code, as in [`hci::le_reports`]).
+    /// `sink` is called once per Remote ID frame with that transmitter's merged track.
+    /// Returns the number of Remote ID frames found; any other event returns 0.
+    pub fn on_hci_event(&mut self, event: &[u8], rx_time_us: u64, mut sink: impl FnMut(&Track)) -> usize {
+        let provenance = Provenance { sensor_id: self.sensor_id, rx_time_us };
+        let mut found = 0;
+        for report in hci::le_reports(event) {
+            let Some(framed) = remote_id_from_adv(&report) else { continue };
+            let key = TransmitterKey { transport: Transport::Bluetooth, addr: report.addr };
+            if let Some(track) = self.table.ingest(key, framed.payload, provenance) {
+                found += 1;
+                sink(&track);
+            }
+        }
+        found
+    }
+
+    /// Feed one Wi-Fi scan result (a `brcmf_escan_result_le`, as in
+    /// [`escan::bss_from_escan_result`]). `sink` is called if its BSS carried Remote ID.
+    /// Returns 1 if it did, otherwise 0.
+    pub fn on_escan_result(&mut self, escan_result: &[u8], rx_time_us: u64, mut sink: impl FnMut(&Track)) -> usize {
+        let provenance = Provenance { sensor_id: self.sensor_id, rx_time_us };
+        let Some(bss) = escan::bss_from_escan_result(escan_result) else { return 0 };
+        let Some(framed) = remote_id_from_bss(&bss) else { return 0 };
+        let key = TransmitterKey { transport: Transport::WifiBeacon, addr: bss.bssid };
+        match self.table.ingest(key, framed.payload, provenance) {
+            Some(track) => {
+                sink(&track);
+                1
+            }
+            None => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rf_evidence::{GeoE7, Source, Stage};
+
+    // ---- Remote ID message builders (layouts as in remoteid-decoder) ----
+
+    fn header(t: u8) -> u8 {
+        (t << 4) | 2
+    }
+
+    fn basic_id(serial: &[u8]) -> [u8; 25] {
+        let mut m = [0u8; 25];
+        m[0] = header(0);
+        m[1] = (1 << 4) | 2;
+        m[2..2 + serial.len()].copy_from_slice(serial);
+        m
+    }
+
+    fn location(lat_e7: i32, lon_e7: i32) -> [u8; 25] {
+        let mut m = [0u8; 25];
+        m[0] = header(1);
+        m[5..9].copy_from_slice(&lat_e7.to_le_bytes());
+        m[9..13].copy_from_slice(&lon_e7.to_le_bytes());
+        m
+    }
+
+    fn self_id() -> [u8; 25] {
+        let mut m = [0u8; 25];
+        m[0] = header(3);
+        m
+    }
+
+    fn pack(msgs: &[[u8; 25]]) -> Vec<u8> {
+        let mut p = vec![header(0xF), 25, msgs.len() as u8];
+        for m in msgs {
+            p.extend_from_slice(m);
+        }
+        p
+    }
+
+    // ---- transport builders ----
+
+    /// Service-data AD structure carrying one Remote ID payload.
+    fn odid_ad(counter: u8, payload: &[u8]) -> Vec<u8> {
+        let mut ad = vec![(4 + payload.len()) as u8 + 1, 0x16, 0xFA, 0xFF, 0x0D, counter];
+        ad.extend_from_slice(payload);
+        ad
+    }
+
+    fn legacy_report(addr: [u8; 6], rssi: i8, data: &[u8]) -> Vec<u8> {
+        let mut r = vec![0x03, 0x01]; // ADV_NONCONN_IND, random address
+        r.extend_from_slice(&addr);
+        r.push(data.len() as u8);
+        r.extend_from_slice(data);
+        r.push(rssi as u8);
+        r
+    }
+
+    fn ext_report(event_type: u16, addr: [u8; 6], rssi: i8, data: &[u8]) -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&event_type.to_le_bytes());
+        r.push(0x01);
+        r.extend_from_slice(&addr);
+        r.extend_from_slice(&[0x03, 0x03, 0x00, 0x7F]); // primary phy, secondary phy, sid, tx power
+        r.push(rssi as u8);
+        r.extend_from_slice(&[0, 0]); // interval
+        r.push(0);
+        r.extend_from_slice(&[0; 6]); // direct address
+        r.push(data.len() as u8);
+        r.extend_from_slice(data);
+        assert_eq!(r.len(), 24 + data.len());
+        r
+    }
+
+    fn le_meta(subevent: u8, reports: &[Vec<u8>]) -> Vec<u8> {
+        let mut body = vec![subevent, reports.len() as u8];
+        for r in reports {
+            body.extend_from_slice(r);
+        }
+        let mut ev = vec![hci::EV_LE_META, body.len() as u8];
+        ev.extend_from_slice(&body);
+        ev
+    }
+
+    /// A `brcmf_bss_info_le` (128-byte fixed part) followed by its elements.
+    fn bss_info(version: u32, bssid: [u8; 6], chanspec: u16, rssi: i16, ies: &[u8]) -> Vec<u8> {
+        let mut b = vec![0u8; 128];
+        b[0..4].copy_from_slice(&version.to_le_bytes());
+        b[4..8].copy_from_slice(&((128 + ies.len()) as u32).to_le_bytes());
+        b[8..14].copy_from_slice(&bssid);
+        b[72..74].copy_from_slice(&chanspec.to_le_bytes());
+        b[78..80].copy_from_slice(&rssi.to_le_bytes());
+        b[116..118].copy_from_slice(&128u16.to_le_bytes());
+        b[120..124].copy_from_slice(&(ies.len() as u32).to_le_bytes());
+        b.extend_from_slice(ies);
+        b
+    }
+
+    fn escan_result(bss_count: u16, bss: &[u8]) -> Vec<u8> {
+        let mut e = vec![0u8; 12];
+        e[0..4].copy_from_slice(&((12 + bss.len()) as u32).to_le_bytes());
+        e[4..8].copy_from_slice(&109u32.to_le_bytes());
+        e[10..12].copy_from_slice(&bss_count.to_le_bytes());
+        e.extend_from_slice(bss);
+        e
+    }
+
+    /// SSID element, then the Remote ID vendor element carrying `pack`.
+    fn beacon_ies(counter: u8, pack: &[u8]) -> Vec<u8> {
+        let mut ies = vec![0x00, 0x04, b'T', b'E', b'S', b'T'];
+        ies.extend_from_slice(&[0xDD, (5 + pack.len()) as u8, 0xFA, 0x0B, 0xBC, 0x0D, counter]);
+        ies.extend_from_slice(pack);
+        ies
+    }
+
+    const A: [u8; 6] = [1, 2, 3, 4, 5, 6];
+    const B: [u8; 6] = [9, 9, 9, 9, 9, 9];
+
+    // ---- hci ----
+
+    #[test]
+    fn legacy_reports_are_walked_with_data_and_rssi() {
+        let ad = odid_ad(7, &basic_id(b"SN1"));
+        assert_eq!(ad.len(), 31, "one message fills a legacy advertisement exactly");
+        let ev = le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(A, -60, &ad), legacy_report(B, -90, &[2, 0x01, 0x06])]);
+        let reports: Vec<_> = hci::le_reports(&ev).collect();
+        assert_eq!(reports.len(), 2);
+        assert_eq!((reports[0].addr, reports[0].rssi_dbm, reports[0].addr_type), (A, -60, 1));
+        assert_eq!(reports[0].data, &ad[..]);
+        assert!(!reports[0].extended && reports[0].is_complete());
+        assert_eq!((reports[1].addr, reports[1].rssi_dbm), (B, -90));
+        assert_eq!(remote_id_from_adv(&reports[0]).unwrap().counter, 7);
+        assert!(remote_id_from_adv(&reports[1]).is_none());
+    }
+
+    #[test]
+    fn extended_reports_are_walked_and_fragments_are_refused() {
+        let p = pack(&[basic_id(b"SN2"), location(450_000_000, 250_000_000)]);
+        let ad = odid_ad(1, &p);
+        let ev = le_meta(hci::SUBEV_EXT_ADV_REPORT, &[ext_report(0x0000, A, -70, &ad), ext_report(0x0020, B, -71, &ad)]);
+        let reports: Vec<_> = hci::le_reports(&ev).collect();
+        assert_eq!(reports.len(), 2);
+        assert_eq!((reports[0].addr, reports[0].rssi_dbm, reports[0].event_type), (A, -70, 0));
+        assert!(reports[0].extended && reports[0].is_complete());
+        assert_eq!(reports[0].data, &ad[..]);
+        assert!(remote_id_from_adv(&reports[0]).is_some());
+        assert!(!reports[1].is_complete());
+        assert!(remote_id_from_adv(&reports[1]).is_none(), "a fragment is not decoded");
+    }
+
+    #[test]
+    fn other_events_and_truncated_reports_yield_nothing_past_the_break() {
+        assert_eq!(hci::le_reports(&[0x0E, 4, 1, 0x0C, 0x20, 0]).count(), 0); // Command Complete
+        assert_eq!(hci::le_reports(&le_meta(0x01, &[])).count(), 0); // LE Connection Complete
+        assert_eq!(hci::le_reports(&[0x3E]).count(), 0);
+
+        // the count says two reports, the bytes hold one and a half
+        let good = legacy_report(A, -50, &[2, 0x01, 0x06]);
+        let mut ev = le_meta(hci::SUBEV_ADV_REPORT, &[good.clone(), good.clone()]);
+        let cut = ev.len() - 4;
+        ev.truncate(cut);
+        ev[1] = (cut - 2) as u8;
+        assert_eq!(hci::le_reports(&ev).count(), 1);
+    }
+
+    #[test]
+    fn the_walk_is_bounded_by_the_event_length_not_the_buffer() {
+        // a reused buffer: one real report, then stale bytes of an older, longer event
+        let real = legacy_report(A, -50, &[2, 0x01, 0x06]);
+        let stale = legacy_report(B, -40, &odid_ad(1, &basic_id(b"OLD")));
+        let mut ev = le_meta(hci::SUBEV_ADV_REPORT, std::slice::from_ref(&real));
+        ev[3] = 2; // a count that lies
+        ev.extend_from_slice(&stale);
+        let reports: Vec<_> = hci::le_reports(&ev).collect();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].addr, A);
+    }
+
+    // ---- escan ----
+
+    #[test]
+    fn escan_result_gives_bss_fields_and_elements() {
+        let ies = beacon_ies(3, &pack(&[basic_id(b"WIFI1"), location(471_000_000, 287_000_000)]));
+        let er = escan_result(1, &bss_info(109, A, 0x1006, -67, &ies));
+        let bss = escan::bss_from_escan_result(&er).unwrap();
+        assert_eq!((bss.bssid, bss.chanspec, bss.rssi_dbm), (A, 0x1006, -67));
+        assert_eq!(bss.ies, &ies[..]);
+        assert_eq!(remote_id_from_bss(&bss).unwrap().counter, 3);
+    }
+
+    #[test]
+    fn escan_result_refuses_what_it_cannot_trust() {
+        let ies = beacon_ies(0, &pack(&[basic_id(b"X")]));
+        let good = bss_info(109, A, 1, -50, &ies);
+        assert!(escan::bss_from_escan_result(&escan_result(1, &good)).is_some());
+
+        assert!(escan::bss_from_escan_result(&escan_result(0, &good)).is_none(), "no BSS announced");
+        assert!(escan::bss_from_escan_result(&escan_result(1, &bss_info(108, A, 1, -50, &ies))).is_none());
+        assert!(escan::bss_from_escan_result(&escan_result(1, &bss_info(113, A, 1, -50, &ies))).is_none());
+        assert!(escan::bss_from_escan_result(&[0u8; 11]).is_none());
+
+        // the record claims more bytes than were received
+        let mut short = escan_result(1, &good);
+        short.truncate(short.len() - 1);
+        assert!(escan::bss_from_escan_result(&short).is_none());
+
+        // elements that start inside the fixed fields, or run past the record
+        let mut bad = good.clone();
+        bad[116..118].copy_from_slice(&100u16.to_le_bytes());
+        assert!(escan::bss_from_bss_info(&bad).is_none());
+        let mut bad = good.clone();
+        bad[120..124].copy_from_slice(&(ies.len() as u32 + 1).to_le_bytes());
+        assert!(escan::bss_from_bss_info(&bad).is_none());
+        let mut bad = good.clone();
+        bad[120..124].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(escan::bss_from_bss_info(&bad).is_none());
+    }
+
+    // ---- reassembly ----
+
+    fn bt(addr: [u8; 6]) -> TransmitterKey {
+        TransmitterKey { transport: Transport::Bluetooth, addr }
+    }
+
+    fn at(t: u64) -> Provenance {
+        Provenance { sensor_id: 7, rx_time_us: t }
+    }
+
+    #[test]
+    fn single_message_frames_from_one_transmitter_are_joined() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        let first = table.ingest(bt(A), &basic_id(b"SN9"), at(1_000)).unwrap();
+        assert_eq!(first.evidence.aircraft_id.unwrap().as_bytes(), b"SN9");
+        assert!(first.evidence.drone_position.is_none());
+
+        let second = table.ingest(bt(A), &location(470_000_000, 280_000_000), at(2_000)).unwrap();
+        assert_eq!(second.evidence.aircraft_id.unwrap().as_bytes(), b"SN9");
+        assert_eq!(second.evidence.drone_position, Some(GeoE7 { lat_e7: 470_000_000, lon_e7: 280_000_000 }));
+        assert_eq!((second.first_seen_us, second.frames), (1_000, 2));
+        assert_eq!(second.evidence.provenance, at(2_000));
+        assert_eq!((second.evidence.source, second.evidence.stage), (Source::RemoteId, Stage::Observation));
+        assert_eq!(table.len(), 1);
+    }
+
+    #[test]
+    fn the_latest_position_replaces_the_older_one_and_a_lost_fix_keeps_it() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        table.ingest(bt(A), &location(470_000_000, 280_000_000), at(1)).unwrap();
+        let moved = table.ingest(bt(A), &location(470_000_500, 280_000_500), at(2)).unwrap();
+        assert_eq!(moved.evidence.drone_position, Some(GeoE7 { lat_e7: 470_000_500, lon_e7: 280_000_500 }));
+        // a Location message with no fix (0, 0) carries nothing usable
+        assert!(table.ingest(bt(A), &location(0, 0), at(3)).is_none());
+        let again = table.ingest(bt(A), &basic_id(b"SN"), at(4)).unwrap();
+        assert_eq!(again.evidence.drone_position, moved.evidence.drone_position);
+    }
+
+    #[test]
+    fn transmitters_and_transports_are_kept_apart() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        table.ingest(bt(A), &basic_id(b"ONE"), at(1)).unwrap();
+        let other = table.ingest(bt(B), &location(10, 20), at(2)).unwrap();
+        assert!(other.evidence.aircraft_id.is_none());
+        let wifi = TransmitterKey { transport: Transport::WifiBeacon, addr: A };
+        let same_addr = table.ingest(wifi, &location(30, 40), at(3)).unwrap();
+        assert!(same_addr.evidence.aircraft_id.is_none(), "same address on another transport is another entry");
+        assert_eq!(table.len(), 3);
+    }
+
+    #[test]
+    fn unusable_payloads_create_no_entry() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        assert!(table.ingest(bt(A), &self_id(), at(1)).is_none());
+        assert!(table.ingest(bt(A), &[0x60; 25], at(2)).is_none());
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn entries_expire_and_the_oldest_is_replaced_when_full() {
+        let mut table: Reassembler<2> = Reassembler::new(1_000);
+        table.ingest(bt(A), &basic_id(b"A"), at(100)).unwrap();
+        // heard again after the time to live: a fresh entry, the old identifier is gone
+        let fresh = table.ingest(bt(A), &location(1, 2), at(5_000)).unwrap();
+        assert!(fresh.evidence.aircraft_id.is_none());
+        assert_eq!((fresh.first_seen_us, fresh.frames), (5_000, 1));
+
+        table.ingest(bt(B), &basic_id(b"B"), at(5_100)).unwrap();
+        assert_eq!(table.len(), 2);
+        // a third transmitter replaces the one heard longest ago (A)
+        let c = [3; 6];
+        table.ingest(bt(c), &basic_id(b"C"), at(5_200)).unwrap();
+        assert_eq!(table.len(), 2);
+        let b_again = table.ingest(bt(B), &location(5, 6), at(5_300)).unwrap();
+        assert_eq!(b_again.evidence.aircraft_id.unwrap().as_bytes(), b"B");
+        let a_again = table.ingest(bt(A), &basic_id(b"A2"), at(5_400)).unwrap();
+        assert_eq!(a_again.frames, 1, "A was evicted, so this is a new entry");
+    }
+
+    // ---- end to end ----
+
+    #[test]
+    fn bluetooth_events_become_one_merged_track() {
+        let mut ingest: Ingest<8> = Ingest::new(42, 10_000_000);
+        let mut seen = Vec::new();
+
+        let ev1 = le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(A, -60, &odid_ad(1, &basic_id(b"1581F5FA")))]);
+        assert_eq!(ingest.on_hci_event(&ev1, 1_000, |t| seen.push(*t)), 1);
+        let ev2 = le_meta(
+            hci::SUBEV_ADV_REPORT,
+            &[legacy_report(B, -80, &[2, 0x01, 0x06]), legacy_report(A, -61, &odid_ad(9, &location(471_234_567, 287_654_321)))],
+        );
+        assert_eq!(ingest.on_hci_event(&ev2, 2_000, |t| seen.push(*t)), 1);
+
+        assert_eq!(seen.len(), 2);
+        let last = seen[1].evidence;
+        assert_eq!(last.aircraft_id.unwrap().as_bytes(), b"1581F5FA");
+        assert_eq!(last.drone_position, Some(GeoE7 { lat_e7: 471_234_567, lon_e7: 287_654_321 }));
+        assert_eq!(last.provenance, Provenance { sensor_id: 42, rx_time_us: 2_000 });
+        assert!(!last.integrity_verified && !last.raises_threat_alert_alone() && !last.establishes_identity());
+        assert_eq!(ingest.tracked(), 1);
+
+        assert_eq!(ingest.on_hci_event(&[0x0E, 4, 1, 0x0C, 0x20, 0], 3_000, |_| panic!("not a report")), 0);
+        ingest.expire(1_000_000_000);
+        assert_eq!(ingest.tracked(), 0);
+    }
+
+    #[test]
+    fn a_wifi_scan_result_becomes_a_track() {
+        let mut ingest: Ingest<8> = Ingest::new(42, 10_000_000);
+        let ies = beacon_ies(5, &pack(&[basic_id(b"WIFI-SN"), location(445_000_000, 261_000_000)]));
+        let er = escan_result(1, &bss_info(109, B, 0x1006, -72, &ies));
+        let mut got = None;
+        assert_eq!(ingest.on_escan_result(&er, 9_000, |t| got = Some(*t)), 1);
+        let ev = got.unwrap().evidence;
+        assert_eq!(ev.aircraft_id.unwrap().as_bytes(), b"WIFI-SN");
+        assert_eq!(ev.drone_position, Some(GeoE7 { lat_e7: 445_000_000, lon_e7: 261_000_000 }));
+
+        // an ordinary access point: no Remote ID element
+        let plain = escan_result(1, &bss_info(109, A, 0x1001, -40, &[0x00, 0x04, b'H', b'O', b'M', b'E']));
+        assert_eq!(ingest.on_escan_result(&plain, 9_100, |_| panic!("no Remote ID here")), 0);
+        assert_eq!(ingest.tracked(), 1);
+    }
+}
