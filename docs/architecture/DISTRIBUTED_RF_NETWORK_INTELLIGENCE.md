@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Distributed RF and network intelligence: event model, graph vocabulary, provenance, mesh
 
-**Status:** proposal for review, 2026-12-24. Nothing here is decided. Baseline: `main` at `dbe43b8`.
+**Status:** proposal for review, 2026-12-24; section 2 revised the same day after the operator's decision DEC-02
+([`adr-proposals/RATIFICATION_2026-12-24.md`](adr-proposals/RATIFICATION_2026-12-24.md)). Baseline: `main` at `dbe43b8`.
 
 ## 1. Do not build a second model
 
@@ -10,27 +11,24 @@ fixed budgets, and one record through which reasoning may propose. The request's
 list overlap it heavily. This document therefore proposes **additions to ADR 0089's vocabulary**, to be made as an
 amendment by the operator, and nothing parallel to it.
 
-## 2. Observation, detection, hypothesis, assessment
+## 2. Observation, detection, hypothesis, assessment, alert
 
-The request separates four kinds of statement. ADR 0089 D2 has four evidence classes whose class is set by the
-writer's capability, never by the record. Proposed mapping:
+**Revised 2026-12-24** after the operator's decision DEC-02. The first version of this section mapped a detection
+to `Inferred` and concluded that RF could never alert; it also let a sensor path write `Observed`, which ADR 0089
+D2 reserves for the kernel. Both are corrected. The full schema is in
+[`RF_EVIDENCE_AND_ALERT_SCHEMA.md`](RF_EVIDENCE_AND_ALERT_SCHEMA.md); in short:
 
-| Requested term | Meaning | ADR 0089 class | Who may write it |
+| Stage | ADR 0089 class | Writer | May it alert? |
 |---|---|---|---|
-| Observation | A measured fact: "energy in this band rose by X at T ± u" | **Observed** | A sensor path (radio tap or enrolled RF unit) |
-| Detection | A detector's reading of observations: "interference-like anomaly" | **Inferred** | A detector service, with its version |
-| Hypothesis | A candidate explanation: "nearby transmitter, faulty equipment, or propagation change" | **Inferred**, as an `explanation` node (D8) | The reasoning service |
-| Assessment | A person's conclusion | **Declared**, from the owner's closed label list (D6) | The owner, authenticated |
-| Verified fact | Something checked cryptographically, such as a Remote ID message whose authentication verified | **Verified** | The verifying service |
-| Attribution to a person or organisation | — | **Not representable.** No node type is proposed for it | Nobody on the device |
+| Observation | `Observed` | The kernel, from an onboard radio tap or an enrolled sensor's authenticated record (needs amendment A3) | Operational alert only, for a listed sensor-health or reception condition |
+| Detection | A signed rule firing, as existing detections (ADR 0023 D1) | The kernel's rule path | Provisional threat alert, through an authorised alert rule recording evidence, confidence, provenance and uncertainty |
+| Hypothesis | `Inferred`, an `explanation` node | A correlator or model at EL0 | Never (ADR 0089 D2 rule 3) |
+| Assessment | `Observed` from an authorised assessment rule, or `Declared` by the owner | The kernel's rule path, or the owner | Threat alert |
+| Verified fact | `Verified` | The kernel, after a cryptographic check | As an observation |
+| Attribution to a person or organisation | Not representable | Nobody on the device | — |
 
-Consequences that already follow from ADR 0089 and need no new rule: an Inferred edge never opens an incident,
-never alerts, never feeds `decide()` and never changes the Qsecbit score; nothing is promoted in place. So an RF
-fingerprint can never, by construction, mark a device hostile.
-
-**Open point for the operator:** with those rules, an RF detection alone can never raise an alert. If RF anomalies
-should be able to alert (for example sustained wideband interference), that needs an explicit decision about which
-*Observed* facts qualify, in the same spirit as ADR 0023's four suspicion-free classes.
+There is no path from an observation to a threat alert, and no RF fingerprint establishes identity, intent or
+attribution. RF finding classes are observe-only in `decide()`: no RF record changes what the device forwards.
 
 ## 3. Proposed vocabulary additions
 
@@ -43,7 +41,7 @@ Existing node and edge types are in ADR 0089 D1 and A1; they are not repeated he
 | SpectrumBand, Channel | New node `band` with centre and width; a channel is a band with a protocol label |
 | DeviceClass | Use the existing device vocabulary if it has a class notion; otherwise new node `emitter_class` holding a protocol family only |
 | UASRemoteIDMessage | New node `remote_id`, storing a keyed hash of the serial and operator fields by default (section 6) |
-| Anomaly | New node `anomaly` (Inferred) |
+| Anomaly | Not a new kind: a deterministic finding is a `detection`; a model's reading is an `explanation` (Inferred) |
 | EvidenceArtifact | Existing sealed-evidence reference, if D1 has one; otherwise new node `artifact` holding a hash and a storage reference |
 | Detector | Carried as fields on the Inferred node (name, version), as ADR 0089 does for writers |
 | PolicyDecision, SecurityIncident | Existing; unchanged |
@@ -53,7 +51,7 @@ Existing node and edge types are in ADR 0089 D1 and A1; they are not repeated he
 
 | Requested relationship | Proposal |
 |---|---|
-| OBSERVED_BY | New edge `rf_observation → sensor` (Observed) |
+| OBSERVED_BY | New edge `rf_observation → sensor` (Observed, written by the kernel) |
 | OCCURRED_DURING | Not an edge: every node already needs a time interval field |
 | CORRELATED_WITH | New edge, **always Inferred**, between an RF node and a network node, carrying the overlap interval and the method |
 | SUPPORTED_BY, CONTRADICTED_BY | New edges from an `anomaly` or `explanation` to the observations for and against it |
