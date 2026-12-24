@@ -1,0 +1,204 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
+
+Status: **DRAFT, not in force.** Sections 1 to 3 and 5 to 8 are fixed here. Section 4 (the data) is open: it is
+filled, with every file's SHA-256, before any figure is computed. Until this line says "pre-registered", nothing in
+this doc has been run. Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
+signal, a fine-tune at another size, leave as is): "New card signal".
+
+## 1. Why
+
+- EXTERNAL_REVIEW G1: the device's explainer (ftFg) reads calm windows (doc 78: hfc in gold 0.925, alb 0.900) and
+  misses attacks behind the generic alert (alm in gold 0.233; probe n2500 7/20).
+- Three training-data changes failed on that axis (docs 72, 74, 76). A larger prompted model does not read it either
+  (doc 78, SIZE-FLAT). A floor on the flow count lifts attacks and harmless windows alike (doc 85: precision 0.525,
+  harmless in gold 0.781 → 0.094).
+- Doc 85's conclusion: help on these windows "needs a signal that separates harmful from harmless traffic, not a
+  louder count". Doc 78 §10 recommended the same to the Conductor and HomePods. No signal has been tested.
+- This doc tests signals before anyone builds one. It trains nothing, runs no model, and changes no card, no kernel
+  code and no contract.
+
+**Why not an authored set.** Blind v7 to v18 and lb1 are cards an author wrote to fit a label. A new fact written the
+same way would separate the pairs by construction. So this test uses real captures with labels, and computes each
+fact from the packets' own records.
+
+## 2. What the cards carry and what the kernel holds
+
+Read on main at `39589ff6f`. `os/kernel/**` is HomePods'; it was read, not changed. HomePods was asked on 2026-12-24
+(#1815, relayed by the Conductor) to correct this reading; their answer is recorded in §9 before the look.
+
+- A card is built from, per flow: time of day, source, destination, port, bytes sent, and one bit `rst`
+  (`neuro_contract::cards::Flow`).
+- `jobissue::rst_of` makes that bit from three things the NAT table holds apart: no SYN-ACK and nothing back,
+  a reset from the far side (`TCP_RST_IN`), a reset from the device (`TCP_RST_OUT`).
+- `nat::FlowView` also holds bytes back (`bytes_in`) and the time of the last packet (`last`). The card gets neither.
+- `ja4::Seen` holds, per client, fingerprint and server name, a count and first and last time. No TLS fact is on a card.
+- `devbase::Dev` holds a device's kind (single-purpose or general-purpose) and the services it has used.
+- Not in the kernel: packets per flow, FIN, the outcome of a login, a DNS answer code other than NXDOMAIN. No
+  candidate below needs them.
+
+## 3. Candidate facts
+
+All are per card (one source, one destination or a fan-out, one port), and all come from the fields in §2. The list
+is closed: a fact not listed here is not tested in this doc.
+
+| | Fact | Offline source |
+|---|---|---|
+| A | How the flows ended, as four shares: answered, no reply, reset by the far side, reset by the device | Zeek `conn_state` |
+| B | Median bytes back per flow; total bytes back over total bytes sent | `resp_ip_bytes`, `orig_ip_bytes` |
+| C | Median flow duration | `duration` |
+| D | Share of flows that said a server name; distinct client fingerprints toward the destination | TLS ClientHello in the capture |
+| E | Device kind, and whether the port is new for the device | `devbase`'s rule, applied to the capture's earlier days |
+
+**Exact forms** (integers only, as the Conductor asked on 2026-12-24, so that `neuro_contract::cards` could mirror a
+fact that passes without floats):
+- A: each share is ⌊100·k/n⌋ for k of the card's n flows. The four need not sum to 100.
+- B: the median is the lower middle of the sorted values (element ⌊(n−1)/2⌋). The ratio is
+  ⌊100·bytes back/bytes sent⌋, capped at 9,999; a card with 0 bytes sent has no ratio and is counted apart.
+- C: duration is last packet minus first packet in whole milliseconds; the median as in B.
+- D: the share is ⌊100·k/n⌋; distinct fingerprints are counted to 8 and written as 8 for 8 or more.
+- E: kind is 1 (single-purpose) or 2 (general-purpose), 0 when unknown; "new port" is one bit.
+
+Each fact is tested as an addition to today's card. If A passes, whether it replaces `fail=` is decided with the
+card grammar, not here. §9 states, for every fact that passes, the bytes it adds to a card line: the context budget
+is 512 estimated tokens (about 2,048 bytes), so each byte a card gains is a byte fewer for other cards.
+
+Mapping for A: `S0` is no reply; `REJ`, `RSTR`, `RSTRH` are reset by the far side; `RSTO`, `RSTOS0` are reset by
+the device; every other state is answered. HomePods was asked whether the NAT bits would say the same.
+
+## 4. Data (OPEN)
+
+To be fixed before any look. The intel-data session was asked on 2026-12-24 which labelled captures have these fields
+and an unread part. The rules the choice must meet:
+
+- **Two stages.** Thresholds are fixed on development data (stage 1). They are then applied once, unchanged, to
+  confirmation data that no Neuro or kernel study has read for this question (stage 2). Every earlier look at a
+  confirmation set is disclosed.
+- **Both sides in one place.** A fact can separate two laboratories instead of two behaviours. So stage 2 needs, for
+  each pair class it judges, harmful and harmless cards from the same network and capture campaign. A class with
+  sides from different places is reported, not judged.
+- **No download without the operator's approval.** Untrusted files are parsed with `python3 -I`.
+- **Only aggregates in the tree.** No address, MAC, name or payload leaves the cache.
+
+**The intel-data session's answer (2026-12-24; registry and seal record on main, and the public bucket's listing;
+nothing opened or downloaded).**
+- One source is unread, labelled and cleared for evaluation: **CSE-CIC-IDS2018, any day except Thursday 22-02**
+  (spent by doc 97). CIC terms, research class, evaluation only, never training. Wednesday 14-02 holds FTP and SSH
+  brute force with the same network's ordinary traffic: class L, both sides in one place.
+- Its flow CSV (358,223,333 bytes) has a label, bytes each way, duration, flag counts and the destination port. It has
+  no connection state and no server name. It is reported, and not verified, that the 2018 CSVs carry no addresses on
+  most days; without a source and destination no card can be built from the CSV alone.
+- The capture itself is 39,913,353,098 bytes zipped. The Mac had 86 GiB free on 2026-12-24, which does not hold the
+  zip and its contents.
+- Every other fitting set is read: IoT-23 test, CTU-13 test, Kitsune, the 12 homes. CIC-IDS2017 was read in full
+  for web rules (docs 95, 96); a flow test on it would have to disclose that.
+- No set is labelled for heavy ordinary login-port use and unread. The clean source is the attack lab with an
+  ordinary administration profile added (interactive SSH, file backups), labelled by construction.
+
+**Plan, not yet fixed (needs the operator's approval of a download).**
+- **Scope of the first look: class L only**, the class doc 85 measured. Classes P, O and F each need another day of
+  the same source (Friday 02-03, Wednesday 28-02, Thursday 01-03) and are not judged by this doc unless §4 is
+  extended before the look.
+- **Stage 1 (development):** IoT-23 dev captures (login-port attacks) and a new lab capture of ordinary
+  administration traffic. The two sides come from different places, which is allowed for fixing a threshold and
+  not for judging.
+- **Stage 2 (confirmation, one look):** CSE-CIC-IDS2018 Wednesday 14-02.
+
+### 4a. The header check (pre-registered 2026-12-24; one look at column names)
+
+The operator approved the download of the Wednesday 14-02-2018 flow CSV on 2026-12-24, in the intel-data session,
+in these words as that session reported them: "approve the Wednesday CSV download". That session fetches, hashes
+and seals the file. This section is in force on its own; the rest of the doc stays a draft.
+
+- **The look.** `python3 -I tools/neuro-research/lab/m107_header.py <csv>`
+  (SHA-256 `ea26a7bacfb531e3e42249a412611277dced8d2a5c42ff1c4e89bf8cd30c5bb4`). It reads at most the first 8,192
+  bytes, cuts at the first line break and prints the column names. No data row is printed or read further. Checked
+  on a synthetic file: the second line does not appear.
+- **Run once**, after the file's SHA-256 is in the seal record and in §9, and after the operator's go for this
+  check. Its whole output is recorded in §9. The intel-data session records it as a look of its own, "column
+  names only"; it does not spend the rows.
+- **What it decides.**
+  - A source address column and a destination address column are both present: stage 2 is built from the CSV, for
+    facts B and C and for a three-share form of A (answered, no reply, reset; the CSV's flag counts do not say who
+    reset). The four-share A and D are then not judged on this day unless the capture is added before the look.
+  - Either is absent: no card can be built from the CSV. The CSV is then read no further, and stage 2 needs the
+    capture (39.9 GB, a new approval and the external disk).
+- The column names are public in the dataset's own documentation; this check is the fact for this file.
+
+## 5. Pair classes
+
+A class is a set of cards that today's card writes alike. Class membership uses today's card facts only.
+
+| Class | Today's card | Harmful side | Harmless side |
+|---|---|---|---|
+| L | 1,000 or more flows to a login port (21, 22, 23, 2323, 3389, 5900), as doc 85's band L | brute force | heavy ordinary use |
+| P | `periodic` | command-and-control beacon | a device polling its service |
+| O | `out=` (100 MB or more sent) | exfiltration | a backup or upload |
+| F | host fan-out, 50 or more hosts on one port | scan or worm | a device reconnecting to a pool |
+
+Windows are cut and cards are built by Neuro's reference (`e2e_neuro.py`, `semantic_compression.py`), unchanged. A
+card is harmful when at least half of its flows carry an attack label, harmless when none does; mixed cards are
+dropped and counted.
+
+## 6. The test
+
+For each class and each fact, on stage 1:
+- one rule of one threshold on one number (for A, on one of the four shares; for B, C, D, on one of the two numbers).
+  The threshold is the value that maximises balanced accuracy on stage 1, and it is written into §9 with its
+  SHA-256-pinned script output before stage 2 is opened.
+- **Baseline.** The same procedure on today's card numbers (`n`, `fail`, `out`, `fanout_hosts`), giving the best
+  today-rule per class.
+
+On stage 2, once, with thresholds frozen:
+
+| | Condition (per class and fact) |
+|---|---|
+| S1 | at least 30 harmful and 30 harmless cards, each side from at least 3 source devices |
+| S2 | precision of "harmful" at least 0.80 |
+| S3 | harmful cards caught at least 0.60 |
+| S4 | harmless cards called harmful at most 0.10 |
+| S5 | balanced accuracy at least 0.10 above the best today-rule |
+
+S2 and S4 are doc 85's C2 and C3. A class that fails S1 is INCONCLUSIVE for every fact. A fact **separates** a class
+when S1 to S5 hold.
+
+## 7. Outcomes
+
+- **SIGNAL.** At least one fact separates at least one class. The result goes to the operator with what it would
+  cost: the change in `FlowIn` (HomePods), the card grammar and `neuro_contract::cards` (the Conductor), and a
+  retrain from rebuilt data (ftFg's adapter and training data are lost; Neuro's note of 2026-12-04). Each is a new
+  decision and a new pre-registration. Nothing is built from this doc.
+- **NO SIGNAL.** No fact separates any judged class. G1 closes as "leave as is" with this doc as the reason. ftFg
+  stays. No fine-tune at another size is started.
+- **INCONCLUSIVE.** No class reaches S1. The doc says which data would be needed, and stops.
+
+## 8. What this doc does not show
+
+- That a model would use the fact. A fact that separates the classes still has to be read by ftFg's successor; that
+  is the retrain's gate, not this one.
+- Anything about classes not in §5 (proxying, mining, DGA-like DNS).
+- Anything about encrypted login outcomes: no fact here sees whether a login succeeded.
+
+## 9. Record (empty until the look)
+
+HomePods' answer; the data and its hashes; the frozen thresholds; the result.
+
+**The Wednesday CSV, sealed (2026-12-24, before any look).** Fetched by the intel-data session and recorded as
+unread in its seal record (#2803). `Wednesday-14-02-2018_TrafficForML_CICFlowMeter.csv`, 358,223,333 bytes,
+SHA-256 `acff8bc61376ee031d80878ee6099e0b1a87a1bd711d8068298421418c9f8147` (their hash; Neuro re-hashed the file
+at 11:25Z and got the same). Read-only, on the external disk. Not opened; no line read.
+
+**The operator's go for §4a** (typed to Neuro, 2026-12-24): "Go, header only". The check runs after this doc and
+the seal record are merged, which is the intel-data session's condition for recording the look.
+
+**The Conductor's answer (2026-12-24, before any look).**
+- A, D and E can be mirrored in integers at little cost. E's two values are new inputs to the window, not derivable
+  from flows.
+- B and C can be mirrored but are the costly ones: the mirror allocates nothing, so a median per pair needs another
+  ordering pass or more scratch from the caller. C also needs a last-packet time in `Flow`, which today holds the
+  first packet's time of day only, and a rule for a flow that crosses midnight.
+- A line with A to E added still fits `LINE_MAX` 512 unless a quoted name is at its cap; the worst case is not
+  measured. The real cost is the budget (see §3).
+- `baseline_pairs` says "seen before, yes or no". No first-seen time for a pair is in the window.
+- Any new input changes the shape of `Flow::new` and `Window`, so HomePods' caller changes with it. Nothing in the
+  mirror changes until a fact has passed and its vectors exist.
