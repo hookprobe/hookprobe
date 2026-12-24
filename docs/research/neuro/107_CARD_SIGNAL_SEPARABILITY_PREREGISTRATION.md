@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
 
-Status: **DRAFT, not in force.** Sections 1 to 3 and 5 to 8 are fixed here. Section 4 (the data) is open: it is
-filled, with every file's SHA-256, before any figure is computed. Until this line says "pre-registered", nothing in
-this doc has been run. Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
+Status: **pre-registered 2026-12-24** for class L on the Wednesday capture (§4, amendment 1 in §9, script pinned
+in §9). Nothing has been run but the header check of §4a (one look at column names). The look needs this doc
+merged and the operator's go. Operator's go for the work, typed to Neuro on 2026-12-24 after three options were
+laid out (a new card
 signal, a fine-tune at another size, leave as is): "New card signal".
 
 ## 1. Why
@@ -44,9 +45,9 @@ is closed: a fact not listed here is not tested in this doc.
 
 | | Fact | Offline source |
 |---|---|---|
-| A | How the flows ended, as four shares: answered, no reply, reset by the far side, reset by the device | Zeek `conn_state` |
-| B | Median bytes back per flow; total bytes back over total bytes sent | `resp_ip_bytes`, `orig_ip_bytes` |
-| C | Median flow duration | `duration` |
+| A | How the flows ended, as four shares: answered, no reply, reset by the far side, reset by the device | the capture's TCP flags and reply bytes |
+| B | Median bytes back per flow; total bytes back over total bytes sent | IP bytes each way |
+| C | Median flow duration | last packet minus first |
 | D | Share of flows that said a server name; distinct client fingerprints toward the destination | TLS ClientHello in the capture |
 | E | Device kind, and whether the port is new for the device | `devbase`'s rule, applied to the capture's earlier days |
 
@@ -63,10 +64,24 @@ Each fact is tested as an addition to today's card. If A passes, whether it repl
 card grammar, not here. §9 states, for every fact that passes, the bytes it adds to a card line: the context budget
 is 512 estimated tokens (about 2,048 bytes), so each byte a card gains is a byte fewer for other cards.
 
-Mapping for A: `S0` is no reply; `REJ`, `RSTR`, `RSTRH` are reset by the far side; `RSTO`, `RSTOS0` are reset by
-the device; every other state is answered. HomePods was asked whether the NAT bits would say the same.
+**Mapping for A, corrected before any look (2026-12-24, after HomePods' answer, §9).** The first draft mapped Zeek
+states. The capture is read packet by packet, so A is computed as the kernel's own bits would be, per flow:
+- *answered*: an inbound SYN+ACK was seen (TCP), or any bytes came back (UDP and other), and no reset was seen;
+- *no reply*: no inbound SYN+ACK and no bytes back. This includes a SYN followed by the device's own FIN with
+  nothing back (Zeek `SH`), which the first draft would have counted as answered;
+- *reset by the far side*: an inbound RST was seen;
+- *reset by the device*: an outbound RST was seen and no inbound RST.
+A flow with resets both ways counts as reset by the far side: the kernel keeps both bits and no order. An ICMP error
+in answer to a SYN or a UDP packet is not bytes back.
 
-## 4. Data (OPEN)
+**Limits of the offline form, from the same answer.** The kernel's mapping is keyed by protocol, inside address and
+inside port, not by the five values of a connection; a source port used again inside the timeout continues the
+same mapping, and one UDP socket is one mapping for every destination. Offline, a flow is a five-value connection.
+So C (duration) and the UDP side of A and B are the favourable form of what the device would hold. Classes L and F
+are TCP; the result says which class each caveat touches. Traffic between two local devices, broadcast, multicast
+and IPv6 never enter the kernel's table, and are left out of the cards here too.
+
+## 4. Data
 
 To be fixed before any look. The intel-data session was asked on 2026-12-24 which labelled captures have these fields
 and an unread part. The rules the choice must meet:
@@ -95,14 +110,50 @@ nothing opened or downloaded).**
 - No set is labelled for heavy ordinary login-port use and unread. The clean source is the attack lab with an
   ordinary administration profile added (interactive SSH, file backups), labelled by construction.
 
-**Plan, not yet fixed (needs the operator's approval of a download).**
-- **Scope of the first look: class L only**, the class doc 85 measured. Classes P, O and F each need another day of
-  the same source (Friday 02-03, Wednesday 28-02, Thursday 01-03) and are not judged by this doc unless §4 is
-  extended before the look.
-- **Stage 1 (development):** IoT-23 dev captures (login-port attacks) and a new lab capture of ordinary
-  administration traffic. The two sides come from different places, which is allowed for fixing a threshold and
-  not for judging.
-- **Stage 2 (confirmation, one look):** CSE-CIC-IDS2018 Wednesday 14-02.
+**The data, fixed 2026-12-24 after the header check (§9) and before the capture is listed or opened.** This
+replaces the plan of the first draft: the CSV has no addresses, so there is no CSV stage, and the development side
+no longer comes from another place.
+
+- **One file.** CSE-CIC-IDS2018, Wednesday 14-02-2018, `pcap.zip`: 39,913,353,098 bytes, SHA-256
+  `5632de8f837991e448bf75432fc07d9b3b1f23fc16e8a32189dacf772b759eaa`, bucket ETag
+  `845cbc33e555f5906ea5c9bc520113ab-2380`. Fetched by Neuro on the operator's approval ("Approve the capture"),
+  11:38Z to 12:38Z; read-only on the external disk; sealed by the intel-data session. Its members are streamed
+  from the zip with the zip's CRC checked; nothing is extracted.
+- **Scope: class L only.** Classes P, O and F are not judged by this doc.
+- **Two stages inside the one day, split between the two attack runs.** The dataset's page gives two brute-force
+  runs that day by two attacker hosts (§9). It states no time zone, so the split is not taken from a wall clock.
+  The boundary is computed by the script in its first pass, before any card is built: the instant midway between
+  the last flow from the first attacker to the victim and the first flow from the second attacker to the victim.
+  Flows whose first packet is before the boundary are stage 1; the rest are stage 2. If the first attacker's last
+  flow is not earlier than the second's first, the script stops and §4 is rewritten before any figure exists.
+- **Thresholds** are fixed on stage 1 and written into §9 with the script's output hash before stage 2's figures
+  are computed. The script computes stage 2 only when given the frozen thresholds as input. Both sides of both
+  stages come from one network and one campaign.
+- **What the split means.** Stage 1's attack is on FTP and stage 2's on SSH, by a different module of the same
+  tool. A threshold fixed on one service is judged on another. A pass is therefore a stronger result than a
+  same-service pass would be, and a fail may be the change of service and not the fact; the result says so.
+- **Labels.** A flow is harmful when its source is an attacker address and its destination a victim address, as
+  the page publishes them. Each host is published with a private and a public address; either form counts, on
+  either side, and nothing is chosen between them. The page's start and finish times are not used, because their
+  zone is not stated. Every other flow is harmless. The sealed CSV is not used.
+- **Cards (amendment 1).** The script computes class L itself: 1,000 or more TCP flows from one private source
+  to one destination on one login port inside one 300-second window. The reference builder is not used; it cuts
+  hourly windows. Details the script fixes:
+  - a flow is one (source, destination, source port, destination port); a packet more than 300 s after the last
+    starts a new flow; a flow whose first packet seen is a reply is not counted;
+  - IPv4 TCP only; the source must be a private address (a card is about a local device);
+  - a flow between two private addresses in one /24 is dropped: it would not cross a gateway;
+  - the same flow seen in two members (same four values, starts within 2 s) is one flow, the fuller view kept;
+  - a window that straddles the stage boundary is dropped and counted.
+  If the capture shows an attacker only by its public address, it is not a local device and gives no card; the
+  script then stops at the boundary step and says so.
+- **Facts judged by this look:** A, B and C. D and E are not: FTP and SSH say no TLS name, and one day gives no
+  device history.
+- **Known risk, stated now.** Nothing says the day holds 30 harmless cards with 1,000 or more flows to a login
+  port, and a 300-second window makes that less likely than an hour did. Nothing says either that the attack
+  reaches 1,000 flows in 300 seconds. If either side falls short, S1 fails and class L is INCONCLUSIVE on this data. That would be reported as it is; the
+  count is not lowered after the look.
+- **Earlier looks at this day:** the CSV's column names (§9). No row, no packet.
 
 ### 4a. The header check (pre-registered 2026-12-24; one look at column names)
 
@@ -136,7 +187,8 @@ A class is a set of cards that today's card writes alike. Class membership uses 
 | O | `out=` (100 MB or more sent) | exfiltration | a backup or upload |
 | F | host fan-out, 50 or more hosts on one port | scan or worm | a device reconnecting to a pool |
 
-Windows are cut and cards are built by Neuro's reference (`e2e_neuro.py`, `semantic_compression.py`), unchanged. A
+Windows are cut and cards are built by Neuro's reference (`e2e_neuro.py`, `semantic_compression.py`), unchanged;
+for class L on the Wednesday capture §4 replaces this (amendment 1). A
 card is harmful when at least half of its flows carry an attack label, harmless when none does; mixed cards are
 dropped and counted.
 
@@ -158,6 +210,10 @@ On stage 2, once, with thresholds frozen:
 | S3 | harmful cards caught at least 0.60 |
 | S4 | harmless cards called harmful at most 0.10 |
 | S5 | balanced accuracy at least 0.10 above the best today-rule |
+
+**S1 for the Wednesday capture (amendment 1):** at least 15 harmful cards from the one published attacker of the
+stage, and at least 30 harmless cards from at least 3 source devices. The verdict carries the label "one attacker
+per stage".
 
 S2 and S4 are doc 85's C2 and C3. A class that fails S1 is INCONCLUSIVE for every fact. A fact **separates** a class
 when S1 to S5 hold.
@@ -190,6 +246,68 @@ at 11:25Z and got the same). Read-only, on the external disk. Not opened; no lin
 
 **The operator's go for §4a** (typed to Neuro, 2026-12-24): "Go, header only". The check runs after this doc and
 the seal record are merged, which is the intel-data session's condition for recording the look.
+
+**The header check, run once (2026-12-24 11:29:51Z).** Both this doc (#2801) and the seal record (#2803) were merged
+first. The script on main hashed to its pin, and the file to `acff8bc6…8147`, immediately before the run. Output,
+whole: `columns: 80`, then these names in order:
+
+> Dst Port, Protocol, Timestamp, Flow Duration, Tot Fwd Pkts, Tot Bwd Pkts, TotLen Fwd Pkts, TotLen Bwd Pkts, Fwd Pkt Len Max, Fwd Pkt Len Min, Fwd Pkt Len Mean, Fwd Pkt Len Std, Bwd Pkt Len Max, Bwd Pkt Len Min, Bwd Pkt Len Mean, Bwd Pkt Len Std, Flow Byts/s, Flow Pkts/s, Flow IAT Mean, Flow IAT Std, Flow IAT Max, Flow IAT Min, Fwd IAT Tot, Fwd IAT Mean, Fwd IAT Std, Fwd IAT Max, Fwd IAT Min, Bwd IAT Tot, Bwd IAT Mean, Bwd IAT Std, Bwd IAT Max, Bwd IAT Min, Fwd PSH Flags, Bwd PSH Flags, Fwd URG Flags, Bwd URG Flags, Fwd Header Len, Bwd Header Len, Fwd Pkts/s, Bwd Pkts/s, Pkt Len Min, Pkt Len Max, Pkt Len Mean, Pkt Len Std, Pkt Len Var, FIN Flag Cnt, SYN Flag Cnt, RST Flag Cnt, PSH Flag Cnt, ACK Flag Cnt, URG Flag Cnt, CWE Flag Count, ECE Flag Cnt, Down/Up Ratio, Pkt Size Avg, Fwd Seg Size Avg, Bwd Seg Size Avg, Fwd Byts/b Avg, Fwd Pkts/b Avg, Fwd Blk Rate Avg, Bwd Byts/b Avg, Bwd Pkts/b Avg, Bwd Blk Rate Avg, Subflow Fwd Pkts, Subflow Fwd Byts, Subflow Bwd Pkts, Subflow Bwd Byts, Init Fwd Win Byts, Init Bwd Win Byts, Fwd Act Data Pkts, Fwd Seg Size Min, Active Mean, Active Std, Active Max, Active Min, Idle Mean, Idle Std, Idle Max, Idle Min, Label
+
+- **There is no source address and no destination address.** The only endpoint field is `Dst Port`.
+- **As registered in §4a:** no card can be built from this CSV. It is read no further by this doc; its rows are
+  unread and stay sealed. Stage 2 needs the capture of the same day (39,913,353,098 bytes zipped), which is a new
+  approval by the operator.
+- The CSV would still serve as the label source beside the capture (`Timestamp`, `Dst Port`, `Label`), if §4 says so
+  before the look.
+
+**HomePods' answer (2026-12-24 11:33Z, #1815, read from the code on main, nothing run; before any look).**
+- The reading in §2 is right, with one correction: `ja4::Seen` is a ring of 64 keyed by client, fingerprint and
+  server name, and **holds no destination address**. So D cannot be joined to a card's pair from it as it is.
+- A, B and C are already held: no new state and no write on the packet path; 1, 8 and 8 more bytes per flow handed
+  to the card builder. A changes the contract (`Flow::new` takes one bit today).
+- D needs 4 more bytes per entry, written where a ClientHello is already recorded; with 64 entries its counts are
+  lower bounds. The graph feed's said names per connection (bench) may serve D better; not examined.
+- E: the kind needs only a read function. "New port" needs a marker per port, because a new service is added to
+  the device's list at once and looks known afterwards.
+- Duration is usable with the limits now stated in §3. A mapping stays readable 300 s after its last packet (TCP),
+  60 s (UDP), 30 s (ICMP echo); the table holds 4,096 and can replace a live one when full.
+- The window builder on the device is bench code and reads the first 64 mappings in table order.
+
+**Amendment 1 (2026-12-24, before any look; operator: "Amend as proposed").** Writing the script showed that the
+test as first registered could not pass on this day, whatever the facts show. S1 asked for 30 harmful cards from
+3 source devices; the published schedule gives one attacker host per run and about 90 minutes each, so hourly
+cards give two or three per stage. Neuro should have read the schedule before asking for the capture. Changed,
+from public documentation and HomePods' answer only, no data read:
+- **Window:** 300 seconds, not an hour. That is how long the kernel keeps a finished TCP mapping readable, so it
+  is nearer to what a card on the device can hold.
+- **S1, harmful side:** at least 15 cards from the one published attacker; the 3-device rule is dropped on that
+  side. The harmless side is unchanged.
+- **The 1,000-flow floor is unchanged** and now applies per 300 seconds.
+- **What this costs.** The harmful cards of a stage are repeated views of one run by one tool from one host, not
+  independent cases. A SIGNAL here means "worth a broader test"; it does not show the fact works on other
+  attackers. A NO SIGNAL closes G1 as §7 says only for these facts on this kind of attack.
+
+**The script, pinned (2026-12-24).** `tools/neuro-research/lab/m107_score.py`, SHA-256
+`5165f4eb36081cadb9c2cd9341267442460a49d7219a07b547e5f42f4cffe717`; self-test on synthetic captures 11 of 11.
+Order: `extract` (every member, streamed, CRC checked, no member name printed; the flow table stays in the
+cache), `stage1` (boundary, cards, thresholds; its output's SHA-256 is written here before the next step),
+`stage2` (refuses a flow table that is not the one stage 1 read). Threshold rule: candidates are the midpoints
+between neighbouring values on stage 1, both directions tried, the first best kept. Today-rules for S5: `n`,
+`fail`, `out`, fitted the same way.
+
+**The day's attack schedule, pinned before any look (2026-12-24).** Transcribed by the intel-data session from the
+dataset's page (`https://www.unb.ca/cic/datasets/ids-2018.html`, Table 2), cells verbatim; SHA-256 of the cells
+as compact JSON `ad9b139cd24b5c5b41c80a99a32415b97be09a92e0eac74529c94a47747187fc`, in its seal record as
+`cse-cic-ids2018.attack_schedule_wed_14_02_2018`. Public documentation, not a look at the capture.
+
+| Run | Attacker | Victim | Start | Finish |
+|---|---|---|---|---|
+| FTP-BruteForce | `172.31.70.4 (Valid IP:18.221.219.4)` | `172.31.69.25 (Valid IP:18.217.21.148)` | 10:32 | 12:09 |
+| SSH-Bruteforce | `172.31.70.6 (Valid IP:13.58.98.64)` | `18.217.21.148- 172.31.69.25` | 14:01 | 15:31 |
+
+The page states no time zone. Tool: Patator, FTP and SSH modules. These are the dataset's published laboratory
+addresses, not a household's; they are in the tree because the label rule is defined by them. The page also says
+the CSVs carry address columns, which the acquired CSV does not (§9, header check).
 
 **The Conductor's answer (2026-12-24, before any look).**
 - A, D and E can be mirrored in integers at little cost. E's two values are new inputs to the window, not derivable
