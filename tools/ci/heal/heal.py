@@ -98,7 +98,9 @@ GATEWAY_VARIABLES = ("FACTORY_MODEL_BASE_URL", "FACTORY_MODEL")   # the gateway'
 # The heal agent's run limits (ADR 0085 D6). A heal run reads code, runs cargo and the gates, and edits: more
 # room than a docs-fix author (25 turns, 60 tool calls), still far below an unbounded run. The attempt budget
 # caps how many runs; --max-budget-usd caps the spend of one; these cap its length.
-HEAL_MAX_TURNS = 40
+# 60, not 40: a replay of a real npm advisory fix (2026-12-24) took 24 and then 32 turns, and a run stopped at the
+# limit keeps nothing and still counts as an attempt. The spend cap per attempt is unchanged.
+HEAL_MAX_TURNS = 60
 HEAL_MAX_TOOL_CALLS = 150
 STOP_GRACE = 10.0                      # seconds between SIGTERM and SIGKILL when the agent is stopped
 

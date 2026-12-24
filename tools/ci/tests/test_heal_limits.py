@@ -95,7 +95,7 @@ class Invoke(unittest.TestCase):
             os.kill(note["pid"], 0)
 
     def test_the_limits_are_documented_constants(self):
-        self.assertEqual((heal.HEAL_MAX_TURNS, heal.HEAL_MAX_TOOL_CALLS), (40, 150))
+        self.assertEqual((heal.HEAL_MAX_TURNS, heal.HEAL_MAX_TOOL_CALLS), (60, 150))
         self.assertIsNotNone(heal.STREAM)
         self.assertEqual(os.path.dirname(os.path.abspath(heal.STREAM.__file__)), os.path.join(ROOT, "tools", "factory"))
         with open(os.path.join(CI, "heal", "heal.py")) as f:
