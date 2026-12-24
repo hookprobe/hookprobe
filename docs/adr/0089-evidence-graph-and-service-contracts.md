@@ -424,8 +424,24 @@ a finding about the network, not a silent gap.
    quotas 92 ns, a sweep of the whole table 430 µs, `init` 130 µs. The walk is not timed on the CM5 yet.
 3. **D5's "64 devices".** Measured at 30 and at 90 made of the same 30. The 90-device node counts are
    optimistic, because repeated devices share names and addresses.
-4. **Not measured:** spoofed source addresses, a flood of the answer memory, and a device that pins others'
-   nodes.
+4. **Hostile devices, measured on the host 2026-12-24** (`os/neuro/neuro-core/tests/graphtab_adversary.rs`,
+   the A2 table, 30 honest devices holding 6,900 edges, synthetic traffic; figures pinned by the test):
+   - **No attack removed an edge an honest device already held.** 6,900 of 6,900 in every case.
+   - **One scanner, 1,000,000 new connections:** it stops at its quotas (3,072 addresses); nothing is
+     evicted; a device arriving afterwards stores all it sends.
+   - **Made-up sources, 224 device slots scanning:** the node table fills (15,150 addresses). **A device
+     that arrives afterwards stores nothing** (190 of 190 refused) until the window frees nodes. The table
+     cannot tell a real station from a made-up one: the defence is in the feed, which must give a device
+     slot only to a real station. **Open, HomePods:** how a slot is given on a wired port.
+   - **One device saying a new name on every connection (1,000,000 names):** it takes every free name
+     place (848; its quota is 1,024 of the cap of 2,048). **New names from any device are then refused**
+     for as long as it keeps them fresh; connections are still stored (a newcomer keeps 150 of 190 edges).
+     **Decided (operator, 2026-12-24): left as it is for now.** The graph loses new names and nothing else;
+     no detection or enforcement reads it. The other choice, a full name table giving up the least recent
+     name of the device holding the most, changes the table's rules and needs the budget runs again.
+   - **Pinning:** a device stays charged for an address it created while another device keeps it alive
+     (150 here). It can cost a device only places it took itself; left as it is.
+   - Not measured: the same on recorded traffic, and a flood of the feed's own answer memory (HomePods').
 5. **A known error in the three runs, found by HomePods (#2664):** the extraction read IPv4 fragments
    after the first as flows. On the 20-day recording that is 135 false UDP events of 886,425; no rule's
    outcome changes (addendum C of the first pre-registration). The primary run skips them, as the kernel's
@@ -468,7 +484,7 @@ request carried the shipping payload hash, unchanged.
 | KN-3 `Blocked` and `cause` in the journal and `/api/recoveries` | **Open.** Shadow only: the verdict is printed and served by `/api/svcdeps`; nothing is journaled and no rung is withheld | HomePods placed it after the REL-05 soak |
 | KN-4 dependency-fault rows | QEMU rows done (`[P-svcdeps]`, `[P-svcdeps-live]`, `[P-wandns]`); CM5 check 1 passed; **checks 2 and 3 open** | #2639, #2661, comment on #2662 |
 | KN-5 class and confidence in the served JSON | **Class and confidence: served** per edge by `GET /api/graph/walk` (bench `graphsrv`, #2748). The server gives each edge its class from the kind of event (the record has no class field, D2 rule 1) and it comes back in the walk record. **Confidence: not stored, by decision.** A 16-byte edge has no room. The operator decided 2026-12-22: confidence is a fixed value per edge kind, added by the kernel where it serves the edge; no wider entry, the budget of A2 stands. HomePods proposed the values on #2664 (950 for asked and TCP, 900 for UDP, 600 for `answered`, none measured). `answered` was then measured on the 20-day recording against the name each connection said: 3,361 of 3,666 joins correct (0.917), one laptop at 0.711; the pre-registered rule proposes **900** ([result](../research/knir-answered-confidence-results-2026-12-22.md)); HomePods serves **850**, a judgement below the rule's figure (#2751). The walk is served with class and confidence (#2748). **Next:** the server takes two new events (format 0.4): a name the connection said is `Observed`, a name joined from a DNS answer is `Inferred`, two edges beside each other (rule 2). The kernel's feed sends them since #2772 (bench `graphsrv`, QEMU only): said is the server name of a ClientHello to TCP 443; joined is everything else, after a 3 s wait for the hello; a said name that differs from the join replaces it. QUIC and HTTP Host are not read yet, so those connections are sent as joined. QUIC names are said too since #2775. **Decided (operator, 2026-12-23): a said name is served at 950, a joined name at 850**, so confidence is a function of (kind, class); built in #2778. **Run on the CM5 (HomePods, 2026-12-23, a Pi following a script, not a phone):** every connection that named a service was said and none of them was also joined (TLS and QUIC), the one with no server name was joined, the one that named another service than its answer sent only the said edge; served 950 and 850; 45 events delivered, 0 dropped; the tap 333 ns a frame, worst 5.6 µs. Two said events in that run are unexplained. The old `EV_ANSWERED` event is removed from the format (0.5); nothing sent it since #2776. **What the split costs in edges (K-NIR, 2026-12-24, the 20-day recording, a count, not pre-registered):** the most `answered` edges held in a 7-day window go from 3,137 to 3,780 with 29 devices (said 1,395, joined 2,385 at the end), about 640 more of 40,960 slots; waiting 5 s in place of 3 s changes it by 2 edges. An HTTP Host is a said name too (#2783). **A phone in real use (HomePods, CM5, 2026-12-24, one iPhone, 20 minutes, counts only):** 487 names said (374 of them from QUIC) and 164 joined; where a hello and a waiting join were both there, **67 of 352 (19 %) named another service than the join**, against 8 % of joins on the 2016 recording; 0 events dropped, the tap 259 ns a frame over 111,237 frames. So the join is less often right on present-day traffic than the 850 served for it assumes; one session is not a measurement. **Decided (operator, 2026-12-24): 850 stays for a joined name.** No household or personal traffic is collected for it. Measured the same day on public data in its place: CICIoT2023's benign captures (2023, lab IoT, run by Neuro on the sealed archive, spent data) give 842 of 857 joins correct, 0.98; the pre-registered rule caps at 850, so no change ([result](../research/knir-answered-ciciot2023-2026-12-24.md)). Open: the walk over HTTP serves only what fits one answer (463 of 874 edges), many clients | `neuro_core::graphtab::set_write_class`, `graphsrv` format 0.5, #2748, #2751, #2772, #2775 |
-| KN-6 the records an edge store needs | **On the bench:** the server is hosted and fed from traffic, run on the CM5 with one client. Open: the id-to-name record for Mission Control, the sweep and slot reuse on metal | #2719, #2723, #2725, #2729; comments on #2664 |
+| KN-6 the records an edge store needs | **On the bench:** the server is hosted and fed from traffic, run on the CM5 with one client. **The id-to-name record is on the bench** (#2828): 2,048 names in 128 KiB, the walk shows `name` beside the id on `asked` and `answered` edges; an id two names made shows none, a full set gives up its least recent name (`names_held`, `names_full`, `names_clash`). CM5, real traffic: 33 of 33 name edges carried a name. **Decided (operator, 2026-12-24): the registered-domain rule stays** (two labels, three when the second-to-last has 3 characters or fewer): it can show one owner as two nodes (`www.gnu.org`, `gnu.org`), it never merges two owners, and every id and DNS fingerprint is made from it; no public-suffix table. Open: the sweep and slot reuse on metal, many clients | #2719, #2723, #2725, #2729, #2828; comments on #2664 |
 | KN-7 QUIC Initial decoder | Done on the bench: decoder fuzzed, on the datapath for IPv4 and IPv6, load-tested | #2626, #2632, #2636, #2645, #2658 |
 | KN-8 certificates | Waiting, as decided | |
 
@@ -477,13 +493,13 @@ request carried the shipping payload hash, unchanged.
 | Gate | State |
 |---|---|
 | Break a needed probe: the dependent is `Blocked`, not restarted, and returns with no rung | Passed in QEMU on the real EL0 servers, in shadow. **On metal: open** (check 2, the WAN cable pulled; it needs the operator at the bench) |
-| Detection coverage: a fault with the row's own probe disabled is found by a dependent's probe | **No test found** in `hal::svcdeps`, `svcprobe.rs` or `mc-e2e.sh` |
-| Two faults on one chain | Unit-tested in `hal::svcdeps`; not as a QEMU row |
+| Detection coverage: a fault with the row's own probe disabled is found by a dependent's probe | Passed in QEMU (`[P-svcdeps-live]`, #2673, 2026-12-20). On metal: not run |
+| Two faults on one chain | Unit-tested in `hal::svcdeps` and a QEMU row (`[P-svcdeps-live]`, #2673). On metal: not run |
 | The probes fit the access-point loop's budget | **Passed on the CM5:** 1,659 µs worst against 3.9 ms |
 | The 1,000-injection campaign and the ADR 0023 matrix unchanged | **Not run with the resolver acting.** It cannot be until KN-3 leaves shadow |
 | An old warm-reset snapshot reads as "no cause" | **Open**, with KN-3 |
-| No alert, notification or enforcement from an `Inferred` edge | Not applicable yet: there is no graph |
-| A server with only the `Inferred` capability cannot write another class | Not applicable yet |
+| No alert, notification or enforcement from an `Inferred` edge | **Holds by construction, no test yet.** The graph server returns edges and decides nothing; nothing in the reflex or the supervisor reads it (D4). The one `Inferred` edge today is a joined name. **Open, HomePods:** a row that shows a walk with `Inferred` edges raises no alert and changes no verdict |
+| A server with only the `Inferred` capability cannot write another class | **Passed on the host** (2026-12-24, wire format 0.6): `CMD_EVENTS_INFERRED` applies only a joined name; every other kind is refused, counted (`events_refused`) and stores nothing (`tests/graphsrv.rs`). No such writer exists yet: the kernel is the only caller and uses `CMD_EVENTS`. **Open, HomePods:** route a second writer's channel to this command when one exists |
 
 **D7, as the operator decided for the bench on 2026-12-20** (recorded by HomePods in #2658; repeated here
 so the ADR carries it):

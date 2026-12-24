@@ -15,13 +15,17 @@
 //! Commands (IN and OUT are byte strings, little-endian):
 //! - `CMD_EVENTS`  IN = n x 24-byte events. OUT = nothing. A bad record is skipped and counted, the good
 //!   ones are applied, and the status is `ST_BAD_INPUT`.
+//! - `CMD_EVENTS_INFERRED`  As `CMD_EVENTS`, for a writer that holds only the `Inferred` capability (ADR 0089
+//!   D2 rule 1, D10's last gate). Only `EV_NAME_JOINED` is applied. Any other kind, well-formed or not, is
+//!   refused: nothing is stored, it is counted in `Stats::events_refused`, and the status is `ST_BAD_INPUT`.
+//!   The kernel decides which command a writer's channel reaches; the record cannot choose.
 //! - `CMD_SWEEP`   IN = `[now u32]`. Removes what was not seen for the window (7 days).
 //! - `CMD_WALK`    IN = `[dev u8][0; 3][skip u32]`. OUT = `[total u32][next u32]` then 32-byte records:
 //!   the two-hop walk from the device (`GraphTab::walk`), from record `skip` on, as many as fit. `next` is
 //!   the `skip` of the following call; the walk is complete when `next == total`. Pages are only consistent
 //!   with each other if no event or sweep runs between them.
 //! - `CMD_DEVICE`  IN = `[dev u8]`. OUT = `[edges u16][addrs u16][names u16][0 u16][refused u32]`.
-//! - `CMD_STATS`   OUT = 108 bytes (`Stats`).
+//! - `CMD_STATS`   OUT = 112 bytes (`Stats`).
 //! - `CMD_INFO`    OUT = 40 bytes (`Info`).
 //! - `CMD_RESET`   Forgets everything.
 //!
@@ -49,7 +53,7 @@
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 5; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused
+pub const ABI_MINOR: u16 = 6; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -85,6 +89,7 @@ pub const CMD_DEVICE: u32 = 4;
 pub const CMD_STATS: u32 = 5;
 pub const CMD_INFO: u32 = 6;
 pub const CMD_RESET: u32 = 7;
+pub const CMD_EVENTS_INFERRED: u32 = 8;
 /// Test only, handled by the shell: the server panics, so the kernel can show fault containment.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -121,7 +126,7 @@ pub const HOP_NAMED: u8 = 1;
 pub const HOP_NAMED_ASKED: u8 = 2;
 
 pub const DEVICE_LEN: usize = 12;
-pub const STATS_LEN: usize = 108;
+pub const STATS_LEN: usize = 112;
 pub const INFO_LEN: usize = 40;
 
 fn le16(b: &[u8]) -> u16 {
@@ -224,6 +229,9 @@ pub struct Stats {
     /// and nothing was stored (ADR 0089 A2.2, written on use). A feed that sends answers before the
     /// connection shows up here.
     pub answers_unused: u32,
+    /// Records sent with `CMD_EVENTS_INFERRED` that were not `EV_NAME_JOINED`: a writer with only the
+    /// `Inferred` capability tried to write something else. Nothing was stored.
+    pub events_refused: u32,
 }
 
 pub fn decode_stats(b: &[u8]) -> Option<Stats> {
@@ -236,6 +244,7 @@ pub fn decode_stats(b: &[u8]) -> Option<Stats> {
     }
     (s.events_ok, s.events_bad, s.batches_bad) = (le32(&b[80..]), le32(&b[84..]), le32(&b[88..]));
     (s.sweeps, s.last_ts, s.resets, s.answers_unused) = (le32(&b[92..]), le32(&b[96..]), le32(&b[100..]), le32(&b[104..]));
+    s.events_refused = le32(&b[108..]);
     Some(s)
 }
 
@@ -286,21 +295,28 @@ pub struct Server<const E: usize, const N: usize> {
     last_ts: u32,
     resets: u32,
     answers_unused: u32,
+    events_refused: u32,
 }
 
 impl<const E: usize, const N: usize> Server<E, N> {
     pub const fn zeroed() -> Self {
-        Server { tab: GraphTab::zeroed(), ready: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0 }
+        Server { tab: GraphTab::zeroed(), ready: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0, events_refused: 0 }
     }
 
-    fn events(&mut self, inb: &[u8]) -> u32 {
-        // Events come only from the kernel's data plane (the kernel is the one caller of this server). The
-        // class is set here from the kind of event, not from a field of the record (ADR 0089 D2 rule 1).
+    /// `inferred_only`: the writer holds only the `Inferred` capability (`CMD_EVENTS_INFERRED`).
+    fn events(&mut self, inb: &[u8], inferred_only: bool) -> u32 {
+        // The class is set here from the kind of event, not from a field of the record, and which kinds a
+        // writer may send comes from the command the kernel gave it (ADR 0089 D2 rule 1).
         let (recs, rest) = inb.as_chunks::<EV_SIZE>();
         let mut bad = !rest.is_empty();
         for r in recs {
             let (kind, dev, port, ts) = (r[0], r[1], le16(&r[2..]), le32(&r[4..]));
             let (a, b) = (le64(&r[8..]), le64(&r[16..]));
+            if inferred_only && kind != EV_NAME_JOINED {
+                bad = true;
+                self.events_refused = self.events_refused.wrapping_add(1);
+                continue;
+            }
             self.tab.set_write_class(if kind == EV_NAME_JOINED { CLASS_INFERRED } else { CLASS_OBSERVED });
             match kind {
                 EV_ASKED if b == 0 && port == 0 => self.tab.asked(dev, a, ts),
@@ -370,7 +386,8 @@ impl<const E: usize, const N: usize> Server<E, N> {
             self.ready = true;
         }
         match cmd {
-            CMD_EVENTS => (self.events(inb), 0),
+            CMD_EVENTS => (self.events(inb, false), 0),
+            CMD_EVENTS_INFERRED => (self.events(inb, true), 0),
             CMD_SWEEP if inb.len() == 4 => {
                 let now = le32(inb);
                 self.tab.sweep(now);
@@ -402,7 +419,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 for (i, v) in cs.iter().enumerate() {
                     o[16 + 8 * i..24 + 8 * i].copy_from_slice(&v.to_le_bytes());
                 }
-                let ws = [self.events_ok, self.events_bad, self.batches_bad, self.sweeps, self.last_ts, self.resets, self.answers_unused];
+                let ws = [self.events_ok, self.events_bad, self.batches_bad, self.sweeps, self.last_ts, self.resets, self.answers_unused, self.events_refused];
                 for (i, v) in ws.iter().enumerate() {
                     o[80 + 4 * i..84 + 4 * i].copy_from_slice(&v.to_le_bytes());
                 }
