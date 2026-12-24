@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "elrs-detector"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "Receive-only ExpressLRS link detector: air-rate matching, FHSS hop-cadence and hop-sequence correlation over observed bursts"
+
+[lib]
+path = "src/lib.rs"

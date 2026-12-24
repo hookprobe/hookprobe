@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "dji-droneid-decoder"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "Receive-only parser for the reverse-engineered DJI DroneID v2 broadcast payload"
+
+[lib]
+path = "src/lib.rs"

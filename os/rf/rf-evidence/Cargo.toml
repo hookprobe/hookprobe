@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "rf-evidence"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "Common receive-only RF evidence record joining the Remote ID, DJI DroneID and ExpressLRS layers"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+remoteid-decoder = { path = "../remoteid-decoder" }
+dji-droneid-decoder = { path = "../dji-droneid-decoder" }
+elrs-detector = { path = "../elrs-detector" }

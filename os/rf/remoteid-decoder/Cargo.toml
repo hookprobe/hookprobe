@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "remoteid-decoder"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "Receive-only decoder for ASTM F3411 / EN 4709-002 Open Drone ID broadcast Remote ID messages"
+
+[lib]
+path = "src/lib.rs"

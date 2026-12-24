@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# os/rf — receive-only RF sensing: decision cores
+
+Drone detection in three layers, joined by one evidence record. Written for heqk: four
+`no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
+daemon, no vendor SDK. Nothing here transmits.
+
+**Not wired into the kernel.** This workspace adds no kernel code, no EL0 server and no
+driver change. It is the part that can be built and tested before the radio hardware exists.
+
+| Crate | Layer | What it does | Protocol knowledge |
+|---|---|---|---|
+| [`remoteid-decoder/`](remoteid-decoder/) | 1 | Decodes ASTM F3411 / EN 4709-002 Remote ID messages and lifts them out of Bluetooth, Wi-Fi beacon and Wi-Fi NAN framing | Open standard and its reference library |
+| [`dji-droneid-decoder/`](dji-droneid-decoder/) | 2 | Parses the DJI DroneID v2 payload | Reverse-engineered by others; no official specification |
+| [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence, hop sequence | Open-source firmware, ported |
+| [`rf-evidence/`](rf-evidence/) | — | Maps all three outputs into one `RfEvidence` value | — |
+
+```
+cargo test --workspace --release --locked      # 52 tests, on the host
+```
+
+## Verification status — read before relying on it
+
+| Claim | Status | Evidence |
+|---|---|---|
+| The code matches the references it was written from | **unit-tested on the host** | 52 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
+| It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
+| It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
+
+## What is missing before any of it works on a device
+
+Each layer has a front end (radio → bytes or bursts) and a decision stage (bytes or bursts →
+meaning). Only the decision stages are here.
+
+| Layer | Front end still to build |
+|---|---|
+| 1 | A hand-off from heqk's own CYW43455 drivers (`arch-aarch64` `cyw43.rs` Wi-Fi scan, `bt.rs` Bluetooth HCI) that delivers beacon vendor elements and Bluetooth LE advertising data to the decoder. Whether those drivers surface that data today has not been checked |
+| 2 | OFDM demodulation of the DroneID burst (I/Q → payload bytes): SDR and FPGA |
+| 3 | LoRa / FLRC burst detection with a frequency estimate and a timestamp (I/Q → burst list): SDR and FPGA |
+
+## Relation to the RF evidence schema
+
+[`docs/architecture/RF_EVIDENCE_AND_ALERT_SCHEMA.md`](../../docs/architecture/RF_EVIDENCE_AND_ALERT_SCHEMA.md)
+is a proposal, and the kernel owner fixes the record formats (ADR 0089 D4). `RfEvidence` is an
+in-memory hand-off type that follows the schema's rules; it is **not** the section 8 record.
+
+- A decoded Remote ID or DroneID frame maps to an **Observation** of kind "protocol message".
+- An ExpressLRS match is the output of a deterministic rule. It becomes a schema **Detection**
+  only once that rule is authorised under section 5 (signed rule set, identifier and version,
+  replayed test vectors, named in the deployment-profile manifest). None of that exists yet.
+- Neither can raise a threat alert alone, and neither creates, selects or merges a device
+  identity (section 7). A matched hop sequence is a signal feature, not a device key.
+- Not carried yet: schema version, record identifier, time uncertainty, privacy class, rule
+  identifier and version, and the 0–100 confidence scale.
+
+## Known gaps, by crate
+
+- `remoteid-decoder`: multi-byte endianness is assumed little-endian; authentication messages
+  are parsed but not verified and multi-page data is not reassembled.
+- `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a
+  plausibility gate stands in for it); unit scaling of height, altitude and velocity is
+  unknown; only the v2 frame is handled.
+- `elrs-detector`: the mapping from a binding phrase to the 32-bit FHSS seed was not found in
+  the firmware files read, so the seed is an input; the `BR915` domain and the LR1121 / LR2021
+  dual-band rates are not included; confidence thresholds are heuristics.
+- Floating point: `elrs-detector` and `rf-evidence` use integers only. The two decoders keep
+  integer fields and integer position accessors, and also offer `f64` convenience accessors
+  (degrees, metres, m/s). A kernel or EL0 caller should use the integer ones.
+
+## Boundaries
+
+- **Detect, classify, locate — never decode a link's content.** Remote ID and DJI DroneID are
+  location broadcasts, and decoding them is in scope. The control or video payload of a
+  two-party link is not, and nothing here demodulates one. This is a design boundary, not
+  legal advice.
+- **Evidence, not identity.** See the schema section above.
+- **Personal data.** Operator and home positions and claimed identifiers are personal data.
+  `RfEvidence::minimised()` drops them; keyed-hash pseudonymisation belongs to the node that
+  holds the key.
