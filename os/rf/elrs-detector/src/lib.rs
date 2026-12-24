@@ -35,7 +35,7 @@ pub mod rates;
 
 pub use detect::{detect, Burst, Confidence, Config, Detection, SequenceMatch};
 pub use domains::{Band, Domain, DOMAINS};
-pub use fhss::{HopSequence, Lcg};
+pub use fhss::{seed_from_uid, HopSequence, Lcg};
 pub use rates::{AirRate, Modulation, RATES};
 
 #[cfg(test)]
@@ -80,6 +80,17 @@ mod tests {
     }
 
     // ---- PRNG and sequence ----
+
+    #[test]
+    fn seed_from_uid_follows_the_firmware_expression() {
+        let uid = [0xAA, 0xBB, 0x12, 0x34, 0x56, 0x78];
+        // the first two UID bytes do not enter the seed
+        assert_eq!(seed_from_uid(&uid, 0), 0x1234_5678);
+        assert_eq!(seed_from_uid(&[0, 0, 0x12, 0x34, 0x56, 0x78], 0), 0x1234_5678);
+        // the protocol version is XORed into the last byte only
+        assert_eq!(seed_from_uid(&uid, 4), 0x1234_567C);
+        assert_eq!(seed_from_uid(&[0xFF; 6], 15), 0xFFFF_FFF0);
+    }
 
     #[test]
     fn lcg_matches_known_sequence() {

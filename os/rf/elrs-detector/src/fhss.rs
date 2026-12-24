@@ -6,11 +6,27 @@
 //! 2026-12-24. Given the link's 32-bit FHSS seed and its regulatory domain, this yields
 //! the exact order in which the link visits its channels.
 //!
-//! **Not covered:** how the firmware derives that 32-bit seed from the binding
-//! UID/phrase. That function was not found in the files read, so this crate takes the
-//! seed as an input and does not guess the mapping.
+//! The seed comes from the link's 6-byte UID: [`seed_from_uid`] is a port of
+//! `OtaGetUidSeed()` (`src/lib/OTA/OTA.cpp`). **Not covered:** the value of the
+//! firmware's `OTA_VERSION_ID`, whose definition was not in the files read (the caller
+//! supplies it), and how a binding phrase becomes the UID.
 
 use crate::domains::Domain;
+
+/// The FHSS seed the firmware derives from a link's 6-byte UID.
+///
+/// Port of `OtaGetUidSeed()`:
+/// `(UID[2] << 24) + (UID[3] << 16) + (UID[4] << 8) + (UID[5] ^ OTA_VERSION_ID)`.
+/// `ota_version_id` is the firmware's over-the-air protocol version; the firmware
+/// refuses to build with a value above 15. Its actual value was not found in the files
+/// read, so it is an input here and is not guessed.
+///
+/// Meant for confirming a transmitter whose UID is known — a test transmitter of one's
+/// own. A match says a radio is using that UID's hop sequence; it does not identify a
+/// person.
+pub const fn seed_from_uid(uid: &[u8; 6], ota_version_id: u8) -> u32 {
+    ((uid[2] as u32) << 24) | ((uid[3] as u32) << 16) | ((uid[4] as u32) << 8) | ((uid[5] ^ ota_version_id) as u32)
+}
 
 /// Length of the firmware's sequence buffer (`FHSS_SEQUENCE_LEN`).
 pub const SEQUENCE_LEN: usize = 256;

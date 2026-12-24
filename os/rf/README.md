@@ -65,9 +65,11 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a
   plausibility gate stands in for it); unit scaling of height, altitude and velocity is
   unknown; only the v2 frame is handled.
-- `elrs-detector`: the mapping from a binding phrase to the 32-bit FHSS seed was not found in
-  the firmware files read, so the seed is an input; the `BR915` domain and the LR1121 / LR2021
-  dual-band rates are not included; confidence thresholds are heuristics.
+- `elrs-detector`: the seed is derived from a link's 6-byte UID as the firmware does, but the
+  firmware's protocol-version constant that enters it was not found in the files read and is
+  an input, and the step from a binding phrase to the UID is not included; the `BR915` domain
+  (excluded channels) and the LR1121 / LR2021 dual-band rates are not included; confidence
+  thresholds are heuristics.
 - Floating point: `elrs-detector` and `rf-evidence` use integers only. The two decoders keep
   integer fields and integer position accessors, and also offer `f64` convenience accessors
   (degrees, metres, m/s). A kernel or EL0 caller should use the integer ones.
