@@ -104,6 +104,27 @@ nothing opened or downloaded).**
   not for judging.
 - **Stage 2 (confirmation, one look):** CSE-CIC-IDS2018 Wednesday 14-02.
 
+### 4a. The header check (pre-registered 2026-12-24; one look at column names)
+
+The operator approved the download of the Wednesday 14-02-2018 flow CSV on 2026-12-24, in the intel-data session,
+in these words as that session reported them: "approve the Wednesday CSV download". That session fetches, hashes
+and seals the file. This section is in force on its own; the rest of the doc stays a draft.
+
+- **The look.** `python3 -I tools/neuro-research/lab/m107_header.py <csv>`
+  (SHA-256 `ea26a7bacfb531e3e42249a412611277dced8d2a5c42ff1c4e89bf8cd30c5bb4`). It reads at most the first 8,192
+  bytes, cuts at the first line break and prints the column names. No data row is printed or read further. Checked
+  on a synthetic file: the second line does not appear.
+- **Run once**, after the file's SHA-256 is in the seal record and in §9, and after the operator's go for this
+  check. Its whole output is recorded in §9. The intel-data session records it as a look of its own, "column
+  names only"; it does not spend the rows.
+- **What it decides.**
+  - A source address column and a destination address column are both present: stage 2 is built from the CSV, for
+    facts B and C and for a three-share form of A (answered, no reply, reset; the CSV's flag counts do not say who
+    reset). The four-share A and D are then not judged on this day unless the capture is added before the look.
+  - Either is absent: no card can be built from the CSV. The CSV is then read no further, and stage 2 needs the
+    capture (39.9 GB, a new approval and the external disk).
+- The column names are public in the dataset's own documentation; this check is the fact for this file.
+
 ## 5. Pair classes
 
 A class is a set of cards that today's card writes alike. Class membership uses today's card facts only.
