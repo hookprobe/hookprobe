@@ -83,6 +83,58 @@ third party: every value from it is checked on the board before heqk relies on i
 | SoC temperature | `soctemp.rs` | Thermal sensor in the SoC | New driver |
 | RAM | up to 16 GB | 2 GB at most on this board | Fits the kernel; sizes the evidence window down |
 
+## Against the NanoPi M5 (the other Rockchip board here)
+
+Aligned with the [NanoPi M5 profile](../nanopi-m5/) and ADR 0064 A1 on 2026-12-24.
+
+**The same on both, so one heqk driver would serve both:**
+
+| Item | Both boards |
+|---|---|
+| Ethernet | Synopsys DWC Ethernet QoS 4.20a MAC + RTL8211F-CG PHY, RGMII-ID |
+| Console | UART0, DW-APB (16550-compatible), 1 500 000 8N1 |
+| microSD host | DW-MSHC |
+| Interrupts, clocks | GIC-400 · SCMI over SMC to TF-A |
+| First stage | Mainline U-Boot v2026.10 has a board config for each. The M5's pinned build is the pattern |
+| DMA isolation | **None.** No IOMMU in front of PCIe |
+
+**Different:**
+
+| Item | NanoPi M5 (RK3576) | NanoPi Zero2 (RK3528A) |
+|---|---|---|
+| M.2 E-key | SDIO + UART only: no PCIe, no USB | PCIe only: no SDIO, no USB, no UART |
+| Wi-Fi that fits | SDIO only. Shipped with an RTL8822CS module (read on the board); ADR 0064 A1 chose an SDIO BCM43456-class module for heqk | PCIe only. Sold with RTL8822CE: the same radio family on the other bus |
+| Wired ports | 2 | 1 |
+| Main storage | UFS socket · NVMe slot · 16 MiB SPI flash for the first stage, which survives any mistake on the other media | eMMC module only. The first stage lives on the eMMC, and the eMMC boots before microSD: a wrong write is recoverable only through MASK and maskrom |
+| Maskrom port | Upper USB-A. USB-C is power only | **USB-C**, which is also the power input |
+| DRAM base | `0x4000_0000` | Not read yet. TF-A's shared memory is at `0x0010_f000`, so it is not the M5's layout |
+
+**What the M5 decisions mean here:**
+
+- **Wi-Fi.** D-M5-2 decides the M5 only, but its reasoning is the existing heqk rule: with no IOMMU, a PCIe radio
+  is a bus master that nothing confines. The Zero2 has the same gap, and PCIe is its only Wi-Fi path. The same rule
+  would leave the Zero2 with **no Wi-Fi**: the `wifi` and `wifi_ap` rows below are only reachable if the operator
+  decides otherwise for this board.
+- **Sealing (D-M5-4).** The M5 runs unsealed bench builds first and a discrete SPI TPM on its 30-pin header next,
+  because the SoC's secure OTP is reachable from the secure world only. The Zero2 is in the same position (SPI1 is
+  on its 30-pin connector).
+- **Storage (D-M5-3).** The M5 puts evidence on NVMe. The Zero2 has no such slot: boot, A/B slots and evidence
+  would share one eMMC module.
+
+**USB power, before any maskrom work.** On the Zero2 the USB-C VBUS pin is tied straight to the board's 5 V rail
+(schematic sheet 13), and the same rail is on the debug header. A bench host on that port therefore powers the
+board (it asks for 5 V / 2 A), and feeding 5 V through the header while the host is plugged in pushes power back
+into the host's port. The M5 bench guards a related risk with a different cause (U-Boot switching the OTG 5 V supply on against the host).
+
+**From the M5 bench work (measured there on 2026-12-24), likely to carry over but not checked for RK3528:** the
+boot ROM accepted an openly built maskrom loader and ran mainline U-Boot from RAM; vendor and mainline boot pieces
+must never be mixed (they run the timer at different rates); reading a block whose clock or power is off hangs the
+SoC. Also: the vendor's HTTP image mirror has an
+`rk3528` tree; `tools/diagnostics/m5-make-stock-sd.py` builds a card from any vendor partition set; the maskrom USB
+transfer and loader header are documented in
+[`heqk-nanopi-m5-maskrom-usb-2026-12-13.md`](../../docs/design/heqk-nanopi-m5-maskrom-usb-2026-12-13.md). The
+`m5-*` tools stay M5-only until ADR 0064 records a decision for this board.
+
 ## Ports and roles (if a port is ever approved)
 
 | Port | Role |
@@ -101,7 +153,7 @@ Granted from the Platform Manifest, never from the board name. Everything starts
 |---|---|---|
 | `soc`, `ids` | 1× GbE | out-of-band sensor on a mirror port, or a one-armed gateway |
 | `inline_ips` | **not as a two-port wired bridge:** there is one wired port | inline only as a Wi-Fi access point routing to the wired uplink, and only if the Wi-Fi driver exists |
-| `wifi`, `wifi_ap` | RTL8822CE on PCIe | Wi-Fi 5. No heqk driver for this chip family today |
+| `wifi`, `wifi_ap` | RTL8822CE on PCIe | Wi-Fi 5. No heqk driver for this chip family today, and ruled out by the rule on unconfined PCIe radios (see above) unless the operator decides otherwise |
 | local retention (storage fact) | 64 GB eMMC module | small window; the real window is shown to the operator |
 | `tpm`, `tpm_sealed` | **absent:** no TPM or secure element in the schematic | sealing would rest on the SoC's secure OTP, which needs a secure-world service |
 | `edge_ai` | **absent:** no NPU | |
@@ -113,7 +165,8 @@ wired port rules out the two-port inline profile. 2 GB of RAM and four A53 cores
 work, only the interrupt controller and the board-independent kernel carry over: console, Ethernet, storage, PCIe,
 Wi-Fi, boot chain and sealing are all new. Some of that is shared with the Rockchip work already planned (the MAC
 family with the NanoPi M5, the eMMC host with RK3588), but the SoC is neither of those. It could fit a
-**sensor-only** role (mirror port in, alerts out) or a small travel access point. Neither role is in the plan today.
+**sensor-only** role (mirror port in, alerts out). A travel access point would need the PCIe radio that the same
+rule keeps out. Neither role is in the plan today.
 
 ## Still open
 
