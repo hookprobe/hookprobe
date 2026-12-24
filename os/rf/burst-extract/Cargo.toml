@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "burst-extract"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Turns a stream of power spectra into a list of bursts (time, centre frequency), by energy detection"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+elrs-detector = { path = "../elrs-detector" }
+
+[dev-dependencies]
+burst-sorter = { path = "../burst-sorter" }
+hop-detector = { path = "../hop-detector" }
+rf-evidence = { path = "../rf-evidence" }
