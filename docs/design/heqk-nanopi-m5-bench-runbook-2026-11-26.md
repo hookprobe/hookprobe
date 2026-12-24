@@ -190,6 +190,17 @@ over TFTP; the SYS LED (red) then blinks at the probe's 1 Hz. So: BootROM → SP
 upstream TF-A → mainline U-Boot → GMAC0 netboot → `booti` → probe, all on metal. **Not yet seen:** the probe's report
 (EL, CNTFRQ, RAM, PSCI) — that needs the serial adapter. Switch back to UFS/SD for the stock Linux.
 
+**Baseline under the stock Linux, 2026-12-24** (reference numbers for later heqk drivers; log in
+`~/heqk-m5-bench/reference/baseline-20261224.log`):
+
+| Test | Result |
+|---|---|
+| GbE, ETH0 ↔ bench host (`iperf3`, 10 s each way) | 944 / 943 Mb/s, 0–1 retransmits |
+| NVMe (Verbatim Vi3000, Gen2 ×1), 4 GiB direct I/O | write 248 MB/s, read 356 MB/s; 4 KiB random read, queue depth 1: ~12,100 IOPS |
+| Memory (`memtester 2800M`, 1 pass, 19 min) | exit 0, no failure |
+| Thermal, 8 cores loaded 10 min, as delivered (open air ~21 °C room) | idle 31–32 °C → 49–50 °C steady; no throttling (both clusters stayed at their top frequency) |
+| Not tested | ETH1 (no second cable); Wi-Fi throughput |
+
 Bench-host lesson: on the Fortress host, NetworkManager owns the spare ports and removes hand-added addresses.
 Give the bench port a **runtime-only** NM config (`nmcli connection modify --temporary … connection.autoconnect yes
 ipv4.method manual ipv4.addresses 172.31.250.1/24 ipv4.never-default yes`) and run `dnsmasq --bind-dynamic` on that
