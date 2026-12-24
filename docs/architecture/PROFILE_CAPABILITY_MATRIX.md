@@ -18,17 +18,32 @@ lines marked "to confirm" are the ones where the existing code or decisions do n
   score, explanation, radio and RF sensing, mesh intelligence, and the security-operations workspaces.
 - Both are the same source tree, the same build pipeline and the same release number.
 
-## 2. Who each profile is for (operator, 2026-12-24; reading to confirm)
+## 2. Who it is for (operator, 2026-12-24)
 
-| Profile | Addressed to | What that customer gets | Limits that apply |
-|---|---|---|---|
-| `hookprobe-full` | Businesses | A security gateway with a local security-operations view from first boot | Commercial licence (ADR 0086) |
-| `heqk-only` | Military and government | A small, signed, inspectable operating base with no vendor service required, able to run air-gapped and to host the customer's own signed workloads | Commercial licence (ADR 0086 lists governments). No certification or military-standard claim exists or is implied. Export-control classification is not assessed (counsel). Receive-only applies to both profiles: this split adds no transmit or countermeasure function |
+The operator confirmed on 2026-12-24: **`heqk-only` is addressed to both military and business customers, and the
+difference between the two is in the hardware.** There are therefore two hardware models, one for businesses and
+one for the military, and one software profile on both.
 
-If the operator meant something else by "models" (for example two hardware models, or the two model files the
-Conductor loads), this table changes and the rest of the document does not. The Conductor session, asked on
-2026-12-24, reported that the operator had told it nothing about a business and military split, so nothing in
-`os/conductor` confirms or contradicts this reading.
+| | Business model | Military model |
+|---|---|---|
+| Software | HookProbe OS, `heqk-only` | The same |
+| Source, build, release number | One lineage | The same |
+| What differs | Hardware | Hardware |
+| How the software sees the difference | A hardware profile in `appliance/` and the capability grants of ADR 0003 | The same mechanism |
+
+This matches the project's rule that hardware only unlocks capabilities: no code asks which model it runs on.
+The proposed hardware differences are in
+[`../hardware/HARDWARE_MODELS_BUSINESS_AND_MILITARY.md`](../hardware/HARDWARE_MODELS_BUSINESS_AND_MILITARY.md).
+
+What `heqk-only` gives either customer: a small, signed, inspectable operating base that needs no vendor service,
+runs air-gapped, and can host the customer's own signed workloads.
+
+Limits that apply to both: a commercial licence (ADR 0086 lists businesses and governments); no certification or
+military-standard claim exists or is implied; export-control classification is not assessed (counsel); RF sensing
+is receive-only on both models, and the hardware split adds no transmit or countermeasure function.
+
+**Not stated by the operator:** who `hookprobe-full` is addressed to. The first version of this section guessed
+"businesses" for it; that guess is withdrawn.
 
 ## 3. Capability matrix
 
@@ -185,7 +200,7 @@ To repeat with the repository's toolchain: `cd os/kernel && cargo build -p kerne
 
 ## 9. Open decisions
 
-1. Confirm the reading of section 2.
+1. Who `hookprobe-full` is addressed to (section 2). The addressing of `heqk-only` is settled.
 2. Where the line of G2 is: are the packet filter and self-protection part of HEQK (proposed) and detection a
    HookProbe service?
 3. One image with planes switched by manifest, or two feature lists of one lineage (depends on G4).

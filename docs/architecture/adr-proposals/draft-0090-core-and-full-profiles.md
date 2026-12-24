@@ -3,7 +3,7 @@
 
 **Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decision DEC-01).** Not proposed
 in `docs/adr/` yet; in force only when the operator merges it there. The file name keeps the first draft's wording.
-**Deciders:** operator; os-architect; HomePods for anything in `os/kernel/**`; the Conductor owner for D6.
+**Deciders:** operator; os-architect; HomePods for anything in `os/kernel/**`; the hardware program (ADR 0064) for D6.
 **Relates to:** ADR 0003 (platform manifest), ADR 0044, ADR 0047 (heqk everywhere), ADR 0058 (owner-signed
 configuration), ADR 0074 (signed workload store), ADR 0086 (licensing), ADR 0089 D3/D4.
 
@@ -11,8 +11,8 @@ configuration), ADR 0074 (signed workload store), ADR 0086 (licensing), ADR 0089
 
 heqk already runs on the CM5 with no Linux and serves Mission Control itself **[realized]**. The operator decided
 on 2026-12-24 that there is one system with two capability profiles on one image and build lineage, implemented
-through signed, versioned capability manifests, and that they are addressed one to businesses and one to the
-military. Background and evidence:
+through signed, versioned capability manifests. The operator also decided that `heqk-only` is addressed to both
+military and business customers, on two hardware models. Background and evidence:
 [`../PROFILE_CAPABILITY_MATRIX.md`](../PROFILE_CAPABILITY_MATRIX.md),
 [`RATIFICATION_2026-12-24.md`](RATIFICATION_2026-12-24.md).
 
@@ -40,10 +40,12 @@ A missing, invalid or older manifest gives `heqk-only`. It never prevents boot.
 Each runs at EL0 with a fixed budget in the supervisor table, is never critical, and degrades to "not granted" on
 failure. No new privileged code beyond capability tokens, one ring per service and a raw timestamp read.
 
-### D6 · Addressing **[operator's direction 2026-12-24; reading to confirm]**
-`hookprobe-full` is addressed to businesses. `heqk-only` is addressed to military and government customers. Both
-need a commercial licence (ADR 0086). The split adds no function to either profile: receive-only RF (draft 0091)
-applies to both, and no certification or military-standard claim is made.
+### D6 · Addressing: one profile, two hardware models **[operator's decision 2026-12-24]**
+`heqk-only` is addressed to both military and business customers. The difference between the business model and
+the military model is in the hardware, expressed as a hardware profile in `appliance/` and the capability grants of
+ADR 0003. The software, the build and the release number are the same on both, and no code branches on the model.
+Both need a commercial licence (ADR 0086). Receive-only RF (draft 0091) applies to both, and no certification or
+military-standard claim is made. Who `hookprobe-full` is addressed to is not decided here.
 
 ### D7 · Linux-free and hardware claims stay per platform **[realized: ADR 0047 D4, ADR 0064 D7]**
 Restated only.
@@ -55,7 +57,7 @@ Restated only.
 - A place to refuse features that would make `heqk-only` depend on them.
 
 ## Open items (for the operator)
-1. Confirm D6 as read.
+1. Who `hookprobe-full` is addressed to.
 2. Where the line of D2 is drawn for the packet filter and self-protection.
 3. One image switched by manifest, or two feature lists of one lineage. The shipping image has about 34 KiB of
    room in the boot loader's window, so this needs a measurement first.
