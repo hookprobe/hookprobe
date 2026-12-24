@@ -24,6 +24,7 @@
 //! - `fetched`: what `pull` last wrote, as the table's lines: it only saves fetching a file the folder still holds.
 //! - `pending`: an upload the node has begun and no run has seen end, with that one object's key, so that the
 //!   next run takes it up again. One at a time, readable by its owner alone.
+//! - `fetching`: how many chunks of a download that stopped are whole in the folder's side file.
 //!
 //! What it does not do: it removes an object only when told to by name ([`remove`]), never because a file is
 //! missing from the folder; it does not take up a transfer that stopped (a file is
@@ -624,6 +625,48 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     Ok(done)
 }
 
+/// A download that stopped: the chunks of one generation of one object that are whole in the side file, in
+/// the clear. The state's `fetching`, written after every whole chunk.
+#[derive(Clone, Copy)]
+struct Fetching {
+    object: u32,
+    generation: u64,
+    chunks: u16,
+    bytes: u64,
+    /// The length of the first chunk; every chunk but an object's last has it.
+    first: u64,
+}
+
+fn fetching(state: &Path) -> Option<Fetching> {
+    let text = std::fs::read_to_string(state.join("fetching")).ok()?;
+    let mut f = text.trim_end().split('\t');
+    Some(Fetching { object: f.next()?.parse().ok()?, generation: f.next()?.parse().ok()?, chunks: f.next()?.parse().ok()?, bytes: f.next()?.parse().ok()?, first: f.next()?.parse().ok()? })
+}
+
+fn save_fetching(state: &Path, a: &Fetching) -> Result<(), String> {
+    replace(&state.join("fetching"), format!("{}\t{}\t{}\t{}\t{}\n", a.object, a.generation, a.chunks, a.bytes, a.first).as_bytes())
+}
+
+/// The side file as a download that stopped left it: cut to the whole chunks, each given to the opening as held.
+/// The object is still checked as a whole at the end, so a side file that is not those chunks ends in a refusal.
+fn take_up(partial: &Path, a: &Fetching, opening: &mut Opening, hash: &mut Sha256) -> Result<std::fs::File, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let io = |e: std::io::Error| format!("{}: {e}", partial.display());
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(partial).map_err(io)?;
+    f.set_len(a.bytes).map_err(io)?;
+    let (mut left, mut piece) = (a.bytes, vec![]);
+    for i in 0..a.chunks {
+        let len = if i + 1 < a.chunks { a.first.min(left) } else { left };
+        piece.resize(usize::try_from(len).map_err(|_| "a chunk too long")?, 0);
+        f.read_exact(&mut piece).map_err(io)?;
+        opening.held(i, &piece).map_err(|_| "the chunks held are not this object's")?;
+        hash.update(&piece);
+        left -= len;
+    }
+    f.seek(SeekFrom::End(0)).map_err(io)?;
+    Ok(f)
+}
+
 /// What [`pull`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pulled {
@@ -632,6 +675,8 @@ pub struct Pulled {
     pub files: Vec<(String, u32, u64, u64)>,
     /// Objects not written, and why.
     pub refused: Vec<(u32, String)>,
+    /// Of the written: downloads an earlier run had begun and this one took up again.
+    pub resumed: usize,
     /// Objects not fetched: the folder holds the file this state last fetched, at the generation the index holds.
     pub same: usize,
 }
@@ -686,58 +731,90 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 continue;
             }
         }
-        let mut hash = Sha256::new();
-        // An older generation than the index holds is refused by the download itself.
-        let mut download = Download::new(client, object, cfg.window).at_least(held);
-        let mut state: Option<(Opening, String, u64, u64)> = None;
-        let mut file = None;
-        let (mut written, mut tries) = (0u64, 0);
-        chunk.clear();
-        let result: Result<(), String> = loop {
-            let s = match download.next(&mut msg) {
-                Ok(Some(s)) => s,
-                Ok(None) => break Ok(()),
-                Err(e) => break Err(why("not fetched", e)),
-            };
-            let (message, total) = ask(shell, &msg[..s.msg], &[])?;
-            let (answer, data) = shell.answer[..total].split_at(message);
-            match download.answer(answer, data) {
-                Ok(Got::Info { generation, manifest, .. }) => {
-                    let mut stored = manifest.to_vec();
-                    let place = Place { namespace: cfg.namespace, object, generation };
-                    let Ok((opening, m)) = Opening::new(&namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
-                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
-                    state = Some((opening, name.to_string(), generation, len));
-                    file = Some(std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?);
-                }
-                Ok(Got::Part { index: i, last, .. }) => {
-                    chunk.extend_from_slice(data);
-                    if last {
-                        let (Some((opening, ..)), Some(f)) = (state.as_mut(), file.as_mut()) else { break Err("a chunk before the record".into()) };
-                        let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
-                        f.write_all(plain).map_err(|e| format!("{}: {e}", partial.display()))?;
-                        hash.update(plain);
-                        written += plain.len() as u64;
-                        chunk.clear();
+        // A download that stopped is taken up where its side file ends, if the object is still that generation.
+        let mut from = fetching(cfg.state).filter(|a| a.object == object && a.chunks > 0 && std::fs::metadata(&partial).is_ok_and(|m| m.is_file() && m.len() >= a.bytes));
+        let (whole, hash, resumed) = loop {
+            let mut hash = Sha256::new();
+            // An older generation than the index holds is refused by the download itself.
+            let mut download = match &from {
+                Some(a) => Download::resume(client, object, cfg.window, a.generation, a.chunks),
+                None => Download::new(client, object, cfg.window),
+            }
+            .at_least(held);
+            let mut state: Option<(Opening, String, u64, u64)> = None;
+            let mut file = None;
+            let (mut written, mut tries) = (0u64, 0);
+            let mut at = Fetching { object, generation: 0, chunks: 0, bytes: 0, first: 0 };
+            chunk.clear();
+            let result: Result<(), String> = loop {
+                let s = match download.next(&mut msg) {
+                    Ok(Some(s)) => s,
+                    Ok(None) => break Ok(()),
+                    Err(e) => break Err(why("not fetched", e)),
+                };
+                // A run that ends here, on a link that is down, leaves the side file and `fetching`.
+                let (message, total) = ask(shell, &msg[..s.msg], &[])?;
+                let (answer, data) = shell.answer[..total].split_at(message);
+                match download.answer(answer, data) {
+                    Ok(Got::Info { generation, manifest, .. }) => {
+                        let mut stored = manifest.to_vec();
+                        let place = Place { namespace: cfg.namespace, object, generation };
+                        let Ok((mut opening, m)) = Opening::new(&namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
+                        let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                        at.generation = generation;
+                        file = Some(match &from {
+                            Some(a) => match take_up(&partial, a, &mut opening, &mut hash) {
+                                Ok(f) => {
+                                    (written, at) = (a.bytes, *a);
+                                    f
+                                }
+                                Err(e) => break Err(e),
+                            },
+                            None => std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?,
+                        });
+                        state = Some((opening, name.to_string(), generation, len));
                     }
+                    Ok(Got::Part { index: i, last, .. }) => {
+                        chunk.extend_from_slice(data);
+                        if last {
+                            let (Some((opening, ..)), Some(f)) = (state.as_mut(), file.as_mut()) else { break Err("a chunk before the record".into()) };
+                            let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
+                            f.write_all(plain).and_then(|()| f.sync_data()).map_err(|e| format!("{}: {e}", partial.display()))?;
+                            hash.update(plain);
+                            written += plain.len() as u64;
+                            // The chunk is on the disk before the state says so.
+                            at = Fetching { chunks: i + 1, bytes: written, first: if i == 0 { plain.len() as u64 } else { at.first }, ..at };
+                            save_fetching(cfg.state, &at)?;
+                            chunk.clear();
+                        }
+                    }
+                    Err(e) if again(&e, &mut tries) => {}
+                    Err(hsp_client::Error::Stale { known, answered }) => break Err(format!("the node answers generation {answered}, and this device holds {known}: an older version. Not written")),
+                    Err(e) => break Err(why("not fetched", e)),
                 }
-                Err(e) if again(&e, &mut tries) => {}
-                Err(hsp_client::Error::Stale { known, answered }) => break Err(format!("the node answers generation {answered}, and this device holds {known}: an older version. Not written")),
-                Err(e) => break Err(why("not fetched", e)),
+            };
+            client = download.client();
+            let whole = result.and_then(|()| {
+                let (opening, name, generation, len) = state.ok_or("no record")?;
+                opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
+                if written != len {
+                    return Err(format!("{written} bytes, and its manifest says {len}"));
+                }
+                let path = target(to, &name)?;
+                let f = file.take().ok_or("no file")?;
+                f.sync_all().and_then(|()| std::fs::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok((name, object, generation, len))
+            });
+            if from.is_some() && whole.is_err() {
+                // The object was written meanwhile, or the side file is not its chunks: once more from the start.
+                from = None;
+                let _ = std::fs::remove_file(&partial);
+                continue;
             }
+            break (whole, hash, from.is_some());
         };
-        client = download.client();
-        let whole = result.and_then(|()| {
-            let (opening, name, generation, len) = state.ok_or("no record")?;
-            opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
-            if written != len {
-                return Err(format!("{written} bytes, and its manifest says {len}"));
-            }
-            let path = target(to, &name)?;
-            let f = file.take().ok_or("no file")?;
-            f.sync_all().and_then(|()| std::fs::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok((name, object, generation, len))
-        });
+        // Written or refused: nothing is left to take up. (A run that the link ended has returned above.)
+        let _ = std::fs::remove_file(cfg.state.join("fetching"));
         match whole {
             Ok(f) => {
                 // One row a name and one an object: the row of what this object or this name was before goes.
@@ -745,6 +822,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 fetched.insert(f.0.clone(), Row { object, generation: f.2, sha: hash.finalize().into() });
                 save_table(cfg.state, "fetched", &fetched)?;
                 done.files.push(f);
+                done.resumed += usize::from(resumed);
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&partial);
