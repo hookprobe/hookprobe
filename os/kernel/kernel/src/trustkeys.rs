@@ -2,6 +2,11 @@
 //! The slots for the dedicated verification keys of release gates TC-08 (signed EL0 workloads, HQW1 kind 1;
 //! ADR 0074's "vendor root") and TC-09 (signed models, HQMSIG1).
 //!
+//! **The committed keys apply to CM5 builds only.** A QEMU build reads both slots as empty whatever is committed
+//! here: its test packages are signed with the dev boot pair, and a filled slot would refuse them (found in review
+//! of #2820). So QEMU never exercises the committed keys; a CM5 image does, and the real keys need one check on
+//! metal when they are put in (a package signed with the new key admitted, one under the boot root refused).
+//!
 //! **Today both slots are empty**, and a signature is verified under the boot trust root, as before this file
 //! (interim, operator decision 2026-11-30). To put a key in, the operator replaces `None` by
 //! `Some(Pair { ed: [..32 bytes..], slh: [..32 bytes..] })`: the two public keys `heqk-sign keygen <keydir>` writes
@@ -15,8 +20,12 @@
 //! The signed digest and the SLH-DSA context are unchanged (`HQ-workload-v1` / `HQ-model-v1` digests keep the
 //! signatures of one use from being accepted for another, as they do under one key).
 //!
-//! `[P-trust-slot]` (QEMU) proves the slot's logic with the dev boot pair standing in for a dedicated key. It does
-//! not prove that a real key is in place: `line()` says at boot which key each use verifies under.
+//! `[P-trust-slot]` (QEMU) proves the slot's logic with the dev boot pair standing in for a dedicated key, and
+//! reports whether the committed slots are empty or filled. It does not prove that a real key works: `line()` says
+//! at boot which key each use verifies under in this build.
+//!
+//! Decided by the operator 2026-12-24 (recorded on #2820): a filled slot refuses boot-root packages at once, with no
+//! time in which both keys are accepted; workloads and models keep the boot SLH-DSA context.
 
 use fips205::slh_dsa_sha2_128s;
 use fips205::traits::{SerDes, Verifier};
@@ -51,6 +60,11 @@ fn slot(u: Use) -> Option<Pair> {
             return Some(p);
         }
     }
+    committed(u).filter(|_| cfg!(feature = "cm5")) // a QEMU build's packages are signed with the dev boot pair
+}
+
+/// The key committed for `u`, in any build (`slot` applies it on the CM5 only).
+pub fn committed(u: Use) -> Option<Pair> {
     match u {
         Use::Workload => WORKLOAD,
         Use::Model => MODEL,
@@ -75,7 +89,11 @@ pub fn verify(u: Use, digest: &[u8; 32], ed: &[u8; 64], pq: &[u8; boot_abi::SLHD
 
 /// One boot line: which key each use verifies under.
 pub fn line() {
-    let t = |u| if dedicated(u) { "its own key" } else { "the boot trust root (interim)" };
+    let t = |u| match (dedicated(u), committed(u).is_some()) {
+        (true, _) => "its own key",
+        (false, false) => "the boot trust root (interim)",
+        (false, true) => "the boot trust root (a key is committed; it applies to CM5 builds only)",
+    };
     kprint!(" [TRUST] signed workloads (kind 1) verify under {} (TC-08); signed models under {} (TC-09)\n", t(Use::Workload), t(Use::Model));
 }
 
