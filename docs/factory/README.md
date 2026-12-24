@@ -785,7 +785,7 @@ copy step changed too.
   2026-12-13; an earlier note here said none existed). The author runs with its type's `max_turns`
   (docs-fix: 25) and the reviewer with 1; `tools/factory/agentstream.py` reads the author's
   `--output-format stream-json` and stops it with SIGTERM (then SIGKILL) past its type's `max_tool_calls`
-  (docs-fix: 60). The heal agent gets 40 turns and 150 tool calls (`tools/ci/heal/heal.py`). A run at either
+  (docs-fix: 60). The heal agent gets 60 turns and 150 tool calls (`tools/ci/heal/heal.py`). A run at either
   limit ends `blocked` (heal: `stopped_at_limit`) with nothing kept. The exit code of a run at its turn limit
   is not documented (a local real-CLI check saw exit 1), so the harness decides on the result's subtype,
   `error_max_turns`.

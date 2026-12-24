@@ -98,7 +98,9 @@ GATEWAY_VARIABLES = ("FACTORY_MODEL_BASE_URL", "FACTORY_MODEL")   # the gateway'
 # The heal agent's run limits (ADR 0085 D6). A heal run reads code, runs cargo and the gates, and edits: more
 # room than a docs-fix author (25 turns, 60 tool calls), still far below an unbounded run. The attempt budget
 # caps how many runs; --max-budget-usd caps the spend of one; these cap its length.
-HEAL_MAX_TURNS = 40
+# 60, not 40: a replay of a real npm advisory fix (2026-12-24) took 24 and then 32 turns, and a run stopped at the
+# limit keeps nothing and still counts as an attempt. The spend cap per attempt is unchanged.
+HEAL_MAX_TURNS = 60
 HEAL_MAX_TOOL_CALLS = 150
 STOP_GRACE = 10.0                      # seconds between SIGTERM and SIGKILL when the agent is stopped
 
@@ -244,6 +246,7 @@ def gateway_config(env=None):
 
 NPM_TOOLS = ("Bash(npm audit:*),Bash(npm ls:*),Bash(npm view:*),Bash(npm explain:*),"
              "Bash(npm install --package-lock-only --ignore-scripts:*)")
+NO_CHANGE_SAID_MAX = 1200   # characters of the agent's last output kept as the reason for "no change"
 REPORT_WHY_MAX = 1500   # characters of an attempt's reason written to report.md
 
 
@@ -289,6 +292,8 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
         # Without an API key, the token of a Claude subscription (CLAUDE_CODE_OAUTH_TOKEN) is the one credential.
         if not gw["on"]:
             env.update(direct_credential(on_request=os.environ.get("HEAL_USE_API_KEY") == "1"))
+        if GATEWAY is not None:
+            env.update(GATEWAY.retry_env())   # a refused request is re-sent twice, not ten times
         for k in ("CLAUDE_CONFIG_DIR",):   # where the local login lives, if relocated
             if os.environ.get(k):
                 env[k] = os.environ[k]
@@ -470,7 +475,10 @@ def autofix(decision, log_text, args, state, outdir):
         return res
     sh(GIT + ["add", "-A"], cwd=wt, check=True)
     if sh(GIT + ["diff", "--cached", "--quiet"], cwd=wt).returncode == 0:
-        res.update(status="no_change", detail="agent made no change")
+        # What the agent said last is the only reason there is when it wrote no AUTOFIX-BLOCKED.md (it passed
+        # leaked() above). Without it the report read "agent made no change" and nothing else.
+        said = " ".join((agent_out or "").split())[-NO_CHANGE_SAID_MAX:]
+        res.update(status="no_change", detail="agent made no change" + (f". Its last output: {said}" if said else ""))
         return res
     msg = f"autofix({decision['category']}): heal {decision['gate']} [{sig}]\n\n{notes}\n\nGenerated-by: tools/ci/heal (ADR 0063)"
     sh(GIT + ["-c", f"user.name={AUTOFIX_NAME}", "-c", f"user.email={AUTOFIX_EMAIL}",
