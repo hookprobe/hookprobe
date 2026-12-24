@@ -1,6 +1,6 @@
 # appliance/nanopi-m5 — FriendlyElec NanoPi M5 (RK3576), Rockchip bench board
 
-**Status: bench only. Ordered, arrives 21 December 2026 (amazon.de ETA). No heqk port yet.** Its role was decided in
+**Status: bench only. Arrived 2026-12-10: microSD only (no UFS module), serial adapter on order. No heqk port yet.** Its role was decided in
 [ADR 0064 A1](../../docs/adr/0064-hookprobe-hardware-program.md) (operator, 2026-11-26): an early Rockchip bench
 before H2. It does not replace ADR 0064 D3's RK3588 intermediate board, and it is never a product target. **Until H0:**
 bench tooling, research and the `m5probe` bring-up probe only. The heqk port (H1 and the drivers) waits for H0.
@@ -12,6 +12,8 @@ This page is only how HookProbe OS sees the board. Facts and procedures:
 | Decisions, options, driver delta | [`heqk-nanopi-m5-rk3576-investigation-2026-11-26.md`](../../docs/design/heqk-nanopi-m5-rk3576-investigation-2026-11-26.md) |
 | Register map, wiring, boot chain, per-IP driver facts | [`heqk-nanopi-m5-hw-datapack-2026-11-26.md`](../../docs/design/heqk-nanopi-m5-hw-datapack-2026-11-26.md) |
 | Vendor firmware facts (loader/BL31 versions, reboot-to-maskrom, vendor DT) | [`heqk-nanopi-m5-vendor-firmware-findings-2026-11-26.md`](../../docs/design/heqk-nanopi-m5-vendor-firmware-findings-2026-11-26.md) |
+| USB maskrom boot + flashing (the CM5 `rpiboot` equivalent, open tools only) | [`heqk-nanopi-m5-maskrom-usb-2026-12-13.md`](../../docs/design/heqk-nanopi-m5-maskrom-usb-2026-12-13.md), [`tools/diagnostics/m5-usb-flash.sh`](../../tools/diagnostics/m5-usb-flash.sh) |
+| Stock microSD image from the vendor's partition set (no vendor binary) | [`tools/diagnostics/m5-make-stock-sd.py`](../../tools/diagnostics/m5-make-stock-sd.py) |
 | Bench: relays, serial, flashing, netboot, day-one checks | [`heqk-nanopi-m5-bench-runbook-2026-11-26.md`](../../docs/design/heqk-nanopi-m5-bench-runbook-2026-11-26.md) |
 | First-stage firmware (pinned U-Boot + TF-A + rkbin DDR) | [`tools/build/m5-firmware-build.sh`](../../tools/build/m5-firmware-build.sh) |
 | Bring-up probe (booti payload, day one) | [`os/kernel/m5probe/`](../../os/kernel/m5probe/), [`tools/diagnostics/m5-probe-build.sh`](../../tools/diagnostics/m5-probe-build.sh) |
@@ -27,7 +29,9 @@ This page is only how HookProbe OS sees the board. Facts and procedures:
 | M.2 E-key 2230 | SDIO (DW-MSHC, 1.8 V) + UART5 (BT) only: **no PCIe, no USB** | DW-MSHC host under the existing SDIO/CYW stack | Wi-Fi (receive-only WIDS / AP) with a BCM43456-class module |
 | Debug header J1 | UART0 (DW-APB), 1 500 000 8N1 | DW-APB console (new; `bt.rs` is the MMIO 16550 template) | console |
 | UFS socket · microSD · 16 MiB SPI-NOR | UFS 2.0 host · DW-MSHC · FSPI1 | later · DW-MSHC · none (U-Boot owns it) | heqk A/B slots (UFS) · recovery · first stage |
-| USB-A ×2 | DWC3 (DRD0 = OTG/maskrom, DRD1 = host) | xHCI (planned, radio plan M1) | maskrom/rockusb on the bench |
+| USB-A, upper socket | DWC3 DRD0 (OTG: `USB2/3_OTG0`, VBUS detect), schematic p19 | none for the bench (U-Boot's gadget) | **maskrom and U-Boot mass storage** (A-A cable to the bench host) |
+| USB-A, lower socket | DWC3 DRD1 (host: `USB2/3_HOST1`) | xHCI (planned, radio plan M1) | USB devices |
+| USB-C | VBUS + CC only (FUSB302 PD), **no USB data lines**, schematic p16 | none | **power only**: PD 9/20 V or plain DC 6–20 V |
 
 ## Capabilities the board would grant (once each driver passes its metal gate)
 
