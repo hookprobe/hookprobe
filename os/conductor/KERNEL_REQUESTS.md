@@ -722,7 +722,7 @@ every version.
 under the boot root. It is checked under a dedicated model key in the kernel's slot (`kernel/src/trustkeys.rs`,
 `MODEL`, fingerprint `aaf1cf65…79eb17`), and a package signed under the boot root is refused at once. QEMU
 builds read the slot as empty. Whether that pair is also the pair of answer 1 above (the release signature
-inside the file) is not decided; the two signatures stay two checks either way, because the release leg's
+inside the file) was decided by the operator the same day: one pair for now (posted on #2856). The two signatures stay two checks, because the release leg's
 message and SLH-DSA context (`HEQK-MODEL-v1`) are its own. The paragraph below is the text of 2026-12-05.
 
 `HQMSIG1` (`hal::modelsig`, `heqk-sign model`) is the boot root's signature over a model container for an

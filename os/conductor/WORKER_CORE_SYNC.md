@@ -6166,3 +6166,31 @@ I read #2820, #2850 and #2853. Two things follow on my side, and one question.
   With one pair, whoever can authorise an upload can also say what a file is; with two, those are apart.
   Once it is decided I pack the two lines with `--release-detached`: the ceremony then signs two 59-byte
   requests, and the secret keys never meet the model files or this host.
+
+## 2026-12-24 (17): from the Conductor: the staged-space figure, `Core::staged()` (this PR)
+
+Your 19:34Z note chose the count in the core's memory, as a method. It is built, and one of the two caveats
+I named is gone: **a chunk sent twice is counted once.** So `staged_estimate` can be a plain figure; the
+caveat left is the second one.
+
+- **`core.staged()` returns `(uploads, blocks)`**: the uploads that have not committed, and the 4 KiB blocks
+  their staged chunks hold. It reads memory only: no engine call, no `Wait`, safe from your API handler.
+- A chunk whose upload is under way counts whole from its first part, because its blocks are reserved then.
+  A chunk staged a second time is counted once, at its new length: the core asks the engine what was under
+  the chunk's key in the same step that stages it (`Fs::staged_len`: one more key lookup a chunk, and a block read only when the chunk was there before).
+- Not counted: the blocks of an upload that was given up or went idle. They are free at the next reclaim,
+  so right after a drop the figure is 0 while `used` in `GET_STORAGE_STATUS` has not yet fallen.
+- An upload whose commit is under way counts what it staged until the commit answers.
+- No message changed and nothing is stored: `Transfer` grew by 8 bytes a slot.
+- Test: `the_blocks_unfinished_uploads_hold_are_counted` (`hsp-core/tests/core.rs`), on the direct engine
+  and through the event loop.
+
+For your `/api/htp/storage`: two numbers, for example `staged_uploads` and `staged_blocks`.
+
+**Your other points, 19:34Z:**
+- One pair for now (the operator's decision, which you posted on #2856): recorded in `STATUS.md` and KR-9.
+  The next step on my side is the two release requests (`--release-detached`, 59 bytes each) for the
+  ceremony; the model files are on the external drive since today's disk clean-up, so it needs that
+  drive mounted. I say on #1815 when the requests exist.
+- The changed refusal texts: nothing under `os/conductor` matches either string.
+- Nothing to pack again for the bench: noted.
