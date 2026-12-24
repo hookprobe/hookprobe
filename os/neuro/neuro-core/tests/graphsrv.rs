@@ -5,6 +5,7 @@
 
 use neuro_core::graphsrv::*;
 use neuro_core::graphtab::*;
+use neuro_core::labeltab::*;
 use neuro_core::splitmix64;
 use std::sync::Mutex;
 
@@ -269,6 +270,69 @@ fn said_and_joined_names_are_two_edges_with_two_classes() {
     assert!(s.tab.edges().filter(|e| e.kind != Kind::Answered).all(|e| e.class == CLASS_OBSERVED));
 }
 
+/// ADR 0089 D6: the owner's judgement and the outcomes, through the wire format.
+#[test]
+fn labels_and_outcomes_are_stored_with_their_class_and_no_text() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let list = |s: &mut Small, skip: u32| {
+        let (st, o) = cmd(s, CMD_LABELS, &skip.to_le_bytes());
+        assert_eq!(st, ST_OK);
+        let h: Vec<u32> = o[..LABELS_HDR].chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        (h, o[LABELS_HDR..].chunks(LABEL_REC).map(|r| decode_label(r).unwrap()).collect::<Vec<_>>())
+    };
+    assert_eq!(list(s, 0), (vec![0; 6], vec![]));
+    assert_eq!(cmd(s, CMD_OUTCOME, &encode_outcome(W_HELD, 77, 100)).0, ST_OK);
+    assert_eq!(cmd(s, CMD_LABEL, &encode_label(T_DETECTION, 77, V_WRONG, R_OWN_DEVICE, 101)).0, ST_OK);
+    assert_eq!(cmd(s, CMD_OUTCOME, &encode_outcome(W_RETURNED, 77, 102)).0, ST_OK);
+    assert_eq!(cmd(s, CMD_OUTCOME, &encode_outcome(W_RESTORED, 77, 103)).0, ST_OK);
+    assert_eq!(cmd(s, CMD_LABEL, &encode_label(T_DETECTION, 77, V_RIGHT, R_REAL_ATTACK, 104)).0, ST_OK); // the owner changed their mind
+    let (h, recs) = list(s, 0);
+    assert_eq!(h, [4, 4, 1, 0, 0, 0]);
+    let got: Vec<_> = recs.iter().map(|(r, c)| (r.what, *c, r.ts, r.verdict, r.reason)).collect();
+    assert_eq!(got, [(W_HELD, CLASS_OBSERVED, 100, 0, 0), (W_LABEL, CLASS_DECLARED, 104, V_RIGHT, R_REAL_ATTACK), (W_RETURNED, CLASS_OBSERVED, 102, 0, 0), (W_RESTORED, CLASS_VERIFIED, 103, 0, 0)]);
+    // the kernel's outcome command cannot write a label, and no byte of a record sets the class
+    assert_eq!(cmd(s, CMD_OUTCOME, &encode_outcome(W_LABEL, 78, 105)).0, ST_BAD_INPUT);
+    let mut l = encode_label(T_DETECTION, 78, V_RIGHT, R_OTHER, 105);
+    l[3] = CLASS_VERIFIED; // the pad byte
+    assert_eq!(cmd(s, CMD_LABEL, &l).0, ST_BAD_INPUT);
+    let mut o = encode_outcome(W_HELD, 78, 105);
+    o[1] = V_RIGHT;
+    assert_eq!(cmd(s, CMD_OUTCOME, &o).0, ST_BAD_INPUT);
+    // off the closed lists; and 16 bytes are all a label is: there is nowhere to put text
+    assert_eq!(cmd(s, CMD_LABEL, &encode_label(T_DETECTION, 78, V_RIGHT, 6, 105)).0, ST_BAD_INPUT);
+    assert_eq!(cmd(s, CMD_LABEL, &[b'x'; 17]).0, ST_BAD_INPUT);
+    let (h, recs) = list(s, 0);
+    assert_eq!((h, recs.len()), (vec![4, 4, 1, 0, 4, 0], 4));
+    // the events path knows nothing of labels, and the graph's sweep does not age them
+    assert_eq!(cmd(s, CMD_SWEEP, &(104 + 30 * 86_400u32).to_le_bytes()).0, ST_OK);
+    assert_eq!(list(s, 0).1.len(), 4);
+    assert_eq!(stats(s).edges, 0);
+    // paged, and more than the table holds
+    assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
+    assert_eq!(list(s, 0), (vec![0; 6], vec![]));
+    for i in 0..600u64 {
+        assert_eq!(cmd(s, CMD_LABEL, &encode_label(T_INCIDENT, i + 1, V_UNSURE, R_OTHER, i as u32)).0, ST_OK);
+    }
+    let (mut skip, mut all) = (0u32, Vec::new());
+    loop {
+        let mut out = vec![0u8; LABELS_HDR + 50 * LABEL_REC + 7];
+        let (st, n) = s.run(P, CMD_LABELS, &skip.to_le_bytes(), &mut out);
+        assert_eq!((st, (n - LABELS_HDR) % LABEL_REC), (ST_OK, 0));
+        all.extend(out[LABELS_HDR..n].chunks(LABEL_REC).map(|r| decode_label(r).unwrap().0.target));
+        let (total, next) = (u32::from_le_bytes(out[0..4].try_into().unwrap()), u32::from_le_bytes(out[4..8].try_into().unwrap()));
+        assert_eq!(total as usize, LABELS);
+        if next == total {
+            break;
+        }
+        skip = next;
+    }
+    all.sort();
+    assert_eq!(all, (89..=600).collect::<Vec<u64>>()); // the 88 least recent gave way
+    assert_eq!(list(s, 9999), (vec![512, 512, 0, 88, 0, 0], vec![]));
+}
+
 /// ADR 0089 D2 rule 1 and D10's last gate: a writer with only the `Inferred` capability cannot write another
 /// class. The class is the command's, so no byte of a record can claim one.
 #[test]
@@ -358,7 +422,10 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     }
     assert_eq!(cmd(s, 0, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[]).0, ST_OK); // an empty batch, as CMD_EVENTS
-    assert_eq!(cmd(s, 9, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, 12, &[]).0, ST_BAD_CMD);
+    for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS] {
+        assert_eq!(cmd(s, c, &[0; 3]), (ST_BAD_INPUT, vec![]), "command {c}");
+    }
     assert_eq!(cmd(s, 99, &[]).0, ST_BAD_CMD);
     // an OUT too small for a fixed reply
     for (c, inb, need) in [(CMD_WALK, &[0u8; 8][..], WALK_HDR), (CMD_DEVICE, &[0u8][..], DEVICE_LEN), (CMD_STATS, &[][..], STATS_LEN), (CMD_INFO, &[][..], INFO_LEN)] {

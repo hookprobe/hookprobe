@@ -251,6 +251,7 @@ closes when A2 is accepted and the primary recording has been run against it.
 1. **Accept, amend or reject** D1 to D10.
 2. **The budget (D5).** 1 MiB and a seven-day target, or other numbers to measure against.
 3. **Label reasons (D6).** The closed list, and whether "other" is enough without text.
+   **Decided (operator, 2026-12-24): the list as written, "other" with no text.** See Amendment A3.
 4. **D3FEND's names (D1).** The ontology's repository is under the MIT License, copyright The MITRE
    Corporation, and the intel-data register lists it as open. Its README also says use of the knowledge
    graph and website is subject to MITRE's Terms of Use and that the name and logo are trademarks; those
@@ -432,7 +433,7 @@ a finding about the network, not a silent gap.
    - **Made-up sources, 224 device slots scanning:** the node table fills (15,150 addresses). **A device
      that arrives afterwards stores nothing** (190 of 190 refused) until the window frees nodes. The table
      cannot tell a real station from a made-up one: the defence is in the feed, which must give a device
-     slot only to a real station. **Open, HomePods:** how a slot is given on a wired port.
+     slot only to a real station. **Answered (HomePods, 2026-12-24, #2664):** today a slot is made only from a data frame the Wi-Fi firmware hands up, so it needs an associated station; no path gives a made-up source address a slot. Wired clients are not in the feed at all. **Condition on adding the wired port:** a wired device gets a slot only once it holds a lease or a neighbour binding, never on its first frame.
    - **One device saying a new name on every connection (1,000,000 names):** it takes every free name
      place (848; its quota is 1,024 of the cap of 2,048). **New names from any device are then refused**
      for as long as it keeps them fresh; connections are still stored (a newcomer keeps 150 of 190 edges).
@@ -468,6 +469,56 @@ a finding about the network, not a silent gap.
      earlier difference is not reproduced. The tap costs 296 ns a frame from a station and 55 ns to one.
    - Limits: one client, one flow, 10 s runs; the receiving host was busy during boots 6 to 12, so the
      second day's loss figures are an upper bound. **Closed for one client. Many clients at once stays open.**
+
+## Amendment A3 — D6: the learning record (list accepted 2026-12-24; on the host, in no image)
+
+**Decided by the operator, 2026-12-24:** the reasons are the closed list D6 named, and "other" carries no
+text. The rest of this amendment is how that is stored; it is built and tested on the host and waits for
+the kernel's side.
+
+### A3.1 · The record
+
+`neuro_core::labeltab`, held by the graph server beside the graph tables. **512 records of 16 bytes, 8 KiB.**
+
+| Field | Bytes | Values |
+|---|---|---|
+| target | 8 | an id the kernel chooses; the server never learns what it names |
+| time | 4 | seconds, the kernel's clock |
+| target kind | 1 | detection, incident, identity |
+| what | 1 | label · held · returned · restored |
+| verdict | 1 | right · wrong · unsure (a label only) |
+| reason | 1 | my own device · expected service · test traffic · really an attack · other (a label only) |
+
+**A record holds numbers only.** There is no field text could go in, and a label of any other length than
+16 bytes is refused.
+
+### A3.2 · Rules
+
+1. **The class follows from the command, never from a byte** (D2 rule 1). `CMD_LABEL` writes `Declared` and
+   is reached only by the owner's capability: the kernel sends it from the owner's authenticated route
+   (ADR 0053: session, CSRF token, audit ring) and from nowhere else. `CMD_OUTCOME` is the kernel's: `held`
+   and `returned` are `Observed`, `restored` is `Verified`. The outcome command cannot write a label.
+2. **One record per (target kind, target, what).** A second label for a target replaces the first and is
+   counted; the label and the outcomes of one detection sit beside each other. This is not promotion
+   (D2 rule 2): a label never becomes an outcome or changes class.
+3. **Not aged by the 7-day window.** Labels and outcomes are what a later improvement is measured against
+   (ADR 0014). A full table gives up its least recent record and counts it.
+4. **Nothing reads a label to decide.** No alert, verdict or score changes because a label exists. Nothing
+   on the device trains on them (D6).
+
+### A3.3 · What is built, and what is not
+
+- **Built, host only** (wire format 0.7): `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS` (paged, each record with
+  its class). Tests: the table against a plain list over 100,000 random writes; through the wire format,
+  the classes, the refusals (off-list values, a pad byte used to claim a class, an outcome trying to be a
+  label, 17 bytes), paging, and 600 labels into 512 places. The EL0 server builds for the CM5 target.
+- **The budget:** 8 KiB more in the server's state (about 907 KiB of its 1 MiB image window). Inside
+  Amendment A2's 1,152 KiB.
+- **Not built, HomePods':** the owner's route that sends `CMD_LABEL` (and only it), the places that send
+  `CMD_OUTCOME`, the ids for detections and incidents, and the route Mission Control reads.
+- **Not built, open:** keeping the record across a restart (D5: the skeleton on the data volume), and the
+  export the owner starts. Until the first exists a restart of the server forgets the labels.
+- **Not built, Mission Control:** the control an owner uses. Five reasons and three verdicts; no text box.
 
 ## State of the work against D10's gates (2026-12-20)
 
