@@ -536,6 +536,7 @@ dependencies = [
  "conductor-engine-entry",
  "conductor-worker",
  "ed25519-compact",
+ "fips205",
  "hal",
  "hsp-link",
  "hsp-wire",
