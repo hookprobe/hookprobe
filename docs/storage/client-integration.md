@@ -294,9 +294,14 @@ node. A client shell uses the platform's own interfaces because the system loads
   - `pull` keeps what it wrote (object, generation, the file's hash) and leaves an object out when the
     index holds the same generation and the file in the folder still has that hash. A file changed or
     deleted in the folder is fetched again. The listing is still taken and checked on every run.
-  - What it leaves out: the namespace key is a file (key distribution is not built), a stopped transfer is
-    begun again under a new key, and two devices can pick the same number for a new object (the second
-    is refused).
+  - An upload that a run did not see end (the link went down, the program was stopped) is taken up again
+    by the next `push` (`Upload::resume`): the node says which chunks it lacks and only those are sent.
+    The state keeps what that needs in `pending`, with that one object's key, readable by its owner
+    alone. It is used only if the file has the same hash and length and the chunk size is the same;
+    otherwise, and if the node no longer has the transfer, the file goes up whole under a new key. One
+    upload is kept at a time. A download that stops is begun again.
+  - What it leaves out: the namespace key is a file (key distribution is not built), and two devices can
+    pick the same number for a new object (the second is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
 - No platform shell exists. The platform decisions that block one are unchanged.
 

@@ -22,6 +22,8 @@
 //! - `highest`: the highest object number this state has used, so the number of a removed object is not given
 //!   to a new one (another device would see the new object as an older version of the old one).
 //! - `fetched`: what `pull` last wrote, as the table's lines: it only saves fetching a file the folder still holds.
+//! - `pending`: an upload the node has begun and no run has seen end, with that one object's key, so that the
+//!   next run takes it up again. One at a time, readable by its owner alone.
 //!
 //! What it does not do: it removes an object only when told to by name ([`remove`]), never because a file is
 //! missing from the folder; it does not take up a transfer that stopped (a file is
@@ -379,6 +381,66 @@ fn files(folder: &Path, under: &str, out: &mut Vec<(String, PathBuf)>, skipped: 
     Ok(())
 }
 
+/// An upload the node has begun and this state has not seen end: what takes it up again. One at a time; the
+/// file is the state's `pending`, readable by its owner alone, because it holds that one object's key.
+#[derive(Clone)]
+struct Pending {
+    name: String,
+    object: u32,
+    base: u64,
+    /// The chunk size and the file it was begun for: any other, and the upload begins anew under a new key.
+    chunk: usize,
+    len: u64,
+    sha: [u8; 32],
+    key: [u8; 32],
+    salt: [u8; 32],
+    transfer: u64,
+    token: Vec<u8>,
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    s.len().is_multiple_of(2).then(|| (0..s.len() / 2).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect())?
+}
+
+fn pending(state: &Path) -> Option<Pending> {
+    let text = std::fs::read_to_string(state.join("pending")).ok()?;
+    let mut f = text.trim_end_matches('\n').splitn(10, '\t');
+    Some(Pending {
+        object: f.next()?.parse().ok()?,
+        base: f.next()?.parse().ok()?,
+        chunk: f.next()?.parse().ok()?,
+        len: f.next()?.parse().ok()?,
+        sha: unhex32(f.next()?)?,
+        key: unhex32(f.next()?)?,
+        salt: unhex32(f.next()?)?,
+        transfer: f.next()?.parse().ok()?,
+        token: unhex(f.next()?)?,
+        name: f.next()?.to_string(),
+    })
+}
+
+fn save_pending(state: &Path, p: &Pending) -> Result<(), String> {
+    let path = state.join("pending");
+    let new = path.with_extension("new");
+    let _ = std::fs::remove_file(&new);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let text = format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", p.object, p.base, p.chunk, p.len, hex(&p.sha), hex(&p.key), hex(&p.salt), p.transfer, hex(&p.token), p.name);
+    let put = || -> std::io::Result<()> {
+        let mut f = options.open(&new)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&new, &path)
+    };
+    put().map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn forget_pending(state: &Path) {
+    let _ = std::fs::remove_file(state.join("pending"));
+}
+
 /// What [`push`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pushed {
@@ -389,6 +451,8 @@ pub struct Pushed {
     pub same: usize,
     /// Not stored, and why.
     pub skipped: Vec<(String, String)>,
+    /// Of the stored: uploads an earlier run had begun and this one took up again.
+    pub resumed: usize,
 }
 
 /// Store every file of `folder` that is new or changed since it was last stored. `entropy` gives each stored
@@ -405,6 +469,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;
     let mut free = index.known().last().map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0)).max(highest(cfg.state));
+    // An upload an earlier run left unfinished. Its number is taken, whether or not it is taken up again.
+    let mut left = pending(cfg.state);
+    free = free.max(left.as_ref().map_or(0, |p| p.object));
     let (mut msg, mut bulk, mut buf) = (vec![0u8; MSG_MAX], vec![0u8; cfg.window as usize * BLOCK], vec![0u8; sealed_len(cfg.chunk())]);
 
     for (name, path) in list {
@@ -433,73 +500,104 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 }
                 (row.object, held)
             }
+            // A new file whose upload was begun before keeps the number it was begun under.
+            None if left.as_ref().is_some_and(|p| p.name == name && p.base == 0 && index.floor(p.object) == 0) => (left.as_ref().map_or(0, |p| p.object), 0),
             None => {
                 let Some(next) = free.checked_add(1) else { return Err("no object number is left".into()) };
                 free = next;
                 (next, 0)
             }
         };
+        // Taken up again only for the same bytes in the same chunks: a chunk sealed again from other bytes
+        // would put two texts under one key.
+        let mut again_from = left.take_if(|p| p.name == name).filter(|p| (p.object, p.base, p.chunk, p.len, p.sha) == (object, base, cfg.chunk(), len, sha));
         // An empty file is one empty chunk.
         let Ok(chunks) = u16::try_from(len.div_ceil(cfg.chunk() as u64).max(1)) else {
             done.skipped.push((name, "more chunks than an object has: take larger chunks".into()));
             continue;
         };
-        let file = match std::fs::File::open(&path) {
-            Ok(f) => f,
-            Err(e) => {
-                done.skipped.push((name, format!("not read: {e}")));
-                continue;
-            }
-        };
-        // One key for this one content. The file is read a second time as it goes up, a chunk at a time; the
-        // manifest is sealed at the commit over the chunks that were sent, so what is stored always opens.
-        let object_key = Key::new(entropy.fill_32().map_err(|_| "no random numbers")?);
-        let salt = entropy.fill_32().map_err(|_| "no random numbers")?;
         let place = Place { namespace: cfg.namespace, object, generation: base + 1 };
         let plain = manifest_of(&name, len);
-        let failed = std::cell::Cell::new(false);
-        let sealed = std::cell::OnceCell::new();
-        let mut hashes = vec![[0u8; 32]; usize::from(chunks)];
-        let mut source = Sealing::new(Stream { file, len, chunk: cfg.chunk(), failed: &failed }, &object_key, place, chunks, &mut buf);
-        let mut upload = Upload::new(client, object, base, cfg.window, &[], &mut hashes);
-        let (mut tries, mut gave_up) = (0, false);
-        let result = loop {
-            if upload.at_commit() && sealed.get().is_none() && !gave_up {
-                // The last moment to give it up: a file written since the first pass is not committed. Its
-                // transfer is aborted at the node, and the next run stores the file as it then is.
-                let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == len && m.modified().ok() == written);
-                let content = source.content().ok().filter(|_| same && !failed.get());
-                let Some(content) = content else {
-                    upload.give_up();
-                    gave_up = true;
-                    continue;
-                };
-                let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
-                if seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: EPOCH, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).is_err() {
-                    return Err("the manifest does not seal".into());
-                }
-                upload.set_manifest(sealed.get_or_init(|| manifest));
-            }
-            let s = match upload.next(&mut source, &mut msg, &mut bulk) {
-                Ok(s) => s,
-                Err(e) => break Err((!gave_up).then_some(e)),
+        let (result, root, resumed) = loop {
+            let file = match std::fs::File::open(&path) {
+                Ok(f) => f,
+                Err(e) => break (Err(Some(format!("not read: {e}"))), None, false),
             };
-            let (message, _) = ask(shell, &msg[..s.msg], &bulk[..s.bulk])?;
-            match upload.answer(&shell.answer[..message]) {
-                Ok(Sent::Done { generation }) => break Ok(generation),
-                Ok(Sent::More) => {}
-                Err(e) if again(&e, &mut tries) => {}
-                // The upload gives its transfer up in its next requests, and then says why. An answer that
-                // is none leaves it where it is: the same request goes again, a bounded number of times.
-                Err(e) => {
-                    tries += 1;
-                    if tries > 100 {
-                        break Err((!gave_up).then_some(e));
+            // One key for this one content. The file is read a second time as it goes up, a chunk at a time;
+            // the manifest is sealed at the commit over the chunks that were sent, so what is stored always
+            // opens.
+            let (key_bytes, salt) = match &again_from {
+                Some(p) => (p.key, p.salt),
+                None => (entropy.fill_32().map_err(|_| "no random numbers")?, entropy.fill_32().map_err(|_| "no random numbers")?),
+            };
+            let object_key = Key::new(key_bytes);
+            let failed = std::cell::Cell::new(false);
+            let sealed = std::cell::OnceCell::new();
+            let mut hashes = vec![[0u8; 32]; usize::from(chunks)];
+            let mut source = Sealing::new(Stream { file, len, chunk: cfg.chunk(), failed: &failed }, &object_key, place, chunks, &mut buf);
+            let taken_up = again_from.as_ref().and_then(|p| Upload::resume(client, object, base, cfg.window, &[], &mut hashes, p.transfer, &p.token));
+            let resumed = taken_up.is_some();
+            let mut upload = match taken_up {
+                Some(u) => u,
+                None => Upload::new(client, object, base, cfg.window, &[], &mut hashes),
+            };
+            let (mut tries, mut gave_up, mut kept) = (0, false, resumed);
+            let result = loop {
+                if upload.at_commit() && sealed.get().is_none() && !gave_up {
+                    // The last moment to give it up: a file written since the first pass is not committed. Its
+                    // transfer is aborted at the node, and the next run stores the file as it then is.
+                    let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == len && m.modified().ok() == written);
+                    let content = source.content().ok().filter(|_| same && !failed.get());
+                    let Some(content) = content else {
+                        upload.give_up();
+                        gave_up = true;
+                        continue;
+                    };
+                    let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
+                    if seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: EPOCH, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).is_err() {
+                        return Err("the manifest does not seal".into());
+                    }
+                    upload.set_manifest(sealed.get_or_init(|| manifest));
+                }
+                let s = match upload.next(&mut source, &mut msg, &mut bulk) {
+                    Ok(s) => s,
+                    Err(e) => break Err((!gave_up).then_some(e)),
+                };
+                // A run that ends here, on a link that is down, leaves `pending` for the next one.
+                let (message, _) = ask(shell, &msg[..s.msg], &bulk[..s.bulk])?;
+                let answered = upload.answer(&shell.answer[..message]);
+                if !kept {
+                    if let Some((transfer, token)) = upload.transfer() {
+                        save_pending(cfg.state, &Pending { name: name.clone(), object, base, chunk: cfg.chunk(), len, sha, key: key_bytes, salt, transfer, token: token.to_vec() })?;
+                        kept = true;
                     }
                 }
+                match answered {
+                    Ok(Sent::Done { generation }) => break Ok(generation),
+                    Ok(Sent::More) => {}
+                    Err(e) if again(&e, &mut tries) => {}
+                    // The upload gives its transfer up in its next requests, and then says why. An answer that
+                    // is none leaves it where it is: the same request goes again, a bounded number of times.
+                    Err(e) => {
+                        tries += 1;
+                        if tries > 100 {
+                            break Err((!gave_up).then_some(e));
+                        }
+                    }
+                }
+            };
+            client = upload.client();
+            if resumed && !gave_up && result.is_err() {
+                // The node no longer has that transfer, or it did not end: once more from the start, under
+                // a new key.
+                again_from = None;
+                forget_pending(cfg.state);
+                continue;
             }
+            break (result.map_err(|e| e.map(|e| why("not stored", e))), upload.root(), resumed);
         };
-        client = upload.client();
+        // Stored or given up: there is nothing left to take up. (A run that the link ended has returned above.)
+        forget_pending(cfg.state);
         match result {
             Ok(generation) => {
                 if generation != place.generation {
@@ -509,15 +607,16 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 index.hold(object, generation).map_err(index_why)?;
                 // And the root the commit answered: the listing's root is from before it, and a node put back
                 // to just after that listing would otherwise pass the root check.
-                if let Some(root) = upload.root() {
+                if let Some(root) = root {
                     index.see(root).map_err(index_why)?;
                 }
                 save_index(cfg, &index)?;
                 table.insert(name.clone(), Row { object, generation, sha });
                 save_table(cfg.state, "table", &table)?;
                 done.stored.push((name, object, generation, len));
+                done.resumed += usize::from(resumed);
             }
-            Err(Some(e)) => done.skipped.push((name, why("not stored", e))),
+            Err(Some(e)) => done.skipped.push((name, e)),
             Err(None) => done.skipped.push((name, "written while it was read: not stored, the next run stores it".into())),
         }
     }
