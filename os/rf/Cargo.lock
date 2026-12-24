@@ -65,6 +65,7 @@ dependencies = [
  "hop-detector",
  "rf-evidence",
  "spectrum-ingest",
+ "steady-detector",
 ]
 
 [[package]]

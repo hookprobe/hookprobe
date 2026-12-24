@@ -67,3 +67,74 @@ fn a_hopper_that_stays_on_air_becomes_one_continuing_emitter_and_then_stops() {
     assert!(!h.may_open_alert() && h.confidence_pct <= 60);
     assert_eq!(correlator.live(), 0, "dropped once it has been silent for longer than the gap");
 }
+
+/// 512 bins of 200 kHz from 2400 MHz: the 2.4 GHz band and 22 MHz above it.
+const WIDE: usize = 512;
+const WIDE_FIRST_HZ: u64 = 2_399_950_000;
+const WIDE_BIN_HZ: u64 = 200_000;
+
+/// Spectra with an ExpressLRS-like link from `link_from_us` (a 1.5 ms packet every 4 ms
+/// on the 2.4 GHz channel plan, 406 kHz either side of its channel) and a 4 MHz emitter
+/// that never pauses around 2490 MHz from `steady_from_us`, clear of the link's channels.
+/// Returns the hypotheses formed in `seconds` seconds, watching from 0.
+fn link_and_steady(link_from_us: u64, steady_from_us: u64, seconds: u64) -> Vec<Hypothesis> {
+    use elrs_detector::{sim, DOMAINS};
+    let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
+    let spectrum = burst_extract::Config::new(WIDE_FIRST_HZ, WIDE_BIN_HZ as u32, FRAME_US as u32);
+    let mut ingest = Ingest::<WIDE, 256>::new(spectrum_ingest::Config::new(spectrum, 7, 20)).unwrap();
+    let mut correlator = Correlator::<8>::new(Config::default()).unwrap();
+    let mut hypotheses: Vec<Hypothesis> = Vec::new();
+    let bin_of = |hz: u64| ((hz - WIDE_FIRST_HZ + WIDE_BIN_HZ / 2) / WIDE_BIN_HZ) as usize;
+
+    for f in 0..seconds * 1_000_000 / FRAME_US {
+        let t = f * FRAME_US;
+        let mut bins = [FLOOR; WIDE];
+        if t >= link_from_us {
+            let (n, into) = ((t - link_from_us) / 4_000, (t - link_from_us) % 4_000);
+            if into < 1_500 {
+                let fc = dom.channel_hz(sim::hop_channel(0x00C0_FFEE, n / 4, dom.channels));
+                bins[bin_of(fc - 406_000)..=bin_of(fc + 406_000)].fill(FLOOR + 200);
+            }
+        }
+        if t >= steady_from_us {
+            bins[bin_of(2_488_000_000)..bin_of(2_492_000_000)].fill(FLOOR + 200);
+        }
+        if f % 2_000 == 0 {
+            correlator.tick(t, |h| hypotheses.push(h));
+        }
+        ingest
+            .push_frame(t, &bins, |event| match event {
+                Event::Detection(d) => correlator.detection(&d, |h| hypotheses.push(h)),
+                Event::Steady(s) => correlator.steady(&s, |h| hypotheses.push(h)),
+                _ => {}
+            })
+            .unwrap();
+    }
+    hypotheses
+}
+
+#[test]
+fn a_link_and_a_steady_emitter_that_come_on_air_together_become_one_hypothesis() {
+    // the link from 2.0 s, the steady emitter from 2.3 s, seven seconds in all
+    let got = link_and_steady(2_000_000, 2_300_000, 7);
+    for h in &got {
+        println!("{h:?}");
+    }
+    let kinds: Vec<Candidate> = got.iter().map(|h| h.candidate).collect();
+    assert_eq!(kinds, [Candidate::ContinuingEmitter, Candidate::ControlLinkWithSteadyEmitter]);
+    let h = got[1];
+    assert_eq!((h.emitter.source, h.emitter.first_seen_us), (Source::ElrsSignature, 2_000_000));
+    let s = h.steady.unwrap();
+    // first measured in the window it came on air in, which began at 2.0 s
+    assert_eq!((s.source, s.first_seen_us), (Source::SteadyEmitter, 2_000_000));
+    assert_eq!(h.confidence_pct, 20);
+    assert!((4_000_000..=4_800_000).contains(&h.at_us), "once they had been on air together for two seconds: {}", h.at_us);
+    assert!(h.alternatives.contains(&Alternative::UnrelatedTransmitters));
+    assert!(!h.may_open_alert() && !h.establishes_identity());
+}
+
+#[test]
+fn a_steady_emitter_on_air_from_the_start_is_not_paired_with_a_link_that_appears_later() {
+    let got = link_and_steady(2_000_000, 0, 7);
+    assert_eq!(got.iter().map(|h| h.candidate).collect::<Vec<_>>(), [Candidate::ContinuingEmitter]);
+}
