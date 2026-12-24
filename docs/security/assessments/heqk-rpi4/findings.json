@@ -364,5 +364,25 @@
       "detail": "devpolicy is keyed on MAC and unlisted MACs get the full policy (os/kernel/kernel/src/devpolicy.rs:10), so a quarantined device that changes its MAC (wired, or Wi-Fi with the network key) gets a fresh lease with full access. Possible control: an owner option that starts new devices as lan_only or quarantine until approved (allowlist mode).",
       "reported_to_kernel_session": "2026-12-24"
     }
+  ],
+  "informational": [
+    {
+      "id": "HQ-RPI4-I01",
+      "from": "trust-chain H2",
+      "title": "The dev-key release check lives only in the factory script",
+      "detail": "make-cm5-heqk-image.sh runs heqk-boot-key-check.sh (a release signed with a dev-fingerprint key is FATAL); the low-level os/kernel/cm5-boot/mkimage-hboot.sh signs with any KEYDIR and has no such check. Only a process risk if someone builds a release by hand. Suggested: call the check from mkimage-hboot.sh too, or refuse to run it outside the factory unless a debug flag is set."
+    },
+    {
+      "id": "HQ-RPI4-I02",
+      "from": "trust-chain H8",
+      "title": "Plain HTTP serves Mission Control only while the TLS host is not ready",
+      "detail": "mcserve.rs:960 answers every plain request with an https redirect when https_ready(); the model upload path refuses plain (:1535). Plaintext login exists only in the no-TLS fallback (relevant to F-12)."
+    },
+    {
+      "id": "HQ-RPI4-I03",
+      "from": "trust-chain H12",
+      "title": "The factory refuses a bench AP key but not a build-time uplink key",
+      "detail": "make-cm5-heqk-disk.sh:40-41 is FATAL on HEQK_AP_PSK without HEQK_ALLOW_BENCH_PSK; HEQK_JOIN_SSID/HEQK_JOIN_PSK (main.rs:38, :6793, compiled in as plain bytes) have no matching guard. Suggested: the same refusal for HEQK_JOIN_PSK."
+    }
   ]
 }
