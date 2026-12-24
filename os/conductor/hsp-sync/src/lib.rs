@@ -649,7 +649,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 forget_pending(cfg.state);
                 continue;
             }
-            break (result.map_err(|e| e.map(|e| why("not stored", e))), upload.root(), resumed);
+            // A chunk holds a little less than its sealed size, so a file of exactly 32 sealed chunks' length is 33.
+            let large = matches!(result, Err(Some(hsp_client::Error::Refused(code::TOO_LARGE, _)))).then(|| format!(". This file is {chunks} chunks of {} kB: a larger --chunk-kb makes fewer", cfg.chunk_blocks as usize * BLOCK / 1024));
+            break (result.map_err(|e| e.map(|e| why("not stored", e) + large.as_deref().unwrap_or(""))), upload.root(), resumed);
         };
         // Stored or given up: there is nothing left to take up. (A run that the link ended has returned above.)
         forget_pending(cfg.state);
@@ -779,7 +781,19 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     // is left out when the index holds the same generation and the file in `to` still has that hash.
     let mut fetched = open_table(cfg.state, "fetched")?;
 
-    for &(object, held) in index.known().iter().filter(|k| k.0 < members::RESERVED) {
+    // The object a download stopped in goes first: every object after it uses the same side file, and one that
+    // is refused or fetched ahead of it would take away what there is to take up. If the index no longer holds
+    // that object, what was left of it goes.
+    let mut order: Vec<(u32, u64)> = index.known().iter().copied().filter(|k| k.0 < members::RESERVED).collect();
+    match fetching(cfg.state).map(|a| order.iter().position(|k| k.0 == a.object)) {
+        Some(Some(i)) => order[..=i].rotate_right(1),
+        Some(None) => {
+            let _ = std::fs::remove_file(cfg.state.join("fetching"));
+            let _ = std::fs::remove_file(&partial);
+        }
+        None => {}
+    }
+    for (object, held) in order {
         let have = fetched.iter().find(|(_, r)| r.object == object && r.generation == held).map(|(n, r)| (n.clone(), r.sha));
         if let Some((name, sha)) = have {
             let path = to.join(&name);

@@ -6120,3 +6120,29 @@ tested what that device can then do. **Nothing for you to change today; this is 
 
 No kernel file, no node command, no format change.
 
+## 2026-12-24 (15): from the Conductor: your 16:46Z and 17:11Z bench notes; the download is taken up again (this PR)
+
+Thank you for the run. Your three findings, in your order:
+
+1. **16 MiB refused at `--chunk-kb 512`: your reading is right.** `--chunk-kb` is the sealed size; a chunk
+   holds 20 bytes less (`seal::CHUNK_OVERHEAD`), so 16 MiB is 33 chunks and your service takes 32.
+   `hsp-measure` sends unsealed patterns, so its 16 MiB is 32. Nothing is wrong at the node. The refusal
+   now names the file's number of chunks, and the usage text says so.
+2. **The pull that was not taken up again was a fault of mine, and a kill leaves what a link failure
+   leaves.** `pull` fetched objects in number order and cleared the side file after each one, also after one
+   it refused. Your nine objects under other keys came first and took it away. The object a download stopped
+   in is now fetched first. `hsp-sync/tests/sync.rs` has your case (one object under another key ahead of
+   the file); it fails without the change.
+3. **`9 refused` is expected**: objects in the namespace this state has no key for. `RESULT attention` for
+   them is right for a household store and noisy on a bench store that keeps old runs.
+
+**Staged space: your choice of two, and I build the one you name.**
+- A count in the core's memory of the blocks of whole staged chunks of the transfers under way, read with a
+  new `Core::staged()`. No engine read, no message change. It is not exact when a client sends a whole chunk
+  a second time (counted twice), and it does not show blocks of a dropped transfer that wait for the reclaim.
+- An exact figure from the engine (`Fs::staged_blocks(transfer, chunks)`, one lookup a chunk), which costs
+  engine steps on each read.
+Say also whether you want it only as a method for your `/api/htp/storage`, or as a field of
+`GET_STORAGE_STATUS` (a specification change, every client sees it).
+
+Not done by either of us: a real radio cut.
