@@ -1,0 +1,126 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
+
+Status: **DRAFT, not in force.** Sections 1 to 3 and 5 to 8 are fixed here. Section 4 (the data) is open: it is
+filled, with every file's SHA-256, before any figure is computed. Until this line says "pre-registered", nothing in
+this doc has been run. Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
+signal, a fine-tune at another size, leave as is): "New card signal".
+
+## 1. Why
+
+- EXTERNAL_REVIEW G1: the device's explainer (ftFg) reads calm windows (doc 78: hfc in gold 0.925, alb 0.900) and
+  misses attacks behind the generic alert (alm in gold 0.233; probe n2500 7/20).
+- Three training-data changes failed on that axis (docs 72, 74, 76). A larger prompted model does not read it either
+  (doc 78, SIZE-FLAT). A floor on the flow count lifts attacks and harmless windows alike (doc 85: precision 0.525,
+  harmless in gold 0.781 → 0.094).
+- Doc 85's conclusion: help on these windows "needs a signal that separates harmful from harmless traffic, not a
+  louder count". Doc 78 §10 recommended the same to the Conductor and HomePods. No signal has been tested.
+- This doc tests signals before anyone builds one. It trains nothing, runs no model, and changes no card, no kernel
+  code and no contract.
+
+**Why not an authored set.** Blind v7 to v18 and lb1 are cards an author wrote to fit a label. A new fact written the
+same way would separate the pairs by construction. So this test uses real captures with labels, and computes each
+fact from the packets' own records.
+
+## 2. What the cards carry and what the kernel holds
+
+Read on main at `39589ff6f`. `os/kernel/**` is HomePods'; it was read, not changed. HomePods was asked on 2026-12-24
+(#1815, relayed by the Conductor) to correct this reading; their answer is recorded in §9 before the look.
+
+- A card is built from, per flow: time of day, source, destination, port, bytes sent, and one bit `rst`
+  (`neuro_contract::cards::Flow`).
+- `jobissue::rst_of` makes that bit from three things the NAT table holds apart: no SYN-ACK and nothing back,
+  a reset from the far side (`TCP_RST_IN`), a reset from the device (`TCP_RST_OUT`).
+- `nat::FlowView` also holds bytes back (`bytes_in`) and the time of the last packet (`last`). The card gets neither.
+- `ja4::Seen` holds, per client, fingerprint and server name, a count and first and last time. No TLS fact is on a card.
+- `devbase::Dev` holds a device's kind (single-purpose or general-purpose) and the services it has used.
+- Not in the kernel: packets per flow, FIN, the outcome of a login, a DNS answer code other than NXDOMAIN. No
+  candidate below needs them.
+
+## 3. Candidate facts
+
+All are per card (one source, one destination or a fan-out, one port), and all come from the fields in §2. The list
+is closed: a fact not listed here is not tested in this doc.
+
+| | Fact | Offline source |
+|---|---|---|
+| A | How the flows ended, as four shares: answered, no reply, reset by the far side, reset by the device | Zeek `conn_state` |
+| B | Median bytes back per flow; total bytes back over total bytes sent | `resp_ip_bytes`, `orig_ip_bytes` |
+| C | Median flow duration | `duration` |
+| D | Share of flows that said a server name; distinct client fingerprints toward the destination | TLS ClientHello in the capture |
+| E | Device kind, and whether the port is new for the device | `devbase`'s rule, applied to the capture's earlier days |
+
+Mapping for A: `S0` is no reply; `REJ`, `RSTR`, `RSTRH` are reset by the far side; `RSTO`, `RSTOS0` are reset by
+the device; every other state is answered. HomePods was asked whether the NAT bits would say the same.
+
+## 4. Data (OPEN)
+
+To be fixed before any look. The intel-data session was asked on 2026-12-24 which labelled captures have these fields
+and an unread part. The rules the choice must meet:
+
+- **Two stages.** Thresholds are fixed on development data (stage 1). They are then applied once, unchanged, to
+  confirmation data that no Neuro or kernel study has read for this question (stage 2). Every earlier look at a
+  confirmation set is disclosed.
+- **Both sides in one place.** A fact can separate two laboratories instead of two behaviours. So stage 2 needs, for
+  each pair class it judges, harmful and harmless cards from the same network and capture campaign. A class with
+  sides from different places is reported, not judged.
+- **No download without the operator's approval.** Untrusted files are parsed with `python3 -I`.
+- **Only aggregates in the tree.** No address, MAC, name or payload leaves the cache.
+
+## 5. Pair classes
+
+A class is a set of cards that today's card writes alike. Class membership uses today's card facts only.
+
+| Class | Today's card | Harmful side | Harmless side |
+|---|---|---|---|
+| L | 1,000 or more flows to a login port (21, 22, 23, 2323, 3389, 5900), as doc 85's band L | brute force | heavy ordinary use |
+| P | `periodic` | command-and-control beacon | a device polling its service |
+| O | `out=` (100 MB or more sent) | exfiltration | a backup or upload |
+| F | host fan-out, 50 or more hosts on one port | scan or worm | a device reconnecting to a pool |
+
+Windows are cut and cards are built by Neuro's reference (`e2e_neuro.py`, `semantic_compression.py`), unchanged. A
+card is harmful when at least half of its flows carry an attack label, harmless when none does; mixed cards are
+dropped and counted.
+
+## 6. The test
+
+For each class and each fact, on stage 1:
+- one rule of one threshold on one number (for A, on one of the four shares; for B, C, D, on one of the two numbers).
+  The threshold is the value that maximises balanced accuracy on stage 1, and it is written into §9 with its
+  SHA-256-pinned script output before stage 2 is opened.
+- **Baseline.** The same procedure on today's card numbers (`n`, `fail`, `out`, `fanout_hosts`), giving the best
+  today-rule per class.
+
+On stage 2, once, with thresholds frozen:
+
+| | Condition (per class and fact) |
+|---|---|
+| S1 | at least 30 harmful and 30 harmless cards, each side from at least 3 source devices |
+| S2 | precision of "harmful" at least 0.80 |
+| S3 | harmful cards caught at least 0.60 |
+| S4 | harmless cards called harmful at most 0.10 |
+| S5 | balanced accuracy at least 0.10 above the best today-rule |
+
+S2 and S4 are doc 85's C2 and C3. A class that fails S1 is INCONCLUSIVE for every fact. A fact **separates** a class
+when S1 to S5 hold.
+
+## 7. Outcomes
+
+- **SIGNAL.** At least one fact separates at least one class. The result goes to the operator with what it would
+  cost: the change in `FlowIn` (HomePods), the card grammar and `neuro_contract::cards` (the Conductor), and a
+  retrain from rebuilt data (ftFg's adapter and training data are lost; Neuro's note of 2026-12-04). Each is a new
+  decision and a new pre-registration. Nothing is built from this doc.
+- **NO SIGNAL.** No fact separates any judged class. G1 closes as "leave as is" with this doc as the reason. ftFg
+  stays. No fine-tune at another size is started.
+- **INCONCLUSIVE.** No class reaches S1. The doc says which data would be needed, and stops.
+
+## 8. What this doc does not show
+
+- That a model would use the fact. A fact that separates the classes still has to be read by ftFg's successor; that
+  is the retrain's gate, not this one.
+- Anything about classes not in §5 (proxying, mining, DGA-like DNS).
+- Anything about encrypted login outcomes: no fact here sees whether a login succeeded.
+
+## 9. Record (empty until the look)
+
+HomePods' and the Conductor's answers; the data and its hashes; the frozen thresholds; the result.
