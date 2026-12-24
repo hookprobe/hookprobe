@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, "bench")); sys.path.insert(0, os.path.join(HERE, "eval"))
 import service_labels  # noqa: E402  (doc 45, only with NEURO_SVC_LABELS=1)
 
-LOOKUP = os.path.expanduser("~/.cache/hookprobe-intel-data/builds/lookup-1c5144faa881")
+LOOKUP = os.environ.get("NEURO_LOOKUP") or os.path.expanduser("~/.cache/hookprobe-intel-data/builds/lookup-1c5144faa881")
 
 
 def rss_mb():
