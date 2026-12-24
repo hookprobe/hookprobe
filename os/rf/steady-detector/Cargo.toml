@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "steady-detector"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Receive-only detector for an emitter that stays on air on one frequency, from power spectra"
+
+[lib]
+path = "src/lib.rs"

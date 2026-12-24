@@ -9,6 +9,10 @@ identifiers, emitter summary). See the workspace [README](../README.md).
   every message it carried.
 - `from_dji_droneid` — one DJI frame → one Observation; an implausible frame yields none.
 - `from_elrs_detection` — one detector result → one Detection.
+- `from_hopper`, `from_classification` — a frequency hopper of unknown protocol → one
+  Detection.
+- `from_steady` — an emitter that stays on air on one frequency → one Detection that names
+  no protocol.
 
 `integrity_verified` is `false` for every source today. `raises_threat_alert_alone()` and
 `establishes_identity()` always return `false`.

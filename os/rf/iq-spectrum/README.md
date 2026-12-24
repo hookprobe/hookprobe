@@ -23,7 +23,9 @@ nothing and never looks at what a transmission carries.
 
 `tests/iq_link.rs` runs Layer 3 from the sample stream: 1.3 s of synthetic samples at
 8 MS/s carrying a link on the EU868 channel plan → spectra → `spectrum-ingest` → a
-detection in every window, and nothing on noise alone.
+detection in every window, and nothing on noise alone. `tests/iq_steady.rs` does the same
+for `steady-detector`: a carrier that never pauses fires, one that comes in packets is
+measured at half the time on air and does not.
 
 **What it is not.** It is a software model: the reference a real-time front end (an FPGA,
 or faster code) can be checked against. Its speed has not been measured on any device.

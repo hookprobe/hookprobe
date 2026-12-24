@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: eleven
+Drone detection in three layers, joined by one evidence record. Written for heqk: twelve
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -14,6 +14,7 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`dji-droneid-decoder/`](dji-droneid-decoder/) | 2 | Parses the DJI DroneID v2 payload | Reverse-engineered by others; no official specification |
 | [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence | Channel plans and packet timing read from the firmware's source (GPL-3.0); no code from it |
 | [`hop-detector/`](hop-detector/) | 3 | Decides whether a list of observed bursts is one emitter hopping in frequency on a steady clock, with no protocol knowledge; tries the ExpressLRS detector first | None needed |
+| [`steady-detector/`](steady-detector/) | 3 | Finds emitters that stay on air on one frequency, such as a video downlink: occupied spans per window, each one's share of time on air, and a rule for the ones that never pause | None needed; channel plans are supplied by the caller |
 | [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band and by packet timing, so the two detectors above each see one emitter | None needed |
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`iq-spectrum/`](iq-spectrum/) | 3 | Turns complex baseband samples into power spectra with an integer FFT: a software model of the step that feeds `burst-extract` | None needed |
@@ -23,14 +24,14 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 183 tests, on the host
+cargo test --workspace --release --locked      # 204 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 183 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 204 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -53,7 +54,7 @@ is a proposal, and the kernel owner fixes the record formats (ADR 0089 D4). `RfE
 in-memory hand-off type that follows the schema's rules; it is **not** the section 8 record.
 
 - A decoded Remote ID or DroneID frame maps to an **Observation** of kind "protocol message".
-- An ExpressLRS or unknown-hopper match is the output of a deterministic rule. Of the six
+- An ExpressLRS, unknown-hopper or steady-emitter match is the output of a deterministic rule. Of the six
   conditions section 5 sets for an authorised rule, the detectors meet the ones code can
   meet alone: a name and version carried on every record, fixed integer arithmetic, a
   declared maximum confidence and declared false positives, and replay vectors that
@@ -102,6 +103,11 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   and both functions were removed (rule version 2). The `BR915` domain (excluded channels)
   and the LR1121 / LR2021 dual-band rates are not included; confidence thresholds are
   heuristics.
+- `steady-detector`: every continuous transmitter matches (declared false positives), so it
+  says that something stays on air and never what; no recording of a real video link has
+  been used, and whether a real analog video signal passes the time-on-air limit is not
+  known; one floor for the whole band; no channel plan is built in; it is not in the
+  `spectrum-ingest` pipeline yet; thresholds are starting values.
 - `hop-detector`: Bluetooth and every other legitimate frequency hopper match (declared
   false positives); one emitter per burst list is assumed; closely spaced channels merge;
   thresholds are heuristics. Closed links such as TBS Crossfire or ImmersionRC Ghost would

@@ -46,6 +46,7 @@ dependencies = [
  "elrs-detector",
  "rf-evidence",
  "spectrum-ingest",
+ "steady-detector",
 ]
 
 [[package]]
@@ -74,6 +75,7 @@ dependencies = [
  "elrs-detector",
  "hop-detector",
  "remoteid-decoder",
+ "steady-detector",
 ]
 
 [[package]]
@@ -94,3 +96,7 @@ dependencies = [
  "hop-detector",
  "rf-evidence",
 ]
+
+[[package]]
+name = "steady-detector"
+version = "0.0.26"
