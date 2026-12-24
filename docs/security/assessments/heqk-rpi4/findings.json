@@ -275,7 +275,7 @@
         "os/kernel/arch-aarch64/src/nat.rs:238-243 (lookup rewrites in_mac/in_if)",
         "tools/ci/shipping-features.txt (eth1-rx-ack shipping, lanbridge not)"
       ],
-      "impact": "A compromised wired device spoofs an associated station's MAC and IP. Its traffic passes the lease binding, is attributed to the victim (alerts, devpolicy, quarantine) and uses the victim's policy, so a quarantined wired device can escape by borrowing a full-policy station. Sending on the victim's (proto, ip, port) rewrites the NAT mapping's interface, so the victim's return traffic goes to the wire. A forged DHCPRELEASE drops the victim's lease.",
+      "impact": "A compromised wired device spoofs an associated station's MAC and IP. Its traffic passes the lease binding and is attributed to the victim (alerts, devpolicy). Sending on the victim's (proto, ip, port) moves the NAT mapping's interface, so the victim's return traffic goes to the wire. A forged DHCPRELEASE drops the victim's lease. (Correction 2026-12-24: quarantine escape is NOT unique to this path. Policy is MAC-keyed and unlisted MACs default to full, so any quarantined device, wired or Wi-Fi, can escape by changing its MAC; that is an inherent limit of MAC-keyed quarantine, recorded below as a design note.)",
       "preconditions": "A device on the wired LAN port (eth1) under attacker control, e.g. a compromised TV or IoT box.",
       "reproduction": "Source trace. Planned QEMU: frames on the eth1 path with a Wi-Fi lease's MAC/IP; check binding, NAT in_if and attribution. Metal needs a wired host on eth1 (not available from the Pi 4 over Wi-Fi).",
       "evidence": [
@@ -286,7 +286,8 @@
       "remediation": "Apply the F5 port-ownership check (lanport::heard_wired with the associated-station list) on eth1 whenever eth1 is live, not only with lanbridge; record the ingress port in the lease and refuse a binding from the other port; do not let a lookup move a NAT mapping to another interface without that check.",
       "regression_test": "Self-test: a wired frame carrying an associated station's MAC/IP is refused and counted; the station's NAT mapping keeps its interface; DHCPRELEASE from the wire for a radio lease is ignored.",
       "priority": "P1",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Fix drafted by the kernel session (ingress refusal of associated-station MACs on eth1 in shipping); reviewed 2026-12-24. Residuals: an absent station's MAC can still be used; brief reassociation windows."
     }
   ],
   "open_hypotheses_reported": [
@@ -341,5 +342,13 @@
     "H9 config anchor record unauthenticated; floor reset on double corruption",
     "H11 replayed Noise msg1 evicts sessions",
     "H12 PSKs compiled into images; zero pseudonym key on blank-OTP units"
+  ],
+  "design_notes": [
+    {
+      "id": "HQ-RPI4-D01",
+      "title": "MAC-keyed quarantine is evadable by changing MAC",
+      "detail": "devpolicy is keyed on MAC and unlisted MACs get the full policy (os/kernel/kernel/src/devpolicy.rs:10), so a quarantined device that changes its MAC (wired, or Wi-Fi with the network key) gets a fresh lease with full access. Possible control: an owner option that starts new devices as lan_only or quarantine until approved (allowlist mode).",
+      "reported_to_kernel_session": "2026-12-24"
+    }
   ]
 }
