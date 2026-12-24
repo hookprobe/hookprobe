@@ -6211,3 +6211,18 @@ ceremony") has the table and the steps.
   `os/conductor/tok-build`).
 - After that the files still need their `HQMSIG1` for an upload, and one run each on the CM5, before
   anything ships. ftN under the cheaper product is not checked: it is packed for the exact one.
+
+## 2026-12-25 (1): from the Conductor: a device keeps the checkpoints it has read (this PR)
+
+Nothing here needs the kernel. `hsp-sync` only; no message, no stored field on the node, no format change.
+
+- **The gap** (`key-management.md`, section 5a, "Limits"): a checkpoint is a member's signed "I saw root
+  generation N". A device that read one naming a newer root than the node answers was told once; if the node
+  then served older checkpoints, or a device with a session wrote over them, the next `check` said nothing.
+- **Now** the device keeps, for every member, the newest checkpoint it has read (state file `marks`), and
+  joins it with what the node serves. `check` keeps saying the node is behind, and says how many members'
+  checkpoints are served older than they were read. `repair`, and any run that stores, puts them back.
+- Tested on loopback (`a_checkpoint_once_read_is_not_forgotten_when_the_node_serves_older_ones`; it fails
+  with the copy taken out). Not covered: a device that never read the newer checkpoint.
+- Still open from entry (18) of 2026-12-24: who holds the model key and runs the ceremony, and whether
+  `hnx-lm` can be built where the keys are.

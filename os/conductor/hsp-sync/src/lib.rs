@@ -269,12 +269,16 @@ pub struct Checked {
     /// A member signed that it saw a newer root generation than the node answers now (what it saw, what the
     /// node answers): the node is behind what another device stored. Only `check` looks.
     pub behind: Option<(u64, u64)>,
+    /// Members whose checkpoint the node serves older than this device read it, or not at all: the
+    /// checkpoints were written over, or the node is on an older disk. `repair` or the next run that stores
+    /// puts them back from this device's copy. Only `check` looks.
+    pub withheld: usize,
 }
 
 impl Checked {
     /// Findings the owner has to look at: an object served older than this device holds, or not listed.
     pub fn open(&self) -> usize {
-        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count() + usize::from(self.behind.is_some())
+        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count() + usize::from(self.behind.is_some()) + self.withheld
     }
 }
 
@@ -285,7 +289,7 @@ pub fn check(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool) -> 
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
     let mut findings = refresh(shell, &mut client, &mut index)?;
-    let behind = members::behind(shell, cfg, &mut client, &mut index)?;
+    let (behind, withheld) = members::behind(shell, cfg, &mut client, &mut index)?;
     if accept_gone {
         for f in findings.iter().filter(|f| matches!(f, Finding::Gone { .. })) {
             index.accept(*f).map_err(index_why)?;
@@ -293,7 +297,7 @@ pub fn check(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool) -> 
         findings.retain(|f| !matches!(f, Finding::Gone { .. }));
     }
     save_index(cfg, &index)?;
-    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind })
+    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld })
 }
 
 /// The highest object number this state has used for anything, removed objects included.
@@ -680,7 +684,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     if !done.stored.is_empty() {
         members::mark(shell, cfg, &mut client, &mut index)?;
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
     Ok(done)
 }
 
@@ -903,6 +907,6 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
     Ok(done)
 }

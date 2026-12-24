@@ -250,7 +250,43 @@ pub(crate) fn keep_up(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut 
     save_known(cfg.state, &roster, &chain, index)
 }
 
+/// The checkpoints the node holds, joined with those this device read before and kept (the state's
+/// `marks`): for every member the one that names the newest root generation. Also how many members the node
+/// no longer serves as new a checkpoint for as this device read. The node stores what any device with a
+/// session writes there, and an old disk holds an old set; without the copy, a device that was once shown
+/// that the node is behind would not be shown it again.
+fn marks(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, roster: &Roster) -> Result<(Vec<u8>, usize), String> {
+    let theirs = get(shell, cfg, client, index, CHECKPOINTS)?.unwrap_or_default();
+    let kept = std::fs::read(cfg.state.join("marks")).unwrap_or_default();
+    let read = |all: &[u8]| -> BTreeMap<[u8; 32], (u64, Vec<u8>)> {
+        let mut best = BTreeMap::new();
+        for c in all.chunks(CHECKPOINT) {
+            if let Ok(mark) = checkpoint::read(roster, c) {
+                let at = best.entry(mark.signer).or_insert((mark.root_generation, c.to_vec()));
+                if mark.root_generation > at.0 {
+                    *at = (mark.root_generation, c.to_vec());
+                }
+            }
+        }
+        best
+    };
+    let (mut best, mine) = (read(&theirs), read(&kept));
+    let mut withheld = 0;
+    for (signer, (generation, bytes)) in mine {
+        if best.get(&signer).is_none_or(|t| t.0 < generation) {
+            best.insert(signer, (generation, bytes));
+            withheld += 1;
+        }
+    }
+    let all: Vec<u8> = best.into_values().flat_map(|(_, bytes)| bytes).collect();
+    if all != kept {
+        replace(&cfg.state.join("marks"), &all)?;
+    }
+    Ok((all, withheld))
+}
+
 /// After a run that stored: sign what this device has seen and put it in its place among the checkpoints.
+/// What other members signed is kept, from the node or from this device's copy, whichever is newer.
 pub(crate) fn mark(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(), String> {
     if known(cfg.state).is_none() {
         return Ok(());
@@ -258,22 +294,24 @@ pub(crate) fn mark(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cli
     let (roster, me) = (current(shell, cfg, client, index)?, device(cfg.state)?);
     let (epoch, _) = newest_key(cfg.state)?;
     let signer = me.public().sign;
-    let old = get(shell, cfg, client, index, CHECKPOINTS)?.unwrap_or_default();
-    // Kept: what other members signed. Dropped: this device's last, and whatever is no member's.
+    let (old, _) = marks(shell, cfg, client, index, &roster)?;
+    // Dropped: this device's last. What is no member's is not among them.
     let mut all: Vec<u8> = old.chunks(CHECKPOINT).filter(|c| checkpoint::read(&roster, c).is_ok_and(|c| c.signer != signer)).flatten().copied().collect();
     all.extend_from_slice(&checkpoint::sign(&roster, &me, epoch, index.newest()));
-    put(shell, cfg, client, index, CHECKPOINTS, &all)
+    put(shell, cfg, client, index, CHECKPOINTS, &all)?;
+    replace(&cfg.state.join("marks"), &all)
 }
 
-/// For `check`: the newest root generation a member signed that it saw, if the node answers an older one.
-pub(crate) fn behind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<Option<(u64, u64)>, String> {
+/// For `check`: the newest root generation a member signed that it saw, if the node answers an older one;
+/// and how many members' checkpoints the node no longer serves as new as this device read them.
+pub(crate) fn behind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(Option<(u64, u64)>, usize), String> {
     if known(cfg.state).is_none() {
-        return Ok(None);
+        return Ok((None, 0));
     }
     let roster = current(shell, cfg, client, index)?;
-    let all = get(shell, cfg, client, index, CHECKPOINTS)?.unwrap_or_default();
+    let (all, withheld) = marks(shell, cfg, client, index, &roster)?;
     let seen = all.chunks(CHECKPOINT).filter_map(|c| checkpoint::read(&roster, c).ok()).map(|c| c.root_generation).max().unwrap_or(0);
-    Ok((seen > index.newest()).then_some((seen, index.newest())))
+    Ok(((seen > index.newest()).then_some((seen, index.newest())), withheld))
 }
 
 /// The roster as the node holds it, checked against what this device saw.
@@ -416,7 +454,7 @@ pub fn list(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Vec<Listed>, 
     refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
     let roster = current(shell, cfg, &mut client, &index)?;
-    let all = get(shell, cfg, &mut client, &index, CHECKPOINTS)?.unwrap_or_default();
+    let (all, _) = marks(shell, cfg, &mut client, &index, &roster)?;
     let marks: Vec<_> = all.chunks(CHECKPOINT).filter_map(|c| checkpoint::read(&roster, c).ok()).collect();
     Ok(roster
         .members()
@@ -539,6 +577,11 @@ pub fn repair(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn Ent
     }
     put(shell, cfg, &mut client, &mut index, LINKS, &links_of(cfg, &held))?;
     put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
+    // The checkpoints too, if the node's are older than the ones this device read.
+    let (all, withheld) = marks(shell, cfg, &mut client, &index, &roster)?;
+    if withheld > 0 {
+        put(shell, cfg, &mut client, &mut index, CHECKPOINTS, &all)?;
+    }
     save_known(cfg.state, &roster, &chain, &index)?;
     Ok((put_back, given))
 }
