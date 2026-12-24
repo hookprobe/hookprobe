@@ -314,9 +314,14 @@ node. A client shell uses the platform's own interfaces because the system loads
     roster and the envelopes are two objects in a reserved range of numbers, which `push` and `pull` pass over.
   - A file a device fetched and did not change is not stored again by its `push`; changed, it becomes the
     next generation of the object it came from.
-  - What it leaves out: revoking a device, recovery and checkpoints (the library has them; the shell holds
-    one key of one epoch), the keys are files, and two devices can pick the same number for a new object
-    (the second is refused).
+  - `members` lists who is on the roster and the root generation each last signed. `revoke` takes a
+    device off and begins a new key epoch; the state holds every epoch's key, new files are sealed under
+    the newest, and a file is opened with the key of the epoch its manifest names. `recover` signs a new
+    device in with the recovery key, typed at the terminal. `check` reports when a member signed a newer
+    root than the node answers.
+  - `new-recovery` names a new recovery key and begins a new epoch.
+  - What it leaves out: ending a revoked device's session at the node, the keys are
+    files, and two devices can pick the same number for a new object (the second is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
 - No platform shell exists. The platform decisions that block one are unchanged.
 
