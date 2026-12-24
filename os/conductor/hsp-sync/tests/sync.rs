@@ -6,9 +6,9 @@ use ed25519_compact::{KeyPair, Seed};
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{OsEntropy, Shell, Udp};
-use hsp_client::keys::{envelope, Entry, Keys, Kind, Roster, ENTRY};
+use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOINT, ENTRY};
 use hsp_client::seal::Key;
-use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, KEYRING, LINKS, ROSTER};
+use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_sync::{check, init, pull, push, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -763,4 +763,59 @@ fn a_device_with_a_session_that_writes_over_the_records_gains_nothing_and_a_memb
     let got = node.run(|s| pull(s, &cfg(&d.0), &Dir::new("w-out-d").0)).unwrap();
     assert_eq!((got.files.len(), got.refused.len()), (4, 0), "{got:?}");
     assert_eq!(node.run(|s| list(s, &cfg(&e.0))).unwrap().len(), 5);
+}
+
+/// A device keeps the checkpoints it has read. A node that showed it once that it is behind what another
+/// member stored cannot take that back by serving older checkpoints, or none.
+#[test]
+fn a_checkpoint_once_read_is_not_forgotten_when_the_node_serves_older_ones() {
+    let node = Served::start();
+    let (a, b, c) = (Dir::new("m-a"), Dir::new("m-b"), Dir::new("m-c"));
+    let folder = Dir::new("m-folder");
+    init(&a.0, &mut entropy()).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    for state in [&b, &c] {
+        let (keys, fingerprint) = request(&state.0, &mut entropy()).unwrap();
+        node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+        node.run(|s| join(s, &cfg(&state.0))).unwrap();
+    }
+    folder.write("one.txt", b"stored by the first device");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    let seen = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
+    assert_eq!((seen.behind, seen.withheld, seen.open()), (None, 0, 0));
+    let first = std::fs::read(b.0.join("marks")).unwrap();
+    assert_eq!(first.len(), CHECKPOINT);
+
+    // The first device signs that it saw a root far ahead of what the node answers: the node is on an older
+    // state of its disk. The second device is told.
+    let ahead = seen.newest + 1_000_000;
+    let signed = checkpoint::sign(&roster_in(&b), &device_of(&a), 1, ahead);
+    node.run(|s| overwrite(s, &cfg(&a.0), CHECKPOINTS, &signed)).unwrap();
+    let told = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
+    assert_eq!((told.behind.map(|b| b.0), told.withheld, told.open()), (Some(ahead), 0, 1));
+
+    // The checkpoints are written over: with nothing, then with the first device's older one. The second
+    // device is still told, and told that what it read is served no longer.
+    for served in [&[3u8; 40][..], &first[..]] {
+        node.run(|s| overwrite(s, &cfg(&c.0), CHECKPOINTS, served)).unwrap();
+        let told = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
+        assert_eq!((told.behind.map(|b| b.0), told.withheld, told.open()), (Some(ahead), 1, 2));
+    }
+    // The third device read no checkpoint before, and is told nothing.
+    assert_eq!(node.run(|s| check(s, &cfg(&c.0), false)).unwrap().behind, None);
+
+    // The second device repairs: its copy goes back to the node, and the third is told as well.
+    node.run(|s| repair(s, &cfg(&b.0), &mut entropy())).unwrap();
+    let told = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
+    assert_eq!((told.behind.map(|b| b.0), told.withheld), (Some(ahead), 0));
+    assert_eq!(node.run(|s| check(s, &cfg(&c.0), false)).unwrap().behind.map(|b| b.0), Some(ahead));
+
+    // A run that stores puts the others' checkpoints back too: written over once more, the third device
+    // stores a file, and the first device's checkpoint is there again beside its own.
+    node.run(|s| overwrite(s, &cfg(&a.0), CHECKPOINTS, &[])).unwrap();
+    folder.write("two.txt", b"stored by the third device");
+    node.run(|s| push(s, &cfg(&c.0), &folder.0, &mut entropy())).unwrap();
+    let members = node.run(|s| list(s, &cfg(&a.0))).unwrap();
+    assert_eq!(members.iter().filter_map(|m| m.saw).max(), Some(ahead));
+    assert_eq!(members.iter().filter(|m| m.saw.is_some()).count(), 2);
 }
