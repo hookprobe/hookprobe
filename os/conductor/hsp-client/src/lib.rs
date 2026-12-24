@@ -1004,6 +1004,16 @@ impl<'h> Upload<'h> {
         self.go(Up::Abort);
     }
 
+    /// Give the transfer up from the caller's side: the source is no longer the bytes that were being sent (a
+    /// file written since). The next request aborts the transfer at the node, so its place and space come
+    /// back, and the upload then ends with [`Error::Changed`]. Nothing is committed. Before the node has begun
+    /// the transfer, and after the upload is over, it does nothing.
+    pub fn give_up(&mut self) {
+        if !matches!(self.state, Up::Begin | Up::Resume | Up::Abort | Up::Over) {
+            self.fail(Error::Changed);
+        }
+    }
+
     /// The next request, written into `msg` and `bulk`.
     pub fn next(&mut self, src: &mut impl Source, msg: &mut [u8], bulk: &mut [u8]) -> Result<Send, Error> {
         if self.state == Up::Over {

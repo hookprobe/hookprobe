@@ -257,3 +257,77 @@ fn a_file_is_removed_by_name_and_its_number_is_not_used_again() {
     node.run(|s| push(s, &cfg(&mine.0), &other.0, &mut entropy())).unwrap();
     assert!(node.run(|s| remove(s, &cfg(&theirs.0), "keep")).unwrap_err().contains("not removed unseen"));
 }
+
+#[test]
+fn a_file_written_while_it_goes_up_is_not_committed_and_goes_up_once_it_rests() {
+    let node = Served::start();
+    let (state, folder) = (Dir::new("e-state"), Dir::new("e-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("log.bin", &big());
+    folder.write("still.txt", b"not touched");
+
+    // Another program appends to the file for as long as the run lasts.
+    let (stop, path) = (Arc::new(AtomicBool::new(false)), folder.0.join("log.bin"));
+    let s = stop.clone();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        while !s.load(Ordering::Relaxed) {
+            f.write_all(b"one more line\n").unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    stop.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+    // The file at rest is stored, the other is named and nothing of it is committed.
+    assert_eq!(p.stored, [("still.txt".into(), 2, 1, 11)]);
+    assert_eq!(p.skipped.len(), 1);
+    assert!(p.skipped[0].0 == "log.bin" && p.skipped[0].1.contains("written while it was read"), "{:?}", p.skipped);
+    assert_eq!(node.run(|s| check(s, &cfg(&state.0), false)).unwrap().objects, 1);
+
+    // At rest it goes up, under a number of its own, and comes back as the bytes it then has.
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    let len = folder.read("log.bin").len() as u64;
+    assert_eq!((p.stored.len(), p.same, p.skipped.len()), (1, 1, 0));
+    assert_eq!((p.stored[0].0.as_str(), p.stored[0].2, p.stored[0].3), ("log.bin", 1, len));
+    let out = Dir::new("e-out");
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (2, 0));
+    assert!(out.read("log.bin") == folder.read("log.bin"));
+}
+
+#[test]
+fn a_second_pull_fetches_only_what_changed_or_is_no_longer_the_file_it_wrote() {
+    let node = Served::start();
+    let (state, folder, out) = (Dir::new("f-state"), Dir::new("f-folder"), Dir::new("f-out"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("a.txt", b"first");
+    folder.write("b/big.bin", &big());
+    folder.write("c.txt", b"third");
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.same, got.refused.len()), (3, 0, 0));
+
+    // Nothing changed: nothing is fetched.
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.same, got.refused.len()), (0, 3, 0));
+
+    // One object has a new generation, one fetched file was changed here, one was deleted here.
+    folder.write("a.txt", b"first, again");
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    out.write("b/big.bin", b"overwritten on this machine");
+    std::fs::remove_file(out.0.join("c.txt")).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.same, got.refused.len()), (3, 0, 0));
+    assert_eq!(out.read("a.txt"), b"first, again");
+    assert!(out.read("b/big.bin") == big());
+    assert_eq!(out.read("c.txt"), b"third");
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.same), (0, 3));
+
+    // Another folder has none of the files: all are fetched, whatever the state says.
+    let other = Dir::new("f-other");
+    let got = node.run(|s| pull(s, &cfg(&state.0), &other.0)).unwrap();
+    assert_eq!((got.files.len(), got.same), (3, 0));
+}
