@@ -4,6 +4,7 @@ name = "rf-evidence"
 version = "0.0.26"
 edition = "2021"
 license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
 description = "Common receive-only RF evidence record joining the Remote ID, DJI DroneID and ExpressLRS layers"
 
 [lib]
