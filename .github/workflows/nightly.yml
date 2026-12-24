@@ -150,7 +150,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write          # only for the readiness PR branch
+      contents: write          # only for the readiness PR branch and readiness-status
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 (main only — trusted; create-pull-request pushes with these credentials)
@@ -163,7 +163,28 @@ jobs:
           python3 -I tools/release-gate/score.py --write \
             --validate-log "$RUNNER_TEMP/g2/logs/g2.log" --e2e-log "$RUNNER_TEMP/g3/mc-e2e.out" \
             --gate-results "$RUNNER_TEMP/g2/gate-results.json" --gate-results "$RUNNER_TEMP/g3/gate-results.json" \
-            --log host-tests="$RUNNER_TEMP/g2/logs/host-tests.log"
+            --log host-tests="$RUNNER_TEMP/g2/logs/host-tests.log" \
+            --status-svg "$RUNNER_TEMP/status.svg" --commit "$GITHUB_SHA"
+      # The README's "last checked" line: one file on the side branch readiness-status, never main. Plumbing only, so the
+      # working tree the pull-request step reads stays as it is. A fast-forward push; it triggers no workflow.
+      - name: Publish the last-checked line (branch readiness-status)
+        if: github.ref == 'refs/heads/main'   # a run dispatched on another branch must not move the public date
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          blob=$(git hash-object -w "$RUNNER_TEMP/status.svg")
+          tree=$(printf '100644 blob %s\tstatus.svg\n' "$blob" | git mktree)
+          parent=()
+          if git ls-remote --exit-code --heads origin readiness-status >/dev/null; then
+            git fetch -q --depth=1 origin readiness-status
+            parent=(-p "$(git rev-parse FETCH_HEAD)")
+          fi
+          c=$(git commit-tree "$tree" "${parent[@]}" -m "readiness: last checked at ${GITHUB_SHA::9}")
+          git push -q origin "$c:refs/heads/readiness-status"
       - name: Propose the readiness update (PR, never a direct push)
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03   # v8.1.4
         with:

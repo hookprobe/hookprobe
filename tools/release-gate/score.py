@@ -2,7 +2,7 @@
 """heqk production-readiness score: the README slider, from the release gate (items.txt + check.py).
 
   tools/release-gate/score.py [--validate-log F] [--e2e-log F] [--gate-results F]... [--log NAME=F]... [--write]
-                              [--date YYYY-MM-DD]
+                              [--date YYYY-MM-DD] [--status-svg F --commit SHA]
 
 Weights, areas, labels and partial-credit rules: score.toml (next to this file). Gate items are judged by check.py's
 own `check()`, unchanged; items.txt is never edited here.
@@ -12,6 +12,9 @@ markers, docs/assets/readiness-slider.svg and docs/design/readiness.json, but ON
 changed since readiness.json (an unchanged night leaves every file untouched, so the nightly opens no pull request).
 --write refuses (exit 3) when any evidence is UNVERIFIED (a log was not given) or a named CI gate is absent: a
 missing log must never publish a lower score.
+
+--status-svg writes the one-line "last checked" image on EVERY verified run, changed or not. The nightly pushes it to the
+side branch `readiness-status`, which the README shows: the date moves each night without a pull request.
 """
 import argparse
 import datetime
@@ -28,6 +31,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 README = "README.md"
 SVG = "docs/assets/readiness-slider.svg"
 STATE = "docs/design/readiness.json"
+STATUS_URL = "https://raw.githubusercontent.com/hookprobe/hookprobe/readiness-status/status.svg"
 AUDIT = "docs/design/heqk-readiness-2026-12-16.md"
 BEGIN = "<!-- readiness:begin"
 END = "<!-- readiness:end -->"
@@ -210,7 +214,20 @@ def render_svg(pct, changed, n_gate):
 
 {subs}
 
-  <text class="sub" x="440" y="127" text-anchor="middle">Weighted score of the {n_gate}-item release gate (tools/release-gate) · last changed {changed}</text>
+  <text class="sub" x="440" y="127" text-anchor="middle">Weighted score of the {n_gate}-item release gate (tools/release-gate) · score last changed {changed}</text>
+</svg>
+"""
+
+
+def render_status(pct, date, commit):
+    text = f"Last checked {date} at commit {commit}: {pct} %"
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="440" height="22" viewBox="0 0 440 22" role="img" aria-label="{text}">
+  <!-- generated nightly by tools/release-gate/score.py; do not edit by hand -->
+  <style>
+    text {{ font: 400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; }}
+    @media (prefers-color-scheme: dark) {{ text {{ fill: #9198a1; }} }}
+  </style>
+  <text x="220" y="15" text-anchor="middle">{text}</text>
 </svg>
 """
 
@@ -224,7 +241,9 @@ def render_block(res, changed, n_gate):
         f'  <img src="{SVG}" alt="Production readiness {pct} %: {alt}" width="880"/>',
         "</p>",
         "",
-        f'<p align="center"><code>{unicode_bar(pct)} {pct} %</code> · last changed {changed} · recomputed every night '
+        f'<p align="center"><img src="{STATUS_URL}" alt="Date, commit and score of the last nightly check" width="440"/></p>',
+        "",
+        f'<p align="center"><code>{unicode_bar(pct)} {pct} %</code> · score last changed {changed} · recomputed every night '
         f"from the {n_gate}-item release gate",
         f'(<a href="tools/release-gate/score.toml"><code>tools/release-gate</code></a>) ·',
         f'<a href="{AUDIT}">how the number is made</a></p>',
@@ -307,9 +326,14 @@ def main(argv=None):
     ap.add_argument("--config", default=os.path.join(HERE, "score.toml"))
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--date", default=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"))
+    ap.add_argument("--status-svg")
+    ap.add_argument("--commit", default="")
     a = ap.parse_args(argv)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.date):
         print("bad --date", file=sys.stderr)
+        return 2
+    if a.status_svg and not re.fullmatch(r"[0-9a-f]{9,40}", a.commit):
+        print("--status-svg needs --commit SHA", file=sys.stderr)
         return 2
     logs = {}
     for spec in a.log:
@@ -329,13 +353,18 @@ def main(argv=None):
     print(f"READINESS: {res['score']} % (exact {res['exact']})")
     for iid, v in res["items"].items():
         print(f"  {iid:<12} {v['credit']:<4} {v['state']:<10} {v['label']}" + (f"  [½ {v['note']}]" if v["note"] else ""))
-    if not a.write:
+    if not a.write and not a.status_svg:
         return 0
     if res["unverified"]:
         print("refused to write: unverified evidence (a log or gate result is missing):", file=sys.stderr)
         for u in res["unverified"]:
             print(f"  {u}", file=sys.stderr)
         return 3
+    if a.status_svg:
+        with open(a.status_svg, "w", encoding="utf-8") as f:
+            f.write(render_status(res["score"], a.date, a.commit[:9]))
+    if not a.write:
+        return 0
     changed = write(res, ROOT, a.date, len(gate))
     print("written" if changed else "unchanged: nothing written")
     return 0
