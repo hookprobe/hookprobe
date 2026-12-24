@@ -28,6 +28,10 @@ pub const MSG_MAX: usize = 1400;
 pub const BULK: usize = 16 * BLOCK;
 /// Chunk hashes one `COMMIT_OBJECT` may name here.
 const HASHES: usize = 32;
+/// How long the node keeps an upload that receives nothing, so a device that was away can take it up again:
+/// 15 minutes (operator 2026-12-24; the core's own is 60 s). The cost: an abandoned upload holds its staged blocks
+/// and one of the device's 8 places that long.
+const IDLE_S: u64 = 900;
 
 static mut HASH_MEM: [[u8; 32]; HASHES] = [[0; 32]; HASHES];
 /// The command core, in the image and started in place (`Core::start`): nothing of its size (14.5 KiB) passes
@@ -117,6 +121,7 @@ pub fn open() {
             let core = &mut *core::ptr::addr_of_mut!(CORE);
             core.start(secret, &mut *core::ptr::addr_of_mut!(HASH_MEM));
             // the node's own snapshots, on the operator's limits (2026-12-13: daily, 30 kept, locked 30 days)
+            core.set_idle(IDLE_S); // after `start`, which puts the core's own 60 s back
             core.set_schedule(Some(Schedule::DEFAULT));
             *core::ptr::addr_of_mut!(READY) = true;
         }

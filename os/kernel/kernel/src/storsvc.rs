@@ -1884,9 +1884,13 @@ pub fn hsp_selftest() -> bool {
     let r1 = resume(&mut vol);
     // nothing staged: one missing range, all three chunks
     let known = r1.0 == 0 && uint(&(r1.2, r1.3), 7, 0).is_none() && matches!(field(&r1.2[..r1.3], 5, 0), Some(Item::Array(1)));
-    clock.set(clock.get() + 62_000); // the core drops a transfer idle for more than 60 s, at the next command
+    // idle for 62 s: still known (the core's own 60 s would have dropped it; the service sets 15 minutes)
+    clock.set(clock.get() + 62_000);
+    let r1b = resume(&mut vol);
+    let kept = r1b.0 == 0 && uint(&(r1b.2, r1b.3), 7, 0).is_none();
+    clock.set(clock.get() + 902_000); // the core drops a transfer idle for more than 15 minutes (el0-stor `IDLE_S`), at the next command
     let r2 = resume(&mut vol);
-    let idle = listed_one && t2 != u64::MAX && known && r2.0 == 0 && uint(&(r2.2, r2.3), 7, 0) == Some(9);
+    let idle = listed_one && t2 != u64::MAX && known && kept && r2.0 == 0 && uint(&(r2.2, r2.3), 7, 0) == Some(9);
     // ---- the device takes no writes during a command: no answer says it was done, the store closes, the object stands ----
     vol.stuck = true;
     let no = call(&mut vol, 0x31, NS, 0, &mut |w| {
