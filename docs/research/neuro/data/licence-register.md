@@ -1,6 +1,6 @@
 # HEQK intel-data source and licence register
 
-Generated read-only from `tools/intel-data/registry/` at origin/main 8b6ff9d7, on 2026-12-24. 210 sources. No downloads, no builds.
+Generated read-only from `tools/intel-data/registry/` at origin/main 650f384d, on 2026-12-24. 211 sources. No downloads, no builds.
 
 How to read it:
 - **training / evaluation / live_intel** are the output of `licensing.decide()` for the purposes `commercial_training`, `evaluation` and `live_intel`, from the registry alone. *yes* means the gate allows it, *no* means it denies it.
@@ -71,7 +71,7 @@ UNSW-IoTraffic is now in the registry (row `unsw-iotraffic`, section 1: CC0-1.0,
 | `distrinet-cic-ids-2017-2018-improved` | Improved CIC-IDS2017 and CSE-CIC-IDS2018 (WTMC2021 / CNS2022 relabels) | None stated (derived from UNB CIC data; CIC terms apply) | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 | `iscx-url2016` | ISCX-URL2016 | UNB CIC dataset terms (custom, no named licence) (no licence note on the page; FAQ applies) | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 
-## 3. Every source in the registry (210)
+## 3. Every source in the registry (211)
 
 | source id | dataset / feed name | licence (SPDX or name) | training | evaluation | live_intel (ship on device) | redistribution | registry status | verified date | URL of the licence page |
 |---|---|---|---|---|---|---|---|---|---|
@@ -215,6 +215,7 @@ UNSW-IoTraffic is now in the registry (row `unsw-iotraffic`, section 1: CC0-1.0,
 | `mitre-emb3d` | MITRE EMB3D (embedded device threat model) | MITRE EMB3D Terms of Use | no | no | no | requires_agreement | RESTRICTED / requires_agreement | 2026-11-21 | https://emb3d.mitre.org/subtabs/terms-of-use.html |
 | `neo23x0-signature-base` | Neo23x0 signature-base (YARA + IOC) | DRL-1.1 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://github.com/SigmaHQ/Detection-Rule-License |
 | `netlab360-dga` | 360 Netlab DGA (feed and reversed DGA code) | MIT License (GitHub repo) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://github.com/360netlab/DGA/blob/master/LICENSE |
+| `neuro-lab-login-2026-12` | HookProbe login-port lab captures (doc 108) | LicenseRef-HookProbe-HRL-1.0 | no | yes | no | no | COMMERCIAL | 2026-12-14 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
 | `nist-nsrl-rds` | NIST NSRL Reference Data Set (RDSv3) | US Government work - public domain (17 USC 105) | yes | yes | yes | yes | OPEN | 2026-11-21 | https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl/subscribe/redistribution |
 | `nist-nvd-api2` | NVD CVE/CPE API 2.0 | NVD Terms of Use (US Government work; notice requested) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://nvd.nist.gov/developers/terms-of-use |
 | `nl-ncsc-csaf` | NCSC-NL security advisories (CSAF) | none stated | no | no | no | unclear | UNKNOWN | 2026-11-21 | — |
