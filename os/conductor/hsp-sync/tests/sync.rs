@@ -455,6 +455,38 @@ fn a_download_the_link_ended_is_taken_up_again_by_the_next_run() {
     assert!(late.read("film.bin") == other);
 }
 
+/// Seen on the bench (2026-12-24): a store that also held objects under other keys. Each was refused ahead of
+/// the object the download had stopped in, and took the side file with it.
+#[test]
+fn a_download_is_taken_up_again_when_an_object_before_it_is_refused() {
+    let node = Served::start();
+    let (other, state, folder, out) = (Dir::new("n-other"), Dir::new("n-state"), Dir::new("n-folder"), Dir::new("n-out"));
+    // Object 1 is stored under a key this state does not hold.
+    init(&other.0, &mut entropy()).unwrap();
+    folder.write("theirs.txt", b"under another key");
+    node.run(|s| push(s, &cfg(&other.0), &folder.0, &mut entropy())).unwrap();
+    std::fs::remove_file(folder.0.join("theirs.txt")).unwrap();
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("film.bin", &big());
+    let stored = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(stored.stored.len() == 1 && stored.stored[0].1 > 1, "{stored:?}");
+
+    let scratch = Dir::new("n-scratch");
+    let before = node.heard.load(Ordering::Relaxed);
+    let got = node.run(|s| pull(s, &cfg(&state.0), &scratch.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (1, 1), "{got:?}");
+    let whole = node.heard.load(Ordering::Relaxed) - before;
+
+    node.deaf_from.store(node.heard.load(Ordering::Relaxed) + whole * 2 / 3, Ordering::Relaxed);
+    assert!(node.run_for(1_500, |s| pull(s, &cfg(&state.0), &out.0)).is_err());
+    assert!(state.0.join("fetching").exists() && out.0.join(".hsp-sync.partial").exists());
+    node.deaf_from.store(usize::MAX, Ordering::Relaxed);
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.resumed, got.refused.len()), (1, 1, 1), "{got:?}");
+    assert!(out.read("film.bin") == big());
+    assert!(!state.0.join("fetching").exists() && !out.0.join(".hsp-sync.partial").exists());
+}
+
 #[test]
 fn a_second_device_joins_with_its_own_keys_and_reads_what_the_first_stored() {
     let node = Served::start();

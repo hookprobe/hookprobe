@@ -21,7 +21,9 @@
 //! folder is never a reason to delete: `push` leaves its object where it is.
 //!
 //! `--chunk-kb` (default 256, a multiple of 4, at most 4,096) is the sealed size of a chunk. A node bounds the
-//! chunks of one object (the kernel's bench service: 32), so the largest file is that many chunks.
+//! chunks of one object (the kernel's bench service: 32), so the largest file is that many chunks. A chunk
+//! holds a little less than its sealed size: a 16 MiB file is 33 chunks at `--chunk-kb 512`, and a file the
+//! node refuses as too large is reported with its number of chunks.
 //!
 //! `RESULT ok` and exit code 0 when everything asked for was done; `RESULT attention` and 2 when something
 //! was skipped, refused, or waits for the owner; `RESULT failed` and 1 otherwise.
