@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 13, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 210.
+Sources: COMMERCIAL 14, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 211.
 
 ## attack_simulation
 
@@ -21,6 +21,7 @@ Sources: COMMERCIAL 13, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `hookprobe-attack-lab` | [HookProbe attack-lab captures](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
 | `infection-monkey` | [Infection Monkey](https://github.com/guardicore/monkey) | Guardicore (Akamai) / IL | OPEN | — | ✅ | ✅ | public_download | 2 | verified |
 | `metasploit-framework` | [Metasploit Framework](https://github.com/rapid7/metasploit-framework) | Rapid7 / US | OPEN | — | ✅ | ✅ | public_download | 2 | partially_verified |
+| `neuro-lab-login-2026-12` | [HookProbe login-port lab captures (doc 108)](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
 | `dvwa` | [Damn Vulnerable Web Application (DVWA)](https://github.com/digininja/DVWA) | DVWA project (digininja) / GB | OPEN | — | ✅ | ✅ | public_download | 1 | partially_verified |
 | `evtx-attack-samples` | [EVTX-ATTACK-SAMPLES](https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES) | Samir Bousseaden / global | OPEN | — | ✅ | ✅ | public_download | 1 | partially_verified |
 | `microsoft-simuland` | [Microsoft SimuLand](https://github.com/Azure/SimuLand) | Microsoft (Azure) / US | OPEN | ✅ | ✅ | ✅ | public_download | 1 | verified |
