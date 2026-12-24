@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "iq-spectrum"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "A software model of the step before the Layer-3 front end: complex baseband samples in, power spectra in tenths of a decibel out (integer FFT)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+burst-extract = { path = "../burst-extract" }
+
+[dev-dependencies]
+spectrum-ingest = { path = "../spectrum-ingest" }
+elrs-detector = { path = "../elrs-detector" }
+rf-evidence = { path = "../rf-evidence" }

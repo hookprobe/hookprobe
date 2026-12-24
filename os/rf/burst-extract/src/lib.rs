@@ -11,7 +11,8 @@
 //!
 //! ```text
 //! antenna → sampling and FFT → power spectra → burst-extract → burst list → detectors
-//!           (radio hardware; not here)         (this crate)
+//!           (radio hardware; `iq-spectrum`     (this crate)
+//!            models the FFT in software)
 //! ```
 //!
 //! It measures **that** something transmitted, when, where in the band and for how long.
