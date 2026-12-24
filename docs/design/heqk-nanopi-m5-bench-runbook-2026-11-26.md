@@ -117,7 +117,10 @@ and it interrupts a USB-PD contract (see §3.1).
    `M5_FORBID=<CM5 rig Nano path>` so the M5 tools can never drive the CM5 relays.
 3. Relay Nano: `make -C tools/diagnostics/cm5-relay-nano flash PORT=<M5 Nano>` (same firmware), then
    `tools/diagnostics/m5-relay.py status` → `power=1 mask=0`. Paper-test the sequence first: `m5-relay.py --dry-run maskrom`.
-4. Netboot: copy `m5-netboot/dnsmasq-m5.conf.example`, fill the bench interface, M5 GMAC0 MAC and home path.
+4. Bench network (permanent on the bench host since 2026-12-24): the bench port's NetworkManager profile holds
+   `172.31.250.1/24` (the `nmcli` line is in `m5-netboot/dnsmasq-m5.conf.example`), and DHCP + TFTP run as the systemd
+   unit `hq-m5-bench-dnsmasq` (`m5-netboot/hq-m5-bench-dnsmasq.service.example`) from `~/heqk-m5-bench/dnsmasq-m5.conf`.
+   The M5's stock Linux gets `172.31.250.10`; any other client on that cable (our U-Boot) gets a pool address.
    Compile the boot script:
    `~/heqk-m5-bench/fw/mkimage -A arm64 -T script -C none -n heqk-m5 -d tools/diagnostics/m5-netboot/boot.cmd ~/heqk-m5-bench/tftp/heqk-m5/boot.scr.uimg`.
 
