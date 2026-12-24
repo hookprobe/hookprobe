@@ -27,7 +27,7 @@
 //! sent again from its start, under a new key), it reads a file whole into memory, and two devices that store
 //! new files at the same moment can pick the same object number (the second is refused and says so).
 use hsp_client::index::{self, Index, Refresh};
-use hsp_client::seal::{seal_manifest, sealed_len, Content, Key, Opening, Place, Plain, Sealing, Tree, Wrap, CHUNK_MAX, CHUNK_OVERHEAD, MANIFEST_OVERHEAD};
+use hsp_client::seal::{seal_manifest, sealed_len, Key, Opening, Place, Plain, Sealing, Wrap, CHUNK_MAX, CHUNK_OVERHEAD, MANIFEST_OVERHEAD};
 use hsp_client::{code, Client, Download, Finding, Got, Listing, Sent, Upload, BLOCK};
 use hsp_measure::{why, Shell, MSG_MAX};
 use htp_noise::entropy::EntropySource;
@@ -294,17 +294,45 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     Ok((row.object, held))
 }
 
-/// A file in memory as an upload's plaintext, in chunks of that many bytes.
-struct Whole<'f>(&'f [u8], usize);
-impl Plain for Whole<'_> {
+/// A file on disk as an upload's plaintext, in chunks of that many bytes, one chunk read at a time. The length
+/// is the one the file had when it was opened; a read that fails or comes short sets `failed` and gives
+/// zeros, and the upload is then given up before its commit.
+struct Stream<'f> {
+    file: std::fs::File,
+    len: u64,
+    chunk: usize,
+    failed: &'f std::cell::Cell<bool>,
+}
+impl Plain for Stream<'_> {
     fn len(&self, index: u16) -> usize {
-        self.0.chunks(self.1).nth(usize::from(index)).map_or(0, <[u8]>::len)
+        let at = u64::from(index) * self.chunk as u64;
+        usize::try_from(self.len.saturating_sub(at).min(self.chunk as u64)).unwrap_or(0)
     }
     fn read(&mut self, index: u16, out: &mut [u8]) {
-        if let Some(c) = self.0.chunks(self.1).nth(usize::from(index)).filter(|c| c.len() == out.len()) {
-            out.copy_from_slice(c);
+        use std::io::{Read, Seek, SeekFrom};
+        let at = u64::from(index) * self.chunk as u64;
+        if self.file.seek(SeekFrom::Start(at)).and_then(|_| self.file.read_exact(out)).is_err() {
+            out.fill(0);
+            self.failed.set(true);
         }
     }
+}
+
+/// A file's SHA-256, its length and when it was last written, read in pieces.
+fn digest(path: &Path) -> std::io::Result<([u8; 32], u64, Option<std::time::SystemTime>)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    let (mut h, mut piece, mut len) = (Sha256::new(), vec![0u8; 1 << 16], 0u64);
+    loop {
+        let n = file.read(&mut piece)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&piece[..n]);
+        len += n as u64;
+    }
+    Ok((h.finalize().into(), len, meta.modified().ok()))
 }
 
 /// The manifest's own bytes: version 1, the file's length, then its name.
@@ -379,14 +407,14 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let (mut msg, mut bulk, mut buf) = (vec![0u8; MSG_MAX], vec![0u8; cfg.window as usize * BLOCK], vec![0u8; sealed_len(cfg.chunk())]);
 
     for (name, path) in list {
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
+        // A first pass for the hash alone: it says whether the file is the one already stored.
+        let (sha, len, written) = match digest(&path) {
+            Ok(d) => d,
             Err(e) => {
                 done.skipped.push((name, format!("not read: {e}")));
                 continue;
             }
         };
-        let sha: [u8; 32] = Sha256::digest(&bytes).into();
         let (object, base) = match table.get(&name) {
             Some(row) => {
                 let held = index.floor(row.object);
@@ -410,32 +438,50 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 (next, 0)
             }
         };
-        let chunks = bytes.len().div_ceil(cfg.chunk()).max(1);
-        let Ok(chunks) = u16::try_from(chunks) else {
+        // An empty file is one empty chunk.
+        let Ok(chunks) = u16::try_from(len.div_ceil(cfg.chunk() as u64).max(1)) else {
             done.skipped.push((name, "more chunks than an object has: take larger chunks".into()));
             continue;
         };
-        // One key for this one content: the bytes are in memory and do not change while they go up.
+        let file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                done.skipped.push((name, format!("not read: {e}")));
+                continue;
+            }
+        };
+        // One key for this one content. The file is read a second time as it goes up, a chunk at a time; the
+        // manifest is sealed at the commit over the chunks that were sent, so what is stored always opens.
         let object_key = Key::new(entropy.fill_32().map_err(|_| "no random numbers")?);
         let salt = entropy.fill_32().map_err(|_| "no random numbers")?;
         let place = Place { namespace: cfg.namespace, object, generation: base + 1 };
-        let mut tree = Tree::new();
-        for c in 0..usize::from(chunks) {
-            // An empty file is one empty chunk.
-            tree.chunk(bytes.chunks(cfg.chunk()).nth(c).unwrap_or(&[])).map_err(|_| "the tree over the chunks")?;
-        }
-        let content = Content { chunks, root: tree.root() };
-        let plain = manifest_of(&name, bytes.len() as u64);
-        let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
-        seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: EPOCH, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).map_err(|_| "the manifest does not seal")?;
+        let plain = manifest_of(&name, len);
+        let failed = std::cell::Cell::new(false);
+        let sealed = std::cell::OnceCell::new();
         let mut hashes = vec![[0u8; 32]; usize::from(chunks)];
-        let mut source = Sealing::new(Whole(&bytes, cfg.chunk()), &object_key, place, chunks, &mut buf);
-        let mut upload = Upload::new(client, object, base, cfg.window, &manifest, &mut hashes);
-        let mut tries = 0;
+        let mut source = Sealing::new(Stream { file, len, chunk: cfg.chunk(), failed: &failed }, &object_key, place, chunks, &mut buf);
+        let mut upload = Upload::new(client, object, base, cfg.window, &[], &mut hashes);
+        let (mut tries, mut gave_up) = (0, false);
         let result = loop {
+            if upload.at_commit() && sealed.get().is_none() && !gave_up {
+                // The last moment to give it up: a file written since the first pass is not committed. Its
+                // transfer is aborted at the node, and the next run stores the file as it then is.
+                let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == len && m.modified().ok() == written);
+                let content = source.content().ok().filter(|_| same && !failed.get());
+                let Some(content) = content else {
+                    upload.give_up();
+                    gave_up = true;
+                    continue;
+                };
+                let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
+                if seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: EPOCH, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).is_err() {
+                    return Err("the manifest does not seal".into());
+                }
+                upload.set_manifest(sealed.get_or_init(|| manifest));
+            }
             let s = match upload.next(&mut source, &mut msg, &mut bulk) {
                 Ok(s) => s,
-                Err(e) => break Err(e),
+                Err(e) => break Err((!gave_up).then_some(e)),
             };
             let (message, _) = ask(shell, &msg[..s.msg], &bulk[..s.bulk])?;
             match upload.answer(&shell.answer[..message]) {
@@ -447,7 +493,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 Err(e) => {
                     tries += 1;
                     if tries > 100 {
-                        break Err(e);
+                        break Err((!gave_up).then_some(e));
                     }
                 }
             }
@@ -455,7 +501,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         client = upload.client();
         match result {
             Ok(generation) => {
-                if generation != place.generation || source.content() != Ok(content) {
+                if generation != place.generation {
                     return Err(format!("{name}: stored as generation {generation} of object {object}, sealed for generation {}: it does not open. Store it again", place.generation));
                 }
                 // The index first: a crash after it stores the file again, and never forgets a generation.
@@ -468,9 +514,10 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 save_index(cfg, &index)?;
                 table.insert(name.clone(), Row { object, generation, sha });
                 save_table(cfg.state, &table)?;
-                done.stored.push((name, object, generation, bytes.len() as u64));
+                done.stored.push((name, object, generation, len));
             }
-            Err(e) => done.skipped.push((name, why("not stored", e))),
+            Err(Some(e)) => done.skipped.push((name, why("not stored", e))),
+            Err(None) => done.skipped.push((name, "written while it was read: not stored, the next run stores it".into())),
         }
     }
     done.checked = Checked { findings, objects: index.len(), newest: index.newest() };

@@ -285,9 +285,15 @@ node. A client shell uses the platform's own interfaces because the system loads
     index forgets the object and keeps the root the delete answered; the state keeps the highest number
     it has used, so a removed object's number is not given to a new file. A folder's file that is gone is
     not removed by `push`: removing is always asked for by name.
+  - A file is read a chunk at a time, twice: once for its hash, which says whether it is the one already
+    stored, and once as it goes up. The manifest is sealed at the commit over the chunks that were sent
+    (`Upload::at_commit`, `set_manifest`), so what is stored always opens. A file whose length or
+    modification time changed between the two is not committed: its transfer is aborted at the node
+    (`Upload::give_up`, 2026-12-24) and the next run stores it. A change that keeps both is not seen by
+    this check; the next run's hash sees it.
   - What it leaves out: the namespace key is a file (key distribution is not built), a stopped transfer is
-    begun again under a new key, a file is read whole into memory, and two devices can pick the same
-    number for a new object (the second is refused).
+    begun again under a new key, and two devices can pick the same number for a new object (the second
+    is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
 - No platform shell exists. The platform decisions that block one are unchanged.
 
