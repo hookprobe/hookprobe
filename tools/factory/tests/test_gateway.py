@@ -62,6 +62,14 @@ def blob(x):
 
 
 # ---------------------------------------------------------------- the settings
+class Retries(unittest.TestCase):
+    def test_a_failed_call_is_re_sent_twice_in_every_mode(self):
+        self.assertEqual(gateway.retry_env(), {"CLAUDE_CODE_MAX_RETRIES": "2"})
+        for name in ("run.py", os.path.join("..", "ci", "heal", "heal.py")):
+            with open(os.path.join(os.path.dirname(os.path.abspath(gateway.__file__)), name)) as f:
+                self.assertEqual(f.read().count(".retry_env()"), 1, name)
+
+
 class Settings(unittest.TestCase):
     def test_nothing_set_is_off_and_no_problem(self):
         for e in ({}, OFF_ENV, {gateway.URL_ENV: "  ", gateway.MODEL_ENV: None}):
