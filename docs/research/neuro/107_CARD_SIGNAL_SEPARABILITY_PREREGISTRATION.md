@@ -44,9 +44,9 @@ is closed: a fact not listed here is not tested in this doc.
 
 | | Fact | Offline source |
 |---|---|---|
-| A | How the flows ended, as four shares: answered, no reply, reset by the far side, reset by the device | Zeek `conn_state` |
-| B | Median bytes back per flow; total bytes back over total bytes sent | `resp_ip_bytes`, `orig_ip_bytes` |
-| C | Median flow duration | `duration` |
+| A | How the flows ended, as four shares: answered, no reply, reset by the far side, reset by the device | the capture's TCP flags and reply bytes |
+| B | Median bytes back per flow; total bytes back over total bytes sent | IP bytes each way |
+| C | Median flow duration | last packet minus first |
 | D | Share of flows that said a server name; distinct client fingerprints toward the destination | TLS ClientHello in the capture |
 | E | Device kind, and whether the port is new for the device | `devbase`'s rule, applied to the capture's earlier days |
 
@@ -63,8 +63,22 @@ Each fact is tested as an addition to today's card. If A passes, whether it repl
 card grammar, not here. §9 states, for every fact that passes, the bytes it adds to a card line: the context budget
 is 512 estimated tokens (about 2,048 bytes), so each byte a card gains is a byte fewer for other cards.
 
-Mapping for A: `S0` is no reply; `REJ`, `RSTR`, `RSTRH` are reset by the far side; `RSTO`, `RSTOS0` are reset by
-the device; every other state is answered. HomePods was asked whether the NAT bits would say the same.
+**Mapping for A, corrected before any look (2026-12-24, after HomePods' answer, §9).** The first draft mapped Zeek
+states. The capture is read packet by packet, so A is computed as the kernel's own bits would be, per flow:
+- *answered*: an inbound SYN+ACK was seen (TCP), or any bytes came back (UDP and other), and no reset was seen;
+- *no reply*: no inbound SYN+ACK and no bytes back. This includes a SYN followed by the device's own FIN with
+  nothing back (Zeek `SH`), which the first draft would have counted as answered;
+- *reset by the far side*: an inbound RST was seen;
+- *reset by the device*: an outbound RST was seen and no inbound RST.
+A flow with resets both ways counts as reset by the far side: the kernel keeps both bits and no order. An ICMP error
+in answer to a SYN or a UDP packet is not bytes back.
+
+**Limits of the offline form, from the same answer.** The kernel's mapping is keyed by protocol, inside address and
+inside port, not by the five values of a connection; a source port used again inside the timeout continues the
+same mapping, and one UDP socket is one mapping for every destination. Offline, a flow is a five-value connection.
+So C (duration) and the UDP side of A and B are the favourable form of what the device would hold. Classes L and F
+are TCP; the result says which class each caveat touches. Traffic between two local devices, broadcast, multicast
+and IPv6 never enter the kernel's table, and are left out of the cards here too.
 
 ## 4. Data (OPEN)
 
@@ -203,6 +217,19 @@ whole: `columns: 80`, then these names in order:
   approval by the operator.
 - The CSV would still serve as the label source beside the capture (`Timestamp`, `Dst Port`, `Label`), if §4 says so
   before the look.
+
+**HomePods' answer (2026-12-24 11:33Z, #1815, read from the code on main, nothing run; before any look).**
+- The reading in §2 is right, with one correction: `ja4::Seen` is a ring of 64 keyed by client, fingerprint and
+  server name, and **holds no destination address**. So D cannot be joined to a card's pair from it as it is.
+- A, B and C are already held: no new state and no write on the packet path; 1, 8 and 8 more bytes per flow handed
+  to the card builder. A changes the contract (`Flow::new` takes one bit today).
+- D needs 4 more bytes per entry, written where a ClientHello is already recorded; with 64 entries its counts are
+  lower bounds. The graph feed's said names per connection (bench) may serve D better; not examined.
+- E: the kind needs only a read function. "New port" needs a marker per port, because a new service is added to
+  the device's list at once and looks known afterwards.
+- Duration is usable with the limits now stated in §3. A mapping stays readable 300 s after its last packet (TCP),
+  60 s (UDP), 30 s (ICMP echo); the table holds 4,096 and can replace a live one when full.
+- The window builder on the device is bench code and reads the first 64 mappings in table order.
 
 **The Conductor's answer (2026-12-24, before any look).**
 - A, D and E can be mirrored in integers at little cost. E's two values are new inputs to the window, not derivable
