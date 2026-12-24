@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! hsp-sync: a folder kept on a heqk device's storage service, sealed on this machine.
+//!
+//! ```text
+//! hsp-sync init  --state DIR
+//! hsp-sync check --node IP:7654 --key-file F --state DIR [--accept-gone]
+//! hsp-sync push  --node IP:7654 --key-file F --state DIR --folder DIR [--chunk-kb K]
+//! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
+//!                [--namespace N] [--window BLOCKS] [--wait SECONDS]
+//! ```
+//!
+//! The key file is the one `htp-probe pair` wrote (the device's identity and the node's keys). The state folder
+//! holds the namespace key (`init` draws it), the index and the table: see the library.
+//!
+//! Every command first takes the node's listing into the index. A node on an older disk ends the command there.
+//! `FOUND` lines name what the listing showed; `stale` and `gone` are for the owner, and `check --accept-gone`
+//! is the owner saying the objects not listed were deleted on purpose.
+//!
+//! `--chunk-kb` (default 256, a multiple of 4, at most 4,096) is the sealed size of a chunk. A node bounds the
+//! chunks of one object (the kernel's bench service: 32), so the largest file is that many chunks.
+//!
+//! `RESULT ok` and exit code 0 when everything asked for was done; `RESULT attention` and 2 when something
+//! was skipped, refused, or waits for the owner; `RESULT failed` and 1 otherwise.
+use hsp_client::Finding;
+use hsp_link::device::Device;
+use hsp_measure::{key_file, OsEntropy, Shell, Udp, WINDOW_MAX};
+use hsp_sync::{check, init, pull, push, Checked, Config};
+use htp_noise::entropy::EntropySource;
+use htp_noise::ResponderPub;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+fn checked(c: &Checked) {
+    for f in &c.findings {
+        match f {
+            Finding::New { object, generation } => println!("FOUND new: object {object} at generation {generation}, stored by another device"),
+            Finding::Newer { object, known, answered } => println!("FOUND newer: object {object} at generation {answered} (this device held {known}), replaced by another device"),
+            Finding::Stale { object, known, answered } => println!("FOUND stale: object {object} listed at generation {answered}, and this device holds {known}"),
+            Finding::Gone { object, known } => println!("FOUND gone: object {object} is not listed, and this device holds generation {known}"),
+        }
+    }
+    println!("INDEX {} objects, newest root generation {}", c.objects, c.newest);
+}
+
+/// Whether everything asked for was done.
+fn main_inner(argv: &[String]) -> Result<bool, String> {
+    let Some((command, rest)) = argv.split_first() else { return Err("a command is needed: init, check, push or pull".into()) };
+    let (mut node, mut key, mut state, mut folder, mut to) = (None, None, None, None, None);
+    let (mut namespace, mut window, mut chunk_kb, mut wait_s, mut accept_gone) = (1u8, 16u32, 256u64, 20i64, false);
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
+        let num = |v: String| v.parse::<u64>().map_err(|e| format!("{a}: {e}"));
+        match a.as_str() {
+            "--node" => node = Some(val()?.parse::<SocketAddr>().map_err(|e| format!("--node: {e}"))?),
+            "--key-file" => key = Some(val()?),
+            "--state" => state = Some(PathBuf::from(val()?)),
+            "--folder" => folder = Some(PathBuf::from(val()?)),
+            "--to" => to = Some(PathBuf::from(val()?)),
+            "--namespace" => namespace = u8::try_from(num(val()?)?).map_err(|_| "--namespace is 0 to 255")?,
+            "--window" => window = u32::try_from(num(val()?)?).map_err(|_| "--window is too large")?,
+            "--chunk-kb" => chunk_kb = num(val()?)?,
+            "--wait" => wait_s = num(val()?)? as i64,
+            "--accept-gone" => accept_gone = true,
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let state = state.ok_or("--state DIR is needed")?;
+    let mut entropy = OsEntropy::open()?;
+    entropy.health_check().map_err(|_| "the operating system's random numbers failed")?;
+    if command == "init" {
+        init(&state, &mut entropy)?;
+        println!("KEY drawn in {}: keep a copy; without it nothing that is stored opens", state.join("key").display());
+        return Ok(true);
+    }
+    if chunk_kb == 0 || chunk_kb % 4 != 0 || chunk_kb > 4096 || window == 0 || window > WINDOW_MAX {
+        return Err(format!("--chunk-kb is a multiple of 4 up to 4096, and --window is 1 to {WINDOW_MAX} blocks"));
+    }
+    let node = node.ok_or("--node IP:PORT is needed")?;
+    let (seed, x, ek) = key_file(&key.ok_or("--key-file F is needed")?)?;
+    let pair = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
+    let keys = ResponderPub::from_provisioned(x, &ek).ok_or("the key file's node keys do not decode")?;
+    let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window };
+    let mut link = Udp::open(node)?;
+    let mut device = Device::new(&pair, &keys);
+    let mut session_entropy = OsEntropy::open()?;
+    let mut shell = Shell::new(&mut device, &mut link, &mut session_entropy, 120_000);
+    shell.connect(wait_s * 1000)?;
+    match command.as_str() {
+        "check" => {
+            let c = check(&mut shell, &cfg, accept_gone)?;
+            checked(&c);
+            Ok(c.open() == 0)
+        }
+        "push" => {
+            let p = push(&mut shell, &cfg, &folder.ok_or("--folder DIR is needed")?, &mut entropy)?;
+            checked(&p.checked);
+            for (name, object, generation, bytes) in &p.stored {
+                println!("STORED {name}: object {object}, generation {generation}, {bytes} bytes");
+            }
+            for (name, reason) in &p.skipped {
+                println!("SKIPPED {name}: {reason}");
+            }
+            println!("PUSH {} stored, {} as they were, {} skipped", p.stored.len(), p.same, p.skipped.len());
+            Ok(p.skipped.is_empty() && p.checked.open() == 0)
+        }
+        "pull" => {
+            let p = pull(&mut shell, &cfg, &to.ok_or("--to DIR is needed")?)?;
+            checked(&p.checked);
+            for (name, object, generation, bytes) in &p.files {
+                println!("WROTE {name}: object {object}, generation {generation}, {bytes} bytes");
+            }
+            for (object, reason) in &p.refused {
+                println!("REFUSED object {object}: {reason}");
+            }
+            println!("PULL {} written, {} refused", p.files.len(), p.refused.len());
+            Ok(p.refused.is_empty() && p.checked.open() == 0)
+        }
+        _ => Err(format!("unknown command {command}: init, check, push or pull")),
+    }
+}
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match main_inner(&argv) {
+        Ok(true) => println!("RESULT ok"),
+        Ok(false) => {
+            println!("RESULT attention");
+            std::process::exit(2);
+        }
+        Err(e) => {
+            eprintln!("hsp-sync: {e}");
+            println!("RESULT failed");
+            std::process::exit(1);
+        }
+    }
+}
