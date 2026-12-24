@@ -21,9 +21,9 @@ Two more things arrive in pieces and are joined here:
 
 - **A long advertisement.** A controller reports a Bluetooth 5 advertisement that does not
   fit one report as several, each but the last marked "more to come". `ExtAssembler` joins
-  one such advertisement at a time, keyed by address and advertising set. It drops one the
-  controller truncated, one longer than 512 bytes, and one whose next fragment is more than
-  200 ms late (a value chosen here), and counts each case.
+  up to four such advertisements at the same time, each keyed by address and advertising
+  set, so fragments of different advertisers may be interleaved. See
+  [Limits on a sender](#limits-on-a-sender) for what it drops.
 - **Authentication pages.** A signature is sent as up to 16 Authentication messages. `track`
   joins them per transmitter and reports where the set stands. **Nothing is verified.** The
   joined bytes stay in the table, are not copied into the evidence, and go when the entry
@@ -36,6 +36,87 @@ status bits and the way a host joins fragments follow Zephyr's `hci_types.h` and
 `scan.c` (Apache-2.0); no code from them is here. Only inputs built from those layouts have
 been parsed — no capture from a real controller, chip or aircraft.
 
-Known limits of the joining: if a controller interleaves the fragments of two advertisers,
-the second one's are dropped; a final fragment lost between controller and host leaves the
-next report from that advertiser joined to the stale part until the 200 ms limit passes.
+## Limits on a sender
+
+The joiner reads bytes from the air, so no sender may be able to hold it. An advertisement
+being joined is given up, and counted, when:
+
+| Limit | Value | Counter |
+|---|---|---|
+| Its next fragment is late | 200 ms | `timed_out` |
+| It takes too long from its first fragment, however fast the fragments come | 1 s | `timed_out` |
+| It has too many fragments | 32 | `too_long` |
+| It is too long | 512 bytes | `too_long` |
+| The controller truncated it | — | `truncated` |
+| Four are being joined and another starts: the one begun longest ago goes | 4 | `evicted` |
+
+The five values are chosen here, not taken from a specification. Whatever is given up is
+dropped to its end: the advertiser is remembered (up to eight of them) until its last
+fragment has gone by, so that fragment is not handed on as if it were a whole
+advertisement. A report that was never fragmented, from an advertiser that is not being
+dropped, always passes.
+
+A randomised test sends fragments from six senders in random order, 300 000 reports, and
+checks that whatever comes out is exactly one whole advertisement, never part of one.
+
+What the joiner cannot do:
+
+- **Tell two senders with one address apart.** The key is what the report says. A sender
+  using another's address and advertising set can spoil that one's fragmented
+  advertisements. A legacy advertisement does not pass through the joiner.
+- **Recognise a first fragment.** Nothing in a report marks one. If the first report heard
+  from an advertiser is the middle of an advertisement, or the controller loses a last
+  fragment and the next advertisement comes within 200 ms, what is joined is wrong at one
+  end. It is then parsed as advertising data like any other and normally fails to parse.
+- **Serve everyone under a flood.** A sender with many addresses can make other senders'
+  fragmented advertisements lose their place (`evicted`), and can fill the list of
+  advertisers being dropped, after which the end of a dropped advertisement can pass
+  (`forgotten`). Both are counted and memory never grows.
+
+## What the kernel hands over
+
+`Ingest` wants the bytes as heqk's drivers already receive them, one call per event, in the
+order they arrived. It keeps no reference to the buffer after the call returns.
+
+| Source | Call | Bytes |
+|---|---|---|
+| Bluetooth | `on_hci_event(event, rx_time_us, sink)` | One HCI event, starting at the event code: `0x3E`, parameter length, subevent, report count, then the reports. No packet-type byte in front. At most 257 bytes. The reports of one event stay together, as the controller batched them |
+| Wi-Fi | `on_escan_result(result, rx_time_us, sink)` | One `brcmf_escan_result_le`: the payload of a partial scan-result event after the event header. Only the bytes that were received. The first BSS of a result is read |
+
+- **Order matters for Bluetooth.** Fragments are joined across events, so events must come
+  in the controller's order and none may be skipped silently. If the queue between driver
+  and ingest overflows, drop whole events; the joiner's limits then clean up.
+- **`rx_time_us`** is one monotonic clock for both sources. It goes into the evidence and
+  drives the limits above and the expiry of tracks. A step backwards does no harm.
+- **Events that are not advertising reports** return 0, so the driver may filter or not.
+- **Work per call** is bounded by the event's own length and by fixed tables: at most 255
+  bytes copied per report, a scan of 4 + 8 joiner entries and of the `N` track entries, and
+  at most nine 25-byte messages decoded. No allocation and no loop bounded by anything
+  else in the input.
+- **Size:** `Ingest<16>` is about 12.4 kB, of which the joiner is 2.4 kB (64-bit host
+  build).
+- **Time on the CM5: not measured.** On the development host a two-fragment advertisement
+  with a nine-message pack took about 70 ns per event. That is a laptop figure and says
+  nothing about the CM5; it has to be measured there before a queue is sized from it.
+
+## What a Wi-Fi scan does and does not receive
+
+- **Beacon transport: a passive scan is enough.** The Remote ID payload is in a
+  vendor-specific element of the beacon, and a scan result carries the beacon's elements.
+  Nothing needs to be sent.
+- **How long to stay on a channel.** The reference library's comparison table says a
+  beacon transmitter on any channel other than 6 (2.4 GHz) or 149 (5 GHz) must send five
+  times a second, and gives the transmission interval otherwise as one second or more. So
+  a stay under 200 ms on a channel can miss a transmitter there on that pass, and on
+  channels 6 and 149 a stay under a second can.
+- **NAN transport: a scan does not deliver it, however long it stays.** The reference
+  library sends the payload in a NAN service discovery frame, which is a public action
+  frame (category `0x04`, action `0x09`, type `0x13`), not a beacon. A scan result lists
+  access points from beacons and probe responses. Receiving NAN needs the chip to hand up
+  received action frames while tuned to channel 6 or 149. Whether the CYW43455 firmware
+  can do that in a mode heqk uses is not known here, and the walk from the action frame to
+  the service info is not built (`remoteid-decoder` reads the service info once located).
+
+Source for the last two: `opendroneid-core-c` (Apache-2.0), `README.md` comparison table
+and `libopendroneid/wifi.c`, read 2026-12-24. Not checked against the ASTM or ASD-STAN
+texts.

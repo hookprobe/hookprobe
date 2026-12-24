@@ -75,7 +75,7 @@ impl<const N: usize> Ingest<N> {
     /// may be) go into every record's provenance; `ttl_us` is how long a transmitter is
     /// remembered after its last frame.
     pub const fn new(sensor_id: u32, time_uncertainty_us: u32, ttl_us: u64) -> Self {
-        Ingest { sensor_id, time_uncertainty_us, table: Reassembler::new(ttl_us), ext: ExtAssembler::new(hci::EXT_FRAGMENT_TIMEOUT_US) }
+        Ingest { sensor_id, time_uncertainty_us, table: Reassembler::new(ttl_us), ext: ExtAssembler::new(hci::EXT_FRAGMENT_TIMEOUT_US, hci::EXT_CHAIN_TIMEOUT_US) }
     }
 
     fn provenance(&self, rx_time_us: u64) -> Provenance {
@@ -597,10 +597,10 @@ mod tests {
         let whole: Vec<u8> = (0..150u8).collect();
         let mut ext = ExtAssembler::default();
         assert_eq!(ext.push(&report(PARTIAL, A, 1, &whole[..60]), 1_000), None);
-        assert!(ext.is_joining());
+        assert_eq!(ext.joining(), 1);
         assert_eq!(ext.push(&report(PARTIAL, A, 1, &whole[60..120]), 1_100), None);
         assert_eq!(ext.push(&report(0, A, 1, &whole[120..]), 1_200), Some(&whole[..]));
-        assert!(!ext.is_joining());
+        assert_eq!(ext.joining(), 0);
         assert_eq!(ext.stats(), ExtStats { joined: 1, ..ExtStats::default() });
         // an unfragmented report is handed on as it is and is not counted as joined
         assert_eq!(ext.push(&report(0, A, 1, &whole[..10]), 1_300), Some(&whole[..10]));
@@ -619,11 +619,222 @@ mod tests {
         assert_eq!(ext.push(&legacy, 1_020), Some(&other[..]));
         // a legacy advertisement inside an extended report, from the advertiser being joined
         assert_eq!(ext.push(&report(hci::EXT_EVT_LEGACY, A, 1, &other), 1_030), Some(&other[..]));
-        // a fragment from another advertiser, or from another set of the same one, is dropped
-        assert_eq!(ext.push(&report(PARTIAL, B, 1, &other), 1_040), None);
-        assert_eq!(ext.push(&report(PARTIAL, A, 2, &other), 1_050), None);
-        assert_eq!(ext.stats().interleaved, 2);
         assert_eq!(ext.push(&report(0, A, 1, &whole[50..]), 1_060), Some(&whole[..]));
+    }
+
+    #[test]
+    fn interleaved_advertisements_are_each_joined() {
+        // three at once: another advertiser, and another set of the same advertiser
+        let a: Vec<u8> = (0..100u8).collect();
+        let b: Vec<u8> = (100..180u8).collect();
+        let a2: Vec<u8> = (200..250u8).collect();
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &a[..50]), 1_000), None);
+        assert_eq!(ext.push(&report(PARTIAL, B, 1, &b[..30]), 1_010), None);
+        assert_eq!(ext.push(&report(PARTIAL, A, 2, &a2[..20]), 1_020), None);
+        assert_eq!(ext.joining(), 3);
+        assert_eq!(ext.push(&report(PARTIAL, B, 1, &b[30..60]), 1_030), None);
+        assert_eq!(ext.push(&report(0, A, 1, &a[50..]), 1_040), Some(&a[..]));
+        assert_eq!(ext.push(&report(0, A, 2, &a2[20..]), 1_050), Some(&a2[..]));
+        assert_eq!(ext.push(&report(0, B, 1, &b[60..]), 1_060), Some(&b[..]));
+        assert_eq!(ext.stats(), ExtStats { joined: 3, ..ExtStats::default() });
+        assert_eq!((ext.joining(), ext.dropping()), (0, 0));
+    }
+
+    fn sender(n: u8) -> [u8; 6] {
+        [0xEE, 0, 0, 0, 0, n]
+    }
+
+    #[test]
+    fn a_sender_of_endless_fragments_cannot_hold_the_joiner() {
+        // review finding A: partial reports with no data, one every 150 ms, for 150 s
+        let data = [7u8; 20];
+        let mut ext = ExtAssembler::default();
+        for i in 0..1000u64 {
+            let t = i * 150_000;
+            assert_eq!(ext.push(&report(PARTIAL, A, 1, &[]), t), None);
+            assert_eq!(ext.push(&report(PARTIAL, B, 1, &data), t + 10), None);
+            assert_eq!(ext.push(&report(0, B, 1, &data), t + 20).map(|d| d.len()), Some(40), "round {i}");
+        }
+        let s = ext.stats();
+        assert_eq!((s.joined, s.evicted, s.forgotten), (1000, 0, 0));
+        // A's endless advertisement is given up once a second or sooner and never comes out
+        assert!(s.timed_out + s.too_long >= 1, "{s:?}");
+        assert!(ext.joining() <= 1 && ext.dropping() <= 1);
+
+        // the same with fragments that carry data, as fast as the fragment limit allows
+        let mut ext = ExtAssembler::default();
+        for i in 0..1000u64 {
+            let t = i * 1_000;
+            assert_eq!(ext.push(&report(PARTIAL, A, 1, &data[..1]), t), None);
+            assert_eq!(ext.push(&report(PARTIAL, B, 1, &data), t + 10), None);
+            assert_eq!(ext.push(&report(0, B, 1, &data), t + 20).map(|d| d.len()), Some(40), "round {i}");
+        }
+        assert_eq!(ext.stats().joined, 1000);
+        assert!(ext.stats().too_long >= 1, "{} fragments is the most", hci::EXT_MAX_FRAGMENTS);
+    }
+
+    #[test]
+    fn an_advertisement_is_given_up_a_fixed_time_after_its_first_fragment() {
+        // fragments 150 ms apart never trip the 200 ms gap; the limit from the first one does
+        let data = [1u8; 4];
+        let mut ext = ExtAssembler::default();
+        let mut t = 0;
+        while t <= hci::EXT_CHAIN_TIMEOUT_US {
+            assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), t), None);
+            assert_eq!((ext.joining(), ext.stats().timed_out), (1, 0), "t={t}");
+            t += 150_000;
+        }
+        // t is now past the limit: this fragment and the last one are dropped
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), t), None);
+        assert_eq!((ext.joining(), ext.dropping(), ext.stats().timed_out), (0, 1, 1));
+        assert_eq!(ext.push(&report(0, A, 1, &data), t + 10), None);
+        assert_eq!((ext.dropping(), ext.stats().joined), (0, 0));
+    }
+
+    #[test]
+    fn the_end_of_a_dropped_advertisement_is_not_handed_on() {
+        // review finding B. All places taken, then one more advertisement starts: the one
+        // begun longest ago gives way, and its last fragment must not pass as a whole one.
+        let data = [9u8; 30];
+        let mut ext = ExtAssembler::default();
+        for n in 0..hci::EXT_CHAINS as u8 {
+            assert_eq!(ext.push(&report(PARTIAL, sender(n), 1, &data), 1_000 + n as u64), None);
+        }
+        assert_eq!(ext.push(&report(PARTIAL, B, 1, &data), 2_000), None);
+        assert_eq!((ext.joining(), ext.dropping(), ext.stats().evicted), (hci::EXT_CHAINS, 1, 1));
+        // sender 0 was first: more of its advertisement, then its last fragment
+        assert_eq!(ext.push(&report(PARTIAL, sender(0), 1, &data), 2_010), None);
+        assert_eq!(ext.push(&report(0, sender(0), 1, &data[..5]), 2_020), None, "the tail alone is not an advertisement");
+        assert_eq!(ext.dropping(), 0);
+        // everyone else is whole
+        assert_eq!(ext.push(&report(0, B, 1, &data), 2_030).map(|d| d.len()), Some(60));
+        for n in 1..hci::EXT_CHAINS as u8 {
+            assert_eq!(ext.push(&report(0, sender(n), 1, &data), 2_040).map(|d| d.len()), Some(60));
+        }
+        // and sender 0's next advertisement is joined from its start
+        assert_eq!(ext.push(&report(PARTIAL, sender(0), 1, &data), 2_050), None);
+        assert_eq!(ext.push(&report(0, sender(0), 1, &data), 2_060).map(|d| d.len()), Some(60));
+        assert_eq!(ext.stats(), ExtStats { joined: hci::EXT_CHAINS as u32 + 1, evicted: 1, ..ExtStats::default() });
+    }
+
+    #[test]
+    fn a_whole_report_long_after_a_timeout_is_not_lost() {
+        // review finding C
+        let data = [3u8; 30];
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), 0), None);
+        assert_eq!(ext.push(&report(0, A, 1, &data[..20]), 1_000_000), Some(&data[..20]));
+        assert_eq!((ext.stats().timed_out, ext.stats().joined, ext.joining(), ext.dropping()), (1, 0, 0, 0));
+    }
+
+    #[test]
+    fn many_senders_cost_counted_drops_and_no_memory() {
+        // more senders than the joiner has places, none of which ever finishes
+        let data = [5u8; 10];
+        let whole = [6u8; 12];
+        let mut ext = ExtAssembler::default();
+        for i in 0..10_000u64 {
+            let n = (i % 200) as u8;
+            assert_eq!(ext.push(&report(PARTIAL, sender(n), 1, &data), i * 50), None);
+            assert!(ext.joining() <= hci::EXT_CHAINS && ext.dropping() <= hci::EXT_DROPS);
+            // a report that was never fragmented, from someone else, always passes
+            assert_eq!(ext.push(&report(0, B, 1, &whole), i * 50 + 1), Some(&whole[..]));
+        }
+        let s = ext.stats();
+        assert_eq!(s.joined, 0);
+        assert!(s.evicted > 9_000 && s.forgotten > 0, "{s:?}");
+    }
+
+    /// A small generator for the two tests below; the constants are the usual ones of a
+    /// 64-bit linear congruential generator.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self, below: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % below
+        }
+    }
+
+    #[test]
+    fn whatever_comes_out_is_one_whole_advertisement() {
+        // Six senders, more than the joiner has places, send fragments in random order.
+        // The model keeps what each has sent since its last advertisement ended. The
+        // joiner may drop an advertisement; it may never hand on part of one.
+        const SENDERS: usize = 6;
+        let mut rng = Lcg(2026);
+        let mut ext = ExtAssembler::default();
+        let mut sent: Vec<Vec<u8>> = vec![Vec::new(); SENDERS];
+        let mut fragmented = [false; SENDERS];
+        let (mut whole_out, mut joined_out, mut dropped) = (0u32, 0u32, 0u32);
+        for i in 0..300_000u64 {
+            let who = rng.next(SENDERS as u64) as usize;
+            let len = rng.next(200) as usize; // 0 to 199 bytes, empty fragments included
+            let data: Vec<u8> = (0..len).map(|_| rng.next(256) as u8).collect();
+            let status = match rng.next(20) {
+                0 => TRUNCATED,
+                1..=12 => PARTIAL,
+                _ => 0,
+            };
+            // 300 000 reports in 0.15 s: nothing is ever late, so every drop is a limit
+            let got = ext.push(&report(status, sender(who as u8), 1, &data), i / 2).map(|d| d.to_vec());
+            sent[who].extend_from_slice(&data);
+            if status == PARTIAL {
+                fragmented[who] = true;
+                assert_eq!(got, None);
+                continue;
+            }
+            match got {
+                Some(out) => {
+                    assert_ne!(status, TRUNCATED);
+                    assert_eq!(out, sent[who], "report {i}: part of an advertisement came out");
+                    if fragmented[who] { joined_out += 1 } else { whole_out += 1 }
+                }
+                None => {
+                    assert!(fragmented[who] || status == TRUNCATED, "report {i}: a whole report was lost");
+                    dropped += 1;
+                }
+            }
+            sent[who].clear();
+            fragmented[who] = false;
+        }
+        let s = ext.stats();
+        println!("whole {whole_out}, joined {joined_out}, dropped {dropped}; {s:?}");
+        assert_eq!((s.joined, s.forgotten, s.timed_out), (joined_out, 0, 0));
+        assert!(joined_out > 5_000 && whole_out > 5_000 && s.evicted > 1_000 && s.too_long > 100 && s.truncated > 1_000);
+    }
+
+    #[test]
+    fn random_events_never_panic() {
+        let mut rng = Lcg(7);
+        let mut ingest: Ingest<4> = Ingest::new(1, 100, 1_000_000);
+        let mut buf = [0u8; 300];
+        for i in 0..200_000u64 {
+            let len = rng.next(300) as usize;
+            for b in buf[..len].iter_mut() {
+                *b = rng.next(256) as u8;
+            }
+            if len >= 4 && rng.next(4) != 0 {
+                // most of the time, a well-formed start so the walk reaches the reports
+                buf[0] = hci::EV_LE_META;
+                buf[2] = if rng.next(2) == 0 { hci::SUBEV_EXT_ADV_REPORT } else { hci::SUBEV_ADV_REPORT };
+                buf[3] = rng.next(4) as u8;
+            }
+            let t = if rng.next(50) == 0 { rng.next(u64::MAX) } else { i * 1_000 };
+            ingest.on_hci_event(&buf[..len], t, |_| {});
+        }
+        assert!(ingest.tracked() <= 4);
+    }
+
+    #[test]
+    fn a_clock_that_steps_back_does_no_harm() {
+        let data = [2u8; 10];
+        let mut ext = ExtAssembler::default();
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), u64::MAX - 5), None);
+        assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), 3), None);
+        assert_eq!(ext.push(&report(0, A, 1, &data), 0).map(|d| d.len()), Some(30));
+        assert_eq!(ext.push(&report(PARTIAL, B, 1, &data), u64::MAX), None);
+        assert_eq!(ext.push(&report(0, B, 1, &data), u64::MAX).map(|d| d.len()), Some(20));
     }
 
     #[test]
@@ -632,7 +843,7 @@ mod tests {
         let mut ext = ExtAssembler::default();
         assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), 1_000), None);
         assert_eq!(ext.push(&report(TRUNCATED, A, 1, &data), 1_010), None);
-        assert!(!ext.is_joining());
+        assert_eq!(ext.joining(), 0);
         assert_eq!(ext.stats().truncated, 1);
         // a truncated report with nothing held is dropped too
         assert_eq!(ext.push(&report(TRUNCATED, B, 1, &data), 1_020), None);
@@ -677,7 +888,7 @@ mod tests {
         assert_eq!(ext.push(&report(PARTIAL, A, 1, &data), 1_000), None);
         assert_eq!(ext.push(&report(PARTIAL, B, 1, &data), late), None);
         assert_eq!(ext.push(&report(0, B, 1, &data), late + 10).unwrap().len(), 60);
-        assert_eq!((ext.stats().timed_out, ext.stats().interleaved, ext.stats().joined), (1, 0, 1));
+        assert_eq!((ext.stats().timed_out, ext.stats().evicted, ext.stats().joined), (1, 0, 1));
     }
 
     #[test]
