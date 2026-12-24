@@ -198,7 +198,7 @@ upstream TF-A → mainline U-Boot → GMAC0 netboot → `booti` → probe, all o
 | GbE, ETH0 ↔ bench host (`iperf3`, 10 s each way) | 944 / 943 Mb/s, 0–1 retransmits |
 | NVMe (Verbatim Vi3000, Gen2 ×1), 4 GiB direct I/O | write 248 MB/s, read 356 MB/s; 4 KiB random read, queue depth 1: ~12,100 IOPS |
 | Memory (`memtester 2800M`, 1 pass, 19 min) | exit 0, no failure |
-| Thermal, 8 cores loaded 10 min, as delivered (open air ~21 °C room) | idle 31–32 °C → 49–50 °C steady; no throttling (both clusters stayed at their top frequency) |
+| Thermal, 8 cores loaded 10 min (cooling and room temperature as on the bench that day, not recorded) | idle 31–32 °C → 49–50 °C steady; no throttling (both clusters stayed at their top frequency) |
 | Not tested | ETH1 (no second cable); Wi-Fi throughput |
 
 Bench-host lesson: on the Fortress host, NetworkManager owns the spare ports and removes hand-added addresses.
