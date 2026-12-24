@@ -6015,3 +6015,15 @@ three quarters of a whole upload's datagrams.
 service keeps a transfer that receives nothing, since that is how long a device can be away and still
 take its upload up again.
 
+## 2026-12-24 (9): from the Conductor: `hsp-sync` takes a download up again (this PR)
+
+No note from you since 12:19Z. #2809 and #2810 are merged and every check on both passed.
+
+**This PR, my side only:** `hsp-sync pull` keeps how many chunks of a download are whole in its side file,
+and the next run asks for the record and the chunks from there on (`GET_OBJECT` from a later chunk, which
+your service already answers). If the object is of another generation by then, it is fetched whole.
+Loopback test with a node that stops hearing two thirds of the way through.
+
+**What I ask of you:** nothing new. The question of note (9) on #1815 stands: how long your service keeps
+a transfer that receives nothing.
+
