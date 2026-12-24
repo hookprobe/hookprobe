@@ -108,8 +108,10 @@ and it interrupts a USB-PD contract (see §3.1).
    **Done 2026-11-26 (operator-authorised `--pin`).** The pinned rebuild passed the hash check. The SPI image has `RKNS` at
    0x8000, a FIT at 0x60000, TF-A `v2.15.0(release)`, U-Boot/SPL 2026.10 and DDR `v1.13-e10b4dfeaf`. The pinned rkbin DDR
    blob is the same build FriendlyElec ships (cross-check), except for one parameter: **FriendlyElec derates LPDDR4/4X
-   from 2112 to 1866 MHz** (u16 at 0x11C7C). LPDDR5 (2736 MHz) is untouched. On a 4 GB LPDDR4X board, set the same 1866 MHz
-   with rkbin's `ddrbin_tool` before flashing. The recommended 8 GB LPDDR5 board needs nothing.
+   from 2112 to 1866 MHz** (u16 at 0x11C7C). LPDDR5 (2736 MHz) is untouched.
+   **The bench board is the 4 GB LPDDR4X one (day one, 2026-12-24), so the build now applies that same change by default**
+   (no closed `ddrbin_tool`): the derived blob is pinned (`d4168c77…`) and is byte-identical to FriendlyElec's shipped
+   DDR image. The SPI image and all maskrom loaders carry it. `--ddr-stock` keeps the unmodified rkbin blob.
 2. udev: `tools/diagnostics/m5-netboot/99-hq-m5-bench.rules.example` → `/dev/hq-m5-console`, `/dev/hq-relay-m5`,
    Rockchip `2207:*` for `plugdev`. Then `export M5_CONSOLE=/dev/hq-m5-console M5_RELAY=/dev/hq-relay-m5`, and
    `M5_FORBID=<CM5 rig Nano path>` so the M5 tools can never drive the CM5 relays.
@@ -151,6 +153,20 @@ It also captures `dmesg`, `/proc/iomem`, the live DTB, `lspci -vvv`, regulators 
 | 9 | Our loader | `m5-spi-flash.sh` (maskrom path), switch to **FSPI**, power-cycle → mainline U-Boot banner; `bdinfo`, `fdt addr $fdtcontroladdr; fdt print /memory`, `pci enum; nvme scan`, `dhcp` | the chain from data pack §4 is live |
 
 Keep the stock microSD: with the switch on UFS/SD it always brings back a known-good Linux.
+
+**Day one, done 2026-12-24** (stock Debian from microSD, `m5-dayone-linux.sh` over SSH):
+
+| Check | Result |
+|---|---|
+| 1 SPI-NOR | **fitted**: Winbond W25Q128FW, 16 MiB, 1.8 V (`mtd0 sfc_nor`), so the SPI first-stage plan holds |
+| 3 inventory | 8 CPUs (4× A53 + 4× A72); **4 GB RAM = the LPDDR4X board**; 2× RTL8211F (`0x001cc916`); PCIe0 windows, 8+8 iATU and 32 MSI vectors as in the data pack; `rockchip-otp0` present. NVMe: none fitted yet (LTSSM stays at 0x3, detect) |
+| timer | **1000 MHz under the vendor chain**, confirming the vendor loader's boot1 = 0x100 (1 GHz hrtimer). Our chain runs at 24 MHz; heqk reads CNTFRQ |
+| network | `eth0` (the port the cable was in) works both ways: DHCP lease, ping 0.5 ms, SSH as the vendor default user |
+
+Bench-host lesson: on the Fortress host, NetworkManager owns the spare ports and removes hand-added addresses.
+Give the bench port a **runtime-only** NM config (`nmcli connection modify --temporary … connection.autoconnect yes
+ipv4.method manual ipv4.addresses 172.31.250.1/24 ipv4.never-default yes`) and run `dnsmasq --bind-dynamic` on that
+port only (the `m5-netboot/dnsmasq-m5.conf.example` settings), so the address and DHCP survive the board's reboots.
 
 **Getting the stock SD card.** FriendlyElec's HTTP mirror carries only partition-image sets (`*-images-*.tgz`). The
 verified Debian trixie core and FriendlyWrt sets are already on the bench host in `~/heqk-m5-bench/vendor/`.
