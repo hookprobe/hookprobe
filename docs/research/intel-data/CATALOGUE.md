@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 12, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 210.
+Sources: COMMERCIAL 13, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 210.
 
 ## attack_simulation
 
@@ -18,7 +18,7 @@ Sources: COMMERCIAL 12, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `mitre-caldera` | [MITRE CALDERA](https://github.com/apache/caldera) | MITRE (repo now github.com/apache/calder / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | partially_verified |
 | `otrf-security-datasets` | [OTRF Security-Datasets (formerly Mordor)](https://github.com/OTRF/Security-Datasets) | Open Threat Research Forge (Roberto & Jo / global | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `splunk-attack-data` | [Splunk attack_data](https://github.com/splunk/attack_data) | Splunk Threat Research Team / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
-| `hookprobe-attack-lab` | [HookProbe attack-lab captures](https://github.com/hookprobe/hookprobe) | HookProbe / RO | OPEN | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
+| `hookprobe-attack-lab` | [HookProbe attack-lab captures](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
 | `infection-monkey` | [Infection Monkey](https://github.com/guardicore/monkey) | Guardicore (Akamai) / IL | OPEN | — | ✅ | ✅ | public_download | 2 | verified |
 | `metasploit-framework` | [Metasploit Framework](https://github.com/rapid7/metasploit-framework) | Rapid7 / US | OPEN | — | ✅ | ✅ | public_download | 2 | partially_verified |
 | `dvwa` | [Damn Vulnerable Web Application (DVWA)](https://github.com/digininja/DVWA) | DVWA project (digininja) / GB | OPEN | — | ✅ | ✅ | public_download | 1 | partially_verified |

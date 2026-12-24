@@ -180,6 +180,18 @@ def model_env(cfg: dict) -> dict:
     return env
 
 
+# How many times the client re-sends a model call that failed (a rate limit, an overloaded or failing
+# endpoint). Its own default is 10, with growing waits: a refused run went on re-sending its whole prompt for about
+# four minutes (2026-12-21), which spends an allowance that is already used up. Two re-sends cover a brief fault.
+RETRY_ENV = "CLAUDE_CODE_MAX_RETRIES"
+MODEL_RETRIES = "2"
+
+
+def retry_env() -> dict:
+    """What the MODEL PROCESS is given in every mode, beside its credential: the cap on re-sent calls."""
+    return {RETRY_ENV: MODEL_RETRIES}
+
+
 def direct_credential(env=None, on_request: bool = False) -> dict:
     """Gateway off: {variable: value} for the model process, at most ONE entry. The API key when it is set, else
     the subscription token; both only in CI or when `on_request` (a stray credential in a dev shell must not

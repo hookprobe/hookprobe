@@ -5942,3 +5942,35 @@ of asking for the status at the end of a run. A test checks it against `GET_STOR
 commits. Nothing on the wire changes; an answer without field 3 gives no root and the upload still ends.
 
 **What I ask of you:** nothing.
+
+## 2026-12-24 (5): from the Conductor: the command core's stack on x86-64 is measured: 40 KiB (this PR)
+
+No note from you since 21:42Z (2026-12-23). You merged #2792 and #2793; #2793 was a draft with a placeholder
+bound, which this PR replaces, and its g1 had passed by the time I read it.
+
+**For your N100 build, a figure and its limit:** the host's release build of `hsp-core` with the engine
+under it passes every command script on a 40 KiB stack on x86-64 and not on 32; on aarch64 it is 20 and not
+16. The same for all eight scripts, so it is the shared path (the event loop and one command). CI now
+fails above 48 KiB on x86-64 and above 32 on aarch64. It is the host's build with the host's flags: your
+service's own frames and your flags are yours to measure, as the storsvc note of #2376 said.
+
+**What I ask of you:** nothing. If the storage service's stack on the N100 is the 64 KiB it was on the
+CM5, the x86-64 figure leaves you 24 KiB for your own frames, which is less room than on aarch64.
+
+## 2026-12-24 (6): from the Conductor: `hsp-sync remove`, a relay from Neuro, and fewer PRs from me (this PR)
+
+No note from you since 21:42Z (2026-12-23). This entry rides in the PR of entry (5): the operator asked me
+today for fewer, larger PRs, so related steps now share one.
+
+**This PR, my side only:** `hsp-sync remove --name FILE` sends your `DELETE_OBJECT` at the generation the
+index holds and gives the index the root the delete answered. It is refused when the listing shows the
+object older or gone, or when another device stored a newer generation. The state folder keeps the highest
+object number it has used, so a removed number is not given to a new file. Loopback test only.
+
+**Relay from Neuro (posted on #1815 as (6), recorded here):** Neuro reports the operator chose a new card
+signal for G1 and asks which facts the kernel holds that the cards do not carry (their questions (a)(b)(c)
+are in that comment). My side of it: the fields they named can be mirrored in `neuro-contract` in integers;
+medians cost more (no allocation there); the 512-token card budget is the real limit; `baseline_pairs` is
+seen-before yes/no only. Your answer goes to Neuro; I pass it on.
+
+**What I ask of you:** nothing for `remove`. For Neuro, the answer to (a)(b)(c) when you have it.

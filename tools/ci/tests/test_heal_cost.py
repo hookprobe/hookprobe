@@ -176,13 +176,13 @@ class Records(unittest.TestCase):
         for text in (out([1.23456]), out([0.0])):
             self.assertRegex(text, r"^cost=\d+(\.\d+)?\n$")
 
-    def autofix(self, spend, rc=0):
+    def autofix(self, spend, rc=0, changed=True, said="agent log"):
         d, state = decision(), {}
 
         def fake_sh(cmd, cwd=None, env=None, timeout=None, check=False):
             j = " ".join(cmd)
             if "--cached --quiet" in j:
-                return SimpleNamespace(returncode=1, stdout="", stderr="")      # there is a change
+                return SimpleNamespace(returncode=1 if changed else 0, stdout="", stderr="")   # 1: there is a change
             if "format-patch" in j:
                 return SimpleNamespace(returncode=0, stdout="THE PATCH", stderr="")
             if "autofix_guard.py" in j:
@@ -197,7 +197,7 @@ class Records(unittest.TestCase):
         with patch.object(heal, "sh", fake_sh), patch.object(heal, "trusted_snapshot", return_value="s"), \
                 patch.object(heal, "read_agent_file", side_effect=[None, "the notes"]), \
                 patch.object(heal, "run_gates", return_value=(0, "", "green")), \
-                patch.object(heal, "invoke_agent", return_value=(rc, "agent log", spend)), \
+                patch.object(heal, "invoke_agent", return_value=(rc, said, spend)), \
                 patch.dict(os.environ, {"GITHUB_OUTPUT": gho}):
             res = heal.autofix(d, "log", args, state, out.name)
         with open(gho) as f:
@@ -207,6 +207,16 @@ class Records(unittest.TestCase):
             with open(os.path.join(args.emit_patch, "meta.json")) as f:
                 meta = json.load(f)
         return res, outs, meta
+
+    def test_no_change_keeps_what_the_agent_said_last(self):
+        spend = {"cost_usd": 0.5, "usage": None}
+        res, _, meta = self.autofix(spend, changed=False, said="x" * 3000 + "\nthe edit was refused:\n a protected file")
+        self.assertEqual((res["status"], meta), ("no_change", None))
+        self.assertTrue(res["detail"].startswith("agent made no change. Its last output: x"))
+        self.assertTrue(res["detail"].endswith("the edit was refused: a protected file"))
+        self.assertLessEqual(len(res["detail"]), heal.NO_CHANGE_SAID_MAX + 40)
+        res, _, _ = self.autofix(spend, changed=False, said=" \n")
+        self.assertEqual(res["detail"], "agent made no change")
 
     def test_a_reported_cost_reaches_the_result_and_meta_json(self):
         res, outs, meta = self.autofix({"cost_usd": 1.2345, "usage": {"output_tokens": 20}})

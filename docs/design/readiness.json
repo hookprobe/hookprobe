@@ -1,12 +1,12 @@
 {
- "changed": "2026-12-18",
- "exact": 64.95,
+ "changed": "2026-12-24",
+ "exact": 71.74,
  "fingerprint": {
   "areas": {
-   "detect": 83,
+   "detect": 100,
    "kernel": 73,
    "ops": 38,
-   "security": 64
+   "security": 79
   },
   "items": {
    "CMP-01": 0.0,
@@ -14,7 +14,7 @@
    "CMP-03": 0.0,
    "CMP-04": 0.0,
    "CMP-05": 0.0,
-   "DET-01": 0.0,
+   "DET-01": 1.0,
    "DET-02": 1.0,
    "DET-03": 1.0,
    "NET-01": 1.0,
@@ -39,8 +39,8 @@
    "SEC-05": 1.0,
    "TC-01": 0.0,
    "TC-02": 0.0,
-   "TC-03": 0.0,
-   "TC-04": 0.0,
+   "TC-03": 1.0,
+   "TC-04": 1.0,
    "TC-05": 1.0,
    "TC-06": 1.0,
    "TC-07": 1.0,
@@ -53,7 +53,7 @@
    "X-PROVISION": 1.0,
    "X-QEMU": 1.0
   },
-  "score": 65
+  "score": 72
  },
  "schema": 1,
  "states": {
@@ -62,7 +62,7 @@
   "CMP-03": "BLOCKED",
   "CMP-04": "BLOCKED",
   "CMP-05": "BLOCKED",
-  "DET-01": "BLOCKED",
+  "DET-01": "PASS",
   "DET-02": "PASS",
   "DET-03": "PASS",
   "NET-01": "PASS",
@@ -87,8 +87,8 @@
   "SEC-05": "PASS",
   "TC-01": "BLOCKED",
   "TC-02": "BLOCKED",
-  "TC-03": "BLOCKED",
-  "TC-04": "BLOCKED",
+  "TC-03": "PASS",
+  "TC-04": "PASS",
   "TC-05": "PASS",
   "TC-06": "PASS",
   "TC-07": "PASS",

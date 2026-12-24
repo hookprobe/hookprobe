@@ -19,7 +19,11 @@
 //! - `table`: which file is which object, with the SHA-256 of what was last stored. A convenience: it can be
 //!   lost. [`pull`] needs only the key, because the names are in the manifests.
 //!
-//! What it does not do: it deletes nothing on the node, it does not take up a transfer that stopped (a file is
+//! - `highest`: the highest object number this state has used, so the number of a removed object is not given
+//!   to a new one (another device would see the new object as an older version of the old one).
+//!
+//! What it does not do: it removes an object only when told to by name ([`remove`]), never because a file is
+//! missing from the folder; it does not take up a transfer that stopped (a file is
 //! sent again from its start, under a new key), it reads a file whole into memory, and two devices that store
 //! new files at the same moment can pick the same object number (the second is refused and says so).
 use hsp_client::index::{self, Index, Refresh};
@@ -239,6 +243,57 @@ pub fn check(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool) -> 
     Ok(Checked { findings, objects: index.len(), newest: index.newest() })
 }
 
+/// The highest object number this state has used for anything, removed objects included.
+fn highest(state: &Path) -> u32 {
+    std::fs::read_to_string(state.join("highest")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Remove from the node the object stored for the file `name`, at the generation this device holds. Returns
+/// the object and that generation.
+///
+/// - Only a version this device stored or fetched is removed: if another device stored a newer one, or the
+///   node lists the object older or not at all, nothing is removed.
+/// - The index forgets the object and keeps the root the delete answered. Another device's next listing names
+///   the object as gone, and its owner accepts that there.
+/// - Snapshots that hold the object keep it: space comes back when they are gone.
+pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result<(u32, u64), String> {
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut table = open_table(cfg.state)?;
+    let mut client = Client::new(cfg.namespace);
+    let findings = refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    let row = table.get(name).cloned().ok_or_else(|| format!("{name}: this state has stored no file of that name"))?;
+    let held = index.floor(row.object);
+    if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
+        return Err(format!("{name}: the node lists object {} older than this device holds it, or not at all: the owner decides first", row.object));
+    }
+    if held != row.generation {
+        return Err(format!("{name}: object {} is at generation {held} and this folder stored generation {}: another device's version is not removed unseen", row.object, row.generation));
+    }
+    // Written before the request: a run that stops after the delete must not hand the number out again.
+    replace(&cfg.state.join("highest"), format!("{}\n", highest(cfg.state).max(row.object).max(table.values().map(|r| r.object).max().unwrap_or(0))).as_bytes())?;
+    let mut msg = vec![0u8; MSG_MAX];
+    let (len, request) = client.delete_object(&mut msg, row.object, held).map_err(|e| why("the delete", e))?;
+    let mut tries = 0;
+    let root = loop {
+        // The same request again while the node is busy: it answers a request it has seen, it does not run
+        // it twice.
+        let (message, _) = ask(shell, &msg[..len], &[])?;
+        match hsp_client::deleted(&shell.answer[..message], request) {
+            Ok(root) => break root,
+            Err(e) if again(&e, &mut tries) => {}
+            Err(e) => return Err(why("not removed", e)),
+        }
+    };
+    index.forget(row.object);
+    index.see(root).map_err(index_why)?;
+    save_index(cfg, &index)?;
+    table.remove(name);
+    save_table(cfg.state, &table)?;
+    Ok((row.object, held))
+}
+
 /// A file in memory as an upload's plaintext, in chunks of that many bytes.
 struct Whole<'f>(&'f [u8], usize);
 impl Plain for Whole<'_> {
@@ -320,7 +375,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let mut done = Pushed::default();
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;
-    let mut free = index.known().last().map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0));
+    let mut free = index.known().last().map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0)).max(highest(cfg.state));
     let (mut msg, mut bulk, mut buf) = (vec![0u8; MSG_MAX], vec![0u8; cfg.window as usize * BLOCK], vec![0u8; sealed_len(cfg.chunk())]);
 
     for (name, path) in list {

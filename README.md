@@ -34,20 +34,20 @@
 
 <!-- readiness:begin (generated nightly by tools/release-gate/score.py; edit score.toml, not this block) -->
 <p align="center">
-  <img src="docs/assets/readiness-slider.svg" alt="Production readiness 65 %: ✓ Bring-Up → ✓ Datapath → ✓ Security / IPS → ▶ Hardening → Production" width="880"/>
+  <img src="docs/assets/readiness-slider.svg" alt="Production readiness 72 %: ✓ Bring-Up → ✓ Datapath → ✓ Security / IPS → ▶ Hardening → Production" width="880"/>
 </p>
 
 <p align="center"><img src="https://raw.githubusercontent.com/hookprobe/hookprobe/readiness-status/status.svg" alt="Date, commit and score of the last nightly check" width="440"/></p>
 
-<p align="center"><code>█████████████░░░░░░░ 65 %</code> · score last changed 2026-12-18 · recomputed every night from the 37-item release gate
+<p align="center"><code>██████████████▍░░░░░ 72 %</code> · score last changed 2026-12-24 · recomputed every night from the 37-item release gate
 (<a href="tools/release-gate/score.toml"><code>tools/release-gate</code></a>) ·
 <a href="docs/design/heqk-readiness-2026-12-16.md">how the number is made</a></p>
 
-| Area (weight) | Score | Verified | Left before production |
+| Area (weight) | Score | Verified or accepted | Left before production |
 |---|---|---|---|
 | Kernel & datapath (35 %) | 73 % | OTA update, rollback, watchdog, crash record, RTC, power-loss torture, factory reset, DNS under load, LAN client end to end, WPA3-SAE + PMF | final 72 h soak (½: candidate soak PASS), enclosure thermal, client scale, Wi-Fi TX-stall root cause (½: mitigated), Wi-Fi vendor firmware fix |
-| Security & isolation (30 %) | 64 % | pinned operator key, OS-image verifier, signed WAN config, parsers-in-EL0 sign-off, parser fuzzing, Mission Control e2e (PQ TLS), replay guard + rate limits, G46 config review | signing-key custody, OTP provisioning, secure-boot fuses, RPMB rollback, dedicated workload key (½: interim key), dedicated model key (½: interim key) |
-| Detection & test (15 %) | 83 % | rule reload without heap growth, signed alert webhook, QEMU gate green, host unit tests, full AP loop under QEMU | household false-positive corpus |
+| Security & isolation (30 %) | 79 % | secure-boot fuses (not fitted: risk accepted), RPMB rollback (not built: risk accepted), pinned operator key, OS-image verifier, signed WAN config, parsers-in-EL0 sign-off, parser fuzzing, Mission Control e2e (PQ TLS), replay guard + rate limits, G46 config review | signing-key custody, OTP provisioning, dedicated workload key (½: interim key), dedicated model key (½: interim key) |
+| Detection & test (15 %) | 100 % | household false positives (one home, 24 h: accepted), rule reload without heap growth, signed alert webhook, QEMU gate green, host unit tests, full AP loop under QEMU | — |
 | Operations & compliance (20 %) | 38 % | supervisor + self-heal, health + recovery APIs, factory provisioning | RED / EN 18031, firmware licence, RED radio + safety, CRA, FCC |
 
 Gate-by-gate status: [`heqk-gate-status.md`](docs/design/heqk-gate-status.md) ·

@@ -1699,6 +1699,7 @@ def model_credentials(env: dict) -> dict:
     else:
         # The API key, else the token of a Claude subscription; in CI, or locally on request.
         env.update(_gateway().direct_credential(on_request=os.environ.get("FACTORY_USE_API_KEY") == "1"))
+    env.update(_gateway().retry_env())   # a refused request is re-sent twice, not ten times
     return gw
 
 
