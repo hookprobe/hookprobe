@@ -194,6 +194,8 @@ struct Transfer {
     chunks: u16,
     base: u64,
     last: u64,
+    /// Blocks its staged chunks hold, with a chunk whose upload is under way counted whole ([`Core::staged`]).
+    staged: u64,
     /// The commit's answer, kept for a client that sends it again: (object generation, root generation).
     done: Option<(u64, u64)>,
 }
@@ -689,6 +691,15 @@ impl<'c> Core<'c> {
         }
     }
 
+    /// Uploads that have not committed, and the blocks their staged chunks hold: the space an upload that is
+    /// never finished keeps until it is given up or goes idle ([`Core::set_idle`]). Counted in memory, no read of the
+    /// disk. A chunk whose upload is under way counts whole, as its blocks are reserved. Not counted: the
+    /// blocks of a transfer that was dropped, which are free at the next reclaim, and a transfer whose commit
+    /// is under way counts what it staged until the commit answers.
+    pub fn staged(&self) -> (usize, u64) {
+        self.transfers.iter().flatten().filter(|t| t.done.is_none()).fold((0, 0), |(n, b), t| (n + 1, b + t.staged))
+    }
+
     /// Transfers under way.
     pub fn transfers(&self) -> usize {
         self.transfers.iter().flatten().count()
@@ -830,7 +841,7 @@ impl<'c> Core<'c> {
                 let free = self.transfers.iter().position(Option::is_none).or(oldest_done);
                 let (true, Some(free)) = (mine < PER_DEVICE, free) else { return Err(refuse(code::TOO_MANY)) };
                 let id = self.new_id();
-                let t = Transfer { id, device, namespace: ns, object, chunks: chunks as u16, base, last: now, done: None };
+                let t = Transfer { id, device, namespace: ns, object, chunks: chunks as u16, base, last: now, staged: 0, done: None };
                 if let Some(slot) = self.transfers.get_mut(free) {
                     *slot = Some(t);
                 }
@@ -897,7 +908,11 @@ impl<'c> Core<'c> {
                                 }));
                             }
                             // The first part: the chunk begins (again, if some of it was here).
-                            _ if part_at == 0 => step(fs, |fs| fs.stage_begin(t.id, index, of))?,
+                            _ if part_at == 0 => {
+                                let (was, up) = step(fs, |fs| Ok((fs.staged_len(t.id, index)?, fs.stage_begin(t.id, index, of)?)))?;
+                                self.restaged(i, was, of);
+                                up
+                            }
                             // The last part sent again: the chunk is staged, and its hash is the answer.
                             None if end == of => match step(fs, |fs| fs.staged(t.id, index))? {
                                 Some(hash) => {
@@ -955,13 +970,16 @@ impl<'c> Core<'c> {
                     }));
                 }
                 let hash = if blocks <= STAGE_STEP {
-                    step(fs, |fs| fs.stage_chunk(t.id, index, data))?
+                    let (was, hash) = step(fs, |fs| Ok((fs.staged_len(t.id, index)?, fs.stage_chunk(t.id, index, data)?)))?;
+                    self.restaged(i, was, blocks as u32);
+                    hash
                 } else {
                     loop {
                         let (up, at) = match &work.stage {
                             Stage::Upload(up, at) => (up.clone(), *at),
                             _ => {
-                                let up = step(fs, |fs| fs.stage_begin(t.id, index, blocks as u32))?;
+                                let (was, up) = step(fs, |fs| Ok((fs.staged_len(t.id, index)?, fs.stage_begin(t.id, index, blocks as u32)?)))?;
+                                self.restaged(i, was, blocks as u32);
                                 work.stage = Stage::Upload(up.clone(), 0);
                                 (up, 0)
                             }
@@ -1713,6 +1731,13 @@ impl<'c> Core<'c> {
             if !self.transfers.iter().flatten().any(|t| t.id == id) {
                 return id;
             }
+        }
+    }
+
+    /// Chunk of transfer `i` staged, or begun: `was` blocks under its key before, `now` blocks after.
+    fn restaged(&mut self, i: usize, was: u32, now: u32) {
+        if let Some(Some(t)) = self.transfers.get_mut(i) {
+            t.staged = t.staged.saturating_sub(u64::from(was)).saturating_add(u64::from(now));
         }
     }
 

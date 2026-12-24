@@ -386,7 +386,10 @@ detail is a generation or an index, never a secret.
 - **Transfers.**
   - At most 8 under way per device and 64 on the node; one idle for the idle time is dropped with its
     chunks. The idle time is 60 s unless the node's service sets another, between 60 s and a day
-    (`Core::set_idle`). Any command of the transfer counts as use, `RESUME_TRANSFER` included.
+    (`Core::set_idle`). Any command of the transfer counts as use, `RESUME_TRANSFER` included. What unfinished
+    uploads hold meanwhile is counted in the core's memory (`Core::staged`, 2026-12-24: the uploads that
+    have not committed and the blocks of their staged chunks, a chunk under way counted whole). It is the
+    service's to show; it is not a field of any message.
   - Transfers are held in memory: a restart of the node ends them all, whatever the idle time.
   - The token is an HMAC of the transfer, device, namespace and object under a node secret from the DRBG (K9).
     Another device's transfer is refused, even with its token.
