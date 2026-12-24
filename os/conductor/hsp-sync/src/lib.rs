@@ -21,6 +21,7 @@
 //!
 //! - `highest`: the highest object number this state has used, so the number of a removed object is not given
 //!   to a new one (another device would see the new object as an older version of the old one).
+//! - `fetched`: what `pull` last wrote, as the table's lines: it only saves fetching a file the folder still holds.
 //!
 //! What it does not do: it removes an object only when told to by name ([`remove`]), never because a file is
 //! missing from the folder; it does not take up a transfer that stopped (a file is
@@ -149,8 +150,8 @@ struct Row {
 }
 
 /// The table: file name to its row. A line is `object generation sha256 name`, tab-separated.
-fn open_table(state: &Path) -> Result<BTreeMap<String, Row>, String> {
-    let path = state.join("table");
+fn open_table(state: &Path, file: &str) -> Result<BTreeMap<String, Row>, String> {
+    let path = state.join(file);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
@@ -166,9 +167,9 @@ fn open_table(state: &Path) -> Result<BTreeMap<String, Row>, String> {
     Ok(table)
 }
 
-fn save_table(state: &Path, table: &BTreeMap<String, Row>) -> Result<(), String> {
+fn save_table(state: &Path, file: &str, table: &BTreeMap<String, Row>) -> Result<(), String> {
     let text: String = table.iter().map(|(name, r)| format!("{}\t{}\t{}\t{name}\n", r.object, r.generation, hex(&r.sha))).collect();
-    replace(&state.join("table"), text.as_bytes())
+    replace(&state.join(file), text.as_bytes())
 }
 
 /// A command to its answer; the message's length and the whole length in `shell.answer`.
@@ -259,7 +260,7 @@ fn highest(state: &Path) -> u32 {
 pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result<(u32, u64), String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
-    let mut table = open_table(cfg.state)?;
+    let mut table = open_table(cfg.state, "table")?;
     let mut client = Client::new(cfg.namespace);
     let findings = refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
@@ -290,7 +291,7 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     index.see(root).map_err(index_why)?;
     save_index(cfg, &index)?;
     table.remove(name);
-    save_table(cfg.state, &table)?;
+    save_table(cfg.state, "table", &table)?;
     Ok((row.object, held))
 }
 
@@ -396,7 +397,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let namespace_key = key(cfg.state)?;
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
-    let mut table = open_table(cfg.state)?;
+    let mut table = open_table(cfg.state, "table")?;
     let mut client = Client::new(cfg.namespace);
     let findings = refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
@@ -513,7 +514,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 }
                 save_index(cfg, &index)?;
                 table.insert(name.clone(), Row { object, generation, sha });
-                save_table(cfg.state, &table)?;
+                save_table(cfg.state, "table", &table)?;
                 done.stored.push((name, object, generation, len));
             }
             Err(Some(e)) => done.skipped.push((name, why("not stored", e))),
@@ -532,6 +533,8 @@ pub struct Pulled {
     pub files: Vec<(String, u32, u64, u64)>,
     /// Objects not written, and why.
     pub refused: Vec<(u32, String)>,
+    /// Objects not fetched: the folder holds the file this state last fetched, at the generation the index holds.
+    pub same: usize,
 }
 
 /// The file `name` under `to`, its folders made, with no link on the way.
@@ -570,8 +573,21 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     let mut done = Pulled::default();
     let mut msg = vec![0u8; MSG_MAX];
     let mut chunk: Vec<u8> = vec![];
+    // What earlier runs fetched: name to object, generation and the file's hash. It only saves fetching: a file
+    // is left out when the index holds the same generation and the file in `to` still has that hash.
+    let mut fetched = open_table(cfg.state, "fetched")?;
 
     for &(object, held) in index.known() {
+        let have = fetched.iter().find(|(_, r)| r.object == object && r.generation == held).map(|(n, r)| (n.clone(), r.sha));
+        if let Some((name, sha)) = have {
+            let path = to.join(&name);
+            let plain = name_ok(&name) && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+            if plain && digest(&path).is_ok_and(|d| d.0 == sha) {
+                done.same += 1;
+                continue;
+            }
+        }
+        let mut hash = Sha256::new();
         // An older generation than the index holds is refused by the download itself.
         let mut download = Download::new(client, object, cfg.window).at_least(held);
         let mut state: Option<(Opening, String, u64, u64)> = None;
@@ -601,6 +617,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                         let (Some((opening, ..)), Some(f)) = (state.as_mut(), file.as_mut()) else { break Err("a chunk before the record".into()) };
                         let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
                         f.write_all(plain).map_err(|e| format!("{}: {e}", partial.display()))?;
+                        hash.update(plain);
                         written += plain.len() as u64;
                         chunk.clear();
                     }
@@ -623,7 +640,13 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             Ok((name, object, generation, len))
         });
         match whole {
-            Ok(f) => done.files.push(f),
+            Ok(f) => {
+                // One row a name and one an object: the row of what this object or this name was before goes.
+                fetched.retain(|n, r| r.object != object && *n != f.0);
+                fetched.insert(f.0.clone(), Row { object, generation: f.2, sha: hash.finalize().into() });
+                save_table(cfg.state, "fetched", &fetched)?;
+                done.files.push(f);
+            }
             Err(e) => {
                 let _ = std::fs::remove_file(&partial);
                 done.refused.push((object, e));

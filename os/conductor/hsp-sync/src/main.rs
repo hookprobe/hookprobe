@@ -118,7 +118,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             for (object, reason) in &p.refused {
                 println!("REFUSED object {object}: {reason}");
             }
-            println!("PULL {} written, {} refused", p.files.len(), p.refused.len());
+            println!("PULL {} written, {} already there, {} refused", p.files.len(), p.same, p.refused.len());
             Ok(p.refused.is_empty() && p.checked.open() == 0)
         }
         "remove" => {

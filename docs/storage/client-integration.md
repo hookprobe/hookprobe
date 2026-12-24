@@ -291,6 +291,9 @@ node. A client shell uses the platform's own interfaces because the system loads
     modification time changed between the two is not committed: its transfer is aborted at the node
     (`Upload::give_up`, 2026-12-24) and the next run stores it. A change that keeps both is not seen by
     this check; the next run's hash sees it.
+  - `pull` keeps what it wrote (object, generation, the file's hash) and leaves an object out when the
+    index holds the same generation and the file in the folder still has that hash. A file changed or
+    deleted in the folder is fetched again. The listing is still taken and checked on every run.
   - What it leaves out: the namespace key is a file (key distribution is not built), a stopped transfer is
     begun again under a new key, and two devices can pick the same number for a new object (the second
     is refused).

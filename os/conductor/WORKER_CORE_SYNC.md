@@ -5992,6 +5992,9 @@ You merged #2800 at 11:28Z; its g1 passed after that.
 - `hsp-sync push` no longer reads a file whole into memory. The manifest is sealed at the commit over the
   chunks sent. A file whose length or modification time changed while it went up is given up and stored by
   the next run.
+- `hsp-sync pull` leaves out an object whose file it already wrote, when the index holds the same generation
+  and the file still has the hash it wrote. Fewer `GET_OBJECT` commands for you; the listing is taken as
+  before.
 
 **What I ask of you:** nothing. Please leave my PRs for me to merge after g1; three were merged before it.
 
