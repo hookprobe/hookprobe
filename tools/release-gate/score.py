@@ -135,7 +135,7 @@ def evaluate(cfg, inp, gate):
                     credit, note = float(part["credit"]), part.get("note", "")
             unverified += [f"{iid}: {r[2]}" for r in res if r[1] == "UNVERIFIED"]
             items[iid] = {"credit": credit, "state": state, "note": note,
-                          "label": spec.get("label", iid), "area": a["key"]}
+                          "label": (ok and spec.get("done_label")) or spec.get("label", iid), "area": a["key"]}
             got += credit
         pct = 100.0 * got / len(a["items"])
         areas.append({"key": a["key"], "name": a["name"], "weight": a["weight"], "credit": got,
@@ -248,7 +248,7 @@ def render_block(res, changed, n_gate):
         f'(<a href="tools/release-gate/score.toml"><code>tools/release-gate</code></a>) ·',
         f'<a href="{AUDIT}">how the number is made</a></p>',
         "",
-        "| Area (weight) | Score | Verified | Left before production |",
+        "| Area (weight) | Score | Verified or accepted | Left before production |",
         "|---|---|---|---|",
     ]
     for a in res["areas"]:

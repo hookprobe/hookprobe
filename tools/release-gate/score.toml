@@ -13,6 +13,9 @@
 #   anyfile:<glob>:<regex>     some in-repo file matching <glob> matches <regex>
 #   nonsignoff:<ITEM>          every evidence term of gate item <ITEM> holds except its signoff: terms
 #
+# `done_label` replaces `label` once the item passes: use it when the pass is an accepted risk or a limited measurement, so
+# the README never presents it as a built protection.
+#
 # Milestone bands on the slider: Bring-Up 0–20, Datapath 20–40, Security / IPS 40–60, Hardening 60–80,
 # Production 80–100.
 
@@ -83,8 +86,10 @@ label = "signing-key custody"
 label = "OTP provisioning"
 [item."TC-03"]
 label = "secure-boot fuses"
+done_label = "secure-boot fuses (not fitted: risk accepted)"
 [item."TC-04"]
 label = "RPMB rollback"
+done_label = "RPMB rollback (not built: risk accepted)"
 [item."TC-05"]
 label = "pinned operator key"
 [item."TC-06"]
@@ -112,6 +117,7 @@ partial = { credit = 0.5, note = "built", evidence = ["nonsignoff:SEC-05"] }
 
 [item."DET-01"]
 label = "household false-positive corpus"
+done_label = "household false positives (one home, 24 h: accepted)"
 [item."DET-02"]
 label = "rule reload without heap growth"
 [item."DET-03"]
