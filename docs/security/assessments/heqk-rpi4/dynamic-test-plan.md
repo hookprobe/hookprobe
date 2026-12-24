@@ -23,7 +23,7 @@ Runs outside 20:30–21:45Z, under `flock /run/user/1000/heqk-heavy.lock`.
 | QA-4 | F-06 | Owner lockout | mc-e2e: 60 bad tokens from 12 source addresses, then the owner token | Owner logs in |
 | QA-5 | H-05 | ARP from a non-leased sender changes the Mission Control node's cache | Feed ARP sender=a leased client's IP with the attacker's MAC | No change to replies |
 | QA-6 | H-07 | `SYS_TASK_EXIT` from an excursion corrupts the scheduler | EL0 fixture issuing the syscall inside a bounded excursion | Refused or contained; next excursion OK |
-| QA-7 | H-08 | smoltcp state recoverable | Two Mission Control SYN-ACKs from QEMU, offline brute force | State not recoverable (expected FAIL) |
+| QA-7 | F-08 | smoltcp state recoverable from real captures | Two Mission Control SYN-ACKs from QEMU, offline brute force (`pcg_recover.c`, sweep gaps 1–16) | State not recoverable (expected FAIL) |
 
 ## Stage B — passive, from the Pi 4 (after REL-06)
 

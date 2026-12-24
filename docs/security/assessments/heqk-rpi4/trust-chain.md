@@ -49,4 +49,4 @@ fails closed. If slot A itself fails verification, the board loops on A; there i
 | Config anchor record is a plain hash, not a MAC; corrupting both copies resets the floors and re-pins the vendor key (`anchor.rs:156-178,529-548`) | To check in QEMU |
 | Mission Control login over plain :80 when no certificate or SRK exists (`mcserve.rs:960,1064`) | To check: is this only the first-boot setup window? |
 | WAN/management DHCP xid from the cycle counter (`uplink.rs:185,266,595`); unauthenticated SNTP | Low; to check |
-| smoltcp sPCG32 recoverable (H-08) | Hypothesis, reported |
+| smoltcp sPCG32 recoverable (**F-08**) | Confirmed offline (exact algorithm, evidence sa02), Low |

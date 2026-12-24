@@ -181,6 +181,34 @@
       "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F08",
+      "title": "Mission Control TCP sequence numbers and DNS/DHCP IDs are predictable (smoltcp sPCG32 state recoverable)",
+      "class": "confirmed_vulnerability_offline",
+      "severity": "Low",
+      "confidence": "Confirmed (offline model of the exact upstream algorithm); not yet shown from device captures",
+      "component": "smoltcp 0.13.1 Rand used by the Mission Control node",
+      "locations": [
+        "smoltcp-0.13.1/src/rand.rs (sPCG32, 64-bit state, output = top ~32 bits)",
+        "smoltcp-0.13.1/src/socket/tcp.rs:1060 (ISN = raw rand_u32)",
+        "smoltcp-0.13.1/src/socket/dns.rs:300-301",
+        "smoltcp-0.13.1/src/socket/dhcpv4.rs:555",
+        "os/kernel/kernel/src/mcserve.rs:340 (seeded once from the TRNG)"
+      ],
+      "impact": "Anyone who can obtain two SYN-ACKs from Mission Control can recover the generator state in seconds and predict later sequence numbers, DNS transaction IDs and source ports, and DHCP xids of the Mission Control stack. That enables blind TCP spoofing or reset injection against Mission Control connections and poisoning of the node's own DNS lookups. TLS still protects session content.",
+      "preconditions": "Network reach to Mission Control (management VLAN, or Wi-Fi in setup mode) to elicit SYN-ACKs; for spoofing, a position to send packets with a forged source.",
+      "reproduction": "evidence sa02: random 64-bit seed, two outputs 1 or 3 draws apart, brute force over 2^32 states in 10-16 s on one core leaves 2-3 candidates including the true state; the next output is predicted correctly. Planned: repeat from two real SYN-ACKs captured in QEMU.",
+      "evidence": [
+        "sa02-pcg-recover.txt",
+        "pcg_recover.c sha256 de385895f704d070e7417a66bc0f0b5d2a0376397912b3dd2dc110562ea65a81"
+      ],
+      "expected": "ISNs and protocol IDs are unpredictable to an observer (RFC 6528 style).",
+      "observed": "Recoverable from two observations.",
+      "remediation": "Do not rely on smoltcp's Rand for security values: patch or wrap it so each draw comes from RNG200 or a ChaCha-based CSPRNG keyed from RNG200, or reseed per connection; for TCP, use an RFC 6528 ISN (keyed hash of the 4-tuple plus a clock). Consider offering the fix upstream.",
+      "regression_test": "Host test: two consecutive ISNs from the node's generator do not let the model above recover the state (candidate set empty or astronomically large).",
+      "priority": "P2",
+      "reported_to_kernel_session": "2026-12-24"
     }
   ],
   "open_hypotheses_reported": [
@@ -207,18 +235,6 @@
       ],
       "question": "Can a compromised EL0 excursion server (e.g. el0-tlshost) corrupt the kernel's tid-0 scheduler state through p12_task_exit?",
       "validation": "QEMU: an EL0 fixture issues SYS_TASK_EXIT inside a bounded excursion; check scheduler state and the next excursion.",
-      "reported_to_kernel_session": "2026-12-24"
-    },
-    {
-      "id": "HQ-RPI4-H08",
-      "title": "smoltcp sPCG32 state is recoverable from observed outputs (upstream)",
-      "confidence": "Strong indication (algorithm property; not demonstrated)",
-      "locations": [
-        "smoltcp-0.13.1/src/rand.rs",
-        "os/kernel/kernel/src/mcserve.rs:340"
-      ],
-      "question": "Can two captured Mission Control SYN-ACKs recover the state and predict later ISNs, DNS txid/ports and DHCP xids?",
-      "validation": "Offline brute force over about 2^29-2^32 states from QEMU captures.",
       "reported_to_kernel_session": "2026-12-24"
     }
   ],

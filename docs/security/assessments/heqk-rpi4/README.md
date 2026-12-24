@@ -6,7 +6,7 @@ The goal is not a long list of findings.
 
 | | |
 |---|---|
-| Status | Phase 1 done: reconnaissance and static audit. 7 findings, 3 open hypotheses. **No active tests have been run.** |
+| Status | Phase 1 done: reconnaissance and static audit. 8 findings, 2 open hypotheses. **No active tests have been run.** |
 | Source commit | `8aa47b83f4fbbe1812d77be42665b62bdc4f35dd` (origin/main, 2026-12-24) |
 | Started | 2026-12-24 |
 | Kind | Authorized defensive assessment of HookProbe's own code and bench hardware |
