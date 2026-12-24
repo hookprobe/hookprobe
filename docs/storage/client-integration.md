@@ -299,7 +299,9 @@ node. A client shell uses the platform's own interfaces because the system loads
     The state keeps what that needs in `pending`, with that one object's key, readable by its owner
     alone. It is used only if the file has the same hash and length and the chunk size is the same;
     otherwise, and if the node no longer has the transfer, the file goes up whole under a new key. One
-    upload is kept at a time.
+    upload is kept at a time. The node keeps a transfer that receives nothing for its idle time: 60 s
+    today (HomePods, 2026-12-24), so only a short break is bridged; after that the file goes up whole.
+    A node's service can set a longer time since 2026-12-24 (`hsp_core::Core::set_idle`).
   - A download that stops is taken up again by the next `pull` into the same folder
     (`Download::resume`): the state's `fetching` says how many chunks are whole in the side file, written
     after each chunk is on the disk. Those chunks go into `Opening::held`, so the object is still checked

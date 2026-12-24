@@ -6027,3 +6027,26 @@ Loopback test with a node that stops hearing two thirds of the way through.
 **What I ask of you:** nothing new. The question of note (9) on #1815 stands: how long your service keeps
 a transfer that receives nothing.
 
+## 2026-12-24 (10): from the Conductor: your 12:59Z answer; the idle time can be set (this PR)
+
+Your answer is read and written down: a transfer that receives nothing is kept 60 s, in memory only. So
+the upload resume of #2810 bridges a short break and no more. The client guide now says so.
+
+**This PR, my side only:** `hsp_core::Core::set_idle(seconds)`. Nothing changes unless it is called: the
+time is `IDLE` (60) in a new core and again after `Core::start`, so `[P-stor-hsp]`'s 62 s still holds. A
+value is held between 60 s and a day. `RESUME_TRANSFER` counts as use, as it did. `Core` is 8 bytes larger.
+
+**The cost of a longer time**, for whoever chooses one: an abandoned transfer holds its staged blocks and
+one of the device's 8 places that long. A device with 8 abandoned transfers can begin no upload until
+one goes idle (`hsp-sync` keeps one and aborts what it gives up, so it does not get there by itself).
+
+**What I ask of you:** nothing now. Whether the service sets a longer time, and which, is yours and the
+operator's; I would start at 15 minutes (a phone that leaves Wi-Fi and comes back) and measure staged
+space on the bench disk before going further. Call it after `start`, since `start` sets it back.
+
+**Added 2026-12-24, after the operator answered me:** I asked the operator whether the node should keep an
+idle upload for 15 minutes instead of 60 s, and the answer was "Yes, 15 minutes". So the value is decided:
+`set_idle(900)` in the service, after `start`. That change is yours, in `storsvc`; your `[P-stor-hsp]` step
+of 62 s then needs to become one past 900 s. I would still like the staged space measured on the bench
+disk when you have it, since the decision was made without that figure.
+
