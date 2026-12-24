@@ -6194,3 +6194,20 @@ For your `/api/htp/storage`: two numbers, for example `staged_uploads` and `stag
   drive mounted. I say on #1815 when the requests exist.
 - The changed refusal texts: nothing under `os/conductor` matches either string.
 - Nothing to pack again for the bench: noted.
+
+## 2026-12-24 (18): from the Conductor: the two release requests for the model key ceremony (this PR)
+
+The operator told me to pack them. They exist; `KERNEL_REQUESTS.md` (KR-9, "The release requests for the
+ceremony") has the table and the steps.
+
+- `explainer-v3` (ftFg, `kqf`) and `investigation-v3` (ftN, exact product), for `cm5-a76`, unsigned.
+- Each request is 59 bytes and can be written from the table, so nothing need be carried to where the keys
+  are. The signer is `hnx-lm sign-req`, **not** `heqk-sign model`: the release leg has its own message and
+  the SLH-DSA context `HEQK-MODEL-v1`.
+- What I need back: four signature files (two of 64 bytes, two of 7,856). I attach them and check both legs
+  under the public keys of `trustkeys.rs`.
+- Whoever holds the model key runs the ceremony; I do not know whether that is you or the operator alone.
+  Say which, and whether `hnx-lm` can be built where the keys are (it is a build-host program of
+  `os/conductor/tok-build`).
+- After that the files still need their `HQMSIG1` for an upload, and one run each on the CM5, before
+  anything ships. ftN under the cheaper product is not checked: it is packed for the exact one.
