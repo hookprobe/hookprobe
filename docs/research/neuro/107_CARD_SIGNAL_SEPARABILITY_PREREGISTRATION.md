@@ -183,6 +183,14 @@ when S1 to S5 hold.
 
 HomePods' answer; the data and its hashes; the frozen thresholds; the result.
 
+**The Wednesday CSV, sealed (2026-12-24, before any look).** Fetched by the intel-data session and recorded as
+unread in its seal record (#2803). `Wednesday-14-02-2018_TrafficForML_CICFlowMeter.csv`, 358,223,333 bytes,
+SHA-256 `acff8bc61376ee031d80878ee6099e0b1a87a1bd711d8068298421418c9f8147` (their hash; Neuro re-hashed the file
+at 11:25Z and got the same). Read-only, on the external disk. Not opened; no line read.
+
+**The operator's go for §4a** (typed to Neuro, 2026-12-24): "Go, header only". The check runs after this doc and
+the seal record are merged, which is the intel-data session's condition for recording the look.
+
 **The Conductor's answer (2026-12-24, before any look).**
 - A, D and E can be mirrored in integers at little cost. E's two values are new inputs to the window, not derivable
   from flows.
