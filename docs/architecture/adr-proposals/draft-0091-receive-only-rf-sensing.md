@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0091 (draft) — Receive-only RF sensing, network-attached first
 
-**Status:** 🟡 **Draft for the operator (2026-12-24).** Two clauses record choices the owner made in conversation on
-2026-12-24; they are not in force until the operator merges an ADR carrying them.
+**Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decisions DEC-03 and DEC-04).**
+In force only when the operator merges an ADR carrying it.
 **Deciders:** operator; os-architect; security; counsel for D1 and D6.
 **Relates to:** ADR 0042 (retired: the CM5 radio cannot monitor), ADR 0064 (hardware program), ADR 0073 (ARI),
 ADR 0084 D5, ADR 0089.
@@ -10,7 +10,7 @@ ADR 0084 D5, ADR 0089.
 ## Context
 
 Neither existing board has programmable logic; the CM5 has no free PCIe lane; the HookProbe board has one
-expansion slot, already promised to an AI accelerator; heqk has no USB host stack. Background:
+expansion slot, whose primary purpose is local AI acceleration (DEC-03); heqk has no USB host stack. Background:
 `docs/hardware/HARDWARE_CAPABILITY_ASSESSMENT.md`, `docs/hardware/RF_RECEIVER_FPGA_EXPANSION.md`.
 
 ## Decision
@@ -25,15 +25,24 @@ transmitters.
 Bluetooth advertising and Wi-Fi scan results on the CM5 (R0); the 802.15.4 / Bluetooth LE radio in the HookProbe
 board design (R1).
 
-### D3 · The first wideband receiver is a separate Ethernet-attached unit **[owner's choice 2026-12-24]**
-Not an M.2 card. heqk gains an EL0 ingest service and no bus or DMA driver.
+### D3 · RF acquisition has its own path; the first wideband receiver is an Ethernet-attached unit **[operator's decision 2026-12-24]**
+The M.2 slot's primary purpose is local AI acceleration, and RF sensing never depends on it. The receiver and
+FPGA path is validated independently. heqk gains an EL0 ingest service and no bus or DMA driver. Sensor and
+accelerator both integrate through heqk service interfaces and the one evidence graph.
 
-### D4 · The unit's processor runs bare-metal Rust firmware first **[owner's choice 2026-12-24]**
-An exception to "heqk everywhere", limited to the sensor unit. The unit is untrusted until enrolled; heqk verifies
-every record and takes no policy, code or configuration from it. The firmware shares `htp-noise` with heqk.
+### D4 · The unit may run small, signed, fixed-function bare-metal firmware **[operator's decision 2026-12-24]**
+An exception to ADR 0047 D1, limited to the sensor unit and to eight functions: acquisition, filtering,
+timestamping, bounded buffering, metadata extraction, authenticated telemetry, watchdog supervision and secure
+firmware update. It is not a second operating system, a policy authority, an application runtime or an
+attribution engine, and it is not a compute worker in the sense of ADR 0071. heqk stays the coordination layer;
+HookProbe services keep detection, correlation, policy and alert authority. The exception holds only with a
+documented threat model, memory and DMA constraints, update-signature requirements, a telemetry contract,
+recovery behaviour and physical hardware validation:
+[`../../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md`](../../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md).
+The last of these does not exist yet.
 
 ### D5 · The unit emits observations only **[vision]**
-Detections, hypotheses and assessments are made in heqk. The FPGA does fixed-rate work; policy, identity,
+Detections, hypotheses, assessments and alerts are made on the heqk node, under the rules of amendment A3. The FPGA does fixed-rate work; policy, identity,
 correlation and signing authority stay in software.
 
 ### D6 · Raw samples and identifying fields are off by default **[vision]**
@@ -47,10 +56,10 @@ measured on hardware (extends ADR 0064 D7).
 ## Consequences
 - A second firmware base with its own secure boot, SBOM and CRA entry.
 - An Ethernet port or a switch is consumed per sensor; the boards cannot source PoE.
-- The HookProbe board's slot J2 stays free for its stated purpose.
+- The HookProbe board's slot J2 stays free for an AI accelerator. No software uses one today.
 
 ## Open items (for the operator)
-1. Ratify D3 and D4.
+1. A dated note under ADR 0047 D1 pointing to D4, and one sentence in ADR 0064 for D3.
 2. Does a transceiver chip with its transmit side unconnected satisfy D1? (Counsel.)
 3. Which key signs unit firmware and bitstreams?
-4. May an RF *Observed* fact ever alert? (See the amendment draft.)
+4. Which processor runs the firmware, and whether it can verify SLH-DSA signatures in acceptable time.

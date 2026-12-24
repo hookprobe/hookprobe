@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Hardware capability assessment: what the existing boards can do for a spectrum-aware HookProbe
 
-**Status:** proposal for review, 2026-12-24. Nothing here is decided. Baseline: `main` at `dbe43b8`.
+**Status:** proposal for review, 2026-12-24. Baseline: `main` at `dbe43b8`. One item has since been decided by
+the operator: the purpose of slot J2 (item U6; DEC-03 in
+[`../architecture/adr-proposals/RATIFICATION_2026-12-24.md`](../architecture/adr-proposals/RATIFICATION_2026-12-24.md)).
 
 **How to read the proof levels.** Every capability is placed on the highest rung it has actually reached:
 
@@ -118,6 +120,6 @@ schematic edits, not a respin:
 | U3 | Add an enclosure tamper input held by the RTC domain | The 2028 plan requires tamper events; the board has none | A switch and a pin |
 | U4 | Fit a 2.5 Gbit/s rated jack | Already an open item in the board README | BOM change |
 | U5 | Raise the Wi-Fi slot's power budget | Already flagged in ADR 0064 | Regulator sizing |
-| U6 | Decide the purpose of slot J2 | It cannot be both the AI accelerator and an RF card | A decision, not a part |
+| U6 | ~~Decide the purpose of slot J2~~ **Decided 2026-12-24 (DEC-03):** local AI acceleration; RF sensing never depends on it | It cannot be both the AI accelerator and an RF card | No part. Note: no software uses an accelerator card today |
 
 The RF receiver itself is recommended as a separate network-attached unit, not as a change to either board.

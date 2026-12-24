@@ -150,6 +150,7 @@ transmit-capable evaluation board.
 |---|---|
 | Which bands must be covered | Use-case matrix; not yet written |
 | Whether a transceiver chip with its transmit side unconnected counts as receive-only by design | Counsel |
-| Purpose of slot J2 on the HookProbe board | Operator |
+| ~~Purpose of slot J2 on the HookProbe board~~ | **Decided 2026-12-24 (DEC-03): AI acceleration; RF uses its own path** |
+| Which processor runs the unit's firmware | Operator; see [`RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md`](RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md) |
 | Key used to sign unit firmware and bitstreams | Operator and security role |
 | Export classification of a 6 GHz, 200 MHz receiver | Dual-use review |

@@ -41,7 +41,7 @@ re-checked here); `docs/compliance/cra-matrix.md` currently states that no row i
 | ADR 0066 kernel hooks | Phases 3 onward |
 | A time service with uncertainty | Cross-node correlation claims |
 | Gate H1 | Any second platform, including the HookProbe board |
-| Decision on slot J2 | Whether an RF card is ever an option on the HookProbe board |
+| ~~Decision on slot J2~~ decided 2026-12-24 (DEC-03): AI acceleration | An RF card in that slot is not an option; RF uses the Ethernet unit |
 
 ## 4. Risks
 
