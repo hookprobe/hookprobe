@@ -253,6 +253,42 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.ev(d), [])
 
 
+class GuardPins(unittest.TestCase):
+    """A1's one exception: a version pin in os/mission-control/package.json (autofix_guard.PIN_ONLY)."""
+    PJ = "os/mission-control/package.json"
+
+    def verdict(self, path, add=(), rm=()):
+        files = autofix_guard.parse_diff(mkdiff(path, add, rm))
+        return autofix_guard.evaluate(files, autofix_guard.load_protected())
+
+    def test_a_version_pin_passes_and_nothing_else_in_the_file_does(self):
+        self.assertEqual(self.verdict(self.PJ, ['    "domutils": "^4.1.2",', '    "css-select": "^7.0.0",']), [])
+        self.assertEqual(self.verdict(self.PJ, ['  "overrides": {', '    "@scope/pkg": "1.2.3"', '  },']), [])
+        self.assertEqual(self.verdict(self.PJ, ['    "parse5": "~8.1.1"'], ['    "parse5": "^8.0.0"']), [])
+        for bad in (['    "test:unit": "true"'],                               # a script is not a version
+                    ['    "build": "astro build || true"'],
+                    ['    "vitest": "npm:evil@1.0.0"'],                        # an alias
+                    ['    "x": "https://example.org/x.tgz"'],
+                    ['    "x": "git+ssh://example.org/x.git"'],
+                    ['    "x": "file:../x"'],
+                    ['    "x": "latest"'],
+                    ['    "x": "*"'],
+                    ['    "x": ">=1.0.0"'],
+                    ['  "scripts": {'],
+                    ['    "domutils": "^4.1.2",', '    "postinstall": "node x.js"']):
+            v = self.verdict(self.PJ, bad)
+            self.assertTrue(any(x.startswith("A1 ") for x in v), bad)
+
+    def test_a_removal_alone_or_another_protected_file_does_not_pass(self):
+        pin = ['    "domutils": "^4.1.2"']
+        self.assertTrue(self.verdict(self.PJ, [], pin))                         # only removes a pin
+        for path in ("os/kernel/tools/mc-e2e/package.json", "os/mission-control/scripts/package.json",
+                     "tools/ci/package.json", ".github/package.json"):
+            self.assertTrue(any(x.startswith("A1 ") for x in self.verdict(path, pin)), path)
+        self.assertEqual(autofix_guard.PIN_ONLY, ("os/mission-control/package.json",))
+        self.assertIn(self.PJ, autofix_guard.load_protected())                  # it stays protected
+
+
 class Triage(unittest.TestCase):
     def test_gate_mapping(self):
         self.assertEqual(triage_run.gate_for("ci", "g1 · clippy ratchet + unit tests"), "g1")
