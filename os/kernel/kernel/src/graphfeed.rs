@@ -54,6 +54,22 @@ const PEND_N: usize = 64;
 const PEND_S: u32 = 3;
 /// `neuro_dp`'s name buffer (255 octets, a replaced byte takes three).
 const NAME: usize = 3 * 255;
+/// The id-to-name record (ADR 0089 A2.1, KN-6): 2,048 registered domains of 64 bytes, 128 KiB. The graph server
+/// holds ids; this is where Mission Control gets a name for one.
+const NAMES_N: usize = 2048;
+const NAMES_WAYS: usize = 8;
+const NAME_KEEP: usize = 51;
+/// One name: its id, when the feed last made it, and the registered domain (`cut`: it was longer than `NAME_KEEP`).
+/// The name is a label for Mission Control: it has no class and no confidence, those are the edge's.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct NameRec {
+    id: u64, // 0 = free
+    ts: u32,
+    len: u8, // bit 7 = cut; bit 6 = two names made this id, so none is shown
+    name: [u8; NAME_KEEP],
+}
+const _: () = assert!(core::mem::size_of::<NameRec>() == 64);
 
 #[derive(Clone, Copy)]
 struct Ans {
@@ -96,6 +112,11 @@ pub struct Counts {
     pub hello_unread: u64,
     /// A waiting join sent early (or a mark dropped) because 64 entries were taken.
     pub pend_full: u64,
+    /// A name that found its set of the id-to-name record full: it took the place of the set's least recent name,
+    /// which is no longer held. 256 sets of 8, so this can start before all 2,048 places are taken.
+    pub names_full: u64,
+    /// A second name with the id of a held one (the id is a hash). Neither is shown for that id from then on.
+    pub names_clash: u64,
     /// Of `said`: from a QUIC Initial (bench `quictap`).
     pub said_quic: u64,
     /// Requests seen with a Host header (each is said, or counted `said_again`).
@@ -133,9 +154,10 @@ struct Feed {
     /// Per device slot: (said_same, said_other), since the slot was taken. For the joined-confidence measurement
     /// (Neuro, #2664 2026-12-24): how often the join would have named the service the connection said.
     per: [(u32, u32); DEVS],
+    names: [NameRec; NAMES_N],
 }
 
-const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, said_quic: 0, said_http: 0, said_again: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
+const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, names_full: 0, names_clash: 0, said_quic: 0, said_http: 0, said_again: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
 // All zero: .bss, not in the image.
 static mut FEED: Feed = Feed {
     macs: [[0; 6]; DEVS],
@@ -151,6 +173,7 @@ static mut FEED: Feed = Feed {
     hold_until: 0,
     c: C0,
     per: [(0, 0); DEVS],
+    names: [NameRec { id: 0, ts: 0, len: 0, name: [0; NAME_KEEP] }; NAMES_N],
 };
 
 fn feed() -> &'static mut Feed {
@@ -363,6 +386,7 @@ impl Feed {
             let Some(slot) = (if from_station { self.slot(&mac, now) } else { self.find(&mac) }) else { return };
             let rn = neuro_dp::registered_domain(&name[..n], &mut rd);
             let nid = id(b'n', &[&rd[..rn]]);
+            self.note_name(nid, &rd[..rn], now);
             if from_station {
                 self.c.asked += 1;
                 self.push(gs::EV_ASKED, slot, 0, now, nid, 0);
@@ -420,6 +444,33 @@ impl Feed {
         self.said_name(slot, aid, sport, &h.sni[..h.sni_len as usize], now);
     }
 
+    /// Keep `nid`'s name (ADR 0089 KN-6). Sets of `NAMES_WAYS`; a full set gives up its least recent name.
+    fn note_name(&mut self, nid: u64, rd: &[u8], now: u32) {
+        let base = (nid as usize % (NAMES_N / NAMES_WAYS)) * NAMES_WAYS;
+        let set = &mut self.names[base..base + NAMES_WAYS];
+        let k = rd.len().min(NAME_KEEP);
+        let len = k as u8 | if rd.len() > NAME_KEEP { 0x80 } else { 0 };
+        if let Some(e) = set.iter_mut().find(|e| e.id == nid) {
+            e.ts = now;
+            // the id is a hash: another name with the same id must never be shown under it, and neither may the first
+            if e.len & 0x40 == 0 && (e.len != len || e.name[..k] != rd[..k]) {
+                e.len |= 0x40;
+                self.c.names_clash += 1;
+            }
+            return;
+        }
+        let j = match set.iter().position(|e| e.id == 0) {
+            Some(j) => j,
+            None => {
+                self.c.names_full += 1;
+                (0..NAMES_WAYS).min_by_key(|&i| set[i].ts).unwrap_or(0)
+            }
+        };
+        let mut name = [0u8; NAME_KEEP];
+        name[..k].copy_from_slice(&rd[..k]);
+        set[j] = NameRec { id: nid, ts: now, len, name };
+    }
+
     /// A server name the connection said (lowercase, [a-z0-9.-]), as a registered domain: a said edge.
     /// The same name from the same source port within `PEND_S` is the same connection saying it again (a hello
     /// sent again, the next request of a kept-alive HTTP connection): counted `said_again`, no second event.
@@ -428,6 +479,7 @@ impl Feed {
         let mut rd = [0u8; NAME];
         let rn = neuro_dp::registered_domain(name, &mut rd);
         let nid = id(b'n', &[&rd[..rn]]);
+        self.note_name(nid, &rd[..rn], now);
         let key = ans_key(slot, aid);
         match self.pend.iter().position(|e| e.key == key) {
             Some(j) if !self.pend[j].said => {
@@ -581,8 +633,8 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let tt = unsafe { *core::ptr::addr_of!(TAP_TIME) };
     let freq = crate::clock::freq().max(1);
     let ns = |t: u64| t.saturating_mul(1_000_000_000) / freq;
-    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"said_http\":{},\"said_again\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}},\"since_s\":{},\"per_device\":[",
-        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.said_http, c.said_again, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2), crate::clock::ticks() / freq);
+    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"said_http\":{},\"said_again\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}},\"since_s\":{},\"names_held\":{},\"names_full\":{},\"names_clash\":{},\"per_device\":[",
+        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.said_http, c.said_again, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2), crate::clock::ticks() / freq, f.names.iter().filter(|e| e.id != 0).count(), c.names_full, c.names_clash);
     // the counts are since the boot (`since_s` seconds ago); a device's since its slot was taken. While there is room.
     let mut first = true;
     for i in (0..DEVS).filter(|&i| f.used[i] && f.per[i] != (0, 0)) {
@@ -593,6 +645,15 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
         first = false;
     }
     let _ = write!(w, "]}}");
+}
+
+/// The registered domain the feed holds for a name's id, and whether it was cut to `NAME_KEEP` bytes. None for an id
+/// that is not a name's, a name the record no longer holds, or an id two names made.
+pub fn name_of(nid: u64) -> Option<(&'static [u8], bool)> {
+    let f = feed();
+    let base = (nid as usize % (NAMES_N / NAMES_WAYS)) * NAMES_WAYS;
+    let e = f.names[base..base + NAMES_WAYS].iter().find(|e| e.id == nid && nid != 0 && e.len & 0x40 == 0)?;
+    Some((&e.name[..(e.len & 0x3f) as usize], e.len & 0x80 != 0))
 }
 
 /// `[P-graphfeed]` (QEMU has no AP loop): built frames through the real feed into the real server.
@@ -763,6 +824,26 @@ pub fn selftest() -> bool {
     let stored = stored && http_said && http_none && f.n == n0 + 3;
     // per device: the counts of the devices add up to the feed's
     let stored = stored && f.per.iter().map(|p| p.0 as u64).sum::<u64>() == f.c.said_same && f.per.iter().map(|p| p.1 as u64).sum::<u64>() == f.c.said_other && f.c.said_same >= 2;
+    // the id-to-name record: the names the feed made ids for are held and read back; a long one is cut and says so;
+    // a ninth name of one set takes the place of its least recent
+    let eid = id(b'n', &[b"example.com"]);
+    let held = f.names.iter().any(|e| e.id == eid && &e.name[..(e.len & 0x7f) as usize] == b"example.com" && e.len & 0x80 == 0);
+    let long = [b'a'; 60];
+    f.note_name(77 * (NAMES_N / NAMES_WAYS) as u64 + 5, &long, 900);
+    let cut = f.names.iter().any(|e| e.id == 77 * (NAMES_N / NAMES_WAYS) as u64 + 5 && e.len == 0x80 | NAME_KEEP as u8);
+    let r0 = f.c.names_full;
+    for i in 0..NAMES_WAYS as u64 {
+        f.note_name((100 + i) * (NAMES_N / NAMES_WAYS) as u64 + 5, b"x.example", 901 + i as u32);
+    }
+    let replaced = f.c.names_full == r0 + 1 && !f.names.iter().any(|e| e.id == 77 * (NAMES_N / NAMES_WAYS) as u64 + 5) && f.names.iter().filter(|e| e.id % (NAMES_N / NAMES_WAYS) as u64 == 5 && e.id != 0).count() == NAMES_WAYS;
+    // a second name with a held name's id: counted once, and that id shows no name from then on
+    let cid = 100 * (NAMES_N / NAMES_WAYS) as u64 + 5;
+    f.note_name(cid, b"x.example", 950); // the same name again: no clash
+    let same = f.c.names_clash == 0;
+    f.note_name(cid, b"y.example", 951);
+    f.note_name(cid, b"y.example", 952);
+    let clash = same && f.c.names_clash == 1 && f.names.iter().any(|e| e.id == cid && e.len & 0x40 != 0);
+    let stored = stored && held && cut && replaced && clash;
     // 6. 256 devices at most; a slot is free again only once its device is older than the window and a sweep has run
     for i in 0..DEVS as u32 {
         let _ = f.slot(&[2, 1, 0, 0, (i >> 8) as u8, i as u8], 90_000);
@@ -779,7 +860,7 @@ pub fn selftest() -> bool {
     let _ = crate::graphhost::forget();
     let pass = asked && used && udp && aged && stored && slots;
     arch_aarch64::_print(format_args!(
-        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent={} | 256 device slots, reused only past the window and a sweep={}\n",
+        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent, the names are held by id (a long one cut, a full set gives up its least recent, an id two names made shows none)={} | 256 device slots, reused only past the window and a sweep={}\n",
         if pass { "PASS" } else { "FAIL" }, asked, used, udp, aged, stored, slots
     ));
     pass
