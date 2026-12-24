@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: four
+Drone detection in three layers, joined by one evidence record. Written for heqk: five
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -14,16 +14,17 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`dji-droneid-decoder/`](dji-droneid-decoder/) | 2 | Parses the DJI DroneID v2 payload | Reverse-engineered by others; no official specification |
 | [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence, hop sequence | Open-source firmware, ported |
 | [`rf-evidence/`](rf-evidence/) | — | Maps all three outputs into one `RfEvidence` value | — |
+| [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, and joins one transmitter's frames into a track | Linux headers, cross-checked against heqk's own CYW43455 drivers |
 
 ```
-cargo test --workspace --release --locked      # 52 tests, on the host
+cargo test --workspace --release --locked      # 66 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 52 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| The code matches the references it was written from | **unit-tested on the host** | 66 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -35,7 +36,7 @@ meaning). Only the decision stages are here.
 
 | Layer | Front end still to build |
 |---|---|
-| 1 | A hand-off from heqk's own CYW43455 drivers (`arch-aarch64` `cyw43.rs` Wi-Fi scan, `bt.rs` Bluetooth HCI) that delivers beacon vendor elements and Bluetooth LE advertising data to the decoder. Whether those drivers surface that data today has not been checked |
+| 1 | The parsing is built (`rid-ingest`); the **kernel hand-off is not**. Today `arch-aarch64` `bt.rs` (`ble_scan`) walks the legacy advertising reports and drops their data, and `cyw43.rs` reads each scanned BSS's fixed fields and not its elements. Passing those bytes to `rid-ingest` is a kernel change, not made here. Also open: `bt.rs` enables legacy scanning only, so Bluetooth 5 long-range Remote ID is not received; Wi-Fi NAN Remote ID does not arrive in a scan result |
 | 2 | OFDM demodulation of the DroneID burst (I/Q → payload bytes): SDR and FPGA |
 | 3 | LoRa / FLRC burst detection with a frequency estimate and a timestamp (I/Q → burst list): SDR and FPGA |
 
@@ -51,6 +52,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   replayed test vectors, named in the deployment-profile manifest). None of that exists yet.
 - Neither can raise a threat alert alone, and neither creates, selects or merges a device
   identity (section 7). A matched hop sequence is a signal feature, not a device key.
+- `rid-ingest` groups one transmitter's frames by its address to reassemble them, as the
+  standard intends. That address is a short-lived reassembly key: it is not copied into the
+  evidence and is not a device identity.
 - Not carried yet: schema version, record identifier, time uncertainty, privacy class, rule
   identifier and version, and the 0–100 confidence scale.
 

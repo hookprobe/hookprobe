@@ -22,3 +22,11 @@ dependencies = [
  "elrs-detector",
  "remoteid-decoder",
 ]
+
+[[package]]
+name = "rid-ingest"
+version = "0.0.26"
+dependencies = [
+ "remoteid-decoder",
+ "rf-evidence",
+]
