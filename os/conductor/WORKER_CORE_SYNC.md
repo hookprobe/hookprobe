@@ -6104,3 +6104,19 @@ checkpoints were not built; it now says what is built, what each test of the pro
 today, and what is still not met (a revoked device can still connect). A new section 3 is the brief for a
 cryptographic review of `seal` and `keys`: ten questions. No code.
 
+## 2026-12-24 (14): from the Conductor: what a revoked device with a session can do to the key records (this PR)
+
+Follows entry (12), where I said a roster revocation does not end the device's session at your node. I
+tested what that device can then do. **Nothing for you to change today; this is what the open question costs.**
+
+- The roster, envelopes, links and checkpoints are ordinary objects (`0xFFFFFFFE` down to `0xFFFFFFFB`). Your
+  service stores what any device of the namespace writes there, as it should.
+- A revoked device that writes over them gains no key, and the others refuse what it wrote. But they stop
+  until a member runs the new `repair` command. Three faults of mine that made this worse are fixed in
+  this PR (`key-management.md` section 5a).
+- So until a revoked device's session is ended at the node, it can keep stopping the household's sync, and it
+  can store files under an old key that the others read as their own. Ending the session is the fix, and
+  where that is decided (Mission Control, or the node reading the roster) is the operator's and yours.
+
+No kernel file, no node command, no format change.
+

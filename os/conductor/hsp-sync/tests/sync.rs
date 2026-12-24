@@ -6,7 +6,9 @@ use ed25519_compact::{KeyPair, Seed};
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{OsEntropy, Shell, Udp};
-use hsp_sync::members::{admit, enrol, join, list, new_recovery, recover, request, revoke};
+use hsp_client::keys::{envelope, Entry, Keys, Kind, Roster, ENTRY};
+use hsp_client::seal::Key;
+use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, KEYRING, LINKS, ROSTER};
 use hsp_sync::{check, init, pull, push, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -615,4 +617,118 @@ fn a_revoked_device_reads_nothing_new_and_the_recovery_key_brings_a_device_back(
     let got = node.run(|s| pull(s, &cfg(&f.0), &out_f.0)).unwrap();
     assert_eq!((got.files.len(), got.refused.len()), (4, 0), "{got:?}");
     assert_eq!(out_f.read("last.txt"), b"stored under the third key");
+}
+
+fn lines(state: &Dir) -> usize {
+    std::fs::read_to_string(state.0.join("key")).unwrap().lines().count()
+}
+
+fn device_of(state: &Dir) -> Keys {
+    let text = std::fs::read_to_string(state.0.join("device")).unwrap();
+    let secret: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap()).collect();
+    Keys::device(&secret.try_into().unwrap())
+}
+
+/// The roster a state last read, from the copy it keeps.
+fn roster_in(state: &Dir) -> Roster {
+    let mut r = Roster::new(NODE, 1);
+    for e in std::fs::read(state.0.join("chain")).unwrap().chunks(ENTRY) {
+        r.take(e).unwrap();
+    }
+    r
+}
+
+/// The node stores what any device with a session writes, a revoked device among them. What such a device
+/// does to the records the keys travel in costs the others a `repair`, and gives it nothing.
+#[test]
+fn a_device_with_a_session_that_writes_over_the_records_gains_nothing_and_a_member_repairs() {
+    let node = Served::start();
+    let (a, b, c, d) = (Dir::new("w-a"), Dir::new("w-b"), Dir::new("w-c"), Dir::new("w-d"));
+    let folder = Dir::new("w-folder");
+    init(&a.0, &mut entropy()).unwrap();
+    folder.write("one.txt", b"under the first key");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    let mut prints = vec![];
+    for state in [&b, &c] {
+        let (keys, fingerprint) = request(&state.0, &mut entropy()).unwrap();
+        node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+        node.run(|s| join(s, &cfg(&state.0))).unwrap();
+        prints.push(fingerprint);
+    }
+
+    // A member that is still one hands out an epoch far ahead, with a key it chose, to leave no number for
+    // the revocation that is coming. Nobody takes it.
+    let roster = roster_in(&c);
+    let mut planted = vec![];
+    for (to, _) in roster.members() {
+        planted.extend_from_slice(&envelope::seal(&roster, &device_of(&c), &to, u32::MAX, &Key::new([66; 32]), &[5; 32]).unwrap());
+    }
+    node.run(|s| overwrite(s, &cfg(&c.0), KEYRING, &planted)).unwrap();
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!(lines(&a), 1);
+    assert_eq!(node.run(|s| revoke(s, &cfg(&a.0), &prints[1], &mut entropy())), Ok((2, 2)));
+    folder.write("two.txt", b"under the second key");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+
+    // Revoked, it still has its session. It writes over the envelopes before the second device took its own.
+    node.run(|s| overwrite(s, &cfg(&c.0), KEYRING, &[7; 100])).unwrap();
+    let out_b = Dir::new("w-out-b");
+    let got = node.run(|s| pull(s, &cfg(&b.0), &out_b.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len(), lines(&b)), (1, 1, 1), "{got:?}");
+    // A device admitted now is found among what was written there: what is no envelope is dropped first.
+    let (keys, fingerprint) = request(&d.0, &mut entropy()).unwrap();
+    node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+    assert_eq!(node.run(|s| join(s, &cfg(&d.0))), Ok(3));
+    assert_eq!(lines(&d), 2);
+    // A member repairs: the second device is given the key again.
+    assert_eq!(node.run(|s| repair(s, &cfg(&a.0), &mut entropy())), Ok((false, 4)));
+    let got = node.run(|s| pull(s, &cfg(&b.0), &out_b.0)).unwrap();
+    assert_eq!((got.refused.len(), lines(&b)), (0, 2), "{got:?}");
+    assert_eq!(out_b.read("two.txt"), b"under the second key");
+
+    // It writes over the links. The next epoch makes every link again, and a device that comes in by the
+    // recovery key reads all three epochs.
+    node.run(|s| overwrite(s, &cfg(&c.0), LINKS, &[9; 61])).unwrap();
+    let (recovery, epoch) = node.run(|s| new_recovery(s, &cfg(&a.0), &mut entropy())).unwrap();
+    assert_eq!(epoch, 3);
+    folder.write("three.txt", b"under the third key");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    let e = Dir::new("w-e");
+    request(&e.0, &mut entropy()).unwrap();
+    assert_eq!(node.run(|s| recover(s, &cfg(&e.0), &recovery, &mut entropy())), Ok((4, 3)));
+    let out_e = Dir::new("w-out-e");
+    let got = node.run(|s| pull(s, &cfg(&e.0), &out_e.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (3, 0), "{got:?}");
+
+    // It writes a roster of its own over the roster: itself first, as if the household began with it.
+    let stranger = Keys::device(&[44; 32]);
+    let forged = Entry::sign(&Roster::new(NODE, 1), Kind::Add, &stranger.public(), &stranger);
+    node.run(|s| overwrite(s, &cfg(&c.0), ROSTER, &forged)).unwrap();
+    for state in [&a, &b, &d] {
+        let before = std::fs::read(state.0.join("key")).unwrap();
+        assert!(node.run(|s| pull(s, &cfg(&state.0), &out_b.0)).unwrap_err().contains("cut short or replaced"));
+        assert!(node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap_err().contains("cut short or replaced"));
+        assert_eq!(std::fs::read(state.0.join("key")).unwrap(), before);
+    }
+    let (keys, fingerprint) = request(&Dir::new("w-f").0, &mut entropy()).unwrap();
+    assert!(node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap_err().contains("cut short or replaced"));
+    // The revoked device kept the roster from before it was revoked, on which it is a member, and puts that
+    // one there. The others saw the roster longer than that and refuse it like the forged one.
+    assert_eq!(node.run(|s| repair(s, &cfg(&c.0), &mut entropy())), Ok((true, 4)));
+    for state in [&a, &b, &d] {
+        assert!(node.run(|s| pull(s, &cfg(&state.0), &out_b.0)).unwrap_err().contains("cut short or replaced"));
+    }
+    // So is the copy of a member that has not run since the last change (the second device has not seen the
+    // new recovery key or the device it brought in): the ones that saw more refuse it.
+    assert_eq!(node.run(|s| repair(s, &cfg(&b.0), &mut entropy())), Ok((true, 4)));
+    assert!(node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap_err().contains("cut short or replaced"));
+    // The member that saw the roster at its longest (the one the recovery key brought in last) puts it back
+    // from its own copy, and everyone carries on.
+    assert_eq!(node.run(|s| repair(s, &cfg(&e.0), &mut entropy())), Ok((true, 5)));
+    folder.write("four.txt", b"after the repair");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&d.0), &Dir::new("w-out-d").0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (4, 0), "{got:?}");
+    assert_eq!(node.run(|s| list(s, &cfg(&e.0))).unwrap().len(), 5);
 }

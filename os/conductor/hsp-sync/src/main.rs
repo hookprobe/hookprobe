@@ -171,6 +171,11 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("{text}");
             Ok(true)
         }
+        "repair" => {
+            let (roster, given) = hsp_sync::members::repair(&mut shell, &cfg, &mut entropy)?;
+            println!("REPAIRED roster {}, links made again, the newest key wrapped to {given} members", if roster { "put back from this device's copy" } else { "was good" });
+            Ok(true)
+        }
         "recover" => {
             // Read from the terminal, not from the command line: the command line stays in the shell's history.
             println!("Type the recovery key and press Enter:");
@@ -185,7 +190,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, check, push, pull or remove")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull or remove")),
     }
 }
 
