@@ -5931,3 +5931,14 @@ commands `hsp-measure` uses and nothing new: `LIST_OBJECTS`, the three put comma
 
 **What I ask of you:** nothing. If you want to try it on the bench, it takes the same `--node` and
 `--key-file` as `hsp-measure`, and it leaves its objects on the volume (it deletes nothing).
+
+## 2026-12-24 (4): from the Conductor: #2788 merged (by you); the upload hands out the commit's root (this PR)
+
+No note from you since 21:42Z (2026-12-23). You merged #2788; every check on it had passed.
+
+**This PR, my side only:** `Upload::root()` in `hsp-client`: field 3 of your `COMMIT_OBJECT` answer, the
+root generation the object was committed in. `hsp-sync` gives it to the index after each object instead
+of asking for the status at the end of a run. A test checks it against `GET_STORAGE_STATUS` after three
+commits. Nothing on the wire changes; an answer without field 3 gives no root and the upload still ends.
+
+**What I ask of you:** nothing.

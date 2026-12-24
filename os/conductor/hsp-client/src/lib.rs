@@ -889,6 +889,8 @@ pub struct Upload<'h> {
     missing: [(u16, u16); RANGES],
     ranges: usize,
     known: usize,
+    /// The root generation the commit answered.
+    root: Option<u64>,
 }
 
 /// The missing ranges an upload keeps from one `RESUME_TRANSFER` answer; past them it asks again.
@@ -898,7 +900,7 @@ impl<'h> Upload<'h> {
     /// An upload of `object` as generation `base + 1` (`base` 0: it must not exist) with `manifest`, in chunks
     /// whose hashes go into `hashes` (one entry a chunk), in parts of at most `window` blocks.
     pub fn new(client: Client, object: u32, base: u64, window: u32, manifest: &'h [u8], hashes: &'h mut [[u8; 32]]) -> Self {
-        Self { client, object: u64::from(object), base, window: window.max(1), manifest, hashes, state: Up::Begin, request: None, transfer: 0, token: Token([0; 32], 0), hasher: Sha256::new(), hashed: 0, failed: None, resumed: false, missing: [(0, 0); RANGES], ranges: 0, known: 0 }
+        Self { client, object: u64::from(object), base, window: window.max(1), manifest, hashes, state: Up::Begin, request: None, transfer: 0, token: Token([0; 32], 0), hasher: Sha256::new(), hashed: 0, failed: None, resumed: false, missing: [(0, 0); RANGES], ranges: 0, known: 0, root: None }
     }
 
     /// Take up again a transfer that an earlier `Upload` began (the client restarted, or the link was down for
@@ -920,6 +922,14 @@ impl<'h> Upload<'h> {
         u.token.1 = token.len();
         (u.transfer, u.resumed, u.state) = (transfer, true, Up::Resume);
         Some(u)
+    }
+
+    /// The root generation in which the object was committed, once the upload is [`Sent::Done`]: for
+    /// [`Newest::see`] or [`index::Index::see`]. Without it a shell that stores would know only the roots its
+    /// listings and status answers carried, all from before the commit. `None` before the commit, and if the
+    /// node's answer did not state one.
+    pub fn root(&self) -> Option<u64> {
+        self.root
     }
 
     /// Whether the next request is the commit: every chunk is at the node. The last moment for
@@ -1199,6 +1209,7 @@ impl<'h> Upload<'h> {
             }
             Up::Commit => {
                 let generation = a.uint(1).ok_or(Error::Answer)?;
+                self.root = a.uint(3);
                 self.state = Up::Over;
                 return Ok(Sent::Done { generation });
             }
