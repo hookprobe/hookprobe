@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# HookProbe Storage: security validation programme and status report (2026-12-13)
+# HookProbe Storage: security validation programme and status report (2026-12-24)
 
 ## 1. The programme
 
@@ -7,9 +7,9 @@
 |---|---|---|---|---|
 | Server disk inspection | Store a known corpus; image the disk; search for any plaintext, name or key | Nothing found | G1 | **Partial, a simulated disk** (`hsp-client/tests/disk.rs`): 24 files in 32 versions (1.8 MB of text, tables and bytes like a photo's) go up sealed, a snapshot is taken, 8 are replaced and 4 deleted. The whole 16 MiB image is then searched for any 12 bytes in a row of any file's contents or name, of the namespace key and of the 32 object keys: nothing found. The search is checked: the same corpus stored unsealed is found, every kept file and name, and most deleted ones (the node wipes nothing it frees). Not a real drive; keys from a fixed seed; the sealing is a draft without a cryptographic review |
 | Network capture | Capture every packet of uploads, downloads and enrolment | No plaintext contents or names | G1 | **Not a capture**: the same test searches every message and data block the client handed to the node (what a transport would carry) and finds nothing of the corpus or the keys. There is no session layer under it and no enrolment to capture |
-| Server compromise simulation | A modified protocol server tries to read, alter, roll back, and insert a roster key | Reads fail; alterations and rollbacks detected; no device wraps a key to the inserted entry | G1, G5 | None |
-| Enrolment without device confirmation | Approve a device in Mission Control only | Session allowed, no namespace key obtained | G2 | None |
-| Device revocation | Revoke device A | A cannot connect or obtain the new epoch; B keeps working | G2 | None |
+| Server compromise simulation | A modified protocol server tries to read, alter, roll back, and insert a roster key | Reads fail; alterations and rollbacks detected; no device wraps a key to the inserted entry | G1, G5 | **Partial, client library only** (`hsp-client/tests/keys.rs`): a roster entry written by anyone but a member is refused, with every bit of every entry changed; an envelope the node makes with a key of its own is refused; a roster cut short before a revocation is refused by a device that kept the longer head. No modified protocol server was run |
+| Enrolment without device confirmation | Approve a device in Mission Control only | Session allowed, no namespace key obtained | G2 | **Partial, reference shell on loopback** (`hsp-sync/tests/sync.rs`): a device that drew its keys and was not admitted by an enrolled device is not on the roster, finds no envelope and holds no key; admitted under another device's fingerprint, nothing is added. The session's own approval (Mission Control) is not part of the test |
+| Device revocation | Revoke device A | A cannot connect or obtain the new epoch; B keeps working | G2 | **Partial, reference shell on loopback**: after a revocation the next file is sealed under a new epoch; B takes the new key at its next run and reads everything; A's runs stop, and the key A holds opens nothing stored since. **Not met: A can still connect.** A revocation on the roster does not end A's session at the node |
 | Isolation | From the protocol server, attempt block ranges, devices and services it has no capability for | Every attempt refused by the kernel | G3 | None |
 | Ransomware simulation | A client rewrites and deletes everything it can; then tries to delete and shorten locks | History intact; lock changes refused without the recovery key | G4 | **Partial, node logic only** (`hsp-client/tests/ransom.rs`): a device with every right a device has rewrites 120 objects, deletes half and keeps rewriting for three days. It cannot delete the node's locked snapshot (`LOCKED`; `NO_CLOCK` without a clock), take its number or restore over it (`DENIED`), and the node names the device from its counts (`Core::mass_change`). The rights come from a test identity: no real client, no session layer, no signed recovery request |
 | Snapshot recovery | Restore a snapshot from before a simulated attack | Every file restored, verified by hash | G4 | **Partial**: after that run the owner restores the scheduled snapshot from before it and all 120 objects come back byte for byte, with nothing else listed (`hsp-client/tests/ransom.rs`); snapshot and restore of the engine in `hpsf/tests/objects.rs`. Unencrypted test objects of three blocks, in memory; not a real corpus on a disk |
@@ -19,15 +19,16 @@
 | Malicious client | A client exceeds its capability in every command | Refused | G2, G3 | **Partial**: read, write, delete and volume rights, transfer tokens and another device's transfers are refused in the command core (`rights_tokens_and_devices_are_enforced`). The rights come from a test identity: no capabilities, no session layer |
 | Abuse and resource limits | Floods of connections, streams, pairing attempts and malformed messages | Bounded memory and CPU; no crash | G3 | None |
 | Protocol fuzzing | Coverage-guided fuzzing of every parser reachable before authentication | No crash, no unbounded allocation | G3 | **Not fuzzing**: malformed, cut and random messages are refused and never panic (`malformed_messages_are_refused_and_never_panic`, `hsp-wire/tests/wire.rs`). No coverage-guided fuzzer |
-| Cryptographic vectors | RFC test vectors for every primitive and HPKE; interoperability | Exact match | G1 | None |
+| Cryptographic vectors | RFC test vectors for every primitive and HPKE; interoperability | Exact match | G1 | **Partial**: HPKE against RFC 9180 appendix A.2.1 (encap, decap, key schedule, the first encryption); the object encryption against a vector a separate script computes from RFC 5869 and RFC 8439, and a whole object in `hsp-vectors.md`; the Merkle tree against Certificate Transparency's published roots. The primitives are their crates' and are not tested again here. No second HPKE implementation was run against this one |
 | Mobile clients | OWASP MASVS assessment | Assessed controls documented | G1, G2 | None |
 | Reproducible builds | Two independent builds of node and clients | Bit-identical | G6 | None for storage |
 | Independent review | Penetration test; cryptographic review | Findings published with their fixes | G6 | None |
 
-## 2. Status report (as of 2026-12-13)
+## 2. Status report (as of 2026-12-24)
 
-Everything below runs on a simulated device on a build machine, or in QEMU. **Nothing has run on a real drive, and
-no personal data should be put on it.** Physical power-cut qualification is a separate release gate.
+Everything below runs on a simulated device on a build machine, in QEMU, or on the bench CM5. **No personal
+data should be put on it.** Physical power-cut qualification is a separate release gate. Nothing here has had
+an independent review.
 
 ### Implemented and tested
 - **HPSF, the storage engine** (`os/conductor/hpsf`, format version 2):
@@ -41,31 +42,41 @@ no personal data should be put on it.** Physical power-cut qualification is a se
   - the same results through an event loop that never waits for the device, with every failed operation undone.
 - **The HSP command core** (`os/conductor/hsp-core`, `hsp-wire`): the data commands, snapshots, verify, abort,
   chunks in parts, paged lists; rights and transfer tokens enforced; a lock is a date on a wall clock, and holds
-  while the node has none; the node's own snapshots on a schedule (daily, 30 kept, each locked 30 days).
+  while the node has none; the node's own snapshots on a schedule (daily, 30 kept, each locked 30 days); an
+  idle transfer dropped after a time the service sets (60 s, or 15 minutes once #2835 is in).
+- **The client library** (`os/conductor/hsp-client`): uploads and downloads that resume; rollback seen by the
+  generation the client holds; the index a device keeps between sessions.
+- **End-to-end encryption, a draft** (`hsp_client::seal`, suite 1 of ADR 0081): a file sealed on the client and
+  opened on the client; the node's disk and every message searched for the owner's bytes and names.
+- **The key hierarchy above the namespace key, a draft** (`hsp_client::keys`, `key-management.md` section 5a):
+  HPKE envelopes, the signed roster, epochs with links, the recovery key, signed checkpoints.
+- **The transport** (`hsp-link`, `htp-wire`, HomePods' `htp-noise`): HSP inside an HTP v2 session, with the
+  resend layer; tested on a simulated link and measured on the bench CM5's Wi-Fi (`STATUS.md` 7.3).
+- **A reference shell** (`os/conductor/hsp-sync`, a build-host program, not a product): a folder stored and
+  fetched; a second device joined, a device revoked, a device recovered. Loopback only.
 - **The kernel's storage service** (HomePods, `os/kernel/el0-stor`, bench feature `storsvc`): the engine and the
-  command core in an isolated service, in QEMU, behind its gates. The snapshot schedule is not turned on there.
+  command core in an isolated service behind its gates, in QEMU and on the bench CM5. Not in the shipping image.
 
 ### Implemented but not independently audited
-- Everything in the section above. Nothing in HookProbe Storage has had an independent review.
+- Everything in the section above.
 
 ### Designed but not implemented
-- **End-to-end encryption and the key hierarchy.** A draft of the object encryption exists as a client library
-  (`hsp-client`, feature `seal`: suite 1 of ADR 0081, tested through the node, no cryptographic review). The key
-  hierarchy above the namespace key does not: no device gets a key from another, and no client application
-  exists. The node code stores the bytes it is given.
-- The device roster and two-approval enrolment; revocation and key epochs; owner-signed checkpoints; the owner's
-  signed recovery request for a locked snapshot.
-- The session layer under HSP (HTP v2, ADR 0083, is being built by another session), authentication,
-  capabilities and rate limits. The command core takes its rights from a test identity.
+- **Two-approval enrolment as one flow.** The roster half exists (an enrolled device signs the new one in);
+  the session half is Mission Control's, and nothing ties the two together.
+- **Ending a revoked device's session at the node**, and the owner's signed recovery request for a locked
+  snapshot.
+- **A separate owner.** Every member of the roster may add and revoke.
+- **Checkpoints that reach a device by a way the node does not control** (`key-management.md` section 5a:
+  kept on the node, they roll back with it).
+- **A commitment exchange in pairing**, without which the code two people compare must be long (80 bits).
+- Capabilities and rate limits under real identities. The command core takes its rights from what the
+  service says of the session's device.
 - A command for the owner to change the snapshot schedule.
-- The alert on mass change or deletion. The count exists (`hsp_core::Core::activity`, `mass_change`: objects
-  created, replaced and deleted per device in the current hour, and how many different objects that was, in
-  memory). One object saved many times counts once (`hsp-client/tests/ransom.rs`). The storage service has to
-  ask after each command or tick and tell the owner (HomePods is building that as an event), and the threshold
-  (100 different objects replaced or deleted by one device in an hour) is a starting value that no home's
-  normal use has been measured against. The count of different objects is from a table of 512 bits per device
-  and runs a little short (89 of 99 in the test), never over.
-- All clients and their platform integrations; reproducible builds for storage components.
+- The alert on mass change or deletion. The count exists (`hsp_core::Core::activity`, `mass_change`) and the
+  kernel raises an event from it on the bench (rule 149). The threshold (100 different objects replaced or
+  deleted by one device in an hour) is a starting value that no home's normal use has been measured against.
+- All clients and their platform integrations, with keys in a platform key store; reproducible builds for
+  storage components.
 
 ### Known limitations (by design)
 - The node can delete, withhold or roll back data; rollback is detected, deletion is not prevented.
@@ -75,13 +86,39 @@ no personal data should be put on it.** Physical power-cut qualification is a se
 - Client software sees plaintext; trust in it rests on verifiability.
 
 ### Outstanding risks
-- No transport under HSP yet (HTP v2, ADR 0083, in progress).
-- The kernel's block and datagram interface for the service exists on the bench only (QEMU), not on a device.
-- **Nothing measured on a real drive**: the time of a walk, how full a volume gets, commit cost. All figures in
-  these documents are from a simulated device.
+- **No cryptographic review** of `seal` or `keys`. Section 3 is the brief for one.
+- The transport and the storage service run on the bench only; neither is in the shipping image.
+- **Little measured on a real drive**: transfer rates and the node's storage turn on the bench CM5's eMMC
+  (`STATUS.md` 7.3). Not measured: the time of a walk, how full a volume gets, commit cost on the 2 TB disk.
+- Keys in the reference shell are files on the build host's disk.
+- A device on first contact cannot tell a roster that was cut short.
 - Whoever can set the node's clock forward can run a snapshot lock out early; the time comes from SNTP, which is
   not authenticated.
 - A part of a chunk read in parts is not checked by the node; the client must check the whole chunk.
 - heqk's sealing root key is synthetic until the hardware root exists.
 - No physical power-cut qualification of any drive.
 - No reproducible build or independent review yet.
+
+## 3. For the cryptographic review
+
+What a reviewer is asked to look at, in the order of what would hurt most if it were wrong. The code is
+`os/conductor/hsp-client/src/seal.rs` and `keys.rs`; the tests are `tests/seal.rs`, `tests/keys.rs` and
+`tests/disk.rs`; the vectors are `hsp-vectors.md`.
+
+| # | Question | Where |
+|---|---|---|
+| 1 | **A fixed nonce with a key used once.** Every chunk key, manifest key and wrapping key is derived for one place and one use, and the nonce is zero. The caller must never seal two texts under one object key; an upload taken up again keeps its key only if the file's hash is unchanged. Is the caller's duty acceptable, or should each chunk draw a nonce? | `seal.rs`, the module's head; `hsp-sync`, `pending` |
+| 2 | **The derivation input.** A fixed 40-byte `info`: label, suite, format, use, namespace, object, generation, chunk index. Is anything missing that two different uses could share? | `seal.rs` |
+| 3 | **Wrapping an object key** with ChaCha20-Poly1305 under a key derived from the namespace key, a fresh 32-byte salt and the place. Not AES-KW and not HPKE. | `seal.rs`, `Wrap` |
+| 4 | **HPKE as composed here.** Base mode, one message a context, from `x25519-dalek`, `hkdf` and `chacha20poly1305`; checked against RFC 9180 A.2.1 only. The all-zero Diffie-Hellman result is refused. | `keys.rs`, `hpke` |
+| 5 | **Sender authentication by a signature over the envelope**, because base mode has none. Signed: head, recipient, `enc`, ciphertext and tag. Is that enough, or should HPKE's auth mode or a bound key be used? | `keys.rs`, `envelope` |
+| 6 | **Two keys from one device secret** by HKDF with two labels (an Ed25519 seed, an X25519 secret), and the same for the recovery key. | `keys.rs`, `Keys` |
+| 7 | **Epoch links.** The new epoch's key seals the old one, so a member given the newest key reads every older epoch. A device revoked at epoch N keeps keys 1 to N. Is the chain the right trade against wrapping every object key again? | `keys.rs`, `link`; `key-management.md` section 5a |
+| 8 | **The roster's rules.** The first entry is self-signed and bound to the node; any member may add or revoke; the last device cannot be revoked; one key is one member. What a fork looks like to a device with and without a kept head. | `keys.rs`, `Roster::take` |
+| 9 | **The recovery key as a member** that signs and receives, written as base32 with a 16-bit check. | `keys.rs`, `recovery_text` |
+| 10 | **The chunk length is little-endian** where the rest of the format is big-endian. Harmless, but it is in the vectors. | `hsp-vectors.md` section 3 |
+
+Known and not asked: no post-quantum key distribution (ADR 0081 leaves room for ML-KEM as a new suite); keys
+are wiped on drop by their crates and that is not tested; nothing here is constant-time beyond what the
+crates give.
+

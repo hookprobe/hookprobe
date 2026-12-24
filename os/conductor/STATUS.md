@@ -220,7 +220,8 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 
 8. Key distribution for storage: decided 2026-12-24 (five choices, `key-management.md` section 5a; two depart
    from the accepted text and are marked there). Open: a commitment exchange if pairing is to use a short code.
-9. A cryptographic review of `seal`.
+9. A cryptographic review of `seal` and, since 2026-12-24, `keys`. The brief for it is
+   `docs/storage/security-validation.md` section 3 (ten questions, in order of harm).
 10. An owner command to change the snapshot schedule (a new stored field).
 11. The decisions the client application waits for (ADR 0083).
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock

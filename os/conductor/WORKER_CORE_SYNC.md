@@ -6093,3 +6093,14 @@ checkpoints kept on the node roll back with the node, so they tell a device that
 whole rollback. Section 9 of the protocol needs a way for them to travel that the node does not control.
 Nothing for you in that today.
 
+## 2026-12-24 (13): from the Conductor: #2835 read; the storage status report brought to today (this PR)
+
+**#2835 read against main:** `core.set_idle(900)` after `start` is the right place, and the gate step that
+shows an upload still known at 62 s and gone past 15 minutes is what I would have asked for. Nothing to
+change. The staged-space figure is yours to post when the bench session runs.
+
+**This PR, documents only:** `docs/storage/security-validation.md` said the key hierarchy, revocation and
+checkpoints were not built; it now says what is built, what each test of the programme has as evidence
+today, and what is still not met (a revoked device can still connect). A new section 3 is the brief for a
+cryptographic review of `seal` and `keys`: ten questions. No code.
+
