@@ -7,7 +7,7 @@
 //! of #2820). So QEMU never exercises the committed keys; a CM5 image does, and the real keys need one check on
 //! metal when they are put in (a package signed with the new key admitted, one under the boot root refused).
 //!
-//! **Today both slots are empty**, and a signature is verified under the boot trust root, as before this file
+//! **Today the model slot is filled and the workload slot is empty.** An empty slot verifies under the boot trust root, as before this file
 //! (interim, operator decision 2026-11-30). To put a key in, the operator replaces `None` by
 //! `Some(Pair { ed: [..32 bytes..], slh: [..32 bytes..] })`: the two public keys `heqk-sign keygen <keydir>` writes
 //! (`ed25519.pk`, `slhdsa.pk`). Nothing else changes in the kernel.
@@ -39,8 +39,9 @@ pub struct Pair {
 
 /// TC-08: the key of signed EL0 workloads (kind 1). `None` = the boot trust root (interim).
 pub const WORKLOAD: Option<Pair> = None;
-/// TC-09: the key of signed models. `None` = the boot trust root (interim).
-pub const MODEL: Option<Pair> = None;
+/// TC-09: the key of signed models (put in 2026-12-24). Fingerprint, sha256 over `ed` then `slh`:
+/// aaf1cf65ca4a35f353b7f9dd17efb980d66f2a2626e37b4b11e27c837c79eb17. A model signed under the boot trust root is refused on the CM5.
+pub const MODEL: Option<Pair> = Some(Pair { ed: [0xc5, 0xbd, 0x9d, 0x7d, 0x97, 0xd8, 0x54, 0x1a, 0x69, 0xce, 0x8f, 0xb8, 0x59, 0x91, 0xf9, 0x07, 0x33, 0x70, 0x3e, 0x46, 0x0b, 0xe2, 0xa8, 0x3e, 0x18, 0xa2, 0x5c, 0x69, 0x4b, 0x64, 0x78, 0x6f], slh: [0xa1, 0x6f, 0x10, 0xee, 0x41, 0x35, 0x7c, 0xdc, 0xb9, 0xdf, 0x94, 0xb0, 0xf7, 0x2a, 0xea, 0xb7, 0xb3, 0x93, 0xe7, 0xff, 0xdd, 0xee, 0xa0, 0xd3, 0xc4, 0xc0, 0x38, 0x1e, 0x24, 0x91, 0x21, 0x20] });
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Use {
