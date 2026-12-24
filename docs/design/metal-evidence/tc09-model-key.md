@@ -60,5 +60,3 @@ The answers of the device to the two `model-finish` requests:
 - **First run of the model upload on metal.** Until now it had only run under QEMU (`[P-model-up]`).
 - Host-side cross-check with `heqk-sign model-verify`: each package verifies under its own key and fails under the
   other.
-
-Raw output is on the bench host under `~/heqk-metal-logs/20261224-tc09-model-key/`.
