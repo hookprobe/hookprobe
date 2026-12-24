@@ -432,7 +432,7 @@ a finding about the network, not a silent gap.
    - **Made-up sources, 224 device slots scanning:** the node table fills (15,150 addresses). **A device
      that arrives afterwards stores nothing** (190 of 190 refused) until the window frees nodes. The table
      cannot tell a real station from a made-up one: the defence is in the feed, which must give a device
-     slot only to a real station. **Open, HomePods:** how a slot is given on a wired port.
+     slot only to a real station. **Answered (HomePods, 2026-12-24, #2664):** today a slot is made only from a data frame the Wi-Fi firmware hands up, so it needs an associated station; no path gives a made-up source address a slot. Wired clients are not in the feed at all. **Condition on adding the wired port:** a wired device gets a slot only once it holds a lease or a neighbour binding, never on its first frame.
    - **One device saying a new name on every connection (1,000,000 names):** it takes every free name
      place (848; its quota is 1,024 of the cap of 2,048). **New names from any device are then refused**
      for as long as it keeps them fresh; connections are still stored (a newcomer keeps 150 of 190 edges).
