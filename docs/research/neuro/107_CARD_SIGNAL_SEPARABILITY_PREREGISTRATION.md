@@ -2,7 +2,7 @@
 # 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
 
 Status: **DRAFT, not in force.** Sections 1 to 8 are fixed, the data in §4 on 2026-12-24. Still open before any
-figure is computed: the attack schedule and the script, both pinned in §9. Until this line says "pre-registered", nothing has
+figure is computed: the script, pinned in §9. Until this line says "pre-registered", nothing has
 been run but the header check of §4a (one look at column names, §9). Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
 signal, a fine-tune at another size, leave as is): "New card signal".
 
@@ -119,17 +119,22 @@ no longer comes from another place.
   11:38Z to 12:38Z; read-only on the external disk; sealed by the intel-data session. Its members are streamed
   from the zip with the zip's CRC checked; nothing is extracted.
 - **Scope: class L only.** Classes P, O and F are not judged by this doc.
-- **Two stages by the clock, inside the one day.** Flows whose first packet is before 13:00 local time of the
-  capture are stage 1; from 13:00 on, stage 2. Thresholds are fixed on stage 1 and written into §9 with the
-  script's output hash before stage 2's figures are computed. The script computes stage 2 only when given the
-  frozen thresholds as input. Both sides of both stages come from one network and one campaign.
-- **Why this split.** The dataset's own page gives two brute-force runs that day, one in the morning and one in
-  the afternoon, against different services. So the threshold is fixed on one attack tool and service and judged
-  on another. If the page's schedule puts both runs on one side of 13:00, the split is not usable; the doc then
-  stops before the look and §4 is rewritten.
-- **Labels.** A flow is harmful when its source is the attacker address, its destination the victim address and
-  its first packet lies inside the attack window, all three as the dataset's page publishes them. Every other
-  flow is harmless. The schedule is pinned in §9, from the page, before the look. The sealed CSV is not used.
+- **Two stages inside the one day, split between the two attack runs.** The dataset's page gives two brute-force
+  runs that day by two attacker hosts (§9). It states no time zone, so the split is not taken from a wall clock.
+  The boundary is computed by the script in its first pass, before any card is built: the instant midway between
+  the last flow from the first attacker to the victim and the first flow from the second attacker to the victim.
+  Flows whose first packet is before the boundary are stage 1; the rest are stage 2. If the first attacker's last
+  flow is not earlier than the second's first, the script stops and §4 is rewritten before any figure exists.
+- **Thresholds** are fixed on stage 1 and written into §9 with the script's output hash before stage 2's figures
+  are computed. The script computes stage 2 only when given the frozen thresholds as input. Both sides of both
+  stages come from one network and one campaign.
+- **What the split means.** Stage 1's attack is on FTP and stage 2's on SSH, by a different module of the same
+  tool. A threshold fixed on one service is judged on another. A pass is therefore a stronger result than a
+  same-service pass would be, and a fail may be the change of service and not the fact; the result says so.
+- **Labels.** A flow is harmful when its source is an attacker address and its destination a victim address, as
+  the page publishes them. Each host is published with a private and a public address; either form counts, on
+  either side, and nothing is chosen between them. The page's start and finish times are not used, because their
+  zone is not stated. Every other flow is harmless. The sealed CSV is not used.
 - **Cards.** As §5: windows and cards from Neuro's reference builder, unchanged; class L by today's card facts.
   Local addresses are the capture's private ranges; a flow between two of them is kept only if it crosses the
   capture's gateway (it would not enter the kernel's table otherwise). How that is decided from the capture is
@@ -251,6 +256,20 @@ whole: `columns: 80`, then these names in order:
 - Duration is usable with the limits now stated in §3. A mapping stays readable 300 s after its last packet (TCP),
   60 s (UDP), 30 s (ICMP echo); the table holds 4,096 and can replace a live one when full.
 - The window builder on the device is bench code and reads the first 64 mappings in table order.
+
+**The day's attack schedule, pinned before any look (2026-12-24).** Transcribed by the intel-data session from the
+dataset's page (`https://www.unb.ca/cic/datasets/ids-2018.html`, Table 2), cells verbatim; SHA-256 of the cells
+as compact JSON `ad9b139cd24b5c5b41c80a99a32415b97be09a92e0eac74529c94a47747187fc`, in its seal record as
+`cse-cic-ids2018.attack_schedule_wed_14_02_2018`. Public documentation, not a look at the capture.
+
+| Run | Attacker | Victim | Start | Finish |
+|---|---|---|---|---|
+| FTP-BruteForce | `172.31.70.4 (Valid IP:18.221.219.4)` | `172.31.69.25 (Valid IP:18.217.21.148)` | 10:32 | 12:09 |
+| SSH-Bruteforce | `172.31.70.6 (Valid IP:13.58.98.64)` | `18.217.21.148- 172.31.69.25` | 14:01 | 15:31 |
+
+The page states no time zone. Tool: Patator, FTP and SSH modules. These are the dataset's published laboratory
+addresses, not a household's; they are in the tree because the label rule is defined by them. The page also says
+the CSVs carry address columns, which the acquired CSV does not (§9, header check).
 
 **The Conductor's answer (2026-12-24, before any look).**
 - A, D and E can be mirrored in integers at little cost. E's two values are new inputs to the window, not derivable
