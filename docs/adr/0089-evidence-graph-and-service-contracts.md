@@ -424,8 +424,24 @@ a finding about the network, not a silent gap.
    quotas 92 ns, a sweep of the whole table 430 µs, `init` 130 µs. The walk is not timed on the CM5 yet.
 3. **D5's "64 devices".** Measured at 30 and at 90 made of the same 30. The 90-device node counts are
    optimistic, because repeated devices share names and addresses.
-4. **Not measured:** spoofed source addresses, a flood of the answer memory, and a device that pins others'
-   nodes.
+4. **Hostile devices, measured on the host 2026-12-24** (`os/neuro/neuro-core/tests/graphtab_adversary.rs`,
+   the A2 table, 30 honest devices holding 6,900 edges, synthetic traffic; figures pinned by the test):
+   - **No attack removed an edge an honest device already held.** 6,900 of 6,900 in every case.
+   - **One scanner, 1,000,000 new connections:** it stops at its quotas (3,072 addresses); nothing is
+     evicted; a device arriving afterwards stores all it sends.
+   - **Made-up sources, 224 device slots scanning:** the node table fills (15,150 addresses). **A device
+     that arrives afterwards stores nothing** (190 of 190 refused) until the window frees nodes. The table
+     cannot tell a real station from a made-up one: the defence is in the feed, which must give a device
+     slot only to a real station. **Open, HomePods:** how a slot is given on a wired port.
+   - **One device saying a new name on every connection (1,000,000 names):** it takes every free name
+     place (848; its quota is 1,024 of the cap of 2,048). **New names from any device are then refused**
+     for as long as it keeps them fresh; connections are still stored (a newcomer keeps 150 of 190 edges).
+     **Open, operator:** leave it (the graph loses new names, nothing else), or let a full name table give
+     up the least recent name of the device holding the most, which changes the table's rules and needs
+     the budget runs again.
+   - **Pinning:** a device stays charged for an address it created while another device keeps it alive
+     (150 here). It can cost a device only places it took itself; left as it is.
+   - Not measured: the same on recorded traffic, and a flood of the feed's own answer memory (HomePods').
 5. **A known error in the three runs, found by HomePods (#2664):** the extraction read IPv4 fragments
    after the first as flows. On the 20-day recording that is 135 false UDP events of 886,425; no rule's
    outcome changes (addendum C of the first pre-registration). The primary run skips them, as the kernel's
@@ -477,13 +493,13 @@ request carried the shipping payload hash, unchanged.
 | Gate | State |
 |---|---|
 | Break a needed probe: the dependent is `Blocked`, not restarted, and returns with no rung | Passed in QEMU on the real EL0 servers, in shadow. **On metal: open** (check 2, the WAN cable pulled; it needs the operator at the bench) |
-| Detection coverage: a fault with the row's own probe disabled is found by a dependent's probe | **No test found** in `hal::svcdeps`, `svcprobe.rs` or `mc-e2e.sh` |
-| Two faults on one chain | Unit-tested in `hal::svcdeps`; not as a QEMU row |
+| Detection coverage: a fault with the row's own probe disabled is found by a dependent's probe | Passed in QEMU (`[P-svcdeps-live]`, #2673, 2026-12-20). On metal: not run |
+| Two faults on one chain | Unit-tested in `hal::svcdeps` and a QEMU row (`[P-svcdeps-live]`, #2673). On metal: not run |
 | The probes fit the access-point loop's budget | **Passed on the CM5:** 1,659 µs worst against 3.9 ms |
 | The 1,000-injection campaign and the ADR 0023 matrix unchanged | **Not run with the resolver acting.** It cannot be until KN-3 leaves shadow |
 | An old warm-reset snapshot reads as "no cause" | **Open**, with KN-3 |
-| No alert, notification or enforcement from an `Inferred` edge | Not applicable yet: there is no graph |
-| A server with only the `Inferred` capability cannot write another class | Not applicable yet |
+| No alert, notification or enforcement from an `Inferred` edge | **Holds by construction, no test yet.** The graph server returns edges and decides nothing; nothing in the reflex or the supervisor reads it (D4). The one `Inferred` edge today is a joined name. **Open, HomePods:** a row that shows a walk with `Inferred` edges raises no alert and changes no verdict |
+| A server with only the `Inferred` capability cannot write another class | **Passed on the host** (2026-12-24, wire format 0.6): `CMD_EVENTS_INFERRED` applies only a joined name; every other kind is refused, counted (`events_refused`) and stores nothing (`tests/graphsrv.rs`). No such writer exists yet: the kernel is the only caller and uses `CMD_EVENTS`. **Open, HomePods:** route a second writer's channel to this command when one exists |
 
 **D7, as the operator decided for the bench on 2026-12-20** (recorded by HomePods in #2658; repeated here
 so the ADR carries it):

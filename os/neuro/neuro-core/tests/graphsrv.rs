@@ -269,6 +269,54 @@ fn said_and_joined_names_are_two_edges_with_two_classes() {
     assert!(s.tab.edges().filter(|e| e.kind != Kind::Answered).all(|e| e.class == CLASS_OBSERVED));
 }
 
+/// ADR 0089 D2 rule 1 and D10's last gate: a writer with only the `Inferred` capability cannot write another
+/// class. The class is the command's, so no byte of a record can claim one.
+#[test]
+fn a_writer_with_only_the_inferred_capability_writes_nothing_else() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let ev = |k, dev, port, ts, a, b| encode_event(k, dev, port, ts, a, b).unwrap();
+    // the kernel's own feed makes the connection
+    assert_eq!(cmd(s, CMD_EVENTS, &ev(EV_TCP, 1, 443, 100, 600, 0)).0, ST_OK);
+    // every Observed kind, the retired kind 2, an unknown kind and a malformed record: refused, nothing stored
+    let mut b = Vec::new();
+    for k in [EV_ASKED, EV_TCP, EV_UDP, EV_NAME_SAID] {
+        b.extend_from_slice(&match k {
+            EV_ASKED => ev(k, 1, 0, 101, 500, 0),
+            EV_NAME_SAID => ev(k, 1, 0, 101, 500, 600),
+            _ => ev(k, 1, 80, 101, 601, 0),
+        });
+    }
+    for k in [2u8, 0, 7, 255] {
+        let mut r = ev(EV_NAME_JOINED, 1, 0, 101, 500, 600);
+        r[0] = k;
+        b.extend_from_slice(&r);
+    }
+    let before = (stats(s), s.tab.edges().count());
+    assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &b), (ST_BAD_INPUT, vec![]));
+    let x = stats(s);
+    assert_eq!((x.events_refused, x.events_ok, x.events_bad, x.batches_bad), (8, 1, 0, 1));
+    assert_eq!((x.edges, x.addrs, x.names, x.last_ts), (before.0.edges, before.0.addrs, before.0.names, 100));
+    assert_eq!(s.tab.edges().count(), before.1);
+    // what it may write is written, as Inferred, also when it sits between refused records
+    let mut b = ev(EV_NAME_SAID, 1, 0, 102, 500, 600).to_vec();
+    b.extend_from_slice(&ev(EV_NAME_JOINED, 1, 0, 103, 500, 600));
+    b.extend_from_slice(&ev(EV_TCP, 1, 443, 104, 602, 0));
+    assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &b).0, ST_BAD_INPUT);
+    assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &ev(EV_NAME_JOINED, 1, 0, 105, 500, 600)).0, ST_OK);
+    let x = stats(s);
+    assert_eq!((x.events_refused, x.events_ok, x.edges, x.addrs), (10, 3, 2, 1));
+    let ans: Vec<_> = s.tab.edges().filter(|e| e.kind == Kind::Answered).map(|e| (e.class, e.count, e.last)).collect();
+    assert_eq!(ans, [(CLASS_INFERRED, 2, 105)]);
+    // no edge anywhere is Declared or Verified, and the only Inferred one is the join
+    assert!(s.tab.edges().all(|e| e.class == CLASS_OBSERVED || (e.class == CLASS_INFERRED && e.kind == Kind::Answered)));
+    // the kernel's feed is not limited: the said name goes beside the joined one (rule 2)
+    assert_eq!(cmd(s, CMD_EVENTS, &ev(EV_NAME_SAID, 1, 0, 106, 500, 600)).0, ST_OK);
+    assert_eq!(s.tab.edges().filter(|e| e.kind == Kind::Answered).count(), 2);
+    assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[0u8; 5]).0, ST_BAD_INPUT); // a short batch
+}
+
 #[test]
 fn bad_input_is_refused_and_counted_and_never_panics() {
     static S: Mutex<Small> = Mutex::new(Server::zeroed());
@@ -309,7 +357,8 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
         assert_eq!(cmd(s, c, inb), (ST_BAD_INPUT, vec![]), "command {c}");
     }
     assert_eq!(cmd(s, 0, &[]).0, ST_BAD_CMD);
-    assert_eq!(cmd(s, 8, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[]).0, ST_OK); // an empty batch, as CMD_EVENTS
+    assert_eq!(cmd(s, 9, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, 99, &[]).0, ST_BAD_CMD);
     // an OUT too small for a fixed reply
     for (c, inb, need) in [(CMD_WALK, &[0u8; 8][..], WALK_HDR), (CMD_DEVICE, &[0u8][..], DEVICE_LEN), (CMD_STATS, &[][..], STATS_LEN), (CMD_INFO, &[][..], INFO_LEN)] {
