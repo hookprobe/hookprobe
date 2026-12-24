@@ -9,10 +9,11 @@
 //! The event-type bits of an extended report, its data-status values and the PHY
 //! numbers are as defined in Zephyr's `include/zephyr/bluetooth/hci_types.h`
 //! (Apache-2.0, read 2026-12-24), where the extended report struct has the same field
-//! order. How a host joins a fragmented report — one advertiser at a time, keyed by
-//! address and advertising set, dropped when the controller truncates it — follows what
-//! Zephyr's `subsys/bluetooth/host/scan.c` does. No code from either is here, and none
-//! of it was checked against the Bluetooth Core Specification text or a real controller.
+//! order. That a host joins a fragmented report by address and advertising set, and
+//! drops it when the controller truncates it, follows what Zephyr's
+//! `subsys/bluetooth/host/scan.c` does; the limits that keep one sender from holding the
+//! joiner are this crate's own. No code from either is here, and none of it was checked
+//! against the Bluetooth Core Specification text or a real controller.
 
 /// HCI event code of an LE Meta event.
 pub const EV_LE_META: u8 = 0x3E;
@@ -35,9 +36,18 @@ pub const PHY_CODED: u8 = 3;
 /// Bytes of advertising data an [`ExtAssembler`] can join. One Remote ID structure is
 /// at most 256 bytes; a longer advertisement is dropped.
 pub const EXT_JOIN_MAX: usize = 512;
-/// Default for how long a fragmented report may wait for its next fragment: a value
-/// chosen here, not one from a specification.
+/// Fragmented advertisements an [`ExtAssembler`] joins at the same time.
+pub const EXT_CHAINS: usize = 4;
+/// Advertisers whose current advertisement is being dropped that it remembers.
+pub const EXT_DROPS: usize = 8;
+/// The most fragments one advertisement may arrive in.
+pub const EXT_MAX_FRAGMENTS: u8 = 32;
+/// Default for how long a fragmented report may wait for its next fragment.
 pub const EXT_FRAGMENT_TIMEOUT_US: u64 = 200_000;
+/// Default for how long a fragmented report may take from its first fragment to its
+/// last, however quickly its fragments follow each other.
+pub const EXT_CHAIN_TIMEOUT_US: u64 = 1_000_000;
+// The five limits above are values chosen here, not ones from a specification.
 
 /// Fixed part of a legacy report before its data: type, address type, address, length.
 const LEGACY_FIXED: usize = 9;
@@ -211,62 +221,115 @@ pub struct ExtStats {
     pub joined: u32,
     /// Dropped because the controller truncated the data.
     pub truncated: u32,
-    /// Dropped because the advertisement is longer than [`EXT_JOIN_MAX`].
+    /// Dropped because the advertisement is longer than [`EXT_JOIN_MAX`] or came in more
+    /// than [`EXT_MAX_FRAGMENTS`] fragments.
     pub too_long: u32,
-    /// Fragments dropped because another advertiser's advertisement was being joined.
-    pub interleaved: u32,
-    /// Advertisements dropped because the next fragment did not come in time.
+    /// Advertisements given up, part joined, to make room: [`EXT_CHAINS`] were being
+    /// joined and another one started. The one begun longest ago goes.
+    pub evicted: u32,
+    /// Advertisements dropped because a fragment came too late, or the whole took too
+    /// long.
     pub timed_out: u32,
+    /// Times the list of advertisements being dropped was full and its oldest entry was
+    /// forgotten. The last fragment of a forgotten one can pass as a whole report.
+    pub forgotten: u32,
 }
 
+/// Who a fragment is from: address type, address and advertising set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Chain {
-    Idle,
-    /// Collecting the fragments of one advertisement.
-    Joining,
-    /// Dropping the rest of an advertisement that cannot be used.
-    Dropping,
-}
-
-/// Joins the fragments of a fragmented extended advertising report.
-///
-/// A controller reports a long advertisement as several reports for the same advertiser
-/// and advertising set: each but the last marked [`DATA_PARTIAL`]. This keeps one such
-/// advertisement at a time. A fragment from another advertiser that arrives meanwhile
-/// is dropped and counted; a whole report from another advertiser passes straight
-/// through. No allocation.
-#[derive(Debug, Clone)]
-pub struct ExtAssembler {
-    chain: Chain,
+struct Advertiser {
     addr_type: u8,
     addr: [u8; 6],
     sid: Option<u8>,
+}
+
+impl Advertiser {
+    const NONE: Advertiser = Advertiser { addr_type: 0, addr: [0; 6], sid: None };
+
+    fn of(report: &AdvReport<'_>) -> Self {
+        Advertiser { addr_type: report.addr_type, addr: report.addr, sid: report.sid }
+    }
+}
+
+/// One advertisement being joined.
+#[derive(Debug, Clone, Copy)]
+struct Chain {
+    active: bool,
+    from: Advertiser,
+    first_us: u64,
     last_us: u64,
+    fragments: u8,
     len: usize,
     buf: [u8; EXT_JOIN_MAX],
-    timeout_us: u64,
+}
+
+impl Chain {
+    const EMPTY: Chain = Chain { active: false, from: Advertiser::NONE, first_us: 0, last_us: 0, fragments: 0, len: 0, buf: [0; EXT_JOIN_MAX] };
+}
+
+/// An advertiser whose current advertisement is being dropped to its end.
+#[derive(Debug, Clone, Copy)]
+struct Dropping {
+    active: bool,
+    from: Advertiser,
+    until_us: u64,
+}
+
+impl Dropping {
+    const EMPTY: Dropping = Dropping { active: false, from: Advertiser::NONE, until_us: 0 };
+}
+
+/// Joins the fragments of fragmented extended advertising reports.
+///
+/// A controller reports a long advertisement as several reports for the same advertiser
+/// and advertising set: each but the last marked [`DATA_PARTIAL`]. Up to [`EXT_CHAINS`]
+/// such advertisements are joined at the same time, each keyed by its advertiser, so the
+/// fragments of different advertisers may be interleaved.
+///
+/// No sender can hold a place for long. An advertisement is given up when its next
+/// fragment is late, when the whole takes too long from its first fragment (a limit its
+/// sender cannot push back), when it has too many fragments, when it is too long, or
+/// when all places are taken and another advertisement starts: then the one begun
+/// longest ago goes. Whatever is given up is dropped **to its end**: the advertiser is
+/// remembered until its last fragment has gone by, so that fragment is not handed on as
+/// if it were a whole advertisement.
+///
+/// What it cannot do:
+/// - The key is what the report says. A sender that uses another's address and
+///   advertising set can spoil that one's fragmented advertisements, and with it a whole
+///   extended report of that set. A legacy advertisement never passes through here.
+/// - Nothing in a report marks a first fragment. If the first report heard from an
+///   advertiser is the middle of an advertisement, what is joined starts in the middle.
+/// - A sender with many addresses can make other senders' *fragmented* advertisements
+///   lose their place ([`ExtStats::evicted`]), and can fill the list of advertisers being
+///   dropped ([`ExtStats::forgotten`]). Both are counted, and neither grows memory.
+///
+/// No allocation.
+#[derive(Debug, Clone)]
+pub struct ExtAssembler {
+    chains: [Chain; EXT_CHAINS],
+    drops: [Dropping; EXT_DROPS],
+    gap_us: u64,
+    chain_us: u64,
     stats: ExtStats,
 }
 
 impl Default for ExtAssembler {
     fn default() -> Self {
-        Self::new(EXT_FRAGMENT_TIMEOUT_US)
+        Self::new(EXT_FRAGMENT_TIMEOUT_US, EXT_CHAIN_TIMEOUT_US)
     }
 }
 
 impl ExtAssembler {
-    /// `timeout_us`: how long an advertisement may wait for its next fragment.
-    pub const fn new(timeout_us: u64) -> Self {
+    /// `gap_us`: how long an advertisement may wait for its next fragment. `chain_us`:
+    /// how long it may take from its first fragment to its last.
+    pub const fn new(gap_us: u64, chain_us: u64) -> Self {
         ExtAssembler {
-            chain: Chain::Idle,
-            addr_type: 0,
-            addr: [0; 6],
-            sid: None,
-            last_us: 0,
-            len: 0,
-            buf: [0; EXT_JOIN_MAX],
-            timeout_us,
-            stats: ExtStats { joined: 0, truncated: 0, too_long: 0, interleaved: 0, timed_out: 0 },
+            chains: [Chain::EMPTY; EXT_CHAINS],
+            drops: [Dropping::EMPTY; EXT_DROPS],
+            gap_us,
+            chain_us,
+            stats: ExtStats { joined: 0, truncated: 0, too_long: 0, evicted: 0, timed_out: 0, forgotten: 0 },
         }
     }
 
@@ -274,13 +337,61 @@ impl ExtAssembler {
         self.stats
     }
 
-    /// True while fragments of an advertisement are held.
-    pub fn is_joining(&self) -> bool {
-        self.chain == Chain::Joining
+    /// Advertisements being joined right now.
+    pub fn joining(&self) -> usize {
+        self.chains.iter().filter(|c| c.active).count()
     }
 
-    fn is_from_held(&self, report: &AdvReport<'_>) -> bool {
-        self.chain != Chain::Idle && self.addr_type == report.addr_type && self.addr == report.addr && self.sid == report.sid
+    /// Advertisers whose current advertisement is being dropped to its end.
+    pub fn dropping(&self) -> usize {
+        self.drops.iter().filter(|d| d.active).count()
+    }
+
+    /// Remember to drop the rest of `from`'s advertisement, until `until_us`.
+    fn drop_rest(&mut self, from: Advertiser, until_us: u64) {
+        let at = match self.drops.iter().position(|d| d.active && d.from == from) {
+            Some(same) => same,
+            None => match self.drops.iter().position(|d| !d.active) {
+                Some(free) => free,
+                None => {
+                    // full: forget the one that would have been forgotten soonest
+                    self.stats.forgotten = self.stats.forgotten.saturating_add(1);
+                    let mut oldest = 0;
+                    for (i, d) in self.drops.iter().enumerate() {
+                        if d.until_us < self.drops[oldest].until_us {
+                            oldest = i;
+                        }
+                    }
+                    oldest
+                }
+            },
+        };
+        self.drops[at] = Dropping { active: true, from, until_us };
+    }
+
+    /// Give up what is overdue at `now_us`.
+    fn expire(&mut self, now_us: u64) {
+        for i in 0..EXT_CHAINS {
+            let c = &self.chains[i];
+            if !c.active {
+                continue;
+            }
+            let dead_at = core::cmp::min(c.last_us.saturating_add(self.gap_us), c.first_us.saturating_add(self.chain_us));
+            if now_us > dead_at {
+                let (from, linger_until) = (c.from, dead_at.saturating_add(self.gap_us));
+                self.chains[i].active = false;
+                self.stats.timed_out = self.stats.timed_out.saturating_add(1);
+                // its remaining fragments may still be on their way for a while
+                if now_us <= linger_until {
+                    self.drop_rest(from, linger_until);
+                }
+            }
+        }
+        for d in self.drops.iter_mut() {
+            if d.active && now_us > d.until_us {
+                d.active = false;
+            }
+        }
     }
 
     /// Feed one report, in the order the controller sent it. Returns the whole
@@ -288,65 +399,88 @@ impl ExtAssembler {
     /// never fragmented, the joined data if it was. Returns `None` for a fragment that
     /// is kept for later or dropped.
     pub fn push<'s>(&'s mut self, report: &AdvReport<'s>, now_us: u64) -> Option<&'s [u8]> {
-        // An advertisement whose next fragment is overdue is given up; what may still
-        // arrive of it is dropped. A drop that has itself gone stale is forgotten.
-        if self.chain != Chain::Idle && now_us.saturating_sub(self.last_us) > self.timeout_us {
-            if self.chain == Chain::Joining {
-                self.stats.timed_out = self.stats.timed_out.saturating_add(1);
-                self.chain = Chain::Dropping;
-                self.last_us = now_us;
-            } else {
-                self.chain = Chain::Idle;
-            }
-        }
-
         if !report.extended || report.is_legacy_pdu() {
             return Some(report.data);
         }
+        self.expire(now_us);
+        let from = Advertiser::of(report);
         let status = report.data_status();
-        let held = self.is_from_held(report);
-        if !held && status == DATA_COMPLETE {
-            return Some(report.data);
-        }
-        if !held && self.chain == Chain::Joining {
-            self.stats.interleaved = self.stats.interleaved.saturating_add(1);
+
+        // The rest of an advertisement that was given up: dropped to its last fragment.
+        if let Some(d) = self.drops.iter_mut().find(|d| d.active && d.from == from) {
+            if status == DATA_PARTIAL {
+                d.until_us = now_us.saturating_add(self.gap_us);
+            } else {
+                d.active = false;
+            }
             return None;
         }
+
+        let held = self.chains.iter().position(|c| c.active && c.from == from);
         if status != DATA_COMPLETE && status != DATA_PARTIAL {
             // truncated (or a status value not defined): nothing of it can be used, and
             // the controller sends no more of it
             self.stats.truncated = self.stats.truncated.saturating_add(1);
-            if held {
-                self.chain = Chain::Idle;
+            if let Some(i) = held {
+                self.chains[i].active = false;
             }
             return None;
         }
-        if !held {
-            // the first fragment of a new advertisement
-            self.chain = Chain::Joining;
-            self.addr_type = report.addr_type;
-            self.addr = report.addr;
-            self.sid = report.sid;
-            self.len = 0;
-        }
-        self.last_us = now_us;
-        if self.chain == Chain::Joining && self.len + report.data.len() > EXT_JOIN_MAX {
+        let i = match held {
+            Some(i) => i,
+            None if status == DATA_COMPLETE => return Some(report.data), // never fragmented
+            None => match self.chains.iter().position(|c| !c.active) {
+                Some(free) => {
+                    let c = &mut self.chains[free];
+                    c.active = true;
+                    c.from = from;
+                    c.first_us = now_us;
+                    c.fragments = 0;
+                    c.len = 0;
+                    free
+                }
+                None => {
+                    // all places taken: the advertisement begun longest ago gives way.
+                    // A real one is over in a few reports; one that lingers is the one
+                    // to lose.
+                    let mut oldest = 0;
+                    for (k, c) in self.chains.iter().enumerate() {
+                        if c.first_us < self.chains[oldest].first_us {
+                            oldest = k;
+                        }
+                    }
+                    let gone = self.chains[oldest].from;
+                    self.stats.evicted = self.stats.evicted.saturating_add(1);
+                    self.drop_rest(gone, now_us.saturating_add(self.gap_us));
+                    let c = &mut self.chains[oldest];
+                    c.from = from;
+                    c.first_us = now_us;
+                    c.fragments = 0;
+                    c.len = 0;
+                    oldest
+                }
+            },
+        };
+
+        let c = &mut self.chains[i];
+        if c.fragments >= EXT_MAX_FRAGMENTS || c.len + report.data.len() > EXT_JOIN_MAX {
+            c.active = false;
             self.stats.too_long = self.stats.too_long.saturating_add(1);
-            self.chain = Chain::Dropping;
-        }
-        if self.chain == Chain::Dropping {
-            if status == DATA_COMPLETE {
-                self.chain = Chain::Idle; // that was its last fragment
+            if status == DATA_PARTIAL {
+                self.drop_rest(from, now_us.saturating_add(self.gap_us));
             }
             return None;
         }
-        self.buf[self.len..self.len + report.data.len()].copy_from_slice(report.data);
-        self.len += report.data.len();
+        c.buf[c.len..c.len + report.data.len()].copy_from_slice(report.data);
+        c.len += report.data.len();
+        c.fragments += 1;
+        c.last_us = now_us;
         if status == DATA_PARTIAL {
             return None;
         }
-        self.chain = Chain::Idle;
+        c.active = false;
         self.stats.joined = self.stats.joined.saturating_add(1);
-        Some(&self.buf[..self.len])
+        let c = &self.chains[i];
+        Some(&c.buf[..c.len])
     }
 }

@@ -18,19 +18,19 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`iq-spectrum/`](iq-spectrum/) | 3 | Turns complex baseband samples into power spectra with an integer FFT: a software model of the step that feeds `burst-extract` | None needed |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
-| [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, joins a fragmented Bluetooth 5 report, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
+| [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline: spectra in; per-window measurements, rule firings and reception-quality facts out | None needed |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 168 tests, on the host
+cargo test --workspace --release --locked      # 183 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 168 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 183 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -42,7 +42,7 @@ meaning). The decision stages are here, and the parts of the front ends that nee
 
 | Layer | Front end still to build |
 |---|---|
-| 1 | The parsing is built (`rid-ingest`); the **kernel hand-off is not**. Today `arch-aarch64` `bt.rs` (`ble_scan`) walks the legacy advertising reports and drops their data, and `cyw43.rs` reads each scanned BSS's fixed fields and not its elements. Passing those bytes to `rid-ingest` is a kernel change, not made here. Also open: `bt.rs` enables legacy scanning only, so Bluetooth 5 long-range Remote ID is not received; Wi-Fi NAN Remote ID does not arrive in a scan result |
+| 1 | The parsing is built (`rid-ingest`); the **kernel hand-off is not**. Today `arch-aarch64` `bt.rs` (`ble_scan`) walks the legacy advertising reports and drops their data, and `cyw43.rs` reads each scanned BSS's fixed fields and not its elements. Passing those bytes to `rid-ingest` is a kernel change, not made here. Also open: `bt.rs` enables legacy scanning only, so Bluetooth 5 long-range Remote ID is not received; Wi-Fi NAN Remote ID does not arrive in a scan result: reading its action frame is built, receiving one is not. `rid-ingest`'s `replay` feature gives a fixed event sequence with expected results for a bench row |
 | 2 | OFDM demodulation of the DroneID burst (I/Q → payload bytes): SDR and FPGA |
 | 3 | Finding bursts in power spectra is built (`burst-extract`), and so is the pipeline from spectra to events (`spectrum-ingest`); both are tested on synthetic spectra only. The transform from samples to spectra exists as a software model (`iq-spectrum`), tested on synthetic samples and never timed on a device. Still to build: the tuner and sampler that deliver I/Q, and a transform fast enough to give a frame well under 100 µs at the bandwidth wanted (2.4 GHz needs about 80 MHz): SDR and FPGA |
 
@@ -85,9 +85,13 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `remoteid-decoder`: multi-byte endianness is assumed little-endian; authentication pages
   are joined but never verified (no signature is checked, no key is held).
 - `rid-ingest`: an authentication page that arrives before any identifier or position is
-  dropped until it is repeated; fragments of two long advertisements interleaved by the
-  controller lose the second; the 200 ms fragment limit and the 512-byte join buffer are
-  chosen values.
+  dropped until it is repeated; the limits of the fragment joiner (200 ms between fragments,
+  1 s in all, 32 fragments, 512 bytes, four at once) are chosen values; a sender using
+  another's address can spoil that one's fragmented advertisements, and a flood from many
+  addresses costs other senders theirs, counted; no time per event has been measured on the
+  CM5; Wi-Fi NAN needs action frames, which a scan does not deliver and no heqk driver
+  receives; the NAN reader accepts one service-control value only; the replay sequence is
+  made-up bytes.
 - `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a
   plausibility gate stands in for it); unit scaling of height, altitude and velocity is
   unknown; only the v2 frame is handled.
