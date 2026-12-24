@@ -138,7 +138,7 @@
       "title": "The global login-failure budget locks out the owner",
       "class": "confirmed_vulnerability_source",
       "severity": "Low",
-      "confidence": "Confirmed (source)",
+      "confidence": "Confirmed (host unit test of the unchanged mcauth.rs login code: after 60 wrong tokens from 12 other addresses in one minute, the owner's correct token is refused with Throttled; it works again one window later). QEMU/metal not run.",
       "component": "Mission Control auth (mcauth.rs)",
       "locations": [
         "os/kernel/kernel/src/mcauth.rs:162-185 login_from",
@@ -148,7 +148,8 @@
       "preconditions": "Mission Control reachable (management VLAN, or Wi-Fi in setup mode) from several source addresses.",
       "reproduction": "Source trace. Planned QEMU mc-e2e: 60 failures from 12 source addresses, then an owner login, expecting success.",
       "evidence": [
-        "source analysis at 8aa47b83f"
+        "source analysis at 8aa47b83f",
+        "sa04-f06-hosttest.rs / sa04-f06-hosttest.txt"
       ],
       "expected": "Hostile sources throttle only themselves (as the comment at :160 says).",
       "observed": "The owner is throttled too.",
@@ -288,22 +289,28 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "status": "Fix drafted by the kernel session (ingress refusal of associated-station MACs on eth1 in shipping); reviewed 2026-12-24. Residuals: an absent station's MAC can still be used; brief reassociation windows."
+    },
+    {
+      "id": "HQ-RPI4-F12",
+      "title": "A Wi-Fi station can redirect the Mission Control node's traffic for another station by forged ARP",
+      "severity": "Low",
+      "priority": "P2",
+      "confidence": "Confirmed: source path plus a host test of smoltcp 0.13.1 (one ARP request with a forged sender IP replaces the cache entry; nine from other IPs evict a real one). Not run on QEMU or metal.",
+      "affected": [
+        "os/kernel/kernel/src/main.rs:5709-5713",
+        "smoltcp 0.13.1 process_arp"
+      ],
+      "commit": "8aa47b83f4fbbe1812d77be42665b62bdc4f35dd",
+      "build_features": "shipping (apmc includes mcserve)",
+      "description": "Every station ARP frame addressed to the AP's IP goes to the Mission Control smoltcp node with no check that the sender IP is the sender MAC's lease. smoltcp updates its neighbour cache from any ARP request for its own address.",
+      "impact": "A station holding the network key can make the node send another station's Mission Control replies to itself. While the TLS host is ready (the normal case) it receives only https redirects and TLS ciphertext, so the victim loses Mission Control access. In the fallback without TLS (plain HTTP) a login response with its session cookie would go to the attacker.",
+      "repro": "Host: sa05-h05-smoltcp-arp.rs (node at <target-lan-ip>; victim ARP, then a forged ARP with the victim's IP and attacker MAC; next node frame goes to the attacker). Live (stage C, needs approval): from a test station send one ARP request for the AP's IP with a test station's leased IP as sender; observe Mission Control on that test station.",
+      "remediation": "Hand an ARP frame to the node only if its sender IP is the lease of its sender MAC (dh lease table); also require the Ethernet source to equal the ARP sender MAC.",
+      "regression_test": "A P-row: forged-sender ARP to the AP's address does not change the node's neighbour entry; a genuine one does.",
+      "status": "Reported to the kernel session 2026-12-25"
     }
   ],
   "open_hypotheses_reported": [
-    {
-      "id": "HQ-RPI4-H05",
-      "title": "Station ARP reaches the Mission Control smoltcp node without a lease check",
-      "confidence": "Hypothesis (code path confirmed, impact unproven)",
-      "locations": [
-        "os/kernel/kernel/src/main.rs:5709-5713",
-        "contrast os/kernel/kernel/src/lanrelay.rs:55",
-        "os/kernel/kernel/src/mcmgmt.rs:101"
-      ],
-      "question": "Can a station poison or churn the node's 8-entry neighbour cache, redirecting Mission Control or alert-webhook replies or reproducing the A-03 stall?",
-      "validation": "QEMU: feed ARP from a non-leased sender IP and check the node's neighbour cache and reply destination.",
-      "reported_to_kernel_session": "2026-12-24"
-    },
     {
       "id": "HQ-RPI4-H07",
       "title": "Excursion syscalls are not filtered (SYS_TASK_EXIT from a resident server)",
@@ -331,6 +338,13 @@
         "sa03-h10-model.txt",
         "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
       ]
+    },
+    {
+      "id": "HQ-RPI4-H07b",
+      "title": "Scheduler and capability syscalls are not refused during a bounded EL0 excursion",
+      "detail": "handle_lower_sync (main.rs:15443-15528) serves SYS_TASK_EXIT, SYS_WAIT, SYS_CALL, SYS_EP_RECV and the cap syscalls for an excursion as for the current scheduler thread. On CM5 (cooperative) that is the boot thread: SYS_TASK_EXIT marks it dead, clears its restart record and CSpace, and on_tick falls back to slot 0, so control likely returns to the excursion with kernel state changed. Only code inside a signed EL0 service can issue it (for example after a bug in the TLS host).",
+      "confidence": "Hypothesis from source; QEMU row needed",
+      "suggested_fix": "While an excursion is active (EXC_WD_ACTIVE), allow only SYS_EXIT_USER and the excursion ABI; refuse the rest with an error and count them."
     }
   ],
   "pending_hypotheses": [

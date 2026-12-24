@@ -13,3 +13,7 @@ not in this public repository. This index lets anyone holding the archive check 
 | `sa02-pcg-recover.txt` | `eec58c937168e4f0eb9e88a70d86f60aed360a02d77b3ee3a3cd8bc72e0d2262` | 2026-12-24 | SA-02 | dev host (offline model) | smoltcp 0.13.1 | gcc -O2 | Source analysis |
 | `h10_model.py` | `34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6` | 2026-12-24 | SA-03 | dev host (synthetic model) | `8aa47b83f` | Python 3.12 | Source analysis |
 | `sa03-h10-model.txt` | `ca042a61c80ca77420736dd2eb3107481c3a62728979164e75fe8245a48b87b0` | 2026-12-24 | SA-03 | dev host (synthetic model) | `8aa47b83f` | Python 3.12 | Source analysis |
+| `sa04-f06-hosttest.rs` | `f5a4df8bf49e92c9b305160e98c4100b107eb1ca5bbfd75a2d7c9004180f63e8` | 2026-12-24 | SA-04 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
+| `sa04-f06-hosttest.txt` | `b24bd1fe2e27e7a6cfd53ea0e67450b5738c5b57e20f7c8840ce1b3e02c4c367` | 2026-12-24 | SA-04 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
+| `sa05-h05-smoltcp-arp.rs` | `75cbc28113ff0972c033d1c46082423f48fcb08b9a002de11ea4af0ed104d2c4` | 2026-12-24 | SA-05 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
+| `sa05-h05-smoltcp-arp.txt` | `fbe5eab8b1a95c46c40a87ffb6fea8c85beb420d5cf810e32fae2b33c57ce16d` | 2026-12-24 | SA-05 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |

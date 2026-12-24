@@ -20,3 +20,6 @@ Times are UTC. Every action on the bench is listed, including ones whose results
 | ~21:50 | REV | Read-only review of the kernel session's draft fixes for F-01 (`~/wt-mbox`) and F-03/F-04 (`~/wt-devpol`) | source | Both look right; remarks sent (OTP words linger in HBoot's buffer, TCP/53 to the AP in quarantine, remote-IP holds have no IPv6 counterpart) |
 | ~21:55 | SA-03 | Synthetic model of ClientHello segmentation for H-10 | dev host, offline | SNI outside segment 1 in about 43–47% of Chrome-like post-quantum orders |
 | ~22:00 | REV | Read-only review of the F-11 draft (`~/wt-wiremac`) | source | Closes takeover of a present station; residuals (absent station, reassociation gap) sent; F-11 impact corrected; design note D-01 (MAC-keyed quarantine evadable by MAC change) |
+| ~22:20 | SA-04 | Host unit test of unchanged mcauth.rs login logic | dev host, offline | F-06 confirmed: owner Throttled after 60 failures from 12 other addresses |
+| ~22:35 | SA-05 | Host test of smoltcp 0.13.1 neighbour cache + source path main.rs:5709 | dev host, offline | H-05 promoted to F-12 (Low) |
+| ~22:50 | SA-06 | Source trace of excursion syscalls | source | H-07b recorded; QEMU row requested |
