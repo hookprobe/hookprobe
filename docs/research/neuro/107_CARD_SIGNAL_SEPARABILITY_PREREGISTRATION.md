@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
 
-Status: **DRAFT, not in force.** Sections 1 to 3 and 5 to 8 are fixed here. Section 4 (the data) is open: it is
-filled, with every file's SHA-256, before any figure is computed. Until this line says "pre-registered", nothing in
+Status: **DRAFT, not in force.** Sections 1 to 8 are fixed, the data in §4 on 2026-12-24. Still open before any
+figure is computed: the attack schedule and the script, both pinned in §9. Until this line says "pre-registered", nothing in
 this doc has been run. Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
 signal, a fine-tune at another size, leave as is): "New card signal".
 
@@ -109,14 +109,35 @@ nothing opened or downloaded).**
 - No set is labelled for heavy ordinary login-port use and unread. The clean source is the attack lab with an
   ordinary administration profile added (interactive SSH, file backups), labelled by construction.
 
-**Plan, not yet fixed (needs the operator's approval of a download).**
-- **Scope of the first look: class L only**, the class doc 85 measured. Classes P, O and F each need another day of
-  the same source (Friday 02-03, Wednesday 28-02, Thursday 01-03) and are not judged by this doc unless §4 is
-  extended before the look.
-- **Stage 1 (development):** IoT-23 dev captures (login-port attacks) and a new lab capture of ordinary
-  administration traffic. The two sides come from different places, which is allowed for fixing a threshold and
-  not for judging.
-- **Stage 2 (confirmation, one look):** CSE-CIC-IDS2018 Wednesday 14-02.
+**The data, fixed 2026-12-24 after the header check (§9) and before the capture is listed or opened.** This
+replaces the plan of the first draft: the CSV has no addresses, so there is no CSV stage, and the development side
+no longer comes from another place.
+
+- **One file.** CSE-CIC-IDS2018, Wednesday 14-02-2018, `pcap.zip`: 39,913,353,098 bytes, SHA-256
+  `5632de8f837991e448bf75432fc07d9b3b1f23fc16e8a32189dacf772b759eaa`, bucket ETag
+  `845cbc33e555f5906ea5c9bc520113ab-2380`. Fetched by Neuro on the operator's approval ("Approve the capture"),
+  11:38Z to 12:38Z; read-only on the external disk; sealed by the intel-data session. Its members are streamed
+  from the zip with the zip's CRC checked; nothing is extracted.
+- **Scope: class L only.** Classes P, O and F are not judged by this doc.
+- **Two stages by the clock, inside the one day.** Flows whose first packet is before 13:00 local time of the
+  capture are stage 1; from 13:00 on, stage 2. Thresholds are fixed on stage 1 and written into §9 with the
+  script's output hash before stage 2's figures are computed. The script computes stage 2 only when given the
+  frozen thresholds as input. Both sides of both stages come from one network and one campaign.
+- **Why this split.** The dataset's own page gives two brute-force runs that day, one in the morning and one in
+  the afternoon, against different services. So the threshold is fixed on one attack tool and service and judged
+  on another. If the page's schedule puts both runs on one side of 13:00, the split is not usable; the doc then
+  stops before the look and §4 is rewritten.
+- **Labels.** A flow is harmful when its source is the attacker address, its destination the victim address and
+  its first packet lies inside the attack window, all three as the dataset's page publishes them. Every other
+  flow is harmless. The schedule is pinned in §9, from the page, before the look. The sealed CSV is not used.
+- **Cards.** As §5: windows and cards from Neuro's reference builder, unchanged; class L by today's card facts.
+  Local addresses are the capture's private ranges; a flow between two of them is kept only if it crosses the
+  capture's gateway (it would not enter the kernel's table otherwise). How that is decided from the capture is
+  written in §9 with the script, before the look.
+- **Known risk, stated now.** Nothing says the day holds 30 harmless cards with 1,000 or more flows to a login
+  port. If it does not, S1 fails and class L is INCONCLUSIVE on this data. That would be reported as it is; the
+  count is not lowered after the look.
+- **Earlier looks at this day:** the CSV's column names (§9). No row, no packet.
 
 ### 4a. The header check (pre-registered 2026-12-24; one look at column names)
 
