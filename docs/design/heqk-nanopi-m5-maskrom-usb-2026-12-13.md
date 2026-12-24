@@ -1,7 +1,6 @@
 # NanoPi M5 (RK3576): USB maskrom boot and flashing, the open equivalent of the CM5's rpiboot
 
-**Date:** 2026-12-13 · **Status:** method proven against FriendlyElec's own loader on the host. Its first run on
-the board is pending (it needs the USB A-to-A cable on the OTG port). Bench tooling only (ADR 0064 A1, D1 (i)).
+**Date:** 2026-12-13 · **Status: proven on the board 2026-12-24** (see "On metal" below). Bench tooling only (ADR 0064 A1, D1 (i)).
 
 ## Goal
 
@@ -67,6 +66,28 @@ raw, with no container: Collabora `rockusb download-sram u-boot-rockchip-usb471.
 u-boot-rockchip-usb472.bin`, or `xrock extra maskrom --rc4 off --sram … --delay 10 --rc4 off --dram … --delay 10`.
 This is what the upstream `ROCKCHIP_MASKROM_IMAGE` commit (Jonas Karlman, e22335a221f8) intends. Nobody has shown it
 publicly on RK3576; the vendor-shaped sequence above is the one known to work.
+
+## On metal (2026-12-24)
+
+Host: a Raspberry Pi 4 (the bench host had no free USB port; `rkdeveloptool` built there from the same pinned source),
+A-to-A cable to the M5's upper USB-A socket, MASK held at power-on.
+
+- `rkdeveloptool db m5-maskrom-*.bin` → "Downloading bootloader succeeded" in ~2 s; the ROM left maskrom and our
+  mainline U-Boot ran from RAM. **The RKNS-head + plain-DDR + plain-payload sequence with boot1 = 0 is accepted by
+  the RK3576 BootROM.**
+- First attempt: `ums` returned at once. U-Boot's error, read over netconsole: `rockchip_udphy phy@2b010000: cmn ana
+  lcpll lock timeout` — the USB 3 (USBDP) combo PHY does not init in U-Boot here. Fix: the maskrom device tree makes
+  the OTG port a **USB 2.0-only gadget** (`phys = <&u2phy0_otg>`, `maximum-speed = "high-speed"`).
+- With the fix: the M5's microSD appeared on the host as `2207:0010` "UMS disk 0", 58.2 GiB, all 9 partitions, `RKNS`
+  at sector 64; read at ~8.5 MB/s; `eject` ended `ums` cleanly. (The gadget's product id is 0x0010, not the ROM's
+  0x350e: match the vendor id only.)
+- In the same U-Boot: SD ok, PCIe + NVMe (`nvme scan`) ok, GMAC0 ok, UFS "link startup failed" (socket empty).
+
+**Debugging without a serial console** (both used above, both need only the Ethernet cable):
+- *TFTP markers:* a boot script line `tftpboot ${loadaddr} mark/<name>` leaves "file …/mark/<name> not found" in the
+  bench TFTP log, so `if cmd; then …ok; else …FAIL; fi` reports each step.
+- *netconsole:* the `netboot-nc` loader has `CONFIG_NETCONSOLE`; a boot script with `setenv ncip 172.31.250.1; setenv
+  stdout nc; setenv stderr nc` sends all later U-Boot output to UDP port 6666 on the bench host.
 
 ## Safety and caveats
 
