@@ -134,6 +134,19 @@ the newest root generation it saw, one checkpoint a member in a third reserved o
 member's checkpoint newer than the root the node answers. Tested on loopback, except that last report:
 the test node cannot be put back to an older disk with its roster intact, so only the honest case is run.
 
+**What the checkpoints do not do, found while building them:** they are stored on the node whose state they
+describe. A node put back to an older disk serves the checkpoints of that older disk, which agree with it.
+So a device that was away learns nothing from them about a whole rollback; `check` only reports a node that
+serves a checkpoint newer than its own root, which a consistent rollback never does. What tells a device of a
+rollback is still its own index, and a device that never saw the newer state cannot tell. For checkpoints to
+do what section 9 asks, they must reach the other devices by a way the node does not control (a second
+node, or the devices telling each other when they meet). That is not designed here. What a checkpoint does
+give today is a member's signature on a state, which is what section 9 needs to tell a restore the owner
+made from one the node made by itself.
+
+A new recovery key is named with `new-recovery`, which also begins a new epoch: the old recovery key is on
+the roster no longer and reads nothing stored from then on.
+
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its
 writes; the other devices would read a file it stores under an old epoch's key.

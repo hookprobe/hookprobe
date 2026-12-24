@@ -165,6 +165,12 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("The device keeps what it already read, and the node serves it until it is removed in Mission Control too.");
             Ok(true)
         }
+        "new-recovery" => {
+            let (text, epoch) = hsp_sync::members::new_recovery(&mut shell, &cfg, &mut entropy)?;
+            println!("NEW RECOVERY KEY, shown this once. The old one reads nothing stored from epoch {epoch} on:");
+            println!("{text}");
+            Ok(true)
+        }
         "recover" => {
             // Read from the terminal, not from the command line: the command line stays in the shell's history.
             println!("Type the recovery key and press Enter:");
@@ -179,7 +185,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, check, push, pull or remove")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, check, push, pull or remove")),
     }
 }
 

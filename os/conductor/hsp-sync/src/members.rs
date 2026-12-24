@@ -23,7 +23,10 @@
 //! - **Checkpoints:** a run that stored signs the newest root generation it saw; `check` says when a member
 //!   signed a newer one than the node answers.
 //!
-//! Not here: a new recovery key, a separate owner, revoking the device's session at the node, a platform
+//! - **`new-recovery`** (a member): a new recovery key is named and a new epoch begun, so the old one reads
+//!   nothing stored from then on.
+//!
+//! Not here: a separate owner, revoking the device's session at the node, a platform
 //! key store.
 
 use super::{again, ask, hex, index_why, keys, newest_key, open_index, refresh, replace, save_index, save_keys, unhex32, Config, EPOCHS_MAX, ROOM};
@@ -408,8 +411,6 @@ pub fn revoke(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str, entropy:
     refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
     keep_up(shell, cfg, &mut client, &mut index)?;
-    let mut held = keys(cfg.state)?;
-    let (epoch, older) = newest_key(cfg.state)?;
     let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
     let mut roster = current(shell, cfg, &mut client, &index)?;
     let gone = roster.members().find(|(m, recovery)| !recovery && print(&fingerprint(m)).eq_ignore_ascii_case(shown.trim())).ok_or("no device on the roster has that fingerprint (`hsp-sync members` lists them)")?.0;
@@ -419,24 +420,58 @@ pub fn revoke(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str, entropy:
     if !roster.member(&me.public().sign) {
         return Err("a device does not revoke itself here: revoke it from another device, so that one holds the new key".into());
     }
+    let next = begin_epoch(shell, cfg, &mut client, &mut index, &roster, &me, &chain, entropy)?;
+    Ok((roster.members().filter(|m| !m.1).count(), next))
+}
+
+/// Store `chain`, the roster with a new entry that took a member's place away, and begin the next epoch: a
+/// new namespace key wrapped to every member of `roster`, and a link from it back to the key before.
+#[allow(clippy::too_many_arguments)]
+fn begin_epoch(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>, roster: &Roster, me: &Keys, chain: &[u8], entropy: &mut dyn EntropySource) -> Result<u32, String> {
+    let mut held = keys(cfg.state)?;
+    let (epoch, older) = newest_key(cfg.state)?;
     let newer = Key::new(entropy.fill_32().map_err(|_| "no random numbers")?);
     let next = epoch.checked_add(1).ok_or("no epoch is left")?;
-    let mut ring = get(shell, cfg, &mut client, &index, KEYRING)?.unwrap_or_default();
+    let mut ring = get(shell, cfg, client, index, KEYRING)?.unwrap_or_default();
     for (to, _) in roster.members() {
         let ephemeral = entropy.fill_32().map_err(|_| "no random numbers")?;
-        ring.extend_from_slice(&envelope::seal(&roster, &me, &to, next, &newer, &ephemeral).ok_or("the key does not wrap")?);
+        ring.extend_from_slice(&envelope::seal(roster, me, &to, next, &newer, &ephemeral).ok_or("the key does not wrap")?);
     }
-    let mut links = get(shell, cfg, &mut client, &index, LINKS)?.unwrap_or_default();
+    let mut links = get(shell, cfg, client, index, LINKS)?.unwrap_or_default();
     links.extend_from_slice(&link::seal(cfg.namespace, epoch, &older, &newer));
     // This device keeps the new key before anything names it: a run that stops here loses nothing.
     held.insert(next, newer);
     save_keys(cfg.state, &held)?;
-    // The roster first: from then on nothing is wrapped to the revoked device. Then the keys for the rest.
-    put(shell, cfg, &mut client, &mut index, ROSTER, &chain)?;
-    put(shell, cfg, &mut client, &mut index, LINKS, &links)?;
-    put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
-    save_known(cfg.state, &roster, &index)?;
-    Ok((roster.members().filter(|m| !m.1).count(), next))
+    // The roster first: from then on nothing is wrapped to who left. Then the keys for the rest.
+    put(shell, cfg, client, index, ROSTER, chain)?;
+    put(shell, cfg, client, index, LINKS, &links)?;
+    put(shell, cfg, client, index, KEYRING, &ring)?;
+    save_known(cfg.state, roster, index)?;
+    Ok(next)
+}
+
+/// A member names a new recovery key and begins a new epoch, so that the old recovery key reads nothing
+/// stored from now on. For a recovery key that was lost, or seen by someone it should not have been. Returns
+/// the new key to show once, and the new epoch.
+pub fn new_recovery(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn EntropySource) -> Result<(String, u32), String> {
+    let me = device(cfg.state)?;
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    keep_up(shell, cfg, &mut client, &mut index)?;
+    let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
+    let mut roster = current(shell, cfg, &mut client, &index)?;
+    let mut secret = entropy.fill_32().map_err(|_| "no random numbers")?;
+    let recovery = Keys::recovery(&secret);
+    let text = print(&recovery_text(&secret));
+    secret.fill(0);
+    let entry = Entry::sign(&roster, Kind::Recovery, &recovery.public(), &me);
+    roster.take(&entry).map_err(|e| format!("the roster refuses it ({e:?}): this device is a member no longer"))?;
+    chain.extend_from_slice(&entry);
+    let next = begin_epoch(shell, cfg, &mut client, &mut index, &roster, &me, &chain, entropy)?;
+    Ok((text, next))
 }
 
 /// Every device is lost: a new device (after `request`) is signed in by the recovery key the owner typed, and

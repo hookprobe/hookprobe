@@ -319,7 +319,8 @@ node. A client shell uses the platform's own interfaces because the system loads
     the newest, and a file is opened with the key of the epoch its manifest names. `recover` signs a new
     device in with the recovery key, typed at the terminal. `check` reports when a member signed a newer
     root than the node answers.
-  - What it leaves out: a new recovery key, ending a revoked device's session at the node, the keys are
+  - `new-recovery` names a new recovery key and begins a new epoch.
+  - What it leaves out: ending a revoked device's session at the node, the keys are
     files, and two devices can pick the same number for a new object (the second is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.
 - No platform shell exists. The platform decisions that block one are unchanged.

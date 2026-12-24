@@ -6,7 +6,7 @@ use ed25519_compact::{KeyPair, Seed};
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{OsEntropy, Shell, Udp};
-use hsp_sync::members::{admit, enrol, join, list, recover, request, revoke};
+use hsp_sync::members::{admit, enrol, join, list, new_recovery, recover, request, revoke};
 use hsp_sync::{check, init, pull, push, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -596,4 +596,23 @@ fn a_revoked_device_reads_nothing_new_and_the_recovery_key_brings_a_device_back(
     assert_eq!(out_d.read("after.txt"), b"stored after the revocation");
     // The others see it on the roster at their next run, and it can admit and revoke like them.
     assert_eq!(node.run(|s| list(s, &cfg(&b.0))).unwrap().len(), 4);
+
+    // The written recovery key may have been seen. A member names a new one: a new epoch begins, the old key
+    // is on the roster no longer and reads nothing stored from now on, and the new one brings a device in.
+    let (newer, epoch) = node.run(|s| new_recovery(s, &cfg(&b.0), &mut entropy())).unwrap();
+    assert_eq!(epoch, 3);
+    assert_ne!(newer, recovery);
+    let members = node.run(|s| list(s, &cfg(&a.0))).unwrap();
+    assert_eq!((members.len(), members.iter().filter(|m| m.recovery).count()), (4, 1));
+    folder.write("last.txt", b"stored under the third key");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    let (e, f) = (Dir::new("k-e"), Dir::new("k-f"));
+    request(&e.0, &mut entropy()).unwrap();
+    assert!(node.run(|s| recover(s, &cfg(&e.0), &recovery, &mut entropy())).unwrap_err().contains("does not name this recovery key"));
+    request(&f.0, &mut entropy()).unwrap();
+    assert_eq!(node.run(|s| recover(s, &cfg(&f.0), &newer, &mut entropy())), Ok((4, 3)));
+    let out_f = Dir::new("k-out-f");
+    let got = node.run(|s| pull(s, &cfg(&f.0), &out_f.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (4, 0), "{got:?}");
+    assert_eq!(out_f.read("last.txt"), b"stored under the third key");
 }

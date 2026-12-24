@@ -6088,3 +6088,8 @@ serves it and takes its writes. The roster entry is signed and public to every d
 the node could read it and act on it, but that would make the node parse a client record, which it does
 not do today. I have not proposed that.
 
+**Added to the same PR:** `new-recovery`, and a finding written into `key-management.md` section 5a:
+checkpoints kept on the node roll back with the node, so they tell a device that was away nothing about a
+whole rollback. Section 9 of the protocol needs a way for them to travel that the node does not control.
+Nothing for you in that today.
+
