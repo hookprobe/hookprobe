@@ -240,6 +240,8 @@ node. A client shell uses the platform's own interfaces because the system loads
     with `Index::new` at a first contact. It gives every root generation to `see`, an object's generation
     after its own commit to `hold`, takes an object out with `forget` after its own delete, and takes
     `floor(object)` to `Download::at_least` and as an upload's base. `known()` is what `Audit::new` takes.
+  - **After a commit, the shell gives the index the commit's root** (`Upload::root`, then `Index::see`).
+    A listing or a status answer from before the upload is older than what the device has now seen.
   - **A listing in one pass** (`index::Refresh`, 2026-12-24): the shell gives it every page of a listing and
     the index. Each page's root generation is checked first (a lower one ends it, nothing taken). Objects
     another device stored or replaced are taken into the index and named; `Stale` and `Gone` are named
@@ -271,9 +273,9 @@ node. A client shell uses the platform's own interfaces because the system loads
     folder, each sealed under its own key; `pull` fetches every object into a folder under the name its
     manifest carries, and needs the key and nothing else; `check` lists and reports.
   - Every command begins by taking the node's listing into the index (`index::Refresh`) and writes the
-    index file to a new file renamed over the old one. After storing, it asks for the node's status and
-    keeps that root too: `Sent::Done` does not hand out the root a commit answers, and without it the
-    index would know only the root from before the run.
+    index file to a new file renamed over the old one. After each object stored it gives the index the
+    root the commit answered (`Upload::root`, 2026-12-24): without it the index would know only the root
+    from before the run, and a node put back to just after that listing would pass the root check.
   - A node on an older disk ends the command before anything is sent or fetched. An object listed older or
     not listed is named and left alone until the owner decides (`check --accept-gone` for the second). A
     file another device stored a newer generation of is not written over.
