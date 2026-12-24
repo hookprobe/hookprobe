@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "burst-extract"
+version = "0.0.26"
+dependencies = [
+ "burst-sorter",
+ "elrs-detector",
+ "hop-detector",
+ "rf-evidence",
+]
+
+[[package]]
 name = "burst-sorter"
 version = "0.0.26"
 dependencies = [

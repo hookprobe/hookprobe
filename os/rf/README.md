@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: seven
+Drone detection in three layers, joined by one evidence record. Written for heqk: eight
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -15,18 +15,19 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence, hop sequence | Open-source firmware, ported |
 | [`hop-detector/`](hop-detector/) | 3 | Decides whether a list of observed bursts is one emitter hopping in frequency on a steady clock, with no protocol knowledge; tries the ExpressLRS detector first | None needed |
 | [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band and by packet timing, so the two detectors above each see one emitter | None needed |
+| [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, and joins one transmitter's frames into a track | Linux headers, cross-checked against heqk's own CYW43455 drivers |
 
 ```
-cargo test --workspace --release --locked      # 99 tests, on the host
+cargo test --workspace --release --locked      # 114 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 99 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| The code matches the references it was written from | **unit-tested on the host** | 114 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -34,13 +35,13 @@ cargo test --workspace --release --locked      # 99 tests, on the host
 ## What is missing before any of it works on a device
 
 Each layer has a front end (radio → bytes or bursts) and a decision stage (bytes or bursts →
-meaning). Only the decision stages are here.
+meaning). The decision stages are here, and the parts of the front ends that need no radio.
 
 | Layer | Front end still to build |
 |---|---|
 | 1 | The parsing is built (`rid-ingest`); the **kernel hand-off is not**. Today `arch-aarch64` `bt.rs` (`ble_scan`) walks the legacy advertising reports and drops their data, and `cyw43.rs` reads each scanned BSS's fixed fields and not its elements. Passing those bytes to `rid-ingest` is a kernel change, not made here. Also open: `bt.rs` enables legacy scanning only, so Bluetooth 5 long-range Remote ID is not received; Wi-Fi NAN Remote ID does not arrive in a scan result |
 | 2 | OFDM demodulation of the DroneID burst (I/Q → payload bytes): SDR and FPGA |
-| 3 | LoRa / FLRC burst detection with a frequency estimate and a timestamp (I/Q → burst list): SDR and FPGA |
+| 3 | Finding bursts in power spectra is built (`burst-extract`) and tested on synthetic spectra only. Still to build: the sampling and FFT that produce those spectra (I/Q → power spectra), fast enough to give a frame well under 100 µs: SDR and FPGA |
 
 ## Relation to the RF evidence schema
 
@@ -85,6 +86,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `burst-sorter`: groups are mostly, not purely, one emitter (a stray burst can land on a
   lattice by chance); dense irregular traffic forms lattices of its own; an emitter much
   quieter than the rest of its band is missed; same interval and phase cannot be split.
+- `burst-extract`: start times are good to one frame, two when a noise spike directly
+  precedes a burst; overlapping transmissions within the merge margin are one burst; the
+  thresholds are starting points, not measured operating points.
 - Floating point: the default build of every crate has none. The two decoders offer `f64`
   and `f32` convenience accessors (degrees, metres, m/s) behind a `float` feature that is
   off by default; every such value also has an integer accessor (1e-7 degree, decimetres,
