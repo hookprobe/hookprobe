@@ -1,13 +1,10 @@
 """Self-tests for tools/release-gate/score.py, the README readiness slider (run by gate g0: CI tooling self-tests)."""
-import contextlib
 import importlib.util
-import io
 import json
 import os
 import tempfile
 import tomllib
 import unittest
-import xml.etree.ElementTree as ET
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _spec = importlib.util.spec_from_file_location("score", os.path.join(ROOT, "tools", "release-gate", "score.py"))
