@@ -30,7 +30,7 @@ copy() { [ -r "$1" ] && cat "$1" >"$D/$2" 2>/dev/null || echo "(unreadable $1)" 
 if [ "${1:-}" = "--watchdog" ]; then
   # Check 7: does the DW-WDT really reset the board? Linux's dw_wdt drives it; we open it and stop feeding.
   [ -w /dev/watchdog ] || { echo "no writable /dev/watchdog (dw_wdt not bound?)"; exit 1; }
-  echo "[m5-dayone] watchdog: opening /dev/watchdog and NOT feeding it; the board must reboot within ~30 s"
+  echo "[m5-dayone] watchdog: opening /dev/watchdog and NOT feeding it; the board must reboot within ~45 s (measured: 42 s)"
   echo "[m5-dayone] watchdog: armed at $(date -Is), uptime $(cut -d' ' -f1 /proc/uptime) s"
   exec 3>/dev/watchdog
   for i in $(seq 1 120); do sleep 1; echo "[m5-dayone] watchdog: still alive after $i s"; done

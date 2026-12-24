@@ -163,6 +163,22 @@ Keep the stock microSD: with the switch on UFS/SD it always brings back a known-
 | timer | **1000 MHz under the vendor chain**, confirming the vendor loader's boot1 = 0x100 (1 GHz hrtimer). Our chain runs at 24 MHz; heqk reads CNTFRQ |
 | network | `eth0` (the port the cable was in) works both ways: DHCP lease, ping 0.5 ms, SSH as the vendor default user |
 
+More results from the same day:
+
+| Check | Result |
+|---|---|
+| 7 watchdog | **PASS**: `/dev/watchdog` opened and not fed → the board reset itself after **~42 s** and answered ping again 19 s later. The DW-WDT reset is routed. The pstore/ramoops area was **empty** after that reset, so RAM contents are not a safe crash record across a watchdog reset |
+| NVMe | Verbatim Vi3000 512 GB, Gen2 ×1, formatted GPT + ext4 `m5-data` |
+| SPI-NOR content | **blank** (16 MiB, all 0xFF): the vendor chain does not use it, so nothing is lost when our first stage is written |
+
+**Reference capture for driver work** (`tools/diagnostics/m5-reference-capture.sh`, run once on the stock system; result
+in `~/heqk-m5-bench/reference/`): the SPI-NOR backup, the live device tree, the clock tree with rates, regulator
+voltages, pin mux per pin, power domains, the RK806 register dump, CPU/DDR/GPU frequency tables, SD/SDIO bus settings,
+PCIe config space, GMAC register dumps and PHY ids. These are the known-good values to compare heqk bring-up against.
+Lesson: dumping the MMIO regmaps of blocks whose clock or power domain is off **hangs the SoC and resets the board**,
+so that mode is opt-in (`--risky-regmaps`) and every stage is named and synced before it runs. heqk drivers must turn
+on a block's clock and power domain before the first register access.
+
 Bench-host lesson: on the Fortress host, NetworkManager owns the spare ports and removes hand-added addresses.
 Give the bench port a **runtime-only** NM config (`nmcli connection modify --temporary … connection.autoconnect yes
 ipv4.method manual ipv4.addresses 172.31.250.1/24 ipv4.never-default yes`) and run `dnsmasq --bind-dynamic` on that
