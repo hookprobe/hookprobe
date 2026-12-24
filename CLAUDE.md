@@ -100,7 +100,8 @@ os/mission-control/ the UI, embedded into heqk by os/kernel/kernel/build.rs
 os/build/           image build engine (make-cm5-heqk-image.sh / -disk.sh, heqk-sign)
 os/{drivers,networking,security,device-identity,provisioning}/   index READMEs into os/kernel
                     (os/drivers/firmware/ holds the CYW43455 blobs)
-appliance/{cm5,waveshare-dual-eth,hookprobe-sbc}/   hardware profiles (how the OS sees a board)
+appliance/{cm5,waveshare-dual-eth,hookprobe-sbc,nanopi-m5,nanopi-zero2}/   hardware profiles
+                    (how the OS sees a board; the two NanoPi profiles are bench / candidate, not products)
 hardware/           HookProbe board designs, public, CERN-OHL-S-2.0 + commercial (ADR 0064 D2/D6).
                     hookprobe-sbc/ = own RK3588 board, rev A (KiCad from generator scripts; unrouted).
                     Edit the scripts, never the .kicad_* output. Gated behind CM5 validation (H0).
