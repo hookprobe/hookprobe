@@ -383,13 +383,15 @@ pub const fn class_name(class: u8) -> &'static str {
 /// `GET /api/graph/walk?dev=N` (bench `graphsrv`, owner session; ADR 0089 KN-5): the two-hop walk from one
 /// device, each edge with its class (stored, D2) and its confidence (the table above). Ids only: a name or an
 /// address is its id in hex, as the server holds it. Edges are written while the answer has room; `served` of
-/// `total` says how many.
-pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8) {
+/// `total` says how many. `&from=K` starts at the walk's record K (0 first); `next` is the `from` of the part
+/// after this one, null at the end. On the CM5 a phone's walk of 874 edges had room for 463 (2026-12-24), and
+/// the `answered` edges come last. The table may change between two parts: a part is the walk as it then was.
+pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8, from: u32) {
     const ROOM: usize = 256; // one edge and the tail
-    let _ = write!(w, "{{\"device\":{},\"edges\":[", dev);
+    let _ = write!(w, "{{\"device\":{},\"from\":{},\"edges\":[", dev, from);
     let (mut n, mut served) = (0u32, 0u32);
     let total = walk(dev, |r| {
-        if served == n && w.len + ROOM <= w.capacity() {
+        if n >= from && served == n - from && w.len + ROOM <= w.capacity() {
             served += 1;
             let e = r.edge;
             let (hop, kind) = (
@@ -408,13 +410,14 @@ pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8) {
                 },
             );
             let _ = write!(w, "{}{{\"hop\":\"{}\",\"kind\":\"{}\",\"class\":\"{}\",\"confidence_permille\":{},\"from\":\"{:x}\",\"to\":\"{:x}\",\"port\":{},\"count\":{},\"last_s\":{}}}",
-                if n == 0 { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind, e.class), e.from, e.to, e.port, e.count, e.last);
+                if served == 1 { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind, e.class), e.from, e.to, e.port, e.count, e.last);
         }
         n += 1;
     });
     match total {
-        Some(t) => { let _ = write!(w, "],\"total\":{},\"served\":{},\"complete\":true}}", t, served); }
-        None => { let _ = write!(w, "],\"total\":null,\"served\":{},\"complete\":false}}", served); }
+        Some(t) if from.saturating_add(served) < t => { let _ = write!(w, "],\"total\":{},\"served\":{},\"next\":{},\"complete\":true}}", t, served, from + served); }
+        Some(t) => { let _ = write!(w, "],\"total\":{},\"served\":{},\"next\":null,\"complete\":true}}", t, served); }
+        None => { let _ = write!(w, "],\"total\":null,\"served\":{},\"next\":null,\"complete\":false}}", served); }
     }
 }
 
@@ -470,16 +473,43 @@ pub fn selftest() -> bool {
     let mut wb = [0u8; 1024];
     let served = {
         let mut jw = crate::mcstate::JsonBuf::new(&mut wb);
-        render_walk(&mut jw, 1);
+        render_walk(&mut jw, 1, 0);
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
         t.matches("\"class\":\"observed\"").count() == 3 && t.matches("\"confidence_permille\":").count() == 3 && t.contains("\"kind\":\"answered\",\"class\":\"observed\",\"confidence_permille\":950")
-            && t.contains("\"hop\":\"named_asked\"") && t.ends_with("\"total\":3,\"served\":3,\"complete\":true}")
+            && t.contains("\"hop\":\"named_asked\"") && t.ends_with("\"total\":3,\"served\":3,\"next\":null,\"complete\":true}")
+    };
+    // 3b'. in parts: an answer with room for one edge gives `next`; the parts together are the walk, each edge once
+    let served = served && {
+        let (mut from, mut got, mut parts, mut ok) = (0u32, 0usize, 0, true);
+        let mut kinds = [0u8; 3];
+        while parts < 5 {
+            let mut pb = [0u8; 440]; // the head, one edge and ROOM
+            let mut jw = crate::mcstate::JsonBuf::new(&mut pb);
+            render_walk(&mut jw, 1, from);
+            let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+            parts += 1;
+            let n = t.matches("\"hop\":").count();
+            for (i, k) in ["\"kind\":\"asked\"", "\"kind\":\"tcp\"", "\"kind\":\"answered\""].iter().enumerate() {
+                kinds[i] += t.matches(k).count() as u8;
+            }
+            got += n;
+            ok &= t.contains("\"total\":3") && (n >= 1 || from >= 3);
+            match t.split("\"next\":").nth(1).and_then(|r| r.split(',').next()).and_then(|v| v.parse::<u32>().ok()) {
+                Some(nx) => { ok &= nx == from + n as u32; from = nx; }
+                None => { ok &= t.contains("\"next\":null"); break; }
+            }
+        }
+        let mut eb = [0u8; 440];
+        let mut jw = crate::mcstate::JsonBuf::new(&mut eb);
+        render_walk(&mut jw, 1, 99); // past the end: no edge, no next
+        let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+        ok && got == 3 && parts >= 2 && kinds == [1, 1, 1] && t.contains("\"edges\":[],\"total\":3,\"served\":0,\"next\":null")
     };
     // 3c. a joined name (format 0.4, the name from an answer only): stored Inferred, served with the join's confidence
     let joined = events(&ev(gs::EV_NAME_JOINED, 2, 0, 101, name, addr2)) == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 5) && {
         let mut jb = [0u8; 1024];
         let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
-        render_walk(&mut jw, 2);
+        render_walk(&mut jw, 2, 0);
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
         t.contains("\"kind\":\"answered\",\"class\":\"inferred\",\"confidence_permille\":850") && t.matches("\"class\":\"observed\"").count() == 1
     };
@@ -518,7 +548,7 @@ pub fn selftest() -> bool {
     let forgot = forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0);
     let pass = identity && applied && walked && served && skipped && paged && recovered && timed_out && swept && forgot;
     arch_aarch64::_print(format_args!(
-        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence (KN-5), a said name observed at 950 and a joined one inferred at 850 (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
+        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (bench, ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence, whole and in parts (KN-5), a said name observed at 950 and a joined one inferred at 850 (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
         if pass { "PASS" } else { "FAIL" }, identity, applied, served, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
     ));
     pass

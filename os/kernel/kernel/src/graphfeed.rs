@@ -130,6 +130,9 @@ struct Feed {
     swept: u32,
     hold_until: u32,
     c: Counts,
+    /// Per device slot: (said_same, said_other), since the slot was taken. For the joined-confidence measurement
+    /// (Neuro, #2664 2026-12-24): how often the join would have named the service the connection said.
+    per: [(u32, u32); DEVS],
 }
 
 const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, said_quic: 0, said_http: 0, said_again: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
@@ -147,6 +150,7 @@ static mut FEED: Feed = Feed {
     swept: 0,
     hold_until: 0,
     c: C0,
+    per: [(0, 0); DEVS],
 };
 
 fn feed() -> &'static mut Feed {
@@ -243,6 +247,7 @@ impl Feed {
                     return None;
                 };
                 self.used[i] = true;
+                self.per[i] = (0, 0);
                 self.macs[i] = *mac;
                 i
             }
@@ -429,8 +434,10 @@ impl Feed {
                 let e = &mut self.pend[j];
                 if e.name == nid {
                     self.c.said_same += 1;
+                    self.per[slot].0 += 1;
                 } else {
                     self.c.said_other += 1;
+                    self.per[slot].1 += 1;
                 }
                 // the join is not sent; the entry stays as a mark until PEND_S, so a join after it is not sent either
                 e.said = true;
@@ -574,8 +581,18 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let tt = unsafe { *core::ptr::addr_of!(TAP_TIME) };
     let freq = crate::clock::freq().max(1);
     let ns = |t: u64| t.saturating_mul(1_000_000_000) / freq;
-    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"said_http\":{},\"said_again\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
-        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.said_http, c.said_again, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
+    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"said_http\":{},\"said_again\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}},\"since_s\":{},\"per_device\":[",
+        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.said_http, c.said_again, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2), crate::clock::ticks() / freq);
+    // the counts are since the boot (`since_s` seconds ago); a device's since its slot was taken. While there is room.
+    let mut first = true;
+    for i in (0..DEVS).filter(|&i| f.used[i] && f.per[i] != (0, 0)) {
+        if w.len + 96 > w.capacity() {
+            break;
+        }
+        let _ = write!(w, "{}{{\"dev\":{},\"said_same\":{},\"said_other\":{}}}", if first { "" } else { "," }, i, f.per[i].0, f.per[i].1);
+        first = false;
+    }
+    let _ = write!(w, "]}}");
 }
 
 /// `[P-graphfeed]` (QEMU has no AP loop): built frames through the real feed into the real server.
@@ -744,6 +761,8 @@ pub fn selftest() -> bool {
     let http_none = http_none && again && f.n == n0 + 3 && f.c.said_again == 1;
     f.joins_due(810);
     let stored = stored && http_said && http_none && f.n == n0 + 3;
+    // per device: the counts of the devices add up to the feed's
+    let stored = stored && f.per.iter().map(|p| p.0 as u64).sum::<u64>() == f.c.said_same && f.per.iter().map(|p| p.1 as u64).sum::<u64>() == f.c.said_other && f.c.said_same >= 2;
     // 6. 256 devices at most; a slot is free again only once its device is older than the window and a sweep has run
     for i in 0..DEVS as u32 {
         let _ = f.slot(&[2, 1, 0, 0, (i >> 8) as u8, i as u8], 90_000);
