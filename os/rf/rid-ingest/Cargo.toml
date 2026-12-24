@@ -10,6 +10,10 @@ description = "Layer-1 front end: Bluetooth LE advertising reports and Wi-Fi sca
 [lib]
 path = "src/lib.rs"
 
+[features]
+# The fixed event sequence of `replay`, for a bench row. Not for a shipping image.
+replay = []
+
 [dependencies]
 remoteid-decoder = { path = "../remoteid-decoder" }
 rf-evidence = { path = "../rf-evidence" }

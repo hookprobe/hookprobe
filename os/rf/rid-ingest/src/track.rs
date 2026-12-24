@@ -23,6 +23,8 @@ use rf_evidence::{Provenance, RfEvidence};
 pub enum Transport {
     Bluetooth,
     WifiBeacon,
+    /// A NAN service discovery frame (an action frame, not a beacon).
+    WifiNan,
 }
 
 /// What one transmitter's frames are grouped by.
