@@ -1153,3 +1153,111 @@ fn an_index_kept_in_a_file_catches_the_old_disk_in_the_next_session() {
     assert_eq!(first.see(answered), Ok(()));
     assert_eq!(Download::new(Client::new(1), 2, WINDOW).at_least(first.floor(2)).next(&mut msg).unwrap().map(|s| s.msg > 0), Some(true));
 }
+
+/// A listing taken into the index in one pass ([`hsp_client::index::Refresh`]): it names what
+/// [`hsp_client::Audit`] names, takes another device's work in, and keeps every floor a node on an old disk
+/// would have it drop.
+#[test]
+fn a_listing_is_taken_into_the_index_and_the_floors_stay() {
+    use hsp_client::index::{self, Index, Refresh};
+    use hsp_client::{Audit, Finding, Listing};
+    const ID: [u8; 32] = [7; 32];
+    // The listing from `from` on, through a refresh and through an audit of the index as it was before.
+    let refresh = |n: &mut Node, index: &mut Index<'_>, from: u32| {
+        let before = index.known().to_vec();
+        // The audit first, in a listing of its own: the node does not change between the two.
+        let (mut l, mut a) = (Listing::new(Client::new(1), from), Audit::new(&before, from).unwrap());
+        let (mut msg, mut found, mut audited) = (vec![0u8; 256], vec![], vec![]);
+        while let Some(len) = l.next(&mut msg).unwrap() {
+            let answer = n.call(&msg[..len], &[]).0;
+            a.page(l.answer(&answer).unwrap(), &mut |f| audited.push(f)).unwrap();
+        }
+        a.end(&mut |f| audited.push(f));
+        let (mut l, mut r) = (Listing::new(Client::new(1), from), Refresh::new(from));
+        while let Some(len) = l.next(&mut msg).unwrap() {
+            let answer = n.call(&msg[..len], &[]).0;
+            let result = r.page(index, l.answer(&answer).unwrap(), &mut |f| found.push(f));
+            if result.is_err() {
+                return (found, result, r.moved());
+            }
+        }
+        r.end(index, &mut |f| found.push(f));
+        assert_eq!(found, audited, "the refresh and the audit name the same");
+        (found, Ok(()), r.moved())
+    };
+    let mut n = node();
+    let mut client = Client::new(1);
+    let mut room = [(0, 0); 32];
+    let mut index = Index::new(ID, 1, &mut room);
+    for o in 1..=20u32 {
+        let (g, c) = up(&mut n, client, o, 0, &mut Chunks(vec![chunk(1, o as u8)]), |_, _| false);
+        index.hold(o, g.unwrap()).unwrap();
+        client = c;
+    }
+    let old = n.fs.dev_mut().blocks.clone();
+    for (o, base) in [(5, 1), (5, 2), (12, 1), (30, 0)] {
+        let (g, c) = up(&mut n, client, o, base, &mut Chunks(vec![chunk(1, 99)]), |_, _| false);
+        index.hold(o, g.unwrap()).unwrap();
+        client = c;
+    }
+    // Nothing changed since: nothing found, and the newest root is now the listing's.
+    assert_eq!(refresh(&mut n, &mut index, 0), (vec![], Ok(()), false));
+    let seen = index.newest();
+    assert!(seen > 0);
+
+    // Another device replaces 7, deletes 9 and stores 40. 7 and 40 are taken; 9 is named and kept.
+    let (g, other) = up(&mut n, Client::new(1), 7, 1, &mut Chunks(vec![chunk(1, 98)]), |_, _| false);
+    assert_eq!(g, Ok(2));
+    let mut msg = vec![0u8; 256];
+    let mut other = other;
+    let (len, request) = other.delete_object(&mut msg, 9, 1).unwrap();
+    hsp_client::deleted(&n.call(&msg[..len], &[]).0, request).unwrap();
+    let (g, _) = up(&mut n, other, 40, 0, &mut Chunks(vec![chunk(1, 97)]), |_, _| false);
+    assert_eq!(g, Ok(1));
+    let (found, result, _) = refresh(&mut n, &mut index, 0);
+    assert_eq!(found, [Finding::Newer { object: 7, known: 1, answered: 2 }, Finding::Gone { object: 9, known: 1 }, Finding::New { object: 40, generation: 1 }]);
+    assert_eq!(result, Ok(()));
+    assert_eq!((index.floor(7), index.floor(9), index.floor(40), index.len()), (2, 1, 1, 22));
+    assert!(index.newest() > seen);
+    // A second pass finds only what still waits for the owner. The owner says 9 is gone.
+    assert_eq!(refresh(&mut n, &mut index, 0).0, [Finding::Gone { object: 9, known: 1 }]);
+    index.accept(Finding::Gone { object: 9, known: 1 }).unwrap();
+    assert_eq!(refresh(&mut n, &mut index, 0).0, []);
+    // From object 8 on, the index below 8 is not asked about.
+    assert_eq!(refresh(&mut n, &mut index, 8).0, []);
+    let held = index.known().to_vec();
+
+    // The node on the old disk: the first page is from a lower root, and nothing of it is taken.
+    let mut back = mounted(Ram { blocks: old });
+    let (found, result, _) = refresh(&mut back, &mut index, 0);
+    assert!(found.is_empty() && matches!(result, Err(index::Error::Rollback { .. })));
+    assert_eq!(index.known(), held);
+    // It makes its root grow. Now the pages pass the root, the stale objects are named, and every floor
+    // stays: the index holds no generation lower than before.
+    let status_root = |n: &mut Node| {
+        let (mut c, mut msg) = (Client::new(1), vec![0u8; 256]);
+        let (len, request) = c.storage_status(&mut msg).unwrap();
+        hsp_client::status(&n.call(&msg[..len], &[]).0, request).unwrap().root_generation
+    };
+    let (mut c, mut o) = (Client::new(1), 100);
+    while status_root(&mut back) <= index.newest() {
+        let (g, next) = up(&mut back, c, o, 0, &mut Chunks(vec![chunk(1, 7)]), |_, _| false);
+        assert_eq!(g, Ok(1));
+        (c, o) = (next, o + 1);
+    }
+    let (found, result, _) = refresh(&mut back, &mut index, 0);
+    assert_eq!(result, Ok(()));
+    let stale: Vec<_> = found.iter().filter(|f| !matches!(f, Finding::New { .. })).copied().collect();
+    assert_eq!(stale, [Finding::Stale { object: 5, known: 3, answered: 1 }, Finding::Stale { object: 7, known: 2, answered: 1 }, Finding::Stale { object: 12, known: 2, answered: 1 }, Finding::Gone { object: 30, known: 1 }, Finding::Gone { object: 40, known: 1 }]);
+    assert!(held.iter().all(|(o, g)| index.floor(*o) == *g), "a floor was lowered");
+    // What it listed that the index did not hold was taken as new: 9 (the owner had let it go) and its own.
+    assert_eq!(index.floor(9), 1);
+
+    // No room for a new object: named, and what was held is still held.
+    let mut small = [(0, 0); 3];
+    let mut few = Index::new(ID, 1, &mut small);
+    let (found, result, _) = refresh(&mut n, &mut few, 0);
+    assert_eq!((found.len(), result), (3, Err(index::Error::Room { needed: 4 })));
+    assert_eq!(few.known(), [(1, 1), (2, 1), (3, 1)]);
+}
+

@@ -20,7 +20,7 @@
 //! The format, version 1, numbers big-endian: `"HSPI"`, version u8, namespace u8, two bytes 0, the node's
 //! identity (32 bytes), the newest root generation u64, the count u32, then for each object its number u32 and
 //! its generation u64 in the order of the numbers, then the SHA-256 of everything before.
-use crate::{Finding, Newest};
+use crate::{Finding, Newest, Page};
 use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 4] = b"HSPI";
@@ -49,6 +49,8 @@ pub enum Error {
     Lower { known: u64, given: u64 },
     /// The root generation is lower than one seen before ([`crate::Error::Rollback`]).
     Rollback { seen: u64, answered: u64 },
+    /// A page's objects are not in the order of their numbers: the node's list cannot be checked.
+    Listing,
 }
 
 /// One namespace of one node as this device last knew it.
@@ -204,5 +206,86 @@ impl<'r> Index<'r> {
 
     fn find(&self, object: u32) -> Result<usize, usize> {
         self.known().binary_search_by_key(&object, |e| e.0)
+    }
+}
+
+/// A listing taken into the index page by page, with no second copy of either: what [`crate::Audit`] finds,
+/// and the index brought up to what the node lists where that needs no question.
+///
+/// - Every page's root generation goes through [`Index::see`] first. A page from a lower root than one seen
+///   is [`Error::Rollback`]: nothing of it is taken, and the refresh is over.
+/// - An object the index does not hold, or holds at a lower generation, is another device's work: the index
+///   takes it, and `found` hears [`Finding::New`] or [`Finding::Newer`].
+/// - An object listed at a lower generation than the index holds, or not listed at all, is
+///   [`Finding::Stale`] or [`Finding::Gone`], and **the index keeps what it held**: the floor stays until the
+///   owner was asked ([`Index::accept`]).
+/// - A listing whose pages were read in different root generations ([`Refresh::moved`]) may have missed an
+///   object behind its cursor. What was taken is still true; the shell lists again before it calls the index
+///   complete.
+/// - No room for a new object is [`Error::Room`]: the pages so far are taken, the shell opens the index in
+///   more room and lists again from that object on.
+pub struct Refresh {
+    /// The lowest object number the listing has not passed yet (above `u32::MAX`: none left).
+    from: u64,
+    root: Option<u64>,
+    moved: bool,
+    over: bool,
+}
+
+impl Refresh {
+    /// A refresh from a listing that begins at object number `from` (0: the whole namespace).
+    pub fn new(from: u32) -> Self {
+        Self { from: u64::from(from), root: None, moved: false, over: false }
+    }
+
+    /// A page of the listing.
+    pub fn page(&mut self, index: &mut Index<'_>, page: Page<'_>, found: &mut dyn FnMut(Finding)) -> Result<(), Error> {
+        if self.over {
+            return Err(Error::Listing);
+        }
+        self.over = true;
+        index.see(page.root_generation)?;
+        if self.root.is_some_and(|r| r != page.root_generation) {
+            self.moved = true;
+        }
+        self.root = Some(page.root_generation);
+        for e in page {
+            if u64::from(e.object) < self.from || e.generation == 0 {
+                return Err(Error::Listing);
+            }
+            Self::gone(index, self.from, u64::from(e.object), found);
+            let known = index.floor(e.object);
+            if e.generation < known {
+                found(Finding::Stale { object: e.object, known, answered: e.generation });
+            } else if e.generation > known {
+                index.hold(e.object, e.generation)?;
+                found(if known == 0 { Finding::New { object: e.object, generation: e.generation } } else { Finding::Newer { object: e.object, known, answered: e.generation } });
+            }
+            self.from = u64::from(e.object) + 1;
+        }
+        self.over = false;
+        Ok(())
+    }
+
+    /// After the last page: what the index holds and the listing never named.
+    pub fn end(&mut self, index: &Index<'_>, found: &mut dyn FnMut(Finding)) {
+        if !self.over {
+            Self::gone(index, self.from, u64::from(u32::MAX) + 1, found);
+            self.over = true;
+        }
+    }
+
+    /// The pages were read in more than one root generation: list again.
+    pub fn moved(&self) -> bool {
+        self.moved
+    }
+
+    /// Everything the index holds from `from` to below `to` was passed over by the listing.
+    fn gone(index: &Index<'_>, from: u64, to: u64, found: &mut dyn FnMut(Finding)) {
+        let known = index.known();
+        let first = known.partition_point(|k| u64::from(k.0) < from);
+        for &(object, known) in known[first..].iter().take_while(|k| u64::from(k.0) < to) {
+            found(Finding::Gone { object, known });
+        }
     }
 }
