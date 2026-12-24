@@ -299,7 +299,12 @@ node. A client shell uses the platform's own interfaces because the system loads
     The state keeps what that needs in `pending`, with that one object's key, readable by its owner
     alone. It is used only if the file has the same hash and length and the chunk size is the same;
     otherwise, and if the node no longer has the transfer, the file goes up whole under a new key. One
-    upload is kept at a time. A download that stops is begun again.
+    upload is kept at a time.
+  - A download that stops is taken up again by the next `pull` into the same folder
+    (`Download::resume`): the state's `fetching` says how many chunks are whole in the side file, written
+    after each chunk is on the disk. Those chunks go into `Opening::held`, so the object is still checked
+    as a whole. If the object was written meanwhile, or the side file is not its chunks, the object is
+    fetched whole.
   - What it leaves out: the namespace key is a file (key distribution is not built), and two devices can
     pick the same number for a new object (the second is refused).
   - Tested on loopback only, against the test node on the engine in memory. Not run against a device.

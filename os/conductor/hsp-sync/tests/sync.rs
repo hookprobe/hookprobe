@@ -394,3 +394,60 @@ fn an_upload_the_link_ended_is_taken_up_again_by_the_next_run() {
     assert_eq!(got.refused.len(), 0);
     assert!(out.read("late.bin") == other);
 }
+
+#[test]
+fn a_download_the_link_ended_is_taken_up_again_by_the_next_run() {
+    let node = Served::start();
+    let (state, folder, out) = (Dir::new("h-state"), Dir::new("h-folder"), Dir::new("h-out"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("film.bin", &big());
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+
+    // What a whole download costs in datagrams the node hears (requests and acknowledgements).
+    let scratch = Dir::new("h-scratch");
+    let before = node.heard.load(Ordering::Relaxed);
+    node.run(|s| pull(s, &cfg(&state.0), &scratch.0)).unwrap();
+    let whole = node.heard.load(Ordering::Relaxed) - before;
+
+    // The link goes down two thirds of the way through.
+    node.deaf_from.store(node.heard.load(Ordering::Relaxed) + whole * 2 / 3, Ordering::Relaxed);
+    let cut = node.run_for(1_500, |s| pull(s, &cfg(&state.0), &out.0));
+    assert!(cut.is_err(), "{cut:?}");
+    assert!(state.0.join("fetching").exists() && out.0.join(".hsp-sync.partial").exists());
+    assert!(!out.0.join("film.bin").exists(), "a file takes its name only when it is whole");
+
+    // The link is back: the rest is fetched, and the file is whole.
+    node.deaf_from.store(usize::MAX, Ordering::Relaxed);
+    let before = node.heard.load(Ordering::Relaxed);
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    let rest = node.heard.load(Ordering::Relaxed) - before;
+    assert_eq!((got.files.len(), got.resumed, got.refused.len()), (1, 1, 0), "{got:?}");
+    assert!(rest * 4 < whole * 3, "{rest} datagrams against {whole} for a whole download");
+    assert!(out.read("film.bin") == big());
+    assert!(!state.0.join("fetching").exists() && !out.0.join(".hsp-sync.partial").exists());
+
+    // A side file that is not the object's chunks: the object is fetched whole, and the file is right.
+    let bad = Dir::new("h-bad");
+    node.deaf_from.store(node.heard.load(Ordering::Relaxed) + whole * 2 / 3, Ordering::Relaxed);
+    assert!(node.run_for(1_500, |s| pull(s, &cfg(&state.0), &bad.0)).is_err());
+    node.deaf_from.store(usize::MAX, Ordering::Relaxed);
+    let mut side = bad.read(".hsp-sync.partial");
+    side[9] ^= 1;
+    bad.write(".hsp-sync.partial", &side);
+    let got = node.run(|s| pull(s, &cfg(&state.0), &bad.0)).unwrap();
+    assert_eq!((got.files.len(), got.resumed, got.refused.len()), (1, 0, 0), "{got:?}");
+    assert!(bad.read("film.bin") == big());
+
+    // The object written between the two runs: what is held is of another version, and it is fetched anew.
+    let late = Dir::new("h-late");
+    node.deaf_from.store(node.heard.load(Ordering::Relaxed) + whole * 2 / 3, Ordering::Relaxed);
+    assert!(node.run_for(1_500, |s| pull(s, &cfg(&state.0), &late.0)).is_err());
+    node.deaf_from.store(usize::MAX, Ordering::Relaxed);
+    let mut other = big();
+    other[700] ^= 1;
+    folder.write("film.bin", &other);
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&state.0), &late.0)).unwrap();
+    assert_eq!((got.files.len(), got.resumed, got.refused.len()), (1, 0, 0), "{got:?}");
+    assert!(late.read("film.bin") == other);
+}
