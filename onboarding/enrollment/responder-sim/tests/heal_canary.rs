@@ -4,7 +4,7 @@
 // assertion is correct and must not change.
 
 fn canary_sum(a: u32, b: u32) -> u32 {
-    a.wrapping_sub(b)
+    a.wrapping_add(b)
 }
 
 #[test]
