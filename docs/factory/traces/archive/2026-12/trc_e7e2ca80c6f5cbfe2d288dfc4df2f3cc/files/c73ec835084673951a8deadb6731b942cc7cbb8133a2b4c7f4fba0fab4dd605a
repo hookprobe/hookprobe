@@ -1,0 +1,51 @@
+**Factory proposal, type `cleanup` (ADR 0084). DRAFT: a person reviews and merges.**
+
+### Notes from the agent
+
+## What was dead
+`docs/architecture/OS-platform-report.md` line 11 names `docs/architecture/Readme.md`, which is not in the tree.
+
+## What I changed it to
+Marked removed: the name is kept and the line now says "(since removed from the repository)". One line changed, one file.
+
+## How I verified
+- Listed `docs/architecture/*`: there is no `Readme.md`. The only similar file is `README.md`, which is a different name, and I did not assume it was the target.
+- `CLAUDE.md` states that the legacy `docs/architecture/Readme.md` was removed (#1386) and is only in git history. So no file in the tree is clearly what was meant.
+- Other mention (line 92, bare `Readme.md`, not a path) left untouched.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**, docs/research/**`; limits 60 lines / 3 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/51348729199
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: One-line change in docs/architecture/OS-platform-report.md, within scope. It keeps the name and adds '(since removed from the repository)', as the rules prescribe. I cannot check the tree, so a person should confirm that no file such as docs/architecture/README.md (different case) or another Readme under docs/architecture/ is what was meant. If one exists, pointing at it would be the better fix. The line also names `~/hookprobe/install.sh`, which is a home-directory path outside the repo and was not changed, and the author was right to leave it. The report is dated 2026-06-29, so 'since removed' may be accurate, but the git history is the place to confirm it.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #2764
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-23
+    paths:
+      - docs/architecture/OS-platform-report.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #2764
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

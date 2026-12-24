@@ -1,0 +1,26 @@
+From 2d2bd9d8e435bf70e4dbdd2bc1480e4a2a44bc40 Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:53:18 +0000
+Subject: [PATCH] factory(cleanup): issue #2764
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ docs/architecture/OS-platform-report.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/docs/architecture/OS-platform-report.md b/docs/architecture/OS-platform-report.md
+index b00a7227..8f2b87d9 100644
+--- a/docs/architecture/OS-platform-report.md
++++ b/docs/architecture/OS-platform-report.md
+@@ -8,7 +8,7 @@
+ 
+ **Date:** 2026-06-29 · **Scope:** the OS itself (Track B), not the dashboard. **Question answered:** *where are we, and what do we need, so that installing HookProbe OS on any machine makes it detect what it is and become the OS — across all platforms and architectures?*
+ 
+-Grounded in: the real V1 installer `~/hookprobe/install.sh` (v5.0, 3,067 lines), the V2 `docs/architecture/Readme.md`, and the actual V2 repo (`base/`, `bootstrap/`, `manifest/`, `platforms/`, `supervisor/`, `.github/workflows/`).
++Grounded in: the real V1 installer `~/hookprobe/install.sh` (v5.0, 3,067 lines), the V2 `docs/architecture/Readme.md` (since removed from the repository), and the actual V2 repo (`base/`, `bootstrap/`, `manifest/`, `platforms/`, `supervisor/`, `.github/workflows/`).
+ 
+ ---
+ 
+-- 
+2.56.1
+
