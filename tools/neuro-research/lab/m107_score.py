@@ -24,10 +24,13 @@ import zipfile
 from concurrent.futures import ProcessPoolExecutor
 
 LOGIN_PORTS = (21, 22, 23, 2323, 3389, 5900)        # doc 85's band L
-MIN_FLOWS = 1000                                    # flows on one pair, one port, one hour: a class L card
+MIN_FLOWS = 1000                                    # flows on one pair, one port, one window: a class L card
+WINDOW_S = 300                                      # the window: as long as the kernel keeps a finished TCP mapping
 IDLE_S = 300                                        # the kernel's TCP mapping timeout: a later packet starts a new flow
 DUP_S = 2.0                                         # the same five values starting this close in two members: one flow
-MIN_SIDE, MIN_DEVS = 30, 3                          # S1
+MIN_HARMLESS, MIN_DEVS = 30, 3                      # S1, harmless side
+MIN_HARMFUL = 15                                    # S1, harmful side: one published attacker per stage (amendment 1)
+LABEL = "one attacker per stage"
 S2_PREC, S3_RECALL, S4_FALSE, S5_MARGIN = 0.80, 0.60, 0.10, 0.10
 # The dataset's published schedule for Wednesday 14-02-2018 (doc 107 section 9); either form of an address counts.
 ATTACKERS = (("172.31.70.4", "18.221.219.4"), ("172.31.70.6", "13.58.98.64"))
@@ -234,14 +237,14 @@ def cards(rows, t_cut):
     for r in rows:
         if (r[0] >> 8) == (r[1] >> 8) and private(r[1]):      # two local devices on one /24: never crosses a gateway
             continue
-        groups.setdefault((r[0], r[1], r[3], int(r[4] // 3600)), []).append(r)
+        groups.setdefault((r[0], r[1], r[3], int(r[4] // WINDOW_S)), []).append(r)
     out, mixed, split = [], 0, 0
     for (src, dst, port, hour), g in groups.items():
         if len(g) < MIN_FLOWS:
             continue
         st = {1 if r[4] < t_cut else 2 for r in g}
         if len(st) > 1:
-            split += 1                              # an hour that straddles the boundary: counted, not used
+            split += 1                              # a window that straddles the boundary: counted, not used
             continue
         lab = {(r[0] in atk and r[1] in vic) for r in g}
         if len(lab) > 1:
@@ -304,13 +307,13 @@ def sides(cs):
 def stage1(flows, out):
     rows = load(flows)
     t_cut, why = boundary(rows)
-    res = {"doc": 107, "command": "stage1", "flows": len(rows), "flows_sha256": hashlib.sha256(open(flows, "rb").read()).hexdigest()}
+    res = {"doc": 107, "command": "stage1", "window_s": WINDOW_S, "flows": len(rows), "flows_sha256": hashlib.sha256(open(flows, "rb").read()).hexdigest()}
     if t_cut is None:
         res["stop"] = why
     else:
         cs, mixed, split = cards(rows, t_cut)
         s1 = [c for c in cs if c[0] == 1]
-        res.update(boundary_epoch=round(t_cut, 3), mixed_cards_dropped=mixed, boundary_hour_cards_dropped=split,
+        res.update(boundary_epoch=round(t_cut, 3), mixed_cards_dropped=mixed, boundary_window_cards_dropped=split,
                    stage1=sides(s1), stage2_cards_not_scored=len(cs) - len(s1),
                    rules={k: fit(s1, k) for k in FACTS + TODAY})
     json.dump(res, open(out, "w"), indent=1, sort_keys=True)
@@ -327,8 +330,7 @@ def stage2(flows, thr_path, out):
     cs, _, _ = cards(load(flows), th["boundary_epoch"])
     s2 = [c for c in cs if c[0] == 2]
     sd = sides(s2)
-    s1ok = (sd["harmful"] >= MIN_SIDE and sd["harmless"] >= MIN_SIDE and sd["harmful_sources"] >= MIN_DEVS
-            and sd["harmless_sources"] >= MIN_DEVS)
+    s1ok = sd["harmful"] >= MIN_HARMFUL and sd["harmless"] >= MIN_HARMLESS and sd["harmless_sources"] >= MIN_DEVS
     scored = {k: (rule_stats(s2, k, r["threshold"], r["ge"]) if r else None) for k, r in th["rules"].items()}
     today = max((scored[k]["bal_acc"] for k in TODAY if scored[k]), default=0.0)
     facts = {}
@@ -343,7 +345,7 @@ def stage2(flows, thr_path, out):
     verdict = "INCONCLUSIVE" if not s1ok else ("SIGNAL" if any(f["separates"] for f in facts.values()) else "NO SIGNAL")
     res = {"doc": 107, "command": "stage2", "thresholds_sha256": hashlib.sha256(open(thr_path, "rb").read()).hexdigest(),
            "stage2": sd, "S1": s1ok, "best_today_bal_acc": today,
-           "today": {k: scored[k] for k in TODAY}, "facts": facts, "verdict": verdict}
+           "today": {k: scored[k] for k in TODAY}, "facts": facts, "verdict": verdict, "label": LABEL}
     json.dump(res, open(out, "w"), indent=1, sort_keys=True)
     print(json.dumps(res, indent=1, sort_keys=True))
     return res
@@ -381,13 +383,13 @@ def selftest():
     base = 1518600000 - 1518600000 % 3600
     a, b = [], []                                   # two members; member b repeats part of member a's traffic
     for stage, atk, port in ((0, "172.31.70.4", 21), (1, "172.31.70.6", 22)):
-        for h in range(40):                         # 40 hours a stage: harmful and harmless cards in each
+        for h in range(40):                         # 40 windows a stage: harmful and harmless cards in each
             t0 = base + (stage * 50 + h) * 3600
             for i in range(1000):                   # harmful: short answered attempts
-                a += _conn(t0 + i * 3, atk, "172.31.69.25", 20000 + i, port, "short")
+                a += _conn(t0 + i * 0.25, atk, "172.31.69.25", 20000 + i, port, "short")
             src = "172.31.6%d.%d" % (4 + h % 4, 10 + h % 4)   # four harmless sources, long sessions
             for i in range(1000):
-                a += _conn(t0 + i * 3 + 1, src, "172.31.80.9", 30000 + i, port, "long")
+                a += _conn(t0 + i * 0.25 + 1, src, "172.31.80.9", 30000 + i, port, "long")
             if h == 0:
                 b += _conn(t0, atk, "172.31.69.25", 20000, port, "short")     # the same flow in a second member
     b += _conn(base + 5, "172.31.64.10", "172.31.64.11", 4000, 22, "long")    # one /24: never a card
@@ -407,8 +409,19 @@ def selftest():
     check("stage1: duration separates stage 1 perfectly", r1["rules"]["c_med_ms"]["stage1"]["bal_acc"] == 1.0)
     check("stage1: the flow count does not", r1["rules"]["n"]["stage1"]["bal_acc"] <= 0.5)
     r2 = stage2(os.path.join(d, "f.tsv"), os.path.join(d, "t.json"), os.path.join(d, "r.json"))
-    check("stage2: S1 fails on harmful sources (one attacker): INCONCLUSIVE", r2["verdict"] == "INCONCLUSIVE" and not r2["S1"])
+    check("stage2: S1 holds with one attacker and four harmless sources: SIGNAL", r2["verdict"] == "SIGNAL" and r2["S1"])
+    check("stage2: no today-rule separates (best balanced accuracy 0.5)", r2["best_today_bal_acc"] == 0.5)
     check("stage2: duration still meets S2 to S5 on the other service", all(r2["facts"]["c_med_ms"]["conditions"].values()))
+    few = [ln for ln in open(os.path.join(d, "f.tsv")) if not ln.startswith("%d\t" % int(ipaddress.IPv4Address("172.31.65.11")))]
+    open(os.path.join(d, "g.tsv"), "w").writelines(few)                       # one harmless source removed: three left
+    g1 = stage1(os.path.join(d, "g.tsv"), os.path.join(d, "u.json"))
+    g2 = stage2(os.path.join(d, "g.tsv"), os.path.join(d, "u.json"), os.path.join(d, "v.json"))
+    check("stage2: three harmless sources still hold S1", g2["S1"] and g1["stage1"]["harmless_sources"] == 3)
+    two = [ln for ln in few if not ln.startswith("%d\t" % int(ipaddress.IPv4Address("172.31.66.12")))]
+    open(os.path.join(d, "h.tsv"), "w").writelines(two)
+    stage1(os.path.join(d, "h.tsv"), os.path.join(d, "w.json"))
+    h2 = stage2(os.path.join(d, "h.tsv"), os.path.join(d, "w.json"), os.path.join(d, "x.json"))
+    check("stage2: two harmless sources: INCONCLUSIVE", h2["verdict"] == "INCONCLUSIVE")
     open(os.path.join(d, "f.tsv"), "a").write("1\t2\t3\t22\t1.0\t2.0\t1\t1\t1\n")
     try:
         stage2(os.path.join(d, "f.tsv"), os.path.join(d, "t.json"), os.path.join(d, "r.json"))

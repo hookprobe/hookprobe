@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 107. Can a fact the kernel already holds separate harmful from harmless behind the same card? (G1, pre-registration)
 
-Status: **DRAFT, not in force.** Sections 1 to 8 are fixed, the data in §4 on 2026-12-24. Still open before any
-figure is computed: the script, pinned in §9. Until this line says "pre-registered", nothing has
-been run but the header check of §4a (one look at column names, §9). Operator's go, typed to Neuro on 2026-12-24 after three options were laid out (a new card
+Status: **pre-registered 2026-12-24** for class L on the Wednesday capture (§4, amendment 1 in §9, script pinned
+in §9). Nothing has been run but the header check of §4a (one look at column names). The look needs this doc
+merged and the operator's go. Operator's go for the work, typed to Neuro on 2026-12-24 after three options were
+laid out (a new card
 signal, a fine-tune at another size, leave as is): "New card signal".
 
 ## 1. Why
@@ -80,7 +81,7 @@ So C (duration) and the UDP side of A and B are the favourable form of what the 
 are TCP; the result says which class each caveat touches. Traffic between two local devices, broadcast, multicast
 and IPv6 never enter the kernel's table, and are left out of the cards here too.
 
-## 4. Data (OPEN)
+## 4. Data
 
 To be fixed before any look. The intel-data session was asked on 2026-12-24 which labelled captures have these fields
 and an unread part. The rules the choice must meet:
@@ -135,12 +136,22 @@ no longer comes from another place.
   the page publishes them. Each host is published with a private and a public address; either form counts, on
   either side, and nothing is chosen between them. The page's start and finish times are not used, because their
   zone is not stated. Every other flow is harmless. The sealed CSV is not used.
-- **Cards.** As §5: windows and cards from Neuro's reference builder, unchanged; class L by today's card facts.
-  Local addresses are the capture's private ranges; a flow between two of them is kept only if it crosses the
-  capture's gateway (it would not enter the kernel's table otherwise). How that is decided from the capture is
-  written in §9 with the script, before the look.
+- **Cards (amendment 1).** The script computes class L itself: 1,000 or more TCP flows from one private source
+  to one destination on one login port inside one 300-second window. The reference builder is not used; it cuts
+  hourly windows. Details the script fixes:
+  - a flow is one (source, destination, source port, destination port); a packet more than 300 s after the last
+    starts a new flow; a flow whose first packet seen is a reply is not counted;
+  - IPv4 TCP only; the source must be a private address (a card is about a local device);
+  - a flow between two private addresses in one /24 is dropped: it would not cross a gateway;
+  - the same flow seen in two members (same four values, starts within 2 s) is one flow, the fuller view kept;
+  - a window that straddles the stage boundary is dropped and counted.
+  If the capture shows an attacker only by its public address, it is not a local device and gives no card; the
+  script then stops at the boundary step and says so.
+- **Facts judged by this look:** A, B and C. D and E are not: FTP and SSH say no TLS name, and one day gives no
+  device history.
 - **Known risk, stated now.** Nothing says the day holds 30 harmless cards with 1,000 or more flows to a login
-  port. If it does not, S1 fails and class L is INCONCLUSIVE on this data. That would be reported as it is; the
+  port, and a 300-second window makes that less likely than an hour did. Nothing says either that the attack
+  reaches 1,000 flows in 300 seconds. If either side falls short, S1 fails and class L is INCONCLUSIVE on this data. That would be reported as it is; the
   count is not lowered after the look.
 - **Earlier looks at this day:** the CSV's column names (§9). No row, no packet.
 
@@ -176,7 +187,8 @@ A class is a set of cards that today's card writes alike. Class membership uses 
 | O | `out=` (100 MB or more sent) | exfiltration | a backup or upload |
 | F | host fan-out, 50 or more hosts on one port | scan or worm | a device reconnecting to a pool |
 
-Windows are cut and cards are built by Neuro's reference (`e2e_neuro.py`, `semantic_compression.py`), unchanged. A
+Windows are cut and cards are built by Neuro's reference (`e2e_neuro.py`, `semantic_compression.py`), unchanged;
+for class L on the Wednesday capture §4 replaces this (amendment 1). A
 card is harmful when at least half of its flows carry an attack label, harmless when none does; mixed cards are
 dropped and counted.
 
@@ -198,6 +210,10 @@ On stage 2, once, with thresholds frozen:
 | S3 | harmful cards caught at least 0.60 |
 | S4 | harmless cards called harmful at most 0.10 |
 | S5 | balanced accuracy at least 0.10 above the best today-rule |
+
+**S1 for the Wednesday capture (amendment 1):** at least 15 harmful cards from the one published attacker of the
+stage, and at least 30 harmless cards from at least 3 source devices. The verdict carries the label "one attacker
+per stage".
 
 S2 and S4 are doc 85's C2 and C3. A class that fails S1 is INCONCLUSIVE for every fact. A fact **separates** a class
 when S1 to S5 hold.
@@ -256,6 +272,28 @@ whole: `columns: 80`, then these names in order:
 - Duration is usable with the limits now stated in §3. A mapping stays readable 300 s after its last packet (TCP),
   60 s (UDP), 30 s (ICMP echo); the table holds 4,096 and can replace a live one when full.
 - The window builder on the device is bench code and reads the first 64 mappings in table order.
+
+**Amendment 1 (2026-12-24, before any look; operator: "Amend as proposed").** Writing the script showed that the
+test as first registered could not pass on this day, whatever the facts show. S1 asked for 30 harmful cards from
+3 source devices; the published schedule gives one attacker host per run and about 90 minutes each, so hourly
+cards give two or three per stage. Neuro should have read the schedule before asking for the capture. Changed,
+from public documentation and HomePods' answer only, no data read:
+- **Window:** 300 seconds, not an hour. That is how long the kernel keeps a finished TCP mapping readable, so it
+  is nearer to what a card on the device can hold.
+- **S1, harmful side:** at least 15 cards from the one published attacker; the 3-device rule is dropped on that
+  side. The harmless side is unchanged.
+- **The 1,000-flow floor is unchanged** and now applies per 300 seconds.
+- **What this costs.** The harmful cards of a stage are repeated views of one run by one tool from one host, not
+  independent cases. A SIGNAL here means "worth a broader test"; it does not show the fact works on other
+  attackers. A NO SIGNAL closes G1 as §7 says only for these facts on this kind of attack.
+
+**The script, pinned (2026-12-24).** `tools/neuro-research/lab/m107_score.py`, SHA-256
+`5165f4eb36081cadb9c2cd9341267442460a49d7219a07b547e5f42f4cffe717`; self-test on synthetic captures 11 of 11.
+Order: `extract` (every member, streamed, CRC checked, no member name printed; the flow table stays in the
+cache), `stage1` (boundary, cards, thresholds; its output's SHA-256 is written here before the next step),
+`stage2` (refuses a flow table that is not the one stage 1 read). Threshold rule: candidates are the midpoints
+between neighbouring values on stage 1, both directions tried, the first best kept. Today-rules for S5: `n`,
+`fail`, `out`, fitted the same way.
 
 **The day's attack schedule, pinned before any look (2026-12-24).** Transcribed by the intel-data session from the
 dataset's page (`https://www.unb.ca/cic/datasets/ids-2018.html`, Table 2), cells verbatim; SHA-256 of the cells
