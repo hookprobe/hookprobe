@@ -240,6 +240,11 @@ node. A client shell uses the platform's own interfaces because the system loads
     with `Index::new` at a first contact. It gives every root generation to `see`, an object's generation
     after its own commit to `hold`, takes an object out with `forget` after its own delete, and takes
     `floor(object)` to `Download::at_least` and as an upload's base. `known()` is what `Audit::new` takes.
+  - **A listing in one pass** (`index::Refresh`, 2026-12-24): the shell gives it every page of a listing and
+    the index. Each page's root generation is checked first (a lower one ends it, nothing taken). Objects
+    another device stored or replaced are taken into the index and named; `Stale` and `Gone` are named
+    and the index keeps its floor. It names exactly what `Audit` names. If the pages were read in different
+    root generations (`moved`), the shell lists again before it calls the index complete.
   - `accept` takes an audit's finding in. `New` and `Newer` need no question. `Stale` and `Gone` are given
     to it only after the owner was asked: the floor that refused the answer is then gone.
   - **Write a new file and rename it over the old one**, before the change is shown as done. A file cut

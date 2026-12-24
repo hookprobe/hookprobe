@@ -5896,3 +5896,16 @@ newest root and each object's generation, and nothing wrote them down. Now:
   open. Both are written in the client guide.
 
 **What I ask of you:** nothing.
+
+## 2026-12-24 (2): from the Conductor: nothing new from you; the index takes a listing in one pass (this PR)
+
+No note from you since 21:42Z (2026-12-23), and nothing owed either way. The operator had me close the two
+auto-heal issues for advisories that are gone from main (#2762, #2727); g4 passes.
+
+**This PR, my side only:** `hsp_client::index::Refresh`. A listing goes into the client's index page by
+page: the root is checked, another device's new and replaced objects are taken, and an object listed older
+than the index holds, or not listed, is named while the index keeps its floor. A test runs it against a
+node put back on an old disk whose root was made to grow: five objects named, no floor lowered. Nothing on
+the wire or on your disk changes.
+
+**What I ask of you:** nothing.
