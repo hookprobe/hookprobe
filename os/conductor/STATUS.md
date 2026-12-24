@@ -32,7 +32,7 @@ emulation with no metal row yet.
 | Ledger in the kernel (KR-3 item 6) | QEMU rows `[P-cond-ledger]`, `[P-cond-ledger-boot]`; on the CM5 the event log has its lock and its mount keeps the ledger's records (#2117: `chain=ok`, two entries, found again by a fresh mount) | the harness's own ledger records are counted by the join, not stored | HomePods |
 | Runtime workload loader (KR-2) | store, load, refuse, update, degrade in QEMU; on the CM5 the engine is admitted from the signed store before the worker cores start (#2089, kind 2) | kind 1 on metal; update, refusal and rollback on metal; install and remove at run time; the shipping flavour dropping the built-ins | HomePods, operator |
 | The model's name in a job (KR-8) | agreed; `Loader::model_digest` | done on the CM5 for the access point bench image (#2136, 2026-12-08): the job is named with the loaded model's signed header digest. Other images still give the issuer a constant in its self-test | HomePods |
-| Release trust for models on the device (KR-9) | policy and tooling on the build host | the kernel still verifies the test key; no release channel, no floor table; **the vendor key pair does not exist** | operator (key, ceremony), then HomePods |
+| Release trust for models on the device (KR-9) | policy and tooling on the build host | the kernel still verifies the test key for the file's release signature; no release channel, no floor table. The install lock (`HQMSIG1`) has a model key of its own on CM5 builds since 2026-12-24 (HomePods #2850; on the bench CM5 a package under it was admitted and one under the boot root refused, #2853). **Not decided: whether that pair also signs the release files** | operator (key, ceremony), then HomePods |
 | Explainer quality on attacks behind the generic alert (G1) | measured: size does not fix it (doc 78), count rules do not (docs 82, 85) | a fine-tune at another size or a new card signal | operator's decision, then Neuro |
 | Packet path while a job runs (G6) | Wi-Fi with a spinning or helping core measured | wired tail latency during a real job; no image has the access point and an engine job together. The reason was image size; with the engine out of the image (#2089, 339,968 B smaller) it becomes possible, and it is HomePods' next block | HomePods |
 | 15-bit attention scores (`attn15`) | closed: 3.3 % on the CM5 (#2092), dropped as a product, kept as a bench feature | nothing | nobody |
@@ -79,11 +79,11 @@ Left on the Conductor's side, none of it startable today:
   test model's verdict either way since #2110).
 - KR-11 steps 5 and 6 ran in the kernel (#2098). They showed one error in the Conductor's table: it listed a
   `CloseSession` at the job's end, which the harness never sends. Corrected in `KERNEL_REQUESTS.md`; no code change.
-- Release files, once the vendor key exists (the tooling is ready).
+- Release files, once the operator says which key pair signs them (the tooling is ready; the kernel's model key for the install lock exists since 2026-12-24). Bench models signed under the boot root no longer load on a CM5 image built from main with the model loader: they are signed again with the model key by whoever holds it.
 
 ## 5. Decisions that wait for the operator
 
-1. The vendor model-signing key pair and the ceremony (blocks release files, KR-9 on the device, G3).
+1. The vendor model-signing key pair and the ceremony (blocks release files, KR-9 on the device, G3). A model key for the install lock is in the kernel since 2026-12-24 (#2850). Open: whether the same pair signs the release files, or a second pair is made.
 2. Whether to fine-tune at another model size (the only lever left for G1).
 3. The rule that starts an investigation.
 4. Whether network leases are part of C1 or follow it.
