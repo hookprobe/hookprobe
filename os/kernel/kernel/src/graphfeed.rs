@@ -15,7 +15,11 @@
 //!   - **joined** (`EV_NAME_JOINED`, stored Inferred): the name comes from the answer memory only. A join for TCP or
 //!     UDP 443 waits up to 3 s for the hello; a hello cancels it (the said name stands alone, whether or not it is
 //!     the same). A hello that comes first leaves a mark for 3 s, so the connection's join is not sent after it.
-//!   Not read yet: an HTTP Host. Without `quictap` a QUIC connection is joined.
+//!     And from the `Host` header of a plain HTTP request a device sends to TCP 80, in the request's first segment
+//!     (a name only: an address literal is not a name).
+//!     The same name from the same source port within 3 s is not sent again (`said_again`): a hello sent again,
+//!     the next request of a kept-alive connection.
+//!   Without `quictap` a QUIC connection is joined.
 //!
 //! What the boundary holds:
 //! - **Ids only.** A name or an address leaves here as SipHash-2-4 of itself under the boot key (`srckey`). The table is
@@ -67,6 +71,8 @@ struct Pend {
     ts: u32,
     /// A mark: this connection said its name already; no join for it.
     said: bool,
+    /// Of a mark: the source port of the connection that said `name` (0 = not known, QUIC).
+    port: u16,
 }
 #[derive(Clone, Copy)]
 struct Flow {
@@ -92,6 +98,10 @@ pub struct Counts {
     pub pend_full: u64,
     /// Of `said`: from a QUIC Initial (bench `quictap`).
     pub said_quic: u64,
+    /// Requests seen with a Host header (each is said, or counted `said_again`).
+    pub said_http: u64,
+    /// A name the same connection had said less than `PEND_S` before: not sent again.
+    pub said_again: u64,
     pub tcp: u64,
     pub udp: u64,
     pub remembered: u64,
@@ -122,7 +132,7 @@ struct Feed {
     c: Counts,
 }
 
-const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, said_quic: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
+const C0: Counts = Counts { asked: 0, answered: 0, said: 0, joined: 0, said_same: 0, said_other: 0, hello_unread: 0, pend_full: 0, said_quic: 0, said_http: 0, said_again: 0, tcp: 0, udp: 0, remembered: 0, answers_lost: 0, udp_evicted: 0, fragments: 0, no_slot: 0, delivered: 0, dropped: 0 };
 // All zero: .bss, not in the image.
 static mut FEED: Feed = Feed {
     macs: [[0; 6]; DEVS],
@@ -131,7 +141,7 @@ static mut FEED: Feed = Feed {
     hint: 0,
     ans: [Ans { key: 0, name: 0, ts: 0 }; ANS_N],
     udp: [Flow { key: 0, ts: 0 }; UDP_N],
-    pend: [Pend { key: 0, slot: 0, addr: 0, name: 0, ts: 0, said: false }; PEND_N],
+    pend: [Pend { key: 0, slot: 0, addr: 0, name: 0, ts: 0, said: false, port: 0 }; PEND_N],
     batch: [0; BATCH * gs::EV_SIZE],
     n: 0,
     swept: 0,
@@ -146,6 +156,37 @@ fn feed() -> &'static mut Feed {
 
 fn now_s() -> u32 {
     (crate::clock::ticks() / crate::clock::freq().max(1)) as u32
+}
+
+/// Does a TCP payload start an HTTP/1 request (a method and a space)? CONNECT is left out: it names a tunnel's end.
+fn http_method(p: &[u8]) -> bool {
+    [&b"GET "[..], b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH "].iter().any(|m| p.starts_with(m))
+}
+
+/// The Host header of an HTTP/1 request's first segment: lowercase, without a port, [a-z0-9.-] only, into `out`.
+/// None if there is none in the segment, or it is an address literal, or holds anything else.
+fn http_host(p: &[u8], out: &mut [u8; 255]) -> Option<usize> {
+    let mut lines = p.split(|&b| b == b'\n').skip(1); // the request line first
+    let v = lines.find_map(|l| {
+        let l = l.strip_suffix(b"\r").unwrap_or(l);
+        (l.len() > 5 && l[..5].eq_ignore_ascii_case(b"host:")).then(|| &l[5..])
+    })?;
+    let v = v.trim_ascii();
+    let v = match v.iter().position(|&b| b == b':') {
+        Some(i) => &v[..i],
+        None => v,
+    };
+    if v.is_empty() || v.len() > out.len() || v.iter().all(|b| b.is_ascii_digit() || *b == b'.') {
+        return None; // no name, or an IPv4 literal (an IPv6 one has '[' and fails below)
+    }
+    for (o, &b) in out.iter_mut().zip(v) {
+        let b = b.to_ascii_lowercase();
+        if !(b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
+            return None;
+        }
+        *o = b;
+    }
+    Some(v.len())
 }
 
 /// A keyed id: `parts` after a tag byte. Never 0.
@@ -292,8 +333,10 @@ impl Feed {
         let syn = p.proto == 6 && p.flags & 0x12 == 0x02;
         // a TLS record with a ClientHello, to TCP 443: the connection says its server's name
         let hello = from_station && p.proto == 6 && p.dport == 443 && p.payload.len() >= 43 && p.payload[0] == 22 && p.payload[5] == 1;
+        // a plain HTTP request to TCP 80: its Host header names the server
+        let request = from_station && p.proto == 6 && p.dport == 80 && http_method(p.payload);
         // most frames end here: data of an open TCP connection, or anything but a DNS reply towards a client
-        if !(dns || hello || from_station && (syn || p.proto == 17)) {
+        if !(dns || hello || request || from_station && (syn || p.proto == 17)) {
             return;
         }
         if later_fragment(f) {
@@ -329,7 +372,18 @@ impl Feed {
         let Some(slot) = self.slot(&mac, now) else { return };
         let aid = addr_id(&p.dst);
         if hello {
-            self.said(slot, aid, p.payload, now);
+            self.said(slot, aid, p.sport, p.payload, now);
+            return;
+        }
+        if request {
+            let mut h = [0u8; 255];
+            match http_host(p.payload, &mut h) {
+                Some(n) => {
+                    self.c.said_http += 1;
+                    self.said_name(slot, aid, p.sport, &h[..n], now);
+                }
+                None => self.c.hello_unread += 1,
+            }
             return;
         }
         if !syn && !self.udp_new(slot, &p, now) {
@@ -343,8 +397,8 @@ impl Feed {
         self.push(if syn { gs::EV_TCP } else { gs::EV_UDP }, slot, p.dport, now, aid, 0);
         if let Some(nid) = self.recall(slot, aid, now) {
             self.c.answered += 1;
-            if p.dport == 443 {
-                self.wait(slot, aid, nid, now); // its hello (TLS, or QUIC with quictap) may say the name itself
+            if p.dport == 443 || syn && p.dport == 80 {
+                self.wait(slot, aid, nid, now); // its hello (TLS, or QUIC with quictap) or its request may say the name
             } else {
                 self.c.joined += 1;
                 self.push(gs::EV_NAME_JOINED, slot, 0, now, nid, aid);
@@ -353,13 +407,21 @@ impl Feed {
     }
 
     /// A ClientHello of `slot`'s connection to `aid`: its server name, as a registered domain, is a said name.
-    fn said(&mut self, slot: usize, aid: u64, hello: &[u8], now: u32) {
+    fn said(&mut self, slot: usize, aid: u64, sport: u16, hello: &[u8], now: u32) {
         let Some(h) = crate::tlshello::client_hello(hello).filter(|h| h.sni_len > 0) else {
             self.c.hello_unread += 1;
             return;
         };
+        self.said_name(slot, aid, sport, &h.sni[..h.sni_len as usize], now);
+    }
+
+    /// A server name the connection said (lowercase, [a-z0-9.-]), as a registered domain: a said edge.
+    /// The same name from the same source port within `PEND_S` is the same connection saying it again (a hello
+    /// sent again, the next request of a kept-alive HTTP connection): counted `said_again`, no second event.
+    /// Seen on the CM5 2026-12-23: 8 TLS connections gave 10 said events.
+    fn said_name(&mut self, slot: usize, aid: u64, sport: u16, name: &[u8], now: u32) {
         let mut rd = [0u8; NAME];
-        let rn = neuro_dp::registered_domain(&h.sni[..h.sni_len as usize], &mut rd);
+        let rn = neuro_dp::registered_domain(name, &mut rd);
         let nid = id(b'n', &[&rd[..rn]]);
         let key = ans_key(slot, aid);
         match self.pend.iter().position(|e| e.key == key) {
@@ -373,12 +435,22 @@ impl Feed {
                 // the join is not sent; the entry stays as a mark until PEND_S, so a join after it is not sent either
                 e.said = true;
                 e.ts = now;
+                e.name = nid;
+                e.port = sport;
             }
-            Some(_) => {}
+            Some(j) if sport != 0 && self.pend[j].port == sport && self.pend[j].name == nid => {
+                self.c.said_again += 1;
+                return;
+            }
+            Some(j) => {
+                // another connection to the address (or another name on it): said; the mark follows the newest
+                self.pend[j].name = nid;
+                self.pend[j].port = sport;
+            }
             None => {
                 // the hello came before the connection's join (or the join has none): a mark for PEND_S
                 let j = self.free_pend(now);
-                self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now, said: true };
+                self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now, said: true, port: sport };
             }
         }
         self.c.said += 1;
@@ -392,7 +464,7 @@ impl Feed {
             return; // waiting already, or its connection said the name
         }
         let j = self.free_pend(now);
-        self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now, said: false };
+        self.pend[j] = Pend { key, slot: slot as u8, addr: aid, name: nid, ts: now, said: false, port: 0 };
     }
 
     /// A free entry; when all are taken, the oldest goes (a waiting join is sent early, a mark is dropped).
@@ -472,7 +544,7 @@ pub fn said_quic(mac: &[u8; 6], dst: &[u8; 16], v6: bool, record: &[u8]) {
     let ip = if v6 { Ip::V6(*dst) } else { Ip::V4([dst[0], dst[1], dst[2], dst[3]]) };
     let now = now_s();
     let before = f.c.said;
-    f.said(slot, addr_id(&ip), record, now);
+    f.said(slot, addr_id(&ip), 0, record, now);
     if f.c.said != before {
         f.c.said_quic += 1;
     }
@@ -502,8 +574,8 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let tt = unsafe { *core::ptr::addr_of!(TAP_TIME) };
     let freq = crate::clock::freq().max(1);
     let ns = |t: u64| t.saturating_mul(1_000_000_000) / freq;
-    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
-        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
+    let _ = write!(w, "{{\"devices\":{},\"pending\":{},\"asked\":{},\"answered\":{},\"said\":{},\"joined\":{},\"said_same\":{},\"said_other\":{},\"hello_unread\":{},\"waiting\":{},\"said_quic\":{},\"said_http\":{},\"said_again\":{},\"pend_full\":{},\"tcp\":{},\"udp\":{},\"remembered\":{},\"answers_lost\":{},\"udp_evicted\":{},\"fragments\":{},\"no_slot\":{},\"delivered\":{},\"dropped\":{},\"tap\":{{\"from_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}},\"to_station\":{{\"calls\":{},\"avg_ns\":{},\"worst_ns\":{}}}}}}}",
+        f.used.iter().filter(|u| **u).count(), f.n, c.asked, c.answered, c.said, c.joined, c.said_same, c.said_other, c.hello_unread, f.pend.iter().filter(|e| e.key != 0 && !e.said).count(), c.said_quic, c.said_http, c.said_again, c.pend_full, c.tcp, c.udp, c.remembered, c.answers_lost, c.udp_evicted, c.fragments, c.no_slot, c.delivered, c.dropped, tt[1].0, ns(tt[1].1 / tt[1].0.max(1)), ns(tt[1].2), tt[0].0, ns(tt[0].1 / tt[0].0.max(1)), ns(tt[0].2));
 }
 
 /// `[P-graphfeed]` (QEMU has no AP loop): built frames through the real feed into the real server.
@@ -642,11 +714,36 @@ pub fn selftest() -> bool {
     let a3 = addr_id(&Ip::V4([198, 51, 100, 3]));
     let (n0, j0) = (f.n, f.c.joined);
     let hn = hello(&mut hb, b"example.org");
-    f.said(0, a3, &hb[..hn], 700);
+    f.said(0, a3, 0, &hb[..hn], 700);
     f.wait(0, a3, 77, 700);
     f.joins_due(703);
     let marked = f.n == n0 + 1 && f.batch[n0 * gs::EV_SIZE] == gs::EV_NAME_SAID && f.c.joined == j0 && f.pend.iter().all(|e| e.key == 0);
     let stored = stored && marked;
+    // 5c. a plain HTTP request to TCP 80: the join waits, the Host header says the name (port and case dropped), the
+    // waiting join is dropped; a Host that is an address says nothing; a request without Host says nothing
+    let n0 = f.n;
+    let n = pkt(&mut b, D1, AP, LAN, A2, 40010, 80, Some(0x02), &[]);
+    f.frame(&b[..n], true, 800);
+    let waits = f.n == n0 + 1 && f.pend.iter().any(|e| e.key != 0 && !e.said);
+    let n = pkt(&mut b, D1, AP, LAN, A2, 40010, 80, Some(0x18), b"GET / HTTP/1.1\r\nUser-Agent: t\r\nHOST: WWW.Example.com:8080\r\n\r\n");
+    f.frame(&b[..n], true, 800);
+    let http_said = waits && f.n == n0 + 2 && f.batch[(n0 + 1) * gs::EV_SIZE] == gs::EV_NAME_SAID && f.c.said_http == 1
+        && f.batch[(n0 + 1) * gs::EV_SIZE + 8..(n0 + 1) * gs::EV_SIZE + 16] == id(b'n', &[b"example.com"]).to_le_bytes(); // the DNS name's id
+    let u0 = f.c.hello_unread;
+    for body in [&b"GET / HTTP/1.1\r\nHost: 198.51.100.2\r\n\r\n"[..], b"GET / HTTP/1.0\r\n\r\n", b"GET / HTTP/1.1\r\nHost: a b\r\n\r\n"] {
+        let n = pkt(&mut b, D1, AP, LAN, A2, 40011, 80, Some(0x18), body);
+        f.frame(&b[..n], true, 801);
+    }
+    let http_none = f.n == n0 + 2 && f.c.hello_unread == u0 + 3 && f.c.said_http == 1;
+    // the same request again on the same connection: counted, not sent; from another port: said
+    let n = pkt(&mut b, D1, AP, LAN, A2, 40010, 80, Some(0x18), b"GET /2 HTTP/1.1\r\nHost: www.example.com\r\n\r\n");
+    f.frame(&b[..n], true, 801);
+    let again = f.n == n0 + 2 && f.c.said_again == 1;
+    let n = pkt(&mut b, D1, AP, LAN, A2, 40012, 80, Some(0x18), b"GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n");
+    f.frame(&b[..n], true, 801);
+    let http_none = http_none && again && f.n == n0 + 3 && f.c.said_again == 1;
+    f.joins_due(810);
+    let stored = stored && http_said && http_none && f.n == n0 + 3;
     // 6. 256 devices at most; a slot is free again only once its device is older than the window and a sweep has run
     for i in 0..DEVS as u32 {
         let _ = f.slot(&[2, 1, 0, 0, (i >> 8) as u8, i as u8], 90_000);
@@ -663,7 +760,7 @@ pub fn selftest() -> bool {
     let _ = crate::graphhost::forget();
     let pass = asked && used && udp && aged && stored && slots;
     arch_aarch64::_print(format_args!(
-        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent={} | 256 device slots, reused only past the window and a sweep={}\n",
+        " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent={} | 256 device slots, reused only past the window and a sweep={}\n",
         if pass { "PASS" } else { "FAIL" }, asked, used, udp, aged, stored, slots
     ));
     pass
