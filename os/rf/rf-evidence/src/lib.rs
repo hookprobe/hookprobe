@@ -210,29 +210,48 @@ impl RfEvidence {
         self.drone_position.is_some() || self.contains_personal_data() || self.emitter.is_some()
     }
 
-    fn absorb(&mut self, msg: &Message) {
+    /// Fold a further Remote ID payload from the **same transmitter** into this record:
+    /// a value the payload carries replaces the one held, and the provenance moves to
+    /// the new frame. A payload that carries no usable value changes nothing — a lost
+    /// position fix does not erase the last position. Returns whether anything was
+    /// written. Does nothing on a record that did not come from Remote ID.
+    ///
+    /// Grouping frames by transmitter is the caller's job; see the `rid-ingest` crate.
+    pub fn update_from_remote_id_payload(&mut self, payload: &[u8], provenance: Provenance) -> bool {
+        if self.source != Source::RemoteId {
+            return false;
+        }
+        let mut written = false;
+        for msg in remoteid_decoder::messages(payload).flatten() {
+            written |= self.absorb(&msg, true);
+        }
+        if written {
+            self.provenance = provenance;
+        }
+        written
+    }
+
+    /// Fold one message in. With `latest_wins`, a value the message carries replaces
+    /// the one held; without it, only empty fields are filled. A message that carries
+    /// no usable value never clears a field. Returns whether a field was written.
+    fn absorb(&mut self, msg: &Message, latest_wins: bool) -> bool {
+        fn put<T>(slot: &mut Option<T>, new: Option<T>, latest_wins: bool) -> bool {
+            match new {
+                Some(v) if latest_wins || slot.is_none() => {
+                    *slot = Some(v);
+                    true
+                }
+                _ => false,
+            }
+        }
         match msg {
-            Message::BasicId(m) => {
-                if self.aircraft_id.is_none() {
-                    self.aircraft_id = ClaimedId::new(m.uas_id_bytes());
-                }
-            }
-            Message::Location(m) => {
-                if self.drone_position.is_none() {
-                    self.drone_position = m.position_e7().map(GeoE7::from_pair);
-                }
-            }
+            Message::BasicId(m) => put(&mut self.aircraft_id, ClaimedId::new(m.uas_id_bytes()), latest_wins),
+            Message::Location(m) => put(&mut self.drone_position, m.position_e7().map(GeoE7::from_pair), latest_wins),
             Message::System(m) => {
-                if self.operator_position.is_none() {
-                    self.operator_position = m.operator_position_e7().map(GeoE7::from_pair);
-                }
+                put(&mut self.operator_position, m.operator_position_e7().map(GeoE7::from_pair), latest_wins)
             }
-            Message::OperatorId(m) => {
-                if self.operator_id.is_none() {
-                    self.operator_id = ClaimedId::new(m.operator_id_bytes());
-                }
-            }
-            Message::Auth(_) | Message::SelfId(_) | Message::MessagePack => {}
+            Message::OperatorId(m) => put(&mut self.operator_id, ClaimedId::new(m.operator_id_bytes()), latest_wins),
+            Message::Auth(_) | Message::SelfId(_) | Message::MessagePack => false,
         }
     }
 }
@@ -246,7 +265,7 @@ impl RfEvidence {
 pub fn from_remote_id_payload(payload: &[u8], provenance: Provenance) -> Option<RfEvidence> {
     let mut ev = RfEvidence::empty(Source::RemoteId, Stage::Observation, Confidence::Low, provenance);
     for msg in remoteid_decoder::messages(payload).flatten() {
-        ev.absorb(&msg);
+        ev.absorb(&msg, false);
     }
     if ev.has_content() {
         Some(ev)
@@ -258,7 +277,7 @@ pub fn from_remote_id_payload(payload: &[u8], provenance: Provenance) -> Option<
 /// Layer 1: a single already-decoded Remote ID message becomes an Observation.
 pub fn from_remote_id_message(msg: &Message, provenance: Provenance) -> Option<RfEvidence> {
     let mut ev = RfEvidence::empty(Source::RemoteId, Stage::Observation, Confidence::Low, provenance);
-    ev.absorb(msg);
+    ev.absorb(msg, false);
     if ev.has_content() {
         Some(ev)
     } else {
@@ -443,6 +462,23 @@ mod tests {
         let ev = from_elrs_detection(&no_seed, PROV);
         assert_eq!(ev.confidence, Confidence::Medium);
         assert!(!ev.emitter.unwrap().sequence_confirmed);
+    }
+
+    #[test]
+    fn update_only_applies_to_remote_id_records() {
+        let later = Provenance { sensor_id: 7, rx_time_us: 999 };
+        let mut dji = from_dji_droneid(&dji_droneid_decoder::decode(&dji_payload()).unwrap(), PROV).unwrap();
+        let before = dji;
+        assert!(!dji.update_from_remote_id_payload(&remote_id_pack(), later));
+        assert_eq!(dji, before);
+
+        let mut rid = from_remote_id_payload(&remote_id_pack(), PROV).unwrap();
+        assert!(rid.update_from_remote_id_payload(&remote_id_pack(), later));
+        assert_eq!(rid.provenance, later);
+        let mut self_id = [0u8; 25];
+        self_id[0] = odid_header(3);
+        assert!(!rid.update_from_remote_id_payload(&self_id, PROV), "nothing usable: nothing changes");
+        assert_eq!(rid.provenance, later);
     }
 
     #[test]
