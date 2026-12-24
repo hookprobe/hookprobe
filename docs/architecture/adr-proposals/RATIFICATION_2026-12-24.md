@@ -66,20 +66,32 @@ No conflict with ADR 0047 or ADR 0089 D4 ("nothing in the reflex or in the super
 
 ## 3. Market addressing (operator, 2026-12-24)
 
-The operator added that the two models are addressed one to businesses and one to the military, and asked for
-alignment with the Conductor work ("HEQK hardware-independent execution platform"). The reading used here, **to
-be confirmed**:
+The operator said the two models are addressed one to businesses and one to the military, asked for alignment
+with the Conductor work, and then confirmed: `heqk-only` is for both military and business customers, and **the
+difference is in the hardware**.
 
-| Deployment profile | Addressed to |
+| | Business model | Military model |
+|---|---|---|
+| Deployment profile | `heqk-only` | `heqk-only` |
+| Difference | Hardware | Hardware |
+
+Who `hookprobe-full` is addressed to has not been stated. An earlier version of this file read the split as one
+profile per customer group; that reading was wrong and is removed.
+
+Existing text this must respect:
+
+| Text | Effect |
 |---|---|
-| `hookprobe-full` | Businesses |
-| `heqk-only` | Military and government |
+| Project guide: hardware only unlocks capabilities; capabilities, not branches | The two models differ by hardware profile and grants, never by a code branch |
+| ADR 0086, `LICENSING.md` | Businesses and governments both need a commercial licence |
+| ADR 0064 D1, D3 | The CM5 is the only target until validated; a second hardware model does not skip gates H0 to H5 |
+| ADR 0064 D6 | HookProbe hardware designs are published under CERN-OHL-S-2.0. Whether a military model's design is published is an operator decision this raises |
+| ADR 0064 D7 | No "has" or "ships" claim, and no performance claim, before the hardware gate |
+| Draft 0091 D1 | Receive-only on both models |
 
-The Conductor session answered on 2026-12-24 that the operator had told it nothing about such a split, so the
-reading rests on this session's exchange with the operator alone. Consequences if it is right are in the profile
-matrix. Existing text it must respect: governments need
-a commercial licence (ADR 0086; `LICENSING.md`); no external claim of a product or of performance before
-hardware gates (ADR 0064 D7); nothing here adds a transmit or countermeasure capability to either profile.
+The Conductor session answered on 2026-12-24 that the operator had told it nothing about a business and military
+split; nothing in `os/conductor` depends on it. Proposed hardware differences:
+[`../../hardware/HARDWARE_MODELS_BUSINESS_AND_MILITARY.md`](../../hardware/HARDWARE_MODELS_BUSINESS_AND_MILITARY.md).
 
 ## 4. ADR changes proposed, in order
 
