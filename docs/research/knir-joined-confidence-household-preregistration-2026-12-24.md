@@ -80,7 +80,10 @@ the run is for whoever holds the archive (Neuro's runner for docs 94 and 99).
 
 ### The method, unchanged
 
-`tools/neuro-research/answered_truth.py` as it is on main, with the dataset's own device list as `--macs`.
+`tools/neuro-research/answered_truth.py` with `--auto-devices` (changed 2026-12-24, before any CICIoT2023
+file was read): the repository holds no device list for this dataset, so a device is every MAC that sends
+from a private IPv4 address to a public one. Checked on one day of the UNSW recording, where it gives the
+same counts as the device list (432 joins judged, 419 correct, both ways). Nothing else in the tool moves.
 Definitions and figures are those of
 [`knir-answered-confidence-preregistration-2026-12-22.md`](knir-answered-confidence-preregistration-2026-12-22.md):
 the join is the answer memory (4,096 in sets of 4, 24 h); the truth is the TLS server name or HTTP Host
