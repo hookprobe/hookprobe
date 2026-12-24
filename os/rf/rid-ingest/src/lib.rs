@@ -63,14 +63,20 @@ pub fn remote_id_from_bss<'a>(bss: &Bss<'a>) -> Option<Framed<'a>> {
 #[derive(Debug, Clone)]
 pub struct Ingest<const N: usize> {
     sensor_id: u32,
+    time_uncertainty_us: u32,
     table: Reassembler<N>,
 }
 
 impl<const N: usize> Ingest<N> {
-    /// `sensor_id` goes into every record's provenance; `ttl_us` is how long a
-    /// transmitter is remembered after its last frame.
-    pub const fn new(sensor_id: u32, ttl_us: u64) -> Self {
-        Ingest { sensor_id, table: Reassembler::new(ttl_us) }
+    /// `sensor_id` and `time_uncertainty_us` (how far off this sensor's receive times
+    /// may be) go into every record's provenance; `ttl_us` is how long a transmitter is
+    /// remembered after its last frame.
+    pub const fn new(sensor_id: u32, time_uncertainty_us: u32, ttl_us: u64) -> Self {
+        Ingest { sensor_id, time_uncertainty_us, table: Reassembler::new(ttl_us) }
+    }
+
+    fn provenance(&self, rx_time_us: u64) -> Provenance {
+        Provenance { sensor_id: self.sensor_id, rx_time_us, time_uncertainty_us: self.time_uncertainty_us }
     }
 
     /// Transmitters currently followed.
@@ -87,7 +93,7 @@ impl<const N: usize> Ingest<N> {
     /// `sink` is called once per Remote ID frame with that transmitter's merged track.
     /// Returns the number of Remote ID frames found; any other event returns 0.
     pub fn on_hci_event(&mut self, event: &[u8], rx_time_us: u64, mut sink: impl FnMut(&Track)) -> usize {
-        let provenance = Provenance { sensor_id: self.sensor_id, rx_time_us };
+        let provenance = self.provenance(rx_time_us);
         let mut found = 0;
         for report in hci::le_reports(event) {
             let Some(framed) = remote_id_from_adv(&report) else { continue };
@@ -104,7 +110,7 @@ impl<const N: usize> Ingest<N> {
     /// [`escan::bss_from_escan_result`]). `sink` is called if its BSS carried Remote ID.
     /// Returns 1 if it did, otherwise 0.
     pub fn on_escan_result(&mut self, escan_result: &[u8], rx_time_us: u64, mut sink: impl FnMut(&Track)) -> usize {
-        let provenance = Provenance { sensor_id: self.sensor_id, rx_time_us };
+        let provenance = self.provenance(rx_time_us);
         let Some(bss) = escan::bss_from_escan_result(escan_result) else { return 0 };
         let Some(framed) = remote_id_from_bss(&bss) else { return 0 };
         let key = TransmitterKey { transport: Transport::WifiBeacon, addr: bss.bssid };
@@ -344,7 +350,7 @@ mod tests {
     }
 
     fn at(t: u64) -> Provenance {
-        Provenance { sensor_id: 7, rx_time_us: t }
+        Provenance { sensor_id: 7, rx_time_us: t, time_uncertainty_us: 1_000 }
     }
 
     #[test]
@@ -420,7 +426,7 @@ mod tests {
 
     #[test]
     fn bluetooth_events_become_one_merged_track() {
-        let mut ingest: Ingest<8> = Ingest::new(42, 10_000_000);
+        let mut ingest: Ingest<8> = Ingest::new(42, 1_000, 10_000_000);
         let mut seen = Vec::new();
 
         let ev1 = le_meta(hci::SUBEV_ADV_REPORT, &[legacy_report(A, -60, &odid_ad(1, &basic_id(b"1581F5FA")))]);
@@ -435,7 +441,7 @@ mod tests {
         let last = seen[1].evidence;
         assert_eq!(last.aircraft_id.unwrap().as_bytes(), b"1581F5FA");
         assert_eq!(last.drone_position, Some(GeoE7 { lat_e7: 471_234_567, lon_e7: 287_654_321 }));
-        assert_eq!(last.provenance, Provenance { sensor_id: 42, rx_time_us: 2_000 });
+        assert_eq!(last.provenance, Provenance { sensor_id: 42, rx_time_us: 2_000, time_uncertainty_us: 1_000 });
         assert!(!last.integrity_verified && !last.raises_threat_alert_alone() && !last.establishes_identity());
         assert_eq!(ingest.tracked(), 1);
 
@@ -446,7 +452,7 @@ mod tests {
 
     #[test]
     fn a_wifi_scan_result_becomes_a_track() {
-        let mut ingest: Ingest<8> = Ingest::new(42, 10_000_000);
+        let mut ingest: Ingest<8> = Ingest::new(42, 1_000, 10_000_000);
         let ies = beacon_ies(5, &pack(&[basic_id(b"WIFI-SN"), location(445_000_000, 261_000_000)]));
         let er = escan_result(1, &bss_info(109, B, 0x1006, -72, &ies));
         let mut got = None;
