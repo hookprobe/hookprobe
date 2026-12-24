@@ -104,3 +104,5 @@ of the connection's first data packet; the figure for the table is **edge precis
   TCP connections.
 - The captures are hours, not days: the 24 h answer memory is never full and never ages out.
 - If the captures hold fewer than 200 judged joins, the question stays open and 850 stays.
+
+**Run 2026-12-24:** [`knir-answered-ciciot2023-2026-12-24.md`](knir-answered-ciciot2023-2026-12-24.md). Edge precision 0.9825 on 857 joins; the value stays 850.
