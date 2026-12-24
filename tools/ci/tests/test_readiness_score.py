@@ -120,6 +120,13 @@ class Score(unittest.TestCase):
         r2 = score.evaluate(self.cfg, inputs(root, gates={"g2": "fail"}), GATE)
         self.assertTrue(score.write(r2, root, "2026-12-18", 3))
 
+    def test_accepted_risk_is_not_shown_as_built(self):
+        self.cfg["item"]["X-1"]["done_label"] = "x one (not built: risk accepted)"
+        self.cfg["item"]["G-2"]["done_label"] = "never shown while open"
+        items = score.evaluate(self.cfg, inputs(tree()), GATE)["items"]
+        self.assertEqual(items["X-1"]["label"], "x one (not built: risk accepted)")
+        self.assertNotEqual(items["G-2"]["label"], "never shown while open")
+
     def test_status_line(self):
         """The nightly's "last checked" image: date, commit and score, in valid XML; the README block shows it."""
         svg = score.render_status(65, "2026-12-23", "d0d950665")
