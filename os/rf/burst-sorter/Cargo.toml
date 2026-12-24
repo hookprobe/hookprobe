@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "burst-sorter"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Separates the bursts of several emitters heard at once, by band and by packet timing"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+hop-detector = { path = "../hop-detector" }
+elrs-detector = { path = "../elrs-detector" }

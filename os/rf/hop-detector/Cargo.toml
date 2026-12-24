@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "hop-detector"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Receive-only detector for a frequency-hopping emitter of unknown protocol, from a burst list"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+elrs-detector = { path = "../elrs-detector" }

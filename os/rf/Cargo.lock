@@ -3,16 +3,37 @@
 version = 4
 
 [[package]]
+name = "burst-sorter"
+version = "0.0.26"
+dependencies = [
+ "elrs-detector",
+ "hop-detector",
+]
+
+[[package]]
 name = "dji-droneid-decoder"
 version = "0.0.26"
+dependencies = [
+ "dji-droneid-decoder",
+]
 
 [[package]]
 name = "elrs-detector"
 version = "0.0.26"
 
 [[package]]
+name = "hop-detector"
+version = "0.0.26"
+dependencies = [
+ "elrs-detector",
+]
+
+[[package]]
 name = "remoteid-decoder"
 version = "0.0.26"
+dependencies = [
+ "remoteid-decoder",
+]
 
 [[package]]
 name = "rf-evidence"
@@ -20,6 +41,7 @@ version = "0.0.26"
 dependencies = [
  "dji-droneid-decoder",
  "elrs-detector",
+ "hop-detector",
  "remoteid-decoder",
 ]
 

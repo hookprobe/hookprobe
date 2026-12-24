@@ -38,14 +38,15 @@
 //!
 //! ## Privacy
 //!
-//! The operator phone position ([`DroneId::operator_position_deg`]) and home-point
-//! position ([`DroneId::home_position_deg`]) are **personal data**. Downstream code must
+//! The operator phone position ([`DroneId::operator_position_e7`]) and home-point
+//! position ([`DroneId::home_position_e7`]) are **personal data**. Downstream code must
 //! minimise and pseudonymise (keyed-hash) these per GDPR; do not persist raw operator
 //! coordinates. This crate only parses; it stores nothing.
 
 /// Exact conversion: raw lat/lon units are 1e-7 radian, so degrees = raw / (1e7 * pi/180).
 /// `pi/180 * 1e7 = 174532.925`. The reference decoder rounds this to `174533.0`
 /// (~4e-6 relative error); we use the exact constant.
+#[cfg(feature = "float")]
 pub const RAW_PER_DEGREE: f64 = 174_532.925_199_433;
 
 /// Minimum bytes needed to read every field through the UUID (offset 69 + 19 = 88).
@@ -110,15 +111,18 @@ pub struct DroneId {
 
 impl DroneId {
     /// Drone latitude in degrees (WGS-84).
+    #[cfg(feature = "float")]
     pub fn latitude_deg(&self) -> f64 {
         self.lat_raw as f64 / RAW_PER_DEGREE
     }
     /// Drone longitude in degrees (WGS-84).
+    #[cfg(feature = "float")]
     pub fn longitude_deg(&self) -> f64 {
         self.lon_raw as f64 / RAW_PER_DEGREE
     }
     /// Drone `(latitude, longitude)` in degrees, or `None` if there is no fix (both 0)
     /// or the values are off the globe (which is what a corrupted frame looks like).
+    #[cfg(feature = "float")]
     pub fn drone_position_deg(&self) -> Option<(f64, f64)> {
         position(self.lat_raw, self.lon_raw)
     }
@@ -129,6 +133,7 @@ impl DroneId {
 
     /// Operator (phone/app) `(latitude, longitude)` in degrees, or `None` if absent or
     /// off the globe. **Personal data — minimise/pseudonymise downstream.**
+    #[cfg(feature = "float")]
     pub fn operator_position_deg(&self) -> Option<(f64, f64)> {
         position(self.app_lat_raw, self.app_lon_raw)
     }
@@ -140,6 +145,7 @@ impl DroneId {
 
     /// Home-point `(latitude, longitude)` in degrees, or `None` if absent or off the
     /// globe. **Personal data — minimise/pseudonymise downstream.**
+    #[cfg(feature = "float")]
     pub fn home_position_deg(&self) -> Option<(f64, f64)> {
         position(self.home_lat_raw, self.home_lon_raw)
     }
@@ -164,11 +170,18 @@ impl DroneId {
             && on_globe_or_absent(self.home_lat_raw, self.home_lon_raw)
     }
 
+    /// Yaw in hundredths of a degree (the raw field), with no floating point.
+    pub fn yaw_cdeg(&self) -> i16 {
+        self.yaw_raw
+    }
+
     /// Yaw in degrees (raw field is 0.01-degree units).
+    #[cfg(feature = "float")]
     pub fn yaw_deg(&self) -> f32 {
         self.yaw_raw as f32 / 100.0
     }
     /// Yaw in radians.
+    #[cfg(feature = "float")]
     pub fn yaw_rad(&self) -> f32 {
         self.yaw_deg() * core::f32::consts::PI / 180.0
     }
@@ -257,6 +270,7 @@ fn usable(lat_raw: i32, lon_raw: i32) -> bool {
     !(lat_raw == 0 && lon_raw == 0) && on_globe(lat_raw, lon_raw)
 }
 
+#[cfg(feature = "float")]
 fn position(lat_raw: i32, lon_raw: i32) -> Option<(f64, f64)> {
     if usable(lat_raw, lon_raw) {
         Some((lat_raw as f64 / RAW_PER_DEGREE, lon_raw as f64 / RAW_PER_DEGREE))
@@ -430,6 +444,12 @@ mod tests {
         assert_eq!(m.drone_position_deg(), None);
         assert_eq!(m.drone_position_e7(), None);
         assert!(!m.is_plausible());
+    }
+
+    #[test]
+    fn integer_yaw_agrees_with_float_yaw() {
+        let m = decode(&sample()).unwrap();
+        assert!((m.yaw_cdeg() as f32 / 100.0 - m.yaw_deg()).abs() < 1e-6);
     }
 
     #[test]

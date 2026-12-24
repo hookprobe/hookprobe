@@ -9,3 +9,12 @@ description = "Receive-only decoder for ASTM F3411 / EN 4709-002 Open Drone ID b
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+# Floating-point convenience accessors (degrees, metres, m/s). Off by default: the
+# default build has no floating point, which is what a heqk caller wants.
+float = []
+
+[dev-dependencies]
+# Turns `float` on for this crate's own tests, so they cover both sets of accessors.
+remoteid-decoder = { path = ".", features = ["float"] }

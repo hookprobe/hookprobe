@@ -14,3 +14,4 @@ path = "src/lib.rs"
 remoteid-decoder = { path = "../remoteid-decoder" }
 dji-droneid-decoder = { path = "../dji-droneid-decoder" }
 elrs-detector = { path = "../elrs-detector" }
+hop-detector = { path = "../hop-detector" }

@@ -5,7 +5,7 @@ Receive-only parser for the **DJI "DroneID"** v2 broadcast payload — Layer 2 o
 detection model. `no_std`, zero dependencies, no heap, no `unsafe`, no transmit.
 
 ```
-cargo test   # 11 tests, all passing
+cargo test   # 12 tests, all passing
 ```
 
 ## What this is (and is not)
@@ -40,7 +40,8 @@ for the **version-2** frame. Carried caveats, all surfaced in the code:
 
 ## Privacy (GDPR)
 
-`operator_position_deg()` (operator phone) and `home_position_deg()` are **personal data**.
+The operator phone position (`operator_position_e7()`) and the home point
+(`home_position_e7()`) are **personal data**.
 Downstream must minimise and keyed-hash these; do not persist raw operator coordinates. This
 crate only parses and stores nothing — the obligation is on the caller.
 

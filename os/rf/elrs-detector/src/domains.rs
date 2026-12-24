@@ -2,8 +2,8 @@
 //! ExpressLRS regulatory domains (FHSS channel plans).
 //!
 //! Values are the `domains[]` table of ExpressLRS `src/lib/FHSS/FHSS.cpp` (master,
-//! read 2026-12-24). `BR915` is omitted: it has an excluded channel range whose exact
-//! semantics were not verified. Channel centres here are computed in Hz with integer
+//! read 2026-12-24). `BR915` is omitted: it excludes channels 8 to 20 of its 42, and the
+//! sequence build for a plan with excluded channels has not been ported. Channel centres here are computed in Hz with integer
 //! arithmetic; the firmware computes them in radio register units, so a real emitter
 //! can differ from these by a small quantisation step.
 

@@ -12,8 +12,9 @@ boundaries.
   (`from_wifi_beacon_ies`) and Wi-Fi NAN service info (`from_nan_service_info`).
 - Walks a payload with one iterator whether it holds one message or a Message Pack
   (`messages`).
-- Keeps parsed fields as integers. Positions are available as integers in 1e-7 degree
-  (`position_e7`, `operator_position_e7`); positions off the globe are rejected.
+- No floating point by default: positions in 1e-7 degree (`position_e7`,
+  `operator_position_e7`), altitudes in decimetres, speeds in cm/s. Degree, metre and m/s
+  accessors are behind the `float` feature. Positions off the globe are rejected.
 
 Field layout, enums and scaling were taken from the OpenDroneID reference library
 (`opendroneid-core-c`, protocol v2). The transport framing follows the `receiver-android`
