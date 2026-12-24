@@ -74,7 +74,7 @@ pub enum Why {
     Target,
     /// The descriptor's generation is not the manifest's svn.
     SvnMismatch,
-    /// Either signature does not verify under the boot trust root over the `HQ-workload-v1` digest.
+    /// Either signature does not verify under the key of its kind over the `HQ-workload-v1` digest.
     Signature,
     BelowFloor,
     Abi,
@@ -103,7 +103,7 @@ impl Why {
             Why::Name => "name has no host in this slot",
             Why::Target => "built for another target",
             Why::SvnMismatch => "descriptor generation is not the manifest svn",
-            Why::Signature => "signature does not verify under the boot trust root",
+            Why::Signature => "signature does not verify under the key of its kind",
             Why::BelowFloor => "svn below the committed floor (rollback)",
             Why::Abi => "IO-page ABI the kernel does not speak",
             Why::Window => "manifest window is not the kernel's",
@@ -1105,7 +1105,7 @@ fn p_wl_degrade() {
         crate::capabilities::render(&mut w);
         let n = w.len;
         let s = core::str::from_utf8(&b[..n]).unwrap_or("");
-        s.contains("\"workload_engine\":\"not loaded: signature does not verify under the boot trust root\"") && s.contains("\"workload_el0_harness\":\"not loaded: no package in the store\"") && s.ends_with('}')
+        s.contains("\"workload_engine\":\"not loaded: signature does not verify under the key of its kind\"") && s.contains("\"workload_el0_harness\":\"not loaded: no package in the store\"") && s.ends_with('}')
     };
     #[cfg(not(feature = "netsvc"))]
     let caps = true;
@@ -1137,7 +1137,7 @@ fn p_wl_degrade_boot() {
         crate::capabilities::render(&mut w);
         let n = w.len;
         let s = core::str::from_utf8(&b[..n]).unwrap_or("");
-        s.contains("\"workload_engine\":\"not loaded: signature does not verify under the boot trust root\"") && s.contains("\"workload_el0_harness\":\"not loaded: no package in the store\"")
+        s.contains("\"workload_engine\":\"not loaded: signature does not verify under the key of its kind\"") && s.contains("\"workload_el0_harness\":\"not loaded: no package in the store\"")
     };
     #[cfg(not(feature = "netsvc"))]
     let caps = true;

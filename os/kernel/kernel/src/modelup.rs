@@ -21,7 +21,7 @@
 //!   client resends from that offset, overwriting; finish then hashes the half from the medium instead of the stream.
 //! * A stream with no bytes for `STALL_MS` aborts the upload and revokes the admission (slowloris cannot pin it).
 //! * finish: the HQMSIG1 header (gen, length, sha256(container)) must match, the container's digest must equal it, and
-//!   the hybrid signature (Ed25519 + SLH-DSA, the boot trust root, interim: release gate TC-09) must verify over
+//!   the hybrid signature (Ed25519 + SLH-DSA, the model key of `trustkeys`: release gate TC-09) must verify over
 //!   `sha256("HQ-model-v1" ‖ LE64(gen) ‖ sha256(HNX prefix))`; gen ≥ ModelFloor.
 //! * activate: an owner-signed HQMGMT1 envelope (UPLOAD_ACTIVATE, arg = `CODE` 0xfd, gen, sha256(container)); the half
 //!   is read back and re-hashed (K5); then the HQMVOL1 manifest (both copies) is flipped through the one-shot manifest
@@ -413,7 +413,7 @@ fn floor_dev(_: Option<u64>) -> Result<u64, &'static str> {
     Err("no model floor on this device")
 }
 
-// ---- the hybrid signature (boot trust root, interim: TC-09) ----
+// ---- the hybrid signature (the model key of `trustkeys`, TC-09) ----
 
 fn sigs_ok(digest: &[u8; 32], sigs: &[u8]) -> bool {
     let (Ok(ed), Ok(pq)) = (<&[u8; 64]>::try_from(&sigs[..64]), <&[u8; ms::SLHDSA_SIG_LEN]>::try_from(&sigs[64..ms::SIGS_LEN])) else { return false };
@@ -649,7 +649,7 @@ fn finish_inner(c: &Ctx, body: &[u8]) -> Result<crate::upload::Finished, &'stati
     let ph = hash_range(&*d, cl + p_off / 512, p_off % 512, p_len).ok_or("prefix read failed")?;
     let digest = ms::signed_digest_of_hash(hdr.gen, &ph);
     if !sigs_ok(&digest, &sb[ms::HEADER_LEN..ms::HEADER_LEN + ms::SIGS_LEN]) {
-        return Err("bad signature (not the boot trust root, or not this model's HQ-model-v1 digest)");
+        return Err("bad signature (not the key that signs models, or not this model's HQ-model-v1 digest)");
     }
     if hdr.gen < floor()? {
         return Err("rollback refused: generation below the model floor");
@@ -751,7 +751,7 @@ pub fn boot_prefix_in_ram(prefix: &[u8]) -> Result<u64, &'static str> {
     let digest = ms::signed_digest(gen, prefix);
     let sb = unsafe { &*core::ptr::addr_of!(SIGBUF) };
     if !sigs_ok(&digest, &sb[ms::HEADER_LEN..ms::HEADER_LEN + ms::SIGS_LEN]) {
-        return Err("HQMSIG1: the hybrid signature over the HNX prefix in RAM does not verify against the boot trust root");
+        return Err("HQMSIG1: the hybrid signature over the HNX prefix in RAM does not verify against the key that signs models");
     }
     unsafe { BOOT_ADMITTED = Some(gen) };
     Ok(gen)
@@ -1067,7 +1067,7 @@ pub fn selftest() -> bool {
     let past_end = matches!(on_head(&hb[..n], &auth, 8_200), HeadAction::Refuse(400, _));
     let rest = test_send(&TestSess { auth: &auth, sess, csrf }, id, 4096, &pkg[4096..], 0, &mut seq, 8_300) == Ok(PKG_LEN as u64);
     // 5. the real trust root: a package signed by another key is refused at finish; the upload ends, the gate closes
-    const BADSIG: &str = "bad signature (not the boot trust root, or not this model's HQ-model-v1 digest)";
+    const BADSIG: &str = "bad signature (not the key that signs models, or not this model's HQ-model-v1 digest)";
     seq += 1;
     let mis_signed = finish(&c, test_form(&mut fb, format_args!("id={:016x}&seq={}", id, seq))).err() == Some(BADSIG) && up().is_none() && !td.g.armed();
     // 6. a test key stands in for the boot root: the digest binding, then begin -> stream -> finish -> activate
