@@ -1261,3 +1261,35 @@ fn a_listing_is_taken_into_the_index_and_the_floors_stay() {
     assert_eq!(few.known(), [(1, 1), (2, 1), (3, 1)]);
 }
 
+
+#[test]
+fn a_commit_says_the_root_it_was_made_in() {
+    let mut n = node();
+    let status_root = |n: &mut Node| {
+        let (mut c, mut msg) = (Client::new(1), vec![0u8; 256]);
+        let (len, request) = c.storage_status(&mut msg).unwrap();
+        hsp_client::status(&n.call(&msg[..len], &[]).0, request).unwrap().root_generation
+    };
+    let mut roots = vec![];
+    for (object, base) in [(5u32, 0u64), (5, 1), (6, 0)] {
+        let before = status_root(&mut n);
+        let mut src = Chunks(vec![chunk(2, object as u8 + base as u8)]);
+        let mut hashes = vec![[0u8; 32]; 1];
+        let mut u = Upload::new(Client::new(1), object, base, WINDOW, b"a manifest", &mut hashes);
+        let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+        loop {
+            assert_eq!(u.root(), None, "no root before the commit");
+            let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+            let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+            if let Sent::Done { .. } = u.answer(&answer).unwrap() {
+                break;
+            }
+        }
+        // The root the node is in now, and a newer one than before the upload.
+        let root = u.root().unwrap();
+        assert_eq!(root, status_root(&mut n));
+        assert!(root > before);
+        roots.push(root);
+    }
+    assert!(roots[0] < roots[1] && roots[1] < roots[2]);
+}

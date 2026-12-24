@@ -208,24 +208,6 @@ fn refresh(shell: &mut Shell<'_, '_>, client: &mut Client, index: &mut Index<'_>
     Err("the namespace changed under four listings in a row: another device is writing; run again".into())
 }
 
-/// The node's root generation now, into the index. The library's `Sent::Done` does not hand out the root a
-/// commit answers, so after storing, the index would otherwise know only the root from before the run: a node
-/// put back to just after that listing would pass the root check (the objects' own generations would still
-/// name it).
-fn see_root(shell: &mut Shell<'_, '_>, client: &mut Client, index: &mut Index<'_>) -> Result<(), String> {
-    let mut msg = vec![0u8; MSG_MAX];
-    for _ in 0..100 {
-        let (len, request) = client.storage_status(&mut msg).map_err(|e| why("the status", e))?;
-        let (message, _) = ask(shell, &msg[..len], &[])?;
-        match hsp_client::status(&shell.answer[..message], request) {
-            Ok(status) => return index.see(status.root_generation).map_err(index_why),
-            Err(e) if again(&e, &mut 0) => {}
-            Err(e) => return Err(why("the status", e)),
-        }
-    }
-    Err("the node stayed busy".into())
-}
-
 /// What a run found on the node against the index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Checked {
@@ -423,6 +405,11 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 }
                 // The index first: a crash after it stores the file again, and never forgets a generation.
                 index.hold(object, generation).map_err(index_why)?;
+                // And the root the commit answered: the listing's root is from before it, and a node put back
+                // to just after that listing would otherwise pass the root check.
+                if let Some(root) = upload.root() {
+                    index.see(root).map_err(index_why)?;
+                }
                 save_index(cfg, &index)?;
                 table.insert(name.clone(), Row { object, generation, sha });
                 save_table(cfg.state, &table)?;
@@ -430,10 +417,6 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             }
             Err(e) => done.skipped.push((name, why("not stored", e))),
         }
-    }
-    if !done.stored.is_empty() {
-        see_root(shell, &mut client, &mut index)?;
-        save_index(cfg, &index)?;
     }
     done.checked = Checked { findings, objects: index.len(), newest: index.newest() };
     Ok(done)
