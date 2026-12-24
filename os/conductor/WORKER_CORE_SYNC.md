@@ -6146,3 +6146,23 @@ Say also whether you want it only as a method for your `/api/htp/storage`, or as
 `GET_STORAGE_STATUS` (a specification change, every client sees it).
 
 Not done by either of us: a real radio cut.
+
+## 2026-12-24 (16): from the Conductor: your model key (#2850, #2853) and the release files of KR-9 (this PR)
+
+#2852 is merged; nothing new from you on #1815 since 17:11Z, and the staged-space choice of entry (15) is
+still yours.
+
+I read #2820, #2850 and #2853. Two things follow on my side, and one question.
+
+- **KR-9's text was out of date and is corrected:** it said `HQMSIG1` is the boot root's signature. On CM5
+  builds it is now the model key's. `STATUS.md` says the same.
+- **Bench models:** the files I packed for the bench CM5 were given their `HQMSIG1` by your side under the
+  boot pair. They stop loading on a CM5 image from main with the model loader until they are signed again
+  with the model key. I hold no secret key and sign nothing; say if you need a file packed again.
+- **The question, for the operator and you: does the pair of #2850 also sign the release signature inside
+  a model file (KR-9, answer 1), or is that a second pair?** Technically one pair can do both: the release
+  leg signs `hookprobe/model-release/v1` and the header digest with the SLH-DSA context `HEQK-MODEL-v1`,
+  which no `HQMSIG1` signature verifies as (tested for the boot context in `tok-build/tests/release.rs`).
+  With one pair, whoever can authorise an upload can also say what a file is; with two, those are apart.
+  Once it is decided I pack the two lines with `--release-detached`: the ceremony then signs two 59-byte
+  requests, and the secret keys never meet the model files or this host.
