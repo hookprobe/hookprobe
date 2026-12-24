@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "dji-droneid-decoder"
 version = "0.0.26"
+dependencies = [
+ "dji-droneid-decoder",
+]
 
 [[package]]
 name = "elrs-detector"
@@ -20,6 +23,9 @@ dependencies = [
 [[package]]
 name = "remoteid-decoder"
 version = "0.0.26"
+dependencies = [
+ "remoteid-decoder",
+]
 
 [[package]]
 name = "rf-evidence"

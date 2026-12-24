@@ -18,14 +18,14 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports and Broadcom Wi-Fi scan results, extracts Remote ID, and joins one transmitter's frames into a track | Linux headers, cross-checked against heqk's own CYW43455 drivers |
 
 ```
-cargo test --workspace --release --locked      # 90 tests, on the host
+cargo test --workspace --release --locked      # 91 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 90 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
+| The code matches the references it was written from | **unit-tested on the host** | 91 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts synthesised from the same hop model |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -81,9 +81,10 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   false positives); one emitter per burst list is assumed; closely spaced channels merge;
   thresholds are heuristics. Closed links such as TBS Crossfire or ImmersionRC Ghost would
   surface here only if a front end delivers their bursts, which has not been tried.
-- Floating point: `elrs-detector` and `rf-evidence` use integers only. The two decoders keep
-  integer fields and integer position accessors, and also offer `f64` convenience accessors
-  (degrees, metres, m/s). A kernel or EL0 caller should use the integer ones.
+- Floating point: the default build of every crate has none. The two decoders offer `f64`
+  and `f32` convenience accessors (degrees, metres, m/s) behind a `float` feature that is
+  off by default; every such value also has an integer accessor (1e-7 degree, decimetres,
+  cm/s). This is checked at source level, not by disassembling a build.
 
 ## Boundaries
 

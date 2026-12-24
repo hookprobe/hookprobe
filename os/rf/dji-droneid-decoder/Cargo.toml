@@ -9,3 +9,12 @@ description = "Receive-only parser for the reverse-engineered DJI DroneID v2 bro
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+# Floating-point convenience accessors (degrees, metres, m/s). Off by default: the
+# default build has no floating point, which is what a heqk caller wants.
+float = []
+
+[dev-dependencies]
+# Turns `float` on for this crate's own tests, so they cover both sets of accessors.
+dji-droneid-decoder = { path = ".", features = ["float"] }

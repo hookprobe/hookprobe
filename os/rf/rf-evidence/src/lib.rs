@@ -452,7 +452,7 @@ mod tests {
         b[1] = 16;
         b[2] = 2;
         b[7..23].copy_from_slice(b"1581F5FABC123456");
-        let raw = |deg: f64| ((deg * dji_droneid_decoder::RAW_PER_DEGREE) as i32).to_le_bytes();
+        let raw = |deg: f64| ((deg * 174_532.925_199_433) as i32).to_le_bytes(); // 1e-7 radian units
         b[23..27].copy_from_slice(&raw(28.0)); // lon
         b[27..31].copy_from_slice(&raw(47.0)); // lat
         b[51..55].copy_from_slice(&raw(45.5)); // app lat

@@ -260,6 +260,7 @@ impl Location {
     }
 
     /// Horizontal speed in m/s (two-range multiplier encoding).
+    #[cfg(feature = "float")]
     pub fn speed_horizontal_m_s(&self) -> f32 {
         if self.speed_mult {
             self.speed_enc as f32 * 0.75 + 63.75
@@ -269,49 +270,96 @@ impl Location {
     }
 
     /// Vertical speed in m/s (positive = up).
+    #[cfg(feature = "float")]
     pub fn speed_vertical_m_s(&self) -> f32 {
         self.vspeed_enc as f32 * 0.5
     }
 
     /// Latitude in degrees (WGS-84). `0.0` means no position fix.
+    #[cfg(feature = "float")]
     pub fn latitude_deg(&self) -> f64 {
         self.lat_e7 as f64 / 1.0e7
     }
 
     /// Longitude in degrees (WGS-84). `0.0` means no position fix.
+    #[cfg(feature = "float")]
     pub fn longitude_deg(&self) -> f64 {
         self.lon_e7 as f64 / 1.0e7
     }
 
     /// `(latitude, longitude)` in degrees, or `None` if there is no fix (both zero) or
     /// the encoded values are outside ±90° / ±180°.
+    #[cfg(feature = "float")]
     pub fn position_deg(&self) -> Option<(f64, f64)> {
         self.position_e7()
             .map(|(lat, lon)| (lat as f64 / 1.0e7, lon as f64 / 1.0e7))
     }
 
-    /// `(latitude, longitude)` as integers in units of 1e-7 degree — the same check as
-    /// [`Location::position_deg`], with no floating point.
+    /// `(latitude, longitude)` as integers in units of 1e-7 degree, or `None` if there
+    /// is no fix (both zero) or the values are outside ±90° / ±180°. No floating point.
     pub fn position_e7(&self) -> Option<(i32, i32)> {
         valid_position_e7(self.lat_e7, self.lon_e7)
     }
 
+    /// Horizontal speed in cm/s (two-range multiplier encoding), with no floating point.
+    pub fn speed_horizontal_cm_s(&self) -> u32 {
+        if self.speed_mult {
+            self.speed_enc as u32 * 75 + 6_375
+        } else {
+            self.speed_enc as u32 * 25
+        }
+    }
+
+    /// Vertical speed in cm/s (positive = up), with no floating point.
+    pub fn speed_vertical_cm_s(&self) -> i32 {
+        self.vspeed_enc as i32 * 50
+    }
+
+    /// Barometric pressure altitude in decimetres, or `None` if unknown.
+    pub fn altitude_baro_dm(&self) -> Option<i32> {
+        decode_altitude_dm(self.alt_baro_enc)
+    }
+
+    /// Geodetic (GNSS) altitude in decimetres, or `None` if unknown.
+    pub fn altitude_geo_dm(&self) -> Option<i32> {
+        decode_altitude_dm(self.alt_geo_enc)
+    }
+
+    /// Height above the [`HeightType`] reference in decimetres, or `None` if unknown.
+    pub fn height_dm(&self) -> Option<i32> {
+        decode_altitude_dm(self.height_enc)
+    }
+
+    /// Timestamp in tenths of a second since the top of the current UTC hour
+    /// (0..36000), or `None`.
+    pub fn timestamp_ds(&self) -> Option<u16> {
+        if self.timestamp_enc == 0xFFFF {
+            None
+        } else {
+            Some(self.timestamp_enc)
+        }
+    }
+
     /// Barometric pressure altitude in metres, or `None` if unknown.
+    #[cfg(feature = "float")]
     pub fn altitude_baro_m(&self) -> Option<f32> {
         decode_altitude(self.alt_baro_enc)
     }
 
     /// Geodetic (GNSS) altitude in metres, or `None` if unknown.
+    #[cfg(feature = "float")]
     pub fn altitude_geo_m(&self) -> Option<f32> {
         decode_altitude(self.alt_geo_enc)
     }
 
     /// Height above the [`HeightType`] reference in metres, or `None` if unknown.
+    #[cfg(feature = "float")]
     pub fn height_m(&self) -> Option<f32> {
         decode_altitude(self.height_enc)
     }
 
     /// Timestamp in seconds since the top of the current UTC hour (0..3600), or `None`.
+    #[cfg(feature = "float")]
     pub fn timestamp_s(&self) -> Option<f32> {
         if self.timestamp_enc == 0xFFFF {
             None
@@ -344,14 +392,17 @@ pub struct System {
 }
 
 impl System {
+    #[cfg(feature = "float")]
     pub fn operator_latitude_deg(&self) -> f64 {
         self.op_lat_e7 as f64 / 1.0e7
     }
+    #[cfg(feature = "float")]
     pub fn operator_longitude_deg(&self) -> f64 {
         self.op_lon_e7 as f64 / 1.0e7
     }
     /// Operator `(latitude, longitude)` in degrees, or `None` if absent or out of range.
     /// **Personal data — minimise/pseudonymise downstream.**
+    #[cfg(feature = "float")]
     pub fn operator_position_deg(&self) -> Option<(f64, f64)> {
         self.operator_position_e7()
             .map(|(lat, lon)| (lat as f64 / 1.0e7, lon as f64 / 1.0e7))
@@ -365,12 +416,27 @@ impl System {
     pub fn area_radius_m(&self) -> u16 {
         self.area_radius_enc as u16 * 10
     }
+    /// Operation area ceiling in decimetres, or `None` if unknown.
+    pub fn area_ceiling_dm(&self) -> Option<i32> {
+        decode_altitude_dm(self.area_ceiling_enc)
+    }
+    /// Operation area floor in decimetres, or `None` if unknown.
+    pub fn area_floor_dm(&self) -> Option<i32> {
+        decode_altitude_dm(self.area_floor_enc)
+    }
+    /// Operator geodetic altitude in decimetres, or `None` if unknown.
+    pub fn operator_altitude_geo_dm(&self) -> Option<i32> {
+        decode_altitude_dm(self.op_alt_geo_enc)
+    }
+    #[cfg(feature = "float")]
     pub fn area_ceiling_m(&self) -> Option<f32> {
         decode_altitude(self.area_ceiling_enc)
     }
+    #[cfg(feature = "float")]
     pub fn area_floor_m(&self) -> Option<f32> {
         decode_altitude(self.area_floor_enc)
     }
+    #[cfg(feature = "float")]
     pub fn operator_altitude_geo_m(&self) -> Option<f32> {
         decode_altitude(self.op_alt_geo_enc)
     }
@@ -731,13 +797,20 @@ pub fn messages(payload: &[u8]) -> Messages<'_> {
 
 // ---- helpers -------------------------------------------------------------------
 
-/// Decode an altitude field: `enc * 0.5 - 1000` metres, with `enc == 0` meaning unknown.
-fn decode_altitude(enc: u16) -> Option<f32> {
+/// Decode an altitude field to decimetres: the standard's `enc * 0.5 - 1000` metres is
+/// `enc * 5 - 10000` decimetres, with `enc == 0` meaning unknown.
+fn decode_altitude_dm(enc: u16) -> Option<i32> {
     if enc == 0 {
         None
     } else {
-        Some(enc as f32 * 0.5 - 1000.0)
+        Some(enc as i32 * 5 - 10_000)
     }
+}
+
+/// The same in metres.
+#[cfg(feature = "float")]
+fn decode_altitude(enc: u16) -> Option<f32> {
+    decode_altitude_dm(enc).map(|dm| dm as f32 / 10.0)
 }
 
 /// A position is usable if it is not the "no fix" value (0, 0) and lies on the globe.
@@ -844,6 +917,13 @@ mod tests {
                 assert!((m.altitude_geo_m().unwrap() - 200.0).abs() < 1e-3);
                 assert!((m.height_m().unwrap() - 50.0).abs() < 1e-3);
                 assert!((m.timestamp_s().unwrap() - 1234.5).abs() < 1e-3);
+                // the integer accessors say the same, with no floating point
+                assert_eq!(m.speed_horizontal_cm_s(), 1_000);
+                assert_eq!(m.speed_vertical_cm_s(), 200);
+                assert_eq!(m.altitude_baro_dm(), Some(1_000));
+                assert_eq!(m.altitude_geo_dm(), Some(2_000));
+                assert_eq!(m.height_dm(), Some(500));
+                assert_eq!(m.timestamp_ds(), Some(12_345));
                 assert_eq!(m.horizontal_accuracy, 11);
                 assert_eq!(m.vertical_accuracy, 3);
                 assert_eq!(m.speed_accuracy, 3);
@@ -868,6 +948,8 @@ mod tests {
                 assert_eq!(m.position_deg(), None);
                 // altitude enc 0 -> unknown
                 assert_eq!(m.altitude_geo_m(), None);
+                assert_eq!(m.speed_horizontal_cm_s(), 13_875);
+                assert_eq!(m.altitude_geo_dm(), None);
             }
             other => panic!("wrong type: {:?}", other),
         }
@@ -901,6 +983,7 @@ mod tests {
                 assert_eq!(m.category_eu, 2);
                 assert_eq!(m.class_eu, 1);
                 assert!((m.operator_altitude_geo_m().unwrap() - 50.0).abs() < 1e-3);
+                assert_eq!(m.operator_altitude_geo_dm(), Some(500));
                 assert_eq!(m.timestamp, 123456789);
             }
             other => panic!("wrong type: {:?}", other),
