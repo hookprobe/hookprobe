@@ -740,7 +740,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         return json(scratch, |w| w.raw("{\"error\":\"method not allowed\"}")).with_status(405);
     }
     let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
-    match req.path {
+    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch),
         "/api/detections" => json(scratch, |w| st.render_detections(limit(200, 500), w)),
         "/api/incidents" => json(scratch, |w| st.render_incidents(limit(50, 500), w)),
         "/api/qsecbit" => json(scratch, |w| st.render_qsecbit(limit(20, 1000), w)),
@@ -1844,15 +1844,16 @@ pub fn mc_selftest() -> bool {
 }
 
 /// `POST /api/graph/label` (bench `graphsrv`): see `graphlabel`. 403 for a failed owner guard, 404 for a target this
-/// boot does not show, 503 when the graph server cannot take it, 400 otherwise.
+/// boot does not show, 503 when the graph server cannot take it, 400 otherwise. `clock` in the answer: the label's
+/// time is wall-clock seconds (false: the device has no clock yet and the time is seconds since start).
 #[cfg(feature = "graphsrv")]
 fn graph_label(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Response {
     let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
     match crate::graphlabel::submit(&c, req.body, st) {
         Ok(s) => json(scratch, |w| {
             use core::fmt::Write;
-            let _ = write!(w, "{{\"ok\":true,\"kind\":\"{}\",\"target\":\"{}\",\"epoch\":{},\"sequence\":{},\"epoch_kept\":{},\"kept\":\"until restart\"}}",
-                s.kind, s.id, crate::graphlabel::epoch(), s.seq, crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT);
+            let _ = write!(w, "{{\"ok\":true,\"kind\":\"{}\",\"target\":\"{}\",\"epoch\":{},\"sequence\":{},\"epoch_kept\":{},\"kept\":\"until restart\",\"clock\":{}}}",
+                s.kind, s.id, crate::graphlabel::epoch(), s.seq, crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT, s.clock);
         }),
         Err(why) => json(scratch, |w| {
             w.raw("{\"ok\":false,\"refused\":");
@@ -1866,4 +1867,33 @@ fn graph_label(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Resp
             _ => 400,
         }),
     }
+}
+
+/// The GET routes whose rows show a stored label (bench `graphsrv`): the detection list, the incident list and
+/// one incident. Not an incident's `/timeline` or `/processes`.
+#[cfg(feature = "graphsrv")]
+fn graph_shows_labels(p: &str) -> bool {
+    p == "/api/detections" || p == "/api/incidents" || p.strip_prefix("/api/incidents/").is_some_and(|r| !r.contains('/'))
+}
+
+/// Those routes, answered as `handle` answers them in every build, between `show_begin` (ONE read of the graph
+/// server's labels) and `show_end`: only inside this call do the rows carry `"label"`.
+#[cfg(feature = "graphsrv")]
+fn graph_labelled(req: &Req, st: &McState, scratch: &mut [u8]) -> Response {
+    let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
+    crate::graphlabel::show_begin();
+    let r = match req.path {
+        "/api/detections" => json(scratch, |w| st.render_detections(limit(200, 500), w)),
+        "/api/incidents" => json(scratch, |w| st.render_incidents(limit(50, 500), w)),
+        p => match p.strip_prefix("/api/incidents/").and_then(McState::parse_incident_id) {
+            Some(src) => {
+                let mut found = true;
+                let r = json(scratch, |w| found = st.render_incident(src, w));
+                if found { r } else { json(scratch, |w| w.raw("{\"error\":\"no such incident\"}")).with_status(404) }
+            }
+            None => json(scratch, |w| w.raw("{\"error\":\"no such incident\"}")).with_status(404),
+        },
+    };
+    crate::graphlabel::show_end();
+    r
 }
