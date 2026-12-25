@@ -32,6 +32,13 @@ name = "elrs-detector"
 version = "0.0.26"
 
 [[package]]
+name = "evidence-time"
+version = "0.0.26"
+dependencies = [
+ "rf-evidence",
+]
+
+[[package]]
 name = "hop-detector"
 version = "0.0.26"
 dependencies = [

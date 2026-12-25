@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: fourteen
+Drone detection in three layers, joined by one evidence record. Written for heqk: fifteen
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -23,17 +23,18 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
 | [`rf-fuzz/`](rf-fuzz/) | 1, 2 | Checks for the code that reads bytes from the air: what must hold for any input, run by this workspace's tests with a fixed seed and by libFuzzer (`tools/fuzz/heqk-rf`) | — |
 | [`radio-environment/`](radio-environment/) | — | Counts what the Bluetooth and Wi-Fi scans see, by kind of address and by band, keeps no address, and reports a change once it has held for several scan passes (backlog R0-4) | Address kinds and the chanspec band field |
+| [`evidence-time/`](evidence-time/) | — | A sensor's time as an estimate of common time with a bound that widens until the clock is set again; puts two events in order only when their bounds allow it (backlog T-1, to ADR draft 0092, which is not ratified) | None needed |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 267 tests, on the host
+cargo test --workspace --release --locked      # 289 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 267 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 289 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and five libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first four also ran in CI with it, 60 s each. Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
@@ -102,6 +103,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   count; counts are estimates (512 places per class); the sets of places it holds in memory
   let someone with the key test one known address; thresholds are starting values, chosen
   with no real scan; not called by the kernel.
+- `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
+  figure nobody has measured and on readings the caller vouches for; no crate attaches a
+  stamp to a record yet, and `rf-correlate` does not use the bounds; not called by the kernel.
 - `rf-fuzz`: checks only the properties it states, on made-up seeds; covers the code that
   reads bytes from the air (Layers 1 and 2) and the count of the scans, not the Layer-3 crates; the libFuzzer run
   recorded there had no address sanitizer, and the CI fuzz job does not start on a change
