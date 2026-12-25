@@ -15070,6 +15070,8 @@ fn m5_detect_el0_spawn() {
 static EXC_WD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static EXC_TIMED_OUT: AtomicBool = AtomicBool::new(false);
 static EXC_FAULTED: AtomicBool = AtomicBool::new(false);
+/// Scheduler calls (exit / wait / call / receive) refused because they came from inside a bounded excursion.
+pub static EXC_SYS_REFUSED: AtomicU64 = AtomicU64::new(0);
 /// Watchdog expiries since boot (reported by the services that use bounded excursions).
 pub static EXC_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
 
@@ -15348,6 +15350,14 @@ fn exc_bound_selftest() {
         w(0x000, &SPIN);
         w(0x100, &EXIT);
         w(0x200, &FAULT);
+        // the four scheduler calls from inside an excursion, each `mov x8,#n; svc #0`, then a normal exit
+        let mut sched = [0u32; 11];
+        for (i, n) in [SYS_TASK_EXIT, SYS_WAIT, SYS_CALL, SYS_EP_RECV].iter().enumerate() {
+            sched[2 * i] = 0xD280_0008 | ((*n as u32) << 5);
+            sched[2 * i + 1] = 0xD400_0001;
+        }
+        sched[8..11].copy_from_slice(&EXIT);
+        w(0x300, &sched);
     }
     arch_aarch64::mmu::sync_instruction_cache(code, 0x1000);
     const CODE_VA: usize = 0xD010_0000;
@@ -15373,10 +15383,17 @@ fn exc_bound_selftest() {
     let counted = EXC_TIMEOUTS.load(Ordering::Relaxed) - before;
     // The spin must end AFTER its budget (it really ran) and well before 10x the budget (bounded).
     let bounded = spin_us >= budget_us && spin_us < budget_us * 10;
+    // scheduler calls from inside an excursion: each refused and counted, the program runs on to its own exit, and the
+    // kernel's current thread is what it was (a clean excursion still works afterwards)
+    let (r0, tid0) = (EXC_SYS_REFUSED.load(Ordering::Relaxed), scheduler::current_tid());
+    let sched = excursion_bounded(CODE_VA + 0x300, STACK_VA + 0x1000, budget_us);
+    let refused = EXC_SYS_REFUSED.load(Ordering::Relaxed) - r0;
+    let sched_ok = sched == Excursion::Exited && refused == 4 && scheduler::current_tid() == tid0
+        && excursion_bounded(CODE_VA + 0x100, STACK_VA + 0x1000, budget_us) == Excursion::Exited;
     let pass = spin == Excursion::Timeout && exit == Excursion::Exited && fault == Excursion::Fault
-        && spin2 == Excursion::Timeout && counted == 2 && bounded;
-    kprint!(" [P-exc-bound] {} — bounded EL0 excursion (ADR 0050 D5): spinning EL0 -> {:?} after {} us (budget {} us), clean exit -> {:?}, fault -> {:?}, spin after fault -> {:?}, watchdog expiries counted={} — the kernel kept running\n",
-        if pass { "PASS" } else { "FAIL" }, spin, spin_us, budget_us, exit, fault, spin2, counted);
+        && spin2 == Excursion::Timeout && counted == 2 && bounded && sched_ok;
+    kprint!(" [P-exc-bound] {} — bounded EL0 excursion (ADR 0050 D5): spinning EL0 -> {:?} after {} us (budget {} us), clean exit -> {:?}, fault -> {:?}, spin after fault -> {:?}, watchdog expiries counted={}, exit / wait / call / receive from inside an excursion -> {:?} with {} refused (4)={} — the kernel kept running\n",
+        if pass { "PASS" } else { "FAIL" }, spin, spin_us, budget_us, exit, fault, spin2, counted, sched, refused, sched_ok);
 }
 
 fn p3_user_demo() {
@@ -15447,6 +15464,15 @@ pub extern "C" fn handle_lower_sync(frame: *mut u64) -> usize {
                 return p12_task_exit(cur, frame);
             }
             unsafe { arch_aarch64::syscall::resume_kernel() }; // cooperative EL0 done -> kernel
+        }
+        // A bounded excursion is run-to-exit code borrowed into the kernel's own flow: it is not a scheduled TCB, and
+        // `cur` is whoever the scheduler last ran (on the cooperative CM5 loop, the boot thread). The calls that end
+        // or block a scheduled TCB would act on THAT thread from inside the excursion, so they are refused here
+        // (fail closed, counted). SYS_EXIT_USER above stays the excursion's way out.
+        if EXC_WD_ACTIVE.load(Ordering::SeqCst) && matches!(num, SYS_TASK_EXIT | SYS_WAIT | SYS_CALL | SYS_EP_RECV) {
+            EXC_SYS_REFUSED.fetch_add(1, Ordering::Relaxed);
+            unsafe { *frame.add(0) = abi::RC_DENIED };
+            return frame as usize;
         }
         // P12 — scheduler-aware clean exit of the current scheduled TCB.
         if num == SYS_TASK_EXIT {
