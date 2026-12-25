@@ -1,6 +1,7 @@
 # 109. Can the device notice a copy of its own Wi-Fi network? (plan)
 
-Status: **plan, 2026-12-25. Nothing is measured or scored, and nothing here authorises a kernel change, a capture or a
+Status: **plan, 2026-12-25; the harmless count (P2) is pre-registered in §9 and not run; the fixed rules exist as a tested
+module that nothing calls (§10). Nothing is measured, and nothing here authorises a kernel change, a capture or a
 transmission.** The operator held the RF thread "until doc 108 is scored" (2026-12-24). Doc 108 is scored and G1 is
 closed. The operator then wrote "continue with the next step after and enhance" (2026-12-25).
 
@@ -123,8 +124,8 @@ R1 and R2 are useful after P1 and P2 without any learned part. P3 may turn out n
 `tools/pi4-wsensor` already records name, address, security, protected-management flags, channel and signal for every
 beacon, passively. It can answer P2 for its own channel without a kernel change. It listens on one fixed channel, part
 of the time, and shares its radio with the heqk bench. It belongs to another session, and its events include neighbours'
-networks, so it is used only for counts produced on the Pi itself. It could not be reached from the Mac on 2026-12-25
-("no route to host").
+networks, so it is used only for counts produced on the Pi itself. On 2026-12-25 it was recording, and also taking part
+in the CM5's 24 h thermal run, so nothing is run on it before that ends.
 
 ## 8. Open for the operator
 
@@ -133,3 +134,42 @@ networks, so it is used only for counts produced on the Pi itself. It could not 
 2. **P3** needs a test transmitter on the operator's own equipment, or it does not run.
 
 Recommendation: P0 first. It is one bench check, and its answer decides whether R2 and R3 are possible on the CM5.
+
+## 9. P2, the harmless count: fixed before any event is read (2026-12-25)
+
+**Question.** If a network heard near the bench were the owner's, how often would R2 or R3 fire on it with no attacker
+involved? Every name heard is treated in turn as the owner's. That needs no knowledge of whose network it is.
+
+- **Data:** the beacon events already stored by the Pi 4 sensor (`/var/lib/pi4-wsensor/events`, at most 7 days or 500 MB
+  by its own retention). **Seen so far:** the health file, the file count (1,257) and total size (647 MB), and the
+  names of two files. No event has been opened.
+- **Script:** `tools/neuro-research/ownnet_count.py`, SHA-256
+  `254165f72e650fc621db8ffc14b8e8967a50406dc1653ad5671bc7be9b16878e`, self-test PASS. It runs on the Pi and prints counts
+  only: no name, address or hash.
+- **Unit:** a name on a day (UTC). An address counts if at least 10 beacons with that name were heard that day.
+- **R3 would fire** when a second address shows the name; **R2** when one of the addresses is weaker than another, in the
+  order used by the module (§10). An unknown security is never compared.
+- **Rule for R2:** usable as a fixed rule if at most **5% of the names** have a weaker second address. At least **20
+  names** are needed; fewer gives no verdict.
+- **R3** has no bar: its share says how often owners would be asked "Is this yours?". How many of those look like one
+  unit with several radios (addresses equal but for the first or last octet) is reported too.
+- **Not answered:** R1, since the sensor stays on one channel; other channels; other places. Neighbours of one bench are
+  one sample, so a PASS allows the next step and is not a false-alarm rate.
+- **When:** after the thermal run (about 03:45 UTC on 2026-12-26), if the Pi has no other job; once, at the lowest
+  priority. A script change after the first run is disclosed as a second look.
+
+## 10. The fixed rules as code
+
+[`os/neuro/neuro-ownnet`](../../../os/neuro/neuro-ownnet) decides one heard network: ours, another, R1, R2 or R3. It is
+`no_std`, without allocation, `unsafe` or dependencies, and **the kernel does not call it**. It takes the output of the
+existing scan-result parser (`os/rf/rid-ingest`), which a test exercises from raw bytes.
+
+- **Checked on the host only:** 11 tests, among them every cut of an element list and 400,000 damaged lists. It compiles
+  for heqk's target. All beacons were built from the standard's layouts; none came from a radio.
+- **What cannot be read is never called weaker.** A cut list, a repeated or malformed security element, or a network that
+  needs a key without saying which kind ends as R3 with security unknown.
+- **R1 works with what the live scan keeps today** (address and channel). R2 and R3 need P0 and P1.
+- **Our own changes:** for 30 s after we change channel or settings, our address proves nothing.
+- **The owner's answer is tied to the security seen.** A known second access point that turns weaker is asked about again.
+- **It cannot see** a copy that uses our address, name and security on our own channel, or a look-alike name. Tests state
+  the first limit explicitly.

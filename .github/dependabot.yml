@@ -47,6 +47,7 @@ updates:
       - "/os/neuro/neuro-core"
       - "/os/neuro/neuro-dp"
       - "/os/neuro/neuro-l1"
+      - "/os/neuro/neuro-ownnet"
       - "/os/conductor"
       - "/os/conductor/el0-harness"
       - "/os/conductor/el0-engine"
