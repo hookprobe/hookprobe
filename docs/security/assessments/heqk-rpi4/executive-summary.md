@@ -5,13 +5,13 @@
 **Result.** 13 findings: 2 High, 5 Medium, 6 Low; 3 open hypotheses; 6 informational notes; 1 design note. All were reported to the kernel session as found.
 
 **What matters most.**
-- **F-01 (High).** HBoot's mailbox proxy checked only the first tag of a request, so the kernel could read or burn OTP through it. Fix drafted (#2878); it needs an HBoot reflash and a CM5 check.
-- **F-03 (High) and F-04 (Medium).** A quarantined or isolated device kept its IPv6 internet and UDP/53 to any host. Fix drafted (#2874).
-- **F-11 (Medium).** A wired device could take over a connected Wi-Fi station's identity. Fix drafted (#2875). Related design note D-01: any quarantined device escapes by changing its MAC, because unlisted devices get full access. That is a product decision for the operator.
+- **F-01 (High).** HBoot's mailbox proxy checked only the first tag of a request, so the kernel could read or burn OTP through it. Fixed in #2878 (merged); the CM5 check of the new boot loader is still owed.
+- **F-03 (High) and F-04 (Medium).** A quarantined or isolated device kept its IPv6 internet and UDP/53 to any host. Fixed in #2874 (merged).
+- **F-11 (Medium).** A wired device could take over a connected Wi-Fi station's identity. Fixed in #2875 (merged). Related design note D-01: any quarantined device escapes by changing its MAC, because unlisted devices get full access. That is a product decision for the operator.
 - **F-02, F-05, F-09 (Medium).** Seal keys are not bound to the measured kernel; one client can cluster the NAT table; long blocked names slip past rule 126.
 
 **How sure.** Each finding was re-read in the source. F-05, F-06, F-08 and F-12 were also reproduced in offline host tests, with evidence hashed in `evidence/README.md`. Nothing is claimed as proven on metal.
 
-**Decisions for the operator.** Review and merge the three fix PRs (F-01 needs a reflash); choose the F-06 lockout fix; decide F-02's seal-key policy and D-01 (new devices restricted until approved); decide when to power-cycle the bench so the live stages can run.
+**Decisions for the operator.** Choose the F-06 lockout fix; decide F-02's seal-key policy and D-01 (new devices restricted until approved); decide when to power-cycle the bench so the live stages can run.
 
 Details: `findings.json`, `source-audit.md`, `remediation-plan.md`, `dynamic-test-plan.md`.

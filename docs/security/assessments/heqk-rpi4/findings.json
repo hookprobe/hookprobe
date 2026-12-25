@@ -27,8 +27,8 @@
       "regression_test": "Host unit test of the tag walker: a single allowed tag passes; allowed+OTP, allowed+SET_USER_OTP, allowed+SET_RTC_REG(reg 2), a missing end tag, and an oversized size field are each refused. A metal self-test with a two-tag read-only buffer expects refusal code 2.",
       "priority": "P0",
       "reported_to_kernel_session": "2026-12-24",
-      "fix_pr": "#2878 (draft; new HBoot pin, USB reflash, CM5 check owed before merge)",
-      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review"
+      "fix_pr": "#2878 (merged as c8e819f9c)",
+      "status": "Merged 2026-12-25; HBoot pin changed; CM5 check of the new boot loader still owed"
     },
     {
       "id": "HQ-RPI4-F02",
@@ -82,8 +82,8 @@
       "regression_test": "P-apcore v6 case: a quarantined MAC gets no IPv6 internet; a full-policy MAC passes; ND still works.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "fix_pr": "#2874 (draft)",
-      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review"
+      "fix_pr": "#2874 (merged as 4f02787db)",
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified"
     },
     {
       "id": "HQ-RPI4-F04",
@@ -109,8 +109,8 @@
       "regression_test": "Self-test: an isolated MAC's DNS to the AP passes; DNS and raw UDP/53 to an outside host are dropped.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "fix_pr": "#2874 (draft)",
-      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review"
+      "fix_pr": "#2874 (merged as 4f02787db)",
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified"
     },
     {
       "id": "HQ-RPI4-F05",
@@ -294,8 +294,8 @@
       "regression_test": "Self-test: a wired frame carrying an associated station's MAC/IP is refused and counted; the station's NAT mapping keeps its interface; DHCPRELEASE from the wire for a radio lease is ignored.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review",
-      "fix_pr": "#2875 (draft)"
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "fix_pr": "#2875 (merged as 44b3b9e67)"
     },
     {
       "id": "HQ-RPI4-F12",
@@ -334,7 +334,7 @@
       "repro": "Source review only: read ak_derive.rs provision_and_derive() for the blank-OTP branch and attest_keys.rs for where the software AK comes from. No key extraction is needed or done.",
       "remediation": "Verifiers (enrollment responder, Mission Control attestation view, control plane) treat ak_hw_bound=0 or the known software AK public key as 'not attested' and never pin it. Preferably stop embedding a shared private key: on blank OTP, sign with a per-boot random key and label it unattested, so a third party cannot forge quotes offline. Show 'attestation: none (OTP not provisioned)' in the UI.",
       "regression_test": "A verifier test that a quote under the software AK public key is classified unattested; a host test that no HBoot build without otp-provision embeds a private AK.",
-      "status": "Reported to the kernel session 2026-12-25"
+      "status": "Accepted as Low by the kernel session; HBoot change, waits for the operator with F-02"
     }
   ],
   "open_hypotheses_reported": [
