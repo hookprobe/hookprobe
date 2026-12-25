@@ -105,4 +105,15 @@ pub fn report() {
         )),
         None => arch_aarch64::_print(format_args!("   [THERMAL] no valid reading (raw {:#x}){} | worker cores allowed={} of {} sheds={} bad readings={}\n", raw, fake, b.allowed(), WORKERS, b.sheds, b.bad)),
     }
+    // bench `thermlog` (REL-06, the 24 h run in the enclosure): the firmware's throttle word beside each reading.
+    // Bits 0..3 = now, 16..19 = at any time since boot: under-voltage, ARM frequency capped, throttled, soft
+    // temperature limit. `refused` = HBoot's mailbox proxy does not pass the query (a boot manager before 2026-12-17).
+    #[cfg(feature = "thermlog")]
+    match arch_aarch64::mailbox::get_throttled() {
+        Some(v) => arch_aarch64::_print(format_args!(
+            "   [THERMAL-THR] throttled={:#07x} now: undervolt={} freq-cap={} throttled={} soft-limit={} | since boot: undervolt={} freq-cap={} throttled={} soft-limit={}\n",
+            v, v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1, (v >> 16) & 1, (v >> 17) & 1, (v >> 18) & 1, (v >> 19) & 1
+        )),
+        None => arch_aarch64::_print(format_args!("   [THERMAL-THR] throttled=refused\n")),
+    }
 }
