@@ -8050,7 +8050,7 @@ fn escan_event(rx: &[u8], ev: usize, status: u32, hw_len: usize) {
     }
     e.heard = e.heard.saturating_add(1);
     let bi = ev + 72 + 12; // escan_result, then bss_info (as the boot scan reads it)
-    let lim = hw_len.min(rx.len());
+    let lim = hw_len.min(rx.len()); #[cfg(feature = "wifi-diag")] escan_ie_note(rx, bi, lim);
     if e.n < SCAN_BSS_MAX && bi + 80 <= lim {
         let mut bssid = [0u8; 6];
         bssid.copy_from_slice(&rx[bi + 8..bi + 14]);
@@ -8174,3 +8174,59 @@ pub fn channel_info() -> Option<[u32; 3]> {
     Some([w(0), w(4), w(8)])
 }
 
+
+/// Bench (`wifi-diag`), doc 109 stage P0: do passive-scan partial results carry the beacon's elements? Counts only:
+/// [results, results whose ie_offset/ie_length (bss_info +116 / +120) lie inside the received frame with a
+/// well-formed element list, results with an RSNE (0x30), results on `own` chanspec's control channel, results with
+/// our own BSSID]; and the chanspec our own BSSID was reported with (0 = not seen). Nothing of another network is kept.
+#[cfg(feature = "wifi-diag")]
+pub static mut ESCAN_IE: ([u32; 5], u16) = ([0; 5], 0);
+#[cfg(feature = "wifi-diag")]
+pub static mut ESCAN_IE_OWN: (u16, [u8; 6]) = (0, [0; 6]);
+/// Start a count: `own_cs` = the AP's operating chanspec, `own` = its BSSID.
+#[cfg(feature = "wifi-diag")]
+pub fn escan_ie_reset(own_cs: u16, own: [u8; 6]) {
+    unsafe {
+        ESCAN_IE = ([0; 5], 0);
+        ESCAN_IE_OWN = (own_cs, own);
+    }
+}
+#[cfg(feature = "wifi-diag")]
+fn escan_ie_note(rx: &[u8], bi: usize, lim: usize) {
+    let c = unsafe { &mut *core::ptr::addr_of_mut!(ESCAN_IE) };
+    let (own_cs, own) = unsafe { ESCAN_IE_OWN };
+    c.0[0] += 1;
+    if bi + 124 > lim {
+        return;
+    }
+    let le16 = |o: usize| u16::from_le_bytes([rx[o], rx[o + 1]]);
+    let le32 = |o: usize| u32::from_le_bytes([rx[o], rx[o + 1], rx[o + 2], rx[o + 3]]) as usize;
+    let cs = le16(bi + 72);
+    // the control channel: bss_info.ctl_ch (+75) when the firmware fills it, else the chanspec's channel byte
+    let ctl = if rx[bi + 75] != 0 { rx[bi + 75] } else { cs as u8 };
+    if own_cs != 0 && ctl == chanspec_primary(own_cs).0 {
+        c.0[3] += 1;
+    }
+    if rx[bi + 8..bi + 14] == own {
+        c.0[4] += 1;
+        c.1 = cs;
+    }
+    let (off, len) = (le32(bi + 116), le32(bi + 120));
+    if off < 124 || len < 2 || len > 2048 || bi + off + len > lim {
+        return;
+    }
+    let ies = &rx[bi + off..bi + off + len];
+    let (mut i, mut rsne) = (0usize, false);
+    while i + 2 <= ies.len() {
+        let l = ies[i + 1] as usize;
+        if i + 2 + l > ies.len() {
+            return; // not a well-formed element list: not counted as "with elements"
+        }
+        rsne |= ies[i] == 0x30;
+        i += 2 + l;
+    }
+    c.0[1] += 1;
+    if rsne {
+        c.0[2] += 1;
+    }
+}
