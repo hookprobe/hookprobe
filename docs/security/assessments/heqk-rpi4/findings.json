@@ -139,7 +139,8 @@
       "regression_test": "Unit test: the computed adversarial key set yields a longest run below a fixed bound with the keyed hash; a per-client quota refuses the 129th (or chosen) mapping.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue"
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "fix_pr": "#2884 (merged as be658140a)"
     },
     {
       "id": "HQ-RPI4-F06",
@@ -220,7 +221,7 @@
       "regression_test": "Host test: two consecutive ISNs from the node's generator do not let the model above recover the state (candidate set empty or astronomically large).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue"
+      "status": "No hook in smoltcp 0.13.1 (Rand is crate-private, seeded only at construction): needs a patched dependency or an outside rewrite layer; put to the operator"
     },
     {
       "id": "HQ-RPI4-F09",
@@ -247,7 +248,8 @@
       "regression_test": "tlshello unit test: a 63-char label + blocked suffix gives Blocked; the KAT still passes.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue"
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "fix_pr": "#2904 (merged as 2d1d6fe57)"
     },
     {
       "id": "HQ-RPI4-F10",
@@ -321,7 +323,7 @@
       "repro": "Host: sa05-h05-smoltcp-arp.rs (node at <target-lan-ip>; victim ARP, then a forged ARP with the victim's IP and attacker MAC; next node frame goes to the attacker). Live (stage C, needs approval): from a test station send one ARP request for the AP's IP with a test station's leased IP as sender; observe Mission Control on that test station.",
       "remediation": "Hand an ARP frame to the node only if its sender IP is the lease of its sender MAC (dh lease table); also require the Ethernet source to equal the ARP sender MAC.",
       "regression_test": "A P-row: forged-sender ARP to the AP's address does not change the node's neighbour entry; a genuine one does.",
-      "status": "Open: in the kernel session's fix queue (accepted Low)"
+      "status": "Fix in the kernel session's gate (rerun), not merged yet"
     },
     {
       "id": "HQ-RPI4-F13",
@@ -378,7 +380,9 @@
       "title": "Scheduler and capability syscalls are not refused during a bounded EL0 excursion",
       "detail": "handle_lower_sync (main.rs:15443-15528) serves SYS_TASK_EXIT, SYS_WAIT, SYS_CALL, SYS_EP_RECV and the cap syscalls for an excursion as for the current scheduler thread. On CM5 (cooperative) that is the boot thread: SYS_TASK_EXIT marks it dead, clears its restart record and CSpace, and on_tick falls back to slot 0, so control likely returns to the excursion with kernel state changed. Only code inside a signed EL0 service can issue it (for example after a bug in the TLS host).",
       "confidence": "Hypothesis from source; QEMU row needed",
-      "suggested_fix": "While an excursion is active (EXC_WD_ACTIVE), allow only SYS_EXIT_USER and the excursion ABI; refuse the rest with an error and count them."
+      "suggested_fix": "While an excursion is active (EXC_WD_ACTIVE), allow only SYS_EXIT_USER and the excursion ABI; refuse the rest with an error and count them.",
+      "fix_pr": "#2902 (merged as d3a767d89)",
+      "status": "Refusal plus QEMU row merged 2026-12-25"
     }
   ],
   "pending_hypotheses": [
@@ -404,7 +408,8 @@
       "id": "HQ-RPI4-I01",
       "from": "trust-chain H2",
       "title": "The dev-key release check lives only in the factory script",
-      "detail": "make-cm5-heqk-image.sh runs heqk-boot-key-check.sh (a release signed with a dev-fingerprint key is FATAL); the low-level os/kernel/cm5-boot/mkimage-hboot.sh signs with any KEYDIR and has no such check. Only a process risk if someone builds a release by hand. Suggested: call the check from mkimage-hboot.sh too, or refuse to run it outside the factory unless a debug flag is set."
+      "detail": "make-cm5-heqk-image.sh runs heqk-boot-key-check.sh (a release signed with a dev-fingerprint key is FATAL); the low-level os/kernel/cm5-boot/mkimage-hboot.sh signs with any KEYDIR and has no such check. Only a process risk if someone builds a release by hand. Suggested: call the check from mkimage-hboot.sh too, or refuse to run it outside the factory unless a debug flag is set.",
+      "fix_pr": "#2886 (merged as 2e60cd171)"
     },
     {
       "id": "HQ-RPI4-I02",
@@ -416,7 +421,8 @@
       "id": "HQ-RPI4-I03",
       "from": "trust-chain H12",
       "title": "The factory refuses a bench AP key but not a build-time uplink key",
-      "detail": "make-cm5-heqk-disk.sh:40-41 is FATAL on HEQK_AP_PSK without HEQK_ALLOW_BENCH_PSK; HEQK_JOIN_SSID/HEQK_JOIN_PSK (main.rs:38, :6793, compiled in as plain bytes) have no matching guard. Suggested: the same refusal for HEQK_JOIN_PSK."
+      "detail": "make-cm5-heqk-disk.sh:40-41 is FATAL on HEQK_AP_PSK without HEQK_ALLOW_BENCH_PSK; HEQK_JOIN_SSID/HEQK_JOIN_PSK (main.rs:38, :6793, compiled in as plain bytes) have no matching guard. Suggested: the same refusal for HEQK_JOIN_PSK.",
+      "fix_pr": "#2886 (merged as 2e60cd171)"
     },
     {
       "id": "HQ-RPI4-I04",

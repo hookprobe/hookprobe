@@ -6,9 +6,9 @@ Generated from `findings.json` (details, repro and regression tests there).
 
 | ID | Severity | Finding | Fix / status |
 |---|---|---|---|
-| F-09 | Medium | Rule 126 misses a blocked name whose SNI exceeds 64 characters | Open: in the kernel session's fix queue |
+| F-09 | Medium | Rule 126 misses a blocked name whose SNI exceeds 64 characters | #2904 (merged as 2d1d6fe57) |
 | F-10 | Low | Shield fails open on crafted DNS: fragmented UDP queries and split or pipelined TCP queries | Open: in the kernel session's fix queue |
-| F-08 | Low | Mission Control TCP sequence numbers and DNS/DHCP IDs are predictable (smoltcp sPCG32 state recoverable) | Open: in the kernel session's fix queue |
+| F-08 | Low | Mission Control TCP sequence numbers and DNS/DHCP IDs are predictable (smoltcp sPCG32 state recoverable) | No hook in smoltcp 0.13.1 (Rand is crate-private, seeded only at construction): needs a patched dependency or an outside rewrite layer; put to the operator |
 | F-06 | Low | The global login-failure budget locks out the owner | Waiting for the operator's choice of fix |
 
 **Open hypotheses:**
