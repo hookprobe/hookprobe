@@ -11,4 +11,8 @@
 # Re-pinned 2026-12-17 (operator merge) = HBoot whose EL2 mailbox proxy also passes the read-only GET_THROTTLED
 # (0x30046) and GET_CLOCK_MEASURED (0x30047); CM5 metal [P-mbox-thr], docs/design/metal-evidence/20261217-mbox-thr-metal.md.
 # Previous pin (cleanroom drivers, 2026-12-16): 60a7b6c6f468606b25f0fadefbdff05668df268cfa18c6bc1093ec5d37df82c3 320027.
-2ee3dc940765ff2afc6efa3f183c91de21ceba85330d4ab33effb133b607c817 320043
+# Re-pin PROPOSED 2026-12-25 (draft; operator merge only) = HBoot whose EL2 mailbox proxy judges and serves its own
+# copy of the WHOLE request (boot_abi::mboxpolicy: one allowed tag of its exact shape, then the end tag) and clears
+# its buffer after each use. Host tests in boot-abi; the CM5 check is still owed before this merges.
+# Previous pin (2026-12-17): 2ee3dc940765ff2afc6efa3f183c91de21ceba85330d4ab33effb133b607c817 320043.
+895f925a60e33ed26048457349278ff3bbe1b22b1d3ad5a24522200a3462f0a3 341683
