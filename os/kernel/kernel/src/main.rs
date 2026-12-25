@@ -6446,8 +6446,8 @@ fn cm5_p10_probe() {
                                                     let md = mdnsresp::counts();
                                                     kprint!("   [P11-AP3 mdns] device names answered: Wi-Fi={} management={} | not answered: device policy={} rate-limited={}\n", md[0], md[1], md[2], md[3]);
                                                     let la = lanaccess::counts();
-                                                    kprint!("   [P11-AP3 policy] A-01 upstream private: refused={} (fwd {}) allowed by owner exception={} by POLICY ACL={} exception refused by a guardrail={} | attributed blocks={}\n",
-                                                        la[0], fc.upstream_private_refused, la[1], la[2], la[3], lanaccess::blocks().n);
+                                                    kprint!("   [P11-AP3 policy] A-01 upstream private: refused={} (fwd {}) allowed by owner exception={} by POLICY ACL={} exception refused by a guardrail={} | attributed blocks={} | refused by device policy or owner hold={}\n",
+                                                        la[0], fc.upstream_private_refused, la[1], la[2], la[3], lanaccess::blocks().n, fc.dev_refused);
                                                 }
                                                 // #129: the HTTPS server's own counters on the AP image too (only the wired production loop
                                                 // printed them) — rate limiting vs a server fault / restart under back-to-back logins

@@ -73,6 +73,10 @@ pub struct FwdCounters {
     /// A-03: client frames for one of the device's OWN addresses (management / WAN) refused here, never
     /// routed out to come back as a hairpin through the upstream router.
     pub to_self_refused: u32,
+    /// Client frames refused because of who sent them or where they go by the owner's word: the device's policy
+    /// (quarantine, isolate, internet_only / lan_only) or an owner hold on an address. They are not ACL drops and
+    /// are not in `pol_drop`; before this counter nothing on the device showed them (live rows 2026-12-25).
+    pub dev_refused: u32,
     /// A-01: client packets refused because they went to an upstream private network.
     pub upstream_private_refused: u32,
     /// A route's `gw` stopped answering ARP: taken out of route selection (metric failover) until it answers.
@@ -359,6 +363,7 @@ pub fn forward4<N: ApNic>(
     if act == Act::Allow && frame.len() >= 34 {
         let (a, b) = (u32::from_be_bytes([frame[26], frame[27], frame[28], frame[29]]), u32::from_be_bytes([frame[30], frame[31], frame[32], frame[33]]));
         if crate::actions::ip_held(a) || crate::actions::ip_held(b) {
+            c.dev_refused += 1;
             act = Act::Drop;
             shield = true;
         }
@@ -377,6 +382,7 @@ pub fn forward4<N: ApNic>(
         };
         let d = if dns { crate::devpolicy::Dest::Infra } else { crate::devpolicy::Dest::Internet };
         if !crate::devpolicy::check(&smac, d) {
+            c.dev_refused += 1;
             act = Act::Drop;
             shield = true;
         }
@@ -1536,6 +1542,7 @@ pub fn client6<N: ApNic>(
                 sm.copy_from_slice(&frame[6..12]);
                 let l = lease_of(&sm);
                 if !crate::devpolicy::check(&sm, crate::devpolicy::Dest::Internet) || (l != 0 && crate::actions::ip_held(l)) {
+                    c.dev_refused += 1;
                     return Client6::Dropped;
                 }
             }
@@ -2261,17 +2268,17 @@ pub fn selftest() -> bool {
     crate::shield::load_text(b"", b"");
     // 8. a quarantined device (DEVICES.TXT) never reaches the internet; its DNS is not an ACL drop
     crate::devpolicy::load_text(b"02:00:00:00:00:0a quarantine qtest\n");
-    let w1 = nic.wan_n;
+    let (w1, dr0) = (nic.wan_n, c.dev_refused);
     let n = frame4(6, [93, 184, 216, 34], 443, &[], &mut f);
-    let quarantined = !go!(&f[..n], If::Lan) && nic.wan_n == w1 && c.pol_drop[If::Lan as usize] == 1;
+    let quarantined = !go!(&f[..n], If::Lan) && nic.wan_n == w1 && c.pol_drop[If::Lan as usize] == 1 && c.dev_refused == dr0 + 1;
     // ... its DNS to the AP still goes to the resolver, and UDP 53 to any other host does not leave
     let n = frame4(17, cfg.our_ip, 53, q2, &mut f);
-    let q_dns_ap = go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1;
+    let q_dns_ap = go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1 && c.dev_refused == dr0 + 1;
     let n = frame4(17, [203, 0, 113, 53], 53, q2, &mut f);
     let q_dns_other = !go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1 && c.pol_drop[If::Lan as usize] == 1;
     // (TCP 53 is not infrastructure, to the AP either: a quarantined device's truncation fallback does not leave)
     let n = frame4(6, cfg.our_ip, 53, &[], &mut f);
-    let q_dns_other = q_dns_other && !go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1;
+    let q_dns_other = q_dns_other && !go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1 && c.dev_refused == dr0 + 3;
     // ... and the same device over IPv6: forwarded while it has no policy, dropped in quarantine, on a lan_only
     // policy, while isolated and while its IPv4 address is held; another device is not touched
     let v6_rows = {
