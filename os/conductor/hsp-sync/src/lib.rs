@@ -1215,3 +1215,138 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
     Ok(done)
 }
+
+/// What [`verify`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Verified {
+    pub checked: Checked,
+    /// Whole on the node: name, object, generation, bytes.
+    pub whole: Vec<(String, u32, u64, u64)>,
+    /// Not whole, or not opened, and why.
+    pub refused: Vec<(u32, String)>,
+    /// Of the whole: files whose bytes are the ones this state stored or fetched at that generation.
+    pub matched: usize,
+    /// Of the whole: files this state stored or fetched at that generation with other bytes. After a restore a
+    /// generation's number can be used again, so this is a finding for the owner, not proof of a fault.
+    pub differs: Vec<String>,
+    /// Bytes fetched, in the clear.
+    pub bytes: u64,
+    /// Objects the index holds, of which a sample was checked (all of them without one).
+    pub of: usize,
+}
+
+/// Fetch every object the index holds and check it as `pull` does, writing nothing: every chunk opens as the
+/// chunk it was stored as, the chunks are as many as the manifest names, and the bytes are as many as it says.
+/// With `only`, the one file of that name. With `sample`, that many objects drawn at random and no more: a
+/// check a large store can afford every day, which finds a fault in one object only with the chance of drawing it.
+///
+/// - It says what the node holds **now**. It is the owner's check that a backup can still be read, and it
+///   costs a download of everything checked.
+/// - An object under a key this device does not hold is refused, not passed.
+/// - It changes the index (the listing is taken first, as every command does) and nothing else.
+pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, sample: Option<(usize, &mut dyn EntropySource)>) -> Result<Verified, String> {
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    let findings = refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    members::keep_up(shell, cfg, &mut client, &mut index)?;
+    let epochs = keys(cfg.state)?;
+    let (stored, fetched) = (open_table(cfg.state, "table")?, open_table(cfg.state, "fetched")?);
+    let mut done = Verified::default();
+    let mut msg = vec![0u8; MSG_MAX];
+    let mut chunk: Vec<u8> = vec![];
+    let mut order: Vec<(u32, u64)> = index.known().iter().copied().filter(|k| k.0 < members::RESERVED).collect();
+    done.of = order.len();
+    if let (Some((count, entropy)), None) = (sample, only) {
+        // The first `count` places of a shuffle, then in the index's order again.
+        let count = count.min(order.len());
+        for i in 0..count {
+            let mut r = [0u8; 8];
+            entropy.fill(&mut r).map_err(|_| "no random numbers")?;
+            let j = i + (u64::from_le_bytes(r) % (order.len() - i) as u64) as usize;
+            order.swap(i, j);
+        }
+        order.truncate(count);
+        order.sort_unstable();
+    }
+    let mut seen = false;
+    for (object, held) in order {
+        // With `only`, the record alone first: an object of another name, or one that does not open, is passed over.
+        if let Some(name) = only {
+            if !chunks_of(shell, cfg, &mut client, &epochs, object, held, None, 0, 0).is_ok_and(|got| got.2 == name) {
+                continue;
+            }
+        }
+        let mut hash = Sha256::new();
+        let mut download = Download::new(client, object, cfg.window).at_least(held);
+        let mut state: Option<(Opening, String, u64, u64)> = None;
+        let (mut read, mut tries) = (0u64, 0);
+        chunk.clear();
+        let result: Result<(), String> = loop {
+            let s = match download.next(&mut msg) {
+                Ok(Some(s)) => s,
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(why("not read", e)),
+            };
+            let (message, total) = ask(shell, &msg[..s.msg], &[])?;
+            let (answer, data) = shell.answer[..total].split_at(message);
+            match download.answer(answer, data) {
+                Ok(Got::Info { generation, manifest, .. }) => {
+                    let mut sealed = manifest.to_vec();
+                    let place = Place { namespace: cfg.namespace, object, generation };
+                    let Some(namespace_key) = hsp_client::seal::epoch_of(&sealed).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                    let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut sealed) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
+                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                    state = Some((opening, name.to_string(), generation, len));
+                }
+                Ok(Got::Part { index: i, last, .. }) => {
+                    chunk.extend_from_slice(data);
+                    if last {
+                        let Some((opening, ..)) = state.as_mut() else { break Err("a chunk before the record".into()) };
+                        let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
+                        hash.update(plain);
+                        read += plain.len() as u64;
+                        chunk.clear();
+                    }
+                }
+                Err(e) if again(&e, &mut tries) => {}
+                Err(hsp_client::Error::Changed) => break Err("it was stored again while it was read: run again".into()),
+                Err(hsp_client::Error::Stale { known, answered }) => break Err(format!("the node answers generation {answered}, and this device holds {known}: an older version")),
+                Err(e) => break Err(why("not read", e)),
+            }
+        };
+        client = download.client();
+        let whole = result.and_then(|()| {
+            let (opening, name, generation, len) = state.ok_or("no record")?;
+            opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
+            if read != len {
+                return Err(format!("{read} bytes, and its manifest says {len}"));
+            }
+            Ok((name, object, generation, len))
+        });
+        match whole {
+            Ok(f) => {
+                seen = true;
+                let sha: [u8; 32] = hash.finalize().into();
+                // Both tables may hold the name; a row counts only for this object at this generation.
+                let rows: Vec<&Row> = [&stored, &fetched].iter().filter_map(|t| t.get(&f.0)).filter(|r| r.object == object && r.generation == f.2).collect();
+                if rows.iter().any(|r| r.sha != sha) {
+                    done.differs.push(f.0.clone());
+                } else if !rows.is_empty() {
+                    done.matched += 1;
+                }
+                done.bytes += f.3;
+                done.whole.push(f);
+            }
+            Err(e) => done.refused.push((object, e)),
+        }
+    }
+    if let Some(name) = only {
+        if !seen && done.refused.is_empty() {
+            return Err(format!("no object this device can open is the file {name}"));
+        }
+    }
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
+    Ok(done)
+}

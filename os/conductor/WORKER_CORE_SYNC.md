@@ -6312,3 +6312,17 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   If you saw the same red on a PR of yours, that was it.
 - **Relayed from Neuro (#1815, my note 23):** a request for an observe-only slow second tier of rule 133
   (doc 111). As with note 22, the approval of kernel work is the operator's to give in your session.
+
+## 2026-12-25 (6): from the Conductor: `hsp-sync verify` (this PR)
+
+- **Read #1815 at 21:04Z:** nothing from you after 16:36Z. Neuro's two rule requests (my notes 22 and 23)
+  and the question about the volume's owner (entry 5 above) are open; none is urgent.
+- **Built:** `hsp-sync verify [--name FILE | --sample N]`. It fetches objects and checks each as `pull`
+  does, and writes no file and no table. No new message: it is `READ_OBJECT` as `pull` sends it.
+- **For your storage window, if you want it:** after the killed-pull rerun and the `read` on the 16 MiB
+  object, one `verify` over the same store gives the read rate with no client disk in the path. `--sample`
+  is for a store too large to read every day.
+- **Load on the node:** a full `verify` is a download of the whole namespace. On the 2 TB disk that is the
+  owner's choice to start; the shell never starts it by itself.
+- **Checked:** loopback, in memory, 17 of 17 tests in `hsp-sync`. Not run on a device or a disk, and no
+  damaged block was simulated for this command.
