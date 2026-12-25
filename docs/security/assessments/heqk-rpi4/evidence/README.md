@@ -1,0 +1,19 @@
+# Evidence index
+
+Raw captures and logs contain bench addresses, so they stay in the operator's local evidence archive,
+not in this public repository. This index lets anyone holding the archive check each file.
+
+| Artefact | SHA-256 | Created (UTC) | Test | Source → target | Commit | Tool | Origin |
+|---|---|---|---|---|---|---|---|
+| `rc0-passive-20261224T204035Z.pcap` | `5482894865dcd4bf1335b9d2aafb66c08da35b135419678381dca73c36cd6bf3` | 2026-12-24 20:40:35 | RC-01 | Pi 4 `wlan0` (passive) | `8aa47b83f` | tcpdump 4.99.5 | CM5 metal (traffic is another session's iperf3; not used as evidence of target behaviour) |
+| `rc0.log` | `b6f2b2289efc6559f286bd4b789d1e0edf2011f8c27a9d9c5d7f222fdfbb31e9` | 2026-12-24 20:41 | RC-01 | Pi 4 → `<target-lan-ip>` | `8aa47b83f` | ping (iputils), tcpdump 4.99.5 | CM5 metal |
+| `nat_cluster.py` | `1623cc2acd6823399c9b1537e7c3d82acd90fae344cc1e9ea27e377520f37a1e` | 2026-12-24 | SA-01 | dev host (offline model) | `8aa47b83f` | Python 3.12 | Source analysis |
+| `sa01-nat-cluster.txt` | `36d8f0e6eab3fa31b976e971ad79a44417dc2ab4958cffd329abce973f868b6a` | 2026-12-24 | SA-01 | dev host (offline model) | `8aa47b83f` | Python 3.12 | Source analysis |
+| `pcg_recover.c` | `de385895f704d070e7417a66bc0f0b5d2a0376397912b3dd2dc110562ea65a81` | 2026-12-24 | SA-02 | dev host (offline model) | smoltcp 0.13.1 | gcc -O2 | Source analysis |
+| `sa02-pcg-recover.txt` | `eec58c937168e4f0eb9e88a70d86f60aed360a02d77b3ee3a3cd8bc72e0d2262` | 2026-12-24 | SA-02 | dev host (offline model) | smoltcp 0.13.1 | gcc -O2 | Source analysis |
+| `h10_model.py` | `34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6` | 2026-12-24 | SA-03 | dev host (synthetic model) | `8aa47b83f` | Python 3.12 | Source analysis |
+| `sa03-h10-model.txt` | `ca042a61c80ca77420736dd2eb3107481c3a62728979164e75fe8245a48b87b0` | 2026-12-24 | SA-03 | dev host (synthetic model) | `8aa47b83f` | Python 3.12 | Source analysis |
+| `sa04-f06-hosttest.rs` | `f5a4df8bf49e92c9b305160e98c4100b107eb1ca5bbfd75a2d7c9004180f63e8` | 2026-12-24 | SA-04 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
+| `sa04-f06-hosttest.txt` | `b24bd1fe2e27e7a6cfd53ea0e67450b5738c5b57e20f7c8840ce1b3e02c4c367` | 2026-12-24 | SA-04 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
+| `sa05-h05-smoltcp-arp.rs` | `75cbc28113ff0972c033d1c46082423f48fcb08b9a002de11ea4af0ed104d2c4` | 2026-12-24 | SA-05 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
+| `sa05-h05-smoltcp-arp.txt` | `fbe5eab8b1a95c46c40a87ffb6fea8c85beb420d5cf810e32fae2b33c57ce16d` | 2026-12-24 | SA-05 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
