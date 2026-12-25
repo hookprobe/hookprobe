@@ -14,6 +14,7 @@
 //! | [`Candidate::ContinuingEmitter`] | The firings of one rule with matching settings, window after window, are one transmitter that stayed on air | Those firings |
 //! | [`Candidate::BroadcastWithControlLink`] | A location broadcast and an ExpressLRS control link that overlap in time belong to one flight | The link's firings and the broadcast's sightings |
 //! | [`Candidate::ControlLinkWithoutBroadcast`] | An ExpressLRS control link has been on air for some time and no location broadcast was received | The link's firings, and the absence of any broadcast |
+//! | [`Candidate::ControlLinkWithSteadyEmitter`] | An ExpressLRS control link and a steady emitter that was seen to come on air have been on air together for some time, and are two links of one system | The link's firings and the steady emitter's |
 //!
 //! ## What a hypothesis is not
 //!
@@ -34,17 +35,30 @@
 //!   today), the aircraft may be out of range of the broadcast but not of the link, or
 //!   the transmitter may not be one that broadcasts at all.
 //!
-//! Only an ExpressLRS detection counts as a control link for the last two hypotheses. An
-//! unknown frequency hopper does not: that rule also matches Bluetooth.
+//! - **A steady emitter beside a control link is not a video link.** The steady rule
+//!   matches every transmitter that never pauses, and two transmitters on air together
+//!   are, most of the time, unrelated. Two things keep the fourth hypothesis from pairing
+//!   a link with the band's permanent background: the steady emitter must have been seen
+//!   to come on air (an emitter that was there when watching began never qualifies), and
+//!   the two must overlap for some time. Its confidence is the lowest of the four, and
+//!   lower still when the two did not come on air close together or when there is more
+//!   than one candidate. Nothing is read from either signal: the pairing rests on times.
+//!
+//! Only an ExpressLRS detection counts as a control link for the last three hypotheses.
+//! An unknown frequency hopper does not: that rule also matches Bluetooth.
+//!
+//! The correlator learns when watching began from the first thing it is told, so the
+//! caller should [`tick`](Correlator::tick) it from the start, not only once something is
+//! on air.
 //!
 //! **Tested on synthetic detections only.** `no_std`, no heap, integer arithmetic only.
 
 use rf_evidence::{RuleRef, Source};
-use spectrum_ingest::Detection;
+use spectrum_ingest::{Detection, SteadyDetection};
 
 /// The method every hypothesis names, as the schema requires.
 pub const METHOD_NAME: &str = "rf-correlate";
-pub const METHOD_VERSION: u16 = 1;
+pub const METHOD_VERSION: u16 = 2;
 /// The class of every record this crate could give rise to (ADR 0089 D2).
 pub const EVIDENCE_CLASS: &str = "Inferred";
 
@@ -52,6 +66,7 @@ pub const EVIDENCE_CLASS: &str = "Inferred";
 pub const MAX_CONTINUING: u8 = 60;
 pub const MAX_WITH_BROADCAST: u8 = 30;
 pub const MAX_WITHOUT_BROADCAST: u8 = 25;
+pub const MAX_WITH_STEADY: u8 = 20;
 
 /// Thresholds. All are heuristics.
 #[derive(Debug, Clone, Copy)]
@@ -70,6 +85,13 @@ pub struct Config {
     pub no_broadcast_after_us: u64,
     /// How far two packet intervals may differ and still match, microseconds.
     pub interval_tol_us: u32,
+    /// A steady emitter first seen less than this after watching began may have been on
+    /// air before it, so it was not seen to come on air, microseconds. It must be longer
+    /// than one window of the steady detector.
+    pub onset_guard_us: u64,
+    /// A link and a steady emitter that came on air within this of each other came on
+    /// air together, microseconds.
+    pub onset_tol_us: u64,
 }
 
 impl Default for Config {
@@ -82,6 +104,8 @@ impl Default for Config {
             min_overlap_us: 2_000_000,
             no_broadcast_after_us: 10_000_000,
             interval_tol_us: 50,
+            onset_guard_us: 1_000_000,
+            onset_tol_us: 3_000_000,
         }
     }
 }
@@ -92,6 +116,7 @@ pub enum Candidate {
     ContinuingEmitter,
     BroadcastWithControlLink,
     ControlLinkWithoutBroadcast,
+    ControlLinkWithSteadyEmitter,
 }
 
 /// An explanation the hypothesis could not rule out.
@@ -118,6 +143,7 @@ impl Candidate {
             Candidate::ControlLinkWithoutBroadcast => {
                 &[Alternative::BroadcastNotReceivedHere, Alternative::NoBroadcastToReceive, Alternative::AnotherSignalThatMatchesTheRule]
             }
+            Candidate::ControlLinkWithSteadyEmitter => &[Alternative::UnrelatedTransmitters, Alternative::AnotherSignalThatMatchesTheRule],
         }
     }
 
@@ -127,6 +153,7 @@ impl Candidate {
             Candidate::ContinuingEmitter => MAX_CONTINUING,
             Candidate::BroadcastWithControlLink => MAX_WITH_BROADCAST,
             Candidate::ControlLinkWithoutBroadcast => MAX_WITHOUT_BROADCAST,
+            Candidate::ControlLinkWithSteadyEmitter => MAX_WITH_STEADY,
         }
     }
 }
@@ -143,7 +170,8 @@ pub struct Support {
     pub last_seen_us: u64,
     /// Windows the rule fired in, or broadcast frames heard.
     pub sightings: u32,
-    /// The first and last window the rule fired in (both 0 for a broadcast).
+    /// The first and last window the rule fired in (both 0 for a broadcast and for a
+    /// steady emitter, whose windows are its detector's own).
     pub first_window: u32,
     pub last_window: u32,
 }
@@ -157,6 +185,9 @@ pub struct Hypothesis {
     pub emitter: Support,
     /// The broadcast it rests on, for [`Candidate::BroadcastWithControlLink`].
     pub broadcast: Option<Support>,
+    /// The steady emitter it rests on, for [`Candidate::ControlLinkWithSteadyEmitter`].
+    /// Its `first_seen_us` is when its span was first measured, not when its rule fired.
+    pub steady: Option<Support>,
     /// The most firings with these settings seen in a single window. Above 1, the
     /// "several emitters" alternative has direct support.
     pub concurrent: u8,
@@ -183,6 +214,7 @@ impl Hypothesis {
 enum Kind {
     Emitter { rule: RuleRef, interval_us: u32, hop_interval: u8, low_hz: u64, high_hz: u64 },
     Broadcast { handle: u16 },
+    Steady { rule: RuleRef, low_hz: u64, high_hz: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -208,7 +240,7 @@ struct Activity {
 impl Activity {
     fn support(&self) -> Support {
         let (rule, handle) = match self.kind {
-            Kind::Emitter { rule, .. } => (Some(rule), None),
+            Kind::Emitter { rule, .. } | Kind::Steady { rule, .. } => (Some(rule), None),
             Kind::Broadcast { handle } => (None, Some(handle)),
         };
         Support {
@@ -226,6 +258,28 @@ impl Activity {
     fn is_broadcast(&self) -> bool {
         matches!(self.kind, Kind::Broadcast { .. })
     }
+
+    fn is_steady(&self) -> bool {
+        matches!(self.kind, Kind::Steady { .. })
+    }
+
+    const fn fresh(source: Source, kind: Kind, first_us: u64, last_us: u64) -> Self {
+        Activity {
+            source,
+            kind,
+            first_us,
+            last_us,
+            sightings: 1,
+            first_window: 0,
+            last_window: 0,
+            concurrent_now: 0,
+            concurrent_max: 0,
+            continuing_reported: false,
+            without_broadcast_reported: false,
+            heard_a_broadcast: false,
+            paired: 0,
+        }
+    }
 }
 
 /// The correlator, following at most `A` activities at once (`A` up to 32).
@@ -233,12 +287,14 @@ pub struct Correlator<const A: usize> {
     cfg: Config,
     acts: [Option<Activity>; A],
     dropped: u32,
+    /// The earliest time anything told to this correlator spoke of.
+    since_us: Option<u64>,
 }
 
 impl<const A: usize> Correlator<A> {
     /// `None` if `A` is zero or above 32.
     pub fn new(cfg: Config) -> Option<Self> {
-        (A >= 1 && A <= 32).then_some(Correlator { cfg, acts: [None; A], dropped: 0 })
+        (A >= 1 && A <= 32).then_some(Correlator { cfg, acts: [None; A], dropped: 0, since_us: None })
     }
 
     /// Activities being followed now.
@@ -256,10 +312,54 @@ impl<const A: usize> Correlator<A> {
         self.acts.iter().flatten().map(Activity::support)
     }
 
+    /// When watching began, as far as this correlator was told: the earliest time any
+    /// input spoke of.
+    pub fn watching_since(&self) -> Option<u64> {
+        self.since_us
+    }
+
+    fn told_of(&mut self, t_us: u64) {
+        self.since_us = Some(self.since_us.map_or(t_us, |s| core::cmp::min(s, t_us)));
+    }
+
+    /// The steady-emitter rule fired on a span. Evidence that describes no emitter, or
+    /// comes from another rule, is ignored. A span that stopped and came back is a new
+    /// activity: its detector gives it a new first sighting.
+    pub fn steady(&mut self, s: &SteadyDetection, mut sink: impl FnMut(Hypothesis)) {
+        let Some(em) = s.evidence.emitter else { return };
+        if s.evidence.source != Source::SteadyEmitter {
+            return;
+        }
+        let (first_us, now_us) = (s.found.first_seen_us, s.found.window_start_us);
+        self.told_of(first_us);
+        self.expire(now_us);
+        let same = |a: &Activity| match a.kind {
+            Kind::Steady { rule, low_hz, high_hz } => rule == em.rule && a.first_us == first_us && low_hz <= em.band_high_hz && em.band_low_hz <= high_hz,
+            _ => false,
+        };
+        match self.acts.iter_mut().flatten().find(|a| same(a)) {
+            Some(a) => {
+                a.sightings += 1;
+                a.last_us = core::cmp::max(a.last_us, now_us);
+                a.kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz };
+            }
+            None => {
+                let kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz };
+                if self.insert(Activity::fresh(Source::SteadyEmitter, kind, first_us, core::cmp::max(first_us, now_us))).is_none() {
+                    return;
+                }
+            }
+        }
+        for i in 0..A {
+            self.judge(i, now_us, &mut sink);
+        }
+    }
+
     /// A Layer-3 rule fired on a window. Evidence that describes no emitter is ignored.
     pub fn detection(&mut self, d: &Detection, mut sink: impl FnMut(Hypothesis)) {
         let Some(em) = d.evidence.emitter else { return };
         let end_us = d.window.start_us + d.window.length_us as u64;
+        self.told_of(d.window.start_us);
         self.expire(d.window.start_us);
 
         let tol = self.cfg.interval_tol_us;
@@ -272,7 +372,7 @@ impl<const A: usize> Correlator<A> {
                     && low_hz <= em.band_high_hz
                     && em.band_low_hz <= high_hz
             }
-            Kind::Broadcast { .. } => false,
+            Kind::Broadcast { .. } | Kind::Steady { .. } => false,
         };
         let slot = match self.acts.iter().position(|a| a.as_ref().is_some_and(same)) {
             Some(i) => {
@@ -331,6 +431,7 @@ impl<const A: usize> Correlator<A> {
         if !matches!(source, Source::RemoteId | Source::DjiDroneId) {
             return;
         }
+        self.told_of(t_us);
         self.expire(t_us);
         let same = |a: &Activity| a.source == source && matches!(a.kind, Kind::Broadcast { handle: h } if h == handle);
         match self.acts.iter_mut().flatten().find(|a| same(a)) {
@@ -366,6 +467,7 @@ impl<const A: usize> Correlator<A> {
 
     /// Time has passed with nothing new: drop what has stopped and judge what remains.
     pub fn tick(&mut self, now_us: u64, mut sink: impl FnMut(Hypothesis)) {
+        self.told_of(now_us);
         self.expire(now_us);
         for i in 0..A {
             self.judge(i, now_us, &mut sink);
@@ -401,15 +503,17 @@ impl<const A: usize> Correlator<A> {
     /// Form whatever hypotheses the emitter in slot `i` now supports.
     fn judge(&mut self, i: usize, now_us: u64, sink: &mut impl FnMut(Hypothesis)) {
         let Some(mut a) = self.acts[i] else { return };
-        if a.is_broadcast() || a.sightings < self.cfg.min_firings {
+        // a steady emitter is followed by its own detector and judged from the link's side
+        if a.is_broadcast() || a.is_steady() || a.sightings < self.cfg.min_firings {
             return;
         }
         let method = RuleRef { name: METHOD_NAME, version: METHOD_VERSION };
-        let hypothesis = |candidate: Candidate, a: &Activity, broadcast: Option<Support>, confidence: u8| Hypothesis {
+        let hypothesis = |candidate: Candidate, a: &Activity, other: Option<Support>, confidence: u8| Hypothesis {
             candidate,
             alternatives: candidate.alternatives(),
             emitter: a.support(),
-            broadcast,
+            broadcast: other.filter(|_| candidate == Candidate::BroadcastWithControlLink),
+            steady: other.filter(|_| candidate == Candidate::ControlLinkWithSteadyEmitter),
             concurrent: a.concurrent_max,
             confidence_pct: core::cmp::min(confidence, candidate.max_confidence()),
             method,
@@ -424,7 +528,7 @@ impl<const A: usize> Correlator<A> {
             sink(hypothesis(Candidate::ContinuingEmitter, &a, None, confidence));
         }
 
-        // the remaining two concern a control link, which only ExpressLRS is known to be
+        // the remaining three concern a control link, which only ExpressLRS is known to be
         if a.source == Source::ElrsSignature {
             let links = self.acts.iter().flatten().filter(|x| x.source == Source::ElrsSignature && x.sightings >= self.cfg.min_firings).count();
             let broadcasts = self.acts.iter().flatten().filter(|x| x.is_broadcast() && x.sightings >= self.cfg.min_broadcasts).count();
@@ -442,6 +546,21 @@ impl<const A: usize> Correlator<A> {
                     // one link and one broadcast is the clearest case; any more and the pairing is a guess
                     let confidence = if links == 1 && broadcasts == 1 { 20 } else { 10 };
                     sink(hypothesis(Candidate::BroadcastWithControlLink, &a, Some(b.support()), confidence));
+                }
+            }
+            // a steady emitter that was seen to come on air, on air together with the link
+            let came_on_air = |x: &Activity| x.is_steady() && self.since_us.is_some_and(|s| x.first_us >= s.saturating_add(self.cfg.onset_guard_us));
+            let steadies = self.acts.iter().flatten().filter(|x| came_on_air(x)).count();
+            for (j, b) in self.acts.iter().enumerate() {
+                let Some(b) = b else { continue };
+                let overlap = core::cmp::min(a.last_us, b.last_us).saturating_sub(core::cmp::max(a.first_us, b.first_us));
+                if came_on_air(b) && overlap >= self.cfg.min_overlap_us && a.paired & (1 << j) == 0 {
+                    a.paired |= 1 << j;
+                    // together is more than merely overlapping; more than one candidate and it is a guess
+                    let together = a.first_us.abs_diff(b.first_us) <= self.cfg.onset_tol_us;
+                    let base = if together { 20 } else { 10 };
+                    let confidence = if links == 1 && steadies == 1 { base } else { base / 2 };
+                    sink(hypothesis(Candidate::ControlLinkWithSteadyEmitter, &a, Some(b.support()), confidence));
                 }
             }
             if !a.without_broadcast_reported && !a.heard_a_broadcast && a.last_us - a.first_us >= self.cfg.no_broadcast_after_us {
@@ -517,7 +636,7 @@ mod tests {
         assert_eq!(got.len(), 1);
         let h = got[0];
         assert_eq!((h.candidate, h.confidence_pct, h.concurrent), (Candidate::ContinuingEmitter, 30, 1));
-        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 1 });
+        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 2 });
         assert!(h.alternatives.contains(&Alternative::SeveralEmittersWithTheSameSettings));
         assert_eq!(
             h.emitter,
@@ -653,6 +772,181 @@ mod tests {
         assert_eq!(got[0].emitter.rule, Some(RuleRef { name: "unknown-frequency-hopper", version: 1 }));
     }
 
+    /// The steady rule firing on a span first measured at `first_seen_us`, for the window
+    /// that starts at `window_start_us`.
+    fn steady_at(first_seen_us: u64, window_start_us: u64, centre_hz: u64) -> SteadyDetection {
+        let found = steady_detector::Steady {
+            window_start_us,
+            first_seen_us,
+            centre_hz,
+            width_hz: 6_000_000,
+            level_db10: 150,
+            duty_pct: 100,
+            steady_windows: 3 + ((window_start_us - first_seen_us) / WINDOW_US) as u16,
+            confidence: steady_detector::Confidence::Low,
+            plan: None,
+        };
+        let provenance = Provenance { sensor_id: 7, rx_time_us: window_start_us, time_uncertainty_us: 84 };
+        SteadyDetection { found, evidence: rf_evidence::from_steady(&found, provenance) }
+    }
+
+    /// Watching from 0. A link fires from window `link_from` on; a steady emitter first
+    /// measured at `steady_first` fires in every window from `steady_first` + 1.2 s on.
+    /// `windows` windows in all.
+    fn link_and_steady(c: &mut Correlator<8>, link_from: u32, steady_first: Option<u64>, windows: u32) -> Vec<Hypothesis> {
+        let mut got = Vec::new();
+        c.tick(0, |h| got.push(h));
+        for seq in 0..windows {
+            let start = seq as u64 * WINDOW_US;
+            if seq >= link_from {
+                got.extend(run(c, &elrs(seq, "ISM2G4", 4_000)));
+            }
+            if let Some(first) = steady_first {
+                if start >= first + 3 * WINDOW_US {
+                    c.steady(&steady_at(first, start, 5_800_000_000), |h| got.push(h));
+                }
+            }
+        }
+        got
+    }
+
+    #[test]
+    fn a_link_and_a_steady_emitter_that_come_on_air_together_are_proposed_as_one_system() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        // the link from 2.0 s, the steady emitter first measured at 2.4 s
+        let got = link_and_steady(&mut c, 5, Some(2_400_000), 20);
+        assert_eq!(c.watching_since(), Some(0));
+        let kinds: Vec<Candidate> = got.iter().map(|h| h.candidate).collect();
+        assert_eq!(kinds, [Candidate::ContinuingEmitter, Candidate::ControlLinkWithSteadyEmitter]);
+        let h = got[1];
+        assert_eq!((h.confidence_pct, h.broadcast, h.concurrent), (20, None, 1));
+        assert_eq!(h.emitter.source, Source::ElrsSignature);
+        let s = h.steady.unwrap();
+        assert_eq!((s.source, s.rule, s.handle), (Source::SteadyEmitter, Some(RuleRef { name: "steady-emitter", version: 1 }), None));
+        // it rests on when the span was first measured, not on when its rule fired
+        assert_eq!((s.first_seen_us, s.last_seen_us, s.sightings), (2_400_000, 4_400_000, 3));
+        // said as soon as the two had been on air together for two seconds, and once
+        assert_eq!(h.at_us, 4_400_000);
+        assert_eq!(h.alternatives, [Alternative::UnrelatedTransmitters, Alternative::AnotherSignalThatMatchesTheRule]);
+        assert!(!h.may_open_alert() && !h.establishes_identity());
+    }
+
+    #[test]
+    fn a_steady_emitter_that_was_there_when_watching_began_is_never_paired() {
+        // first measured in the very first window: it may have been on air for years
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let got = link_and_steady(&mut c, 5, Some(0), 20);
+        assert!(got.iter().all(|h| h.candidate != Candidate::ControlLinkWithSteadyEmitter), "{got:?}");
+        assert_eq!(c.live(), 2, "it is followed all the same");
+
+        // inside the guard: one window after watching began is still too soon to tell
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let got = link_and_steady(&mut c, 5, Some(800_000), 20);
+        assert!(got.iter().all(|h| h.candidate != Candidate::ControlLinkWithSteadyEmitter));
+
+        // and a correlator that was told nothing before the emitter cannot know either
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 10..30u32 {
+            let start = seq as u64 * WINDOW_US;
+            c.steady(&steady_at(4_000_000, start, 5_800_000_000), |h| got.push(h));
+            got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+        }
+        assert_eq!(c.watching_since(), Some(4_000_000));
+        assert!(got.iter().all(|h| h.candidate != Candidate::ControlLinkWithSteadyEmitter));
+    }
+
+    #[test]
+    fn a_steady_emitter_that_comes_on_air_long_after_the_link_is_paired_with_less_confidence() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        // the link from 2.0 s, the steady emitter from 8.0 s: six seconds apart
+        let got = link_and_steady(&mut c, 5, Some(8_000_000), 30);
+        let pairs: Vec<&Hypothesis> = got.iter().filter(|h| h.candidate == Candidate::ControlLinkWithSteadyEmitter).collect();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!((pairs[0].confidence_pct, pairs[0].at_us), (10, 10_000_000));
+    }
+
+    #[test]
+    fn with_two_steady_emitters_the_pairing_is_a_guess_and_says_so() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        c.tick(0, |_| {});
+        for seq in 5..20u32 {
+            let start = seq as u64 * WINDOW_US;
+            got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+            if seq >= 9 {
+                c.steady(&steady_at(2_400_000, start, 5_800_000_000), |h| got.push(h));
+                c.steady(&steady_at(2_400_000, start, 5_840_000_000), |h| got.push(h));
+            }
+        }
+        let pairs: Vec<&Hypothesis> = got.iter().filter(|h| h.candidate == Candidate::ControlLinkWithSteadyEmitter).collect();
+        assert_eq!(pairs.len(), 2, "one per steady emitter, each said once");
+        assert!(pairs.iter().all(|h| h.confidence_pct == 10));
+        assert_eq!(c.live(), 3, "two spans in different places are two activities");
+    }
+
+    #[test]
+    fn a_steady_emitter_alone_or_beside_an_unknown_hopper_forms_no_hypothesis_of_its_own() {
+        // alone: its own detector follows it, so there is nothing for this stage to add
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        c.tick(0, |_| {});
+        for seq in 9..40u32 {
+            c.steady(&steady_at(2_400_000, seq as u64 * WINDOW_US, 5_800_000_000), |h| got.push(h));
+        }
+        assert!(got.is_empty(), "{got:?}");
+        assert_eq!(c.activities().next().unwrap().sightings, 31);
+
+        // beside a hopper of unknown protocol: that rule also matches Bluetooth
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        c.tick(0, |_| {});
+        for seq in 5..40u32 {
+            got.extend(run(&mut c, &unknown(seq)));
+            if seq >= 9 {
+                c.steady(&steady_at(2_400_000, seq as u64 * WINDOW_US, 5_800_000_000), |h| got.push(h));
+            }
+        }
+        assert_eq!(got.iter().map(|h| h.candidate).collect::<Vec<_>>(), [Candidate::ContinuingEmitter]);
+    }
+
+    #[test]
+    fn a_steady_emitter_that_stops_and_returns_is_a_new_activity_and_may_be_paired_again() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        c.tick(0, |_| {});
+        for seq in 5..60u32 {
+            let start = seq as u64 * WINDOW_US;
+            got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+            // on air from 2.4 s to 8 s, then again from 14 s: its detector starts it afresh
+            if (9..20).contains(&seq) {
+                c.steady(&steady_at(2_400_000, start, 5_800_000_000), |h| got.push(h));
+            }
+            if seq >= 38 {
+                c.steady(&steady_at(14_000_000, start, 5_800_000_000), |h| got.push(h));
+            }
+            if seq == 30 {
+                assert_eq!(c.live(), 1, "the first run has been dropped");
+            }
+        }
+        let pairs: Vec<&Hypothesis> = got.iter().filter(|h| h.candidate == Candidate::ControlLinkWithSteadyEmitter).collect();
+        assert_eq!(pairs.len(), 2);
+        assert_eq!((pairs[0].steady.unwrap().first_seen_us, pairs[0].confidence_pct), (2_400_000, 20));
+        assert_eq!((pairs[1].steady.unwrap().first_seen_us, pairs[1].confidence_pct), (14_000_000, 10), "twelve seconds after the link");
+    }
+
+    #[test]
+    fn evidence_that_is_not_a_steady_emitter_is_not_taken_for_one() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut s = steady_at(2_400_000, 3_600_000, 5_800_000_000);
+        s.evidence.source = Source::UnknownHopper;
+        c.steady(&s, |_| panic!("nothing to say"));
+        let mut s = steady_at(2_400_000, 3_600_000, 5_800_000_000);
+        s.evidence.emitter = None;
+        c.steady(&s, |_| panic!("nothing to say"));
+        assert_eq!((c.live(), c.watching_since()), (0, None));
+    }
+
     #[test]
     fn tick_drops_what_has_stopped() {
         let mut c = Correlator::<8>::new(Config::default()).unwrap();
@@ -691,9 +985,13 @@ mod tests {
             if seq >= 30 {
                 c.broadcast(Source::RemoteId, 5, seq as u64 * WINDOW_US + 100_000, |h| got.push(h));
             }
+            if seq >= 13 {
+                c.steady(&steady_at(4_000_000, seq as u64 * WINDOW_US, 5_800_000_000), |h| got.push(h));
+            }
         }
         let has = |k| got.iter().any(|h| h.candidate == k);
         assert!(has(Candidate::ContinuingEmitter) && has(Candidate::BroadcastWithControlLink) && has(Candidate::ControlLinkWithoutBroadcast));
+        assert!(has(Candidate::ControlLinkWithSteadyEmitter));
         for h in &got {
             assert!(!h.may_open_alert() && !h.establishes_identity());
             assert!(h.confidence_pct <= h.candidate.max_confidence() && h.confidence_pct <= 60);

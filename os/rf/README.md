@@ -21,17 +21,17 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
-| [`rf-correlate/`](rf-correlate/) | all | Connects rule firings and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
+| [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 211 tests, on the host
+cargo test --workspace --release --locked      # 220 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 211 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 220 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -129,7 +129,11 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   nothing linking the firings; a reception event lags a sudden change by a window or more;
   a burst within the merge margin of a steady emitter, or under it, is not seen by the
   hopping path.
-- `rf-correlate`: confidences and thresholds are hand-chosen placeholders; two
+- `rf-correlate`: a steady emitter beside a control link is paired with it on times alone,
+  and most such pairs are unrelated transmitters; one that was on air when watching began
+  is never paired, so the caller must tick it from the start; a control transmitter is
+  often on well before its aircraft, so links of one system need not start together;
+  confidences and thresholds are hand-chosen placeholders; two
   transmitters with the same settings cannot be told apart; "no broadcast received" does
   not mean none was sent.
 - Floating point: the default build of every crate has none. The two decoders offer `f64`
