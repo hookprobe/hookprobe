@@ -1,6 +1,7 @@
 # 110: A program arriving over plain HTTP, the sign of a malware download (dev result and pre-registration, 2026-12-25)
 
-**Status: DEV DONE (§3, §4); held-out test PRE-REGISTERED (§6), not run.** No kernel change is asked for here.
+**Status: held-out test RUN 2026-12-25, PASS (§8): 25 of 25 HTTP downloads, 0 alerts in 1,053 home device-days.** Dev
+result in §3 and §4, pre-registration in §6. No kernel change is asked for here.
 
 **Operator's words** (2026-12-25, Neuro session): "continue training -- check your roadmap what do you have left to do?"
 No model training is open: the explainer's data work and G1 are closed (doc 108 §12). The next open row that needs no
@@ -75,9 +76,9 @@ was not looked at: the scanner drops every frame from the cut day on.
   connections are not 53 independent attacks.
 - The homes are smart devices only. A Linux computer or a router that fetches a bare program over HTTP would raise it.
 - The alert says a program arrived. It does not say it ran, or that it was harmful.
-- By doc 63 §2 a class is **covered** only with held-out evidence. Until §6 has run, the row stays a gap with a candidate.
+- By doc 63 §2 a class is **covered** only with held-out evidence. §8 has that evidence.
 
-## 6. Held-out test (pre-registered, not run)
+## 6. Held-out test (pre-registered; result in §8)
 
 **Data, none of it read for this question:**
 - **Attack:** the packet captures of IoT-23 **35-1** (3.5 GB) and **43-1** (5.9 GB). They are in the test split. Its
@@ -126,3 +127,31 @@ UNSW has none, and doc 30's M6 field study is where that would be measured.
 A request to HomePods for an observe-only rule. The bench web lens (`httplens::tap`) already sees the inbound reply frame
 and classifies it, and keeps only the class. The rule needs up to 20 bytes after the blank line, or the first 20 bytes of
 the next frame of that flow. No pattern engine, no stored content. The kernel is HomePods'; nothing here asks for the work.
+
+## 8. Held-out result (one run, 2026-12-25, 12:21:06Z to 12:23:06Z)
+
+Operator's words for the download: "ok continue", in answer to "that one is only waiting for your OK on the 9.4 GB
+download". intel-data re-hashed both captures, recorded the look and gave the go before the run. No crash, no rerun.
+Scripts and both readings of §6 were pushed first (`37b1bde81`). Output SHA-256 `e11584db…0365`.
+
+| Gate | Result | |
+|---|---|---|
+| **P3** at least 10 units | 25 (35-1: 11, 43-1: 14) | met |
+| **P1** at least 90% show `elf_http` | **25 of 25**; `out` hits only: 25 of 25 | **PASS** |
+| **P2** at most 0.14 alerts per device-day | **0** in 1,053 device-days, 371,127 replies; `out` only: 0 | **PASS** |
+
+**Overall: PASS.**
+
+- **Units that share addresses and ports:** 0.
+- **Labelled downloads that were not units, both missed:** one on port 23 (8 KB) and one on port 22 (121 KB). Neither
+  is HTTP. With dev, 4 of 82 labelled downloads did not use HTTP, and the sign saw none of them.
+- **The other signs** (no gate): `arch_name` fires in 43-1 only. `fetch_tool` fires in both, and on 11 home device-days,
+  all the same speaker as in §4. The rest: 0 at home.
+
+**What it does not show:**
+- The attack captures are the same lab's as the dev ones, one infected device each. 25 connections are two infections.
+  Another lab or newer malware is untested.
+- The UNSW second half is unseen for this rule only: docs 61 and 98 to 105 used it. The 27 devices are the same as in §4.
+- No home had a Linux computer. HTTPS, chunked replies, archives, FTP and TFTP stay unseen (§2).
+
+35-1 and 43-1 are now spent for this rule.
