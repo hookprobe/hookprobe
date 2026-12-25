@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "evidence-time"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Time for evidence records: an estimate of common time with a bound that widens until the clock is set again, and comparisons that use the bounds"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+rf-evidence = { path = "../rf-evidence" }
