@@ -8,6 +8,7 @@
 # bootfiles.bin). A host can also serve them with the bundled usbboot: `rpiboot -d OUT` (metal step M2, ADR 0070).
 #
 #   HEQK_KEYDIR=<keydir> os/kernel/flashstub/mkbootdir.sh OUT [SVN]
+#   (with development keys in the tree add HOOKPROBE_DEBUG_ACCESS=1: the boot-key gate refuses them in a release build)
 #
 # Nothing is written to any device here. The stub writes the eMMC only after the host's VERIFY passes and a WRITE
 # is sent (ADR 0070 D3); `verifyOnly` on the host side never sends one.
