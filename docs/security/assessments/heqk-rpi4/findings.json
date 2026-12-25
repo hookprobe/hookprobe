@@ -166,7 +166,8 @@
       "regression_test": "mcauth unit test: global budget exhausted by other sources, owner token still accepted; wrong tokens still throttled.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Waiting for the operator's choice of fix"
+      "status": "Waiting for the operator's choice of fix",
+      "impact_note": "Mission Control traffic from Wi-Fi passes client4's lease binding (source IP must be the sending MAC's lease), so the 60 failures need about 12 leased sources (about 12 associated stations or MACs). One Pi 4 radio cannot reproduce it live; the host test stands."
     },
     {
       "id": "HQ-RPI4-F07",

@@ -47,7 +47,7 @@ Runs outside 20:30–21:45Z, under `flock /run/user/1000/heqk-heavy.lock`.
 | AC-5 | Shield (N7) | A query with a compression pointer in the question, and one IP-fragmented query, for a blocked test name | 1 each | Answered as blocked, or recorded as fail-open |
 | AC-6 | F-01 | Kernel session only, from its own console log after the reflash: the boot loader's mailbox proxy refuses a multi-tag request and serves the kernel's normal requests (clock, RTC, throttled) | none from the Pi 4 | Normal boot; proxy refusals counted only for bad shapes |
 | AC-7 | F-12 | Needs a second test station (the Pi 4 has one radio). From station A send one ARP request for `<target-lan-ip>` with station B's leased IP as sender; then load Mission Control on B | 1 ARP | B unaffected once the F-12 fix lands; today expected FAIL |
-| AC-8 | F-06 | Operator present, at a time of their choosing: 60 wrong logins from 12 source addresses of the Pi 4 (secondary IPs on `wlan0`) in one minute, then the owner's correct login from a 13th | 61 requests in 60 s | Today expected Throttled (FAIL); re-run after the operator's chosen fix |
+| AC-8 | F-06 | Not feasible from the Pi 4: a single Wi-Fi association holds one lease, and client4 drops sources that are not the MAC's lease, so 12 distinct sources would need about 12 stations. F-06 stays confirmed by the host test (SA-04) | — | NOT TESTED (by design) |
 
 **Not proposed:** NAT flooding (F-05) and login lockout (F-06) on metal. Both are exhaustion tests and
 stay in QEMU unless the operator explicitly asks for them.
