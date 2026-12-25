@@ -516,8 +516,12 @@ the kernel's side.
   Amendment A2's 1,152 KiB.
 - **Not built, HomePods':** the owner's route that sends `CMD_LABEL` (and only it), the places that send
   `CMD_OUTCOME`, the ids for detections and incidents, and the route Mission Control reads.
-- **Not built, open:** keeping the record across a restart (D5: the skeleton on the data volume), and the
-  export the owner starts. Until the first exists a restart of the server forgets the labels.
+- **Across a restart, the server's half is built (2026-12-25, wire format 0.9, host only):**
+  `CMD_LABELS_LOAD` puts back records read with `CMD_LABELS`. Each passes the same closed lists again, and
+  loading is accepted only before the first label or outcome of a run, so it cannot put an old label over
+  what the owner has said since. **Not built, HomePods':** storing the 8 KiB where nothing else can write
+  and loading it at start. Until then a restart of the server forgets the labels.
+- **Not built, open:** the export the owner starts.
 - **Not built, Mission Control:** the control an owner uses. Five reasons and three verdicts; no text box.
 
 ## Amendment A4 — detections stay in the kernel; the graph answers one question about them (proposed 2026-12-25)

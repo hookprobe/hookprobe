@@ -270,6 +270,60 @@ fn said_and_joined_names_are_two_edges_with_two_classes() {
     assert!(s.tab.edges().filter(|e| e.kind != Kind::Answered).all(|e| e.class == CLASS_OBSERVED));
 }
 
+/// The learning record comes back after a restart, and loading cannot rewrite what the owner said since.
+#[test]
+fn the_learning_record_is_put_back_after_a_restart() {
+    static A: Mutex<Small> = Mutex::new(Server::zeroed());
+    static B: Mutex<Small> = Mutex::new(Server::zeroed());
+    let (mut ga, mut gb) = (A.lock().unwrap(), B.lock().unwrap());
+    let (a, b) = (&mut *ga, &mut *gb);
+    let read = |s: &mut Small| {
+        let (st, o) = cmd(s, CMD_LABELS, &0u32.to_le_bytes());
+        assert_eq!(st, ST_OK);
+        (o[..LABELS_HDR].to_vec(), o[LABELS_HDR..].chunks(LABEL_REC).map(|r| r.to_vec()).collect::<Vec<_>>())
+    };
+    for i in 1..=40u64 {
+        assert_eq!(cmd(a, CMD_LABEL, &encode_label(1 + (i % 3) as u8, i, 1 + (i % 3) as u8, 1 + (i % 5) as u8, 100 + i as u32)).0, ST_OK);
+        assert_eq!(cmd(a, CMD_OUTCOME, &encode_outcome(2 + (i % 3) as u8, i, 200 + i as u32)).0, ST_OK);
+    }
+    let (_, recs) = read(a);
+    assert_eq!(recs.len(), 80);
+    // what the kernel would store: the first 16 bytes of each record. A new server takes them back.
+    let saved: Vec<u8> = recs.iter().flat_map(|r| r[..LABEL_IN].to_vec()).collect();
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &saved[..40 * LABEL_IN]).0, ST_OK); // in two parts
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &saved[40 * LABEL_IN..]).0, ST_OK);
+    let (hb, rb) = read(b);
+    assert_eq!((rb, &hb[..4], &hb[8..20]), (recs, &80u32.to_le_bytes()[..], &[0u8; 12][..])); // the same records and classes; nothing counted
+    // loading the same again changes nothing and is not a relabel
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &saved).0, ST_OK);
+    assert_eq!(read(b).0[8..12], [0; 4]);
+    // a saved record that is off the lists is refused; the good ones beside it are kept
+    let mut bad = saved[..3 * LABEL_IN].to_vec();
+    bad[LABEL_IN + 13] = 9; // what
+    bad[2 * LABEL_IN + 15] = 77; // a reason on a record that may be an outcome or a label: off both lists
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &bad).0, ST_BAD_INPUT);
+    assert_eq!(u32::from_le_bytes(read(b).0[16..20].try_into().unwrap()), 2);
+    // an outcome dressed as a label's verdict, a label with kind 0
+    let mut o = encode_outcome(W_HELD, 5, 1);
+    let mut r = [0u8; LABEL_IN];
+    r[..8].copy_from_slice(&5u64.to_le_bytes());
+    r[12..16].copy_from_slice(&[T_DETECTION, W_HELD, V_RIGHT, 0]);
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &r).0, ST_BAD_INPUT);
+    r[12..16].copy_from_slice(&[0, W_LABEL, V_RIGHT, R_OTHER]);
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &r).0, ST_BAD_INPUT);
+    o[0] = W_HELD;
+    // once the owner or the kernel has written in this run, loading is over
+    assert_eq!(cmd(b, CMD_LABEL, &encode_label(T_DETECTION, 1, V_WRONG, R_OWN_DEVICE, 900)).0, ST_OK);
+    let before = read(b).1;
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &saved).0, ST_BAD_INPUT);
+    assert_eq!(read(b).1, before, "a load after a label must not put the old label back");
+    assert_eq!(cmd(b, CMD_OUTCOME, &o).0, ST_OK);
+    // a reset opens it again
+    assert_eq!(cmd(b, CMD_RESET, &[]).0, ST_OK);
+    assert_eq!(cmd(b, CMD_LABELS_LOAD, &saved).0, ST_OK);
+    assert_eq!(read(b).1.len(), 80);
+}
+
 /// The incident view's question: what is known about this device and this address.
 #[test]
 fn explain_gives_the_part_of_the_walk_that_concerns_one_address() {
@@ -512,7 +566,8 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     }
     assert_eq!(cmd(s, 0, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[]).0, ST_OK); // an empty batch, as CMD_EVENTS
-    assert_eq!(cmd(s, 13, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, 14, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, CMD_LABELS_LOAD, &[0; 3]).0, ST_BAD_INPUT);
     for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS, CMD_EXPLAIN] {
         assert_eq!(cmd(s, c, &[0; 3]), (ST_BAD_INPUT, vec![]), "command {c}");
     }

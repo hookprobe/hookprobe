@@ -24,6 +24,13 @@
 //!   the two-hop walk from the device (`GraphTab::walk`), from record `skip` on, as many as fit. `next` is
 //!   the `skip` of the following call; the walk is complete when `next == total`. Pages are only consistent
 //!   with each other if no event or sweep runs between them.
+//! - `CMD_LABELS_LOAD` IN = n x 16-byte records, each the first 16 bytes of a `CMD_LABELS` record. Puts the
+//!   learning record back after a restart. **Accepted only before the first `CMD_LABEL` or `CMD_OUTCOME`
+//!   since the server started or was reset**; after that it is refused whole, so it cannot be used to
+//!   rewrite what the owner said in this run. Each record passes the same closed lists as when it was
+//!   written; a bad one is skipped and counted, and the status is `ST_BAD_INPUT`. What is loaded is only as
+//!   trustworthy as the place the kernel kept it: the kernel must load only what it read from this server
+//!   and stored where nothing else can write.
 //! - `CMD_EXPLAIN` IN = `[dev u8][0; 3][skip u32][addr u64]`. OUT = `[total u32][next u32][others u32]` then
 //!   32-byte records as `CMD_WALK`: what the table holds about one device and one address
 //!   (`GraphTab::explain`), for the incident view. `others`: how many other devices hold a connection to
@@ -68,7 +75,7 @@ use crate::labeltab::{class_of, LabelTab, Rec};
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 8; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`
+pub const ABI_MINOR: u16 = 9; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`. 0.9: `CMD_LABELS_LOAD`
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -109,6 +116,7 @@ pub const CMD_LABEL: u32 = 9;
 pub const CMD_OUTCOME: u32 = 10;
 pub const CMD_LABELS: u32 = 11;
 pub const CMD_EXPLAIN: u32 = 12;
+pub const CMD_LABELS_LOAD: u32 = 13;
 /// Test only, handled by the shell: the server panics, so the kernel can show fault containment.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -314,6 +322,8 @@ pub struct Server<const E: usize, const N: usize> {
     /// The learning record (ADR 0089 D6). All-zero bytes are an empty one.
     pub labels: LabelTab,
     ready: bool,
+    /// A label or an outcome was written since the start or the last reset: loading is over.
+    labels_live: bool,
     events_ok: u32,
     events_bad: u32,
     batches_bad: u32,
@@ -326,7 +336,7 @@ pub struct Server<const E: usize, const N: usize> {
 
 impl<const E: usize, const N: usize> Server<E, N> {
     pub const fn zeroed() -> Self {
-        Server { tab: GraphTab::zeroed(), labels: LabelTab::zeroed(), ready: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0, events_refused: 0 }
+        Server { tab: GraphTab::zeroed(), labels: LabelTab::zeroed(), ready: false, labels_live: false, events_ok: 0, events_bad: 0, batches_bad: 0, sweeps: 0, last_ts: 0, resets: 0, answers_unused: 0, events_refused: 0 }
     }
 
     /// `inferred_only`: the writer holds only the `Inferred` capability (`CMD_EVENTS_INFERRED`).
@@ -492,7 +502,20 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 o[38..40].fill(0);
                 (ST_OK, INFO_LEN)
             }
+            CMD_LABELS_LOAD if !self.labels_live && inb.len().is_multiple_of(LABEL_IN) => {
+                let mut bad = false;
+                for r in inb.chunks_exact(LABEL_IN) {
+                    let rec = Rec { target: le64(r), ts: le32(&r[8..]), tkind: r[12], what: r[13], verdict: r[14], reason: r[15] };
+                    bad |= !self.labels.restore(rec);
+                }
+                (if bad { ST_BAD_INPUT } else { ST_OK }, 0)
+            }
+            CMD_LABELS_LOAD => {
+                self.labels.refused = self.labels.refused.wrapping_add(1);
+                (ST_BAD_INPUT, 0)
+            }
             CMD_LABEL if inb.len() == LABEL_IN => {
+                self.labels_live = true;
                 let ok = inb[3] == 0 && self.labels.label(inb[0], le64(&inb[8..]), inb[1], inb[2], le32(&inb[4..]));
                 if inb[3] != 0 {
                     self.labels.refused = self.labels.refused.wrapping_add(1);
@@ -500,6 +523,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 (if ok { ST_OK } else { ST_BAD_INPUT }, 0)
             }
             CMD_OUTCOME if inb.len() == LABEL_IN => {
+                self.labels_live = true;
                 let ok = inb[1..4] == [0; 3] && self.labels.outcome(inb[0], le64(&inb[8..]), le32(&inb[4..]));
                 if inb[1..4] != [0; 3] {
                     self.labels.refused = self.labels.refused.wrapping_add(1);
@@ -526,6 +550,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
             }
             CMD_RESET if inb.is_empty() => {
                 self.labels.clear();
+                self.labels_live = false;
                 self.tab.init(p);
                 self.resets = self.resets.wrapping_add(1);
                 (ST_OK, 0)
