@@ -1,0 +1,539 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+//! # rf-fuzz
+//!
+//! Checks for the code in this workspace that reads bytes an unknown sender chose: the
+//! Remote ID decoder, the readers that lift a Remote ID payload out of a Bluetooth
+//! report or a Wi-Fi frame, the ingest path behind them, and the DJI DroneID decoder.
+//!
+//! Each check takes any byte string, runs that code on it, and panics when something
+//! that must hold for every input does not. "It did not crash" is the least of them;
+//! the others are stated on each function. Nothing here is a parser of its own: where
+//! a check re-reads the input, it does so at the offsets the code under test documents,
+//! to see that what was handed back is what the input holds there.
+//!
+//! Two callers:
+//!
+//! - **A coverage-guided fuzzer.** `tools/fuzz/heqk-rf` has one libFuzzer target per
+//!   check, run by `tools/fuzz/run.sh`.
+//! - **This workspace's own tests** (`tests/checks.rs`), which run every seed, a fixed
+//!   number of mutations of each seed, and random bytes through the same checks, so a
+//!   change in `os/rf` is checked without the fuzzer.
+//!
+//! The seed corpus is not stored: `examples/seeds.rs` writes it, built from the fixed
+//! replay sequence of `rid-ingest` and from frames laid out here. **Every seed is made
+//! up.** None is a recording of a real controller, chip or aircraft.
+//!
+//! What a pass means: no input tried broke a stated property. It is not a proof, it
+//! says nothing about inputs not tried, and it says nothing about whether a real
+//! signal decodes correctly.
+//!
+//! `no_std`, no heap, no floating point. Not for a shipping image.
+
+use dji_droneid_decoder::DroneId;
+use remoteid_decoder::{
+    Auth, AuthAssembler, AuthPush, Error, Message, MessageType, AUTH_MAX_DATA, AUTH_MAX_PAGES, MESSAGE_SIZE,
+    PACK_MAX_MESSAGES,
+};
+use rf_evidence::{Confidence, GeoE7, PrivacyClass, Provenance, RfEvidence, Source, Stage};
+use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
+
+/// A check: any bytes in, a panic if a property does not hold.
+pub type Check = fn(&[u8]);
+
+/// Every check with the name of its fuzz target.
+pub const TARGETS: [(&str, Check); 4] =
+    [("rid_message", rid_message), ("rid_framing", rid_framing), ("rid_ingest", rid_ingest), ("dji_droneid", dji_droneid)];
+
+const SENSOR: u32 = 7;
+const UNCERTAINTY_US: u32 = 50;
+const PROV: Provenance = Provenance { sensor_id: SENSOR, rx_time_us: 1_000, time_uncertainty_us: UNCERTAINTY_US };
+
+/// Where `inner` starts in `outer`. Panics if `inner` is not a part of `outer`: a
+/// reader may only hand back bytes of the input it was given. `None` for an empty
+/// slice, which has no bytes to be anywhere.
+fn offset_in(outer: &[u8], inner: &[u8]) -> Option<usize> {
+    if inner.is_empty() {
+        return None;
+    }
+    let (o, i) = (outer.as_ptr() as usize, inner.as_ptr() as usize);
+    assert!(i >= o && i + inner.len() <= o + outer.len(), "a slice handed back lies outside the input");
+    Some(i - o)
+}
+
+fn on_globe(p: GeoE7) {
+    assert!((-900_000_000..=900_000_000).contains(&p.lat_e7), "latitude off the globe: {}", p.lat_e7);
+    assert!((-1_800_000_000..=1_800_000_000).contains(&p.lon_e7), "longitude off the globe: {}", p.lon_e7);
+    assert!((p.lat_e7, p.lon_e7) != (0, 0), "the null position was reported as a position");
+}
+
+fn pair_on_globe(p: Option<(i32, i32)>) {
+    if let Some((lat_e7, lon_e7)) = p {
+        on_globe(GeoE7 { lat_e7, lon_e7 });
+    }
+}
+
+/// What every record made from a location broadcast must be: an unverified claim, with
+/// something in it, positions on the globe, and identifiers that minimisation removes.
+fn evidence_is_a_claim(ev: &RfEvidence, source: Source) {
+    assert_eq!((ev.source, ev.stage, ev.confidence), (source, Stage::Observation, Confidence::Low));
+    assert!(!ev.integrity_verified, "nothing here verifies a signature");
+    assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity());
+    assert!(ev.emitter.is_none(), "a location broadcast is not a signal classification");
+    for p in [ev.drone_position, ev.operator_position, ev.home_position].into_iter().flatten() {
+        on_globe(p);
+    }
+    for id in [ev.aircraft_id, ev.operator_id].iter().flatten() {
+        assert!(!id.as_bytes().is_empty() && id.as_bytes().len() <= 20);
+    }
+    let personal =
+        ev.operator_position.is_some() || ev.home_position.is_some() || ev.aircraft_id.is_some() || ev.operator_id.is_some();
+    assert!(personal || ev.drone_position.is_some(), "a record with nothing in it was handed on");
+    assert_eq!(ev.privacy_class() == PrivacyClass::DeviceIdentifier, personal);
+    let min = ev.minimised();
+    assert_eq!(min.privacy_class(), PrivacyClass::PublicBroadcast);
+    assert_eq!((min.drone_position, min.provenance), (ev.drone_position, ev.provenance));
+}
+
+fn text_holds(text: &[u8], room: usize) {
+    assert!(text.len() <= room);
+    assert!(!text.contains(&0), "text runs past its terminator");
+    assert!(text.last() != Some(&b' '), "padding was left on the text");
+}
+
+/// What one decoded Remote ID message must satisfy, whatever bytes it came from.
+fn message_holds(m: &Message) {
+    match m {
+        Message::BasicId(b) => text_holds(b.uas_id_bytes(), remoteid_decoder::ID_SIZE),
+        Message::Location(l) => {
+            assert!(l.direction_deg().is_none_or(|d| d < 360));
+            pair_on_globe(l.position_e7());
+            assert!(l.speed_horizontal_cm_s() <= 255 * 75 + 6_375);
+            assert!((-6_400..=6_350).contains(&l.speed_vertical_cm_s()));
+            let _ = (l.altitude_baro_dm(), l.altitude_geo_dm(), l.height_dm(), l.timestamp_ds());
+        }
+        Message::System(s) => {
+            pair_on_globe(s.operator_position_e7());
+            let _ = (s.area_radius_m(), s.area_ceiling_dm(), s.area_floor_dm(), s.operator_altitude_geo_dm());
+        }
+        Message::OperatorId(o) => text_holds(o.operator_id_bytes(), remoteid_decoder::ID_SIZE),
+        Message::SelfId(s) => text_holds(s.description_bytes(), 23),
+        Message::Auth(a) => {
+            assert!((a.data_page as usize) < AUTH_MAX_PAGES);
+            let first = a.data_page == 0;
+            assert_eq!(a.auth_data_len, if first { 17 } else { 23 });
+            assert_eq!((a.last_page_index.is_some(), a.length.is_some(), a.timestamp.is_some()), (first, first, first));
+            assert!(a.auth_data[a.auth_data_len as usize..].iter().all(|&b| b == 0), "bytes after the page's data");
+        }
+        Message::MessagePack => {}
+    }
+    match rf_evidence::from_remote_id_message(m, PROV) {
+        Some(ev) => {
+            evidence_is_a_claim(&ev, Source::RemoteId);
+            assert_eq!(ev.provenance, PROV);
+        }
+        None => assert!(!matches!(m, Message::BasicId(b) if !b.uas_id_bytes().is_empty())),
+    }
+}
+
+/// Add one page to a set and check the set: a refused or repeated page changes nothing,
+/// and what the set says of itself agrees with what it hands out.
+fn auth_page_holds(set: &mut AuthAssembler, page: &Auth) {
+    let before = *set;
+    match set.push(page) {
+        Err(_) => assert!(*set == before, "a refused page changed the set"),
+        Ok(what) => {
+            if what == AuthPush::Duplicate {
+                assert!(*set == before, "a repeated page changed the set");
+            }
+            let s = set.status().expect("a page is held");
+            assert_eq!(s.auth_type, page.auth_type);
+            assert!((1..=AUTH_MAX_PAGES as u8).contains(&s.pages_received));
+            assert_eq!(s.complete, set.is_complete());
+            assert!(!set.is_empty());
+            match set.data() {
+                Some(d) => {
+                    assert!(s.complete && d.len() <= AUTH_MAX_DATA);
+                    assert_eq!(s.length.map(usize::from), Some(d.len()));
+                    if let Some(extra) = set.additional_data() {
+                        assert!(!extra.is_empty() && d.len() + 1 + extra.len() <= AUTH_MAX_DATA);
+                    }
+                }
+                None => assert!(!s.complete && set.additional_data().is_none()),
+            }
+        }
+    }
+}
+
+/// What a Remote ID transport payload (one message or a message pack) must satisfy.
+fn payload_holds(payload: &[u8]) {
+    let mut n = 0;
+    for m in remoteid_decoder::messages(payload).flatten() {
+        n += 1;
+        message_holds(&m);
+    }
+    assert!(n <= PACK_MAX_MESSAGES);
+    let later = Provenance { rx_time_us: PROV.rx_time_us + 1, ..PROV };
+    match rf_evidence::from_remote_id_payload(payload, PROV) {
+        Some(ev) => {
+            evidence_is_a_claim(&ev, Source::RemoteId);
+            assert_eq!(ev.provenance, PROV);
+            // the same payload again says nothing new: only the time moves
+            let mut again = ev;
+            assert!(again.update_from_remote_id_payload(payload, later));
+            assert_eq!(again.provenance, later);
+            again.provenance = PROV;
+            assert!(again == ev, "the same payload read a second time gave another record");
+        }
+        None => assert!(n == 0 || remoteid_decoder::messages(payload).flatten().all(|m| rf_evidence::from_remote_id_message(&m, PROV).is_none())),
+    }
+}
+
+/// The Remote ID message decoder, on any bytes.
+///
+/// - A message needs 25 bytes; fewer is refused as too short, and bytes after the 25th
+///   change nothing.
+/// - The only other refusals are an unknown type, which names the type the first byte
+///   holds, and a pack header that declares another message size or more than nine
+///   messages, which is refused the same way wherever it is read.
+/// - A message pack yields exactly the number of messages its header declares, at most
+///   nine; each is the message at its place in the pack, or "too short" if the pack
+///   ends before it.
+/// - Walking a payload gives the pack's messages for a pack and the one message
+///   otherwise.
+/// - Every decoded message satisfies its own limits (text within its field and cut at
+///   its terminator, a position on the globe or none, a direction under 360 degrees,
+///   an authentication page with the length its page number gives).
+/// - Authentication pages, taken in the order they stand in the input read as messages
+///   laid end to end, never break a set of pages: a refused page changes nothing, and
+///   joined data is given only for a complete set, with the length page 0 declared.
+pub fn rid_message(data: &[u8]) {
+    assert_eq!(remoteid_decoder::protocol_version(data).ok(), data.first().map(|b| b & 0x0F));
+    let kind = remoteid_decoder::message_type(data);
+    let one = remoteid_decoder::decode(data);
+    if data.len() < MESSAGE_SIZE {
+        assert_eq!(one, Err(Error::TooShort));
+    } else {
+        assert_eq!(one, remoteid_decoder::decode(&data[..MESSAGE_SIZE]), "bytes after the message changed it");
+        match one {
+            Ok(m) => {
+                message_holds(&m);
+                assert_eq!(matches!(m, Message::MessagePack), kind == Ok(MessageType::MessagePack));
+            }
+            Err(e) => match kind {
+                Ok(MessageType::MessagePack) => assert_eq!(Some(e), remoteid_decoder::pack_messages(data).err()),
+                other => assert_eq!((e, other.err()), (Error::UnknownType(data[0] >> 4), Some(e))),
+            },
+        }
+    }
+
+    let mut walked = remoteid_decoder::messages(data);
+    match remoteid_decoder::pack_messages(data) {
+        Ok(pack) => {
+            assert_eq!(kind, Ok(MessageType::MessagePack));
+            let declared = data[2] as usize;
+            assert!(data[1] as usize == MESSAGE_SIZE && declared <= PACK_MAX_MESSAGES);
+            let mut count = 0;
+            for (k, item) in pack.enumerate() {
+                count += 1;
+                let at = 3 + k * MESSAGE_SIZE;
+                match item {
+                    Err(Error::TooShort) => assert!(at + MESSAGE_SIZE > data.len()),
+                    other => assert_eq!(other, remoteid_decoder::decode(&data[at..at + MESSAGE_SIZE])),
+                }
+                assert_eq!(walked.next(), Some(item), "walking the payload and walking the pack disagree");
+            }
+            assert_eq!(count, declared);
+            assert_eq!(walked.next(), None);
+        }
+        Err(e) => match kind {
+            Ok(MessageType::MessagePack) => {
+                assert_eq!(walked.next(), Some(Err(e)));
+                assert_eq!(walked.next(), None);
+            }
+            Ok(_) => {
+                assert_eq!(walked.next(), Some(one));
+                assert_eq!(walked.next(), None);
+            }
+            Err(e) => {
+                assert_eq!(walked.next(), Some(Err(e)));
+                assert_eq!(walked.next(), None);
+            }
+        },
+    }
+    payload_holds(data);
+
+    let mut set = AuthAssembler::new();
+    for chunk in data.as_chunks::<MESSAGE_SIZE>().0 {
+        if let Ok(Message::Auth(page)) = remoteid_decoder::decode(chunk) {
+            auth_page_holds(&mut set, &page);
+        }
+    }
+}
+
+/// The readers that lift a Remote ID payload out of what a radio hands up, on any
+/// bytes: a Bluetooth advertisement's data, a Wi-Fi beacon's elements, a NAN service
+/// info field; and one level out, an HCI advertising-report event, a Wi-Fi scan result
+/// and a NAN action frame. Every reader is run on the same input.
+///
+/// - Whatever a reader hands back is a part of the input, never bytes from elsewhere.
+/// - A payload found in an advertisement or in a beacon sits behind the service
+///   identifier, application code and counter the reader's documentation gives, in a
+///   structure whose own length byte covers exactly that payload.
+/// - The reports of an HCI event number no more than its count byte says and lie inside
+///   the event's own parameter length, so bytes after it are never read.
+/// - A fragment of an extended advertisement is never read as a payload.
+/// - Every payload found satisfies what [`rid_message`] checks of a payload, and the
+///   record made from it is an unverified claim; reading it a second time gives the same
+///   record.
+pub fn rid_framing(data: &[u8]) {
+    if let Some(f) = remoteid_decoder::from_bt_service_data(data) {
+        let at = offset_in(data, f.payload).expect("a payload");
+        assert!(at >= 6 && f.payload.len() >= MESSAGE_SIZE);
+        assert_eq!(data[at - 6] as usize, f.payload.len() + 5, "the structure's length is not the payload's");
+        assert_eq!(data[at - 5], remoteid_decoder::AD_TYPE_SERVICE_DATA_16);
+        assert_eq!(u16::from_le_bytes([data[at - 4], data[at - 3]]), remoteid_decoder::BT_SERVICE_UUID);
+        assert_eq!((data[at - 2], data[at - 1]), (remoteid_decoder::ODID_APP_CODE, f.counter));
+        payload_holds(f.payload);
+    }
+    if let Some(f) = remoteid_decoder::from_wifi_beacon_ies(data) {
+        let at = offset_in(data, f.payload).expect("a payload");
+        assert!(at >= 7 && f.payload.len() >= 3);
+        assert_eq!(data[at - 7], remoteid_decoder::WIFI_IE_VENDOR);
+        assert_eq!(data[at - 6] as usize, f.payload.len() + 5, "the element's length is not the payload's");
+        assert_eq!(data[at - 5..at - 2], remoteid_decoder::WIFI_OUI);
+        assert_eq!((data[at - 2], data[at - 1]), (remoteid_decoder::ODID_APP_CODE, f.counter));
+        payload_holds(f.payload);
+    }
+    if let Some(f) = remoteid_decoder::from_nan_service_info(data) {
+        assert!(data.len() >= 4 && f.counter == data[0] && f.payload == &data[1..]);
+        payload_holds(f.payload);
+    }
+
+    let mut reports = 0u32;
+    for r in hci::le_reports(data) {
+        reports += 1;
+        assert!(data[0] == hci::EV_LE_META && reports <= data[3] as u32);
+        assert_eq!(r.extended, data[2] == hci::SUBEV_EXT_ADV_REPORT);
+        if let Some(at) = offset_in(data, r.data) {
+            assert!(at + r.data.len() <= 2 + data[1] as usize, "a report reaches past the event's own length");
+        }
+        assert!(r.extended || (r.is_complete() && r.sid.is_none() && !r.is_legacy_pdu()));
+        if let Some(f) = rid_ingest::remote_id_from_adv(&r) {
+            assert!(r.is_complete(), "a fragment was read as a payload");
+            offset_in(r.data, f.payload);
+            payload_holds(f.payload);
+        }
+    }
+
+    for (bss, fixed) in [(escan::bss_from_escan_result(data), escan::ESCAN_FIXED), (escan::bss_from_bss_info(data), 0)] {
+        let Some(bss) = bss else { continue };
+        assert_eq!(bss.bssid, data[fixed + 8..fixed + 14]);
+        offset_in(&data[fixed..], bss.ies);
+        if let Some(f) = rid_ingest::remote_id_from_bss(&bss) {
+            offset_in(bss.ies, f.payload);
+            payload_holds(f.payload);
+        }
+    }
+
+    if let Some(f) = nan::action_frame(data) {
+        assert!(data.len() >= nan::MGMT_HEADER && f.sa == data[10..16] && f.body == &data[nan::MGMT_HEADER..]);
+    }
+    match (nan::service_info(data), rid_ingest::remote_id_from_nan_body(data)) {
+        (Some(info), found) => {
+            offset_in(data, info);
+            assert_eq!(found, remoteid_decoder::from_nan_service_info(info));
+            if let Some(f) = found {
+                payload_holds(f.payload);
+            }
+        }
+        (None, found) => assert!(found.is_none()),
+    }
+}
+
+/// One event of a [`rid_ingest()`] input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Event<'a> {
+    /// 0: an HCI event. 1: a Wi-Fi scan result. 2: a NAN action frame. 3: no bytes are
+    /// fed; transmitters not heard for longer than the time to live are forgotten.
+    pub entry: u8,
+    /// The receive time handed over with it, microseconds.
+    pub now_us: u64,
+    pub bytes: &'a [u8],
+}
+
+/// Walks a [`rid_ingest()`] input as a sequence of events.
+///
+/// Each event is `[kind][time step, 16 bits][length, 16 bits][bytes]`, the 16-bit
+/// values least significant byte first. The low two bits of `kind` choose the entry
+/// point (see [`Event::entry`]). The time step is in units of 100 µs; bit 2 of `kind`
+/// makes that 100 ms, bit 3 makes the clock go back by the step instead of forward,
+/// and bit 4 sets the clock that far before the end of its range. A length that runs
+/// past the input takes what is left. Every byte string is some sequence of events.
+#[derive(Debug, Clone)]
+pub struct Events<'a> {
+    rest: &'a [u8],
+    now_us: u64,
+}
+
+/// See [`Events`].
+pub fn events(data: &[u8]) -> Events<'_> {
+    Events { rest: data, now_us: 0 }
+}
+
+impl<'a> Iterator for Events<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let d = self.rest;
+        if d.len() < 5 {
+            return None;
+        }
+        let kind = d[0];
+        let step = u16::from_le_bytes([d[1], d[2]]) as u64 * if kind & 0x04 != 0 { 100_000 } else { 100 };
+        let len = core::cmp::min(u16::from_le_bytes([d[3], d[4]]) as usize, d.len() - 5);
+        self.now_us = if kind & 0x10 != 0 {
+            u64::MAX - step
+        } else if kind & 0x08 != 0 {
+            self.now_us.saturating_sub(step)
+        } else {
+            self.now_us.saturating_add(step)
+        };
+        self.rest = &d[5 + len..];
+        Some(Event { entry: kind & 0x03, now_us: self.now_us, bytes: &d[5..5 + len] })
+    }
+}
+
+const TTL_US: u64 = 2_000_000;
+
+fn track_holds(t: &Track) {
+    evidence_is_a_claim(&t.evidence, Source::RemoteId);
+    assert!(t.frames >= 1);
+    assert_eq!((t.evidence.provenance.sensor_id, t.evidence.provenance.time_uncertainty_us), (SENSOR, UNCERTAINTY_US));
+    if let Some(a) = t.auth {
+        assert!((1..=AUTH_MAX_PAGES as u8).contains(&a.pages_received));
+    }
+}
+
+fn never_less(now: ExtStats, before: ExtStats) -> bool {
+    now.joined >= before.joined
+        && now.truncated >= before.truncated
+        && now.too_long >= before.too_long
+        && now.evicted >= before.evicted
+        && now.timed_out >= before.timed_out
+        && now.forgotten >= before.forgotten
+}
+
+fn drive<const N: usize>(data: &[u8]) {
+    let mut ingest: Ingest<N> = Ingest::new(SENSOR, UNCERTAINTY_US, TTL_US);
+    let mut latest = 0u64;
+    for e in events(data) {
+        latest = core::cmp::max(latest, e.now_us);
+        let before = ingest.ext_stats();
+        let mut handed = 0usize;
+        let found = match e.entry {
+            0 => ingest.on_hci_event(e.bytes, e.now_us, |t| {
+                handed += 1;
+                track_holds(t);
+            }),
+            1 => ingest.on_escan_result(e.bytes, e.now_us, |t| {
+                handed += 1;
+                track_holds(t);
+            }),
+            2 => ingest.on_nan_action_frame(e.bytes, e.now_us, |t| {
+                handed += 1;
+                track_holds(t);
+            }),
+            _ => {
+                ingest.expire(e.now_us);
+                0
+            }
+        };
+        assert_eq!(found, handed, "the count returned is not the number of tracks handed on");
+        let most = if e.entry == 0 { hci::le_reports(e.bytes).count() } else { 1 };
+        assert!(found <= most, "more tracks than the event has reports");
+        assert!(ingest.tracked() <= N);
+        assert!(never_less(ingest.ext_stats(), before), "a counter went down");
+        assert!(e.entry == 0 || ingest.ext_stats() == before, "a Wi-Fi event moved the Bluetooth joiner's counters");
+    }
+    // nobody is remembered past the time to live
+    if let Some(after) = latest.checked_add(TTL_US + 1) {
+        ingest.expire(after);
+        assert_eq!(ingest.tracked(), 0);
+    }
+}
+
+/// The whole Remote ID ingest path with its state, on any sequence of events (see
+/// [`Events`] for how bytes are read as events): Bluetooth reports with their fragments
+/// joined, Wi-Fi scan results and NAN frames, at times that may jump or go back.
+///
+/// - Every entry point returns the number of tracks it handed on, never more than the
+///   event has reports.
+/// - Every track handed on is an unverified claim with something in it, positions on
+///   the globe, this sensor's provenance, and at least one frame counted.
+/// - No more transmitters are followed than the table has room for. The check runs a
+///   table of two, where one sender pushes another out all the time, and a table of
+///   eight.
+/// - The fragment joiner's counters never go down, and no Wi-Fi event moves them.
+/// - After the time to live has passed with nothing heard, nobody is followed.
+pub fn rid_ingest(data: &[u8]) {
+    drive::<2>(data);
+    drive::<8>(data);
+}
+
+fn frame_holds(d: &DroneId, data: &[u8]) {
+    assert_eq!(d.crc.is_some(), data.len() >= dji_droneid_decoder::FULL_PAYLOAD_LEN);
+    assert_eq!((d.frame_len, d.msg_type, d.version), (data[0], data[1], data[2]));
+    let (serial, uuid) = (d.serial_bytes(), d.uuid_bytes());
+    assert!(serial.len() <= 16 && !serial.contains(&0));
+    assert!(uuid.len() <= 19 && uuid.len() <= d.uuid_length as usize && !uuid.contains(&0));
+    for p in [d.drone_position_e7(), d.operator_position_e7(), d.home_position_e7()] {
+        pair_on_globe(p);
+    }
+    let _ = d.yaw_cdeg();
+    if d.is_plausible() {
+        assert!(d.is_known_version() && !serial.is_empty() && serial.iter().all(|c| c.is_ascii_graphic()));
+    }
+    match rf_evidence::from_dji_droneid(d, PROV) {
+        Some(ev) => {
+            assert!(d.is_plausible(), "a frame that fails the plausibility gate became a record");
+            evidence_is_a_claim(&ev, Source::DjiDroneId);
+            assert_eq!(ev.provenance, PROV);
+            assert_eq!(ev.aircraft_id.map(|id| id.as_bytes() == serial), Some(true));
+            assert_eq!(ev.drone_position.map(|p| (p.lat_e7, p.lon_e7)), d.drone_position_e7());
+            assert_eq!(ev.operator_position.map(|p| (p.lat_e7, p.lon_e7)), d.operator_position_e7());
+            assert_eq!(ev.home_position.map(|p| (p.lat_e7, p.lon_e7)), d.home_position_e7());
+            assert!(ev.operator_id.is_none());
+        }
+        None => assert!(!d.is_plausible()),
+    }
+}
+
+/// The DJI DroneID decoder, on any bytes.
+///
+/// - A frame needs 88 bytes; fewer is refused, and that is the only refusal.
+/// - The trailing check word is given only when the 91 bytes that hold it are there,
+///   and bytes after the 91st change nothing.
+/// - Text is within its field and cut at its terminator; the identifier is no longer
+///   than its declared length.
+/// - Every position given is on the globe, and the null position is never given.
+/// - A record is made from a frame exactly when it passes the plausibility gate, and
+///   then it is an unverified claim that carries the frame's serial and positions.
+pub fn dji_droneid(data: &[u8]) {
+    let full = dji_droneid_decoder::FULL_PAYLOAD_LEN;
+    match dji_droneid_decoder::decode(data) {
+        Err(e) => {
+            assert_eq!(e, dji_droneid_decoder::Error::TooShort);
+            assert!(data.len() < dji_droneid_decoder::MIN_PAYLOAD_LEN);
+        }
+        Ok(d) => {
+            assert!(data.len() >= dji_droneid_decoder::MIN_PAYLOAD_LEN);
+            frame_holds(&d, data);
+            if data.len() > full {
+                assert!(dji_droneid_decoder::decode(&data[..full]) == Ok(d), "bytes after the frame changed it");
+            }
+        }
+    }
+}

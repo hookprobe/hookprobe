@@ -1,0 +1,93 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# rf-fuzz
+
+Checks for the code in this workspace that reads bytes an unknown sender chose. Each check
+takes any byte string, runs the code on it, and panics when something that must hold for
+every input does not. See the workspace [README](../README.md).
+
+Backlog item R0-2 of
+[`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
+first validation level, for "unit tests + fuzz target with a seed corpus" for the Remote ID
+parser, and the same document lists "malformed event inputs" for new parsers and ingest as
+still to add. This crate and `tools/fuzz/heqk-rf` are that, at that level only.
+
+| Check | Code under test | Beyond "it does not crash" |
+|---|---|---|
+| `rid_message` | `remoteid-decoder`: messages, message packs, authentication pages | A message is refused only for the stated reasons; bytes after it change nothing; a pack yields the number of messages it declares; a refused or repeated authentication page changes nothing; joined data only for a complete set |
+| `rid_framing` | `remoteid-decoder` and `rid-ingest`: Bluetooth advertising data, HCI report events, Wi-Fi beacon elements, scan results, NAN frames | Whatever a reader hands back is a part of its input; a payload sits behind the identifiers the reader documents, in a structure whose own length covers exactly that payload; reports stay inside the event's own length; a fragment is never read as a payload |
+| `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed |
+| `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
+
+Every record made along the way is also checked against the evidence rules: an Observation
+of low confidence, never marked verified, never an identity, never an alert on its own, and
+free of personal data after `minimised()`.
+
+## Two ways it runs
+
+- **In this workspace's tests** (`tests/checks.rs`, so on every change to `os/rf`): every
+  seed through every check, 500 000 mutations of the seeds per check, the same number of
+  mutations that pile up on one another, and random bytes. The generator has a fixed seed,
+  so a failure repeats. This is not coverage-guided.
+- **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
+  `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
+
+```
+cargo test -p rf-fuzz --release                        # the fixed-seed run
+cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
+```
+
+## The seed corpus
+
+69 inputs, written by `examples/seeds.rs` and never stored in the repository:
+the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
+back; every layer found inside it (events, advertisements, elements, payloads, single
+messages); a message pack with one message of every kind and a two-page authentication
+set, alone and in each transport's wrapping; and five DJI DroneID frames, two of them at
+and one unit past the edge of the globe.
+
+**Every seed is made up**, from the layouts the parsers read. None is a recording of a real
+controller, chip or aircraft.
+
+## What it found
+
+Two defects, both on the first run of the fixed-seed tests, both fixed in the same change
+with a test in the crate concerned:
+
+- `dji-droneid-decoder` took 90 and 180 degrees in the frame's unit rounded **up** as its
+  limits, so one value past each came out as a position at 90.0000042 or 180.0000027
+  degrees. Found by the seed built for that edge. The limits are now rounded down.
+- `rf-evidence` read a payload with two values of one kind (two identifiers, two positions)
+  differently by where it arrived: the first value if it was a transmitter's first payload,
+  the last if it was a later one. So a track's identifier could change between a
+  transmitter's first and second frame with nothing new sent. Found by mutation. Both
+  paths now take the first.
+
+## What was run, and what that shows
+
+On 2026-12-25, on the fixed code, each libFuzzer target ran for 300 s from the seed corpus:
+
+```
+rid_message:  Done 106266164 runs in 301 second(s)   cov 194 -> 350   0 crashes
+rid_framing:  Done 129787714 runs in 301 second(s)   cov 222 -> 347   0 crashes
+rid_ingest:   Done  41639396 runs in 301 second(s)   cov 314 -> 653   0 crashes
+dji_droneid:  Done 260118616 runs in 301 second(s)   cov  77 -> 152   0 crashes
+```
+
+That run was on a development machine (aarch64 macOS, stable Rust with
+`RUSTC_BOOTSTRAP=1`), **without the address sanitizer**, which that toolchain does not
+carry. These crates forbid `unsafe`, and the build keeps overflow and bounds checks, so a
+bad index or an overflow still stops the run. `tools/fuzz/run.sh` itself, with the nightly
+toolchain and the sanitizer as CI runs it, was not run here.
+
+Limits:
+
+- A pass means no input tried broke a stated property. It is not a proof.
+- It says nothing about a real signal: whether a real aircraft's frames decode correctly is
+  a question for a capture, and there is none.
+- A property not stated is not checked. The checks do not model what a track should hold
+  after a given sequence; the unit tests of `rid-ingest` do that for the cases they cover.
+- Only the code that reads bytes from the air is covered. The Layer-3 crates take numbers a
+  local front end measured, not bytes a sender chose, and are not fuzzed here.
+- The CI job that runs `tools/fuzz/run.sh` starts on changes under `tools/fuzz/` and the
+  kernel; a change to `os/rf` alone does not start it. The fixed-seed tests above run on
+  every `os/rf` change.
