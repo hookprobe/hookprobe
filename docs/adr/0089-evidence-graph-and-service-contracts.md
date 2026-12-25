@@ -184,6 +184,13 @@ device only by an export the owner starts, and come back only as signed packs.
 
 An identity is `Inferred`. Blocking by identity is an owner's rule, never a default (ADR 0023).
 
+*(2026-12-25, measured: [`knir-app-identity-results-2026-12-25.md`](../research/knir-app-identity-results-2026-12-25.md).
+With the name hidden, the DNS join the graph already does names 96 % of connections; the fingerprint, the
+remembered address and the device add 3 connections in 15,819. The fingerprint alone is right in 46 %.
+No identity record is built on the fingerprint. With DNS hidden too, an earlier `answered` edge to the
+same address is right in 92 % of the 71 % it covers: a hint Mission Control can read from the table, not
+a new record. Spent 2016 data; KN-8 keeps waiting.)*
+
 ### D8. Reasoning proposes through one record
 
 A model's explanation is an `explanation` node with `rests on` edges. A proposed action, whether against a
