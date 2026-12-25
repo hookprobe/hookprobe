@@ -100,8 +100,18 @@ bytes received. Home: one alert per device and day, however many programs arrive
 **Overall PASS** needs P1 and P2. One run. A changed script after it is a second look and is disclosed.
 The other signs are reported without a gate.
 
-**Before it runs:** the operator approves the two downloads (9.4 GB, from the dataset's own site), and intel-data
-records both looks. **Not covered by a PASS:** homes with Linux computers, where a person may download a program by hand.
+**Before it runs** (agreed with intel-data, 2026-12-25):
+1. The operator approves the two downloads (9.4 GB, from the dataset's own site) in the Neuro session.
+2. Both files are hashed on arrival, before anything reads them. intel-data re-hashes them, records URL, size and
+   SHA-256 in `sealed.json`, and then says run.
+3. The captures contain real malware programs. They are read as data only: nothing is carved out or executed, and the
+   files stay read-only and outside the tree.
+
+**Disclosed:** today's count of `FileDownload` lines read label files under the test-split seal before intel-data was
+asked. It is recorded as a look. **The UNSW second half is not sealed;** any result on it must say it is unseen for this
+rule only, since docs 61 and 98 to 105 used it.
+
+**Not covered by a PASS:** homes with Linux computers, where a person may download a program by hand.
 UNSW has none, and doc 30's M6 field study is where that would be measured.
 
 ## 7. If it passes
