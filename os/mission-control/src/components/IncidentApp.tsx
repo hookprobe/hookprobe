@@ -35,6 +35,7 @@ import { CaseCard, IncidentDeep, SAMPLE_INCIDENT, SAMPLE_DETECTIONS } from './In
 import { DeviceExplanation } from './DeviceExplanation';
 import { detections, startDetectLive } from '../store/detectLive';
 import { parseIncident } from '../store/explain';
+import OwnerLabel from './OwnerLabel';
 
 type Tab = 'story' | 'evidence' | 'graph' | 'summary';
 const TABS: [Tab, string][] = [['story', 'Story'], ['evidence', 'Evidence'], ['graph', 'Graph'], ['summary', 'Executive summary']];
@@ -279,6 +280,8 @@ const IncidentApp: Component = () => {
                     <p class="pcard-note">{sample() ? 'Firmware update server misconfigured (4%).' : 'None recorded: the device correlates by rule, not by competing hypotheses. Ask Copilot to weigh alternatives.'}</p>
                   </details>
                 </div>
+
+                <Show when={!sample() && d()}><OwnerLabel target={d()!.id} label={(d() as unknown as { label?: unknown }).label} /></Show>
 
                 <div class="pcard" id="inc-plan">
                   <Show when={sample()} fallback={
