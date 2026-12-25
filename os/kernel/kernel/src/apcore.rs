@@ -363,12 +363,15 @@ pub fn forward4<N: ApNic>(
             shield = true;
         }
     }
-    // Parity G9: the device's declared policy (DEVICES.TXT / owner journal). DNS is infrastructure (Shield
-    // answers it); everything forwarded here goes to the internet.
+    // Parity G9: the device's declared policy (DEVICES.TXT / owner journal). DNS to the AP is infrastructure
+    // (Shield answers it); everything else forwarded here goes to the internet.
     if act == Act::Allow && frame.len() >= 34 {
         let mut smac = [0u8; 6];
         smac.copy_from_slice(&frame[6..12]);
-        let dns = frame[23] == 17 && {
+        // Only DNS asked of the AP itself (the resolver DHCP names; redirected to the upstream resolver) is
+        // infrastructure. UDP 53 to any other address is internet traffic like the rest: otherwise a quarantined
+        // or isolated device kept a two-way channel to any host that listens on port 53.
+        let dns = frame[23] == 17 && frame[30..34] == cfg.our_ip && {
             let u = 14 + ((frame[14] & 0x0f) as usize) * 4;
             frame.get(u + 2..u + 4) == Some(&[0, 53][..])
         };
@@ -1524,6 +1527,18 @@ pub fn client6<N: ApNic>(
                 }
                 #[cfg(feature = "quictap")] crate::quictap::observe6(frame, lease); let _ = crate::rules::ioc_v6_hit(lease, &d6); // + ADR 0089 D7 QUIC (bench)
             }
+            // The device's declared policy, an operator isolation (both keyed on the MAC) and a hold on the device's
+            // IPv4 address apply to IPv6 as to IPv4 (`forward4`): everything forwarded here goes to the internet.
+            // Without this a quarantined, LAN-only or isolated device kept its whole IPv6 internet. As on the IPv4
+            // path it is not an ACL drop (the device-policy counter has it).
+            if pa.0 == Act::Allow && frame.len() >= 12 {
+                let mut sm = [0u8; 6];
+                sm.copy_from_slice(&frame[6..12]);
+                let l = lease_of(&sm);
+                if !crate::devpolicy::check(&sm, crate::devpolicy::Dest::Internet) || (l != 0 && crate::actions::ip_held(l)) {
+                    return Client6::Dropped;
+                }
+            }
             match pa {
                 (Act::Allow, _) => {
                     // audit D1/D2: events attributed to the device; its ClientHello was fingerprinted above
@@ -2249,6 +2264,71 @@ pub fn selftest() -> bool {
     let w1 = nic.wan_n;
     let n = frame4(6, [93, 184, 216, 34], 443, &[], &mut f);
     let quarantined = !go!(&f[..n], If::Lan) && nic.wan_n == w1 && c.pol_drop[If::Lan as usize] == 1;
+    // ... its DNS to the AP still goes to the resolver, and UDP 53 to any other host does not leave
+    let n = frame4(17, cfg.our_ip, 53, q2, &mut f);
+    let q_dns_ap = go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1;
+    let n = frame4(17, [203, 0, 113, 53], 53, q2, &mut f);
+    let q_dns_other = !go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1 && c.pol_drop[If::Lan as usize] == 1;
+    // (TCP 53 is not infrastructure, to the AP either: a quarantined device's truncation fallback does not leave)
+    let n = frame4(6, cfg.our_ip, 53, &[], &mut f);
+    let q_dns_other = q_dns_other && !go!(&f[..n], If::Lan) && nic.wan_n == w1 + 1;
+    // ... and the same device over IPv6: forwarded while it has no policy, dropped in quarantine, on a lan_only
+    // policy, while isolated and while its IPv4 address is held; another device is not touched
+    let v6_rows = {
+        let mut v6 = arch_aarch64::ip6lan::V6Lan::new();
+        let pd = [0x20, 0x01, 0x0d, 0xb8, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        v6.configure(&pd, 56, u32::MAX, &cfg.me, None);
+        let mut v6buf = [0u8; 1600];
+        let mut f6 = [0u8; 74];
+        f6[0..6].copy_from_slice(&cfg.me);
+        f6[6..12].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x0a]);
+        f6[12] = 0x86;
+        f6[13] = 0xdd;
+        f6[14] = 0x60;
+        f6[18..20].copy_from_slice(&20u16.to_be_bytes());
+        f6[20] = 6;
+        f6[21] = 64;
+        let mut src = pd;
+        src[15] = 0x0a;
+        f6[22..38].copy_from_slice(&src);
+        f6[38..54].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0xee, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        f6[54..56].copy_from_slice(&40000u16.to_be_bytes());
+        f6[56..58].copy_from_slice(&443u16.to_be_bytes());
+        f6[66] = 0x50;
+        f6[67] = 0x02; // SYN
+        let none = |_: &[u8; 6]| 0u32;
+        let held = |_: &[u8; 6]| 0x0a63_000au32;
+        let mut go6 = |pol: &mut Policy, c: &mut FwdCounters, nic: &mut FakeNic, f: &[u8], lease: &dyn Fn(&[u8; 6]) -> u32, at: u64| {
+            let w = nic.wan_n;
+            let r = client6(f, &mut v6, at, true, &cfg.me, pol, c, &mut v6buf, nic, lease, &mut |_| true);
+            (r, nic.wan_n - w)
+        };
+        crate::devpolicy::load_text(b"");
+        let free = matches!(go6(&mut pol, &mut c, &mut nic, &f6, &none, 5000), (Client6::Forwarded(true), 1));
+        let d0 = c.pol_drop[If::Lan as usize];
+        crate::devpolicy::load_text(b"02:00:00:00:00:0a quarantine qtest\n");
+        let quar = matches!(go6(&mut pol, &mut c, &mut nic, &f6, &none, 5010), (Client6::Dropped, 0)) && c.pol_drop[If::Lan as usize] == d0;
+        // another device on the same link keeps its IPv6
+        let mut g6 = f6;
+        g6[11] = 0x0b;
+        g6[37] = 0x0b;
+        let other = matches!(go6(&mut pol, &mut c, &mut nic, &g6, &none, 5020), (Client6::Forwarded(true), 1));
+        crate::devpolicy::load_text(b"02:00:00:00:00:0a lan_only ltest\n");
+        let lan_only = matches!(go6(&mut pol, &mut c, &mut nic, &f6, &none, 5030), (Client6::Dropped, 0));
+        crate::devpolicy::load_text(b"");
+        // an operator isolation (by MAC) and a hold on the device's IPv4 address (ADR 0053) stop its IPv6 too
+        let held_free = matches!(go6(&mut pol, &mut c, &mut nic, &f6, &held, 5040), (Client6::Forwarded(true), 1));
+        crate::actions::reset();
+        let _ = crate::actions::add(crate::actions::Kind::HoldIp, crate::actions::Target::Ip(0x0a63_000a), 600);
+        let hold = matches!(go6(&mut pol, &mut c, &mut nic, &f6, &held, 5050), (Client6::Dropped, 0));
+        crate::actions::reset();
+        let _ = crate::actions::add(crate::actions::Kind::Isolate, crate::actions::Target::Mac([0x02, 0, 0, 0, 0, 0x0a]), 600);
+        let isolated = matches!(go6(&mut pol, &mut c, &mut nic, &f6, &none, 5060), (Client6::Dropped, 0));
+        crate::actions::reset();
+        (free, quar, other, lan_only, held_free && hold && isolated)
+    };
+    let v6_rows = (v6_rows, q_dns_ap, q_dns_other);
+    let quarantined = quarantined && v6_rows == ((true, true, true, true, true), true, true);
     crate::devpolicy::load_text(b"");
     crate::shield::reset_stats();
     // 9. routing review 2026-11-11: `via wan gw X` with a dead X fails over by metric instead of blackholing, and
@@ -2290,8 +2370,8 @@ pub fn selftest() -> bool {
     pol = Policy::new();
     let pass = snat && unresolved && txfail && block && drop && mg_down && via_mgmt && failover && shield && clean && quarantined && nh_ok && g19_ok;
     arch_aarch64::_print(format_args!(
-        " [P-apcore] {} — G0 step 1: the AP's client IPv4 forwarding ladder (was the cm5-only fwd4! macro) on a recording fake NIC: SNAT to the WAN lease via the gateway={} unresolved next hop -> nothing sent={} WAN tx failure counted={} `lan in` block -> reject to the client, counted={} drop counted, silent={} mgmt gateway down -> default via WAN={} then SNATs to the mgmt address={} WAN down -> metric failover to mgmt={} Shield answers a blocked name locally (also to the AP address, while a client packet to the management address is refused locally, A-03)={} clean DNS forwarded={} quarantined device never forwarded, not an ACL drop={} | a dead `via wan gw X` (3 s without ARP) fails over by metric and returns when X answers={} a G19-carried flow routed via mgmt never leaves in cleartext on mgmt={}\n",
-        if pass { "PASS" } else { "FAIL" }, snat, unresolved, txfail, block, drop, mg_down, via_mgmt, failover, shield, clean, quarantined, nh_ok, g19_ok
+        " [P-apcore] {} — G0 step 1: the AP's client IPv4 forwarding ladder (was the cm5-only fwd4! macro) on a recording fake NIC: SNAT to the WAN lease via the gateway={} unresolved next hop -> nothing sent={} WAN tx failure counted={} `lan in` block -> reject to the client, counted={} drop counted, silent={} mgmt gateway down -> default via WAN={} then SNATs to the mgmt address={} WAN down -> metric failover to mgmt={} Shield answers a blocked name locally (also to the AP address, while a client packet to the management address is refused locally, A-03)={} clean DNS forwarded={} quarantined device never forwarded, not an ACL drop (DNS to the AP still forwarded, UDP 53 to another host not; IPv6: free / quarantined / another device / lan_only / held and isolated, then DNS to the AP, UDP 53 elsewhere = {:?})={} | a dead `via wan gw X` (3 s without ARP) fails over by metric and returns when X answers={} a G19-carried flow routed via mgmt never leaves in cleartext on mgmt={}\n",
+        if pass { "PASS" } else { "FAIL" }, snat, unresolved, txfail, block, drop, mg_down, via_mgmt, failover, shield, clean, v6_rows, quarantined, nh_ok, g19_ok
     ));
     pass
 }
