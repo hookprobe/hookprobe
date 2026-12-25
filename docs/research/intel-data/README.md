@@ -10,6 +10,7 @@ behaviour, no kernel code and no ADR.
 | [HEQK-SECURITY-INTELLIGENCE.md](HEQK-SECURITY-INTELLIGENCE.md) | architecture assessment of what exists; the canonical data model (30 entities); taxonomy alignment; pipeline |
 | [HEQK-DATASET-RESEARCH.md](HEQK-DATASET-RESEARCH.md) | findings from three research passes; licensing traps; regional (CH/LU/EU/UK/RO) routes; recommended actions |
 | [CATALOGUE.md](CATALOGUE.md) | generated table of all 149 sources and 118 licence decisions, with the gate result per purpose |
+| [ARCHIVE.md](ARCHIVE.md) | what was moved off the Mac to the external drive, where it is and how to check it |
 | [HEQK-DATA-GOVERNANCE.md](HEQK-DATA-GOVERNANCE.md) | licence gate, provenance, GDPR and telemetry consent, safe parsing, synthetic data, evaluation hygiene |
 | [HEQK-TRAINING-STRATEGY.md](HEQK-TRAINING-STRATEGY.md) | what each tier learns from; TrainingExample format; export spec; evaluation; roadmap R1–R8 |
 | [QUALITY-2026-11-19.md](QUALITY-2026-11-19.md) | quality report and manifest of the latest build: 660,123 examples (DNS 266,548 · network flows 391,047 from all 23 IoT-23 captures · KEV 1,786 · ATT&CK 706 · synthetic SOC 36), with the measured label counts of the 12 sampled captures |
