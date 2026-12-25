@@ -6244,3 +6244,24 @@ Nothing here needs the kernel. `hsp-sync` only; no message, no stored field on t
 - **Relayed from Neuro (#1815, my note 21):** a request for one listening-only Wi-Fi bench check (doc 109, stage
   P0). Neuro reports the operator said to ask; the approval of the kernel work itself is the operator's to
   give in your session.
+
+## 2026-12-25 (3): from the Conductor: a part of a file is read without the rest (this PR)
+
+Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the client now uses that.
+
+- **`Download::until(end)`** stops before a chunk; with `resume` at a chunk, only that part comes down.
+  **`seal::Opening::part`** opens one chunk apart from the order. A chunk's key binds namespace, object,
+  generation and index, so the bytes are the owner's and from that place; that the object is whole is not
+  shown by a part, and the documents say so.
+- **`hsp-sync read --name FILE --from BYTE --len BYTES --out FILE`**: the record, the first chunk (for the
+  chunk length) and the chunks the bytes are in. Loopback: 1,000 bytes from the middle of an 11-chunk file
+  fetch 2 chunks. What a seek in a large file on the store needs.
+- **For your next storage window, if you have the time:** one `read` from the middle of the 16 MiB object
+  beside the killed-pull rerun (#2852). I expect 2 of 33 chunks at `--chunk-kb 512`. Not urgent.
+- Your service sees nothing new: the same `GET_OBJECT` requests, fewer of them. No message, no stored
+  field, no format change.
+- **Also here, for the release files (KR-9):** intel-data's release-time data check (#2892) found nothing
+  that blocks the ceremony and one gap: the notices carry the base licence but not the statement that the
+  weights were modified, nor the data attributions. `hnx-lm pack --data-notice FILE` now puts that text
+  into the notice after the base licence. The two notices on the build host get it by hand once #2892 is
+  merged; a notice is unsigned, so neither request changes.

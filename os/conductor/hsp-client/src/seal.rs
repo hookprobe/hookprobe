@@ -478,6 +478,20 @@ impl Opening {
         Ok(data)
     }
 
+    /// Open one chunk in place, any chunk, apart from the order: for reading a part of an object
+    /// ([`crate::Download::until`]). Returns its data.
+    ///
+    /// - The data is the owner's and is chunk `index` of this generation of this object: a chunk's key is
+    ///   bound to all of that, so another chunk, or this one from another version, does not open here.
+    /// - It says nothing of the other chunks. Whether the object is whole is known only from
+    ///   [`Opening::chunk`] over every chunk and [`Opening::finish`]; this does not count towards that.
+    pub fn part<'a>(&self, index: u16, sealed: &'a mut [u8]) -> Result<&'a [u8], Error> {
+        if index >= self.content.chunks {
+            return Err(Error::Open);
+        }
+        open_chunk(&self.key, &self.place, index, sealed)
+    }
+
     /// A chunk the caller already has in the clear, from a download that stopped ([`crate::Download::resume`]):
     /// `data` is what [`Opening::chunk`] returned for it then. In order, like the others. Nothing is checked
     /// here; [`Opening::finish`] fails if any held chunk is not what the object holds.

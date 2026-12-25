@@ -18,6 +18,7 @@ fn base<'a>() -> Notice<'a> {
         base: Some("Qwen/Qwen3-1.7B@70d244cc"),
         base_licence: Some("Apache-2.0"),
         base_licence_text: Some(APACHE),
+        data_notice: None,
     }
 }
 
@@ -148,4 +149,18 @@ fn the_pack_command_writes_the_notice_and_keeps_no_release_file_without_one() {
     assert!(n.lines().any(|l| l == format!("File SHA-256: {whole}")), "{n}");
     check(&n, digest.as_slice().try_into().unwrap()).expect("still complete");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The data review's text travels in the notice, after the base licence, and stays through the last step.
+#[test]
+fn the_data_notice_is_carried_after_the_base_licence() {
+    let plain = text(&base(), true).unwrap();
+    let with = text(&Notice { data_notice: Some("These weights were modified.\nNVD: attribution.\n\n"), ..base() }, true).unwrap();
+    assert_eq!(with, format!("{plain}{}", tok_build::notice::data_block("These weights were modified.\nNVD: attribution.")));
+    assert!(with.ends_with("NVD: attribution.\n----- end data notice -----\n"));
+    assert!(with.find("----- end Apache-2.0 -----").unwrap() < with.find("----- begin data notice -----").unwrap());
+    assert!(!plain.contains("data notice"));
+    // A text that already stands between the two lines is not given a second pair.
+    let framed = "----- begin data notice -----\nThese weights were modified.\nNVD: attribution.\n----- end data notice -----\n";
+    assert_eq!(text(&Notice { data_notice: Some(framed), ..base() }, true).unwrap(), with);
 }

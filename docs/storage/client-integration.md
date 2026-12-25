@@ -48,7 +48,7 @@ node. A client shell uses the platform's own interfaces because the system loads
 | `Verify` | Has the node read an object again and check each chunk against its hash (`VERIFY_OBJECT`), about 16 MiB a command. Names every damaged chunk and goes on after it. Nothing of the object is sent |
 | `Newest` | The highest root generation seen from the node. An answer from a lower one is refused as a rollback (`hsp-v1-spec.md` section 9, the first half) |
 | `index::Index` | What the device remembers of one namespace of one node between sessions: the newest root generation and each object's generation, written to bytes (`store`) and read back (`open`). The caller gives the room, 12 bytes an object in the file |
-| `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
+| `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it. `until` stops before a chunk, so with `resume` a part of an object comes down and not the rest (2026-12-25); `seal::Opening::part` opens such a chunk apart from the order, as the chunk it was stored as and no other. A part says nothing of the chunks not asked for |
 
 - **The session with the node** (`hsp_link::remote::Remote`, 2026-12-16; HSP is carried inside HTP v2, ADR 0078
   amendment 1). It takes the two record keys the handshake gave and is then the core's whole link to the node:
@@ -272,6 +272,12 @@ node. A client shell uses the platform's own interfaces because the system loads
   - `hsp-sync init` draws a namespace key into a state folder; `push` stores every new or changed file of a
     folder, each sealed under its own key; `pull` fetches every object into a folder under the name its
     manifest carries, and needs the key and nothing else; `check` lists and reports.
+  - `read --name FILE --from BYTE --len BYTES --out FILE` (2026-12-25) reads a part of one file: the record,
+    the first chunk (which says how long a chunk of this file is) and the chunks the bytes are in. A file
+    this device neither stored nor fetched is found by reading the records for its name. Every byte is the
+    owner's and from that place in the file; **that the file is whole is not checked**, and nothing is
+    written into the tables `pull` keeps. A file stored again between the two requests is refused. Loopback:
+    1,000 bytes out of the middle of an 11-chunk file fetch 2 chunks.
   - Every command begins by taking the node's listing into the index (`index::Refresh`) and writes the
     index file to a new file renamed over the old one. After each object stored it gives the index the
     root the commit answered (`Upload::root`, 2026-12-24): without it the index would know only the root

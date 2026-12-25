@@ -22,7 +22,8 @@
 //!         its own target, so a file for the CM5 is packed with `--target cm5-a76`. The commands below take the same
 //!         option (default `generic`), so this host can check the very file a device will load.
 //!         `--packed` stores the matrices in the packed layout (the form a device runs fastest, with no packing at load).
-//!         `--base NAME --base-licence SPDX [--base-licence-text FILE]`: what the weights were fine-tuned from. `pack`
+//!         `--base NAME --base-licence SPDX [--base-licence-text FILE] [--data-notice FILE]`: what the weights were fine-tuned from
+//!         (the data notice is the data review's text: modification, attributions, disclosures). `pack`
 //!         writes `MODEL.hnx.NOTICE` beside the file (`tok_build::notice`). A release file needs all of them when the
 //!         base licence asks for its text to accompany copies (Apache-2.0 does); a bench file's notice says it is not
 //!         for distribution.
@@ -244,6 +245,7 @@ fn pack(args: &[String]) {
     // The notice beside the file (`tok_build::notice`). A release file is not left on disk without a complete one.
     let base_text = arg(args, "--base-licence-text").map(|p| std::fs::read_to_string(&p).unwrap_or_else(|e| die(&format!("--base-licence-text {p}: {e}"))));
     let (base, base_licence, line) = (arg(args, "--base"), arg(args, "--base-licence"), arg(args, "--line"));
+    let data_notice = arg(args, "--data-notice").map(|p| std::fs::read_to_string(&p).unwrap_or_else(|e| die(&format!("--data-notice {p}: {e}"))));
     let whole = if detached { None } else { Some(sha(&std::fs::read(&out_path).unwrap_or_else(|e| die(&format!("read back {out_path}: {e}"))))) };
     let notice = tok_build::notice::text(
         &tok_build::notice::Notice {
@@ -257,6 +259,7 @@ fn pack(args: &[String]) {
             base: base.as_deref(),
             base_licence: base_licence.as_deref(),
             base_licence_text: base_text.as_deref(),
+            data_notice: data_notice.as_deref(),
         },
         release,
     )

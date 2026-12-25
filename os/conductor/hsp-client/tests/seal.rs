@@ -331,3 +331,41 @@ fn a_whole_object_is_stored_as_the_vectors_say() {
     }
     assert_eq!(opening.finish(), Ok(()));
 }
+
+/// A part of an object: any chunk opens by itself as the chunk it was stored as, and as no other. It does not
+/// count towards the object being whole.
+#[test]
+fn one_chunk_opens_apart_from_the_order_and_only_as_itself() {
+    let (ns, k) = (key(51), key(61));
+    let parts: Vec<Vec<u8>> = (0..4usize).map(|i| data(2000 + i * 500)).collect();
+    let mut tree = Tree::new();
+    let sealed_chunks: Vec<Vec<u8>> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            tree.chunk(p).unwrap();
+            sealed(&k, &PLACE, i as u16, p)
+        })
+        .collect();
+    let mut stored = vec![0u8; MANIFEST_OVERHEAD + 4];
+    seal_manifest(&Wrap { namespace_key: &ns, epoch: 1, salt: &[8; 32] }, &k, &PLACE, &Content { chunks: 4, root: tree.root() }, b"name", &mut stored).unwrap();
+    let (mut o, _) = Opening::new(&ns, &PLACE, &mut stored.clone()).unwrap();
+    for i in [2usize, 0, 3, 2] {
+        assert_eq!(o.part(i as u16, &mut sealed_chunks[i].clone()).unwrap(), &parts[i][..]);
+    }
+    // Another chunk in its place, a changed byte, an index past the end: none opens.
+    assert_eq!(o.part(1, &mut sealed_chunks[2].clone()), Err(Error::Open));
+    let mut bad = sealed_chunks[1].clone();
+    bad[10] ^= 1;
+    assert_eq!(o.part(1, &mut bad), Err(Error::Open));
+    assert_eq!(o.part(4, &mut sealed_chunks[3].clone()), Err(Error::Open));
+    // The same chunk of another generation of the object does not open here either.
+    let later = Place { generation: PLACE.generation + 1, ..PLACE };
+    assert_eq!(o.part(0, &mut sealed(&k, &later, 0, &parts[0])), Err(Error::Open));
+    // Parts read do not make the object whole: the chunks in order do.
+    assert_eq!(Opening::new(&ns, &PLACE, &mut stored.clone()).unwrap().0.finish(), Err(Error::Open));
+    for (i, c) in sealed_chunks.iter().enumerate() {
+        o.chunk(i as u16, &mut c.clone()).unwrap();
+    }
+    assert_eq!(o.finish(), Ok(()));
+}
