@@ -6,7 +6,8 @@
 //!
 //! Checks for the code in this workspace that reads bytes an unknown sender chose: the
 //! Remote ID decoder, the readers that lift a Remote ID payload out of a Bluetooth
-//! report or a Wi-Fi frame, the ingest path behind them, and the DJI DroneID decoder.
+//! report or a Wi-Fi frame, the ingest path behind them, the DJI DroneID decoder, and
+//! the count of what the scans see.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -37,6 +38,7 @@ use remoteid_decoder::{
     Auth, AuthAssembler, AuthPush, Error, Message, MessageType, AUTH_MAX_DATA, AUTH_MAX_PAGES, MESSAGE_SIZE,
     PACK_MAX_MESSAGES,
 };
+use radio_environment::{estimate, Census, Class, Config as CountConfig, Environment, Event as Counted, Key, CLASSES, POSITIONS};
 use rf_evidence::{Confidence, GeoE7, PrivacyClass, Provenance, RfEvidence, Source, Stage};
 use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 
@@ -44,8 +46,13 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 4] =
-    [("rid_message", rid_message), ("rid_framing", rid_framing), ("rid_ingest", rid_ingest), ("dji_droneid", dji_droneid)];
+pub const TARGETS: [(&str, Check); 5] = [
+    ("rid_message", rid_message),
+    ("rid_framing", rid_framing),
+    ("rid_ingest", rid_ingest),
+    ("dji_droneid", dji_droneid),
+    ("radio_environment", radio_environment),
+];
 
 const SENSOR: u32 = 7;
 const UNCERTAINTY_US: u32 = 50;
@@ -536,4 +543,149 @@ pub fn dji_droneid(data: &[u8]) {
             }
         }
     }
+}
+
+/// A fixed key: the check must give the same result for the same input every time.
+const COUNT_KEY: Key = Key::new(0x6865_716b_2d72_662d, 0x636f_756e_742d_6b65);
+
+fn counts_under(data: &[u8], cfg: CountConfig) {
+    let mut once = Environment::new(cfg, COUNT_KEY, SENSOR, UNCERTAINTY_US).expect("a configuration this check chose");
+    let mut twice = once.clone();
+    // what this pass was fed, counted here
+    let (mut fed, mut uncounted, mut counted) = (0u32, 0u32, [0u32; CLASSES]);
+    // the level last reported for each class
+    let mut level: [Option<u16>; CLASSES] = [None; CLASSES];
+    let mut last_close = 0u64;
+    let full = estimate(POSITIONS);
+
+    for e in events(data) {
+        match e.entry {
+            0 => {
+                for r in hci::le_reports(e.bytes) {
+                    once.on_advertising_report(&r);
+                    twice.on_advertising_report(&r);
+                    twice.on_advertising_report(&r);
+                    fed += 1;
+                    match Class::of_bluetooth(r.addr_type, &r.addr) {
+                        Some(class) => counted[class.index()] += 1,
+                        None => uncounted += 1,
+                    }
+                }
+            }
+            1 => {
+                if let Some(bss) = escan::bss_from_escan_result(e.bytes) {
+                    once.on_bss(&bss);
+                    twice.on_bss(&bss);
+                    twice.on_bss(&bss);
+                    fed += 1;
+                    counted[Class::of_wifi(bss.chanspec).index()] += 1;
+                }
+            }
+            2 => {
+                once.discard();
+                twice.discard();
+                (fed, uncounted, counted) = (0, 0, [0; CLASSES]);
+            }
+            _ => {
+                let closing = once.windows();
+                let (mut got, mut n) = ([None; CLASSES + 1], 0usize);
+                once.close(last_close, e.now_us, |ev| {
+                    assert!(n < CLASSES + 1, "more records than one per class and a census");
+                    got[n] = Some(ev);
+                    n += 1;
+                });
+                assert_eq!(once.windows(), closing + 1);
+
+                // every report twice over is the same pass
+                let mut m = 0usize;
+                twice.close(last_close, e.now_us, |ev| {
+                    let same = match (got.get(m).copied().flatten(), ev) {
+                        (Some(Counted::Census(a)), Counted::Census(b)) => {
+                            Census { reports: a.reports.saturating_mul(2), uncounted: a.uncounted.saturating_mul(2), ..a } == b
+                        }
+                        (Some(a), b) => a == b,
+                        (None, _) => false,
+                    };
+                    assert!(same, "a report heard twice changed a record");
+                    m += 1;
+                });
+                assert_eq!(n, m);
+
+                let provenance = Provenance { sensor_id: SENSOR, rx_time_us: e.now_us, time_uncertainty_us: UNCERTAINTY_US };
+                let baseline_due = closing + 1 == cfg.settle_windows as u64;
+                let mut next_class = 0usize;
+                for (i, ev) in got[..n].iter().flatten().enumerate() {
+                    match ev {
+                        Counted::Census(c) => {
+                            assert_eq!(i, n - 1, "a record after the census");
+                            assert_eq!((c.window_start_us, c.window_us), (last_close, e.now_us.saturating_sub(last_close)));
+                            assert_eq!((c.reports, c.uncounted, c.provenance), (fed, uncounted, provenance));
+                            for class in Class::ALL {
+                                let (seen, reports) = (c.seen[class.index()], counted[class.index()]);
+                                assert_eq!(seen.addresses == 0, reports == 0, "{}", class.name());
+                                assert!(seen.addresses <= estimate(reports as usize), "more addresses than reports");
+                                assert_eq!(seen.at_least, seen.addresses == full);
+                            }
+                            assert!(c.stage() == Stage::Observation && c.privacy_class() == PrivacyClass::PublicBroadcast);
+                            assert!(!c.raises_threat_alert_alone() && !c.establishes_identity());
+                        }
+                        Counted::Baseline(b) => {
+                            assert!(baseline_due, "a baseline at any other pass than the one that completes it");
+                            assert!(b.class.index() >= next_class, "records out of the order of the classes");
+                            next_class = b.class.index() + 1;
+                            assert!(level[b.class.index()].replace(b.count.addresses).is_none(), "a second baseline");
+                            assert!(b.count.addresses <= full && (b.window_start_us, b.provenance) == (last_close, provenance));
+                            assert!(b.stage() == Stage::Observation && b.privacy_class() == PrivacyClass::PublicBroadcast);
+                            assert!(!b.raises_threat_alert_alone() && !b.establishes_identity());
+                        }
+                        Counted::Change(c) => {
+                            assert!(!baseline_due && c.class.index() >= next_class, "records out of the order of the classes");
+                            next_class = c.class.index() + 1;
+                            let before = level[c.class.index()].replace(c.now).expect("a change before a baseline");
+                            assert_eq!(c.before, before, "a change that does not start where the last record left off");
+                            let by = core::cmp::max(cfg.min_change as u32, before as u32 * cfg.min_change_pct as u32 / 100);
+                            if c.class.addresses_rotate() {
+                                assert!(c.appeared.is_none() && c.vanished.is_none());
+                                assert!(c.now.abs_diff(before) as u32 >= by, "a change under the threshold");
+                            } else {
+                                let (appeared, vanished) = (c.appeared.expect("who appeared"), c.vanished.expect("who vanished"));
+                                assert!(appeared as usize <= POSITIONS && vanished as usize <= POSITIONS);
+                                assert!(appeared + vanished >= cfg.min_change, "a change under the threshold");
+                                assert_eq!(c.at_least, c.now == full);
+                            }
+                            assert!(c.now <= full && (c.window_start_us, c.provenance) == (last_close, provenance));
+                            assert!(c.stage() == Stage::Observation && c.privacy_class() == PrivacyClass::PublicBroadcast);
+                            assert!(!c.raises_threat_alert_alone() && !c.establishes_identity());
+                        }
+                    }
+                }
+                assert!(matches!(got[n - 1], Some(Counted::Census(_))), "a pass that did not end with its census");
+                assert!(!baseline_due || level.iter().all(Option::is_some), "a class without a baseline");
+                last_close = e.now_us;
+                (fed, uncounted, counted) = (0, 0, [0; CLASSES]);
+            }
+        }
+    }
+}
+
+/// The count of what the scans see (`radio-environment`), on any sequence of events
+/// (see [`Events`]): entry 0 is a Bluetooth event whose reports are counted, entry 1 a
+/// Wi-Fi scan result, entry 2 gives up the pass in progress, entry 3 ends it.
+///
+/// - Every pass ends with one census, after at most one record per class, in the order
+///   of the classes.
+/// - The census counts the reports fed, and has no address in a class that got no
+///   report and never more addresses than reports.
+/// - Each class gets its baseline once, at the pass that completes it, and no change
+///   before; every change starts at the level the last record left off and is at or
+///   over the threshold.
+/// - Every record is an Observation with this sensor's provenance, names nothing and
+///   raises nothing.
+/// - Hearing every report twice changes no record. A pass given up counts for nothing.
+///
+/// Run with changes that settle in two passes at a threshold of one, where nearly every
+/// input reports something, and with the starting values.
+pub fn radio_environment(data: &[u8]) {
+    counts_under(data, CountConfig { settle_windows: 2, min_change: 1, min_change_pct: 0 });
+    counts_under(data, CountConfig::default());
 }

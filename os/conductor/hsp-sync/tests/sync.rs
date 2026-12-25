@@ -904,7 +904,8 @@ fn a_part_of_a_file_is_read_without_fetching_the_rest() {
     // Inside one chunk, across two, the first bytes, the last, past the end, and the whole file. The second
     // device has fetched nothing and finds the file by its name in the records.
     for state in [&a, &b] {
-        for (from, len, fetched) in [(300_000usize, 1000usize, 2u16), (65_000, 1000, 2), (0, 10, 1), (file.len() - 5, 100, 2), (5 * each, each, 2), (0, usize::MAX, chunks)] {
+        // The first read of a version fetches its first chunk for the chunk length; the ones after do not.
+        for (from, len, fetched) in [(300_000usize, 1000usize, 2u16), (300_000, 1000, 1), (65_000, 1000, 2), (0, 10, 1), (file.len() - 5, 100, 1), (5 * each, each, 1), (0, usize::MAX, chunks)] {
             let got = node.run(|s| read(s, &cfg(&state.0), "big.bin", from as u64, len as u64)).unwrap();
             let end = from.saturating_add(len).min(file.len());
             assert_eq!(got.bytes, &file[from..end], "{from} {len}");
@@ -914,6 +915,14 @@ fn a_part_of_a_file_is_read_without_fetching_the_rest() {
         assert_eq!((got.bytes.len(), got.fetched), (0, 0));
         assert_eq!(node.run(|s| read(s, &cfg(&state.0), "small.txt", 2, 5)).unwrap().bytes, b"short");
         assert!(node.run(|s| read(s, &cfg(&state.0), "none.txt", 0, 5)).unwrap_err().contains("no object"));
+    }
+    // A kept chunk length that is not the file's: one the file's length rules out is not used, and one it
+    // allows is found out by the chunks' own lengths. Either way the bytes are right.
+    let line = std::fs::read_to_string(b.0.join("chunklen")).unwrap();
+    for wrong in [each as u64 / 2, each as u64 + 1000] {
+        std::fs::write(b.0.join("chunklen"), line.replace(&each.to_string(), &wrong.to_string())).unwrap();
+        let got = node.run(|s| read(s, &cfg(&b.0), "big.bin", 300_000, 1000)).unwrap();
+        assert_eq!(got.bytes, &file[300_000..301_000], "{wrong}");
     }
     // Nothing was written into the second device's tables: a part is not a fetched file.
     assert!(!b.0.join("fetched").exists());

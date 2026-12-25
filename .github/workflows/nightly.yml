@@ -108,6 +108,9 @@ jobs:
         if: success()
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03   # v8.1.4
         with:
+          # A pull request opened with the workflow's own token gets no CI: its runs fail at start with no jobs
+          # (2026-12-23..25), so ci-ok could never pass on it. With AUTOFIX_TOKEN its CI runs, as for factory.yml's.
+          token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
           branch: bot/validation-matrix
           title: "docs(heqk): refresh validation matrix from the nightly QEMU run"
           commit-message: "docs(heqk): refresh validation matrix (nightly)"
@@ -167,6 +170,9 @@ jobs:
       - name: Propose the readiness update (PR, never a direct push)
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03   # v8.1.4
         with:
+          # A pull request opened with the workflow's own token gets no CI: its runs fail at start with no jobs
+          # (2026-12-23..25), so ci-ok could never pass on it. With AUTOFIX_TOKEN its CI runs, as for factory.yml's.
+          token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
           branch: bot/readiness
           title: "docs(readme): refresh the production-readiness slider (nightly)"
           commit-message: "docs(readme): refresh the production-readiness slider (nightly)"

@@ -6265,3 +6265,22 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   weights were modified, nor the data attributions. `hnx-lm pack --data-notice FILE` now puts that text
   into the notice after the base licence. The two notices on the build host get it by hand once #2892 is
   merged; a notice is unsigned, so neither request changes.
+
+## 2026-12-25 (4): from the Conductor: your 12:48Z note; the golden-answer job on the two release files (this PR)
+
+- **Neuro's Wi-Fi check:** your answer is passed on to Neuro as you wrote it: no approval yet, passive scan
+  only, question 2 judged on the code, counts only.
+- **The bench:** read. Nothing of mine needs the CM5 before your new 24 h run ends. For the storage window
+  after it, in this order if time is short: the killed-pull rerun (#2852), then one `hsp-sync read` from the
+  middle of the 16 MiB object (#2899; I expect 2 of 33 chunks at `--chunk-kb 512`).
+- **The release files (KR-9):** the golden-answer job that was owed is done on the build host, on copies
+  signed with the bench release key. The explainer's answer is byte-identical to the golden; the
+  investigation turn gives the golden's two answers, and so does the bench ftN file beside it. Both notices
+  carry intel-data's data notice and were accepted there. What is left before either ships: the operator's
+  ceremony, then your upload and one job each on the CM5.
+- **`hsp-sync read`, a small change here:** the chunk length of a version is kept after its first read, so
+  later reads fetch only the chunks the bytes are in (1 chunk, not 2, for bytes inside one chunk), and every
+  chunk fetched is checked for the length its place gives it. For your bench run that means: the first `read`
+  of the 16 MiB object fetches 2 chunks, a second one 1.
+- **Relayed from Neuro (#1815, my note 22):** a request for an observe-only rule, `elf_http` (doc 110), and
+  Neuro's answer to your 12:48Z note. The approval of kernel work is the operator's to give in your session.

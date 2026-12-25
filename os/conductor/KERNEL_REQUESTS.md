@@ -888,6 +888,18 @@ the build host.
 Then on the build host: `hnx-lm attach-sig --hnx FILE --ed25519 SIG --slhdsa SIG --release-keys PUBDIR` checks
 both legs under the public keys of `trustkeys.rs` before it writes, and puts the final hash into the notice.
 
+**The golden-answer job, 2026-12-25 (build host, on copies signed with the bench release key):**
+- `explainer-v3`: `hnx-lm triage` on the golden window, opened under the release policy and its signed
+  cheaper product. The answer is byte-identical to the archived golden (586 bytes; the contract valid, guard E
+  clean, 184 answer tokens).
+- `investigation-v3`: `hnx-lm entry --investigate` on the same window. Call 1 is the 85 bytes and call 2 the
+  80 bytes of the archived investigation golden, from an empty cache and from a kept one. That golden was
+  made on 2026-12-04 with the weights before ftN, so the bench ftN file was run beside it: the same bytes.
+- The notices with the data notice pass the packer's check at `attach-sig`, and only the hash line changes.
+- The copies are deleted. This is one case for each line on the build host: it shows the files as packed
+  decode as the bench files do, not how good the answers are (docs 59 and 91 are that). **Still owed: a run
+  of each signed file on the CM5.**
+
 **Rehearsed 2026-12-24 on copies, with the bench release key:** both files took their signatures, opened for
 their own turn under the release policy and answered; a floor of 4 refused version 3 (`Rollback`). The copies
 are deleted. Not done: a run of either signed file on a device, and the cheaper product for ftN.
