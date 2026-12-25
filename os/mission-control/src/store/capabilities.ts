@@ -49,10 +49,19 @@ export function setDeviceCapabilities(granted: string[], denied: Record<string, 
   setCaps({ granted: new Set(granted), denied: new Map(Object.entries(denied)), source: 'device' });
 }
 
+/** Grants the device states as `"<id>": true` at the top of `/api/capabilities` (what this BUILD can do, e.g.
+ *  `graph_labels`). Kept apart from the manifest list, so the 30-s `/api/health` refresh does not drop them. */
+const [buildGrants, setBuildGrantsSig] = createSignal<Set<string>>(new Set());
+export function setBuildGrants(ids: string[]): void { setBuildGrantsSig(new Set(ids)); }
+/** The top-level keys of a `/api/capabilities` answer whose value is exactly `true`. */
+export function buildGrantsOf(doc: unknown): string[] {
+  return doc && typeof doc === 'object' ? Object.entries(doc as Record<string, unknown>).filter(([, v]) => v === true).map(([k]) => k) : [];
+}
+
 /** Ask about one capability. `denied` always carries a reason (FR-04: greyed WITH a reason). */
 export function cap(id: string): CapAnswer {
   const c = caps();
-  if (c.granted.has(id)) return { state: 'granted', reason: '' };
+  if (c.granted.has(id) || buildGrants().has(id)) return { state: 'granted', reason: '' };
   const sampleNote = c.source === 'sample' ? ' (Based on sample capabilities; this device has not reported its own yet.)' : '';
   const own = c.denied.get(id);
   if (own) return { state: 'denied', reason: own + sampleNote };

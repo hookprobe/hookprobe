@@ -30,7 +30,8 @@ export type Reason = (typeof REASONS)[number][0];
 export interface OwnerLabel {
   verdict: Verdict;
   reason: Reason;
-  /** Wall-clock seconds, or 0 when the device had no clock when the label was stored. */
+  /** Wall-clock seconds, or 0 when the device had no clock when the label was stored (`"clock":false`:
+   *  its `at` counts from the device's start and is not a time of day, so it is not shown). */
   at: number;
 }
 
@@ -42,7 +43,7 @@ export function parseLabel(raw: unknown): OwnerLabel | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (!has(VERDICTS, r.verdict) || !has(REASONS, r.reason)) return null;
-  const at = typeof r.at === 'number' && Number.isFinite(r.at) && r.at > 0 ? Math.floor(r.at) : 0;
+  const at = r.clock !== false && typeof r.at === 'number' && Number.isFinite(r.at) && r.at > 0 ? Math.floor(r.at) : 0;
   return { verdict: r.verdict, reason: r.reason, at };
 }
 
