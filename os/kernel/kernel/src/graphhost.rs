@@ -430,6 +430,35 @@ pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8, from: u32) {
     }
 }
 
+/// The owner's label (`CMD_LABEL`; called by `graphlabel::submit` and by nothing else). Some(true) stored,
+/// Some(false) refused by the server, None not available.
+pub fn label(tkind: u8, target: u64, verdict: u8, reason: u8, ts: u32) -> Option<bool> {
+    let s = server()?;
+    s.call(gs::CMD_LABEL, &gs::encode_label(tkind, target, verdict, reason, ts), Some(0), BUDGET_US).map(|(st, _)| st == gs::ST_OK)
+}
+
+/// The label table's counts (`CMD_LABELS`' header).
+#[derive(Clone, Copy)]
+pub struct Labels {
+    pub total: u32,
+    pub replaced: u32,
+    pub evicted: u32,
+    pub refused: u32,
+}
+
+pub fn labels() -> Option<Labels> {
+    let s = server()?;
+    match s.call(gs::CMD_LABELS, &u32::MAX.to_le_bytes(), None, BUDGET_US)? {
+        (gs::ST_OK, n) if n >= gs::LABELS_HDR => {
+            let mut b = [0u8; gs::LABELS_HDR];
+            s.read(gs::OUT_OFF, &mut b);
+            let u = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+            Some(Labels { total: u(0), replaced: u(8), evicted: u(12), refused: u(16) })
+        }
+        _ => None,
+    }
+}
+
 /// `GET /api/graph` (bench `graphsrv`, owner session): the server's state. Counts only; no id is shown.
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let c = *counts();
@@ -447,6 +476,12 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
             let _ = write!(w, "\"stats\":{{\"edges\":{},\"addrs\":{},\"names\":{},\"devices\":{},\"events_ok\":{},\"events_bad\":{},\"answers_unused\":{},\"sweeps\":{},\"resets\":{}}},", s.edges, s.addrs, s.names, s.devices, s.events_ok, s.events_bad, s.answers_unused, s.sweeps, s.resets);
         }
         None => w.raw("\"stats\":null,"),
+    }
+    match labels() {
+        Some(l) => {
+            let _ = write!(w, "\"labels\":{{\"total\":{},\"replaced\":{},\"evicted\":{},\"refused\":{},\"epoch\":{},\"epoch_kept\":{},\"kept\":\"until restart\"}},", l.total, l.replaced, l.evicted, l.refused, crate::graphlabel::epoch(), crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT);
+        }
+        None => w.raw("\"labels\":null,"),
     }
     w.raw("\"feed\":");
     crate::graphfeed::render(w);
