@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, snapshot, snapshots, Config, Restored};
+use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, snapshot, snapshots, verify, Config, Restored};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1013,6 +1013,9 @@ fn the_owner_restores_a_snapshot_and_the_other_devices_take_it_only_on_the_owner
     let seen = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
     assert!(seen.open() >= 2, "{seen:?}");
     assert!(seen.findings.iter().any(|f| matches!(f, Finding::Stale { object: 1 | 2, .. })));
+    // Its check of the store passes nothing that is older than it has seen.
+    let v = node.run(|s| verify(s, &cfg(&b.0), None, None)).unwrap();
+    assert!(v.refused.iter().any(|r| r.1.contains("an older version")) && !v.whole.iter().any(|f| f.0 == "plan.txt"), "{v:?}");
     let out_b2 = Dir::new("s-out-b2");
     let got = node.run(|s| pull(s, &cfg(&b.0), &out_b2.0));
     assert!(got.as_ref().map_or(true, |g| !g.files.iter().any(|f| f.0 == "plan.txt")), "{got:?}");
@@ -1039,4 +1042,57 @@ fn the_owner_restores_a_snapshot_and_the_other_devices_take_it_only_on_the_owner
     assert!(plain.run(|s| snapshot(s, &cfg(&d.0), 0, 0)).unwrap_err().contains("does not let this device"));
     assert!(plain.run(|s| restore(s, &cfg(&d.0), 0, &mut entropy())).unwrap_err().contains("does not let this device"));
     assert_eq!(Restored::default().root, 0);
+}
+
+#[test]
+fn everything_stored_is_read_back_and_checked_whole_and_nothing_is_written() {
+    let node = Served::start();
+    let (state, folder) = (Dir::new("v-state"), Dir::new("v-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("notes.txt", b"the first text");
+    folder.write("empty", b"");
+    folder.write("films/big.bin", &big());
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    let before: Vec<_> = std::fs::read_dir(&state.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+
+    // The device that stored them: all whole, and the bytes it stored.
+    let v = node.run(|s| verify(s, &cfg(&state.0), None, None)).unwrap();
+    assert_eq!(v.whole, [("empty".into(), 1, 1, 0), ("films/big.bin".into(), 2, 1, 700_000), ("notes.txt".into(), 3, 1, 14)]);
+    assert_eq!((v.matched, v.differs.len(), v.refused.len(), v.bytes, v.checked.open()), (3, 0, 0, 700_014, 0), "{v:?}");
+    let after: Vec<_> = std::fs::read_dir(&state.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(before.len(), after.len(), "no new file in the state");
+
+    // One file by name: the others are not fetched.
+    let v = node.run(|s| verify(s, &cfg(&state.0), Some("films/big.bin"), None)).unwrap();
+    assert_eq!((v.whole.len(), v.matched, v.bytes), (1, 1, 700_000), "{v:?}");
+    assert!(node.run(|s| verify(s, &cfg(&state.0), Some("no such file"), None)).unwrap_err().contains("no object"));
+
+    // A sample of two of the three, and one larger than the store.
+    let v = node.run(|s| verify(s, &cfg(&state.0), None, Some((2, &mut entropy())))).unwrap();
+    assert_eq!((v.whole.len(), v.matched, v.of), (2, 2, 3), "{v:?}");
+    let v = node.run(|s| verify(s, &cfg(&state.0), None, Some((9, &mut entropy())))).unwrap();
+    assert_eq!((v.whole.len(), v.of), (3, 3), "{v:?}");
+
+    // A device with the key and nothing else: whole, and it has no bytes of its own to compare with.
+    let other = Dir::new("v-other");
+    std::fs::copy(state.0.join("key"), other.0.join("key")).unwrap();
+    let v = node.run(|s| verify(s, &cfg(&other.0), None, None)).unwrap();
+    assert_eq!((v.whole.len(), v.matched, v.refused.len()), (3, 0, 0), "{v:?}");
+    assert!(!other.0.join("fetched").exists() && !other.0.join("fetching").exists());
+
+    // The file on the node is not the one this state says it stored at that generation: named.
+    let table = std::fs::read_to_string(state.0.join("table")).unwrap();
+    let changed: String = table.lines().map(|l| {
+        let f: Vec<&str> = l.splitn(4, '\t').collect();
+        if f[3] == "notes.txt" { format!("{}\t{}\t{}\t{}\n", f[0], f[1], "ab".repeat(32), f[3]) } else { format!("{l}\n") }
+    }).collect();
+    std::fs::write(state.0.join("table"), changed).unwrap();
+    let v = node.run(|s| verify(s, &cfg(&state.0), None, None)).unwrap();
+    assert_eq!((v.whole.len(), v.matched, v.differs.clone()), (3, 2, vec!["notes.txt".to_string()]), "{v:?}");
+
+    // Another key: nothing passes.
+    let stranger = Dir::new("v-stranger");
+    init(&stranger.0, &mut entropy()).unwrap();
+    let v = node.run(|s| verify(s, &cfg(&stranger.0), None, None)).unwrap();
+    assert_eq!((v.whole.len(), v.refused.len()), (0, 3), "{v:?}");
 }

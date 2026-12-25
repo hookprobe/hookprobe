@@ -10,6 +10,7 @@
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
 //! hsp-sync check … [--accept-gone] [--accept-restored]
 //! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
+//! hsp-sync verify --node IP:7654 --key-file F --state DIR [--name FILE | --sample N]   (reads back and checks, writes nothing)
 //! hsp-sync remove --node IP:7654 --key-file F --state DIR --name FILE
 //!                [--namespace N] [--window BLOCKS] [--wait SECONDS]
 //! ```
@@ -66,6 +67,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut namespace, mut window, mut chunk_kb, mut wait_s, mut accept_gone) = (1u8, 16u32, 256u64, 20i64, false);
     let (mut from, mut len, mut out): (u64, u64, Option<PathBuf>) = (0, u64::MAX, None);
     let (mut number, mut lock_days, mut accept_restored): (Option<u64>, u64, bool) = (None, 0, false);
+    let mut sample: Option<usize> = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -89,6 +91,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--number" => number = Some(num(val()?)?),
             "--lock-days" => lock_days = num(val()?)?,
             "--accept-restored" => accept_restored = true,
+            "--sample" => sample = Some(num(val()?)? as usize),
             "--accept-gone" => accept_gone = true,
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -182,6 +185,18 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             std::fs::write(&out, &p.bytes).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("READ {name}: {} bytes from byte {from} of {}, object {}, generation {}; {} of {} chunks fetched. A part, not checked as a whole file", p.bytes.len(), p.len, p.object, p.generation, p.fetched, p.chunks);
             Ok(true)
+        }
+        "verify" => {
+            let v = hsp_sync::verify(&mut shell, &cfg, name.as_deref(), sample.map(|n| (n, &mut entropy as &mut dyn EntropySource)))?;
+            checked(&v.checked);
+            for (object, reason) in &v.refused {
+                println!("REFUSED object {object}: {reason}");
+            }
+            for name in &v.differs {
+                println!("DIFFERS {name}: whole on the node, and not the bytes this device stored or fetched at that generation");
+            }
+            println!("VERIFY {} whole of {} objects{} ({} bytes; {} the bytes this device knows), {} differ, {} refused. Nothing was written", v.whole.len(), v.of, if sample.is_some() && name.is_none() { ", a sample: the others were not looked at" } else { "" }, v.bytes, v.matched, v.differs.len(), v.refused.len());
+            Ok(v.refused.is_empty() && v.differs.is_empty() && v.checked.open() == 0)
         }
         "remove" => {
             let name = name.ok_or("--name FILE is needed")?;

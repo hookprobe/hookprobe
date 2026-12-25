@@ -281,6 +281,22 @@ node. A client shell uses the platform's own interfaces because the system loads
     The chunk length of a version is kept after its first read (the state's `chunklen`), so the reads after
     it fetch only the chunks the bytes are in: 1 chunk for those 1,000 bytes. Every chunk fetched must have
     the length its place gives it, so a kept length that is not the file's is found out and not used.
+  - `verify [--name FILE | --sample N]` (2026-12-25) reads the store back and checks it as `pull` does,
+    **writing nothing**: every chunk opens as the chunk it was stored as, the chunks are as many as the
+    manifest names, and the bytes are as many as it says. It is the owner's check that a backup can still
+    be read.
+    - It costs a download of everything it checks. `--sample N` checks N objects drawn at random, which a
+      large store can afford every day; a fault in one object is found only with the chance of drawing it,
+      and the output says the others were not looked at.
+    - An object under a key this device does not hold, or older than this device has seen, is refused, not
+      passed.
+    - A file that is whole on the node and is not the bytes this device stored or fetched at that
+      generation is named (`DIFFERS`). After a restore a generation's number can be used again, so this is
+      a finding for the owner and not proof of a fault.
+    - Loopback: three files whole and equal to what was stored; one by name; a sample of two; a device
+      with the key alone; another key passes nothing; a device holding newer generations after a restore
+      passes none of the restored files. **Not tested: a block damaged on a real disk**, which the node's
+      own scrub and the chunk's authentication are there for.
   - `snapshot --number N [--lock-days D]`, `snapshots`, `drop-snapshot --number N` and
     `restore --number N` (2026-12-25) are the volume's snapshots from the shell. A lock is at most 30 days
     and **cannot be taken back**; the label says nothing, because the node stores it in the clear.
