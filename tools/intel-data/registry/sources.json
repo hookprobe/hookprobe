@@ -4660,6 +4660,58 @@
    "notes": "In-house data, so the licence is the repository's (hookprobe-hrl-1.0); training_use and redistribution are set to no by policy, not by licence: doc 106 pre-registers the captures as evaluation-only, and they are not published. The tools' licences do not govern traffic they emit; they are recorded because the tools are downloaded and run. Checked 2026-12-13 at the source: iodine 0.7.0-10+b1 (bookworm): Debian copyright says MIT (src/md5.* zlib-style, debian/* GPL-1+); upstream GitHub LICENSE is detected as ISC; both permissive. dns2tcp 0.5.2-3 (bookworm): GPL-2+ per Debian (GitHub detects GPL-2.0). dnscat2 @42f8d783 (2022-01-03): BSD-3-Clause, LICENSE.md read at that commit. Its gems per rubygems: ecdsa 1.2.0, salsa20 0.1.1, sha3 1.0.1, trollop 2.1.2, all MIT. Base image debian:bookworm-slim arm64 sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f (Debian package licences; build use only). ruby, ruby-dev, build-essential are build deps only. netcat-openbsd 1.219-1 also used: BSD-3/BSD-2 per Debian. Doc 106 Set A captured 2026-12-13; hashes in sealed.json. Doc 64 web lab (tools/neuro-research/lab/lab.sh): targets DVWA (GPL-3.0), Juice Shop (MIT), Solr 8.11.0 via vulhub image (Apache-2.0; vulhub MIT); clients nuclei 3.11.1 + nuclei-templates (MIT), sqlmap (GPL-2.0+ with exceptions), ffuf 2.3.0 (MIT) with SecLists Discovery/Web-Content/common.txt (MIT; the lab script does not record its origin, but its git blob 15bb1c17 equals SecLists' file as of commit 0c618cfc, 2026-06-21), nikto 2.5.0 (GPL-2.0; its databases are (c) Chris Sullo, All Rights Reserved, usable only with the full Nikto package). Nikto captures (h-nikto-*) therefore stay evaluation-only and must never feed rules, training or a shipped artefact. 51 files hashed in place 2026-12-13 (SHA256SUMS in ~/.cache/hookprobe-intel-data/raw/hookprobe-attack-lab/doc64, audit acquire bb7e5fe6...); target images were pulled as :latest, so their versions are not pinned. The doc 64 sets have been read across docs 64-97: lab dev and evaluation data, not a fresh holdout (Neuro, 2026-12-13). Licence: hookprobe-hrl-1.0 (ADR 0086)."
   },
   {
+   "id": "hookprobe-pi4-beacons",
+   "name": "HookProbe Pi 4 sensor, stored beacon events (doc 109 P2)",
+   "organisation": "HookProbe",
+   "country": "RO",
+   "geographic_coverage": "radio range of one bench, one Wi-Fi channel (36)",
+   "source_url": "https://github.com/hookprobe/hookprobe",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Beacon events that the receive-only Pi 4 wireless sensor (tools/pi4-wsensor) already stores on itself under /var/lib/pi4-wsensor/events, in files mgmt_*.jsonl. One JSON line per management frame: name, address, security, channel, signal, time. The same files also hold other management frames, some with client device addresses. Not a new capture. Registered for one use only: doc 109 section 9 (P2), a count run on the Pi that prints totals.",
+   "category": "wireless",
+   "subcategories": [
+    "802.11",
+    "beacon",
+    "field"
+   ],
+   "data_format": [
+    "jsonl"
+   ],
+   "machine_readable": true,
+   "records": "about 647 MB in 1,257 files on 2026-12-25 (reported by Neuro, not checked by intel-data); rolling, at most 7 days by the sensor's own retention",
+   "collection_period": "rolling, last 7 days at most",
+   "publication_date": null,
+   "last_update": "2026-12-25",
+   "update_frequency": "continuous while the sensor runs",
+   "labels_available": false,
+   "label_quality": null,
+   "known_limitations": "One place, one channel, part of the time. Heard networks belong to neighbours and are unlabelled, so a count assumes that none of them is an attack. One sample: not a false-alarm rate.",
+   "license_id": "hookprobe-hrl-1.0",
+   "license_class": "COMMERCIAL",
+   "commercial_use": "yes",
+   "training_use": "no",
+   "redistribution": "no",
+   "attribution": null,
+   "personal_data": "unknown",
+   "sensitivity": "high",
+   "access": "eligibility_restricted",
+   "collaboration_route": null,
+   "recommended_use": "Only doc 109 section 9: ownnet_count.py run once on the Pi, totals only. No event, name, address or hash leaves the Pi, and none goes in the tree, a model or a prompt. Any other use, or a changed script, needs this entry changed first.",
+   "collections": [
+    "evaluation_only"
+   ],
+   "priority": 2,
+   "acquisition": null,
+   "verified_on": "2026-12-25",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/hookprobe/hookprobe/pull/2893",
+    "https://github.com/hookprobe/hookprobe/blob/main/tools/pi4-wsensor/wsensor_extract.py"
+   ],
+   "notes": "The events hold neighbours' network names and access point addresses, and client addresses in other frames: possibly personal data, so sensitivity is high; personal_data says unknown because the field has no value for radio identifiers. training_use and redistribution are no by policy. Checked by intel-data 2026-12-25 by reading the code, not the data: ownnet_count.py (SHA-256 254165f72e650fc621db8ffc14b8e8967a50406dc1653ad5671bc7be9b16878e) opens files read-only, writes nothing, uses beacon lines only, and prints totals and a verdict. The gate answers for the licence only; the limits in recommended_use are what allows the count. No legal review. Not run at registration: the operator's go is needed first. The run is recorded here afterwards as one look."
+  },
+  {
    "id": "hookprobe-synthetic-soc",
    "name": "HookProbe synthetic SOC triage templates",
    "organisation": "HookProbe",
@@ -7309,7 +7361,7 @@
     "pcap"
    ],
    "machine_readable": true,
-   "records": "doc 108 (2026-12-24): capture 7 (run7.pcap, 1,462,923,622 bytes, 15,106,963 packets) scored, NO SIGNAL, spent; pilots 1, 2 and 6 and rate trials check7a to check7e kept, never scored; captures 3 to 5 deleted unhashed; hashes in sealed.json",
+   "records": "doc 108 (2026-12-24): capture 7 (run7.pcap, 1,462,923,622 bytes, 15,106,963 packets) scored, NO SIGNAL, spent; pilots 2 and 6 and rate trials check7a to check7e kept, pilot 1 deleted 2026-12-25, none scored; captures 3 to 5 deleted unhashed; hashes in sealed.json",
    "collection_period": null,
    "publication_date": null,
    "last_update": "2026-12-24",
@@ -7430,7 +7482,7 @@
    "commercial_use": "yes",
    "training_use": "yes",
    "redistribution": "yes",
-   "attribution": "NVD asks API products to display a notice that the product uses the NVD API but is not endorsed or certified by the NVD (exact wording not re-verified).",
+   "attribution": "NVD asks services that use its API to display: \"This product uses the NVD API but is not endorsed or certified by the NVD.\" Content that was modified may not be attributed to the NVD. (Terms of Use page read 2026-12-25.)",
    "personal_data": "none",
    "sensitivity": "low",
    "access": "api_key",
@@ -7441,7 +7493,7 @@
    ],
    "priority": 4,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-25",
    "verification_status": "partially_verified",
    "evidence": [],
    "notes": "Rate limits per NVD developer page (search snippet): 5 requests / rolling 30 s without key, 50 / 30 s with free API key; NVD recommends 6 s sleep between requests. Terms page could not be rendered (JS/403) so attribution wording and licence wording are not verbatim-verified. NVD has had a large analysis backlog since 2024 - many CVEs lack NVD CVSS/CPE; supplement with Vulnrichment/CNA data."
@@ -10629,7 +10681,7 @@
     "https://datadryad.org/api/v2/versions/392848/files",
     "https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b"
    ],
-   "notes": "Licence checked 2026-11-22 by reading pages only, no download. The Dryad API licence field is https://spdx.org/licenses/CC0-1.0.html, and the dataset page links 'Public domain' to creativecommons.org/publicdomain/zero/1.0/. The README on the page states no further terms; it asks for a citation of the IEEE descriptor. Anonymous curl/API file downloads returned 401/403 on 2026-11-22; the files were downloaded earlier by the operator through the page. personal_data is set to payloads because the PCAPs carry full payloads; the devices are lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache (~/.cache/hookprobe-neuro/dna-v2/data/unsw-iotraffic, not copied). pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted (re-extract from the zip and check against SHA256SUMS), the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md."
+   "notes": "Licence checked 2026-11-22 by reading pages only, no download. The Dryad API licence field is https://spdx.org/licenses/CC0-1.0.html, and the dataset page links 'Public domain' to creativecommons.org/publicdomain/zero/1.0/. The README on the page states no further terms; it asks for a citation of the IEEE descriptor. Anonymous curl/API file downloads returned 401/403 on 2026-11-22; the files were downloaded earlier by the operator through the page. personal_data is set to payloads because the PCAPs carry full payloads; the devices are lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache (~/.cache/hookprobe-neuro/dna-v2/data/unsw-iotraffic, not copied). pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted (re-extract from the zip and check against SHA256SUMS), the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Doc 110 (2026-12-25): first half per device read for its dev result; the second half is planned as its home-side test. That half was used by other rules before (docs 61 and 98 to 105), so it is unseen for this rule only."
   },
   {
    "id": "unsw-nb15",

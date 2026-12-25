@@ -9,7 +9,7 @@ use hsp_measure::{OsEntropy, Shell, Udp};
 use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOINT, ENTRY};
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
-use hsp_sync::{check, init, pull, push, remove, Config};
+use hsp_sync::{check, init, pull, push, read, remove, Config};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -877,4 +877,51 @@ fn two_keys_for_one_epoch_stop_the_storing_and_the_next_epoch_settles_which_is_k
     assert_eq!(out_d.read("reply.txt"), b"from the second device");
     node.run(|s| push(s, &cfg(&d.0), &theirs.0, &mut entropy())).unwrap();
     assert!(!d.0.join("doubt").exists() && !b.0.join("doubt").exists());
+}
+
+/// A part of a file is read without the rest: only the chunks the bytes are in come down, on a device that
+/// stored the file and on one that never fetched it.
+#[test]
+fn a_part_of_a_file_is_read_without_fetching_the_rest() {
+    let node = Served::start();
+    let (a, b) = (Dir::new("r-a"), Dir::new("r-b"));
+    let folder = Dir::new("r-folder");
+    init(&a.0, &mut entropy()).unwrap();
+    // Small chunks, so that the file has many: 16 blocks sealed, 65,516 bytes each in the clear.
+    let small = |state| Config { chunk_blocks: 16, ..cfg(state) };
+    let each = 16 * 4096 - 20;
+    let file = big();
+    let chunks = file.len().div_ceil(each) as u16;
+    assert_eq!(chunks, 11);
+    folder.write("big.bin", &file);
+    folder.write("small.txt", b"a short file");
+    node.run(|s| push(s, &small(&a.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    let (keys, fingerprint) = request(&b.0, &mut entropy()).unwrap();
+    node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+    node.run(|s| join(s, &cfg(&b.0))).unwrap();
+
+    // Inside one chunk, across two, the first bytes, the last, past the end, and the whole file. The second
+    // device has fetched nothing and finds the file by its name in the records.
+    for state in [&a, &b] {
+        for (from, len, fetched) in [(300_000usize, 1000usize, 2u16), (65_000, 1000, 2), (0, 10, 1), (file.len() - 5, 100, 2), (5 * each, each, 2), (0, usize::MAX, chunks)] {
+            let got = node.run(|s| read(s, &cfg(&state.0), "big.bin", from as u64, len as u64)).unwrap();
+            let end = from.saturating_add(len).min(file.len());
+            assert_eq!(got.bytes, &file[from..end], "{from} {len}");
+            assert_eq!((got.len, got.chunks, got.fetched), (file.len() as u64, chunks, fetched), "{from} {len}");
+        }
+        let got = node.run(|s| read(s, &cfg(&state.0), "big.bin", file.len() as u64, 10)).unwrap();
+        assert_eq!((got.bytes.len(), got.fetched), (0, 0));
+        assert_eq!(node.run(|s| read(s, &cfg(&state.0), "small.txt", 2, 5)).unwrap().bytes, b"short");
+        assert!(node.run(|s| read(s, &cfg(&state.0), "none.txt", 0, 5)).unwrap_err().contains("no object"));
+    }
+    // Nothing was written into the second device's tables: a part is not a fetched file.
+    assert!(!b.0.join("fetched").exists());
+
+    // The file is stored again, shorter. A read gives the new bytes, and one past its new end gives none.
+    folder.write("big.bin", &file[..100_000]);
+    node.run(|s| push(s, &small(&a.0), &folder.0, &mut entropy())).unwrap();
+    let got = node.run(|s| read(s, &cfg(&b.0), "big.bin", 99_990, 100)).unwrap();
+    assert_eq!((got.bytes.as_slice(), got.len, got.chunks), (&file[99_990..100_000], 100_000, 2));
+    assert_eq!(node.run(|s| read(s, &cfg(&b.0), "big.bin", 300_000, 10)).unwrap().bytes.len(), 0);
 }

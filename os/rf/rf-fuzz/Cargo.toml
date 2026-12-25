@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "rf-fuzz"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Checks for the code that reads bytes from the air: what must hold for any input, for a fuzzer and for the workspace's own tests"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+remoteid-decoder = { path = "../remoteid-decoder" }
+dji-droneid-decoder = { path = "../dji-droneid-decoder" }
+rf-evidence = { path = "../rf-evidence" }
+rid-ingest = { path = "../rid-ingest" }
+
+[dev-dependencies]
+# the fixed replay sequence is where the seed corpus comes from
+rid-ingest = { path = "../rid-ingest", features = ["replay"] }

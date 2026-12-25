@@ -801,7 +801,7 @@ pub fn run() -> ! {
     #[cfg(feature = "mctls")]
     let _ = crate::superv::complain_selftest(); // autoheal harness H4c: the complaint channel (every EL0 server loaded by now)
     #[cfg(all(feature = "hsh", feature = "mctls"))]
-    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
+    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
     #[cfg(feature = "neuro")]
     let _ = crate::neuro::selftest(); // HookProbe Neuro N0: el0-neuro hosted (ABI, golden, fault, validation, backpressure)
     #[cfg(feature = "qemu-itest")]

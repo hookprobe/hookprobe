@@ -26,6 +26,14 @@ the time. It demodulates nothing and never looks at what a transmission carries.
 - **Rule `steady-emitter`, version 1.** A span on air for at least 90 % of the frames in
   three windows in a row fires, and keeps firing each window while it stays. Highest
   confidence 50.
+- **Rhythm.** For a span that comes and goes, the frames between one start and the next
+  are kept; their median is its period if four in five of them agree with it. One quiet
+  frame inside a transmission is not a pause, and one loud frame alone is not a start.
+- **Rule `periodic-emitter`, version 1.** A span on air for between 10 % and 90 % of the
+  frames, that comes on at least eight times in a window with evenly spaced starts and
+  keeps the same period for three windows in a row, fires, with the period. Highest
+  confidence 40. It covers the transmitter that shares its channel in time, which the
+  first rule measures and says nothing about.
 - **Plans.** The caller may supply lists of channel centres. A steady emitter on one is
   labelled with the plan and channel. A label raises no confidence.
 
@@ -34,6 +42,14 @@ transmitter that sends continuously or nearly so in the band watched (a broadcas
 wireless camera or video sender, a point-to-point link, a Wi-Fi network under saturating
 load) and receiver artefacts wide enough to pass the width limits. A steady emitter is not
 a drone.
+
+**The second rule says "an emitter here switches on and off at a fixed period", nothing
+more.** Declared false positives: every transmitter with a fixed frame timing in the band
+watched (a time-division cellular or fixed-wireless link, a cordless telephone, a wireless
+audio or video sender, a network carrying a stream at a steady rate, a pulsed radar) and a
+steady emitter interrupted at regular intervals by something else. No frame timing of any
+real video link is built in or was used to choose the thresholds; none has been measured
+here.
 
 **No channel plan is built in.** The channel tables for analog video on 5.8 GHz were found
 only in GPL-3.0 projects (looked up 2026-12-24). Frequencies are facts, not code, but
@@ -56,10 +72,14 @@ here; a deployment can supply one as a `Plan`.
 - A span cut by the edge of the band is reported and never ruled on. Two emitters whose
   spans touch are one span. A gain step restarts the count.
 - It needs four windows to fire: one to see a span, three to measure it.
+- The second rule cannot resolve a period shorter than four frames, an off time shorter
+  than two frames, an on time shorter than two frames, or a period so long that fewer than
+  eight starts fall in a window (50 ms with the default window). Of more than 49 starts in
+  a window, the first 48 intervals are judged. A period is good to one frame.
 - `first_bin_hz` is the centre of bin 0, as in `burst-extract` and `iq-spectrum`.
 - Not called by the kernel.
 
-`tests/rule_vectors.rs` pins the rule's output on frames built with integer arithmetic.
+`tests/rule_vectors.rs` pins both rules' output on frames built with integer arithmetic.
 `iq-spectrum/tests/iq_steady.rs` runs it from a synthetic sample stream.
 `spectrum-ingest` runs it beside the hopping detectors on the same frames, and
 `iq-spectrum/tests/iq_both.rs` runs both from one sample stream.

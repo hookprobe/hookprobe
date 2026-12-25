@@ -38,6 +38,9 @@ pub struct Notice<'a> {
     pub base_licence: Option<&'a str>,
     /// The base licence's full text (and the upstream NOTICE, if it has one).
     pub base_licence_text: Option<&'a str>,
+    /// What the data review asks to travel with the file: that the weights were modified, attributions of
+    /// the data they were tuned on, disclosures. Put after everything else, between its own two lines.
+    pub data_notice: Option<&'a str>,
 }
 
 fn hex(b: &[u8]) -> String {
@@ -110,7 +113,20 @@ pub fn text(n: &Notice<'_>, release: bool) -> Result<String, String> {
     } else {
         t.push_str("\nNOT FOR DISTRIBUTION as it is: the base model and its licence are not stated (--base, --base-licence).\n");
     }
+    if let Some(data) = n.data_notice {
+        t.push_str(&data_block(data));
+    }
     Ok(format!("{HEAD}\n\n{t}"))
+}
+
+/// The data notice as it stands in a notice: for `text`, and to add one to a notice that has none yet.
+/// A text that already stands between the two lines is taken as it is.
+pub fn data_block(data: &str) -> String {
+    let data = data.trim();
+    if data.starts_with("----- begin data notice -----") && data.ends_with("----- end data notice -----") {
+        return format!("\n{data}\n");
+    }
+    format!("\n----- begin data notice -----\n{data}\n----- end data notice -----\n")
 }
 
 /// What a release checker asks of a notice found beside a model file: it is a notice, it is for this file

@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The checks, run without a fuzzer: every seed, a fixed number of mutations of every
+//! seed, and random bytes. The generator is seeded with a constant, so a run is the
+//! same every time and a failure can be repeated. `RF_FUZZ_ITERS` sets the number of
+//! mutations per target (default 500 000 in a release build, 20 000 otherwise).
+//!
+//! This is not coverage-guided: it tries what the mutations below happen to make. The
+//! libFuzzer targets in `tools/fuzz/heqk-rf` call the same checks with coverage
+//! feedback.
+
+mod support;
+
+use rf_evidence::Provenance;
+use rf_fuzz::{events, TARGETS};
+use rid_ingest::replay::STEPS;
+
+const PROV: Provenance = Provenance { sensor_id: 1, rx_time_us: 1, time_uncertainty_us: 50 };
+
+/// How far an input gets: 0 if the code under test refuses it at once, more the deeper
+/// it reaches. Only for the figures the tests print, to show the mutations are not all
+/// thrown out at the first length check.
+fn depth(target: &str, b: &[u8]) -> u32 {
+    match target {
+        "rid_message" => remoteid_decoder::messages(b).flatten().count() as u32,
+        "rid_framing" => {
+            [remoteid_decoder::from_bt_service_data(b), remoteid_decoder::from_wifi_beacon_ies(b), rid_ingest::remote_id_from_nan_body(b)]
+                .iter()
+                .flatten()
+                .count() as u32
+                + rid_ingest::hci::le_reports(b).filter(|r| rid_ingest::remote_id_from_adv(r).is_some()).count() as u32
+                + rid_ingest::escan::bss_from_escan_result(b).is_some_and(|bss| rid_ingest::remote_id_from_bss(&bss).is_some()) as u32
+        }
+        "rid_ingest" => {
+            let mut ingest: rid_ingest::Ingest<8> = rid_ingest::Ingest::new(1, 50, 2_000_000);
+            events(b)
+                .map(|e| match e.entry {
+                    0 => ingest.on_hci_event(e.bytes, e.now_us, |_| {}),
+                    1 => ingest.on_escan_result(e.bytes, e.now_us, |_| {}),
+                    2 => ingest.on_nan_action_frame(e.bytes, e.now_us, |_| {}),
+                    _ => 0,
+                } as u32)
+                .sum()
+        }
+        _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
+    }
+}
+
+/// The usual constants of a 64-bit linear congruential generator.
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self, below: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % below
+    }
+    fn at(&mut self, len: usize) -> usize {
+        self.next(len as u64) as usize
+    }
+}
+
+fn iters() -> u64 {
+    let default = if cfg!(debug_assertions) { 20_000 } else { 500_000 };
+    std::env::var("RF_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+fn seeds_of(target: &str) -> Vec<Vec<u8>> {
+    support::seeds().into_iter().filter(|s| s.target == target).map(|s| s.bytes).collect()
+}
+
+/// The longest input the fuzz targets are run with.
+const MAX_LEN: usize = 4096;
+/// Values that sit on the edge of something: a length, a count, a sign.
+const EDGES: [u8; 12] = [0, 1, 2, 8, 9, 10, 16, 23, 25, 0x7F, 0x80, 0xFF];
+
+/// One change to `b`. `others` are inputs to take pieces from.
+fn mutate(rng: &mut Lcg, b: &mut Vec<u8>, others: &[Vec<u8>]) {
+    match rng.next(10) {
+        0 if !b.is_empty() => {
+            let i = rng.at(b.len());
+            b[i] ^= 1 << rng.next(8);
+        }
+        1 if !b.is_empty() => {
+            let i = rng.at(b.len());
+            b[i] = rng.next(256) as u8;
+        }
+        2 if !b.is_empty() => {
+            let i = rng.at(b.len());
+            b[i] = EDGES[rng.at(EDGES.len())];
+        }
+        3 if !b.is_empty() => b.truncate(rng.at(b.len())),
+        4 if !b.is_empty() => {
+            let from = rng.at(b.len());
+            let n = 1 + rng.at(core::cmp::min(32, b.len() - from));
+            b.drain(from..from + n);
+        }
+        5 => {
+            let at = rng.at(b.len() + 1);
+            for _ in 0..1 + rng.next(8) {
+                b.insert(at, rng.next(256) as u8);
+            }
+        }
+        6 if !b.is_empty() => {
+            // a piece of it once more, somewhere else: a repeated message, element or event
+            let from = rng.at(b.len());
+            let n = 1 + rng.at(core::cmp::min(64, b.len() - from));
+            let piece = b[from..from + n].to_vec();
+            let at = rng.at(b.len() + 1);
+            b.splice(at..at, piece);
+        }
+        7 if !others.is_empty() => {
+            // the start of this one and the end of another
+            let other = &others[rng.at(others.len())];
+            b.truncate(rng.at(b.len() + 1));
+            b.extend_from_slice(&other[rng.at(other.len() + 1)..]);
+        }
+        8 if b.len() >= 2 => {
+            // a 16-bit field at its extremes
+            let i = rng.at(b.len() - 1);
+            let v: u16 = [0, 1, 0x00FF, 0x0100, 0x7FFF, 0x8000, 0xFFFF][rng.at(7)];
+            b[i..i + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        _ => {
+            let fill = EDGES[rng.at(EDGES.len())];
+            if !b.is_empty() {
+                let from = rng.at(b.len());
+                let n = 1 + rng.at(core::cmp::min(16, b.len() - from));
+                b[from..from + n].fill(fill);
+            }
+        }
+    }
+    b.truncate(MAX_LEN);
+}
+
+#[test]
+fn there_is_a_seed_corpus_for_every_target_and_it_is_what_it_says() {
+    let seeds = support::seeds();
+    for (target, _) in TARGETS {
+        let mine: Vec<_> = seeds.iter().filter(|s| s.target == target).collect();
+        assert!(mine.len() >= 5, "{target}: {} seeds", mine.len());
+        for (i, s) in mine.iter().enumerate() {
+            assert!(!s.bytes.is_empty() && s.bytes.len() <= MAX_LEN, "{target}/{}", s.name);
+            assert!(s.name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'), "a file name: {}", s.name);
+            assert!(mine[..i].iter().all(|o| o.name != s.name && o.bytes != s.bytes), "{target}/{} twice", s.name);
+        }
+    }
+    assert_eq!(seeds.iter().filter(|s| !TARGETS.iter().any(|(t, _)| *t == s.target)).count(), 0);
+
+    // the replay seed is the replay: the same events, in order, at the same times
+    let replay = &seeds.iter().find(|s| s.target == "rid_ingest" && s.name == "replay").unwrap().bytes;
+    let read: Vec<_> = events(replay).collect();
+    assert_eq!(read.len(), STEPS.len());
+    for (e, s) in read.iter().zip(STEPS.iter()) {
+        assert_eq!((e.entry, e.now_us, e.bytes), (support::entry_of(s.source), s.t_us, s.bytes), "{}", s.what);
+    }
+
+    // message seeds decode, and the kinds of message the replay sends are all among them
+    let mut kinds = [false; 6];
+    for s in seeds.iter().filter(|s| s.target == "rid_message") {
+        let n = remoteid_decoder::messages(&s.bytes).flatten().count();
+        assert!(n >= 1, "{} decodes to nothing", s.name);
+        for m in remoteid_decoder::messages(&s.bytes).flatten() {
+            kinds[match m {
+                remoteid_decoder::Message::BasicId(_) => 0,
+                remoteid_decoder::Message::Location(_) => 1,
+                remoteid_decoder::Message::Auth(_) => 2,
+                remoteid_decoder::Message::SelfId(_) => 3,
+                remoteid_decoder::Message::System(_) => 4,
+                remoteid_decoder::Message::OperatorId(_) => 5,
+                // a pack inside a pack is not opened, and no seed holds one
+                remoteid_decoder::Message::MessagePack => panic!("{}: a pack inside a pack", s.name),
+            }] = true;
+        }
+    }
+    assert_eq!(kinds, [true; 6], "every kind of message is among the seeds");
+    // the pack of every kind is what it says: seven messages, and its two pages make a whole set
+    let pack = support::pack_of_every_kind();
+    assert_eq!(remoteid_decoder::pack_messages(&pack).unwrap().flatten().count(), 7);
+    let mut set = remoteid_decoder::AuthAssembler::new();
+    for m in remoteid_decoder::messages(&pack).flatten() {
+        if let remoteid_decoder::Message::Auth(page) = m {
+            set.push(&page).unwrap();
+        }
+    }
+    assert_eq!(set.data().map(|d| d.len()), Some(30));
+    let ev = rf_evidence::from_remote_id_payload(&pack, PROV).unwrap();
+    assert_eq!(ev.aircraft_id.unwrap().as_bytes(), b"HP-SEED-EVERY");
+    assert_eq!(ev.operator_id.unwrap().as_bytes(), b"HP-SEED-OPER");
+    assert!(ev.drone_position.is_some() && ev.operator_position.is_some());
+    // and it reaches the ingest path whole, through a legacy report
+    let twice = &seeds.iter().find(|s| s.target == "rid_ingest" && s.name == "every-kind-twice").unwrap().bytes;
+    let mut ingest: rid_ingest::Ingest<4> = rid_ingest::Ingest::new(1, 50, 2_000_000);
+    let mut tracks = Vec::new();
+    for e in events(twice) {
+        ingest.on_hci_event(e.bytes, e.now_us, |t| tracks.push(*t));
+    }
+    assert_eq!(tracks.len(), 2);
+    assert_eq!((tracks[1].frames, tracks[1].auth.map(|a| a.complete)), (2, Some(true)));
+    assert_eq!(tracks[1].evidence.aircraft_id.unwrap().as_bytes(), b"HP-SEED-EVERY");
+
+    // each transport is among the reader seeds with a payload in it
+    let framing: Vec<_> = seeds.iter().filter(|s| s.target == "rid_framing").collect();
+    assert!(framing.iter().any(|s| remoteid_decoder::from_bt_service_data(&s.bytes).is_some()));
+    assert!(framing.iter().any(|s| remoteid_decoder::from_wifi_beacon_ies(&s.bytes).is_some()));
+    assert!(framing.iter().any(|s| rid_ingest::remote_id_from_nan_body(&s.bytes).is_some()));
+    assert!(framing.iter().any(|s| rid_ingest::hci::le_reports(&s.bytes).any(|r| !r.is_complete())), "a fragment");
+
+    // the DJI seeds are frames, and the first is one a record is made from
+    for s in seeds.iter().filter(|s| s.target == "dji_droneid") {
+        let d = dji_droneid_decoder::decode(&s.bytes).unwrap_or_else(|e| panic!("{}: {e:?}", s.name));
+        // all but the one that is off the globe by one unit pass the plausibility gate
+        assert_eq!(d.is_plausible(), s.name != "frame-past-the-pole", "{}", s.name);
+        assert_eq!((d.frame_len, d.msg_type, d.sequence_number, d.yaw_cdeg()), (88, 16, 417, -4_500));
+    }
+    let frame = &seeds.iter().find(|s| s.target == "dji_droneid" && s.name == "frame").unwrap().bytes;
+    let d = dji_droneid_decoder::decode(frame).unwrap();
+    assert_eq!(d.serial_bytes(), b"HPSEEDDJI0000001");
+    assert_eq!((d.uuid_bytes(), d.crc, d.height_raw, d.altitude_raw), (&b"HP-SEED0"[..], Some(0x1234), 120, 310));
+    let (lat, lon) = d.drone_position_e7().unwrap();
+    assert!((lat - 444_268_000).abs() < 100 && (lon - 261_025_000).abs() < 100, "{lat} {lon}");
+    assert!(d.operator_position_e7().is_some() && d.home_position_e7().is_some());
+}
+
+#[test]
+fn every_seed_passes_every_check() {
+    // its own check, and the others too: any bytes are an input to any of them
+    for s in support::seeds() {
+        for (_, check) in TARGETS {
+            check(&s.bytes);
+        }
+    }
+}
+
+#[test]
+fn mutations_of_every_seed_pass_their_check() {
+    let n = iters();
+    for (k, (target, check)) in TARGETS.iter().enumerate() {
+        let seeds = seeds_of(target);
+        let mut rng = Lcg(2026 + k as u64);
+        let (mut longest, mut reached) = (0, 0u64);
+        for i in 0..n {
+            let mut b = seeds[(i % seeds.len() as u64) as usize].clone();
+            for _ in 0..1 + rng.next(6) {
+                mutate(&mut rng, &mut b, &seeds);
+            }
+            longest = longest.max(b.len());
+            reached += (depth(target, &b) > 0) as u64;
+            check(&b);
+        }
+        println!("{target}: {n} mutations of {} seeds, longest {longest} bytes; {reached} still gave a result", seeds.len());
+        // most mutations break the input; enough must still get through to test what lies behind
+        assert!(reached * 20 >= n, "{target}: only {reached} of {n} mutations got past the first refusal");
+    }
+}
+
+#[test]
+fn mutations_that_pile_up_pass_their_check() {
+    // each input is a change to the one before, so it drifts far from every seed
+    let n = iters();
+    for (k, (target, check)) in TARGETS.iter().enumerate() {
+        let seeds = seeds_of(target);
+        let mut rng = Lcg(77 + k as u64);
+        let mut b = seeds[0].clone();
+        for i in 0..n {
+            if i % 500 == 0 || b.is_empty() {
+                b = seeds[rng.at(seeds.len())].clone();
+            }
+            mutate(&mut rng, &mut b, &seeds);
+            check(&b);
+        }
+    }
+}
+
+#[test]
+fn random_bytes_pass_every_check() {
+    let mut rng = Lcg(9);
+    let mut buf = [0u8; 512];
+    for _ in 0..iters() / 2 {
+        let len = rng.at(buf.len() + 1);
+        for b in buf[..len].iter_mut() {
+            *b = rng.next(256) as u8;
+        }
+        for (_, check) in TARGETS {
+            check(&buf[..len]);
+        }
+    }
+    for (_, check) in TARGETS {
+        check(&[]);
+        for len in 0..=MAX_LEN.min(600) {
+            check(&vec![0u8; len]);
+            check(&vec![0xFFu8; len]);
+        }
+    }
+}
+
+#[test]
+fn bytes_are_read_as_events_the_same_way_every_time() {
+    // kind, step and length as documented; a length past the end takes what is left
+    let mut input = support::event(1, 10_000, b"abc"); // a scan result at 1 s
+    input.extend(support::event(0x04 | 2, 2, b"")); // a NAN frame 200 ms later
+    input.extend(support::event(0x08, 5_000, b"xy")); // an HCI event, the clock 0.5 s back
+    input.extend(support::event(0x10 | 3, 7, b"")); // nothing fed, the clock near its end
+    input.extend([0, 0xFF, 0xFF, 0xFF, 0xFF, 9, 9]); // 6.5 s on, which the clock has no room for; declares 65 535 bytes, has two
+    input.extend([1, 2, 3, 4]); // too short to be an event
+    let read: Vec<_> = events(&input).map(|e| (e.entry, e.now_us, e.bytes.to_vec())).collect();
+    assert_eq!(
+        read,
+        vec![
+            (1, 1_000_000, b"abc".to_vec()),
+            (2, 1_200_000, vec![]),
+            (0, 700_000, b"xy".to_vec()),
+            (3, u64::MAX - 700, vec![]),
+            (0, u64::MAX, vec![9, 9, 1, 2, 3, 4]),
+        ]
+    );
+    assert_eq!(events(&[]).count(), 0);
+    assert_eq!(events(&[0; 4]).count(), 0);
+}
