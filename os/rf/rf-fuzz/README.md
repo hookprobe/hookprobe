@@ -16,6 +16,7 @@ still to add. This crate and `tools/fuzz/heqk-rf` are that, at that level only.
 | `rid_message` | `remoteid-decoder`: messages, message packs, authentication pages | A message is refused only for the stated reasons; bytes after it change nothing; a pack yields the number of messages it declares; a refused or repeated authentication page changes nothing; joined data only for a complete set |
 | `rid_framing` | `remoteid-decoder` and `rid-ingest`: Bluetooth advertising data, HCI report events, Wi-Fi beacon elements, scan results, NAN frames | Whatever a reader hands back is a part of its input; a payload sits behind the identifiers the reader documents, in a structure whose own length covers exactly that payload; reports stay inside the event's own length; a fragment is never read as a payload |
 | `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed |
+| `radio_environment` | `radio-environment`: the count of what the scans see, on a sequence of Bluetooth reports and Wi-Fi scan results in passes that end, are given up, or end before they began | One census per pass, after at most one record per class; the census counts the reports fed and never more addresses than reports; a baseline once per class and no change before it; every change starts where the last record left off and is at or over the threshold; hearing every report twice changes no record (run at a threshold of one and at the starting values) |
 | `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
 
 Every record made along the way is also checked against the evidence rules: an Observation
@@ -38,12 +39,14 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-69 inputs, written by `examples/seeds.rs` and never stored in the repository:
+79 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
-set, alone and in each transport's wrapping; and five DJI DroneID frames, two of them at
-and one unit past the edge of the globe.
+set, alone and in each transport's wrapping; five DJI DroneID frames, two of them at
+and one unit past the edge of the globe; and ten sequences of scan passes (senders that
+stay, arrive, leave, are replaced or change address every pass, a pass given up, senders
+with no address to count, a pass that ends before it began).
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip or aircraft.
@@ -73,11 +76,22 @@ rid_ingest:   Done  41639396 runs in 301 second(s)   cov 314 -> 653   0 crashes
 dji_droneid:  Done 260118616 runs in 301 second(s)   cov  77 -> 152   0 crashes
 ```
 
-That run was on a development machine (aarch64 macOS, stable Rust with
+`radio_environment` was added later the same day and run the same way, on its own, while
+other builds used the machine:
+
+```
+radio_environment:  Done 22916907 runs in 301 second(s)   cov 121 -> 139   0 crashes
+```
+
+Those runs were on a development machine (aarch64 macOS, stable Rust with
 `RUSTC_BOOTSTRAP=1`), **without the address sanitizer**, which that toolchain does not
 carry. These crates forbid `unsafe`, and the build keeps overflow and bounds checks, so a
 bad index or an overflow still stops the run. `tools/fuzz/run.sh` itself, with the nightly
 toolchain and the sanitizer as CI runs it, was not run here.
+
+CI then ran the first four targets that way, 60 s each, with the sanitizer (job "heqk
+parser fuzzing", Actions run 51769150230, 2026-12-25): 2 221 903, 2 736 325, 1 555 785
+and 6 031 577 runs in the order above, no crash. `radio_environment` has not run in CI yet.
 
 Limits:
 
@@ -86,8 +100,9 @@ Limits:
   a question for a capture, and there is none.
 - A property not stated is not checked. The checks do not model what a track should hold
   after a given sequence; the unit tests of `rid-ingest` do that for the cases they cover.
-- Only the code that reads bytes from the air is covered. The Layer-3 crates take numbers a
-  local front end measured, not bytes a sender chose, and are not fuzzed here.
+- Only the code that reads bytes from the air is covered, and the count made from it. The
+  Layer-3 crates take numbers a local front end measured, not bytes a sender chose, and are
+  not fuzzed here.
 - The CI job that runs `tools/fuzz/run.sh` starts on changes under `tools/fuzz/` and the
   kernel; a change to `os/rf` alone does not start it. The fixed-seed tests above run on
   every `os/rf` change.

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "radio-environment"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Counts what a Bluetooth and a Wi-Fi scan see, by kind and without keeping an address, and reports when it changes"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+rf-evidence = { path = "../rf-evidence" }
+rid-ingest = { path = "../rid-ingest" }
+
+[dev-dependencies]
+rid-ingest = { path = "../rid-ingest", features = ["replay"] }
