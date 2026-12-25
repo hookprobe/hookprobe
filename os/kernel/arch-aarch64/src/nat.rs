@@ -117,15 +117,46 @@ fn reset_all() {
 }
 static mut CSUM_BYTES: u32 = 0;
 
+/// The index's per-boot secret (from the hardware TRNG, taken while the table is empty). Without it the bucket of
+/// a mapping is a public function of (protocol, inside address, inside port), and the client chooses its ports: one
+/// client could put thousands of mappings into one run of the index, and every lookup that lands there walks it.
+static mut HKEY: [u64; 2] = [0; 2];
+static mut KEYED: bool = false;
+
+/// Is the index keyed from the TRNG? (False where there is none, as under QEMU: the mixer is then public.)
+pub fn index_keyed() -> bool {
+    unsafe { KEYED }
+}
+
+/// Take the key once, while no mapping exists (a key change would strand every indexed entry).
+fn key_once() {
+    // (the TRNG leaf exists on metal only)
+    #[cfg(feature = "cm5")]
+    unsafe {
+        if !KEYED && FRESH == 0 {
+            if let (Some(a), Some(b)) = (crate::rng200::next_word_strict(), crate::rng200::next_word_strict()) {
+                HKEY = [a, b];
+                KEYED = true;
+            }
+        }
+    }
+}
+
 #[inline]
 fn hkey(proto: u8, in_ip: &[u8; 4], in_port: u16) -> usize {
-    let mut x = (proto as u64) << 48 | (in_port as u64) << 32 | u32::from_be_bytes(*in_ip) as u64;
-    // splitmix64 finalizer: every key bit reaches the bucket (see ratelimit::slot)
+    let k = unsafe { HKEY };
+    let mut x = ((proto as u64) << 48 | (in_port as u64) << 32 | u32::from_be_bytes(*in_ip) as u64) ^ k[0];
+    // splitmix64 finalizer: every key bit reaches the bucket (see ratelimit::slot) ...
     x ^= x >> 30;
     x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x ^= x >> 27;
     x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
     x ^= x >> 31;
+    // ... and a second keyed round, so the first key word cannot be cancelled by a chosen difference
+    x = x.wrapping_add(k[1]);
+    x ^= x >> 29;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 32;
     (x as usize) & (HN - 1)
 }
 
@@ -241,6 +272,7 @@ fn lookup_or_alloc(proto: u8, in_if: u8, in_mac: &[u8; 6], in_ip: &[u8; 4], in_p
         t[i].in_if = in_if;
         return i;
     }
+    key_once();
     // A NEW flow (once per mapping, not per packet). ADR 0067 E3: no table scan.
     //   1. a slot `flush_wan` released, 2. a slot never used yet, 3. the table is full: look at the
     //   next SWEEP slots from a rotating hand and take the first expired one, else the least recently
@@ -1381,13 +1413,63 @@ pub fn index_selftest() -> bool {
         && st.table_evict == evicts;
     crate::perfctr::emit("nat_newflow_scan_max", scan_max as u64);
     let csum = csum_selftest();
+    // 4. one client, 4,096 mappings whose ports it chose so that a PUBLIC mixer (key 0) puts them all into the first
+    //    512 buckets: one run of thousands. The same keys under a secret key spread like any others.
+    let (real_key, real_keyed) = unsafe { (HKEY, KEYED) };
+    let run_of = |key: [u64; 2]| -> usize {
+        reset_all();
+        unsafe {
+            HKEY = [0; 2];
+            KEYED = true; // no TRNG draw inside this row
+        }
+        let ip = [10u8, 99, 0, 77];
+        let mut picked = [(0u8, 0u16); N];
+        let mut n = 0;
+        'pick: for proto in [6u8, 17] {
+            for port in 0..=u16::MAX {
+                if hkey(proto, &ip, port) < 512 {
+                    picked[n] = (proto, port);
+                    n += 1;
+                    if n == N {
+                        break 'pick;
+                    }
+                }
+            }
+        }
+        unsafe { HKEY = key };
+        let mut st = NatStats::default();
+        for (k, &(proto, port)) in picked[..n].iter().enumerate() {
+            let _ = lookup_or_alloc(proto, 0, &[0; 6], &ip, port, 1000 + k as u64, &mut st);
+        }
+        let h = unsafe { &*core::ptr::addr_of!(HIDX) };
+        let (mut best, mut cur) = (0usize, 0usize);
+        for j in 0..2 * HN {
+            if h[j & (HN - 1)] != 0 {
+                cur += 1;
+                best = best.max(cur.min(HN));
+            } else {
+                cur = 0;
+            }
+        }
+        if n == N { best } else { usize::MAX }
+    };
+    let run_public = run_of([0; 2]);
+    let run_keyed = run_of([0x6b8b_4567_327b_23c6, 0x643c_9869_6633_4873]);
+    let keyed_spread = run_public >= 2048 && run_public != usize::MAX && run_keyed < 96;
     reset_all();
-    let pass = fill && hits && consistent && gone && bounded && reuse && csum;
+    unsafe {
+        HKEY = real_key;
+        KEYED = real_keyed;
+    }
+    let pass = fill && hits && consistent && gone && bounded && reuse && csum && keyed_spread;
     crate::_print(format_args!(
         " [P-nat-index] {} — NAT table {} mappings with a hashed forward index (was 256 with a linear scan per packet): full table each flow in its own slot={} every lookup O(1) to its entry={} 512 evictions keep the index exact={} evicted keys no longer resolve={}\n",
         if pass { "PASS" } else { "FAIL" }, N, fill, hits, consistent, gone));
     crate::_print(format_args!(
         "   new-flow allocation (ADR 0067 E3): entries examined per new flow max={} bounded to {}={} a released slot is reused with no eviction={}\n",
         scan_max, SWEEP, bounded, reuse));
+    crate::_print(format_args!(
+        "   index key: 4096 mappings of one client with ports chosen against a public mixer: longest run {} with key 0, {} under a secret key (< 96)={} | this boot's key from the TRNG={}\n",
+        run_public, run_keyed, keyed_spread, real_keyed));
     pass
 }
