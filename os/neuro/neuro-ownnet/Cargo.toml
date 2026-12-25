@@ -1,0 +1,19 @@
+# HookProbe Neuro: is a network heard in a Wi-Fi scan a copy of the owner's own? (docs/research/neuro/109). Fixed rules,
+# no model. No float, no allocation, no unsafe, no dependencies. Not used by the kernel.
+[package]
+name = "neuro-ownnet"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+# Tests only: raw scan-result bytes go through the board session's parser and then through this crate.
+[dev-dependencies]
+rid-ingest = { path = "../../rf/rid-ingest" }

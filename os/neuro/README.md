@@ -12,6 +12,7 @@ The engine **observes and scores**. It never decides enforcement (ADR 0023, cont
 |---|---|---|
 | [`neuro-core/`](neuro-core/) | the engine: integer streaming DNA. No `unsafe`, no allocation, no float, no dependencies. | any (`no_std`); tests on the host |
 | [`neuro-l1/`](neuro-l1/) | **candidate, not deployed:** the DNA v1 host-hour vector in fixed point + the frozen M3 S1 model's integer twin (docs 31, 35). Not used by the kernel; gated on doc 35 M4 and a signed package (D3) | any (`no_std`); tests on the host |
+| [`neuro-ownnet/`](neuro-ownnet/) | **not called by the kernel:** is a network heard in a Wi-Fi scan a copy of the owner's own? Fixed rules, no model ([doc 109](../../docs/research/neuro/109_COPIED_NETWORK_COVERAGE_AND_SEPARABILITY_PLAN.md)). Host-tested on built beacons only | any (`no_std`); tests on the host |
 | [`el0-graph/`](el0-graph/) | **not wired into the kernel:** the evidence graph server (ADR 0089 D4), a shell around `neuro-core::graphsrv` with the A2 table in `.bss`. Proposed wire format and bases; HomePods assigns them | `aarch64-unknown-none-softfloat` |
 | [`el0-neuro/`](el0-neuro/) | the EL0 server: shared-IO ABI (`hal::neuroabi` v1, shared with the kernel host `os/kernel/kernel/src/neuro.rs`), 64 device slots in `.bss`, commands EVENTS / CLOSE_HOUR / RESET_DEV / INFO | `aarch64-unknown-none-softfloat` |
 
