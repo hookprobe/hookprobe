@@ -691,6 +691,129 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     Ok(done)
 }
 
+/// What [`read`] returns.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Part {
+    pub object: u32,
+    pub generation: u64,
+    /// The file's length, from its manifest.
+    pub len: u64,
+    /// The bytes asked for, fewer if the file ends before.
+    pub bytes: Vec<u8>,
+    /// Chunks fetched and chunks the object has.
+    pub fetched: u16,
+    pub chunks: u16,
+}
+
+/// Chunks `first..end` of `object`, opened, with the record: its generation, the length and name its manifest
+/// states, and its number of chunks. `same`: the generation an earlier call saw, which it must still have.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn chunks_of(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, epochs: &BTreeMap<u32, Key>, object: u32, held: u64, same: Option<u64>, first: u16, end: u16) -> Result<(u64, u64, String, u16, Vec<Vec<u8>>), String> {
+    let mut msg = vec![0u8; MSG_MAX];
+    let mut download = match same {
+        Some(generation) => Download::resume(*client, object, cfg.window, generation, first),
+        None => Download::new(*client, object, cfg.window),
+    }
+    .at_least(held)
+    .until(end);
+    let (mut record, mut out, mut chunk, mut tries) = (None, vec![], Vec::<u8>::new(), 0);
+    let result: Result<(), String> = loop {
+        let s = match download.next(&mut msg) {
+            Ok(Some(s)) => s,
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(why("not read", e)),
+        };
+        let (message, total) = ask(shell, &msg[..s.msg], &[])?;
+        let (answer, data) = shell.answer[..total].split_at(message);
+        match download.answer(answer, data) {
+            Ok(Got::Info { generation, chunks, manifest }) => {
+                let mut stored = manifest.to_vec();
+                let place = Place { namespace: cfg.namespace, object, generation };
+                let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
+                let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                record = Some((opening, generation, len, name.to_string(), chunks));
+            }
+            Ok(Got::Part { index, last, .. }) => {
+                chunk.extend_from_slice(data);
+                if last {
+                    let Some((opening, ..)) = record.as_ref() else { break Err("a chunk before the record".into()) };
+                    let Ok(plain) = opening.part(index, &mut chunk) else { break Err(format!("chunk {index} does not open: not the bytes that were stored")) };
+                    out.push(plain.to_vec());
+                    chunk.clear();
+                }
+            }
+            Err(e) if again(&e, &mut tries) => {}
+            Err(hsp_client::Error::Changed) => break Err("the file was stored again while it was read: read it again".into()),
+            Err(hsp_client::Error::Stale { known, answered }) => break Err(format!("the node answers generation {answered}, and this device holds {known}: an older version. Not read")),
+            Err(e) => break Err(why("not read", e)),
+        }
+    };
+    *client = download.client();
+    result?;
+    let (_, generation, len, name, chunks) = record.ok_or("no record")?;
+    Ok((generation, len, name, chunks, out))
+}
+
+/// Read `len` bytes from byte `from` of the file `name`, fetching only the chunks they are in (and the first
+/// chunk, which says how long a chunk of this file is).
+///
+/// - Every byte returned is the owner's and from that place in the version this device's index holds or a
+///   newer one: each chunk opens only as the chunk it was stored as.
+/// - **It does not say the file is whole.** The chunks not fetched are not looked at; `pull` does that.
+/// - A file stored again between the two requests is refused, not mixed.
+pub fn read(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str, from: u64, len: u64) -> Result<Part, String> {
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    members::keep_up(shell, cfg, &mut client, &mut index)?;
+    let epochs = keys(cfg.state)?;
+    // The name's object: from what this device stored or fetched; else every record is read for its name.
+    let mut tried = vec![];
+    for table in ["table", "fetched"] {
+        tried.extend(open_table(cfg.state, table)?.get(name).map(|r| r.object).filter(|o| index.floor(*o) != 0));
+    }
+    tried.extend(index.known().iter().map(|k| k.0).filter(|o| *o < members::RESERVED));
+    let mut found = None;
+    for object in tried {
+        // The record alone. An object that does not open is some other key's, and passed over.
+        if let Ok(got) = chunks_of(shell, cfg, &mut client, &epochs, object, index.floor(object), None, 0, 0) {
+            if got.2 == name {
+                found = Some((object, got));
+                break;
+            }
+        }
+    }
+    let (object, (generation, total, _, chunks, _)) = found.ok_or_else(|| format!("no object this device can open is the file {name}"))?;
+    if from >= total || len == 0 {
+        return Ok(Part { object, generation, len: total, bytes: vec![], fetched: 0, chunks });
+    }
+    // The first chunk: every chunk but the last has its length.
+    let (_, _, _, _, mut head) = chunks_of(shell, cfg, &mut client, &epochs, object, index.floor(object), Some(generation), 0, 1)?;
+    let mut part = Part { object, generation, len: total, bytes: vec![], fetched: head.len() as u16, chunks };
+    let until = from.saturating_add(len).min(total);
+    let each = head.first().map_or(0, |c| c.len() as u64);
+    if each == 0 {
+        return Err("the file's first chunk is empty".into());
+    }
+    let (first, end) = (u16::try_from(from / each).map_err(|_| "past the last chunk")?, u16::try_from(until.div_ceil(each)).map_err(|_| "past the last chunk")?);
+    let mut data = if first == 0 { head.remove(0) } else { vec![] };
+    if end > first.max(1) {
+        let (again_generation, _, _, _, more) = chunks_of(shell, cfg, &mut client, &epochs, object, index.floor(object), Some(generation), first.max(1), end)?;
+        if again_generation != generation || more.len() != usize::from(end - first.max(1)) {
+            return Err("the node did not answer the chunks asked for".into());
+        }
+        part.fetched += more.len() as u16;
+        data.extend(more.into_iter().flatten());
+    }
+    let skip = (from - u64::from(first) * each) as usize;
+    let want = (until - from) as usize;
+    part.bytes = data.get(skip..skip + want).ok_or("the chunks are shorter than the file's manifest says")?.to_vec();
+    Ok(part)
+}
+
 /// A download that stopped: the chunks of one generation of one object that are whole in the side file, in
 /// the clear. The state's `fetching`, written after every whole chunk.
 #[derive(Clone, Copy)]

@@ -5,6 +5,7 @@
 //! hsp-sync init  --state DIR
 //! hsp-sync check --node IP:7654 --key-file F --state DIR [--accept-gone]
 //! hsp-sync push  --node IP:7654 --key-file F --state DIR --folder DIR [--chunk-kb K]
+//! hsp-sync read  --node IP:7654 --key-file F --state DIR --name FILE --out FILE [--from BYTE] [--len BYTES]
 //! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
 //! hsp-sync remove --node IP:7654 --key-file F --state DIR --name FILE
 //!                [--namespace N] [--window BLOCKS] [--wait SECONDS]
@@ -60,6 +61,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut node, mut key, mut state, mut folder, mut to, mut name) = (None, None, None, None, None, None);
     let (mut new_device, mut shown): (Option<String>, Option<String>) = (None, None);
     let (mut namespace, mut window, mut chunk_kb, mut wait_s, mut accept_gone) = (1u8, 16u32, 256u64, 20i64, false);
+    let (mut from, mut len, mut out): (u64, u64, Option<PathBuf>) = (0, u64::MAX, None);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -77,6 +79,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--window" => window = u32::try_from(num(val()?)?).map_err(|_| "--window is too large")?,
             "--chunk-kb" => chunk_kb = num(val()?)?,
             "--wait" => wait_s = num(val()?)? as i64,
+            "--from" => from = num(val()?)?,
+            "--len" => len = num(val()?)?,
+            "--out" => out = Some(PathBuf::from(val()?)),
             "--accept-gone" => accept_gone = true,
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -138,6 +143,14 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             }
             println!("PULL {} written ({} taken up again), {} already there, {} refused", p.files.len(), p.resumed, p.same, p.refused.len());
             Ok(p.refused.is_empty() && p.checked.open() == 0)
+        }
+        "read" => {
+            let name = name.ok_or("--name FILE is needed")?;
+            let out = out.ok_or("--out FILE is needed")?;
+            let p = hsp_sync::read(&mut shell, &cfg, &name, from, len)?;
+            std::fs::write(&out, &p.bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("READ {name}: {} bytes from byte {from} of {}, object {}, generation {}; {} of {} chunks fetched. A part, not checked as a whole file", p.bytes.len(), p.len, p.object, p.generation, p.fetched, p.chunks);
+            Ok(true)
         }
         "remove" => {
             let name = name.ok_or("--name FILE is needed")?;
