@@ -128,6 +128,9 @@ lanbridge = ["apmc", "eth1-rx-ack"]
 eth1-rx-ack = ["apmc", "arch-aarch64/eth1-rx-ack"]
 # BENCH ONLY: the reading is the build-time status word HEQK_SOCTEMP_FAKE_RAW, to walk the shed path on a cool board.
 soctemp-fake = ["soctemp"]
+# BENCH ONLY (REL-06): `[THERMAL-THR]` beside each `[THERMAL]` line: the firmware throttle word (GET_THROTTLED), read
+# once per AP status block. One mailbox call about every 5 s; nothing in the packet path.
+thermlog = ["soctemp"]
 # BENCH only: the [P-txasync] sync-vs-async burst measurement.
 txasync-bench = ["gem-async-tx", "arch-aarch64/txasync-bench"]
 # BENCH only (MVP plan B4): the [B4-BNA] RX buffer-not-available injection on the WAN GEM.
