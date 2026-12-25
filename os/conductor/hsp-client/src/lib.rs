@@ -1273,12 +1273,14 @@ pub struct Download {
     expect: Option<u64>,
     /// The generation the caller's index holds: an older one is refused.
     floor: u64,
+    /// Chunks from this one on are not asked for.
+    end: u16,
 }
 
 impl Download {
     /// A download of `object`, in parts of at most `window` blocks.
     pub fn new(client: Client, object: u32, window: u32) -> Self {
-        Self { client, object: u64::from(object), window: window.max(1), state: Down::Info, request: None, generation: 0, chunks: 0, hasher: Sha256::new(), start: 0, expect: None, floor: 0 }
+        Self { client, object: u64::from(object), window: window.max(1), state: Down::Info, request: None, generation: 0, chunks: 0, hasher: Sha256::new(), start: 0, expect: None, floor: 0, end: u16::MAX }
     }
 
     /// A download taken up again: the record, then the chunks from `chunk` on. The caller has chunks
@@ -1299,6 +1301,18 @@ impl Download {
     #[must_use]
     pub fn at_least(mut self, generation: u64) -> Self {
         self.floor = generation;
+        self
+    }
+
+    /// Stop before chunk `end`: with [`Download::resume`] at chunk `first`, only chunks `first..end` are asked
+    /// for, a part of the object. With `end` 0, only the record. An `end` past the object's last chunk is
+    /// the object's end.
+    ///
+    /// A part is not the object: with object encryption each chunk still opens only as the chunk it was
+    /// stored as ([`seal::Opening::part`]), but nothing says the chunks not asked for are there.
+    #[must_use]
+    pub fn until(mut self, end: u16) -> Self {
+        self.end = end;
         self
     }
 
@@ -1371,7 +1385,7 @@ impl Download {
                     self.state = Down::Over;
                     return Err(Error::Answer);
                 }
-                self.state = if self.start == chunks { Down::Over } else { Down::Chunk(self.start, 0) };
+                self.state = if self.start >= chunks.min(self.end) { Down::Over } else { Down::Chunk(self.start, 0) };
                 self.hasher = Sha256::new();
                 Ok(Got::Info { generation, chunks, manifest })
             }
@@ -1395,7 +1409,7 @@ impl Download {
                         self.state = Down::Over;
                         return Err(Error::Hash(index));
                     }
-                    self.state = if index + 1 < self.chunks { Down::Chunk(index + 1, 0) } else { Down::Over };
+                    self.state = if index + 1 < self.chunks.min(self.end) { Down::Chunk(index + 1, 0) } else { Down::Over };
                 } else {
                     self.state = Down::Chunk(index, at + blocks);
                 }

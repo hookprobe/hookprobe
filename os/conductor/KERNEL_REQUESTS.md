@@ -867,6 +867,12 @@ Neuro named the two reports and confirmed both source files (2026-12-24). The no
 Qwen/Qwen3-1.7B under Apache-2.0 and carries the text of upstream's `LICENSE` (11,343 bytes, SHA-256
 `832dd9e0…d292e92e`); upstream has no `NOTICE` file.
 
+**The data notice (2026-12-25).** intel-data's release-time data check (#2892) asks that each notice also
+say that the weights were modified and carry the data attributions (ftN) and disclosures (ftFg); the text is
+in `docs/research/intel-data/release-notices/`. `hnx-lm pack --data-notice FILE` writes it after the base
+licence. For the two files above it is appended by hand once #2892 is merged, before either ships. A notice
+is unsigned: no request changes.
+
 **A request is 59 bytes:** the 26 bytes `hookprobe/model-release/v1` and a zero byte, then the 32 bytes of
 the name in a job above. So the ceremony can write both requests from this table and need take no file from
 the build host.

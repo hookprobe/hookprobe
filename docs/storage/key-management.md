@@ -50,9 +50,15 @@ back equal; the node's disk holds no byte of the file or of its manifest in the 
 root. Tested: chunks left out at either end, swapped, given twice or skipped; a manifest naming fewer chunks,
 more chunks or another root.
 
-**Not built:** proofs for a single chunk against the root (a reader opens every chunk to check it), sections 3
-to 5 (HPKE distribution, the roster, revocation, recovery), drawing randomness (the caller gives the
-object key and the salt), keeping keys in a platform key store.
+**A part of an object** (2026-12-25): `Opening::part` opens any one chunk apart from the order. That is
+sound without a proof against the root, because a chunk's key binds the namespace, the object, its generation
+and the chunk's index: the bytes are the owner's and from that place. What a part does not show is that the
+rest of the object is there; only every chunk in order and `finish` show that.
+
+**Not built:** proofs for a single chunk against the root (not needed to read a part, see above; they would
+let a reader show a third party that a chunk belongs to an object), drawing randomness in the library (the
+caller gives the object key and the salt), keeping keys in a platform key store. Sections 3 to 5 (HPKE
+distribution, the roster, revocation, recovery) are built since 2026-12-24, section 5a.
 
 **Tests:** every length around the block edges; one bit changed at every byte of a chunk and of a stored
 manifest; a chunk under another key, index, object, generation or namespace; 9,900 derived keys without a repeat;
