@@ -253,10 +253,12 @@ pub fn decode(payload: &[u8]) -> Result<DroneId, Error> {
 
 // ---- helpers -------------------------------------------------------------------
 
-/// 90 degrees in raw units (pi/2 * 1e7, rounded up).
-const LAT_LIMIT_RAW: i32 = 15_707_964;
-/// 180 degrees in raw units (pi * 1e7, rounded up).
-const LON_LIMIT_RAW: i32 = 31_415_927;
+/// The greatest latitude on the globe in raw units: 90 degrees is pi/2 * 1e7 =
+/// 15 707 963.27, rounded down. One more is 90.0000042 degrees.
+const LAT_LIMIT_RAW: i32 = 15_707_963;
+/// The greatest longitude on the globe in raw units: 180 degrees is pi * 1e7 =
+/// 31 415 926.54, rounded down. One more is 180.0000027 degrees.
+const LON_LIMIT_RAW: i32 = 31_415_926;
 
 fn on_globe(lat_raw: i32, lon_raw: i32) -> bool {
     (-LAT_LIMIT_RAW..=LAT_LIMIT_RAW).contains(&lat_raw) && (-LON_LIMIT_RAW..=LON_LIMIT_RAW).contains(&lon_raw)
@@ -345,6 +347,27 @@ mod tests {
         b[88] = 0; // null
         b[89..91].copy_from_slice(&8143i16.to_le_bytes()); // crc
         b
+    }
+
+    #[test]
+    fn the_last_position_on_the_globe_is_given_and_the_next_one_is_not() {
+        // 90 degrees is 15 707 963.27 of the frame's units and 180 degrees 31 415 926.54.
+        let mut b = sample();
+        b[27..31].copy_from_slice(&15_707_963i32.to_le_bytes());
+        b[23..27].copy_from_slice(&(-31_415_926i32).to_le_bytes());
+        let d = decode(&b).unwrap();
+        let (lat, lon) = d.drone_position_e7().expect("on the globe");
+        assert!((899_999_900..=900_000_000).contains(&lat) && (-1_800_000_000..=-1_799_999_900).contains(&lon), "{lat} {lon}");
+        assert!(d.is_plausible());
+
+        // one unit further is past the pole, or past the date line
+        for (lat_raw, lon_raw) in [(15_707_964i32, 0i32), (-15_707_964, 0), (1, 31_415_927), (1, -31_415_927)] {
+            b[27..31].copy_from_slice(&lat_raw.to_le_bytes());
+            b[23..27].copy_from_slice(&lon_raw.to_le_bytes());
+            let d = decode(&b).unwrap();
+            assert_eq!(d.drone_position_e7(), None, "{lat_raw} {lon_raw}");
+            assert!(!d.is_plausible(), "{lat_raw} {lon_raw}");
+        }
     }
 
     #[test]

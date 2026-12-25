@@ -5,7 +5,7 @@ Receive-only parser for the **DJI "DroneID"** v2 broadcast payload — Layer 2 o
 detection model. `no_std`, zero dependencies, no heap, no `unsafe`, no transmit.
 
 ```
-cargo test   # 12 tests, all passing
+cargo test   # 13 tests, all passing
 ```
 
 ## What this is (and is not)
@@ -34,6 +34,8 @@ for the **version-2** frame. Carried caveats, all surfaced in the code:
 - **The CRC algorithm is unknown** — the raw CRC word is exposed but **no integrity check is
   performed or claimed**. `is_plausible()` (known version, printable serial, positions on
   the globe) is the stand-in sanity gate; passing it is not an integrity guarantee.
+  The limits of the globe are 90 and 180 degrees in the frame's unit, rounded down; they
+  were rounded up, which let one value past each through, found by the `rf-fuzz` checks.
 - The frame's own `frame_len` byte (often 88) disagrees with the 91-byte reference struct.
 - **Not validated against a real over-the-air capture.** Decoded output is an *observation*
   of what a frame claimed, never an identity or attribution.

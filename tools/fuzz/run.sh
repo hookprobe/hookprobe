@@ -9,13 +9,14 @@ set -u
 T="${1:-60}"; FUZZ="$(cd "$(dirname "$0")" && pwd)"
 rc=0
 
-# fuzz_one <crate dir> <target> <max_len>: run one target; on failure say whether it CRASHED or did not BUILD /
-# start, and print the lines that show why. (The kernel / boot-abi / securechannel targets used to print only
+# fuzz_one <crate dir> <target> <max_len> [seed dir]: run one target; on failure say whether it CRASHED or did not
+# BUILD / start, and print the lines that show why. (The kernel / boot-abi / securechannel targets used to print only
 # "crash or build error — see /tmp/...", a file CI never shows: #1264 was a build break triaged as "unknown".)
+# A seed dir, when given, is a second corpus libFuzzer reads and never writes to.
 fuzz_one() {
-  local dir=$1 t=$2 ml=$3 log="/tmp/heqk-fuzz-$2.log"
+  local dir=$1 t=$2 ml=$3 seeds=${4:-} log="/tmp/heqk-fuzz-$2.log"
   mkdir -p "$FUZZ/$dir/corpus/$t"
-  if (cd "$FUZZ/$dir" && cargo +nightly fuzz run --fuzz-dir . "$t" "corpus/$t" -- -max_total_time="$T" -max_len="$ml") > "$log" 2>&1; then
+  if (cd "$FUZZ/$dir" && cargo +nightly fuzz run --fuzz-dir . "$t" "corpus/$t" ${seeds:+"$seeds"} -- -max_total_time="$T" -max_len="$ml") > "$log" 2>&1; then
     echo "  ok   $t: $(grep -oE 'Done [0-9]+ runs' "$log" | tail -1)"
   elif grep -qE "panicked at|SUMMARY: libFuzzer|deadly signal" "$log"; then
     echo "  FAIL $t (crash — reproducer in tools/fuzz/$dir/artifacts/$t/)"; grep -E "panicked at|SUMMARY" "$log" | head -3; rc=1
@@ -43,5 +44,17 @@ done
 fuzz_one heqk-securechannel record_rx 4096
 # ADR 0089 D7 / KN-7: a client's QUIC Initials (hal::quicinit: header, AEAD, CRYPTO reassembly) into tlshello (JA4 'q')
 fuzz_one heqk-kernel quic_initial 8192
+# Receive-only RF sensing (os/rf; backlog R0-2 and "malformed event inputs"): the Remote ID message decoder, the
+# readers that lift a Remote ID payload out of Bluetooth reports and Wi-Fi frames, the ingest path behind them with
+# its state, and the DJI DroneID decoder. The properties are os/rf/rf-fuzz, which os/rf's own tests also run with a
+# fixed seed. The seed corpus is not stored: rf-fuzz's `seeds` example writes it (made-up bytes, no recording).
+if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -- "$FUZZ/heqk-rf/seeds") > /tmp/heqk-fuzz-rf-seeds.log 2>&1; then
+  for t in rid_message rid_framing dji_droneid; do
+    fuzz_one heqk-rf "$t" 4096 "seeds/$t"
+  done
+  fuzz_one heqk-rf rid_ingest 8192 "seeds/rid_ingest"   # a sequence of events, each with its own bytes
+else
+  echo "  FAIL heqk-rf (the seed corpus could not be written, not a crash)"; grep -E "^error|^ *--> |could not|No such file" /tmp/heqk-fuzz-rf-seeds.log | head -8; rc=1
+fi
 [ $rc = 0 ] && echo "FUZZ: PASS (${T}s per target)" || echo "FUZZ: FAIL"
 exit $rc

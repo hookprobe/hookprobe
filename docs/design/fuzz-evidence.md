@@ -47,3 +47,22 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 ```
   ok   owner_journal: Done 1129642 runs (300 s, 0 crashes, cov 426)
 ```
+
+## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
+
+`tools/fuzz/heqk-rf`, four targets over the receive-only RF crates in `os/rf` (backlog R0-2 and "malformed event
+inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`. Each
+target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
+defects found and the limits. The seed corpus is written by `rf-fuzz`'s `seeds` example at run time; every seed is
+made up.
+
+Not kernel code: `os/rf` is not linked into heqk. The run below was made by hand on a development machine (aarch64
+macOS, stable Rust with `RUSTC_BOOTSTRAP=1`, `cargo fuzz run -s none`), so **without the address sanitizer**;
+`tools/fuzz/run.sh` with the nightly toolchain was not run for it.
+
+```
+rid_message:  Done 106266164 runs in 301 second(s)   0 crashes
+rid_framing:  Done 129787714 runs in 301 second(s)   0 crashes
+rid_ingest:   Done  41639396 runs in 301 second(s)   0 crashes
+dji_droneid:  Done 260118616 runs in 301 second(s)   0 crashes
+```

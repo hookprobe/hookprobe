@@ -80,6 +80,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-fuzz"
+version = "0.0.26"
+dependencies = [
+ "dji-droneid-decoder",
+ "remoteid-decoder",
+ "rf-evidence",
+ "rid-ingest",
+]
+
+[[package]]
 name = "rid-ingest"
 version = "0.0.26"
 dependencies = [
