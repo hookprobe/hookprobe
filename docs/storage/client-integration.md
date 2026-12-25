@@ -278,6 +278,9 @@ node. A client shell uses the platform's own interfaces because the system loads
     owner's and from that place in the file; **that the file is whole is not checked**, and nothing is
     written into the tables `pull` keeps. A file stored again between the two requests is refused. Loopback:
     1,000 bytes out of the middle of an 11-chunk file fetch 2 chunks.
+    The chunk length of a version is kept after its first read (the state's `chunklen`), so the reads after
+    it fetch only the chunks the bytes are in: 1 chunk for those 1,000 bytes. Every chunk fetched must have
+    the length its place gives it, so a kept length that is not the file's is found out and not used.
   - Every command begins by taking the node's listing into the index (`index::Refresh`) and writes the
     index file to a new file renamed over the old one. After each object stored it gives the index the
     root the commit answered (`Upload::root`, 2026-12-24): without it the index would know only the root

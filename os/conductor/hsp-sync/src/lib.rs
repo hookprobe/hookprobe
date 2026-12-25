@@ -755,8 +755,8 @@ fn chunks_of(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, e
     Ok((generation, len, name, chunks, out))
 }
 
-/// Read `len` bytes from byte `from` of the file `name`, fetching only the chunks they are in (and the first
-/// chunk, which says how long a chunk of this file is).
+/// Read `len` bytes from byte `from` of the file `name`, fetching only the chunks they are in (and, the first
+/// time for a version of a file, its first chunk, which says how long a chunk of this file is).
 ///
 /// - Every byte returned is the owner's and from that place in the version this device's index holds or a
 ///   newer one: each chunk opens only as the chunk it was stored as.
@@ -790,20 +790,47 @@ pub fn read(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str, from: u64, 
     if from >= total || len == 0 {
         return Ok(Part { object, generation, len: total, bytes: vec![], fetched: 0, chunks });
     }
-    // The first chunk: every chunk but the last has its length.
-    let (_, _, _, _, mut head) = chunks_of(shell, cfg, &mut client, &epochs, object, index.floor(object), Some(generation), 0, 1)?;
-    let mut part = Part { object, generation, len: total, bytes: vec![], fetched: head.len() as u16, chunks };
     let until = from.saturating_add(len).min(total);
-    let each = head.first().map_or(0, |c| c.len() as u64);
-    if each == 0 {
-        return Err("the file's first chunk is empty".into());
-    }
+    let count = u64::from(chunks);
+    // Every chunk but the last has the first one's length. One chunk: the file's. Else the length an earlier
+    // read of this version found, if the file's length and chunk count allow it; else the first chunk is
+    // fetched for it.
+    let fits = |each: u64| each > 0 && (count - 1) * each < total && total <= count * each;
+    let kept = if chunks == 1 { Some(total) } else { chunk_lens(cfg.state).get(&object).filter(|k| k.0 == generation).map(|k| k.1).filter(|e| fits(*e)) };
+    let mut part = Part { object, generation, len: total, bytes: vec![], fetched: 0, chunks };
+    let (each, mut head) = match kept {
+        Some(each) => (each, vec![]),
+        None => {
+            let (_, _, _, _, head) = chunks_of(shell, cfg, &mut client, &epochs, object, index.floor(object), Some(generation), 0, 1)?;
+            let each = head.first().map_or(0, |c| c.len() as u64);
+            if !fits(each) {
+                return Err("the file's chunks are not of one length: not stored by this shell".into());
+            }
+            part.fetched = 1;
+            let mut lens = chunk_lens(cfg.state);
+            lens.insert(object, (generation, each));
+            let text: String = lens.iter().map(|(o, (g, e))| format!("{o}\t{g}\t{e}\n")).collect();
+            replace(&cfg.state.join("chunklen"), text.as_bytes())?;
+            (each, head)
+        }
+    };
     let (first, end) = (u16::try_from(from / each).map_err(|_| "past the last chunk")?, u16::try_from(until.div_ceil(each)).map_err(|_| "past the last chunk")?);
-    let mut data = if first == 0 { head.remove(0) } else { vec![] };
-    if end > first.max(1) {
-        let (again_generation, _, _, _, more) = chunks_of(shell, cfg, &mut client, &epochs, object, index.floor(object), Some(generation), first.max(1), end)?;
-        if again_generation != generation || more.len() != usize::from(end - first.max(1)) {
+    let start = if head.is_empty() { first } else { first.max(1) };
+    let mut data = if first == 0 && !head.is_empty() { head.remove(0) } else { vec![] };
+    if end > start {
+        let (again_generation, _, _, _, more) = chunks_of(shell, cfg, &mut client, &epochs, object, index.floor(object), Some(generation), start, end)?;
+        if again_generation != generation || more.len() != usize::from(end - start) {
             return Err("the node did not answer the chunks asked for".into());
+        }
+        // Each chunk has the length its place gives it; else the bytes would be cut at the wrong places.
+        let wrong = more.iter().zip(start..).any(|(c, i)| c.len() as u64 != if u64::from(i) + 1 == count { total - (count - 1) * each } else { each });
+        if wrong {
+            // A kept length that is not this file's: forgotten, and read once more from the first chunk.
+            if kept.is_some() && chunks > 1 {
+                let _ = std::fs::remove_file(cfg.state.join("chunklen"));
+                return read(shell, cfg, name, from, len);
+            }
+            return Err("the file's chunks are not of one length: not stored by this shell".into());
         }
         part.fetched += more.len() as u16;
         data.extend(more.into_iter().flatten());
@@ -812,6 +839,16 @@ pub fn read(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str, from: u64, 
     let want = (until - from) as usize;
     part.bytes = data.get(skip..skip + want).ok_or("the chunks are shorter than the file's manifest says")?.to_vec();
     Ok(part)
+}
+
+/// The length of a chunk of each file a `read` has looked at: object to (generation, bytes). The state's
+/// `chunklen`. It only saves fetching the first chunk again; a length that does not fit the file is not used.
+fn chunk_lens(state: &Path) -> BTreeMap<u32, (u64, u64)> {
+    let text = std::fs::read_to_string(state.join("chunklen")).unwrap_or_default();
+    text.lines().filter_map(|l| {
+        let mut f = l.split('\t');
+        Some((f.next()?.parse().ok()?, (f.next()?.parse().ok()?, f.next()?.parse().ok()?)))
+    }).collect()
 }
 
 /// A download that stopped: the chunks of one generation of one object that are whole in the side file, in
