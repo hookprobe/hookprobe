@@ -3,7 +3,7 @@
 
 Status: **look run 2026-12-24: STOPPED at the boundary step, no figure.** The capture shows no flow from a
 published attacker as a local device, so no class L card exists on the harmful side and neither stage was scored
-(§9, "The look"). Not SIGNAL, not NO SIGNAL. G1 stays open. The Wednesday capture is spent for class L. Operator's go for the work, typed to Neuro on 2026-12-24 after three options were
+(§9, "The look"). Not SIGNAL, not NO SIGNAL. G1 stayed open here; doc 108 §12 closed it on 2026-12-25. The Wednesday capture is spent for class L. Operator's go for the work, typed to Neuro on 2026-12-24 after three options were
 laid out (a new card
 signal, a fine-tune at another size, leave as is): "New card signal".
 
