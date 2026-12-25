@@ -116,4 +116,20 @@ pub fn report() {
         )),
         None => arch_aarch64::_print(format_args!("   [THERMAL-THR] throttled=refused\n")),
     }
+    // The radio's own temperature as the firmware reports it (REL-08a: every stall of the REL-06 runs of 2026-12-24/25
+    // followed a failed receive calibration in the firmware's console; metal 2026-12-25: 51 C idle, 62 to 71 C while
+    // the AP transmits at full rate, with the SoC at 49 C), with the probes held back and the control requests that
+    // could not be written at a window of 0. Read on every sixth line (about 30 s): the read is a waited control
+    // request, and under load some of them get no reply within their budget (`None`).
+    #[cfg(all(feature = "thermlog", feature = "cm5"))]
+    {
+        use arch_aarch64::cyw43 as c;
+        static N: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        if N.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % 6 == 0 {
+            arch_aarch64::_print(format_args!(
+                "   [THERMAL-RADIO] phy_tempsense={:?} | probes held={} control not sent={}\n",
+                c::fw_iovar_i32(b"phy_tempsense"), unsafe { c::CREDIT_PROBE_HELD }, unsafe { c::CTL_NOT_SENT }
+            ));
+        }
+    }
 }
