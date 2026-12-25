@@ -1,6 +1,6 @@
 # HEQK intel-data source and licence register
 
-Generated read-only from `tools/intel-data/registry/` at origin/main c2e0564b, on 2026-12-25. 212 sources. No downloads, no builds.
+Generated read-only from `tools/intel-data/registry/` at origin/main 263e3837, on 2026-12-25. 212 sources. No downloads, no builds.
 
 How to read it:
 - **training / evaluation / live_intel** are the output of `licensing.decide()` for the purposes `commercial_training`, `evaluation` and `live_intel`, from the registry alone. *yes* means the gate allows it, *no* means it denies it.
@@ -216,7 +216,7 @@ UNSW-IoTraffic is now in the registry (row `unsw-iotraffic`, section 1: CC0-1.0,
 | `mitre-emb3d` | MITRE EMB3D (embedded device threat model) | MITRE EMB3D Terms of Use | no | no | no | requires_agreement | RESTRICTED / requires_agreement | 2026-11-21 | https://emb3d.mitre.org/subtabs/terms-of-use.html |
 | `neo23x0-signature-base` | Neo23x0 signature-base (YARA + IOC) | DRL-1.1 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://github.com/SigmaHQ/Detection-Rule-License |
 | `netlab360-dga` | 360 Netlab DGA (feed and reversed DGA code) | MIT License (GitHub repo) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://github.com/360netlab/DGA/blob/master/LICENSE |
-| `neuro-lab-login-2026-12 (sealed: every file of the doc 108 lab runs kept in the folder: pilots 1, 2 and 6, five rate trials (check7a to check7e), and capture 7 (run7.pcap, lab script v7), the only one scored)` | HookProbe login-port lab captures (doc 108) | LicenseRef-HookProbe-HRL-1.0 | no | yes | no | no | COMMERCIAL | 2026-12-14 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
+| `neuro-lab-login-2026-12 (sealed: every file of the doc 108 lab runs recorded for the folder: pilots 1 (deleted 2026-12-25), 2 and 6, five rate trials (check7a to check7e), and capture 7 (run7.pcap, lab script v7), the only one scored)` | HookProbe login-port lab captures (doc 108) | LicenseRef-HookProbe-HRL-1.0 | no | yes | no | no | COMMERCIAL | 2026-12-14 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
 | `nist-nsrl-rds` | NIST NSRL Reference Data Set (RDSv3) | US Government work - public domain (17 USC 105) | yes | yes | yes | yes | OPEN | 2026-11-21 | https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl/subscribe/redistribution |
 | `nist-nvd-api2` | NVD CVE/CPE API 2.0 | NVD Terms of Use (US Government work; notice requested) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://nvd.nist.gov/developers/terms-of-use |
 | `nl-ncsc-csaf` | NCSC-NL security advisories (CSAF) | none stated | no | no | no | unclear | UNKNOWN | 2026-11-21 | — |
