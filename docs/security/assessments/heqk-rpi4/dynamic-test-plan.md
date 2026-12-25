@@ -1,8 +1,12 @@
 # Proposed dynamic test plan (needs approval)
 
 **Nothing on this page has run.** Each row needs the operator's approval, and CM5 rows also need a
-window agreed with the kernel session. No CM5 row may run during the REL-06 thermal run
-(until about 2026-12-25 21:45Z).
+window agreed with the kernel session. No CM5 row may run during a thermal run: the current one
+(after the 2026-12-25 03:05Z reflash) lasts until about 2026-12-26 03:45Z.
+
+**Update 2026-12-25.** F-01, F-03/F-04 and F-11 are fixed on main (#2878, #2874, #2875). Rows AC-1/AC-2
+are now checks that the fix holds on metal (expected PASS); AC-6 checks the F-01 boot loader. The CM5 must
+run a main build that contains the fixes before these rows mean anything.
 
 **Rules for every row:**
 - Low rate; no stress, fuzzing, crash induction or exhaustion against the live target.
@@ -36,11 +40,14 @@ Runs outside 20:30–21:45Z, under `flock /run/user/1000/heqk-heavy.lock`.
 
 | Test | Finding | Input | Rate | Expected |
 |---|---|---|---|---|
-| AC-1 | F-03 | Owner isolates the Pi 4's MAC in Mission Control; then `curl -6` and `curl -4` to the bench test server | 1 request each | Both refused (IPv6 expected to pass today = FAIL) |
-| AC-2 | F-04 | While isolated: `dig @<outside-resolver>` and a non-DNS UDP/53 datagram (`nc -u`) | 3 packets | Refused |
+| AC-1 | F-03 | Owner isolates the Pi 4's MAC in Mission Control; then `curl -6` and `curl -4` to the bench test server | 1 request each | Both refused (fix #2874; FAIL = fix not effective on metal) |
+| AC-2 | F-04 | While isolated: `dig @<outside-resolver>` and a non-DNS UDP/53 datagram (`nc -u`) | 3 packets | Refused, while `dig @<target-lan-ip>` still answers (fix #2874) |
 | AC-3 | TCP/UDP conformance | `nmap -sS -p 1-1024,5353,7443,7654 --max-rate 20 <target-lan-ip>` (IPv4 and IPv6) | 20 pps | Only the expected listeners |
 | AC-4 | Rule 126 (N6) | TLS to a Shield-blocked test name with (a) a 70-character prefix label and (b) a ClientHello split into two segments | 1 connection each | Blocked, or recorded as an evasion |
 | AC-5 | Shield (N7) | A query with a compression pointer in the question, and one IP-fragmented query, for a blocked test name | 1 each | Answered as blocked, or recorded as fail-open |
+| AC-6 | F-01 | Kernel session only, from its own console log after the reflash: the boot loader's mailbox proxy refuses a multi-tag request and serves the kernel's normal requests (clock, RTC, throttled) | none from the Pi 4 | Normal boot; proxy refusals counted only for bad shapes |
+| AC-7 | F-12 | Needs a second test station (the Pi 4 has one radio). From station A send one ARP request for `<target-lan-ip>` with station B's leased IP as sender; then load Mission Control on B | 1 ARP | B unaffected once the F-12 fix lands; today expected FAIL |
+| AC-8 | F-06 | Operator present, at a time of their choosing: 60 wrong logins from 12 source addresses of the Pi 4 (secondary IPs on `wlan0`) in one minute, then the owner's correct login from a 13th | 61 requests in 60 s | Today expected Throttled (FAIL); re-run after the operator's chosen fix |
 
 **Not proposed:** NAT flooding (F-05) and login lockout (F-06) on metal. Both are exhaustion tests and
 stay in QEMU unless the operator explicitly asks for them.
