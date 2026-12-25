@@ -28,7 +28,8 @@
       "priority": "P0",
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2878 (merged as c8e819f9c)",
-      "status": "Merged 2026-12-25; HBoot pin changed; CM5 check of the new boot loader still owed"
+      "status": "Merged 2026-12-25; HBoot pin changed; CM5 check of the new boot loader still owed",
+      "metal_verification": "AC-6 2026-12-25: normal mailbox service PASS on metal; multi-tag refusal not exercised on metal (host/QEMU only)"
     },
     {
       "id": "HQ-RPI4-F02",
@@ -84,7 +85,8 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified"
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "metal_verification": "AC-1 2026-12-25: PASS on metal (isolated device's IPv4 and IPv6 both refused; baseline 204)"
     },
     {
       "id": "HQ-RPI4-F04",
@@ -111,7 +113,8 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified"
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "metal_verification": "AC-2 2026-12-25: AP resolver still answers (PASS); refusal of UDP/53 to another host INCONCLUSIVE on metal (no listener on 53, no device counter for policy refusals)"
     },
     {
       "id": "HQ-RPI4-F05",
@@ -167,7 +170,8 @@
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
       "status": "Waiting for the operator's choice of fix",
-      "impact_note": "Mission Control traffic from Wi-Fi passes client4's lease binding (source IP must be the sending MAC's lease), so the 60 failures need about 12 leased sources (about 12 associated stations or MACs). One Pi 4 radio cannot reproduce it live; the host test stands."
+      "impact_note": "Mission Control traffic from Wi-Fi passes client4's lease binding (source IP must be the sending MAC's lease), so the 60 failures need about 12 leased sources (about 12 associated stations or MACs). One Pi 4 radio cannot reproduce it live; the host test stands.",
+      "metal_verification": "AC-8: NOT TESTED by design (single association, lease binding)"
     },
     {
       "id": "HQ-RPI4-F07",
@@ -250,7 +254,8 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
-      "fix_pr": "#2904 (merged as 2d1d6fe57)"
+      "fix_pr": "#2904 (merged as 2d1d6fe57)",
+      "metal_verification": "AC-4 2026-12-25: PASS on metal for 'end kept' (75-char name recorded as example.org); no cut mark in /api/tls; block decision not testable (no list)"
     },
     {
       "id": "HQ-RPI4-F10",
@@ -276,7 +281,8 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue"
+      "status": "Open: in the kernel session's fix queue",
+      "metal_verification": "AC-5 2026-12-25: NOT TESTED on metal (no list, no scapy)"
     },
     {
       "id": "HQ-RPI4-F11",
@@ -324,7 +330,9 @@
       "repro": "Host: sa05-h05-smoltcp-arp.rs (node at <target-lan-ip>; victim ARP, then a forged ARP with the victim's IP and attacker MAC; next node frame goes to the attacker). Live (stage C, needs approval): from a test station send one ARP request for the AP's IP with a test station's leased IP as sender; observe Mission Control on that test station.",
       "remediation": "Hand an ARP frame to the node only if its sender IP is the lease of its sender MAC (dh lease table); also require the Ethernet source to equal the ARP sender MAC.",
       "regression_test": "A P-row: forged-sender ARP to the AP's address does not change the node's neighbour entry; a genuine one does.",
-      "status": "Fix in the kernel session's gate (rerun), not merged yet"
+      "status": "Merged; QEMU-verified, not metal-tested",
+      "metal_verification": "AC-7: NOT TESTED (needs a second station); fix #2910 is in the tested image",
+      "fix_pr": "#2910 (merged; in main at 5a19b63ab)"
     },
     {
       "id": "HQ-RPI4-F13",
@@ -442,6 +450,13 @@
       "from": "trust-chain H11",
       "title": "Noise IK message-1 replay is a responder-side concern, outside the device",
       "detail": "The device is always the initiator; replay of msg1 matters to the off-device control-plane responder. The in-repo responder-sim refuses record replays (AntiReplayRx). The production responder should take no state-changing action before the handshake completes, or use a timestamp like WireGuard's."
+    }
+  ],
+  "observations": [
+    {
+      "id": "HQ-RPI4-O01",
+      "title": "No DNS over TCP to the AP resolver",
+      "detail": "Live 2026-12-25: TCP/53 to the AP times out for a non-isolated client (53/tcp filtered), so truncated answers cannot fall back to TCP. Functional, not a security finding."
     }
   ]
 }

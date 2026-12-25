@@ -1,6 +1,6 @@
 # Proposed dynamic test plan (needs approval)
 
-**Nothing on this page has run.** Each row needs the operator's approval, and CM5 rows also need a
+**Ran 2026-12-25 (13:06–13:15Z):** PB-1, PB-2, AC-1..AC-6; results in `metal-results.md`. AC-7 and AC-8 not run (see their rows). Each row needs the operator's approval, and CM5 rows also need a
 window agreed with the kernel session. No CM5 row may run during a thermal run: the current one
 (after the 2026-12-25 03:05Z reflash) lasts until about 2026-12-26 03:45Z.
 

@@ -81,3 +81,4 @@ artefact by SHA-256.
 | remediation-plan.md | Prioritized fixes | After findings are reviewed |
 | executive-summary.md | Posture and open risks | At the end |
 | [assessment-log.md](assessment-log.md) | Running log of every action taken | Live |
+- `metal-results.md`: live rows on the CM5, 2026-12-25.

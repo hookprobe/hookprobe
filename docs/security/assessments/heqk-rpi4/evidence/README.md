@@ -17,3 +17,7 @@ not in this public repository. This index lets anyone holding the archive check 
 | `sa04-f06-hosttest.txt` | `b24bd1fe2e27e7a6cfd53ea0e67450b5738c5b57e20f7c8840ce1b3e02c4c367` | 2026-12-24 | SA-04 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
 | `sa05-h05-smoltcp-arp.rs` | `75cbc28113ff0972c033d1c46082423f48fcb08b9a002de11ea4af0ed104d2c4` | 2026-12-24 | SA-05 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
 | `sa05-h05-smoltcp-arp.txt` | `fbe5eab8b1a95c46c40a87ffb6fea8c85beb420d5cf810e32fae2b33c57ce16d` | 2026-12-24 | SA-05 | dev host (host unit test) | `8aa47b83f` | Rust nightly | Source analysis |
+| `live-20261225.tgz` | `250ffa03b14489ae723755a781716af67ac43c1e283517850d8eebebf84864e9` | 2026-12-25 | LIVE | Pi 4 → CM5 (image rel06c-5a19b63ab) | `5a19b63ab` | Debian 13 tools | Live |
+| `rows.sh` | `5d831a8109dba266fc967fdcd8259d3b447ce38da1532febf07a2ee412d92d14` | 2026-12-25 | LIVE | Pi 4 → CM5 (image rel06c-5a19b63ab) | `5a19b63ab` | Debian 13 tools | Live |
+| `listen.py` | `ae361c347bd93fb7a6d3b60b6ce625de56295849b2cdb699a79ffff05ca445a3` | 2026-12-25 | LIVE | Pi 4 → CM5 (image rel06c-5a19b63ab) | `5a19b63ab` | Debian 13 tools | Live |
+| `listener.log` | `ee487d3e3bcd2c69fb5bb98736a4dfdab9dd4fff742ae483f5faa2d00614529e` | 2026-12-25 | LIVE | Pi 4 → CM5 (image rel06c-5a19b63ab) | `5a19b63ab` | Debian 13 tools | Live |
