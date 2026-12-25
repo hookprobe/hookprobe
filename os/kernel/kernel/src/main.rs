@@ -229,7 +229,7 @@ mod rulecat;
 mod mcstate;
 // Parity G11: SNTP over the WAN uplink for the AP image (its Mission Control node is LAN-side).
 #[cfg(feature = "netsvc")]
-mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
+mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
 mod mcauth;
 #[cfg(feature = "netsvc")]
@@ -4667,7 +4667,7 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                 }
-                                kprint!(" [AP-PERSIST] {} detections restored from before the last power cycle (boot #{}, {})\n", n, pf.snap.boots,
+                                #[cfg(feature = "graphsrv")] graphlabel::set_boots(pf.snap.boots); kprint!(" [AP-PERSIST] {} detections restored from before the last power cycle (boot #{}, {})\n", n, pf.snap.boots,
                                     if from_log > 0 { "sealed evidence log" } else { "sealed snapshot" });
                             }
                             // The network stack's random seed (TCP ISNs, ephemeral ports) comes from the TRNG only — as on the
