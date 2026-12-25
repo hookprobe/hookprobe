@@ -100,6 +100,13 @@ bytes received. Home: one alert per device and day, however many programs arrive
 **Overall PASS** needs P1 and P2. One run. A changed script after it is a second look and is disclosed.
 The other signs are reported without a gate.
 
+**Two readings fixed before the run (2026-12-25, asked for by intel-data):**
+- **Direction.** The gates count hits marked `out` only (private client, public server). `heldout_attack.py` and
+  `heldout_home.py` count every direction, so `heldout_direction.py` gives the `out` count from the same files. If the
+  two differ, the `out` count decides.
+- **Reused ports.** The attack scorer matches on addresses and ports, not on time, so one hit credits every labelled unit
+  with the same four values. The number of units that share them is reported as a limit.
+
 **Before it runs** (agreed with intel-data, 2026-12-25):
 1. The operator approves the two downloads (9.4 GB, from the dataset's own site) in the Neuro session.
 2. Both files are hashed on arrival, before anything reads them. intel-data re-hashes them, records URL, size and
