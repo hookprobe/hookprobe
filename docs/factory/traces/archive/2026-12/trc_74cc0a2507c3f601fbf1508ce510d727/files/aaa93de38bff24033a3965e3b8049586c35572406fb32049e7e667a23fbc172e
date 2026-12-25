@@ -1,0 +1,28 @@
+From 00733342d8c6646af73805d7042a4820b4396108 Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:03:07 +0000
+Subject: [PATCH] factory(docs-fix): issue #2794
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ docs/security/README.md | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/docs/security/README.md b/docs/security/README.md
+index 62473000..d9e6212c 100644
+--- a/docs/security/README.md
++++ b/docs/security/README.md
+@@ -10,3 +10,10 @@
+ | Enforcement separation (legit traffic always passes) | ADR 0023 |
+ | Adversarial reviews | [`docs/design/`](../design/) (`*adversarial*`, `*peer-review*`) |
+ | Secret scanning | `.gitleaks.toml`, [`tools/build/git-hooks/pre-push`](../../tools/build/git-hooks/pre-push) |
++| Pi 4 wireless sensor: findings and per-owner fix plan | [pi4-assessment](pi4-assessment.md) |
++| Pi 4 wireless sensor: event schema and field contract | [pi4-wireless-monitoring](pi4-wireless-monitoring.md) |
++| Pi 4 wireless sensor: architecture (bench/lab sensor that hardens heqk; receive-only 802.11) | [pi4-architecture](pi4-architecture.md) |
++| Pi 4 wireless sensor: what the bench can and cannot detect | [pi4-detection-coverage](pi4-detection-coverage.md) |
++| Pi 4 wireless sensor: M0 hardware inventory and visibility report | [pi4-hardware-inventory](pi4-hardware-inventory.md) |
++| Pi 4 wireless sensor: day-to-day operation (install, update) | [pi4-operations](pi4-operations.md) |
++| Pi 4 wireless sensor: test plan and results | [pi4-test-plan](pi4-test-plan.md) |
+-- 
+2.56.1
+

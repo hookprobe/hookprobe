@@ -1,0 +1,5 @@
+**What was wrong.** Five Pi 4 assessment documents (`pi4-architecture`, `pi4-detection-coverage`, `pi4-hardware-inventory`, `pi4-operations`, `pi4-test-plan`) in `docs/security/` were not linked from any Markdown file. I confirmed by grep that no other `*.md` outside `legacy/` names them.
+
+**What changed.** `docs/security/README.md` (the security index) now has a row for each of the five, with a one-line description taken from each document's title and opening note. I also added rows for the two already-referenced Pi 4 documents (`pi4-assessment`, `pi4-wireless-monitoring`) so the set is listed together. The seven documents are unchanged.
+
+**How verified.** I read the headings and opening notes of all five documents for the descriptions. I checked that all seven link targets exist in `docs/security/` with `ls`, and the links are relative to the README's own directory.

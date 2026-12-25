@@ -1,0 +1,80 @@
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m   Doc-tests[0m neuro_lm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m   Doc-tests[0m runtime_proof
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m   Doc-tests[0m tok_build
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+  [ok]   host tests: heqk Conductor (os/conductor)
+::endgroup::
+::group::host tests: browser flasher (WebUSB rpiboot, node --test)
++ bash -c node --test tools/flash/web/test/*.test.mjs
+✔ sha256: FIPS 180-4 vectors (2.346716ms)
+✔ sha256: incremental over odd splits equals node:crypto (14.555945ms)
+✔ crc32: IEEE check value (0.260853ms)
+✔ bootfiles: ustar round trip, 2712 prefix, overlay wins, traversal refused (3.104019ms)
+✔ boot message: LE32 length + 20-byte signature (1.945126ms)
+✔ file message: command + NUL-terminated name (0.318605ms)
+✔ endpoints come from the descriptors; two-interface fallback is interface 1, ep 3/4 (0.210389ms)
+✔ full exchange: ROM -> second stage -> re-enumeration -> file server -> Done (41.403815ms)
+✔ re-enumeration without a kept permission: waits, then asks the user (gesture) and continues (118.901585ms)
+✔ re-enumeration without permission and no way to ask: a clear timeout, not a hang (54.464226ms)
+✔ browser refuses GET_DESCRIPTOR: stage falls back to order (first = ROM) (23.369051ms)
+✔ ROM rejects a corrupted second stage: error names the return code (4.504279ms)
+✔ missing bootcode5.bin is refused before any transfer (0.858318ms)
+✔ waitForDevice ignores the stale pre-reset device object (31.435718ms)
+✔ frames: round trip; no frame length is a multiple of 512 (no ZLP needed) (2.961205ms)
+✔ stub: full exchange — verify, write, read-back, slot check (54.130971ms)
+✔ stub: a bad signature is refused and NOTHING is written (22.957133ms)
+✔ stub: an SVN below the floor is refused (rollback), nothing written (7.460888ms)
+✔ stub: a host that skips verification gets NOT_VERIFIED on WRITE; the stub writes nothing (0.473438ms)
+✔ stub: a short write in flight is resumed from the stub's next offset; image still exact (35.733056ms)
+✔ stub: a persistent I/O error ends with an error that says where the stub stands (14.706511ms)
+✔ stub: read-back that does not match what was sent fails FINISH and the MBR sector is cleared (25.081549ms)
+✔ stub: an image whose slot does not hold the verified boot image fails the slot check (32.909017ms)
+✔ stub: image larger than the eMMC is refused before verification (5.007022ms)
+    | step 1/3: rpiboot (boot ROM -> second stage -> file server)
+    | rpiboot: 0a5c:2712 iSerialNumber=0 -> boot ROM
+    | rpiboot: second stage sent (78332 bytes)
+    | rpiboot: second stage accepted (return code 0)
+    | rpiboot: 0a5c:2712 iSerialNumber=1 -> file server
+    | rpiboot: GetFileSize config.txt
+    | rpiboot: ReadFile config.txt
+    | rpiboot: GetFileSize boot.img
+    | rpiboot: ReadFile boot.img
+    | rpiboot: Done Done
+    | rpiboot: file server done; served config.txt, boot.img
+    | step 2/3: waiting for the heqk flash stub
+    | heqk flash stub: not visible without a new permission grant — waiting for the user (Reconnect)
+    | step 3/3: verify, write, read back
+    | stub: HQFL v1, release build 0000000000000000, eMMC 2048 sectors, SVN floor 1
+    | stub: signature OK (svn 5, payload b95352814676010e)
+    | stub: wrote 524288 bytes (0 resumes), sha-256 24ffbb9584f8f127238fc4cbb083ddf815c43e1ee5dc565023b1558f7954b7a6
+    | stub: read-back matches; slot flags 0x1
+✔ END TO END: rpiboot (ROM, file server) -> stub re-enumerates (new permission) -> verify -> write -> read-back (152.916889ms)
+✔ stub: a DEBUG stub (development keys) is refused unless explicitly allowed; nothing written (27.053581ms)
+✔ stub: verify-only run returns the verdict and writes nothing (5.331887ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 27
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 483.112161
+  [ok]   host tests: browser flasher (WebUSB rpiboot, node --test)
+::endgroup::
