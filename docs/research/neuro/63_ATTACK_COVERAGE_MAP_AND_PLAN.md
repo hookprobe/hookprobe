@@ -18,7 +18,7 @@ unit tests.
 | Attack class | Detector in heqk today | Measured evidence | Verdict | Gap → fix |
 |---|---|---|---|---|
 | Multi-port scans (nmap, recon) | 113 port scan (confirmed-scan drop) | Kitsune OS Scan caught and dropped (doc 60) | **covered** | — |
-| One-port sweeps (worms: Mirai, Okiru, Telnet/SSH sweeps) | 133 sweep (new, #1801), 2 Telnet, 301 SYN rate | IoT-23 dev: 5 sweeps alerted, 24.9% of malicious frames dropped (doc 62 §8) | **covered ≥ 64 targets/min** | Slow sweeps (Murlo 50/min, Neris spam 34/min) pass. Do **not** lower on dev data. **Dev (doc 111):** the same counter over 10 min with 32 targets alerts on Neris, Virut, Murlo and IoT-23 1-1, which 133 misses, with 0 alerts on 1,049 home device-days. Held-out test pre-registered there, not run. |
+| One-port sweeps (worms: Mirai, Okiru, Telnet/SSH sweeps) | 133 sweep (new, #1801), 2 Telnet, 301 SYN rate | IoT-23 dev: 5 sweeps alerted, 24.9% of malicious frames dropped (doc 62 §8) | **covered ≥ 64 targets/min** | Slow sweeps (Murlo 50/min, Neris spam 34/min) pass. Do **not** lower on dev data. **Dev (doc 111):** the same counter over 10 min with 32 targets alerts on Neris, Virut, Murlo and IoT-23 1-1, which 133 misses, with 0 alerts on 1,049 home device-days. **Held-out PASS:** 14 of 14 machines (133 sees 1), 0 alerts on 1,053 home device-days, smart devices only. The gain is slow mail and IRC-port fan-out; the one clear port scan was already seen by 133. Not in the kernel, so not covered yet. |
 | SYN floods / DoS | 301 SYN rate, 130 victim SYN | Kitsune SYN DoS missed again (§5): its labelled frames are not a flood (no pure SYNs, peak 199 frames/s to the victim) | **labelling limit, no gap shown** | Re-measure on the current kernel (§4). If still missed, diagnose the rate shape and propose a per-victim rule. |
 | UDP floods, reflection | 132 UDP flood (new), 131 reflection, 112 broadcast storm | IoT-23 floods alerted (doc 62 §8); Kitsune SSDP flood missed again (§5): LAN → LAN, 25,789 frames/s to one host | **gap: LAN-internal floods** → R-M6 (§5) | 132 meters LAN → internet only. A LAN → LAN or multicast flood (SSDP to 239.255.255.250) is not metered. Re-measure (§4), then diagnose. |
 | L2 attacks (ARP MitM, MAC flood, rogue RA) | 127 ARP poisoning, 102 ARP spoof, 111, 121, 122 | Kitsune: ARP rules fire, but on frames Kitsune labels benign (doc 60) | **unclear** | Check whether it is a labelling artefact (Kitsune labels by time window) or a timing gap. Re-measure (§4). |
@@ -221,7 +221,7 @@ by 132.
 
 | Gap in §1 | State | What moves it |
 |---|---|---|
-| Slow one-port sweeps, spam bots | doc 111: dev result, held-out test pre-registered | the operator's approval of the download, then one run |
+| Slow one-port sweeps, spam bots | doc 111: held-out PASS, not in the kernel | a rule request to HomePods, then the operator's approval in the kernel session |
 | Malware download over plain HTTP | doc 110: held-out PASS; rule requested from HomePods | the operator's approval in the kernel session |
 | Malware download over other protocols | open | HTTPS cannot be read; FTP and TFTP need a capture that has them |
 | Quiet botnet control traffic | open | second-lab malware data and real-home data (L1), or IOC lists at runtime |
