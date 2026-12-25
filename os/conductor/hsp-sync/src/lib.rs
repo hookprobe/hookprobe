@@ -522,6 +522,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     // A newer epoch's key, if a member made one; a device that was revoked stops here.
     members::keep_up(shell, cfg, &mut client, &mut index)?;
     let (epoch, namespace_key) = newest_key(cfg.state)?;
+    if let Some((epoch, who)) = members::doubt(cfg.state) {
+        return Err(format!("two different keys were handed out for epoch {epoch}, and nothing is stored under either. The envelope that differs from the key this device took is signed by the member {who}. A member finds which device handed out the wrong one (`hsp-sync members` on another device) and revokes it: the epoch that begins settles which key is kept"));
+    }
     let mut done = Pushed::default();
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;

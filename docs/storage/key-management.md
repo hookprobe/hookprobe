@@ -162,8 +162,14 @@ that costs and what it gives:
   envelopes, hid every envelope added after them; links were added to what the node held, so links written
   over stayed lost; and a member could hand out an envelope for a far epoch, which left no number for the
   next revocation (now no epoch above the roster's length is taken).
-- Not closed: two envelopes for one epoch with different keys. A device keeps the first it opens. Only a
-  member can make one, and it is listed for the review.
+- Two envelopes for one epoch with different keys (only a member can make one). A device keeps the first
+  it opens. Since 2026-12-25 it notices the second: while the epoch is the newest, it stores nothing and
+  names the member whose envelope differs from the key it took (reading goes on); a member revokes whoever
+  handed out the wrong key, and of the two keys every device keeps the one the new epoch's key links back
+  to. Not closed: a device that was handed only the wrong key and never the other has nothing to notice,
+  and what it stored under that key the others cannot read; and if the member that revokes is itself the one
+  holding the wrong key, that key is the one kept. A commitment to each epoch's key in the roster would
+  close both; that is a change to the roster's format and is listed for the review.
 
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its
