@@ -50,8 +50,9 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, four targets over the receive-only RF crates in `os/rf` (backlog R0-2 and "malformed event
-inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`. Each
+`tools/fuzz/heqk-rf`, five targets over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
+`radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
 defects found and the limits. The seed corpus is written by `rf-fuzz`'s `seeds` example at run time; every seed is
 made up.
@@ -65,4 +66,15 @@ rid_message:  Done 106266164 runs in 301 second(s)   0 crashes
 rid_framing:  Done 129787714 runs in 301 second(s)   0 crashes
 rid_ingest:   Done  41639396 runs in 301 second(s)   0 crashes
 dji_droneid:  Done 260118616 runs in 301 second(s)   0 crashes
+radio_environment:  Done 22916907 runs in 301 second(s)   0 crashes   (its own run, the machine shared with other builds)
 ```
+
+The first four targets then ran in CI as `tools/fuzz/run.sh` runs them, under the nightly toolchain **with** the
+address sanitizer, 60 s each (job "heqk parser fuzzing", Actions run 51769150230, 2026-12-25, `FUZZ: PASS`):
+
+```
+rid_message:  Done 2221903 runs      rid_framing:  Done 2736325 runs
+dji_droneid:  Done 6031577 runs      rid_ingest:   Done 1555785 runs
+```
+
+`radio_environment` has not run in CI yet.

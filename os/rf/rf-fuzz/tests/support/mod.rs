@@ -258,5 +258,99 @@ pub fn seeds() -> Vec<Seed> {
     add(&mut out, "dji_droneid", "frame-at-the-pole".into(), &dji_frame(b"HPSEEDDJI0000003", lat, lon, (-lat, -lon), (lat, -lon)));
     // one unit further is off the globe, and must not come out as a position
     add(&mut out, "dji_droneid", "frame-past-the-pole".into(), &dji_frame(b"HPSEEDDJI0000004", lat + 1, lon + 1, (-lat - 1, 0), (0, -lon - 1)));
+    // ---- the count of what the scans see: scan passes of made-up senders ----
+    let pass = |senders: &[(u8, [u8; 6])], networks: &[(u8, u16)]| {
+        let mut p = if senders.is_empty() { Vec::new() } else { event(0, 1, &adv_event(senders)) };
+        for (n, chanspec) in networks {
+            p.extend(event(1, 1, &scan_result(*n, *chanspec)));
+        }
+        p.extend(event(3 | 0x04, 4, &[])); // the pass ends 400 ms later
+        p
+    };
+    let some = |top: u8, numbers: core::ops::Range<u16>| numbers.map(|n| (1u8, sender(top, n))).collect::<Vec<_>>();
+    let times = |n: usize, p: &[u8]| p.repeat(n);
+    let (two_four, five) = (0x1006u16, 0xD024u16);
+
+    let mut steady = some(STATIC, 0..6);
+    steady.extend((0..3).map(|n| (0u8, sender(0, n))));
+    add(&mut out, "radio_environment", "steady".into(), &times(4, &pass(&steady, &[(1, two_four), (2, five)])));
+    let public = |numbers: core::ops::Range<u16>| numbers.map(|n| (0u8, sender(0, n))).collect::<Vec<_>>();
+    let mut arrivals = times(2, &pass(&public(0..3), &[]));
+    arrivals.extend(times(3, &pass(&public(0..10), &[])));
+    add(&mut out, "radio_environment", "arrivals".into(), &arrivals);
+    let mut departures = times(3, &pass(&some(STATIC, 0..10), &[]));
+    departures.extend(times(3, &pass(&some(STATIC, 0..2), &[])));
+    add(&mut out, "radio_environment", "departures".into(), &departures);
+    let mut others = times(3, &pass(&some(STATIC, 0..6), &[]));
+    others.extend(times(3, &pass(&some(STATIC, 6..12), &[])));
+    add(&mut out, "radio_environment", "as-many-others".into(), &others);
+    // private addresses: new ones in every pass, eight at a time and then twenty
+    let mut rotating = Vec::new();
+    for p in 0..3u16 {
+        rotating.extend(pass(&some(RESOLVABLE, p * 8..p * 8 + 8), &[]));
+    }
+    for p in 0..3u16 {
+        rotating.extend(pass(&some(RESOLVABLE, 100 + p * 20..120 + p * 20), &[]));
+    }
+    add(&mut out, "radio_environment", "rotating".into(), &rotating);
+    let mut networks = times(2, &pass(&[], &[(1, two_four), (2, two_four)]));
+    networks.extend(times(2, &pass(&[], &[(1, two_four), (2, two_four), (3, five), (4, five)])));
+    add(&mut out, "radio_environment", "networks".into(), &networks);
+    // a pass given up after two senders, between whole ones
+    let mut given_up = pass(&public(0..5), &[]);
+    given_up.extend(event(0, 1, &adv_event(&public(0..2))));
+    given_up.extend(event(2, 1, &[]));
+    given_up.extend(times(2, &pass(&public(0..5), &[])));
+    add(&mut out, "radio_environment", "given-up".into(), &given_up);
+    // senders with no address to count, among ones that have
+    let odd = [(0xFFu8, [0u8; 6]), (1, sender(0x80, 1)), (2, sender(0, 2)), (3, sender(STATIC, 3)), (0x04, sender(0, 4)), (1, sender(0, 5))];
+    add(&mut out, "radio_environment", "nothing-to-count".into(), &times(3, &pass(&odd, &[(9, 0x4001)])));
+    // the Bluetooth and Wi-Fi steps of the replay as two scan passes, the second with no time between its events
+    let mut replayed = replay_events(&STEPS[..11], 0);
+    replayed.extend(event(3, 0, &[]));
+    for s in &STEPS[..11] {
+        replayed.extend(event(entry_of(s.source), 0, s.bytes));
+    }
+    replayed.extend(event(3, 10, &[]));
+    add(&mut out, "radio_environment", "replay".into(), &replayed);
+    // a pass that ends before it began
+    let mut back = pass(&public(0..4), &[]);
+    back.extend(event(0, 1, &adv_event(&public(0..4))));
+    back.extend(event(3 | 0x08, 900, &[]));
+    add(&mut out, "radio_environment", "clock-back".into(), &back);
+
     out
+}
+
+/// The two top bits of the last byte of a random Bluetooth address: a static one, and a
+/// resolvable private one.
+pub const STATIC: u8 = 0xC0;
+pub const RESOLVABLE: u8 = 0x40;
+
+/// The `n`th made-up Bluetooth address with these top bits.
+pub fn sender(top: u8, n: u16) -> [u8; 6] {
+    [n as u8, (n >> 8) as u8, 0x5E, 0xED, 0x00, top | 0x05]
+}
+
+/// One Bluetooth event with a legacy advertising report per sender, each with no data:
+/// event type, address type, address, data length, RSSI, as `rid_ingest::hci` walks
+/// them.
+pub fn adv_event(senders: &[(u8, [u8; 6])]) -> Vec<u8> {
+    let mut e = vec![hci::EV_LE_META, 0, hci::SUBEV_ADV_REPORT, senders.len() as u8];
+    for (addr_type, addr) in senders {
+        e.extend_from_slice(&[0x03, *addr_type]);
+        e.extend_from_slice(addr);
+        e.extend_from_slice(&[0, 0xB0]);
+    }
+    e[1] = (e.len() - 2) as u8;
+    e
+}
+
+/// A scan result for a made-up network: the replay's one without Remote ID, with the
+/// BSSID and the chanspec replaced at the offsets `rid_ingest::escan` reads them.
+pub fn scan_result(n: u8, chanspec: u16) -> Vec<u8> {
+    let (mut r, bss) = (STEPS[9].bytes.to_vec(), escan::ESCAN_FIXED);
+    r[bss + 8..bss + 14].copy_from_slice(&[0x02, 0x00, 0x5E, 0xED, 0x00, n]);
+    r[bss + 72..bss + 74].copy_from_slice(&chanspec.to_le_bytes());
+    r
 }

@@ -52,7 +52,9 @@ if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -
   for t in rid_message rid_framing dji_droneid; do
     fuzz_one heqk-rf "$t" 4096 "seeds/$t"
   done
-  fuzz_one heqk-rf rid_ingest 8192 "seeds/rid_ingest"   # a sequence of events, each with its own bytes
+  for t in rid_ingest radio_environment; do
+    fuzz_one heqk-rf "$t" 8192 "seeds/$t"                 # a sequence of events, each with its own bytes
+  done
 else
   echo "  FAIL heqk-rf (the seed corpus could not be written, not a crash)"; grep -E "^error|^ *--> |could not|No such file" /tmp/heqk-fuzz-rf-seeds.log | head -8; rc=1
 fi
