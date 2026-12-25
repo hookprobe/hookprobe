@@ -5991,10 +5991,12 @@ fn cm5_p10_probe() {
                                             let Some(n) = arch_aarch64::rtl8111::rx_next(&mut ebuf) else { break };
                                             let n = n.min(ebuf.len());
                                             // Audit F5: learn the wired source; a wired host using an associated station's MAC is not served
-                                            let wired_ok = n >= 14 && (!LANBRIDGE || (lanport::wire_dst_ok(&ebuf[..n], &uplink::ETH1_MAC, &ap.bssid, &dh) && {
+                                            // (without the bridge the wired hosts are not learned, but the refusal holds all the same: a wired
+                                            // frame with an associated station's MAC would be served as that station: its lease, its policy)
+                                            let wired_ok = n >= 14 && {
                                                 let sm = [ebuf[6], ebuf[7], ebuf[8], ebuf[9], ebuf[10], ebuf[11]];
-                                                lanport::heard_wired(&sm, stas.macs().contains(&sm))
-                                            }));
+                                                if LANBRIDGE { lanport::wire_dst_ok(&ebuf[..n], &uplink::ETH1_MAC, &ap.bssid, &dh) && lanport::heard_wired(&sm, stas.macs().contains(&sm)) } else { lanport::wire_src_ok(&sm, stas.macs().contains(&sm)) }
+                                            };
                                             if wired_ok {
                                                 lan_frames += 1;
                                                 let client_dns = our_ip; // the AP/LAN gateway resolves (forwarded upstream)
