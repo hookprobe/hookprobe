@@ -24,3 +24,4 @@ Times are UTC. Every action on the bench is listed, including ones whose results
 | ~22:35 | SA-05 | Host test of smoltcp 0.13.1 neighbour cache + source path main.rs:5709 | dev host, offline | H-05 promoted to F-12 (Low) |
 | ~22:50 | SA-06 | Source trace of excursion syscalls | source | H-07b recorded; QEMU row requested |
 | ~23:05 | SA-07 | Trust-chain hypotheses H2, H8, H12 checked in source | source | Closed as informational I-01..I-03; H5, H7, H9, H11 still open |
+| 2026-12-25 | NOTE | Kernel session reports fix drafts #2874 (F-03/F-04), #2875 (F-11), #2878 (F-01); bench CM5 down since 2026-12-24 23:58Z (Wi-Fi firmware TX freeze in the thermal run; self-heal fix draft #2877) | — | No metal rows possible until the operator decides on a power cycle; this assessment does not touch the unit |

@@ -26,7 +26,9 @@
       "remediation": "Copy the request into an EL2-private buffer; walk every tag with each size bounded by n and require the end tag; require each tag to be allowlisted with its argument checks (RTC register 0); run the transaction on the copy; copy the response back. This changes HBoot's pinned bytes, so it ships by reflash (operator decision).",
       "regression_test": "Host unit test of the tag walker: a single allowed tag passes; allowed+OTP, allowed+SET_USER_OTP, allowed+SET_RTC_REG(reg 2), a missing end tag, and an oversized size field are each refused. A metal self-test with a two-tag read-only buffer expects refusal code 2.",
       "priority": "P0",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "fix_pr": "#2878 (draft; new HBoot pin, USB reflash, CM5 check owed before merge)",
+      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review"
     },
     {
       "id": "HQ-RPI4-F02",
@@ -79,7 +81,9 @@
       "remediation": "In client6, before WAN forwarding, call devpolicy::check(smac, Dest::Internet), treating DNS to the AP and ICMPv6 ND/RS as Infra. Add a v6 row to P-apcore and to the separation matrix.",
       "regression_test": "P-apcore v6 case: a quarantined MAC gets no IPv6 internet; a full-policy MAC passes; ND still works.",
       "priority": "P1",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "fix_pr": "#2874 (draft)",
+      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review"
     },
     {
       "id": "HQ-RPI4-F04",
@@ -104,7 +108,9 @@
       "remediation": "For Quarantine or isolated devices, count DNS as Infra only when the destination is the AP address (or force-redirect it to the AP resolver), and drop unparsable UDP/53 from those devices. Make the actionapi self-test (actionapi.rs:261) assert that DNS works to the AP and not to an arbitrary host.",
       "regression_test": "Self-test: an isolated MAC's DNS to the AP passes; DNS and raw UDP/53 to an outside host are dropped.",
       "priority": "P1",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "fix_pr": "#2874 (draft)",
+      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review"
     },
     {
       "id": "HQ-RPI4-F05",
@@ -288,7 +294,8 @@
       "regression_test": "Self-test: a wired frame carrying an associated station's MAC/IP is refused and counted; the station's NAT mapping keeps its interface; DHCPRELEASE from the wire for a radio lease is ignored.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Fix drafted by the kernel session (ingress refusal of associated-station MACs on eth1 in shipping); reviewed 2026-12-24. Residuals: an absent station's MAC can still be used; brief reassociation windows."
+      "status": "Fix drafted: QEMU gate green, clippy ratchet level, g0 pass; not run on the CM5; awaiting operator review",
+      "fix_pr": "#2875 (draft)"
     },
     {
       "id": "HQ-RPI4-F12",
