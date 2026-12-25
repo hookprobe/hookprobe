@@ -45,4 +45,5 @@ A steady emitter's first sighting is good to one window of its detector, and one
 seen within a second of the start of watching is treated as having been there before. A
 control transmitter is often switched on well before the aircraft it controls, so links of
 one system need not come on air together; the lower confidence for that case is a guess
-like the others. Tested on synthetic detections and synthetic spectra only.
+like the others. A periodic emitter is not taken in: only a steady one is paired with a link. Tested on
+synthetic detections and synthetic spectra only.
