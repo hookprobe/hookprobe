@@ -21,6 +21,7 @@ reads the same frames.
 | `Detection` | A rule fired on that window's bursts: the rule, its confidence, and the window it fired on |
 | `Span` | A stretch of the band was occupied over one of the steady path's windows, steady or not: centre, width, level, share of time on air |
 | `Steady` | The rule for a span that never pauses fired; the record names no protocol |
+| `Periodic` | The rule for a span that switches on and off at a fixed period fired; the record carries the period and names no protocol |
 | `ReceptionDegraded` / `ReceptionRestored` | The band's noise floor left, or returned to, the range it was calibrated for |
 
 It raises no alert and writes no record; those belong to the kernel's rule path. It does

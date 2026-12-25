@@ -29,6 +29,9 @@
 //!    signal that comes in packets scores its share of air time.
 //! 4. **Rule.** A span that is on air for at least 90 % of the frames, window after
 //!    window, is a steady emitter.
+//! 5. **Rhythm.** For a span that comes and goes, the frames between one start and the
+//!    next are kept, and their median is its period if most of them agree with it. A
+//!    span that keeps one period, window after window, is a periodic emitter.
 //!
 //! ## The rule
 //!
@@ -41,6 +44,27 @@
 //! point-to-point radio link, a Wi-Fi network under saturating load, a radar that does
 //! not pause — and receiver artefacts wide enough to pass the width limits. A steady
 //! emitter is not a drone, and this rule alone must never raise an alert.
+//!
+//! ## The second rule
+//!
+//! [`PERIODIC_RULE_NAME`] version [`PERIODIC_RULE_VERSION`], highest confidence
+//! [`PERIODIC_MAX_CONFIDENCE`]. A transmitter that shares its channel in time, sending
+//! for a fixed part of a fixed frame, is not steady and is not a hopper; the first rule
+//! measures its share of air time and says nothing. This rule fires on a span that is on
+//! air for between 10 % and 90 % of the frames, comes on at least eight times in a
+//! window, and whose starts are evenly spaced with the same period, window after window.
+//!
+//! **It says "an emitter here switches on and off at a fixed period", nothing more.**
+//! Declared false positives: every transmitter with a fixed frame timing in the band
+//! watched — a time-division cellular or fixed-wireless link, a cordless telephone, a
+//! wireless audio or video sender, a network carrying a stream at a steady rate, a
+//! pulsed radar — and a steady emitter interrupted at regular intervals by something
+//! else. No frame timing of any real video link is built in or was used to choose the
+//! thresholds; none has been measured here.
+//!
+//! What it cannot resolve: a period shorter than four frames, an off time shorter than
+//! two frames (taken for on air), an on time shorter than two frames (taken for a noise
+//! spike), and more starts in a window than it keeps (the first 48 intervals are judged).
 //!
 //! A [`Plan`] is a list of channel centres supplied by the caller. If a steady emitter
 //! sits on one, the detection names the plan and the channel; that is a label, and it
@@ -79,6 +103,17 @@ pub const MAX_BINS: usize = 4096;
 pub const MIN_WINDOW_FRAMES: u32 = 16;
 /// Most frames in a window: the sum of a bin's levels must fit 32 bits.
 pub const MAX_WINDOW_FRAMES: u32 = 60_000;
+
+/// The second rule: an emitter that switches on and off at a fixed period.
+pub const PERIODIC_RULE_NAME: &str = "periodic-emitter";
+/// Changes whenever the second rule's result for some input could change.
+pub const PERIODIC_RULE_VERSION: u16 = 1;
+/// The highest confidence the second rule reports, 0 to 100.
+pub const PERIODIC_MAX_CONFIDENCE: u8 = 40;
+/// Intervals between starts kept per span and window. Later ones are counted, not judged.
+pub const CADENCE_INTERVALS: usize = 48;
+/// The shortest period the second rule accepts, frames.
+pub const MIN_PERIOD_FRAMES: u16 = 4;
 
 /// How sure the rule is that the emitter is steady. Not a statement about what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +181,20 @@ pub struct Config {
     /// A floor that moves by more than this between windows makes the time on air of
     /// that window unknown, tenths of a decibel.
     pub floor_step_db10: i16,
+    /// A span that was on air is off air once it has been below the limit for more than
+    /// this many frames in a row. One quiet frame inside a transmission is not a pause.
+    pub cadence_gap_frames: u8,
+    /// Share of frames on air below which the second rule does not apply, percent. Above
+    /// [`min_duty_pct`](Self::min_duty_pct) the first rule applies instead.
+    pub periodic_min_duty_pct: u8,
+    /// Times a span must come on air in a window for its period to be judged.
+    pub min_starts: u16,
+    /// How far an interval may be from the median and still agree with it, percent of
+    /// the median (never less than one frame). Also how far the period may move from one
+    /// window to the next.
+    pub period_tolerance_pct: u8,
+    /// Share of the kept intervals that must agree with the median, percent.
+    pub regular_pct: u8,
     /// Channel plans to label a steady emitter with. May be empty.
     pub plans: &'static [Plan],
     /// How far from a plan's channel centre an emitter's centre may be, Hz.
@@ -178,6 +227,11 @@ impl Config {
             centre_tolerance_hz: 500_000,
             width_tolerance_hz: 1_000_000,
             floor_step_db10: 30,
+            cadence_gap_frames: 1,
+            periodic_min_duty_pct: 10,
+            min_starts: 8,
+            period_tolerance_pct: 10,
+            regular_pct: 80,
             plans: &[],
             plan_tolerance_hz: 1_000_000,
         }
@@ -268,11 +322,45 @@ pub struct WindowReport {
     pub lost: u16,
 }
 
-/// What the detector hands on.
+/// The second rule fired: a span that switches on and off at a fixed period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Periodic {
+    pub window_start_us: u64,
+    /// Start of the window the span was first seen in.
+    pub first_seen_us: u64,
+    pub centre_hz: u64,
+    pub width_hz: u32,
+    /// Mean level of the span over the floor, tenths of a decibel.
+    pub level_db10: i16,
+    /// Share of this window's frames it was on air, percent.
+    pub duty_pct: u8,
+    /// The median time from one start to the next in this window, microseconds. Good to
+    /// one frame.
+    pub period_us: u32,
+    /// Times it came on air in this window.
+    pub starts: u16,
+    /// Windows in a row with this period, this one included.
+    pub periodic_windows: u16,
+    pub confidence: Confidence,
+    /// The channel it sits on, if the caller supplied a plan that has one there.
+    pub plan: Option<PlanMatch>,
+}
+
+impl Periodic {
+    /// 0 to 100, never above [`PERIODIC_MAX_CONFIDENCE`].
+    pub const fn confidence_pct(&self) -> u8 {
+        let pct = self.confidence.pct();
+        if pct > PERIODIC_MAX_CONFIDENCE { PERIODIC_MAX_CONFIDENCE } else { pct }
+    }
+}
+
+/// What the detector hands on. For one span of one window: the span, then at most one of
+/// the two rules. The window's report comes last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Span(Span),
     Detection(Steady),
+    Periodic(Periodic),
     Window(WindowReport),
 }
 
@@ -290,6 +378,17 @@ struct Track {
     windows: u16,
     steady_windows: u16,
     on_frames: u32,
+    /// On air as of the last frame, after the gap rule.
+    on: bool,
+    on_run: u8,
+    off_run: u8,
+    /// Frame of this window it last came on air in.
+    last_start: Option<u32>,
+    starts: u16,
+    kept: u8,
+    intervals: [u16; CADENCE_INTERVALS],
+    periodic_windows: u16,
+    period_frames: u16,
 }
 
 impl Track {
@@ -305,7 +404,39 @@ impl Track {
         windows: 0,
         steady_windows: 0,
         on_frames: 0,
+        on: false,
+        on_run: 0,
+        off_run: 0,
+        last_start: None,
+        starts: 0,
+        kept: 0,
+        intervals: [0; CADENCE_INTERVALS],
+        periodic_windows: 0,
+        period_frames: 0,
     };
+
+    /// The median interval between starts, in frames, if there are enough of them and
+    /// enough of them agree with it.
+    fn period(&self, cfg: &Config) -> Option<u16> {
+        let n = self.kept as usize;
+        if (self.starts as u32) < cfg.min_starts as u32 || n < 2 {
+            return None;
+        }
+        let mut sorted = self.intervals;
+        sorted[..n].sort_unstable();
+        let median = sorted[n / 2];
+        if median < MIN_PERIOD_FRAMES {
+            return None;
+        }
+        let tol = tolerance(median, cfg);
+        let agree = sorted[..n].iter().filter(|&&x| x.abs_diff(median) <= tol).count();
+        (agree * 100 >= n * cfg.regular_pct as usize).then_some(median)
+    }
+}
+
+/// How far from `period` an interval, or the next window's period, may be: frames.
+fn tolerance(period: u16, cfg: &Config) -> u16 {
+    core::cmp::max(1, (period as u32 * cfg.period_tolerance_pct as u32 / 100) as u16)
 }
 
 /// The detector for frames of `N` bins, following up to `M` spans at once.
@@ -338,6 +469,10 @@ impl<const N: usize, const M: usize> Detector<N, M> {
             || cfg.peak_threshold_db10 < 0
             || cfg.floor_step_db10 < 0
             || cfg.min_duty_pct > 100
+            || cfg.periodic_min_duty_pct > cfg.min_duty_pct
+            || cfg.period_tolerance_pct > 100
+            || cfg.regular_pct > 100
+            || cfg.min_starts < 3
             || cfg.min_width_hz > cfg.max_width_hz
             || cfg.min_windows == 0
             || cfg.medium_windows < cfg.min_windows
@@ -385,6 +520,30 @@ impl<const N: usize, const M: usize> Detector<N, M> {
             for t in self.tracks.iter_mut().filter(|t| t.active) {
                 if bins[t.first_bin as usize..=t.last_bin as usize].iter().any(|&b| b as i32 >= limit) {
                     t.on_frames += 1;
+                    t.off_run = 0;
+                    t.on_run = t.on_run.saturating_add(1);
+                    // one frame alone may be a noise spike; the second says it came on
+                    // air, in the frame before this one
+                    if !t.on && t.on_run >= 2 {
+                        t.on = true;
+                        t.starts = t.starts.saturating_add(1);
+                        let at = self.frames.saturating_sub(1);
+                        if let Some(prev) = t.last_start {
+                            if (t.kept as usize) < CADENCE_INTERVALS {
+                                t.intervals[t.kept as usize] = core::cmp::min(at.saturating_sub(prev), u16::MAX as u32) as u16;
+                                t.kept += 1;
+                            }
+                        }
+                        t.last_start = Some(at);
+                    }
+                } else {
+                    t.on_run = 0;
+                    if t.on {
+                        t.off_run = t.off_run.saturating_add(1);
+                        if t.off_run > self.cfg.cadence_gap_frames {
+                            t.on = false;
+                        }
+                    }
                 }
             }
         }
@@ -480,6 +639,16 @@ impl<const N: usize, const M: usize> Detector<N, M> {
                     let duty = if t.watched && measured { Some((t.on_frames as u64 * 100 / frames as u64) as u8) } else { None };
                     let steady = !clipped && duty.is_some_and(|d| d >= self.cfg.min_duty_pct);
                     t.steady_windows = if steady { t.steady_windows.saturating_add(1) } else { 0 };
+                    // the second rule: between the two duty limits, with evenly spaced starts
+                    let between = !clipped && duty.is_some_and(|d| d >= self.cfg.periodic_min_duty_pct && d < self.cfg.min_duty_pct);
+                    let period = if between { t.period(&self.cfg) } else { None };
+                    t.periodic_windows = match period {
+                        Some(p) if t.periodic_windows > 0 && p.abs_diff(t.period_frames) <= tolerance(t.period_frames, &self.cfg) => t.periodic_windows.saturating_add(1),
+                        Some(_) => 1,
+                        None => 0,
+                    };
+                    t.period_frames = period.unwrap_or(0);
+                    let starts = t.starts;
                     t.windows = t.windows.saturating_add(1);
                     t.seen = true;
                     t.first_bin = first as u16;
@@ -504,6 +673,21 @@ impl<const N: usize, const M: usize> Detector<N, M> {
                             confidence,
                             plan,
                         }));
+                    } else if t.periodic_windows >= self.cfg.min_windows && width_hz <= self.cfg.max_width_hz {
+                        let confidence = if t.periodic_windows >= self.cfg.medium_windows { Confidence::Medium } else { Confidence::Low };
+                        sink(Event::Periodic(Periodic {
+                            window_start_us: self.start_us,
+                            first_seen_us: t.first_seen_us,
+                            centre_hz,
+                            width_hz,
+                            level_db10,
+                            duty_pct: duty.unwrap_or(0),
+                            period_us: (t.period_frames as u32).saturating_mul(self.cfg.frame_us),
+                            starts,
+                            periodic_windows: t.periodic_windows,
+                            confidence,
+                            plan,
+                        }));
                     }
                 }
                 None => {
@@ -519,8 +703,7 @@ impl<const N: usize, const M: usize> Detector<N, M> {
                                 width_hz,
                                 first_seen_us: self.start_us,
                                 windows: 1,
-                                steady_windows: 0,
-                                on_frames: 0,
+                                ..Track::EMPTY
                             };
                         }
                         None => lost += 1,
@@ -536,6 +719,7 @@ impl<const N: usize, const M: usize> Detector<N, M> {
                 t.active = false;
             }
             t.on_frames = 0;
+            (t.starts, t.kept, t.last_start) = (0, 0, None);
             t.watched = t.active;
         }
         sink(Event::Window(WindowReport { start_us: self.start_us, frames, floor_db10: floor, floor_moved, spans, detections, lost }));
@@ -580,6 +764,10 @@ mod tests {
         Moving { lit: usize },
         /// Flat, but on for `on` frames out of every `period`.
         Packets { on: u64, period: u64 },
+        /// Flat, on or off for 20 frames at a time by a coin toss: no period.
+        Irregular,
+        /// As `Packets`, with one period up to a frame and another from it.
+        TwoPeriods { on: u64, first: u64, second: u64, change: u64 },
     }
 
     #[derive(Clone, Copy)]
@@ -611,6 +799,8 @@ mod tests {
                     Kind::Flat => true,
                     Kind::Moving { lit } => (bin - s.first + span - (n as usize * lit) % span) % span < lit,
                     Kind::Packets { on, period } => n % period < on,
+                    Kind::Irregular => ((n / 20).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) & 1 == 0,
+                    Kind::TwoPeriods { on, first, second, change } => n % (if n < change { first } else { second }) < on,
                 };
                 if lit {
                     amp += 10f64.powf(s.snr_db / 20.0);
@@ -658,6 +848,10 @@ mod tests {
 
     fn detections(w: &[Event]) -> Vec<Steady> {
         w.iter().filter_map(|e| if let Event::Detection(d) = e { Some(*d) } else { None }).collect()
+    }
+
+    fn periodic(w: &[Event]) -> Vec<Periodic> {
+        w.iter().filter_map(|e| if let Event::Periodic(p) = e { Some(*p) } else { None }).collect()
     }
 
     fn report(w: &[Event]) -> WindowReport {
@@ -745,6 +939,84 @@ mod tests {
     }
 
     #[test]
+    fn an_emitter_that_switches_at_a_fixed_period_fires_the_second_rule() {
+        // on for 25 frames of every 50: a period of 800 µs, ten starts a window
+        let out = run(40, 14, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Packets { on: 25, period: 50 })]);
+        for (k, w) in out.iter().enumerate() {
+            assert!(detections(w).is_empty(), "never steady");
+            let p = periodic(w);
+            // one window to see it, three to measure its rhythm
+            if k < 3 {
+                assert!(p.is_empty(), "window {k}");
+                continue;
+            }
+            assert_eq!(p.len(), 1, "window {k}");
+            let p = p[0];
+            assert_eq!((p.period_us, p.starts, p.periodic_windows), (800, 10, k as u16));
+            assert_eq!((p.centre_hz, p.width_hz, p.first_seen_us, p.window_start_us), (WIDE_CENTRE, 6_000_000, 0, k as u64 * WINDOW as u64 * 16));
+            assert!((48..=53).contains(&p.duty_pct), "{}", p.duty_pct);
+            assert_eq!(p.confidence, if k >= 10 { Confidence::Medium } else { Confidence::Low });
+            assert_eq!(p.confidence_pct(), if k >= 10 { 40 } else { 30 });
+            assert!(p.confidence_pct() <= PERIODIC_MAX_CONFIDENCE);
+            // the span comes first, then the rule, then the window's report
+            assert!(matches!(w[..], [Event::Span(_), Event::Periodic(_), Event::Window(_)]));
+        }
+        assert_eq!((PERIODIC_RULE_NAME, PERIODIC_RULE_VERSION), ("periodic-emitter", 1));
+    }
+
+    #[test]
+    fn an_emitter_that_comes_and_goes_without_a_period_fires_neither_rule() {
+        let out = run(41, 12, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Irregular)]);
+        let mut duties = Vec::new();
+        for w in &out[1..] {
+            assert!(detections(w).is_empty() && periodic(w).is_empty());
+            duties.push(spans(w)[0].duty_pct.unwrap());
+        }
+        assert!(duties.iter().all(|d| (25..=75).contains(d)), "on air about half the time, as the periodic one was: {duties:?}");
+    }
+
+    #[test]
+    fn a_period_that_changes_restarts_the_count() {
+        // 50 frames for five windows, then 40
+        let change = 5 * WINDOW as u64;
+        let out = run(42, 12, &[signal(WIDE.0, WIDE.1, 15.0, Kind::TwoPeriods { on: 25, first: 50, second: 40, change })]);
+        let fired: Vec<(usize, u32, u16)> = out.iter().enumerate().flat_map(|(k, w)| periodic(w).into_iter().map(move |p| (k, p.period_us, p.periodic_windows))).collect();
+        assert_eq!(fired, [(3, 800, 3), (4, 800, 4), (7, 640, 3), (8, 640, 4), (9, 640, 5), (10, 640, 6), (11, 640, 7)]);
+    }
+
+    #[test]
+    fn the_second_rule_leaves_alone_what_is_steady_or_nearly_silent_or_alone_in_one_frame() {
+        // on for 46 frames of 50: steady by the first rule, and not both
+        let out = run(43, 8, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Packets { on: 46, period: 50 })]);
+        assert!(out.iter().all(|w| periodic(w).is_empty()));
+        assert_eq!(out.iter().filter(|w| !detections(w).is_empty()).count(), 5);
+
+        // never off: nothing to time
+        let out = run(44, 8, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Flat)]);
+        assert!(out.iter().all(|w| periodic(w).is_empty()));
+
+        // one frame in every 50: each is taken for a noise spike, so it never came on air
+        let out = run(45, 8, &[signal(WIDE.0, WIDE.1, 25.0, Kind::Packets { on: 1, period: 50 })]);
+        assert!(out.iter().all(|w| periodic(w).is_empty() && detections(w).is_empty()));
+
+        // a pause of one frame in every 50 is no pause: on air throughout, steady
+        let out = run(46, 8, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Packets { on: 49, period: 50 })]);
+        assert!(out.iter().all(|w| periodic(w).is_empty()));
+        assert!(!detections(&out[7]).is_empty());
+    }
+
+    #[test]
+    fn more_starts_than_are_kept_are_counted_and_the_first_ones_judged() {
+        // on for 3 frames of every 6: 83 starts a window, 48 intervals kept
+        let out = run(47, 6, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Packets { on: 3, period: 6 })]);
+        let p = periodic(&out[5]);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].period_us, 6 * 16);
+        assert!((82..=84).contains(&p[0].starts), "{}", p[0].starts);
+        assert!(p[0].starts as usize > CADENCE_INTERVALS);
+    }
+
+    #[test]
     fn an_emitter_that_stops_is_dropped_and_starts_again_from_nothing() {
         let w = WINDOW as u64;
         let mut first = signal(WIDE.0, WIDE.1, 15.0, Kind::Flat);
@@ -761,7 +1033,7 @@ mod tests {
             det.push_frame(n * 16, &f, |e| match e {
                 Event::Detection(d) => fired.push((n / w, d.steady_windows, d.first_seen_us)),
                 Event::Window(_) => ended = true,
-                Event::Span(_) => {}
+                Event::Span(_) | Event::Periodic(_) => {}
             })
             .unwrap();
             if ended {
@@ -886,6 +1158,10 @@ mod tests {
         assert_eq!(Detector::<BINS, 4>::new(Config { min_width_hz: 9, max_width_hz: 8, ..ok }).err(), Some(ConfigError::Threshold));
         assert_eq!(Detector::<BINS, 4>::new(Config { min_windows: 0, ..ok }).err(), Some(ConfigError::Threshold));
         assert_eq!(Detector::<BINS, 4>::new(Config { medium_windows: 2, ..ok }).err(), Some(ConfigError::Threshold));
+        assert_eq!(Detector::<BINS, 4>::new(Config { periodic_min_duty_pct: 91, ..ok }).err(), Some(ConfigError::Threshold));
+        assert_eq!(Detector::<BINS, 4>::new(Config { period_tolerance_pct: 101, ..ok }).err(), Some(ConfigError::Threshold));
+        assert_eq!(Detector::<BINS, 4>::new(Config { regular_pct: 101, ..ok }).err(), Some(ConfigError::Threshold));
+        assert_eq!(Detector::<BINS, 4>::new(Config { min_starts: 2, ..ok }).err(), Some(ConfigError::Threshold));
         // the default window is about 400 ms, within the limits whatever the frame period
         assert_eq!(Config::new(0, 1, 16).window_frames, 25_000);
         assert_eq!(Config::new(0, 1, 1).window_frames, MAX_WINDOW_FRAMES);

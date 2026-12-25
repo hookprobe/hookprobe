@@ -16,7 +16,7 @@
 //! |---|---|---|
 //! | [`Event::Window`] | What was measured in one window of time: mean level, noise floor, how many bursts, how many were lost | Observation (a band aggregate) |
 //! | [`Event::Detection`] | A rule fired on that window's bursts, with the rule, its confidence and the window it fired on | Detection |
-//! | [`Event::Span`] / [`Event::Steady`] | A stretch of the band was occupied, with its share of time on air; and the rule for one that never pauses fired | Observation / Detection |
+//! | [`Event::Span`] / [`Event::Steady`] / [`Event::Periodic`] | A stretch of the band was occupied, with its share of time on air; the rule for one that never pauses fired; the rule for one that switches on and off at a fixed period fired | Observation / Detection / Detection |
 //! | [`Event::ReceptionDegraded`] / [`Event::ReceptionRestored`] | The band's noise floor left, or returned to, the range it was calibrated for | The fact behind the schema's operational condition OP-12 |
 //!
 //! Time is cut into windows that do not overlap. When a window ends, its bursts are
@@ -53,7 +53,7 @@ use burst_extract::{Extractor, Stats, Window, WARMUP_FRAMES};
 pub use burst_sorter::Group;
 pub use rf_evidence::RfEvidence;
 use rf_evidence::Provenance;
-pub use steady_detector::{Span, Steady};
+pub use steady_detector::{Periodic, Span, Steady};
 
 /// Spans of the band the steady detector follows at once. More than that in one window
 /// are still measured, and counted as lost: no rule can fire on a span that is not followed.
@@ -144,6 +144,9 @@ pub struct WindowReport {
     pub occupied_spans: u16,
     /// Of those, the ones its rule fired on; one [`Event::Steady`] was sent for each.
     pub steady: u16,
+    /// Of those, the ones its second rule fired on; one [`Event::Periodic`] was sent for
+    /// each.
+    pub periodic: u16,
 }
 
 /// A rule fired on one group of a window's bursts.
@@ -163,6 +166,16 @@ pub struct SteadyDetection {
     /// Where, how wide, how long on air, and for how many windows.
     pub found: Steady,
     /// Rule, confidence and band, as every layer reports them. It names no protocol.
+    pub evidence: RfEvidence,
+}
+
+/// The periodic-emitter rule fired on a span of the band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeriodicDetection {
+    /// Where, how wide, its period, and for how many windows it has kept it.
+    pub found: Periodic,
+    /// Rule, confidence, band and period, as every layer reports them. It names no
+    /// protocol.
     pub evidence: RfEvidence,
 }
 
@@ -191,6 +204,8 @@ pub enum Event {
     Span(Span),
     /// The steady-emitter rule fired. Sent after the span it fired on.
     Steady(SteadyDetection),
+    /// The periodic-emitter rule fired. Sent after the span it fired on.
+    Periodic(PeriodicDetection),
     /// A window ended.
     Window(WindowReport),
     /// The noise floor has been outside its calibrated range for the configured time.
@@ -206,6 +221,7 @@ pub struct Ingest<const N: usize, const M: usize> {
     steady: Option<steady_detector::Detector<N, STEADY_TRACKS>>,
     steady_spans: u16,
     steady_fired: u16,
+    periodic_fired: u16,
     steady_lost: u32,
     window: Window<M>,
     seq: u32,
@@ -241,6 +257,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
             steady,
             steady_spans: 0,
             steady_fired: 0,
+            periodic_fired: 0,
             steady_lost: 0,
             window: Window::default(),
             seq: 0,
@@ -281,6 +298,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
                 time_uncertainty_us: self.cfg.clock_uncertainty_us.saturating_add(self.cfg.spectrum.frame_us),
             };
             let (spans, fired, lost) = (&mut self.steady_spans, &mut self.steady_fired, &mut self.steady_lost);
+            let periodic = &mut self.periodic_fired;
             let pushed = det.push_frame(t_us, bins, |e| match e {
                 steady_detector::Event::Span(s) => {
                     *spans = spans.saturating_add(1);
@@ -290,6 +308,11 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
                     *fired = fired.saturating_add(1);
                     let evidence = rf_evidence::from_steady(&found, provenance(found.window_start_us));
                     sink(Event::Steady(SteadyDetection { found, evidence }));
+                }
+                steady_detector::Event::Periodic(found) => {
+                    *periodic = periodic.saturating_add(1);
+                    let evidence = rf_evidence::from_periodic(&found, provenance(found.window_start_us));
+                    sink(Event::Periodic(PeriodicDetection { found, evidence }));
                 }
                 steady_detector::Event::Window(w) => *lost = lost.saturating_add(w.lost as u32),
             });
@@ -355,8 +378,9 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
             lost: (now.dropped - then.dropped) + (self.window.dropped() - self.window_dropped_at_open) + self.steady_lost,
             occupied_spans: self.steady_spans,
             steady: self.steady_fired,
+            periodic: self.periodic_fired,
         }));
-        (self.steady_spans, self.steady_fired, self.steady_lost) = (0, 0, 0);
+        (self.steady_spans, self.steady_fired, self.periodic_fired, self.steady_lost) = (0, 0, 0, 0);
 
         self.reception(floor, start_us, end_us, sink);
 
@@ -609,13 +633,38 @@ mod tests {
     }
 
     #[test]
+    fn an_emitter_that_switches_at_a_fixed_period_is_reported_with_its_period() {
+        // 2 MHz in bins 80 to 99, on for 30 frames of every 50: a period of 2.5 ms
+        let level = |f: u64, i: usize| if (80..100).contains(&i) && f % 50 < 30 { FLOOR + 200 } else { FLOOR };
+        let mut ing = Ingest::<128, 256>::new(cfg_aligned()).unwrap();
+        let events = feed(&mut ing, 0, 24_100, level);
+        let fired: Vec<PeriodicDetection> = events.iter().filter_map(|e| if let Event::Periodic(p) = e { Some(*p) } else { None }).collect();
+        assert_eq!(fired.len(), 3, "in the fourth, fifth and sixth window");
+        for (k, p) in fired.iter().enumerate() {
+            assert_eq!((p.found.window_start_us, p.found.periodic_windows), ((k as u64 + 3) * 200_000, k as u16 + 3));
+            assert_eq!((p.found.period_us, p.found.duty_pct, p.found.starts), (2_500, 60, 80));
+            assert_eq!((p.found.centre_hz, p.found.width_hz), (876_950_000, 2_000_000));
+            assert_eq!((p.evidence.source, p.evidence.stage), (Source::PeriodicEmitter, Stage::Detection));
+            assert_eq!(p.evidence.provenance.time_uncertainty_us, 20 + 50);
+            let e = p.evidence.emitter.unwrap();
+            assert_eq!((e.rule.name, e.protocol, e.interval_us), ("periodic-emitter", "unknown periodic emitter", 2_500));
+            assert!(e.confidence_pct <= 40);
+            assert!(!p.evidence.raises_threat_alert_alone() && !p.evidence.establishes_identity());
+        }
+        assert!(!events.iter().any(|e| matches!(e, Event::Steady(_) | Event::Detection(_))), "neither steady nor a hopper");
+        for (k, w) in reports(&events).iter().enumerate() {
+            assert_eq!((w.occupied_spans, w.steady, w.periodic, w.detections), (1, 0, u16::from(k >= 3), 0), "window {k}");
+        }
+    }
+
+    #[test]
     fn the_steady_path_can_be_left_out() {
         let mut ing = Ingest::<128, 256>::new(Config { steady: None, ..cfg() }).unwrap();
         let events = feed(&mut ing, 0, 24_100, hopper_and_steady);
         assert!(events.iter().all(|e| matches!(e, Event::Detection(_) | Event::Window(_))));
         let wins = reports(&events);
         assert_eq!(wins.len(), 6);
-        assert!(wins.iter().all(|w| (w.detections, w.occupied_spans, w.steady) == (1, 0, 0)));
+        assert!(wins.iter().all(|w| (w.detections, w.occupied_spans, w.steady, w.periodic) == (1, 0, 0, 0)));
     }
 
     #[test]

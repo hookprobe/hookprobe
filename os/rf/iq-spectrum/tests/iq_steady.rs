@@ -12,11 +12,12 @@
 //!
 //! Neither is a model of a real video transmitter; no such signal has been measured
 //! here. There is no DC offset, no I/Q imbalance and no filter slope. This shows the
-//! stages fit together and that time on air separates the two.
+//! stages fit together, that time on air separates the two, and that the rhythm of the one
+//! in packets is found.
 
 use iq_spectrum::{Spectrum, Window};
 use std::f64::consts::PI;
-use steady_detector::{Config, Detector, Event, Span, Steady};
+use steady_detector::{Config, Detector, Event, Periodic, Span, Steady};
 
 const BINS: usize = 256;
 const RATE: u32 = 16_000_000;
@@ -62,13 +63,13 @@ impl Sweep {
     }
 }
 
-fn capture(seed: u64, mut signals: Vec<Sweep>) -> (Vec<Span>, Vec<Steady>, u64) {
+fn capture(seed: u64, mut signals: Vec<Sweep>) -> (Vec<Span>, Vec<Steady>, Vec<Periodic>, u64) {
     let cfg = iq_spectrum::Config { centre_hz: CENTRE_HZ, sample_rate_hz: RATE, hop: BINS, window: Window::Hann, start_us: 0 };
     let mut spectrum = Spectrum::<BINS>::new(cfg).unwrap();
     let det_cfg = Config { window_frames: WINDOW_FRAMES, ..Config::new(spectrum.first_bin_hz(), spectrum.bin_hz(), spectrum.frame_us()) };
     let mut det = Detector::<BINS, 4>::new(det_cfg).unwrap();
     let mut rng = Rng(seed);
-    let (mut spans, mut fired) = (Vec::new(), Vec::new());
+    let (mut spans, mut fired, mut periodic) = (Vec::new(), Vec::new(), Vec::new());
     let mut chunk = Vec::with_capacity(4096);
     let samples = WINDOWS * WINDOW_FRAMES as u64 * BINS as u64;
     for i in 0..samples {
@@ -86,6 +87,7 @@ fn capture(seed: u64, mut signals: Vec<Sweep>) -> (Vec<Span>, Vec<Steady>, u64) 
                 det.push_frame(t, bins, |e| match e {
                     Event::Span(s) => spans.push(s),
                     Event::Detection(d) => fired.push(d),
+                    Event::Periodic(p) => periodic.push(p),
                     Event::Window(w) => println!("{w:?}"),
                 })
                 .unwrap()
@@ -93,7 +95,7 @@ fn capture(seed: u64, mut signals: Vec<Sweep>) -> (Vec<Span>, Vec<Steady>, u64) 
             chunk.clear();
         }
     }
-    (spans, fired, det.windows())
+    (spans, fired, periodic, det.windows())
 }
 
 fn steady() -> Sweep {
@@ -106,7 +108,7 @@ fn packets() -> Sweep {
 
 #[test]
 fn a_carrier_that_never_pauses_fires_and_one_in_packets_does_not() {
-    let (spans, fired, windows) = capture(1, vec![steady(), packets()]);
+    let (spans, fired, periodic, windows) = capture(1, vec![steady(), packets()]);
     assert_eq!(windows, WINDOWS);
     for s in &spans {
         println!("{s:?}");
@@ -134,10 +136,21 @@ fn a_carrier_that_never_pauses_fires_and_one_in_packets_does_not() {
         assert_eq!((d.steady_windows, d.first_seen_us, d.plan), (steady_windows, 0, None));
         assert!(d.duty_pct >= 99);
     }
+
+    // the one in packets is not steady, and its rhythm is found: 2 ms on, 2 ms off, so a
+    // start every 4 ms, 25 of them in each 100 ms window
+    assert_eq!(periodic.len(), 2);
+    for (p, periodic_windows) in periodic.iter().zip([3, 4]) {
+        println!("{p:?}");
+        assert!(p.centre_hz.abs_diff(5_796_000_000) <= 500_000 && p.width_hz.abs_diff(3_000_000) <= 600_000, "{p:?}");
+        assert!(p.period_us.abs_diff(4_000) <= 16, "good to one frame: {}", p.period_us);
+        assert_eq!((p.starts, p.periodic_windows, p.first_seen_us, p.plan), (25, periodic_windows, 0, None));
+        assert!((48..=53).contains(&p.duty_pct));
+    }
 }
 
 #[test]
 fn noise_alone_in_the_sample_stream_gives_no_span() {
-    let (spans, fired, windows) = capture(2, Vec::new());
-    assert_eq!((spans.len(), fired.len(), windows), (0, 0, WINDOWS));
+    let (spans, fired, periodic, windows) = capture(2, Vec::new());
+    assert_eq!((spans.len(), fired.len(), periodic.len(), windows), (0, 0, 0, WINDOWS));
 }
