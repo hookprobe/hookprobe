@@ -16,6 +16,10 @@ PAYLOAD_OFFSET=$((0x200000))    # HBOOT_PAYLOAD_OFFSET (boot-abi)
 LOAD_PA=$((0x1000000))          # KERNEL_LOAD_PA
 PAYLOAD_MAGIC=0x0033444c504b5148  # "HQKPLD3\0" (v3 hybrid + SVN)
 SLHDSA_SIG_LEN=7856
+# The release-blocking boot-key gate, here too: this script is also called directly (the flash stub), not only by
+# make-cm5-heqk-image.sh. A release build must not sign with, or carry, development keys; a bench build says so with
+# HOOKPROBE_DEBUG_ACCESS=1 (the gate then warns and allows).
+"$(cd "$(dirname "$0")/../../.." && pwd)/os/build/heqk-boot-key-check.sh"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 "$OBJCOPY" -O binary "$HBOOT_ELF" "$TMP/hboot.bin"

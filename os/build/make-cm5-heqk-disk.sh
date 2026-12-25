@@ -40,6 +40,11 @@ if [ "$FEATURES" = shipping ]; then FEATURES=$(grep -v "^#" "$(cd "$(dirname "$0
 if [ -n "${HEQK_AP_PSK:-}" ] && [ "${HEQK_ALLOW_BENCH_PSK:-0}" != 1 ]; then
   echo "FATAL: HEQK_AP_PSK is set — a factory image never carries a bench Wi-Fi key (set HEQK_ALLOW_BENCH_PSK=1 for a bench-only image)"; exit 1
 fi
+# The same for the bench station mode: HEQK_JOIN_SSID / HEQK_JOIN_PSK are another network's name and key, read at
+# build time. A factory image never carries them.
+if { [ -n "${HEQK_JOIN_SSID:-}" ] || [ -n "${HEQK_JOIN_PSK:-}" ]; } && [ "${HEQK_ALLOW_BENCH_PSK:-0}" != 1 ]; then
+  echo "FATAL: HEQK_JOIN_SSID / HEQK_JOIN_PSK is set — a factory image never carries another network's Wi-Fi key (set HEQK_ALLOW_BENCH_PSK=1 for a bench-only image)"; exit 1
+fi
 SVN="${SVN:-1}"
 SIZE_MIB=512
 ZERO_LINUX=0
