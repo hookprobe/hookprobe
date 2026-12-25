@@ -5707,7 +5707,7 @@ fn cm5_p10_probe() {
                                     // (requests for us + replies to us) to the node too — metal 2026-11-07: without this the
                                     // node never resolved the iPhone and http://10.99.0.1 never loaded.
                                     #[cfg(feature = "mcserve")]
-                                    if frame.len() >= 42 && frame[12] == 0x08 && frame[13] == 0x06 && frame[38..42] == our_ip {
+                                    if frame.len() >= 42 && frame[12] == 0x08 && frame[13] == 0x06 && frame[38..42] == our_ip && mcmgmt::arp_teaches_node(frame, dh.lease_for(&[frame[6], frame[7], frame[8], frame[9], frame[10], frame[11]])) { // F-12: only for its own lease
                                         if let Some(n) = mcn.as_mut() {
                                             n.ingress(frame, (now().wrapping_sub(mc_t0) / (freq / 1000).max(1)) as i64);
                                         }

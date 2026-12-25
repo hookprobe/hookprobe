@@ -139,6 +139,14 @@ pub fn arp_reply(req: &[u8], node_mac: [u8; 6], out: &mut [u8; 64]) -> Option<us
     Some(arch_aarch64::mgmtproto::arp_frame(out, 2, &PEER_PLACEHOLDER, &tip, &node_mac, &sip, &node_mac))
 }
 
+/// May this station ARP frame (addressed to the AP's address) teach the Mission Control node a neighbour? Only
+/// when it speaks for its own sender: the frame's source MAC is the ARP sender MAC, and the ARP sender address is
+/// that MAC's lease (`lease`). Otherwise one station could bind another's address to its own MAC in the node's
+/// small neighbour cache (the node's replies for that address would go to it), or push real entries out.
+pub fn arp_teaches_node(f: &[u8], lease: Option<[u8; 4]>) -> bool {
+    f.len() >= 42 && f[12] == 0x08 && f[13] == 0x06 && f[6..12] == f[22..28] && lease.is_some_and(|ip| f[28..32] == ip)
+}
+
 /// Re-address a `Route::Mgmt` frame for the management wire.
 pub fn to_wire(frame: &mut [u8], mgmt_mac: [u8; 6], next_hop_mac: [u8; 6]) {
     frame[0..6].copy_from_slice(&next_hop_mac);
@@ -212,10 +220,31 @@ pub fn selftest() -> bool {
     let closed_refused = ingress(&synack, mgmt_ip, node, &mut out).is_none();
     unsafe { OUT_FLOW = saved };
     let own_flow = flow_in && wrong_refused && closed_refused;
-    let pass = in_ok && other_port_refused && other_dst_refused && to_mgmt && stays_wifi && arp_local && arp_ok && arp_wifi && self_gw && wire_ok && own_flow;
+    // F-12: what a station's ARP may teach the node. A who-has for the AP from its own lease teaches; a forged sender
+    // address, a sender MAC that is not the frame's source, a station without a lease and a short frame do not.
+    let arp_teach = {
+        let sta = [0x02, 0, 0, 0, 0, 0x2a];
+        let mut q = [0u8; 42];
+        q[0..6].copy_from_slice(&[0xff; 6]);
+        q[6..12].copy_from_slice(&sta);
+        q[12] = 0x08;
+        q[13] = 0x06;
+        q[14..22].copy_from_slice(&[0, 1, 8, 0, 6, 4, 0, 1]);
+        q[22..28].copy_from_slice(&sta);
+        q[28..32].copy_from_slice(&[10, 99, 0, 20]);
+        q[38..42].copy_from_slice(&[10, 99, 0, 1]);
+        let own = arp_teaches_node(&q, Some([10, 99, 0, 20]));
+        let mut forged_ip = q;
+        forged_ip[28..32].copy_from_slice(&[10, 99, 0, 21]);
+        let mut forged_mac = q;
+        forged_mac[22..28].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x2b]);
+        own && !arp_teaches_node(&forged_ip, Some([10, 99, 0, 20])) && !arp_teaches_node(&forged_mac, Some([10, 99, 0, 20]))
+            && !arp_teaches_node(&q, None) && !arp_teaches_node(&q[..41], Some([10, 99, 0, 20]))
+    };
+    let pass = arp_teach && in_ok && other_port_refused && other_dst_refused && to_mgmt && stays_wifi && arp_local && arp_ok && arp_wifi && self_gw && wire_ok && own_flow;
     arch_aarch64::_print(format_args!(
-        " [P-mcmgmt] {} — G12-M Mission Control on the management VLAN: ingress only TCP 80/443 to the mgmt address={} (other port refused={} other host refused={}) | egress to the mgmt subnet leaves on mgmt={} Wi-Fi traffic stays on Wi-Fi={} | node ARP for mgmt peers answered locally={}/{} (Wi-Fi ARP untouched={}) | A-03 who-has its own address (off-subnet reply gateway) answered locally={} | re-addressed for the wire={} | DET-03 own outbound flow's reply admitted / other port / flow closed refused={}/{}/{}\n",
-        if pass { "PASS" } else { "FAIL" }, in_ok, other_port_refused, other_dst_refused, to_mgmt, stays_wifi, arp_local, arp_ok, arp_wifi, self_gw, wire_ok, flow_in, wrong_refused, closed_refused
+        " [P-mcmgmt] {} — G12-M Mission Control on the management VLAN: ingress only TCP 80/443 to the mgmt address={} (other port refused={} other host refused={}) | egress to the mgmt subnet leaves on mgmt={} Wi-Fi traffic stays on Wi-Fi={} | node ARP for mgmt peers answered locally={}/{} (Wi-Fi ARP untouched={}; a station's ARP teaches the node only its own lease={}) | A-03 who-has its own address (off-subnet reply gateway) answered locally={} | re-addressed for the wire={} | DET-03 own outbound flow's reply admitted / other port / flow closed refused={}/{}/{}\n",
+        if pass { "PASS" } else { "FAIL" }, in_ok, other_port_refused, other_dst_refused, to_mgmt, stays_wifi, arp_local, arp_ok, arp_wifi, arp_teach, self_gw, wire_ok, flow_in, wrong_refused, closed_refused
     ));
     pass
 }
