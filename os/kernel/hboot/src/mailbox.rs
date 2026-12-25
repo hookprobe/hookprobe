@@ -148,53 +148,53 @@ unsafe fn transact_at(phys: usize, nwords: usize) -> bool {
 /// unknown/future tag. Returns 0 on RESP_OK; nonzero on bad-PA / refused-tag / txn-failure
 /// (the kernel maps nonzero -> None/false). `pa` must be EL1 RAM (above the EL2 hole, below
 /// the VC 1 GB limit) — never MMIO or the HBoot region.
+/// One proxy call at a time: the request is checked and served in HBoot's ONE private buffer, so a second core
+/// entering here meanwhile is refused (the kernel sends these from one place at a time; only a hostile caller races).
+static PROXY_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 #[no_mangle]
 pub extern "C" fn hboot_hvc_mbox(pa: u64, nwords: u64) -> u64 {
+    use core::sync::atomic::Ordering;
     let pa = pa as usize;
     let n = nwords as usize;
     // PA sanity: EL1 RAM only — above the EL2 hole (0x800000), below the VC 1 GB pointer
     // limit, word-aligned, sane length (<= our 48-word buffer convention). Fail closed.
-    if pa < 0x0080_0000 || pa >= 0x4000_0000 || (pa & 0x3) != 0 || n == 0 || n > 48 {
+    if pa < 0x0080_0000 || pa >= 0x4000_0000 - 4 * boot_abi::mboxpolicy::MAX_WORDS || (pa & 0x3) != 0 || n == 0 || n > boot_abi::mboxpolicy::MAX_WORDS {
         return 1;
     }
-    // The property TAG is word 2 of the buffer ([size, req/resp, TAG, ...]). EL2's read here
-    // is coherent with EL1's cached write (same core, PIPT normal memory).
-    let tag = unsafe { core::ptr::read_volatile((pa + 8) as *const u32) };
-    // WHITELIST — exactly the kernel's arch mailbox ops. Anything else (OTP/serial/…) refused.
-    const ALLOWED: [u32; 10] = [
-        0x0003_0002, // GET_CLOCK_RATE
-        0x0003_8002, // SET_CLOCK_RATE
-        0x0002_8001, // SET_POWER_STATE (WiFi/SDIO)
-        0x0003_0064, // GET_REBOOT_FLAGS (tryboot)
-        0x0003_8064, // SET_REBOOT_FLAGS (tryboot)
-        0x0003_0048, // NOTIFY_REBOOT
-        0x0003_0087, // GET_RTC_REG (readiness 3.7: wall clock before NTP; read-only)
-        0x0003_8087, // SET_RTC_REG — register 0 (the time) ONLY, checked below
-        0x0003_0046, // GET_THROTTLED (read-only: under-voltage / frequency cap / throttle / soft temp limit bits)
-        0x0003_0047, // GET_CLOCK_MEASURED (read-only: the rate a clock really runs at, as the firmware measures it)
-    ];
-    let mut ok_tag = false;
-    let mut i = 0;
-    while i < ALLOWED.len() {
-        if ALLOWED[i] == tag {
-            ok_tag = true;
+    if PROXY_BUSY.swap(true, Ordering::Acquire) {
+        return 4; // another core is inside the proxy
+    }
+    // Copy the request into HBoot's own buffer FIRST (EL1 cannot reach it: stage 2 hides HBoot's memory). It is
+    // judged there and the firmware is given that copy, never the kernel's buffer: the firmware serves every tag
+    // of a buffer, and a buffer in EL1 memory could be rewritten by another core after the check. EL2's read is
+    // coherent with EL1's cached write (PIPT normal memory).
+    let ret = unsafe {
+        let buf = core::ptr::addr_of_mut!(MBOX_BUF) as *mut u32;
+        let mut i = 0;
+        while i < n {
+            core::ptr::write_volatile(buf.add(i), core::ptr::read_volatile((pa + 4 * i) as *const u32));
+            i += 1;
         }
-        i += 1;
-    }
-    if !ok_tag {
-        return 2; // refused: not a whitelisted op (OTP read attempt, or anything unexpected)
-    }
-    // SET_RTC_REG reaches the PMIC's other registers too — the alarm and the backup-battery CHARGER voltage. A
-    // compromised kernel must never enable trickle-charging of a non-rechargeable coin cell (a fire hazard), so
-    // only register 0 (RTC_TIME) may be written. Word 5 = the register id ([size, code, tag, len, code, reg, val]).
-    if tag == 0x0003_8087 && (n < 7 || unsafe { core::ptr::read_volatile((pa + 20) as *const u32) } != 0) {
-        return 2;
-    }
-    if unsafe { transact_at(pa, n) } {
-        0
-    } else {
-        3
-    }
+        // WHITELIST of whole requests — exactly the kernel's arch mailbox ops, one tag each, SET_RTC_REG for
+        // register 0 only (boot_abi::mboxpolicy, host-tested). Anything else (OTP, serial, a second tag) refused.
+        if !boot_abi::mboxpolicy::allowed(core::slice::from_raw_parts(buf as *const u32, n)) {
+            2
+        } else if transact(n) {
+            // the answer, back to the kernel's buffer (the same words it sent, now filled in by the firmware)
+            let mut i = 0;
+            while i < n {
+                core::ptr::write_volatile((pa + 4 * i) as *mut u32, core::ptr::read_volatile(buf.add(i)));
+                i += 1;
+            }
+            0
+        } else {
+            3
+        }
+    };
+    unsafe { wipe() };
+    PROXY_BUSY.store(false, Ordering::Release);
+    ret
 }
 
 /// GET_BOARD_SERIAL (0x00010004) — the 64-bit device-unique serial (OTP row 31).
@@ -244,14 +244,23 @@ pub fn get_customer_otp() -> Option<[u32; 8]> {
         for i in 8..17 {
             core::ptr::write_volatile(buf.add(i), 0);
         }
-        if !transact(17) {
-            return None;
-        }
+        let ok = transact(17);
         let mut out = [0u32; 8];
         for (i, o) in out.iter_mut().enumerate() {
             *o = core::ptr::read_volatile(buf.add(8 + i));
         }
-        Some(out)
+        wipe(); // the device secret does not stay in the shared buffer (the proxy below reuses it)
+        if ok { Some(out) } else { None }
+    }
+}
+
+/// Zero the whole buffer: nothing of one transaction is left for the next.
+unsafe fn wipe() {
+    let buf = core::ptr::addr_of_mut!(MBOX_BUF) as *mut u32;
+    let mut i = 0;
+    while i < boot_abi::mboxpolicy::MAX_WORDS {
+        core::ptr::write_volatile(buf.add(i), 0);
+        i += 1;
     }
 }
 
@@ -273,7 +282,9 @@ pub fn set_customer_otp(words: &[u32; 8]) -> bool {
             core::ptr::write_volatile(buf.add(8 + i), w);
         }
         core::ptr::write_volatile(buf.add(16), 0); // end tag
-        transact(17)
+        let ok = transact(17);
+        wipe();
+        ok
     }
 }
 

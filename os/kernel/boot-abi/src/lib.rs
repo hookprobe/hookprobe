@@ -324,3 +324,5 @@ pub mod modelregion;
 /// P4 / design note C1: the model volume (p3, 0xDB) and its HQMVOL1 manifest, parsed (pure).
 #[cfg(any(test, feature = "model"))]
 pub mod modelvol;
+/// What HBoot's EL2 mailbox proxy passes to the firmware (pure). Declared last, as above.
+pub mod mboxpolicy;
