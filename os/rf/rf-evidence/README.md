@@ -13,6 +13,8 @@ identifiers, emitter summary). See the workspace [README](../README.md).
   Detection.
 - `from_steady` — an emitter that stays on air on one frequency → one Detection that names
   no protocol.
+- `from_periodic` — an emitter that switches on and off at a fixed period → one Detection
+  that carries the period and names no protocol.
 
 `integrity_verified` is `false` for every source today. `raises_threat_alert_alone()` and
 `establishes_identity()` always return `false`.

@@ -8,7 +8,7 @@
 //! The "noise" here is uniform over ±2 dB around a level, which no receiver produces.
 //! These vectors pin the arithmetic; they say nothing about a real signal.
 
-use steady_detector::{Confidence, Config, Detector, Event, Plan, PlanMatch, WindowReport, RULE_NAME, RULE_VERSION};
+use steady_detector::{Confidence, Config, Detector, Event, Plan, PlanMatch, WindowReport, PERIODIC_RULE_NAME, PERIODIC_RULE_VERSION, RULE_NAME, RULE_VERSION};
 
 const BINS: usize = 64;
 const WINDOW: u32 = 100;
@@ -47,6 +47,7 @@ fn run(seed: u64, windows: u64, add: impl Fn(u64, usize) -> i16) -> Vec<Event> {
 #[test]
 fn the_rule_has_the_name_and_version_these_vectors_were_made_for() {
     assert_eq!((RULE_NAME, RULE_VERSION), ("steady-emitter", 1));
+    assert_eq!((PERIODIC_RULE_NAME, PERIODIC_RULE_VERSION), ("periodic-emitter", 1));
 }
 
 /// One line per event, short enough to write out in full.
@@ -66,6 +67,20 @@ fn lines(events: &[Event]) -> Vec<String> {
                 d.steady_windows,
                 d.confidence,
                 d.plan.map(|p| (p.plan, p.channel))
+            ),
+            Event::Periodic(p) => format!(
+                "PERIODIC t={} first={} c={} w={} level={} duty={} period={} starts={} windows={} {:?} plan={:?}",
+                p.window_start_us,
+                p.first_seen_us,
+                p.centre_hz,
+                p.width_hz,
+                p.level_db10,
+                p.duty_pct,
+                p.period_us,
+                p.starts,
+                p.periodic_windows,
+                p.confidence,
+                p.plan.map(|q| (q.plan, q.channel))
             ),
             Event::Window(w) => format!("window t={} frames={} floor={} moved={} spans={} fired={} lost={}", w.start_us, w.frames, w.floor_db10, w.floor_moved, w.spans, w.detections, w.lost),
         })
@@ -118,3 +133,26 @@ fn vector_3_nothing_on_air() {
     let window = |k: u64| Event::Window(WindowReport { start_us: k * 5_000, frames: WINDOW, floor_db10: 399, floor_moved: false, spans: 0, detections: 0, lost: 0 });
     assert_eq!(out, [window(0), window(1), window(2), window(3)]);
 }
+
+#[test]
+fn vector_4_the_same_emitter_on_for_six_frames_in_ten() {
+    // a period of ten frames, 500 µs; ten starts in each window of 100 frames
+    let out = run(4, 5, |n, bin| if (24..=47).contains(&bin) && n % 10 < 6 { 200 } else { 0 });
+    assert_eq!(lines(&out), EXPECT_4);
+    assert!(!out.iter().any(|e| matches!(e, Event::Detection(_))));
+}
+
+const EXPECT_4: [&str; 12] = [
+    "span t=0 c=2409000000 w=6000000 level=120 duty=None clipped=false windows=1",
+    "window t=0 frames=100 floor=399 moved=false spans=1 fired=0 lost=0",
+    "span t=5000 c=2409000000 w=6000000 level=120 duty=Some(60) clipped=false windows=2",
+    "window t=5000 frames=100 floor=399 moved=false spans=1 fired=0 lost=0",
+    "span t=10000 c=2409000000 w=6000000 level=120 duty=Some(60) clipped=false windows=3",
+    "window t=10000 frames=100 floor=399 moved=false spans=1 fired=0 lost=0",
+    "span t=15000 c=2409000000 w=6000000 level=120 duty=Some(60) clipped=false windows=4",
+    "PERIODIC t=15000 first=0 c=2409000000 w=6000000 level=120 duty=60 period=500 starts=10 windows=3 Low plan=Some((\"vector-plan\", 0))",
+    "window t=15000 frames=100 floor=399 moved=false spans=1 fired=0 lost=0",
+    "span t=20000 c=2409000000 w=6000000 level=120 duty=Some(60) clipped=false windows=5",
+    "PERIODIC t=20000 first=0 c=2409000000 w=6000000 level=120 duty=60 period=500 starts=10 windows=4 Low plan=Some((\"vector-plan\", 0))",
+    "window t=20000 frames=100 floor=399 moved=false spans=1 fired=0 lost=0",
+];

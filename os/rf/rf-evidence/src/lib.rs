@@ -16,6 +16,7 @@
 //! | 3 | `elrs-detector` (ExpressLRS link) | a **Detection** |
 //! | 3 | `hop-detector` (frequency hopper of unknown protocol) | a **Detection** |
 //! | 3 | `steady-detector` (emitter that stays on air on one frequency) | a **Detection** |
+//! | 3 | `steady-detector`, second rule (emitter that switches on and off at a fixed period) | a **Detection** |
 //!
 //! ## Relation to the RF evidence schema
 //!
@@ -60,6 +61,9 @@ pub enum Source {
     UnknownHopper,
     /// An emitter that stays on air on one frequency. What it is, is not known.
     SteadyEmitter,
+    /// An emitter on one frequency that switches on and off at a fixed period. What it
+    /// is, is not known.
+    PeriodicEmitter,
 }
 
 /// Where the record sits in the evidence progression.
@@ -424,6 +428,35 @@ pub fn from_steady(found: &steady_detector::Steady, provenance: Provenance) -> R
     ev
 }
 
+/// Layer 3: an emitter that switches on and off at a fixed period becomes a Detection
+/// record. It carries no position and no identifier, and it says nothing about what the
+/// emitter is. `interval_us` is the period measured; `domain` is the channel plan it was
+/// labelled with, if the caller supplied one.
+pub fn from_periodic(found: &steady_detector::Periodic, provenance: Provenance) -> RfEvidence {
+    let confidence = match found.confidence {
+        steady_detector::Confidence::Low => Confidence::Low,
+        steady_detector::Confidence::Medium => Confidence::Medium,
+    };
+    let half = (found.width_hz / 2) as u64;
+    let mut ev = RfEvidence::empty(Source::PeriodicEmitter, Stage::Detection, confidence, provenance);
+    ev.emitter = Some(Emitter {
+        rule: RuleRef { name: steady_detector::PERIODIC_RULE_NAME, version: steady_detector::PERIODIC_RULE_VERSION },
+        confidence_pct: core::cmp::min(found.confidence_pct(), steady_detector::PERIODIC_MAX_CONFIDENCE),
+        protocol: "unknown periodic emitter",
+        domain: match found.plan {
+            Some(p) => p.plan,
+            None => "",
+        },
+        band_low_hz: found.centre_hz.saturating_sub(half),
+        band_high_hz: found.centre_hz.saturating_add(half),
+        domain_ambiguous: false,
+        interval_us: found.period_us,
+        hop_interval: 0,
+        rate_candidates: 0,
+    });
+    ev
+}
+
 /// Layer 3: whatever [`hop_detector::classify`] found becomes one Detection record.
 pub fn from_classification(found: &hop_detector::Classification, provenance: Provenance) -> RfEvidence {
     match found {
@@ -630,6 +663,37 @@ mod tests {
         let e = ev.emitter.unwrap();
         assert_eq!((ev.confidence, e.confidence_pct, e.domain), (Confidence::Medium, steady_detector::MAX_CONFIDENCE, "site-plan"));
         assert!(e.confidence_pct <= 50);
+    }
+
+    #[test]
+    fn a_periodic_emitter_becomes_a_detection_that_carries_its_period_and_names_no_protocol() {
+        let found = steady_detector::Periodic {
+            window_start_us: 1_200_000,
+            first_seen_us: 0,
+            centre_hz: 5_803_000_000,
+            width_hz: 10_000_000,
+            level_db10: 120,
+            duty_pct: 60,
+            period_us: 4_000,
+            starts: 100,
+            periodic_windows: 3,
+            confidence: steady_detector::Confidence::Low,
+            plan: None,
+        };
+        let ev = from_periodic(&found, PROV);
+        assert_eq!((ev.source, ev.stage, ev.confidence), (Source::PeriodicEmitter, Stage::Detection, Confidence::Low));
+        let e = ev.emitter.unwrap();
+        assert_eq!(e.rule, RuleRef { name: "periodic-emitter", version: 1 });
+        assert_eq!((e.confidence_pct, e.protocol, e.domain, e.interval_us), (30, "unknown periodic emitter", "", 4_000));
+        assert_eq!((e.band_low_hz, e.band_high_hz, e.hop_interval, e.rate_candidates), (5_798_000_000, 5_808_000_000, 0, 0));
+        assert_eq!(ev.privacy_class(), PrivacyClass::PublicBroadcast);
+        assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.integrity_verified);
+
+        // however long it keeps its period, it stops at the rule's ceiling
+        let long = steady_detector::Periodic { periodic_windows: 500, confidence: steady_detector::Confidence::Medium, ..found };
+        let e = from_periodic(&long, PROV).emitter.unwrap();
+        assert_eq!(e.confidence_pct, steady_detector::PERIODIC_MAX_CONFIDENCE);
+        assert!(e.confidence_pct <= 40);
     }
 
     #[test]
