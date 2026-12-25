@@ -520,6 +520,33 @@ the kernel's side.
   export the owner starts. Until the first exists a restart of the server forgets the labels.
 - **Not built, Mission Control:** the control an owner uses. Five reasons and three verdicts; no text box.
 
+## Amendment A4 — detections stay in the kernel; the graph answers one question about them (proposed 2026-12-25)
+
+D1 lists `targets` (detection → destination) as an edge that exists. It exists **in the kernel**: the
+alert ring (`mcstate.rs`, `Det`: sequence, source, destination, port, rule, verdict) already holds every
+detection, restores it across a boot, and serves incidents and the attack path. A copy of detections in
+the graph server would be a second store of the same fact, and the two would disagree after a restart.
+
+**So detections are not copied into the graph server.** The incident view is a join the kernel makes:
+
+1. the detection, from the alert ring;
+2. the device slot of its source, from the feed;
+3. **what the graph holds about that device and that destination**, from the server, in one call.
+
+Item 3 was missing: until now the kernel had to page a device's whole walk (thousands of records) and
+filter it. It is `CMD_EXPLAIN` (wire format 0.8, `GraphTab::explain`): the device's connections to the
+address, the names the address was reached under (said: `Observed`; joined: `Inferred`), which of those
+names the device asked for, and how many **other** devices hold a connection to the same address. It
+reads and decides nothing. Three passes over the edge table, 4 KiB of stack.
+
+- **Built, host only:** tested against the full walk on the reference workload (every device, up to 40
+  addresses each: the same records) and through the wire format. Not timed on the CM5.
+- **Not built, HomePods':** the route that makes the join, and Mission Control's view of it.
+- **Known limit:** the graph forgets after 7 days and the alert ring does not. An incident older than the
+  window is explained by its detections only; the answer then holds no edges, which is true, not a fault.
+- **Recoveries** (`caused by`, `restored` in D1) wait for KN-3: there is no cause to record while the
+  dependency verdict is in shadow.
+
 ## State of the work against D10's gates (2026-12-20)
 
 A record, not a decision. It is what HomePods' bench tests show today, read against D10, so that what is

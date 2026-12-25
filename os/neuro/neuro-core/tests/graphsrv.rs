@@ -270,6 +270,96 @@ fn said_and_joined_names_are_two_edges_with_two_classes() {
     assert!(s.tab.edges().filter(|e| e.kind != Kind::Answered).all(|e| e.class == CLASS_OBSERVED));
 }
 
+/// The incident view's question: what is known about this device and this address.
+#[test]
+fn explain_gives_the_part_of_the_walk_that_concerns_one_address() {
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let ev = |k, dev, port, ts, a, b| encode_event(k, dev, port, ts, a, b).unwrap();
+    let explain = |s: &mut Small, dev: u8, addr: u64| {
+        let mut inb = [0u8; EXPLAIN_IN];
+        inb[0] = dev;
+        inb[8..].copy_from_slice(&addr.to_le_bytes());
+        let (st, o) = cmd(s, CMD_EXPLAIN, &inb);
+        assert_eq!(st, ST_OK);
+        let h: Vec<u32> = o[..EXPLAIN_HDR].chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        let mut v: Vec<_> = o[EXPLAIN_HDR..].chunks(WALK_REC).map(|r| decode_walk(r, dev).unwrap()).map(|r| (r.hop, r.edge.kind, r.edge.class, r.edge.from, r.edge.to, r.edge.port)).collect();
+        v.sort();
+        (h, v)
+    };
+    let mut b = Vec::new();
+    b.extend_from_slice(&ev(EV_ASKED, 1, 0, 10, 500, 0)); // device 1 asks for 500 and 501
+    b.extend_from_slice(&ev(EV_ASKED, 1, 0, 10, 501, 0));
+    b.extend_from_slice(&ev(EV_TCP, 1, 443, 11, 600, 0)); // and connects to 600 on two ports, and to 601
+    b.extend_from_slice(&ev(EV_UDP, 1, 443, 11, 600, 0));
+    b.extend_from_slice(&ev(EV_TCP, 1, 443, 11, 601, 0));
+    b.extend_from_slice(&ev(EV_NAME_JOINED, 1, 0, 12, 500, 600)); // 600 was reached as 500 (joined) and as 502 (said)
+    b.extend_from_slice(&ev(EV_NAME_SAID, 1, 0, 12, 502, 600));
+    b.extend_from_slice(&ev(EV_NAME_SAID, 1, 0, 12, 501, 601));
+    b.extend_from_slice(&ev(EV_TCP, 2, 443, 13, 600, 0)); // two other devices also reach 600
+    b.extend_from_slice(&ev(EV_TCP, 3, 80, 13, 600, 0));
+    b.extend_from_slice(&ev(EV_TCP, 3, 81, 13, 600, 0));
+    assert_eq!(cmd(s, CMD_EVENTS, &b).0, ST_OK);
+    let (h, v) = explain(s, 1, 600);
+    assert_eq!(h, [5, 5, 2]);
+    assert_eq!(
+        v,
+        [
+            (Hop::Own, Kind::Asked, CLASS_OBSERVED, 1, 500, 0),
+            (Hop::Own, Kind::Tcp, CLASS_OBSERVED, 1, 600, 443),
+            (Hop::Own, Kind::Udp, CLASS_OBSERVED, 1, 600, 443),
+            (Hop::Named { asked: false }, Kind::Answered, CLASS_OBSERVED, 502, 600, 0),
+            (Hop::Named { asked: true }, Kind::Answered, CLASS_INFERRED, 500, 600, 0),
+        ]
+    );
+    // a device that never reached the address: only how the address is named, and who else reached it
+    let (h, v) = explain(s, 9, 600);
+    assert_eq!((h, v.len(), v.iter().all(|r| r.0 == Hop::Named { asked: false })), (vec![2, 2, 3], 2, true));
+    // an address the table does not hold
+    assert_eq!(explain(s, 1, 699), (vec![0, 0, 0], vec![]));
+
+    // on the reference's workload: for every device and every address it connected to, explain is exactly
+    // the records of the full walk that concern that address
+    assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
+    feed(s, true);
+    let mut checked = 0;
+    for dev in 0..16u8 {
+        let mut full = Vec::new();
+        s.tab.walk(dev, |hop, e| full.push((hop, e)));
+        let addrs: std::collections::BTreeSet<u64> = full.iter().filter(|(h, e)| *h == Hop::Own && e.kind != Kind::Asked).map(|(_, e)| e.to).collect();
+        for &a in addrs.iter().take(40) {
+            let names: Vec<u64> = full.iter().filter(|(h, e)| *h != Hop::Own && e.to == a).map(|(_, e)| e.from).collect();
+            let mut want: Vec<_> = full
+                .iter()
+                .filter(|(h, e)| match (h, e.kind) {
+                    (Hop::Own, Kind::Asked) => names.contains(&e.to),
+                    _ => e.to == a,
+                })
+                .map(|(h, e)| (*h, e.kind, e.class, e.from, e.to, e.port))
+                .collect();
+            want.sort();
+            let mut got = Vec::new();
+            let others = s.tab.explain(dev, a, |h, e| got.push((h, e.kind, e.class, e.from, e.to, e.port)));
+            got.sort();
+            assert_eq!(got, want, "device {dev} address {a:x}");
+            let o: std::collections::BTreeSet<u64> = s.tab.edges().filter(|e| !matches!(e.kind, Kind::Asked | Kind::Answered) && e.to == a && e.from != u64::from(dev)).map(|e| e.from).collect();
+            assert_eq!(others as usize, o.len());
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "{checked}");
+    // paged
+    let mut inb = [0u8; EXPLAIN_IN];
+    inb[0] = 1;
+    let a = s.tab.edges().find(|e| e.kind == Kind::Tcp && e.from == 1).unwrap().to;
+    inb[8..].copy_from_slice(&a.to_le_bytes());
+    let mut out = vec![0u8; EXPLAIN_HDR + WALK_REC + 5];
+    let (st, n) = s.run(P, CMD_EXPLAIN, &inb, &mut out);
+    assert_eq!((st, n), (ST_OK, EXPLAIN_HDR + WALK_REC));
+    assert_eq!(s.run(P, CMD_EXPLAIN, &inb, &mut [0u8; EXPLAIN_HDR - 1]), (ST_BAD_INPUT, 0));
+}
+
 /// ADR 0089 D6: the owner's judgement and the outcomes, through the wire format.
 #[test]
 fn labels_and_outcomes_are_stored_with_their_class_and_no_text() {
@@ -422,8 +512,8 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     }
     assert_eq!(cmd(s, 0, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[]).0, ST_OK); // an empty batch, as CMD_EVENTS
-    assert_eq!(cmd(s, 12, &[]).0, ST_BAD_CMD);
-    for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS] {
+    assert_eq!(cmd(s, 13, &[]).0, ST_BAD_CMD);
+    for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS, CMD_EXPLAIN] {
         assert_eq!(cmd(s, c, &[0; 3]), (ST_BAD_INPUT, vec![]), "command {c}");
     }
     assert_eq!(cmd(s, 99, &[]).0, ST_BAD_CMD);

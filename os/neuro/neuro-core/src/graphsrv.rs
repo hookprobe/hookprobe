@@ -24,6 +24,10 @@
 //!   the two-hop walk from the device (`GraphTab::walk`), from record `skip` on, as many as fit. `next` is
 //!   the `skip` of the following call; the walk is complete when `next == total`. Pages are only consistent
 //!   with each other if no event or sweep runs between them.
+//! - `CMD_EXPLAIN` IN = `[dev u8][0; 3][skip u32][addr u64]`. OUT = `[total u32][next u32][others u32]` then
+//!   32-byte records as `CMD_WALK`: what the table holds about one device and one address
+//!   (`GraphTab::explain`), for the incident view. `others`: how many other devices hold a connection to
+//!   the address. It reads; it decides nothing.
 //! - `CMD_DEVICE`  IN = `[dev u8]`. OUT = `[edges u16][addrs u16][names u16][0 u16][refused u32]`.
 //! - `CMD_STATS`   OUT = 112 bytes (`Stats`).
 //! - `CMD_INFO`    OUT = 40 bytes (`Info`).
@@ -64,7 +68,7 @@ use crate::labeltab::{class_of, LabelTab, Rec};
 use crate::graphtab::{EdgeView, GraphTab, Hop, Kind, Params, Proto, CLASS_INFERRED, CLASS_OBSERVED};
 
 pub const ABI_MAJOR: u16 = 0;
-pub const ABI_MINOR: u16 = 7; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`
+pub const ABI_MINOR: u16 = 8; // 0.2: `answers_unused` at the end of STATS. 0.3: walk records carry the class (no byte moves). 0.4: `EV_NAME_SAID`, `EV_NAME_JOINED`. 0.5: kind 2 (`EV_ANSWERED`) is refused. 0.6: `CMD_EVENTS_INFERRED`; `events_refused` at the end of STATS. 0.7: `CMD_LABEL`, `CMD_OUTCOME`, `CMD_LABELS`. 0.8: `CMD_EXPLAIN`
 /// Bump when `graphtab`'s rules change (the golden files pin them).
 pub const ENGINE_REV: u32 = 1;
 
@@ -104,6 +108,7 @@ pub const CMD_EVENTS_INFERRED: u32 = 8;
 pub const CMD_LABEL: u32 = 9;
 pub const CMD_OUTCOME: u32 = 10;
 pub const CMD_LABELS: u32 = 11;
+pub const CMD_EXPLAIN: u32 = 12;
 /// Test only, handled by the shell: the server panics, so the kernel can show fault containment.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 
@@ -139,6 +144,8 @@ pub const HOP_OWN: u8 = 0;
 pub const HOP_NAMED: u8 = 1;
 pub const HOP_NAMED_ASKED: u8 = 2;
 
+pub const EXPLAIN_IN: usize = 16;
+pub const EXPLAIN_HDR: usize = 12;
 pub const LABEL_IN: usize = 16;
 pub const LABELS_HDR: usize = 24;
 pub const LABEL_REC: usize = 24;
@@ -365,36 +372,55 @@ impl<const E: usize, const N: usize> Server<E, N> {
         }
     }
 
+    fn put_rec(r: &mut [u8], hop: Hop, e: &EdgeView) {
+        r[0] = match hop {
+            Hop::Own => HOP_OWN,
+            Hop::Named { asked: false } => HOP_NAMED,
+            Hop::Named { asked: true } => HOP_NAMED_ASKED,
+        };
+        r[1] = e.kind as u8;
+        r[2] = e.class;
+        r[3] = 0;
+        r[4..6].copy_from_slice(&e.port.to_le_bytes());
+        r[6..8].copy_from_slice(&e.count.to_le_bytes());
+        r[8..12].copy_from_slice(&e.last.to_le_bytes());
+        r[12..14].copy_from_slice(&e.first_h.to_le_bytes());
+        r[14..16].fill(0);
+        r[16..24].copy_from_slice(&e.from.to_le_bytes());
+        r[24..32].copy_from_slice(&e.to.to_le_bytes());
+    }
+
     fn walk(&self, dev: u8, skip: u32, out: &mut [u8]) -> usize {
         let room = (out.len() - WALK_HDR) / WALK_REC;
         let (mut total, mut put) = (0u32, 0usize);
         let (hdr, body) = out.split_at_mut(WALK_HDR);
         self.tab.walk(dev, |hop, e| {
             if total >= skip && put < room {
-                let r = &mut body[put * WALK_REC..(put + 1) * WALK_REC];
-                r[0] = match hop {
-                    Hop::Own => HOP_OWN,
-                    Hop::Named { asked: false } => HOP_NAMED,
-                    Hop::Named { asked: true } => HOP_NAMED_ASKED,
-                };
-                r[1] = e.kind as u8;
-                r[2] = e.class;
-                r[3] = 0;
-                r[4..6].copy_from_slice(&e.port.to_le_bytes());
-                r[6..8].copy_from_slice(&e.count.to_le_bytes());
-                r[8..12].copy_from_slice(&e.last.to_le_bytes());
-                r[12..14].copy_from_slice(&e.first_h.to_le_bytes());
-                r[14..16].fill(0);
-                r[16..24].copy_from_slice(&e.from.to_le_bytes());
-                r[24..32].copy_from_slice(&e.to.to_le_bytes());
+                Self::put_rec(&mut body[put * WALK_REC..(put + 1) * WALK_REC], hop, &e);
                 put += 1;
             }
             total += 1;
         });
-        let _ = body;
         hdr[0..4].copy_from_slice(&total.to_le_bytes());
         hdr[4..8].copy_from_slice(&(skip.min(total) + put as u32).to_le_bytes());
         WALK_HDR + put * WALK_REC
+    }
+
+    fn explain(&self, dev: u8, skip: u32, addr: u64, out: &mut [u8]) -> usize {
+        let room = (out.len() - EXPLAIN_HDR) / WALK_REC;
+        let (mut total, mut put) = (0u32, 0usize);
+        let (hdr, body) = out.split_at_mut(EXPLAIN_HDR);
+        let others = self.tab.explain(dev, addr, |hop, e| {
+            if total >= skip && put < room {
+                Self::put_rec(&mut body[put * WALK_REC..(put + 1) * WALK_REC], hop, &e);
+                put += 1;
+            }
+            total += 1;
+        });
+        hdr[0..4].copy_from_slice(&total.to_le_bytes());
+        hdr[4..8].copy_from_slice(&(skip.min(total) + put as u32).to_le_bytes());
+        hdr[8..12].copy_from_slice(&others.to_le_bytes());
+        EXPLAIN_HDR + put * WALK_REC
     }
 
     /// Run one command. Returns the status and how many bytes of `out` it wrote. It never panics on any
@@ -416,6 +442,9 @@ impl<const E: usize, const N: usize> Server<E, N> {
             }
             CMD_WALK if inb.len() == 8 && inb[1..4] == [0; 3] && out.len() >= WALK_HDR => {
                 (ST_OK, self.walk(inb[0], le32(&inb[4..]), out))
+            }
+            CMD_EXPLAIN if inb.len() == EXPLAIN_IN && inb[1..4] == [0; 3] && out.len() >= EXPLAIN_HDR => {
+                (ST_OK, self.explain(inb[0], le32(&inb[4..]), le64(&inb[8..]), out))
             }
             CMD_DEVICE if inb.len() == 1 && out.len() >= DEVICE_LEN => {
                 let dev = inb[0];
@@ -501,7 +530,7 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 self.resets = self.resets.wrapping_add(1);
                 (ST_OK, 0)
             }
-            CMD_SWEEP..=CMD_RESET | CMD_LABEL..=CMD_LABELS => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
+            CMD_SWEEP..=CMD_RESET | CMD_LABEL..=CMD_EXPLAIN => (ST_BAD_INPUT, 0), // a known command with the wrong lengths
             _ => (ST_BAD_CMD, 0),
         }
     }
