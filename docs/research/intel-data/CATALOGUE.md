@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 14, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 211.
+Sources: COMMERCIAL 15, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 212.
 
 ## attack_simulation
 
@@ -317,6 +317,7 @@ Sources: COMMERCIAL 14, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | id | name | org / country | class | train | eval | ship | access | P | verified |
 |---|---|---|---|---|---|---|---|---|---|
 | `awid3` | [AWID3 (Aegean Wi-Fi Intrusion Dataset v3)](https://icsdweb.aegean.gr/awid/awid3) | Info-Sec-Lab, University of the Aegean / GR | RESTRICTED | — | — | — | request_form | 2 | partially_verified |
+| `hookprobe-pi4-beacons` | [HookProbe Pi 4 sensor, stored beacon events (doc 109 P2)](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
 
 ## Licence decisions
 

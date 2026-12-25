@@ -1,6 +1,6 @@
 # HEQK intel-data source and licence register
 
-Generated read-only from `tools/intel-data/registry/` at origin/main 828f700c, on 2026-12-25. 211 sources. No downloads, no builds.
+Generated read-only from `tools/intel-data/registry/` at origin/main c2e0564b, on 2026-12-25. 212 sources. No downloads, no builds.
 
 How to read it:
 - **training / evaluation / live_intel** are the output of `licensing.decide()` for the purposes `commercial_training`, `evaluation` and `live_intel`, from the registry alone. *yes* means the gate allows it, *no* means it denies it.
@@ -71,7 +71,7 @@ UNSW-IoTraffic is now in the registry (row `unsw-iotraffic`, section 1: CC0-1.0,
 | `distrinet-cic-ids-2017-2018-improved` | Improved CIC-IDS2017 and CSE-CIC-IDS2018 (WTMC2021 / CNS2022 relabels) | None stated (derived from UNB CIC data; CIC terms apply) | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 | `iscx-url2016` | ISCX-URL2016 | UNB CIC dataset terms (custom, no named licence) (no licence note on the page; FAQ applies) | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 
-## 3. Every source in the registry (211)
+## 3. Every source in the registry (212)
 
 | source id | dataset / feed name | licence (SPDX or name) | training | evaluation | live_intel (ship on device) | redistribution | registry status | verified date | URL of the licence page |
 |---|---|---|---|---|---|---|---|---|---|
@@ -164,6 +164,7 @@ UNSW-IoTraffic is now in the registry (row `unsw-iotraffic`, section 1: CC0-1.0,
 | `hf-trendyol-cybersecurity-instruct` | Trendyol Cybersecurity Defense Instruction-Tuning Dataset v2.0 | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `hf-witfoo-precinct6` | WitFoo Precinct6 Cybersecurity Dataset v2.1.0 | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `hookprobe-attack-lab (sealed: doc 106 Set A captures A1-A5 only (not the doc 64 web lab))` | HookProbe attack-lab captures | LicenseRef-HookProbe-HRL-1.0 | no | yes | no | no | COMMERCIAL | 2026-12-14 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
+| `hookprobe-pi4-beacons` | HookProbe Pi 4 sensor, stored beacon events (doc 109 P2) | LicenseRef-HookProbe-HRL-1.0 | no | yes | no | no | COMMERCIAL | 2026-12-14 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
 | `hookprobe-synthetic-soc` | HookProbe synthetic SOC triage templates | LicenseRef-HookProbe-HRL-1.0 | yes | yes | yes | yes | COMMERCIAL | 2026-12-14 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
 | `infection-monkey` | Infection Monkey | GPL-3.0-only | no | yes | yes | yes | OPEN | 2026-11-18 | https://www.gnu.org/licenses/gpl-3.0.html |
 | `inquest-yara-rules` | InQuest YARA rules | MIT | no | yes | yes | yes | OPEN | 2026-11-21 | https://github.com/InQuest/yara-rules |

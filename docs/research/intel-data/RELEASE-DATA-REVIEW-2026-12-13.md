@@ -15,7 +15,7 @@ Lineage comes from Neuro (message of 2026-12-13). Everything marked *checked* wa
 | Vulnerability lookup `lookup-a5ea4de22a2b` (purpose `live_intel`) | **shippable** with its NOTICE | ship `heqk_data.py notice` output next to the tables (#2325) |
 | Base model `Qwen/Qwen3-1.7B` @ `70d244cc` | **shippable** (Apache-2.0) | ship its LICENSE |
 | ftN (`ftN-q4_k_m.gguf`) | **shippable** | carry the attribution lines below in the image NOTICE |
-| ftFg (`ftFg-q4_k_m.gguf`) | **shippable, with disclosures** (2026-12-13 update) | its training set no longer exists; prompts rebuilt and scanned clean; includes 301 anonymised UNSW-IoTraffic windows (CC0); teacher answers cannot be re-verified |
+| ftFg (`ftFg-q4_k_m.gguf`) | **shippable, with disclosures** (2026-12-13 update) | its training set no longer exists; prompts rebuilt and scanned clean; includes up to 301 anonymised UNSW-IoTraffic windows (CC0); teacher answers cannot be re-verified |
 
 ## Vulnerability lookup
 
@@ -87,7 +87,7 @@ A model trained on facts is not plainly a copy of the data. But these lines are 
   - 0 CVE ids, 0 hex hashes, 0 e-mail addresses.
 
   The only URLs are 40 `https://*.example/?q=…` links inside the prompt-injection templates.
-- **Real traffic in mixF (corrected lineage):** mixF's main part also held **301 windows of real benign IoT traffic** (`t0_unsw_big.jsonl`, `gen_t0_unsw.py … --n 1200 --seed 6` @ c3c5ea44). It was built from the D1 history half of **UNSW-IoTraffic**.
+- **Real traffic in mixF (corrected lineage):** mixF's main part also held **up to 301 windows of real benign IoT traffic** (`t0_unsw_big.jsonl`, `gen_t0_unsw.py … --n 1200 --seed 6` @ c3c5ea44). It was built from the D1 history half of **UNSW-IoTraffic**.
   - Neuro reports every address and name was anonymised to 192.168.10.x / 198.51.100.x / `<hash>.<hash>.example`.
   - *Checked:* registry `unsw-iotraffic` is CC0-1.0 (OPEN) and `gate unsw-iotraffic commercial_training` = ALLOW.
   - It is not in `sealed.json`. It is a different dataset from the sealed `unsw-iot-homes-ipfix` (12 homes, KDDI) holdout.
@@ -95,8 +95,8 @@ A model trained on facts is not plainly a copy of the data. But these lines are 
 - **IoT-23 windows (CC BY 4.0) in the T0 v2 file:** Neuro shows they cannot reach mixF. mixF keeps only `!instr-like` rows; that flag is set only for an instruction-like DNS query name, and the IoT-23 replay emits flow events only.
 - **Verdict: shippable, with these disclosures in the release notes:**
   1. ftFg's training set is lost. Its prompts were rebuilt from generator code (two parts hash-exact) and scanned clean.
-  2. It includes 301 anonymised windows of UNSW-IoTraffic (CC0; cite Wannigama, Sivanathan, Habibi Gharakheili 2025, doi:10.5061/dryad.w0vt4b94b).
-  3. The answers were written by Qwen3-14B (Apache-2.0) and cannot be re-verified.
+  2. It includes up to 301 anonymised windows of UNSW-IoTraffic (CC0; cite Wannigama, Sivanathan, Habibi Gharakheili 2025, doi:10.5061/dryad.w0vt4b94b).
+  3. The answers were written by Qwen3-14B (Apache-2.0), then filtered and in part corrected by HookProbe programs, and cannot be re-verified.
 - **Follow-up done 2026-12-13:** the operator's UNSW-IoTraffic copy is recorded in place (pcaps.zip matches Dryad's published SHA-256; the 27 extracted pcaps match its CRC-32; audit acquisition `feb647d4…`). The 301 windows still cannot be rebuilt, because their own inputs were lost.
 
 ## What the release-time pass adds
@@ -120,3 +120,5 @@ Done on the two unsigned release files of `os/conductor/KERNEL_REQUESTS.md` (KR-
 - **MITRE wording.** The CAPEC and ATT&CK licence paragraphs were copied by script from their terms pages on 2026-12-25.
 - **NVD wording.** Read on the NVD terms page on 2026-12-25. The page also says that modified content may not be attributed to the NVD, so the notice carries only the sentence the page asks for.
 - **Vulnerability lookup.** Neither model file contains it. `lookup-a5ea4de22a2b` still matches its manifest and `notice` passes; its NOTICE is needed when an image or package first ships the tables.
+- **Correction, 2026-12-25 (from Neuro).** 301 is the number of UNSW windows that went into the teacher step; how many passed the answer filter was not recorded, so the texts now say "up to 301". *Checked* in `mixF_chain.sh` and `build_sft.py`: answers that failed the filter were dropped, and `--relabel-hedges` replaced the verdict "suspicious" on malicious cases with the generator's label. How often is not recorded. The verdict on ftFg does not change.
+- **Weights, evidence from the Conductor, 2026-12-25.** The packer hashes the same GGUF bytes it packs, and each payload is byte-identical to the bench file of the same weights that was gated on the CM5. Still owed before either file ships: a golden-answer job on the new files and a device run.
