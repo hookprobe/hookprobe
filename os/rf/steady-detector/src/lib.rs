@@ -112,9 +112,10 @@ pub struct Plan {
 /// Geometry of the spectra and the thresholds. Every threshold is a value chosen here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
-    /// Lower edge of bin 0, Hz.
+    /// Centre frequency of bin 0, Hz, as `burst-extract` and `iq-spectrum` give it. The
+    /// band starts half a bin below.
     pub first_bin_hz: u64,
-    /// Width of one bin, Hz.
+    /// Spacing between bin centres, Hz.
     pub bin_hz: u32,
     /// Time from one frame to the next, microseconds. Reported, not used for limits.
     pub frame_us: u32,
@@ -450,7 +451,8 @@ impl<const N: usize, const M: usize> Detector<N, M> {
                 continue;
             }
             let width_hz = core::cmp::min(width, u32::MAX as u64) as u32;
-            let centre_hz = self.cfg.first_bin_hz + first as u64 * self.cfg.bin_hz as u64 + width / 2;
+            // bin `first` starts half a bin below its centre
+            let centre_hz = (self.cfg.first_bin_hz + first as u64 * self.cfg.bin_hz as u64 + width / 2).saturating_sub(self.cfg.bin_hz as u64 / 2);
             let level_sum: i64 = self.mean[first..=last].iter().map(|&m| m as i64).sum();
             let level_db10 = (level_sum / bins as i64 - floor as i64) as i16;
             let clipped = first == 0 || last == N - 1;
@@ -551,7 +553,8 @@ mod tests {
 
     const BINS: usize = 256;
     const BIN_HZ: u32 = 62_500;
-    const FIRST_HZ: u64 = 5_792_000_000;
+    /// Centre of bin 0: the band starts at 5792 MHz.
+    const FIRST_HZ: u64 = 5_792_000_000 + BIN_HZ as u64 / 2;
     const WINDOW: u32 = 500;
     /// Mean noise power per bin: 50 dB on the arbitrary scale.
     const NOISE: f64 = 1e5;

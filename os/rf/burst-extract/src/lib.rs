@@ -28,8 +28,12 @@
 //! - **Grouping.** Active bins next to each other in one frame form a segment. A segment
 //!   continues an open burst when it lies within that burst's frequency span (widened by
 //!   a margin, so a signal that sweeps or wraps inside its channel stays one burst);
-//!   otherwise it opens a new one. A burst closes when it is missing for more frames
-//!   than the allowed gap.
+//!   otherwise it opens a new one. A burst's span widens only for a short time after it
+//!   starts (1 ms by default); after that a segment inside the span or its margin still
+//!   belongs to it, but no longer widens it. Without that, whatever stays on air spreads:
+//!   each noise spike near its edge widens it a little, the next spike is measured from
+//!   the new edge, and in time it covers the band and takes every burst for part of
+//!   itself. A burst closes when it is missing for more frames than the allowed gap.
 //!   A lone frame followed by a gap is taken for a noise spike and not for the start of
 //!   the burst that follows it.
 //! - **Report.** A closed burst is reported with its start time, its centre frequency
@@ -49,7 +53,11 @@
 //!   period has to be well under that.
 //! - **The thresholds are starting points, not measured operating points.** No
 //!   false-alarm rate or detection rate is claimed.
-//! - Two transmissions that overlap in time within the merge margin are one burst.
+//! - Two transmissions that overlap in time within the merge margin are one burst. So a
+//!   burst within the margin of a continuous carrier is taken for part of it and not
+//!   seen, and one that falls under the carrier cannot be seen by energy at all.
+//! - A signal that takes longer than the settling time to show its full width, and whose
+//!   width is more than the margin, is reported as more than one burst.
 //! - Bursts are reported when they end, so not in order of start time; [`Window`] keeps
 //!   them in time order for the detectors.
 //! - At most [`MAX_OPEN`] bursts are tracked at once; further ones are counted and lost.
@@ -84,6 +92,8 @@ pub struct Config {
     pub max_gap_frames: u8,
     /// A segment within this distance of an open burst's span belongs to it, Hz.
     pub merge_hz: u32,
+    /// A burst's span stops widening this long after its first frame, microseconds.
+    pub settle_us: u32,
     /// Anything longer than this is a continuous carrier, not a burst, microseconds.
     pub max_duration_us: u32,
     /// An active bin's floor rises by 0.1 dB once every this many frames (0 = never).
@@ -101,6 +111,7 @@ impl Config {
             min_frames: 3,
             max_gap_frames: 1,
             merge_hz: 500_000,
+            settle_us: 1_000,
             max_duration_us: 60_000,
             floor_rise_frames: 32,
         }
@@ -309,8 +320,10 @@ impl<const N: usize> Extractor<N> {
                 o.gap = 0;
                 o.last_us = t_us;
             }
-            o.lo = core::cmp::min(o.lo, first as u16);
-            o.hi = core::cmp::max(o.hi, last as u16);
+            if t_us - o.start_us < self.cfg.settle_us as u64 {
+                o.lo = core::cmp::min(o.lo, first as u16);
+                o.hi = core::cmp::max(o.hi, last as u16);
+            }
             o.peak = core::cmp::max(o.peak, peak);
             o.weight += weight;
             o.weighted_bin += weighted_bin;
@@ -567,6 +580,33 @@ mod tests {
         let floor = ex.floor_db10(30).unwrap();
         assert!(floor > FLOOR + 200 - 120, "floor {floor}");
         assert_eq!(ex.floor_db10(31), Some(FLOOR));
+    }
+
+    #[test]
+    fn a_carrier_does_not_spread_over_the_band_and_swallow_the_bursts_beside_it() {
+        // A carrier in bins 4 to 9 that never stops. Every tenth frame, a one-frame spike
+        // lands just beyond the last one, walking away from the carrier: each is within
+        // the merge margin of the one before, as noise spikes near an edge are over time.
+        // Then a 12-frame burst in bins 50 to 51, every 100 frames: 4 MHz from the carrier.
+        let spike_bin = |f: u64| 12 + ((f - 100) / 10) as usize * 3;
+        let level = |f: u64, i: usize| {
+            let carrier = f >= 40 && (4..10).contains(&i);
+            let spike = (100..230).contains(&f) && f.is_multiple_of(10) && i == spike_bin(f);
+            let burst = f >= 300 && f % 100 < 12 && (50..52).contains(&i);
+            if carrier || spike || burst { FLOOR + 200 } else { FLOOR }
+        };
+        assert_eq!(spike_bin(220), 48, "the last spike is within the margin of the bursts");
+        let mut ex = Extractor::<BINS>::new(Config { floor_rise_frames: 0, ..cfg() }).unwrap();
+        let out = run(&mut ex, 2_000, level);
+        assert_eq!(out.len(), 17, "the bursts at frames 300 to 1900: {out:?}");
+        for (k, b) in out.iter().enumerate() {
+            assert_eq!((b.t_us, b.frames, b.bandwidth_hz), ((300 + k as u64 * 100) * 50, 12, 200_000));
+            assert_eq!(b.freq_hz, 2_400_000_000 + 50 * 100_000 + 50_000);
+        }
+        // the spikes were each one frame, and the carrier is still one carrier
+        let stats = ex.stats();
+        assert_eq!((stats.carriers, stats.dropped), (1, 0));
+        assert!(stats.too_short >= 10, "the spikes beyond the carrier's margin: {}", stats.too_short);
     }
 
     #[test]

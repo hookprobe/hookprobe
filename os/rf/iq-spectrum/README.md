@@ -25,7 +25,8 @@ nothing and never looks at what a transmission carries.
 8 MS/s carrying a link on the EU868 channel plan → spectra → `spectrum-ingest` → a
 detection in every window, and nothing on noise alone. `tests/iq_steady.rs` does the same
 for `steady-detector`: a carrier that never pauses fires, one that comes in packets is
-measured at half the time on air and does not.
+measured at half the time on air and does not. `tests/iq_both.rs` puts a hopping link and
+a steady carrier in one stream and runs the whole pipeline: each path finds its own.
 
 **What it is not.** It is a software model: the reference a real-time front end (an FPGA,
 or faster code) can be checked against. Its speed has not been measured on any device.

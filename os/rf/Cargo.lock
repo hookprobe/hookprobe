@@ -95,6 +95,7 @@ dependencies = [
  "elrs-detector",
  "hop-detector",
  "rf-evidence",
+ "steady-detector",
 ]
 
 [[package]]

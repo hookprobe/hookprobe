@@ -56,7 +56,10 @@ here; a deployment can supply one as a `Plan`.
 - A span cut by the edge of the band is reported and never ruled on. Two emitters whose
   spans touch are one span. A gain step restarts the count.
 - It needs four windows to fire: one to see a span, three to measure it.
-- Not part of the `spectrum-ingest` pipeline yet, and not called by the kernel.
+- `first_bin_hz` is the centre of bin 0, as in `burst-extract` and `iq-spectrum`.
+- Not called by the kernel.
 
 `tests/rule_vectors.rs` pins the rule's output on frames built with integer arithmetic.
 `iq-spectrum/tests/iq_steady.rs` runs it from a synthetic sample stream.
+`spectrum-ingest` runs it beside the hopping detectors on the same frames, and
+`iq-spectrum/tests/iq_both.rs` runs both from one sample stream.
