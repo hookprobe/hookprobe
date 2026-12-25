@@ -1,4 +1,5 @@
 """Self-tests for the L2 heal loop: classifier, autofix guard, GitHub triage mapping (ADR 0063)."""
+import json
 import os
 import sys
 import unittest
@@ -299,6 +300,30 @@ class Triage(unittest.TestCase):
     def test_most_severe_wins(self):
         ds = [classify.classify_text(LOGS["infra_transient"]), classify.classify_text(LOGS["vulnerable_dependency"])]
         self.assertEqual(triage_run.pick(ds)["category"], "vulnerable_dependency")
+
+    def test_a_lost_runner_is_a_rerun_and_a_failed_step_never_is(self):
+        ok, fail = {"status": "completed", "conclusion": "success"}, {"status": "completed", "conclusion": "failure"}
+        hung = {"status": "in_progress", "conclusion": None, "number": 8}
+        lost = {"conclusion": "failure", "steps": [ok, hung, {"status": "pending", "conclusion": None}]}
+        line = triage_run.runner_lost(lost)
+        self.assertIn("lost communication with the server (no step failed; step 8 never finished)", line)
+        for job in ({"conclusion": "failure", "steps": [ok, fail, hung]},      # a step failed: its log decides
+                    {"conclusion": "failure", "steps": [ok, ok]},               # nothing unfinished
+                    {"conclusion": "success", "steps": [ok, hung]},
+                    {"conclusion": "failure"}, {}):
+            self.assertEqual(triage_run.runner_lost(job), "", job)
+        with patch.object(triage_run.subprocess, "run", side_effect=[
+                SimpleNamespace(returncode=1, stdout="", stderr="log not found: 99"),
+                SimpleNamespace(returncode=0, stdout=json.dumps(lost), stderr="")]):
+            text = triage_run.fetch_job_log("hookprobe/hookprobe", 42, 99)
+        d = classify.classify_text(text, "g3")
+        self.assertEqual((d["category"], d["action"]), ("infra_transient", "rerun"), text)
+        with patch.object(triage_run.subprocess, "run", side_effect=[
+                SimpleNamespace(returncode=1, stdout="", stderr="log not found: 99"),
+                SimpleNamespace(returncode=1, stdout="", stderr="HTTP 403")]):
+            text = triage_run.fetch_job_log("hookprobe/hookprobe", 42, 99)
+        self.assertEqual(text, "(log unavailable: log not found: 99)")
+        self.assertEqual(classify.classify_text(text, "g3")["category"], "unknown")
 
     @patch.object(triage_run.subprocess, "run")
     def test_log_fetch_handles_action_ansi_output(self, run):

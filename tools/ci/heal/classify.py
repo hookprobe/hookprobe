@@ -59,6 +59,8 @@ RULES = [
         # STEP NAME present in every log, turning any unclassified failure into a "transient" rerun.
         r"warning: spurious network error \(",
         r"The operation was canceled",
+        # a lost runner: the job has no log, and triage_run.runner_lost() writes this line from its step list (#2867)
+        r"The hosted runner lost communication with the server",
         # forms seen in the 2026-12-18 runner network outage (~20:00-22:00Z): git and cargo-deny could not reach
         # github.com (#2643 triaged `unknown`, #2647 / #2651 `gate_step` on cargo-deny's advisory-db fetch)
         r"Failed to connect to \S+ port \d+", r"Couldn't connect to server", r"SSL connection timeout",
