@@ -12,6 +12,8 @@
 
 **How sure.** Each finding was re-read in the source. F-05, F-06, F-08 and F-12 were also reproduced in offline host tests, with evidence hashed in `evidence/README.md`. Nothing is claimed as proven on metal.
 
+**On metal (2026-12-25).** Live rows on a main build (`5a19b63ab`): the IPv6 quarantine fix (F-03) holds; the F-09 fix keeps a long name's end; the new boot loader serves normal mailbox requests (its refusal of bad requests is proven on host and QEMU only); F-04's outside-DNS half was inconclusive. Details: `metal-results.md`.
+
 **Decisions for the operator.** Choose the F-06 lockout fix; decide F-02's seal-key policy and D-01 (new devices restricted until approved); decide when to power-cycle the bench so the live stages can run.
 
 Details: `findings.json`, `source-audit.md`, `remediation-plan.md`, `dynamic-test-plan.md`.
