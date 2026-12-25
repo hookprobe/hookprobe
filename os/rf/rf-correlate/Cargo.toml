@@ -18,3 +18,4 @@ rf-evidence = { path = "../rf-evidence" }
 elrs-detector = { path = "../elrs-detector" }
 hop-detector = { path = "../hop-detector" }
 burst-extract = { path = "../burst-extract" }
+steady-detector = { path = "../steady-detector" }
