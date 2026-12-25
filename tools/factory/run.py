@@ -2343,6 +2343,10 @@ def undeclared_line(paths, declared, t: dict) -> str:
             "as a scope; check that each change belongs to this issue.")
 
 
+MERGE_AFTER_CI = ("**Merge after `ci-ok` has finished on this pull request, not before.** Mark it ready and choose "
+                  "\"Enable auto-merge\" (or `gh pr merge --auto --squash`): GitHub then merges it when the check passes.")
+
+
 def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=None, review_notes=None,
             declared=None) -> str:
     """The draft PR text. `meta` came out of the agent job, so it is data: only a string `notes` is used,
@@ -2353,6 +2357,9 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
     flags = [no_closing(public(ln[len("  FLAG "):], 200))
              for ln in (guard_out or "").splitlines() if ln.startswith("  FLAG ")][:40]
     out = [f"**Factory proposal, type `{t['name']}` (ADR 0084). DRAFT: a person reviews and merges.**", ""]
+    # Twice (2026-12-23, 2026-12-24) a proposal was merged minutes after it was opened, before CI had finished on
+    # it: the merge was then not bound to a verified head (readiness: approval-binding failed). Say how to avoid it.
+    out += [MERGE_AFTER_CI, ""]
     # The type's own notes (trusted: the type file, checked by `types check`), before anything a model wrote.
     for line in t.get("pr_notes") or []:
         out += [line, ""]

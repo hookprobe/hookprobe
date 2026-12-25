@@ -636,6 +636,12 @@ class States(unittest.TestCase):
             self.assertIn("(no notes)", run.pr_body(DOCS_FIX, meta, "", 7))
         self.assertLess(len(run.pr_body(DOCS_FIX, {"notes": "n" * 100000}, "", 7)), 6000)
 
+    def test_the_text_says_to_merge_after_ci_before_anything_a_model_wrote(self):
+        b = run.pr_body(DOCS_FIX, {"notes": "the agent's notes"}, "", 7)
+        self.assertIn("Merge after `ci-ok` has finished", run.MERGE_AFTER_CI)
+        self.assertIn("auto-merge", run.MERGE_AFTER_CI)
+        self.assertLess(b.index(run.MERGE_AFTER_CI), b.index("### Notes from the agent"))
+
     def test_pr_body_names_the_files_the_issue_did_not_d7(self):
         # decision D7: advisory. The line lists the changed files outside the issue's declared set; nothing blocks
         b = run.pr_body(DOCS_FIX, {}, "", 7, paths=["docs/a.md", "docs/b.md"], declared=["docs/a.md"])
