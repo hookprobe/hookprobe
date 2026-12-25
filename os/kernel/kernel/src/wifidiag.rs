@@ -397,6 +397,7 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
         }
         Req::Scan(cs, dwell) => {
             // non-blocking (ARI G54): started here, finished by `tick` on later iterations; refused when unlisted
+            cyw43::escan_ie_reset(cyw43::current_chanspec().unwrap_or(0), unsafe { cyw43::DEVICE_MAC }.unwrap_or([0; 6]));
             match cyw43::escan_start(&[cs], dwell as u32, cyw43::allowed_chanspecs(), diag::now_ms()) {
                 Ok(()) => {
                     let _ = writeln!(w, "passive scan {:#06x} dwell {} ms: started (non-blocking; the result follows on this id)", cs, dwell);
@@ -434,6 +435,8 @@ pub fn tick(now_ms: u64) {
     unsafe { SCANNING = false };
     let mut w = Res { n: unsafe { LAST_N } };
     let _ = writeln!(w, "scan result: {:?} | chanspec after={:?}", st, cyw43::current_chanspec());
+    let (c, own_cs) = unsafe { cyw43::ESCAN_IE };
+    let _ = writeln!(w, "scan elements (counts only): results={} with elements={} with RSNE={} on our control channel={} our own BSSID={} (reported chanspec {:#06x})", c[0], c[1], c[2], c[3], c[4], own_cs);
     for b in cyw43::escan_results().iter().take(16) {
         let _ = writeln!(w, "bss {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} chanspec {:#06x} rssi {}",
             b.bssid[0], b.bssid[1], b.bssid[2], b.bssid[3], b.bssid[4], b.bssid[5], b.chanspec, b.rssi);
