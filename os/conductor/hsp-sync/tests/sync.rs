@@ -9,7 +9,8 @@ use hsp_measure::{OsEntropy, Shell, Udp};
 use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOINT, ENTRY};
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
-use hsp_sync::{check, init, pull, push, read, remove, Config};
+use hsp_core::Volume;
+use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, snapshot, snapshots, Config, Restored};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -31,6 +32,11 @@ struct Served {
 
 impl Served {
     fn start() -> Served {
+        Served::start_with(Volume::default(), None)
+    }
+
+    /// A node that gives the device these rights over the whole volume, and knows the time if `wall` is given.
+    fn start_with(volume: Volume, wall: Option<u64>) -> Served {
         let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = sock.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -40,6 +46,10 @@ impl Served {
         let thread = std::thread::spawn(move || {
             let mut node = common::node();
             node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
+            node.volume = volume;
+            if let Some(wall) = wall {
+                node.set_wall(wall);
+            }
             let (t0, mut buf, mut peer) = (Instant::now(), [0u8; 2048], None);
             while !s.load(Ordering::Relaxed) {
                 let now = t0.elapsed().as_millis() as i64;
@@ -933,4 +943,100 @@ fn a_part_of_a_file_is_read_without_fetching_the_rest() {
     let got = node.run(|s| read(s, &cfg(&b.0), "big.bin", 99_990, 100)).unwrap();
     assert_eq!((got.bytes.as_slice(), got.len, got.chunks), (&file[99_990..100_000], 100_000, 2));
     assert_eq!(node.run(|s| read(s, &cfg(&b.0), "big.bin", 300_000, 10)).unwrap().bytes.len(), 0);
+}
+
+#[test]
+fn the_owner_restores_a_snapshot_and_the_other_devices_take_it_only_on_the_owners_word() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let node = Served::start_with(Volume { snapshot: true, owner: true }, Some(now));
+    let (a, b, c, folder) = (Dir::new("s-a"), Dir::new("s-b"), Dir::new("s-c"), Dir::new("s-folder"));
+    init(&a.0, &mut entropy()).unwrap();
+    folder.write("plan.txt", b"the plan as it was");
+    folder.write("photo", &big());
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    let mut prints = vec![];
+    for state in [&b, &c] {
+        let (keys, fingerprint) = request(&state.0, &mut entropy()).unwrap();
+        node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+        node.run(|s| join(s, &cfg(&state.0))).unwrap();
+        prints.push(fingerprint);
+    }
+
+    // The snapshot, locked for a day. What the shell and the node refuse.
+    assert!(node.run(|s| snapshot(s, &cfg(&a.0), 32, 0)).is_err());
+    assert!(node.run(|s| snapshot(s, &cfg(&a.0), 0, 31)).is_err());
+    let held = node.run(|s| snapshot(s, &cfg(&a.0), 0, 1)).unwrap();
+    assert!(node.run(|s| snapshot(s, &cfg(&a.0), 0, 0)).unwrap_err().contains("taken"));
+    let all = node.run(|s| snapshots(s, &cfg(&a.0))).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0].number, all[0].generation), (0, held));
+    assert!((now + 86_400..now + 86_400 + 60).contains(&all[0].lock_until));
+    assert!(node.run(|s| drop_snapshot(s, &cfg(&a.0), 0)).unwrap_err().contains("locked until"));
+    // An unlocked one is deleted by the device that took it.
+    node.run(|s| snapshot(s, &cfg(&a.0), 1, 0)).unwrap();
+    node.run(|s| drop_snapshot(s, &cfg(&a.0), 1)).unwrap();
+    assert_eq!(node.run(|s| snapshots(s, &cfg(&a.0))).unwrap().len(), 1);
+
+    // After it: the third device is revoked, a file is written over, one is removed and one is new.
+    assert_eq!(node.run(|s| revoke(s, &cfg(&a.0), &prints[1], &mut entropy())), Ok((2, 2)));
+    folder.write("plan.txt", b"written over: pay to read it");
+    folder.write("later.txt", b"stored after the snapshot");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| remove(s, &cfg(&a.0), "photo")).unwrap();
+    // The second device has read all of that.
+    let out_b = Dir::new("s-out-b");
+    node.run(|s| pull(s, &cfg(&b.0), &out_b.0)).unwrap();
+    assert_eq!(out_b.read("plan.txt"), b"written over: pay to read it");
+
+    // The owner restores. The plan is its older version, the later file is gone, the photo is back.
+    let done = node.run(|s| restore(s, &cfg(&a.0), 0, &mut entropy())).unwrap();
+    assert_eq!((done.older, done.gone, done.repaired), (1, 1, true), "{done:?}");
+    let c1 = node.run(|s| check(s, &cfg(&a.0), false)).unwrap();
+    assert_eq!((c1.open(), c1.behind, c1.newest >= done.root), (0, None, true), "{c1:?}");
+    let out_a = Dir::new("s-out-a");
+    let got = node.run(|s| pull(s, &cfg(&a.0), &out_a.0)).unwrap();
+    assert_eq!(got.refused.len(), 0, "{got:?}");
+    assert_eq!(out_a.read("plan.txt"), b"the plan as it was");
+    assert_eq!(out_a.read("photo"), big());
+    assert!(!out_a.0.join("later.txt").exists());
+
+    // The roster went back with everything else, and the owner's device put it back: the revoked device is
+    // still not a member, and its run stops.
+    let members = node.run(|s| list(s, &cfg(&a.0))).unwrap();
+    assert_eq!(members.len(), 3, "{members:?}");
+    let out_c = Dir::new("s-out-c");
+    assert!(node.run(|s| pull(s, &cfg(&c.0), &out_c.0)).unwrap_err().contains("revoked"));
+
+    // The second device holds the newer generations: to it the node is serving old data, and it says so. It
+    // fetches nothing of those objects until its owner says a snapshot was restored.
+    let seen = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
+    assert!(seen.open() >= 2, "{seen:?}");
+    assert!(seen.findings.iter().any(|f| matches!(f, Finding::Stale { object: 1 | 2, .. })));
+    let out_b2 = Dir::new("s-out-b2");
+    let got = node.run(|s| pull(s, &cfg(&b.0), &out_b2.0));
+    assert!(got.as_ref().map_or(true, |g| !g.files.iter().any(|f| f.0 == "plan.txt")), "{got:?}");
+    assert!(!out_b2.0.join("plan.txt").exists());
+    let after = node.run(|s| check_with(s, &cfg(&b.0), false, true)).unwrap();
+    assert_eq!(after.open(), 0, "{after:?}");
+    let got = node.run(|s| pull(s, &cfg(&b.0), &out_b2.0)).unwrap();
+    assert_eq!(got.refused.len(), 0, "{got:?}");
+    assert_eq!(out_b2.read("plan.txt"), b"the plan as it was");
+    assert_eq!(out_b2.read("photo"), big());
+
+    // The owner stores again after the restore, and the second device reads it.
+    folder.write("plan.txt", b"the plan, changed after the restore");
+    std::fs::remove_file(folder.0.join("later.txt")).unwrap();
+    let p = node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.skipped.is_empty() && p.stored.iter().any(|f| f.0 == "plan.txt"), "{p:?}");
+    node.run(|s| pull(s, &cfg(&b.0), &out_b2.0)).unwrap();
+    assert_eq!(out_b2.read("plan.txt"), b"the plan, changed after the restore");
+
+    // A device the node gives no such right takes no snapshot and restores nothing.
+    let plain = Served::start();
+    let d = Dir::new("s-d");
+    init(&d.0, &mut entropy()).unwrap();
+    assert!(plain.run(|s| snapshot(s, &cfg(&d.0), 0, 0)).unwrap_err().contains("does not let this device"));
+    assert!(plain.run(|s| restore(s, &cfg(&d.0), 0, &mut entropy())).unwrap_err().contains("does not let this device"));
+    assert_eq!(Restored::default().root, 0);
 }

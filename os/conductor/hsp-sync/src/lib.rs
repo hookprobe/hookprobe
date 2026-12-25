@@ -285,19 +285,161 @@ impl Checked {
 /// The listing against the index, and the index written back. `accept_gone`: the owner says the objects not
 /// listed were deleted on purpose, and the index forgets them.
 pub fn check(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool) -> Result<Checked, String> {
+    check_with(shell, cfg, accept_gone, false)
+}
+
+/// [`check`], and with `accept_restored`: the owner says a snapshot was restored, so objects listed older than
+/// this device holds them, and objects no longer listed, are what the volume now holds. The index takes both.
+///
+/// **This takes away the floors that would catch a node on an old disk for those objects.** It is the
+/// owner's word that the step back was a restore; nothing the node says shows it.
+pub fn check_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool, accept_restored: bool) -> Result<Checked, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
     let mut findings = refresh(shell, &mut client, &mut index)?;
-    let (behind, withheld) = members::behind(shell, cfg, &mut client, &mut index)?;
-    if accept_gone {
-        for f in findings.iter().filter(|f| matches!(f, Finding::Gone { .. })) {
-            index.accept(*f).map_err(index_why)?;
-        }
-        findings.retain(|f| !matches!(f, Finding::Gone { .. }));
+    let taken = |f: &Finding| matches!(f, Finding::Gone { .. }) && (accept_gone || accept_restored) || matches!(f, Finding::Stale { .. }) && accept_restored;
+    for f in findings.iter().filter(|f| taken(f)) {
+        index.accept(*f).map_err(index_why)?;
     }
+    findings.retain(|f| !taken(f));
+    save_index(cfg, &index)?;
+    let (behind, withheld) = members::behind(shell, cfg, &mut client, &mut index)?;
     save_index(cfg, &index)?;
     Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld })
+}
+
+/// A snapshot of the volume, as `snapshots` lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shot {
+    /// 0 to 31 are devices' numbers; from 32 on they are the node's own, taken on its schedule.
+    pub number: u8,
+    /// The root generation it holds.
+    pub generation: u64,
+    /// Wall-clock seconds since 1970 until which no device can delete it (0: not locked).
+    pub lock_until: u64,
+}
+
+/// The node's refusal of a device without the right (`hsp_core::code::DENIED`).
+const DENIED: u64 = 5;
+
+/// One command with one answer, sent again while the node is busy.
+#[allow(clippy::type_complexity)]
+fn one<T>(shell: &mut Shell<'_, '_>, what: &str, write: &mut dyn FnMut(&mut [u8]) -> Result<(usize, u64), hsp_client::Error>, read: &dyn Fn(&[u8], u64) -> Result<T, hsp_client::Error>) -> Result<T, String> {
+    let mut msg = vec![0u8; MSG_MAX];
+    let (len, request) = write(&mut msg).map_err(|e| why(what, e))?;
+    let mut tries = 0;
+    loop {
+        let (message, _) = ask(shell, &msg[..len], &[])?;
+        match read(&shell.answer[..message], request) {
+            Ok(t) => return Ok(t),
+            Err(e) if again(&e, &mut tries) => {}
+            Err(hsp_client::Error::Refused(DENIED, _)) => return Err(format!("{what}: the node does not let this device do that (the right is given where the device was paired)")),
+            Err(hsp_client::Error::Refused(code::LOCKED, until)) => return Err(format!("{what}: the snapshot is locked until {} (seconds since 1970)", until.unwrap_or(0))),
+            Err(hsp_client::Error::Refused(code::NO_CLOCK, _)) => return Err(format!("{what}: the node does not know the time yet, so it takes no lock and deletes no locked snapshot")),
+            Err(hsp_client::Error::Refused(code::EXISTS, _)) => return Err(format!("{what}: that number is taken by another snapshot")),
+            Err(e) => return Err(why(what, e)),
+        }
+    }
+}
+
+/// The longest lock this shell asks for, in days: the node refuses a longer one from a device.
+pub const LOCK_DAYS_MAX: u64 = 30;
+
+/// Take snapshot `number` (0 to 31) of the whole volume, locked for `lock_days` (0: not locked) from this
+/// computer's clock. Returns the root generation it holds.
+///
+/// - **A lock cannot be taken back**, by this device or any other: until then the snapshot stays and its
+///   blocks stay in use.
+/// - The snapshot holds every namespace as the node has it now. Take it after a `push` that left nothing out.
+/// - Its label says nothing: the node stores a label in the clear.
+pub fn snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, lock_days: u64) -> Result<u64, String> {
+    if number > 31 || lock_days > LOCK_DAYS_MAX {
+        return Err(format!("a snapshot number is 0 to 31, and a lock at most {LOCK_DAYS_MAX} days"));
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "this computer's clock is before 1970")?.as_secs();
+    let lock = if lock_days == 0 { 0 } else { now + lock_days * 86_400 };
+    let mut client = Client::new(cfg.namespace);
+    one(shell, "the snapshot is not taken", &mut |msg| client.create_snapshot(msg, number, lock, b"hsp-sync"), &hsp_client::snapshot_made)
+}
+
+/// Every snapshot of the volume, the node's own too.
+pub fn snapshots(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Vec<Shot>, String> {
+    let (mut msg, mut out, mut tries) = (vec![0u8; MSG_MAX], vec![], 0);
+    let mut list = hsp_client::Snapshots::new(Client::new(cfg.namespace));
+    while let Some(len) = list.next(&mut msg).map_err(|e| why("the snapshots are not listed", e))? {
+        let (message, _) = ask(shell, &msg[..len], &[])?;
+        match list.answer(&shell.answer[..message]) {
+            Ok(page) => out.extend(page.map(|s| Shot { number: s.number, generation: s.generation, lock_until: s.lock_until })),
+            Err(e) if again(&e, &mut tries) => {}
+            Err(e) => return Err(why("the snapshots are not listed", e)),
+        }
+    }
+    Ok(out)
+}
+
+/// Delete snapshot `number`. A locked one is refused. Returns the root generation in which it is gone.
+pub fn drop_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8) -> Result<u64, String> {
+    let mut client = Client::new(cfg.namespace);
+    one(shell, "the snapshot is not deleted", &mut |msg| client.delete_snapshot(msg, number), &hsp_client::snapshot_gone)
+}
+
+/// What [`restore`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Restored {
+    /// The volume's root generation after it.
+    pub root: u64,
+    /// Objects that are now an older version than this device held, and objects that are gone.
+    pub older: usize,
+    pub gone: usize,
+    /// The key records were put back from this device's copies (an enrolled device).
+    pub repaired: bool,
+}
+
+/// The owner puts the whole volume back to snapshot `number`.
+///
+/// - **Every namespace goes back, and what was stored since is lost** unless another snapshot holds it. The
+///   node takes this from the owner only.
+/// - This device's index takes the step back: it commanded it. **Every other device still holds the newer
+///   generations and refuses the restored objects** until its owner says a snapshot was restored
+///   (`check --accept-restored`).
+/// - The roster, the envelopes, the links and the checkpoints go back with everything else. An enrolled
+///   device puts them back as it knows them ([`members::repair`]), so a device revoked since the snapshot is
+///   not a member again and the newest key is handed out again.
+/// - Nothing in the folder on this computer changes: `pull` fetches the restored files.
+pub fn restore(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, entropy: &mut dyn EntropySource) -> Result<Restored, String> {
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    // The index is brought up to the node first, so that what the restore changes is told apart from what
+    // was open before it. A finding open before it stops here: the owner looks at that first.
+    let before = refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    if before.iter().any(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })) {
+        return Err("the node already lists objects older than this device holds, or not at all: run `check` and decide on those first".into());
+    }
+    let root = one(shell, "the snapshot is not restored", &mut |msg| client.restore_snapshot(msg, number), &hsp_client::snapshot_restored)?;
+    index.see(root).map_err(index_why)?;
+    let mut done = Restored { root, ..Restored::default() };
+    for f in refresh(shell, &mut client, &mut index)? {
+        // The key records go back too; they are not the owner's files, and are put back below.
+        match f {
+            Finding::Stale { object, .. } => done.older += usize::from(object < members::RESERVED),
+            Finding::Gone { object, .. } => done.gone += usize::from(object < members::RESERVED),
+            _ => continue,
+        }
+        index.accept(f).map_err(index_why)?;
+    }
+    save_index(cfg, &index)?;
+    // Unfinished work was for the volume as it was.
+    for left in ["pending", "fetching"] {
+        let _ = std::fs::remove_file(cfg.state.join(left));
+    }
+    if cfg.state.join("roster").exists() {
+        members::repair(shell, cfg, entropy)?;
+        done.repaired = true;
+    }
+    Ok(done)
 }
 
 /// The highest object number this state has used for anything, removed objects included.

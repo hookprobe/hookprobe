@@ -6,6 +6,9 @@
 //! hsp-sync check --node IP:7654 --key-file F --state DIR [--accept-gone]
 //! hsp-sync push  --node IP:7654 --key-file F --state DIR --folder DIR [--chunk-kb K]
 //! hsp-sync read  --node IP:7654 --key-file F --state DIR --name FILE --out FILE [--from BYTE] [--len BYTES]
+//! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
+//! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
+//! hsp-sync check … [--accept-gone] [--accept-restored]
 //! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
 //! hsp-sync remove --node IP:7654 --key-file F --state DIR --name FILE
 //!                [--namespace N] [--window BLOCKS] [--wait SECONDS]
@@ -31,7 +34,7 @@
 use hsp_client::Finding;
 use hsp_link::device::Device;
 use hsp_measure::{key_file, OsEntropy, Shell, Udp, WINDOW_MAX};
-use hsp_sync::{check, init, pull, push, remove, Checked, Config};
+use hsp_sync::{init, pull, push, remove, Checked, Config};
 use htp_noise::entropy::EntropySource;
 use htp_noise::ResponderPub;
 use std::net::SocketAddr;
@@ -62,6 +65,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut new_device, mut shown): (Option<String>, Option<String>) = (None, None);
     let (mut namespace, mut window, mut chunk_kb, mut wait_s, mut accept_gone) = (1u8, 16u32, 256u64, 20i64, false);
     let (mut from, mut len, mut out): (u64, u64, Option<PathBuf>) = (0, u64::MAX, None);
+    let (mut number, mut lock_days, mut accept_restored): (Option<u64>, u64, bool) = (None, 0, false);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -82,6 +86,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--from" => from = num(val()?)?,
             "--len" => len = num(val()?)?,
             "--out" => out = Some(PathBuf::from(val()?)),
+            "--number" => number = Some(num(val()?)?),
+            "--lock-days" => lock_days = num(val()?)?,
+            "--accept-restored" => accept_restored = true,
             "--accept-gone" => accept_gone = true,
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -116,7 +123,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     shell.connect(wait_s * 1000)?;
     match command.as_str() {
         "check" => {
-            let c = check(&mut shell, &cfg, accept_gone)?;
+            let c = hsp_sync::check_with(&mut shell, &cfg, accept_gone, accept_restored)?;
             checked(&c);
             Ok(c.open() == 0)
         }
@@ -143,6 +150,30 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             }
             println!("PULL {} written ({} taken up again), {} already there, {} refused", p.files.len(), p.resumed, p.same, p.refused.len());
             Ok(p.refused.is_empty() && p.checked.open() == 0)
+        }
+        "snapshot" | "drop-snapshot" | "restore" => {
+            let number = u8::try_from(number.ok_or("--number N is needed")?).map_err(|_| "--number is 0 to 63")?;
+            match command.as_str() {
+                "snapshot" => {
+                    let generation = hsp_sync::snapshot(&mut shell, &cfg, number, lock_days)?;
+                    println!("SNAPSHOT {number}: the volume at root generation {generation}{}", if lock_days > 0 { format!(", locked for {lock_days} days; the lock cannot be taken back") } else { String::new() });
+                }
+                "drop-snapshot" => println!("DELETED snapshot {number}: gone in root generation {}", hsp_sync::drop_snapshot(&mut shell, &cfg, number)?),
+                _ => {
+                    let r = hsp_sync::restore(&mut shell, &cfg, number, &mut entropy)?;
+                    println!("RESTORED snapshot {number}: root generation {}; {} objects are an older version again, {} are gone{}", r.root, r.older, r.gone, if r.repaired { "; the key records were put back from this device's copies" } else { "" });
+                    println!("Every other device refuses the restored files until `check --accept-restored` is run on it. `pull` fetches them here");
+                }
+            }
+            Ok(true)
+        }
+        "snapshots" => {
+            let all = hsp_sync::snapshots(&mut shell, &cfg)?;
+            for s in &all {
+                println!("SNAPSHOT {}{}: root generation {}, {}", s.number, if s.number >= 32 { " (the node's own)" } else { "" }, s.generation, if s.lock_until == 0 { "not locked".to_string() } else { format!("locked until {} (seconds since 1970)", s.lock_until) });
+            }
+            println!("SNAPSHOTS {}", all.len());
+            Ok(true)
         }
         "read" => {
             let name = name.ok_or("--name FILE is needed")?;

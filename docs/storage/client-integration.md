@@ -281,6 +281,21 @@ node. A client shell uses the platform's own interfaces because the system loads
     The chunk length of a version is kept after its first read (the state's `chunklen`), so the reads after
     it fetch only the chunks the bytes are in: 1 chunk for those 1,000 bytes. Every chunk fetched must have
     the length its place gives it, so a kept length that is not the file's is found out and not used.
+  - `snapshot --number N [--lock-days D]`, `snapshots`, `drop-snapshot --number N` and
+    `restore --number N` (2026-12-25) are the volume's snapshots from the shell. A lock is at most 30 days
+    and **cannot be taken back**; the label says nothing, because the node stores it in the clear.
+    - `restore` is the owner's: **every namespace goes back, and what was stored since is lost.** The device
+      that commands it takes the step back into its index, and an enrolled device then puts the key
+      records back as it knows them, so a device revoked since the snapshot stays revoked.
+    - **Every other device refuses the restored objects**: to it the node serves old data, which is what a
+      node on an old disk looks like. It takes them after `check --accept-restored`, the owner's word on
+      that device. Nothing the node says can stand in for that word.
+    - The folder on the computer is not touched: `pull` fetches the restored files, and a `push` of a folder
+      that still holds the unwanted versions stores them again.
+    - Loopback, one case: a file written over, one removed and one added after a locked snapshot; after the
+      restore the first two are back byte for byte and the third is gone, on both devices.
+    - **On a node today these four commands are refused**: the node's service gives no device the snapshot
+      or the owner's right yet.
   - Every command begins by taking the node's listing into the index (`index::Refresh`) and writes the
     index file to a new file renamed over the old one. After each object stored it gives the index the
     root the commit answered (`Upload::root`, 2026-12-24): without it the index would know only the root
