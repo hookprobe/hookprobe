@@ -73,6 +73,16 @@ pub fn heard_wired(mac: &[u8; 6], is_station: bool) -> bool {
     true
 }
 
+/// The refusal of `heard_wired` alone, for a wired port that is not a bridge port (nothing is learned): a wired
+/// frame whose source is an associated station's MAC is not served. Counted with the bridge's refusals.
+pub fn wire_src_ok(mac: &[u8; 6], is_station: bool) -> bool {
+    if is_station && mac[0] & 1 == 0 && *mac != [0; 6] {
+        tab().stats[1] += 1;
+        return false;
+    }
+    true
+}
+
 /// A frame arrived on the radio from `mac`: it is not wired (any more).
 #[inline]
 pub fn heard_wifi(mac: &[u8; 6]) {
@@ -143,6 +153,9 @@ pub fn selftest() -> bool {
     let group = heard_wired(&[0x01, 0, 0x5e, 0, 0, 1], false) && tab().n == 2;
     // a wired host claiming an associated station's MAC: refused, the station stays on the radio
     let poison = !heard_wired(&s, true) && !is_wired(&s) && stats()[1] == 1;
+    // the same refusal on a wired port that is not a bridge port: counted, nothing learned; other sources pass
+    let n_before = stats()[4];
+    let poison = poison && !wire_src_ok(&s, true) && stats()[1] == 2 && wire_src_ok(&s, false) && wire_src_ok(&[0xff; 6], true) && wire_src_ok(&[0; 6], true) && stats()[4] == n_before && !is_wired(&s);
     // the relay rules with ports (leases for all four; no device policy)
     let mut dh = ApDhcp::new();
     for (i, (m, last)) in [(w, 10u8), (w2, 11), (s, 20), (s2, 21)].iter().enumerate() {
