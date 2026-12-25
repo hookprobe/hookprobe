@@ -1,0 +1,173 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# rf-graph-cost
+
+A host model of what RF records would cost the evidence graph. See the workspace
+[README](../README.md) for scope, verification status and boundaries.
+
+Backlog item G-2 of
+[`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) ("measure
+graph cost of RF aggregates": nodes and edges for a stated scenario, refusals counted), at
+its first validation level. The draft RF vocabulary
+([`draft-0089-A3-rf-vocabulary.md`](../../../docs/architecture/adr-proposals/draft-0089-A3-rf-vocabulary.md),
+item 7) says RF kinds take a quota inside the graph's budget, "set from measurement before
+the kinds ship". This is that measurement, on the host.
+
+**It adds no kind to the graph.** ADR 0089's vocabulary is closed and the draft is not
+accepted. The kinds here are a reading of the draft, used to count with. The graph table
+(`os/neuro/neuro-core/src/graphtab.rs`) is not touched and not depended on.
+
+## What it does
+
+| Part | What it is |
+|---|---|
+| `plan` | The graph writes one RF record would cause: an edge, and with it the two nodes it joins |
+| `Ledger` | Storage the caller supplies, under the rules ADR 0089 Amendment A2 accepted for the graph's tables (A2.2, A2.3): two candidate sets of 8 for an edge, two buckets of 8 for a node, a repeated edge only updates its count, a node lives while an edge holds it and is charged to the writer that made it, per-writer quotas, a seven-day window. It counts what is held, refused, replaced and pushed out |
+
+Records and what they are counted as:
+
+| Record | Nodes | Edges |
+|---|---|---|
+| A routine per-band, per-window aggregate | Depends on the form, below | |
+| A radio-environment change record | The aggregate, the sensor | observed-by |
+| A Remote ID sender heard | The sender (by keyed hash, never the claimed bytes), the sensor | observed-by |
+| A rule firing on aggregates | The detection, each aggregate, the sensor | fired-on and observed-by, one each per aggregate |
+| A correlator's hypothesis | The explanation | rests-on to each detection or sender, written `Inferred` |
+| An operational condition (OP-01 to OP-14) | The alert, and for OP-12 the aggregate | to the sensor and the aggregate (an edge the draft does not have, see below) |
+
+Two ways to store a routine aggregate that nothing refers to:
+
+- **Every window:** each one is an observation node with an edge to its sensor.
+- **On use:** it refreshes one standing edge from its band to its sensor, whose count and
+  last-seen time say how many windows were measured and how recently. It becomes a node
+  only when a detection, a change record or an alert refers to it. This is A2.2 rule 5
+  ("`answered` is written on use") applied to measurements. **The measured value of a
+  window nobody referred to is then not in the graph**; where it is kept, if anywhere, is
+  not designed.
+
+## Results
+
+From `tests/scenario.rs`, on tables of Amendment A2's sizes (16,384 nodes, 40,960 edges,
+seven-day window, hourly sweep). The figures are pinned by the tests and printed with
+`cargo test -p rf-graph-cost -- --nocapture`.
+
+**The scenes are stated, not observed. No site has been surveyed.** A flight here means:
+for 20 minutes a sensor has one detection firing on one band's aggregate in every window,
+hears one Remote ID sender, and a correlator keeps one hypothesis.
+
+| Scene | Sensors | Bands | Flights a day | Aircraft | Change records a day | Conditions a day |
+|---|---|---|---|---|---|---|
+| Quiet | 1 | 4 | 4 | 2 | 6 | 1 |
+| Busy | 1 | 8 | 48 | 12 | 24 | 4 |
+
+### Held with one-minute windows, the whole table and no quota
+
+| Scene | Form | Nodes held | Edges held | At 16 bytes | Created on a day | Refused in ten days |
+|---|---|---|---|---|---|---|
+| Quiet | On use | 665 | 1,224 | 29 KiB | 94 nodes, 174 edges (about 4 and 7 an hour) | 0 |
+| Busy | On use | 7,610 | 14,370 | 343 KiB | 1,078 nodes, 2,039 edges (about 45 and 85 an hour) | 0 |
+| Quiet | Every window | 14,601 | 14,757 | 458 KiB | 240 aggregates an hour arrive | 28,713 |
+| Busy | Every window | 16,384, the whole node table | 17,508 | 529 KiB | 480 aggregates an hour arrive | 111,072 |
+
+A week of one-minute windows is 10,080 nodes a band: 40,320 for four bands and 80,640 for
+eight. The whole node table is 16,384, and normal network traffic uses about 5,400 of it
+(A2.4). **Every window as a node does not fit at any quota.**
+
+### The shortest window that stays inside one device's share
+
+One device's share is 4,096 edges and 4,096 nodes (A2.2 rule 3, A2.3 rule 1). Windows tried:
+1, 5, 10, 15, 30 and 60 minutes. "Stays inside" means nothing refused and nothing lost
+before seven days, over ten days.
+
+| Scene | On use | Every window |
+|---|---|---|
+| Quiet | 1 minute | 15 minutes |
+| Busy | 5 minutes | 30 minutes |
+
+### Past its share
+
+Quiet scene, every window, one-minute windows, one device's share, six days. A new edge
+replaces one of the writer's own in its two sets when it has one there, and is refused
+when it has none. So the writer keeps mostly its newest entries:
+
+| Day | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Aggregates held of that day's 5,760 | 0 | 2 | 8 | 69 | 590 | 3,402 |
+
+28,883 entries were replaced before they were seven days old and 2,125 writes were
+refused. Nothing was pushed out of a full pair of sets.
+
+### Made-up Remote ID senders
+
+One transmitter claiming ten new senders a second for an hour (36,000), in the quiet scene
+with aggregates stored on use. `rid-ingest` replaces its oldest entry when its table is
+full, so nothing before the graph holds them back.
+
+| | Senders charged to the sensor's share (4,096 and 4,096) | Senders charged apart (1,024 and 1,024; the sensor keeps 3,072 and 3,072) |
+|---|---|---|
+| Made-up senders stored | 8,490 | 1,022 |
+| Refused | 27,510 | 34,978 |
+| The sensor's own entries replaced by them | 4,599 | 0 |
+| Aggregates held as nodes, before and after | 85, then 31 | None lost |
+| Edges from detections to them, before and after | 80, then 20 | None lost |
+| Detection writes refused in the seven days after | 92 | 0 |
+| A sender not heard before the flood | Not tested | Refused until the made-up ones are seven days old, then stored |
+
+In both cases no write for the scene's two aircraft, heard before the flood, was refused,
+and everything is stored again once the made-up senders are seven days old. With 30 other writers holding 6,900
+edges in the same table (the load A2.5 item 4 used; what they hold here is made up), the
+busy scene past its share and the flood together removed none of their entries.
+
+## What this says for the vocabulary amendment (backlog G-1)
+
+These are the model's findings. The decisions are the operator's.
+
+1. **Store aggregates on use.** One node a window cannot be held for a week.
+2. **One device's share per sensor** holds the quiet scene at one-minute windows and the
+   busy scene at five-minute windows. A busier site, or more windows per detection, needs
+   more or a longer window.
+3. **Charge Remote ID senders apart from measurements.** In one share, an hour of made-up
+   senders replaces most of what the sensor held. The table cannot tell a real sender
+   from a made-up one; apart, the damage stays with the senders.
+4. **The draft's lists do not close.** Found while mapping records to writes:
+   - An operational alert has no edge. A node lives only while an edge holds it, so the
+     model counts one to the sensor (and to the aggregate for OP-12).
+   - No edge says which band an observation is of. The band is part of the observation's
+     id here, and the `band` node is reached only by the standing edge of the on-use form.
+   - A 16-byte entry has no byte for a privacy class or a confidence, and the draft asks
+     for both on RF records. The model fits an RF edge in 16 bytes by keeping the writer
+     where the graph table keeps a port.
+   - ADR 0089 D1's `rests on` points at an edge; a table edge can only point at a node.
+     The model points at the node at the far end.
+   - "Amendment A3" of ADR 0089 is now the learning record (accepted 2026-12-24) and A4
+     is proposed. The RF draft still carries "A3" in its name and needs another number.
+
+## Limits
+
+- **A model of the rules, not the table.** Placement uses the graph table's mixing
+  function but is not bit-exact with it, and the table's network rules (port cap, name
+  cap) are not here.
+- **Stated scenes.** How many bands, windows, flights and conditions a real site has is
+  not known. One detection per flight firing on one aggregate per window is an assumption.
+- **Not modelled:** assessments, provisional alerts and peers. Nothing in this workspace
+  produces them. Several sensors run through the same code but no figure above uses more
+  than one.
+- **The other writers are stand-ins**, not recorded network traffic.
+- Not built into any image, not called by the kernel, not run under QEMU or on a CM5.
+  Backlog G-2's second and third levels (a QEMU bench feature, a CM5) are not done.
+
+## Use
+
+```rust
+use rf_graph_cost::*;
+
+let mut nodes = [NodeSlot::EMPTY; 64];
+let mut edges = [EdgeSlot::EMPTY; 64];
+let mut ledger = Ledger::new(&mut nodes, &mut edges, A2_WINDOW_S).unwrap();
+ledger.set_quota(1, Quota { nodes: 32, edges: 32 });
+
+let seen = Item::Aggregate(Window { sensor: 7, band: 2, window: 0 });
+plan(&seen, Form::OnUse, |write| {
+    ledger.write(1, write, 0);
+});
+assert_eq!((ledger.nodes_held(), ledger.edges_held()), (2, 1));
+```

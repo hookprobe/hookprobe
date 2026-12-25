@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "rf-graph-cost"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "A host model of what RF records would cost the evidence graph: the writes a record causes, and a ledger under ADR 0089 Amendment A2's rules that counts what is held and what is refused"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
