@@ -16,6 +16,31 @@ pub fn be16(p: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*p.get(i)?, *p.get(i + 1)?]))
 }
 
+/// Store a server name (sanitised to [a-z0-9.-]) in 64 bytes. A longer name keeps its END, starting at a label
+/// boundary: what is stored is then a true parent domain of the name, so a match on domain suffixes (Shield, the
+/// rules) decides as it would on the whole name. (Keeping the start instead let 60 characters of padding labels in
+/// front hide the registered domain.) Returns (length, was it cut).
+pub fn sni_keep(name: &[u8], out: &mut [u8; 64]) -> (u8, bool) {
+    let ok = |c: u8| c.is_ascii_alphanumeric() || c == b'.' || c == b'-';
+    let total = name.iter().filter(|&&c| ok(c)).count();
+    let mut skip = total.saturating_sub(out.len());
+    let cut = skip > 0;
+    // when cut, also drop the partial first label (up to and including its dot), if the kept part has a dot at all
+    let mut to_dot = cut && name.iter().filter(|&&c| ok(c)).skip(skip).any(|&c| c == b'.');
+    let mut k = 0;
+    for &c in name.iter().filter(|&&c| ok(c)) {
+        if skip > 0 {
+            skip -= 1;
+        } else if to_dot {
+            to_dot = c != b'.';
+        } else {
+            out[k] = c.to_ascii_lowercase();
+            k += 1;
+        }
+    }
+    (k as u8, cut)
+}
+
 /// One parsed ClientHello.
 pub struct Hello {
     /// e.g. `t13d0204h2_62ed6f6ca7ad_3953dc75acc4` (always 36 bytes).
@@ -23,6 +48,8 @@ pub struct Hello {
     /// Server name (sanitised: [a-z0-9.-]), 0-length when absent.
     pub sni: [u8; 64],
     pub sni_len: u8,
+    /// The name was longer than `sni` holds: `sni` is then its END, from a label boundary (a true parent domain).
+    pub sni_cut: bool,
     /// More ciphers / extensions than the fixed buffers keep.
     pub truncated: bool,
 }
@@ -132,7 +159,7 @@ pub fn client_hello(p: &[u8]) -> Option<Hello> {
     let mut sigs = L::<32>::new();
     let mut vers = L::<16>::new();
     let mut sni_present = false;
-    let mut h = Hello { ja4: [b'0'; 36], sni: [0; 64], sni_len: 0, truncated: false };
+    let mut h = Hello { ja4: [b'0'; 36], sni: [0; 64], sni_len: 0, sni_cut: false, truncated: false };
     let mut alpn: Option<(usize, usize)> = None; // (start, len) of the first ALPN protocol id
     while i + 4 <= p.len() {
         let et = be16(p, i)?;
@@ -151,18 +178,7 @@ pub fn client_hello(p: &[u8]) -> Option<Hello> {
                 if el >= 5 {
                     let nl = be16(e, 3)? as usize;
                     if 5 + nl <= e.len() {
-                        let mut k = 0;
-                        for &c in &e[5..5 + nl] {
-                            if k >= h.sni.len() {
-                                break;
-                            }
-                            let c = c.to_ascii_lowercase();
-                            if c.is_ascii_alphanumeric() || c == b'.' || c == b'-' {
-                                h.sni[k] = c;
-                                k += 1;
-                            }
-                        }
-                        h.sni_len = k as u8;
+                        (h.sni_len, h.sni_cut) = sni_keep(&e[5..5 + nl], &mut h.sni);
                     }
                 }
             }

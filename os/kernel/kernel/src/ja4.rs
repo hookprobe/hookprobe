@@ -130,10 +130,28 @@ pub fn selftest() -> bool {
         " [P-sni-block] {} — rule 126 enforcement (operator 2026-11-10): DNS bypass to a Shield-blocked name refused + logged={} a device whose Shield is off passes={} a non-LAN source passes={} a bypass to an allowed name passes={} | PS-14 scoped by ingress port: RFC 1918 source on the WAN port passes={} public source on a LAN port judged={} v6-only LAN device judged={}\n",
         if sni { "PASS" } else { "FAIL" }, enforced && logged, off_passes, wan_passes, allowed_passes, wan_port_passes, lan_port_judged, v6only_judged));
     unsafe { HELLOS = before };
-    let pass = kat && gr && safe && v6 && sni;
+    // F-09: a name longer than the 64 bytes kept. Padding labels in front must not hide the domain at the end: the
+    // stored part is the END from a label boundary; a short name is stored whole; a 64-byte name is not "cut".
+    let long = {
+        let mut name = [b'a'; 98]; // eight 9-character labels, then the domain
+        for i in [9usize, 19, 29, 39, 49, 59, 69, 79] {
+            name[i] = b'.';
+        }
+        name[80..98].copy_from_slice(b"ads.Tracker-x.test");
+        let mut o = [0u8; 64];
+        let (n, cut) = crate::tlshello::sni_keep(&name, &mut o);
+        let kept = &o[..n as usize];
+        let mut o2 = [0u8; 64];
+        let (n2, cut2) = crate::tlshello::sni_keep(b"Example.COM", &mut o2);
+        let mut o3 = [0u8; 64];
+        let (n3, cut3) = crate::tlshello::sni_keep(&name[34..98], &mut o3);
+        cut && n == 58 && kept.ends_with(b".ads.tracker-x.test") && kept[0] == b'a' && name[98 - n as usize - 1] == b'.'
+            && &o2[..n2 as usize] == b"example.com" && !cut2 && n3 == 64 && !cut3
+    };
+    let pass = kat && gr && safe && v6 && sni && long;
     arch_aarch64::_print(format_args!(
-        " [P-ja4] {} — passive TLS ClientHello fingerprint (FoxIO JA4, linux-tier/reference vector) t13d0204h2_62ed6f6ca7ad_3953dc75acc4 + SNI={} | GREASE ignored={} | every truncation + non-handshake + garbage safe={} | IPv6 client fingerprinted={}\n",
-        if pass { "PASS" } else { "FAIL" }, kat, gr, safe, v6
+        " [P-ja4] {} — passive TLS ClientHello fingerprint (FoxIO JA4, linux-tier/reference vector) t13d0204h2_62ed6f6ca7ad_3953dc75acc4 + SNI={} | GREASE ignored={} | every truncation + non-handshake + garbage safe={} | IPv6 client fingerprinted={} | a name over 64 bytes keeps its end from a label boundary={}\n",
+        if pass { "PASS" } else { "FAIL" }, kat, gr, safe, v6, long
     ));
     pass
 }
