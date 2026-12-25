@@ -115,9 +115,10 @@ R1 and R2 are useful after P1 and P2 without any learned part. P3 may turn out n
   same places. Otherwise the test measures the room.
 - **Transmitting.** The harmful side needs an access point that sends our name. The product and the board session are
   receive-only, so whether such a test runs at all is the operator's decision.
-- **Public data.** AWID3 (University of the Aegean) has labelled evil twin captures in pcap form. Access is by
-  registration and its terms have not been read. Its evil twin part appears to be one scenario in one lab, so it could
-  test a parser but not meet the case counts above. Not requested and not downloaded.
+- **Public data.** AWID3 (University of the Aegean) has labelled evil twin captures in pcap form. It is in
+  the intel-data registry as `awid3`, class RESTRICTED: access is by request with manual approval, and commercial use,
+  training and redistribution are unclear. **Not usable now**; a request would be the operator's to make. Its evil twin part appears to be one scenario in one lab, so it could
+  test a parser but not meet the case counts above. Not requested, not downloaded.
 
 ## 7. The Pi 4 sensor
 
@@ -155,6 +156,8 @@ involved? Every name heard is treated in turn as the owner's. That needs no know
   unit with several radios (addresses equal but for the first or last octet) is reported too.
 - **Not answered:** R1, since the sensor stays on one channel; other channels; other places. Neighbours of one bench are
   one sample, so a PASS allows the next step and is not a false-alarm rate.
+- **Before the run:** intel-data registers the source, because the stored events hold neighbours' names and addresses.
+  They stay on the Pi.
 - **When:** after the thermal run (about 03:45 UTC on 2026-12-26), if the Pi has no other job; once, at the lowest
   priority. A script change after the first run is disclosed as a second look.
 
