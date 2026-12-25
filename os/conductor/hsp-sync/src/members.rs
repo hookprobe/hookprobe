@@ -206,27 +206,59 @@ fn take_keys(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, i
     // No epoch is taken above the roster's length: every epoch after the first began with a roster entry, so
     // a member cannot hand out a far epoch that would leave no number for the next revocation.
     let most = roster.head().0;
+    // A member can hand out a second key for an epoch. The first one a device opened is kept for now; the
+    // other is remembered with who signed it.
+    let mut other: BTreeMap<u32, (Key, [u8; 32])> = BTreeMap::new();
     for e in ring.as_chunks::<ENVELOPE>().0.iter().filter(|e| envelope::of(e.as_slice()).is_some_and(|(epoch, to)| to == mine && epoch <= most)) {
         if let Ok((epoch, key)) = envelope::open(roster, reader, e) {
-            held.entry(epoch).or_insert(key);
+            match held.get(&epoch) {
+                None => drop(held.insert(epoch, key)),
+                Some(h) if h.expose() == key.expose() => {}
+                Some(_) => drop(other.entry(epoch).or_insert((key, core::array::from_fn(|i| e[48 + i])))),
+            }
         }
     }
     let Some(newest) = held.keys().next_back().copied() else { return Ok(false) };
-    if (1..newest).any(|e| !held.contains_key(&e)) {
+    let mut changed = held.len() > before;
+    let wanted = (1..newest).any(|e| !held.contains_key(&e)) || other.keys().any(|e| *e < newest);
+    if wanted {
         let links = get(shell, cfg, client, index, LINKS)?.unwrap_or_default();
         for epoch in (newest.saturating_sub(EPOCHS_MAX).max(1)..newest).rev() {
-            if held.contains_key(&epoch) {
+            if held.contains_key(&epoch) && !other.contains_key(&epoch) {
                 continue;
             }
             let Some(newer) = held.get(&(epoch + 1)) else { break };
             let opened = links.as_chunks::<LINK>().0.iter().find_map(|l| link::open(cfg.namespace, epoch, l, newer).ok());
             match opened {
-                Some(key) => held.insert(epoch, key),
+                // Two keys for an epoch that is over: the one the next epoch's key links back to is kept.
+                Some(key) => {
+                    changed |= held.get(&epoch).is_none_or(|h| h.expose() != key.expose());
+                    held.insert(epoch, key);
+                }
+                None if held.contains_key(&epoch) => {}
                 None => break,
-            };
+            }
         }
     }
-    Ok(held.len() > before)
+    // Two keys for the newest epoch: nothing says which is the household's. Nothing is stored under either
+    // until a member revokes whoever handed out the wrong one, which begins an epoch that links back to one.
+    let doubt = cfg.state.join("doubt");
+    match other.get(&newest) {
+        Some((_, signer)) => {
+            let who = roster.members().find(|(m, _)| m.sign == *signer).map(|(m, _)| print(&fingerprint(&m))).unwrap_or_default();
+            replace(&doubt, format!("{newest}\t{who}\n").as_bytes())?;
+        }
+        None => drop(std::fs::remove_file(&doubt)),
+    }
+    Ok(changed)
+}
+
+/// Set while this device was handed two different keys for the newest epoch: the epoch, and the fingerprint
+/// of the member whose envelope differs from the key this device took first.
+pub(crate) fn doubt(state: &Path) -> Option<(u32, String)> {
+    let text = std::fs::read_to_string(state.join("doubt")).ok()?;
+    let mut f = text.trim_end().split('\t');
+    Some((f.next()?.parse().ok()?, f.next().unwrap_or_default().to_string()))
 }
 
 /// Before a run of an enrolled state: read the roster if it changed, and take a newer epoch's key if a member

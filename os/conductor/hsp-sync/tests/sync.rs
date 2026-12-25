@@ -819,3 +819,62 @@ fn a_checkpoint_once_read_is_not_forgotten_when_the_node_serves_older_ones() {
     assert_eq!(members.iter().filter_map(|m| m.saw).max(), Some(ahead));
     assert_eq!(members.iter().filter(|m| m.saw.is_some()).count(), 2);
 }
+
+/// A member can hand out a second, different key for an epoch. A device that is handed both stores nothing
+/// under either; a revocation begins an epoch that links back to one of them, and every device keeps that one.
+#[test]
+fn two_keys_for_one_epoch_stop_the_storing_and_the_next_epoch_settles_which_is_kept() {
+    let node = Served::start();
+    let (a, b, c, d) = (Dir::new("t-a"), Dir::new("t-b"), Dir::new("t-c"), Dir::new("t-d"));
+    let folder = Dir::new("t-folder");
+    init(&a.0, &mut entropy()).unwrap();
+    folder.write("one.txt", b"under the household's key");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    let mut prints = vec![];
+    for state in [&b, &c] {
+        let (keys, fingerprint) = request(&state.0, &mut entropy()).unwrap();
+        node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+        node.run(|s| join(s, &cfg(&state.0))).unwrap();
+        prints.push(fingerprint);
+    }
+
+    // The fourth device is admitted. Before it joins, the third, a member, puts envelopes of a key it chose
+    // in place of the real ones. The fourth takes that key: it has nothing to compare it with.
+    let (keys, fingerprint) = request(&d.0, &mut entropy()).unwrap();
+    node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+    let roster = roster_in(&a);
+    let planted: Vec<u8> = roster.members().flat_map(|(to, _)| envelope::seal(&roster, &device_of(&c), &to, 1, &Key::new([66; 32]), &[5; 32]).unwrap()).collect();
+    node.run(|s| overwrite(s, &cfg(&c.0), KEYRING, &planted)).unwrap();
+    node.run(|s| join(s, &cfg(&d.0))).unwrap();
+    let out_d = Dir::new("t-out-d");
+    let got = node.run(|s| pull(s, &cfg(&d.0), &out_d.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (0, 1), "{got:?}");
+
+    // The second device held the real key and is now handed the other: it stores nothing, and says whose
+    // envelope differs. Reading goes on.
+    let theirs = Dir::new("t-theirs");
+    theirs.write("reply.txt", b"from the second device");
+    let refused = node.run(|s| push(s, &cfg(&b.0), &theirs.0, &mut entropy())).unwrap_err();
+    assert!(refused.contains("two different keys") && refused.contains(&prints[1]), "{refused}");
+    let out_b = Dir::new("t-out-b");
+    assert_eq!(node.run(|s| pull(s, &cfg(&b.0), &out_b.0)).unwrap().files.len(), 1);
+    // A member repairs, so the real key is handed out again. The fourth device now holds one and is handed
+    // the other, and stores nothing either; the envelope that differs from its own is the first device's.
+    node.run(|s| repair(s, &cfg(&a.0), &mut entropy())).unwrap();
+    let first = node.run(|s| list(s, &cfg(&a.0))).unwrap().into_iter().find(|m| m.this_device).unwrap().fingerprint;
+    let refused = node.run(|s| push(s, &cfg(&d.0), &theirs.0, &mut entropy())).unwrap_err();
+    assert!(refused.contains("two different keys") && refused.contains(&first), "{refused}");
+
+    // The first device revokes the third. The epoch that begins links back to the first device's key.
+    assert_eq!(node.run(|s| revoke(s, &cfg(&a.0), &prints[1], &mut entropy())), Ok((3, 2)));
+    // The second device stores again. The fourth drops the key it was given first, keeps the household's,
+    // and reads what was stored before and after.
+    node.run(|s| push(s, &cfg(&b.0), &theirs.0, &mut entropy())).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&d.0), &out_d.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (2, 0), "{got:?}");
+    assert_eq!(out_d.read("one.txt"), b"under the household's key");
+    assert_eq!(out_d.read("reply.txt"), b"from the second device");
+    node.run(|s| push(s, &cfg(&d.0), &theirs.0, &mut entropy())).unwrap();
+    assert!(!d.0.join("doubt").exists() && !b.0.join("doubt").exists());
+}
