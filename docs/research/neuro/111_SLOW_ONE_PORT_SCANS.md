@@ -1,7 +1,7 @@
-# 111: Slow scans of one port, the traffic rule 133 lets through (dev result and pre-registration, 2026-12-25)
+# 111: Slow scans of one port, the traffic rule 133 lets through (held-out PASS, 2026-12-25)
 
-**Status: dev result (§3, §4); held-out test pre-registered in §6, NOT RUN.** The run needs this doc merged, the
-intel-data registry entry, and the operator's go, given in the Neuro session.
+**Status: held-out PASS (§8): 14 of 14 infected machines in 5 of 5 captures, 0 alerts on 1,053 home device-days.**
+Dev result in §3 and §4, pre-registration in §6 (merged before the run), one run. Not in the kernel (§7).
 
 **Asked by:** the operator, 2026-12-25, in the Neuro session: "continue with your next step, close all missing gaps,
 finalize all training". The gap is doc 63 §1's "One-port sweeps" row ("Slow sweeps … pass") and part of "Botnet C&C".
@@ -79,7 +79,7 @@ set by one device, and a cloud outage would push ordinary devices into it.
   is where that is answered.
 - The bots are from 2011 (CTU-13) and 2018 (IoT-23).
 
-## 6. Held-out test (pre-registered; not run)
+## 6. Held-out test (pre-registered; run once, result in §8)
 
 **Attack.** The CTU-13 **test** scenarios that the publisher's own table marks as SPAM or PS (port scan): 2, 3, 6, 9
 and 13, captures 43, 44, 47, 50 and 54. Malware-only packet captures, about 1.41 GB. They are taken from the operator's
@@ -130,3 +130,51 @@ fixed only if no result was printed, and is disclosed. **PASS needs P1 and P2.**
 
 A request to HomePods for an observe-only second tier of rule 133: the same counter, 600 s and 32, in its own table.
 Building it needs the operator's approval in the kernel session. If it fails, no threshold is changed on this data.
+
+## 8. Held-out result (2026-12-25): PASS
+
+One run, 18:25:47Z to 18:26:37Z, on the operator's "Yes, run it". #2919 and #2920 were merged first. The five captures
+came from the operator's archive under their exact names, with the registered sizes; intel-data re-hashed them before
+the run. No crash, no change to a script or a number.
+
+| Gate | Result | |
+|---|---|---|
+| **P1** | **14 of 14** machines, **5 of 5** captures (needed 70% and 3) | **PASS** |
+| **P2** | **0 alerts** on 1,053 device-days, 27 devices (allowed 0.14 per device-day) | **PASS** |
+| P3 (reported) | rule 133 sees 1 of 14 (44); only `slow` sees the other 13 | |
+| P4 (reported) | both new families: Rbot (44) and DonBot (47) | |
+
+| Capture | Malware | Ports that alerted | Most unanswered addresses on one port in 10 min |
+|---|---|---|---|
+| 43 | Neris | 25, 6667 | 142 |
+| 44 | Rbot | 22 | 430 |
+| 47 | DonBot | 25 | 267 |
+| 50 | Neris, 10 machines | 25 and 6667 on all ten, 3128 on one | 322 |
+| 54 | Virut | 25, 6667 | 151 |
+| 27 homes | none | none | **7** |
+
+The limit is 32, so the weakest bot is more than four times above it and the busiest home device more than four times
+below.
+
+**Read it as follows:**
+- **What is new here is slow mail and IRC-port fan-out, not slow port scanning in general.** Every alert is on port 25
+  or 6667, except 44 (SSH, port 22) and one on 3128 in 50. 44 is the only clear port scan, and rule 133 already catches
+  it. 47 is marked as a port scan by the publisher but alerted on mail only. An alert text should say "contacted many
+  addresses on one port".
+- After the fact, not a gate: without port 25, 13 of the 14 machines would still alert; 47 would not.
+- 12 of the 14 machines carry malware also seen on dev (§6). The new evidence is 44 and 47, one machine each.
+- 0 alerts on 1,053 device-days puts the true rate below about 0.003 per device-day (95%, taking days as independent),
+  **for smart devices like these**. Computers are still not measured (§5), nor are the kernel's table collisions (§2).
+- All five captures are from 2011.
+
+**Recount by intel-data, after the result:** their own script on the same 32 files gives the same numbers, and no alert
+came from a host outside the README lists. They repeated the run as a check, not as a look for tuning: the R and S lines
+were identical in all 32 files. Their own detector, with exact address sets in place of the 256-bit map, flags the same
+machines with the same alert counts, plus one alert on 44 port 80 that the map undercounts. The score does not change.
+
+**Output stability, found by intel-data before the run:** the scanner's `dial` readings (M lines) can differ slightly
+between runs, because failed calls are handled in hash-map order. The lines the score reads (R and S) were identical
+in 30 of 30 runs on each of dev 1, 5 and 8. A hash of a whole output file may therefore not repeat.
+
+The five captures and the UNSW second half are now **spent for this rule**. SHA-256 of the list of the 32 output
+hashes: `ff69eba22944ede35ced003498a1a634efdf39b457334946a50440dc282370c4`.
