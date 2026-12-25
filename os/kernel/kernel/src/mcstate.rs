@@ -125,7 +125,7 @@ pub struct Det {
     pub dport: u16,
     /// The build that detected it: an index into `McState::builds` (1-based; 0 = unknown, e.g. a record written
     /// before builds were tagged).
-    pub build: u8,
+    pub build: u8, #[cfg(feature = "graphsrv")] first: [u8; 6], // bench: see `McState::label_first_for`
 }
 
 /// Distinct builds a detection list can name at once (the running one + those its restored history came from).
@@ -275,7 +275,7 @@ pub const MAX_RESYNC_STEP_MS: i64 = 3_600_000;
 impl McState {
     pub const fn new() -> Self {
         McState {
-            dets: [Det { seq: 0, ts_ms: 0, src: 0, rule_id: 0, sev_points: 0, verdict: 0, class: 0, abs: false, dst: 0, dport: 0, build: 0 }; DET_CAP],
+            dets: [Det { seq: 0, ts_ms: 0, src: 0, rule_id: 0, sev_points: 0, verdict: 0, class: 0, abs: false, dst: 0, dport: 0, build: 0, #[cfg(feature = "graphsrv")] first: [0; 6] }; DET_CAP],
             builds: [[0; 16]; BUILDS_CAP],
             nbuilds: 0,
             cur_build: 0,
@@ -452,7 +452,7 @@ impl McState {
             abs,
             dst: ev.dst,
             dport: ev.dport,
-            build,
+            build, #[cfg(feature = "graphsrv")] first: self.label_first_for(ev.src, ev.rule_id),
         };
         self.next_seq += 1;
         self.dets[(self.dhead + self.dlen) % DET_CAP] = d;
@@ -785,7 +785,7 @@ impl McState {
         match self.builds.get((d.build as usize).wrapping_sub(1)).filter(|_| d.build != 0) {
             Some(b) => out.string(core::str::from_utf8(&b[..b.iter().position(|&c| c == 0).unwrap_or(16)]).unwrap_or("")),
             None => out.raw("null"),
-        }
+        } #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_DETECTION, Some(d.seq), false);
         out.raw("}");
     }
 
@@ -867,7 +867,7 @@ impl McState {
             let worst = e.1.clamp(1, 5);
             let score = match worst { 1 => "1.0", 2 => "0.8", 3 => "0.6", 4 => "0.4", _ => "0.2" };
             let _ = write!(out, ",\"priority\":\"{}\",\"status\":\"{}\",\"threat_score\":{}}}",
-                if worst <= rulecat::SEV_HIGH { "High" } else { "Medium" }, if crate::actions::acked(e.0) { "acknowledged" } else { "open" }, score);
+                if worst <= rulecat::SEV_HIGH { "High" } else { "Medium" }, if crate::actions::acked(e.0) { "acknowledged" } else { "open" }, score); #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_INCIDENT, self.label_incident_seq(e.0), true);
         }
         let _ = write!(out, "],\"count\":{}}}", n);
     }
@@ -1049,7 +1049,7 @@ impl McState {
         // attack path: source -> each target; each rule -> source
         let _ = write!(out, "]}},\"attack_path\":{{\"incident\":\"inc:heqk:{}\",", ip);
         self.path_json(src, out);
-        out.raw("}}"); // closes attack_path and the incident object
+        out.raw("}}"); #[cfg(feature = "graphsrv")] label_show(out, neuro_core::labeltab::T_INCIDENT, self.label_incident_seq(src), true); // closes attack_path and the incident object
         !out.overflow
     }
 
@@ -1507,8 +1507,74 @@ impl McState {
     pub fn label_has_detection(&self, seq: u64) -> bool {
         (0..self.dlen).filter_map(|i| self.newest(i)).any(|d| d.seq == seq)
     }
-    /// The first (oldest) detection in the ring attributed to `src`: the id of that source's incident.
-    pub fn label_first_detection_of(&self, src: u32) -> Option<u64> {
-        (0..self.dlen).rev().filter_map(|i| self.newest(i)).find(|d| d.src == src && src != 0).map(|d| d.seq)
+
+    /// `Det::first` for the detection `push_at` is about to store: the sequence number of the first detection of
+    /// its source's incident, 48 bits, little-endian. If the ring holds a detection of the same source (one an
+    /// incident is made of: a source address, not a MAC-hash rule), the new one takes that one's value; else its
+    /// own sequence number. So every detection of a source in the ring carries the same value, and it stays when
+    /// the ring overwrites the first detection, also when the overwriting detection is the source's own.
+    ///
+    /// This is the whole per-incident state: six bytes in each ring entry (they were padding, checked below), no
+    /// table, so nothing can be full. Its limit: a source with NO detection left in the ring has no incident and
+    /// nothing is remembered of it; detected again, it starts with a new number, and a label given to its earlier
+    /// incident is not shown on the new one. Nothing is kept across a restart (the epoch tells boots apart).
+    /// A sequence number of 2^48 or more would be cut here; `graphlabel::target_id` has the same 48-bit limit.
+    fn label_first_for(&self, src: u32, rule_id: u16) -> [u8; 6] {
+        let own = self.next_seq;
+        let first = if src != 0 && !rulecat::src_is_mac_hash(rule_id) {
+            (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.src == src && !rulecat::src_is_mac_hash(d.rule_id)).map_or(own, |d| d.label_first())
+        } else {
+            own
+        };
+        let b = first.to_le_bytes();
+        [b[0], b[1], b[2], b[3], b[4], b[5]]
     }
+
+    /// The sequence number an incident's label id is made from (`label_first_for`). None when `/api/incidents`
+    /// shows no incident for `src`.
+    pub fn label_incident_seq(&self, src: u32) -> Option<u64> {
+        if src == 0 {
+            return None;
+        }
+        (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.src == src && !rulecat::src_is_mac_hash(d.rule_id)).map(|d| d.label_first())
+    }
+}
+
+#[cfg(feature = "graphsrv")]
+impl Det {
+    fn label_first(&self) -> u64 {
+        let f = self.first;
+        u64::from_le_bytes([f[0], f[1], f[2], f[3], f[4], f[5], 0, 0])
+    }
+}
+
+/// `Det::first` took padding: the ring is no larger than in a build without `graphsrv`, where a `Det` is 33 bytes
+/// of fields in 40.
+#[cfg(feature = "graphsrv")]
+const _: () = assert!(core::mem::size_of::<Det>() == 40);
+
+/// Bench `graphsrv`: `,"label":{"verdict":..,"reason":..,"at":..,"clock":..}` for the target `seq` names, when the
+/// labels read for this request (`graphlabel::show_begin`) hold one; nothing otherwise. `at` is the time the label
+/// was stored with; `clock` is false when that time is seconds since start, not wall-clock seconds
+/// (`graphlabel::label_time`). `reopen`: `out` ends with the `}` of the object the label belongs in; the label goes
+/// before it. A label that does not fit is left out: the answer is then the one a build without this would give.
+#[cfg(feature = "graphsrv")]
+fn label_show(out: &mut JsonBuf, tkind: u8, seq: Option<u64>, reopen: bool) {
+    let Some((verdict, reason, at, clock)) = seq.and_then(|s| crate::graphlabel::shown(tkind, s)) else { return };
+    let mut b = [0u8; 128];
+    let mut w = JsonBuf::new(&mut b[..]);
+    let _ = write!(w, ",\"label\":{{\"verdict\":\"{}\",\"reason\":\"{}\",\"at\":{},\"clock\":{}}}{}", verdict, reason, at, clock, if reopen { "}" } else { "" });
+    let (n, cut) = (w.len, w.overflow);
+    if cut || out.overflow {
+        return;
+    }
+    if reopen {
+        if out.len == 0 || out.buf[out.len - 1] != b'}' || out.len - 1 + n > out.buf.len() {
+            return;
+        }
+        out.len -= 1;
+    } else if out.len + n > out.buf.len() {
+        return;
+    }
+    out.raw(core::str::from_utf8(&b[..n]).unwrap_or(""));
 }

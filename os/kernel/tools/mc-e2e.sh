@@ -395,7 +395,7 @@ AID=$(echo "$AL" | jget "[a['id'] for a in d['active'] if a['target']=='203.0.11
   && [ "$(curl -s -m 10 $C "$B/api/actions" | jget "len(d['active'])")" = 0 ] && ok "revoke ends the action at once" || bad "revoke"
 # ADR 0089 D6 (bench graphsrv): the owner's label route, with the session and token of the actions above.
 case ",$FEATX," in *,graphsrv,*)
-    grep -qa "\[P-graphlabel\] PASS" "$LOG" && ok "ADR 0089 D6 the owner's label route: id = epoch << 48 | sequence, closed lists, no session refused, CMD_LABEL stored / replaced / refused ([P-graphlabel], bench)" || bad "graphlabel: $(grep -a 'P-graphlabel' "$LOG" | head -1 | cut -c1-400)"
+    grep -qa "\[P-graphlabel\] PASS" "$LOG" && ok "ADR 0089 D6 the owner's label route: id = epoch << 48 | sequence, closed lists, no session refused, CMD_LABEL stored / replaced / refused, a stored label read back once, the label's time source, an incident's sequence number kept over a ring wrap ([P-graphlabel], bench)" || bad "graphlabel: $(grep -a 'P-graphlabel' "$LOG" | head -1 | cut -c1-400)"
     LBL() { curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CS" --data "$1" "$B/api/graph/label"; }
     LBLC() { curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CS" -o /dev/null -w '%{http_code}' --data "$1" "$B/api/graph/label"; }
     DID=$(curl -s -m 10 $C "$B/api/detections?limit=1" | jget "d['detections'][0]['id']")
@@ -410,12 +410,25 @@ case ",$FEATX," in *,graphsrv,*)
     [ "$(LBL "target=$DID&verdict=right&reason=own_device" | jget "d['ok']")" = True ] \
       && curl -s -m 30 $C "$B/api/graph" | jget "d['labels']['total']==$L0+2 and d['labels']['replaced']>=1 and d['labels']['kept']=='until restart'" | grep -q True \
       && ok "GET /api/graph: two labels stored, the relabel replaced the first (not a third record)" || bad "label counts: $(curl -s -m 30 $C "$B/api/graph" | jget "d['labels']")"
+    # the label's time: `clock` says whether it is wall-clock seconds (1767225600 = 2026-01-01, the kernel's floor)
+    echo "$LR" | jget "isinstance(d['clock'], bool)" | grep -q True && echo "$LI" | jget "isinstance(d['clock'], bool)" | grep -q True \
+      && ok "POST /api/graph/label: the answer says whether the label's time is wall-clock seconds (clock=$(echo "$LR" | jget "d['clock']"))" || bad "label clock: $LR"
+    # a stored label is shown on its detection and its incident (list row and the incident's own answer), and on no other row
+    DL=$(curl -s -m 30 $C "$B/api/detections?limit=500")
+    echo "$DL" | jget "[(x['label']['verdict'], x['label']['reason'], isinstance(x['label']['clock'], bool), (x['label']['at']>=1767225600)==x['label']['clock']) for x in d['detections'] if x['id']=='$DID']==[('right','own_device',True,True)] and sum('label' in x for x in d['detections'])==1" | grep -q True \
+      && ok "GET /api/detections: the labelled detection carries its label (the relabel's verdict and reason, its time), no other row does" || bad "label on detection $DID: $(echo "$DL" | jget "[x for x in d['detections'] if 'label' in x or x['id']=='$DID']" | cut -c1-400)"
+    IL=$(curl -s -m 30 $C "$B/api/incidents?limit=500"); I1=$(curl -s -m 30 $C "$B/api/incidents/$IID")
+    echo "$IL" | jget "[(x['label']['verdict'], x['label']['reason']) for x in d['incidents'] if x['id']=='$IID']==[('right','real_attack')] and sum('label' in x for x in d['incidents'])==1" | grep -q True \
+      && echo "$I1" | jget "d['id']=='$IID' and d['label']['verdict']=='right' and d['label']['reason']=='real_attack' and isinstance(d['label']['at'], int) and isinstance(d['label']['clock'], bool)" | grep -q True \
+      && ok "GET /api/incidents and /api/incidents/<id>: the labelled incident carries its label" || bad "label on incident $IID: $(echo "$I1" | cut -c1-300)"
+    echo "$CAP" | jget "d.get('graph_labels') is True" | grep -q True && ok "/api/capabilities: graph_labels is true in a build with the label route" || bad "capabilities graph_labels: $CAP"
     [ "$(LBLC "target=det:heqk:99999999&verdict=right&reason=other")" = 404 ] && [ "$(LBLC "target=$DID&verdict=right&reason=because")" = 400 ] && [ "$(LBLC "target=$DID&verdict=maybe&reason=other")" = 400 ] \
       && ok "a target this boot does not show is 404; a reason or verdict off the closed lists is 400" || bad "label refusals"
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 -H "Origin: $B" --data "target=$DID&verdict=right&reason=other" "$B/api/graph/label")" = 401 ] \
       && [ "$(curl -s -m 10 $C -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $CS" -o /dev/null -w '%{http_code}' --data "target=$DID&verdict=right&reason=other" "$B/api/graph/label")" = 403 ] \
       && [ "$(curl -s -m 10 $C -H "Origin: $B" -H 'X-HQ-CSRF: 00' -o /dev/null -w '%{http_code}' --data "target=$DID&verdict=right&reason=other" "$B/api/graph/label")" = 403 ] \
       && ok "/api/graph/label needs the owner session (401), its origin and its token (403)" || bad "label route guards" ;;
+  *) echo "$CAP" | jget "'graph_labels' not in d" | grep -q True && ok "/api/capabilities: no graph_labels in a build without the label route" || bad "capabilities graph_labels without graphsrv: $CAP" ;;
 esac
 # G28 logout: a second session ends only itself; the cookie is expired and refused afterwards.
 JAR3=$(mktemp); curl -s -o /dev/null -m 10 -d "token=$TOKEN" "$B/api/login" -c "$JAR3"
