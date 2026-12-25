@@ -1500,3 +1500,15 @@ impl McState {
         out.raw("]}");
     }
 }
+
+#[cfg(feature = "graphsrv")]
+impl McState {
+    /// Is detection `seq` in the ring (something `/api/detections` can show)?
+    pub fn label_has_detection(&self, seq: u64) -> bool {
+        (0..self.dlen).filter_map(|i| self.newest(i)).any(|d| d.seq == seq)
+    }
+    /// The first (oldest) detection in the ring attributed to `src`: the id of that source's incident.
+    pub fn label_first_detection_of(&self, src: u32) -> Option<u64> {
+        (0..self.dlen).rev().filter_map(|i| self.newest(i)).find(|d| d.src == src && src != 0).map(|d| d.seq)
+    }
+}

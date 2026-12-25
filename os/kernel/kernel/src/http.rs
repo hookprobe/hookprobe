@@ -736,7 +736,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             .with_status(if matches!(why, "origin" | "csrf" | "re-authentication failed") { 403 } else if why == "replay" { 409 } else { 400 }),
         };
     }
-    if !req.get {
+    if !req.get { #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/label" { return graph_label(req, st, now_ms, scratch); }
         return json(scratch, |w| w.raw("{\"error\":\"method not allowed\"}")).with_status(405);
     }
     let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
@@ -1841,4 +1841,29 @@ pub fn mc_selftest() -> bool {
     kprint!(" [P-mc] {} — on-device Mission Control server (ADR 0047): owner-auth(401/302/public-health/bad-login/login→HttpOnly cookie/no-CORS/unclaimed-refuses)={} detections(rule band+catalogue+class+epoch ts, MAC-hash never an IP)={} incidents(per-source, worst-sev priority)={} qsecbit(windowed risk+band)={} engines(real tiers, no mock)={} 404/405/400/..-refused={} SSE update framing={} overflow→valid-500={} sntp(strict nonce/mode/stratum/floor + rows moved + >1h re-step refused)={} https(308 keeps path/query, drops port, hostile Host refused, Secure only over TLS) + keep-alive(1.1 default, close/1.0 end it, pipelined bytes kept, limits advertised)={} (ui assets embedded: {})\n",
         if pass { "PASS" } else { "FAIL" }, auth_ok, det_ok, inc_ok, qs_ok, eng_ok, errs_ok, sse_ok, ovf_ok, time_ok, tls_ok, UI_ASSETS.len());
     pass
+}
+
+/// `POST /api/graph/label` (bench `graphsrv`): see `graphlabel`. 403 for a failed owner guard, 404 for a target this
+/// boot does not show, 503 when the graph server cannot take it, 400 otherwise.
+#[cfg(feature = "graphsrv")]
+fn graph_label(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Response {
+    let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
+    match crate::graphlabel::submit(&c, req.body, st) {
+        Ok(s) => json(scratch, |w| {
+            use core::fmt::Write;
+            let _ = write!(w, "{{\"ok\":true,\"kind\":\"{}\",\"target\":\"{}\",\"epoch\":{},\"sequence\":{},\"epoch_kept\":{},\"kept\":\"until restart\"}}",
+                s.kind, s.id, crate::graphlabel::epoch(), s.seq, crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT);
+        }),
+        Err(why) => json(scratch, |w| {
+            w.raw("{\"ok\":false,\"refused\":");
+            w.string(why);
+            w.raw("}");
+        })
+        .with_status(match why {
+            "origin" | "csrf" | "no owner session" => 403,
+            "unknown target" => 404,
+            "the graph server is not available" => 503,
+            _ => 400,
+        }),
+    }
 }
