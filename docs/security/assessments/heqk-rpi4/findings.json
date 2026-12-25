@@ -1,0 +1,433 @@
+{
+  "schema": "heqk-rpi4-findings/1",
+  "assessment": "heqk-rpi4",
+  "commit": "8aa47b83f4fbbe1812d77be42665b62bdc4f35dd",
+  "updated": "2026-12-24",
+  "findings": [
+    {
+      "id": "HQ-RPI4-F01",
+      "title": "HBoot EL2 mailbox proxy checks only the first property tag",
+      "class": "confirmed_vulnerability_source",
+      "severity": "High",
+      "confidence": "Confirmed (source); exploit on metal is a hypothesis",
+      "component": "hboot (EL2) — VideoCore mailbox proxy behind hvc #2",
+      "locations": [
+        "os/kernel/hboot/src/mailbox.rs:161-202 hboot_hvc_mbox",
+        "os/kernel/hboot/src/main.rs:422-445 (the tamper-proof claim that rests on this proxy)"
+      ],
+      "impact": "Code running at EL1 can append a second tag after an allowed first tag. GET_USER_OTP would read the device OTP secret and so let it rebuild the SRK and AK, undoing SEC-2. SET_USER_OTP would permanently burn OTP (raising the SVN floor or bricking the unit). A second SET_RTC_REG tag bypasses the register-0 guard and reaches the PMIC charger register. The tag is also read from EL1 memory before the firmware reads that buffer again (a double fetch), so with the smp feature in shipping another core can change it in between.",
+      "preconditions": "Attacker already has code execution at EL1 (a kernel compromise). Not reachable from the network alone.",
+      "reproduction": "Source: the allowlist test reads only word 2 (pa+8), then transact_at(pa, n) passes the whole buffer of n <= 48 words to the firmware, which walks the tag chain until the end tag. Metal check (not run; needs operator approval and a debug kernel; read-only tags only, never SET_USER_OTP): send a two-tag buffer [GET_CLOCK_RATE, GET_USER_OTP block 1] through hvc #2 and compare with the AK public key HBoot reports. QEMU does not model the VC mailbox.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "Every tag in the buffer is checked against the allowlist, with per-tag argument checks, on a copy EL1 cannot change.",
+      "observed": "Only the first tag is checked, on memory EL1 can still change.",
+      "remediation": "Copy the request into an EL2-private buffer; walk every tag with each size bounded by n and require the end tag; require each tag to be allowlisted with its argument checks (RTC register 0); run the transaction on the copy; copy the response back. This changes HBoot's pinned bytes, so it ships by reflash (operator decision).",
+      "regression_test": "Host unit test of the tag walker: a single allowed tag passes; allowed+OTP, allowed+SET_USER_OTP, allowed+SET_RTC_REG(reg 2), a missing end tag, and an oversized size field are each refused. A metal self-test with a two-tag read-only buffer expects refusal code 2.",
+      "priority": "P0",
+      "reported_to_kernel_session": "2026-12-24",
+      "fix_pr": "#2878 (merged as c8e819f9c)",
+      "status": "Merged 2026-12-25; HBoot pin changed; CM5 check of the new boot loader still owed"
+    },
+    {
+      "id": "HQ-RPI4-F02",
+      "title": "Seal keys are not bound to the boot measurement against other signed kernels",
+      "class": "design_weakness",
+      "severity": "Medium",
+      "confidence": "Confirmed (source)",
+      "component": "hboot SealHandoff + kernel seal.rs",
+      "locations": [
+        "os/kernel/hboot/src/main.rs:430-445 (raw SRK handed to EL1)",
+        "os/kernel/hboot/src/ak_derive.rs:164",
+        "os/kernel/kernel/src/seal.rs:104-110 (policy digest used only as the HKDF salt)",
+        "os/build/make-cm5-heqk-image.sh:35, os/build/make-cm5-heqk-disk.sh:43, os/kernel/cm5-boot/mkimage-hboot.sh:14 (SVN 1 by default)",
+        "os/kernel/kernel/src/otaimg.rs:116 (OTA accepts svn >= running)"
+      ],
+      "impact": "Any kernel signed with the boot key, including an older build at the same SVN, receives the same raw SRK and can derive every seal key, because PCR values are public. Sealed evidence and config are bound to the device, not to the measured kernel. This contradicts the DICE claim in os/kernel/SEALED_STORAGE.md.",
+      "preconditions": "Booting a different signed kernel on the device: physical access (SEC-3 leaves the first stage unsigned), a compromised kernel rewriting tryboot, or an OTA at the same SVN.",
+      "reproduction": "Source trace: the SealHandoff carries srk unchanged; SealKey::derive = HKDF-Extract(salt = policy_digest, ikm = srk). Metal check (not run): seal under build A, boot an older signed build B, unseal.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "The seal root differs for every measured kernel (DICE CDI = KDF(device secret, measurement)), and SVN advances per release.",
+      "observed": "One SRK for every signed kernel; SVN 1 everywhere.",
+      "remediation": "HBoot derives CDI = HKDF(OTP-SRK, PCR1) and hands over only the CDI; the kernel seals under the CDI. Advance the SVN per release and use the OTP thermometer floor. This changes HBoot bytes, so it ships by reflash. Plan a migration for existing sealed blobs.",
+      "regression_test": "QEMU: two kernels with different measurements derive different seal keys; a blob sealed by one fails to unseal under the other.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F03",
+      "title": "IPv6 forwarding skips device policy, SOAR isolation and holds",
+      "class": "confirmed_vulnerability_source",
+      "severity": "High",
+      "confidence": "Confirmed (source); metal check pending",
+      "component": "AP forwarding: apcore::client6 / ip6lan::on_lan",
+      "locations": [
+        "os/kernel/kernel/src/apcore.rs:1453-1564 client6 (no devpolicy::check for internet-bound traffic)",
+        "os/kernel/kernel/src/apcore.rs:359-379 forward4 (the IPv4 path does check holds and devpolicy)",
+        "os/kernel/kernel/src/devpolicy.rs:189-197 check (folds in actions::isolated)",
+        "os/kernel/kernel/src/actions.rs:183 ip_held (IPv4 addresses only)"
+      ],
+      "impact": "A device under DEVICES.TXT quarantine or lan_only, or one isolated by an owner or SOAR action, keeps full IPv6 internet access wherever the WAN delegates an IPv6 prefix. Containment works only on IPv4.",
+      "preconditions": "The WAN provides IPv6 prefix delegation (the bench does, through NAT66; many ISPs do) and the device uses IPv6.",
+      "reproduction": "Source: client6 never calls devpolicy::check(_, Dest::Internet) or a MAC-keyed isolation check; the P-apcore self-test case 8 (apcore.rs:2247-2251) covers only IPv4. Planned QEMU test: quarantine a MAC, send an IPv6 TCP SYN from it to a WAN address, and expect it dropped. Planned metal test (after REL-06, with operator approval): isolate the Pi 4's MAC through Mission Control, then curl -6 to the bench test server.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "Quarantine, isolation and lan_only apply equally to IPv4 and IPv6.",
+      "observed": "They apply only to IPv4 forwarding.",
+      "remediation": "In client6, before WAN forwarding, call devpolicy::check(smac, Dest::Internet), treating DNS to the AP and ICMPv6 ND/RS as Infra. Add a v6 row to P-apcore and to the separation matrix.",
+      "regression_test": "P-apcore v6 case: a quarantined MAC gets no IPv6 internet; a full-policy MAC passes; ND still works.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24",
+      "fix_pr": "#2874 (merged as 4f02787db)",
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified"
+    },
+    {
+      "id": "HQ-RPI4-F04",
+      "title": "A quarantined device keeps UDP/53 to any destination",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Medium",
+      "confidence": "Confirmed (source)",
+      "component": "apcore::forward4 device-policy classification + Shield",
+      "locations": [
+        "os/kernel/kernel/src/apcore.rs:369-373 (any UDP dport 53 counts as Dest::Infra, whatever the destination)",
+        "os/kernel/kernel/src/devpolicy.rs:104 allows (Infra is allowed in every policy)",
+        "os/kernel/kernel/src/shield.rs:896-903 (unparsable UDP/53 passes; it is only counted)"
+      ],
+      "impact": "An isolated or quarantined device can still exchange arbitrary UDP payloads with any internet host on port 53, a ready channel for C2 or exfiltration. It can also send well-formed queries to a resolver of its choice.",
+      "preconditions": "The device is quarantined or isolated; it has, or is controlled by, malware that uses port 53.",
+      "reproduction": "Source trace as above. Planned QEMU test: a quarantined MAC sends a non-DNS UDP payload to 203.0.113.1:53 and expects a drop. Planned metal test after REL-06 with approval.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "A quarantined device reaches only the AP's own DHCP/DNS service.",
+      "observed": "It reaches any host on UDP/53.",
+      "remediation": "For Quarantine or isolated devices, count DNS as Infra only when the destination is the AP address (or force-redirect it to the AP resolver), and drop unparsable UDP/53 from those devices. Make the actionapi self-test (actionapi.rs:261) assert that DNS works to the AP and not to an arbitrary host.",
+      "regression_test": "Self-test: an isolated MAC's DNS to the AP passes; DNS and raw UDP/53 to an outside host are dropped.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24",
+      "fix_pr": "#2874 (merged as 4f02787db)",
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified"
+    },
+    {
+      "id": "HQ-RPI4-F05",
+      "title": "NAT mapping hash can be flooded by one LAN client (unkeyed hash, linear probing)",
+      "class": "design_weakness",
+      "severity": "Medium",
+      "confidence": "Strong indication (mechanism proven by an offline model; CPU cost unmeasured)",
+      "component": "arch-aarch64 nat.rs mapping index",
+      "locations": [
+        "os/kernel/arch-aarch64/src/nat.rs:121-130 hkey",
+        "os/kernel/arch-aarch64/src/nat.rs:133-148 index_find",
+        "os/kernel/arch-aarch64/src/nat.rs:150-157 index_insert",
+        "os/kernel/arch-aarch64/src/nat.rs:236-295 lookup_or_alloc (no per-client quota)"
+      ],
+      "impact": "One client picks source ports that hash into a narrow band and builds a single probe run of up to 4,096 entries. Every lookup that lands there, its own and other clients', then walks up to 4,096 entries on core 0, which degrades forwarding for everyone. Without a per-client quota it can also evict other clients' mappings.",
+      "preconditions": "A LAN or Wi-Fi client able to open about 4,096 mappings over a few minutes, within the new-connection caps.",
+      "reproduction": "Offline model of the exact hkey for one client address (evidence sa01): 7,867 (tcp/udp, port) keys hash into buckets [0,512); inserting 4,096 of them gives one contiguous run of 4,096, against a longest run of 24 for uniform keys. Planned: host unit test of probe length; QEMU/metal CPU vs pps with the crafted flow set (after REL-06, with approval).",
+      "evidence": [
+        "sa01-nat-cluster.txt",
+        "nat_cluster.py sha256 1623cc2acd6823399c9b1537e7c3d82acd90fae344cc1e9ea27e377520f37a1e"
+      ],
+      "expected": "Lookup cost stays O(1) whatever source ports a client chooses.",
+      "observed": "A client controls bucket placement (model).",
+      "remediation": "Keyed hash with a per-boot TRNG key; cap the probe length; per-client mapping quota.",
+      "regression_test": "Unit test: the computed adversarial key set yields a longest run below a fixed bound with the keyed hash; a per-client quota refuses the 129th (or chosen) mapping.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F06",
+      "title": "The global login-failure budget locks out the owner",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Low",
+      "confidence": "Confirmed (host unit test of the unchanged mcauth.rs login code: after 60 wrong tokens from 12 other addresses in one minute, the owner's correct token is refused with Throttled; it works again one window later). QEMU/metal not run.",
+      "component": "Mission Control auth (mcauth.rs)",
+      "locations": [
+        "os/kernel/kernel/src/mcauth.rs:162-185 login_from",
+        "os/kernel/kernel/src/mcserve.rs:1056-1060 peer_v4 (IPv6 peers become 0.0.0.0)"
+      ],
+      "impact": "Twelve source addresses with five wrong tokens each per minute exhaust GLOBAL_LOGIN_FAILS (60). After that, the owner's correct token is refused as Throttled, because the global gate runs before the token is verified.",
+      "preconditions": "Mission Control reachable (management VLAN, or Wi-Fi in setup mode) from several source addresses.",
+      "reproduction": "Source trace. Planned QEMU mc-e2e: 60 failures from 12 source addresses, then an owner login, expecting success.",
+      "evidence": [
+        "source analysis at 8aa47b83f",
+        "sa04-f06-hosttest.rs / sa04-f06-hosttest.txt"
+      ],
+      "expected": "Hostile sources throttle only themselves (as the comment at :160 says).",
+      "observed": "The owner is throttled too.",
+      "remediation": "Verify a correct token before applying the global gate (still constant time and still counted), or exempt the configured management source; account per MAC or per /24.",
+      "regression_test": "mcauth unit test: global budget exhausted by other sources, owner token still accepted; wrong tokens still throttled.",
+      "priority": "P2",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F07",
+      "title": "No reboot-loop limiter for panics and kernel faults",
+      "class": "design_weakness",
+      "severity": "Low",
+      "confidence": "Confirmed (source)",
+      "component": "crash handling / reset policy",
+      "locations": [
+        "os/kernel/kernel/src/rtwdog.rs:204-206 (backoff only for crash kind 3)",
+        "os/kernel/arch-aarch64/src/lib.rs:254-274 on_panic",
+        "os/kernel/arch-aarch64/src/exception.rs:40-44"
+      ],
+      "impact": "Any future packet-reachable panic or fault becomes a remotely repeatable reboot loop of about a minute each, into the same committed slot. No such panic was found in this review.",
+      "preconditions": "A reachable panic or fault (none known).",
+      "reproduction": "Source trace.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "Repeated crashes within a short window lead to a degraded safe mode or slot fallback, not an endless loop.",
+      "observed": "Unbounded resets for kinds 1 and 2.",
+      "remediation": "Count consecutive kind 1/2 crashes in the crash record; after K within N minutes stay up in a degraded mode (detection only) or fall back to the other slot, and report it.",
+      "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
+      "priority": "P2",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F08",
+      "title": "Mission Control TCP sequence numbers and DNS/DHCP IDs are predictable (smoltcp sPCG32 state recoverable)",
+      "class": "confirmed_vulnerability_offline",
+      "severity": "Low",
+      "confidence": "Confirmed (offline model of the exact upstream algorithm); not yet shown from device captures",
+      "component": "smoltcp 0.13.1 Rand used by the Mission Control node",
+      "locations": [
+        "smoltcp-0.13.1/src/rand.rs (sPCG32, 64-bit state, output = top ~32 bits)",
+        "smoltcp-0.13.1/src/socket/tcp.rs:1060 (ISN = raw rand_u32)",
+        "smoltcp-0.13.1/src/socket/dns.rs:300-301",
+        "smoltcp-0.13.1/src/socket/dhcpv4.rs:555",
+        "os/kernel/kernel/src/mcserve.rs:340 (seeded once from the TRNG)"
+      ],
+      "impact": "Anyone who can obtain two SYN-ACKs from Mission Control can recover the generator state in seconds and predict later sequence numbers, DNS transaction IDs and source ports, and DHCP xids of the Mission Control stack. That enables blind TCP spoofing or reset injection against Mission Control connections and poisoning of the node's own DNS lookups. TLS still protects session content.",
+      "preconditions": "Network reach to Mission Control (management VLAN, or Wi-Fi in setup mode) to elicit SYN-ACKs; for spoofing, a position to send packets with a forged source.",
+      "reproduction": "evidence sa02: random 64-bit seed, two outputs 1 or 3 draws apart, brute force over 2^32 states in 10-16 s on one core leaves 2-3 candidates including the true state; the next output is predicted correctly. Planned: repeat from two real SYN-ACKs captured in QEMU.",
+      "evidence": [
+        "sa02-pcg-recover.txt",
+        "pcg_recover.c sha256 de385895f704d070e7417a66bc0f0b5d2a0376397912b3dd2dc110562ea65a81"
+      ],
+      "expected": "ISNs and protocol IDs are unpredictable to an observer (RFC 6528 style).",
+      "observed": "Recoverable from two observations.",
+      "remediation": "Do not rely on smoltcp's Rand for security values: patch or wrap it so each draw comes from RNG200 or a ChaCha-based CSPRNG keyed from RNG200, or reseed per connection; for TCP, use an RFC 6528 ISN (keyed hash of the 4-tuple plus a clock). Consider offering the fix upstream.",
+      "regression_test": "Host test: two consecutive ISNs from the node's generator do not let the model above recover the state (candidate set empty or astronomically large).",
+      "priority": "P2",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F09",
+      "title": "Rule 126 misses a blocked name whose SNI exceeds 64 characters",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Medium",
+      "confidence": "Confirmed (source); metal check pending",
+      "component": "tlshello SNI extraction + ja4 rule 126 + Shield suffix matching",
+      "locations": [
+        "os/kernel/kernel/src/tlshello.rs:148-166 (SNI copied from the start, capped at 64 after filtering)",
+        "os/kernel/kernel/src/tlshello.rs:197 (truncated covers only ciphers/extensions/sigalgs)",
+        "os/kernel/kernel/src/ja4.rs:248-256 (block decision on the cut SNI)",
+        "os/kernel/kernel/src/shield.rs:722-760 (suffix matching)"
+      ],
+      "impact": "A device that bypasses Shield's DNS (DoH or a hard-coded address), the very case rule 126 exists for, reaches a Shield-blocked destination by using a name whose first label is long enough to push the blocked suffix past 64 characters, e.g. <63-char label>.blocked.example under a wildcard certificate.",
+      "preconditions": "The device has Shield on; the destination answers a long name (wildcard certificate or catch-all SNI routing).",
+      "reproduction": "Source trace. Planned host test: client_hello() on a hello whose SNI is a 63-character label + a blocked suffix, then shield::decide on the result is not Blocked. Planned metal test (Stage C, AC-4) after REL-06.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "A name that cannot be judged completely is treated as unknown (observe) or blocked by policy, never silently judged on its prefix.",
+      "observed": "The prefix is judged as if it were the full name.",
+      "remediation": "Keep the SNI's tail instead of its head (suffix matching needs the end), or store up to 253 bytes; flag SNI truncation and, for Shield-on devices, judge a truncated SNI on its retained suffix. Reject, do not silently drop, characters outside the hostname alphabet.",
+      "regression_test": "tlshello unit test: a 63-char label + blocked suffix gives Blocked; the KAT still passes.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F10",
+      "title": "Shield fails open on crafted DNS: fragmented UDP queries and split or pipelined TCP queries",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Low",
+      "confidence": "Confirmed (source); resolver acceptance assumed from RFC behaviour, not tested",
+      "component": "Shield client-frame inspection (shield.rs)",
+      "locations": [
+        "os/kernel/kernel/src/shield.rs:880-882 (non-first fragments pass)",
+        "os/kernel/kernel/src/shield.rs:893-899 (a first fragment's UDP length exceeds the packet: counted unparsable, passes)",
+        "os/kernel/kernel/src/shield.rs:936-956 (TCP/53: only the start of each segment is parsed; a length-only segment passes)"
+      ],
+      "impact": "A client that deliberately crafts its queries resolves Shield-blocked names through a normal resolver: by IP-fragmenting a UDP query, by splitting the TCP length prefix from the query, or by pipelining a second query in one TCP segment (RFC 7766). This matters most when encrypted DNS is blocked, because these paths are then what remains. Malformed forms that resolvers reject (compression pointer in the question, QDCOUNT != 1, other opcodes) are not a practical bypass.",
+      "preconditions": "A client that crafts DNS deliberately (malware or an evasion tool); Shield on for that device.",
+      "reproduction": "Source trace. Planned Stage C (AC-5): a fragmented UDP query and a split-prefix TCP query for a blocked test name from the Pi 4, after REL-06.",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "Queries Shield cannot judge are refused for Shield-on devices (or at least recorded), not forwarded.",
+      "observed": "They are forwarded and only counted.",
+      "remediation": "For Shield-on devices: drop or reassemble fragmented UDP/53; for TCP/53, keep a small per-connection buffer to reassemble the length-prefixed stream (or refuse TCP/53 except to the AP and inspect there); walk pipelined messages in a segment.",
+      "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
+      "priority": "P2",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-F11",
+      "title": "A wired LAN host can take over a Wi-Fi station's identity (shared lease table, no port ownership check in shipping)",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Medium",
+      "confidence": "Confirmed (source); metal check pending (needs a wired host on eth1)",
+      "component": "eth1 ingress + DHCP lease binding + NAT mapping",
+      "locations": [
+        "os/kernel/kernel/src/main.rs:5993-5997 (wired_ok is just n >= 14 without lanbridge; audit F5 guard is lanbridge-only)",
+        "os/kernel/arch-aarch64/src/dhcpd.rs:162-165 binding_ok (keyed on MAC only)",
+        "os/kernel/arch-aarch64/src/dhcpd.rs:202-208 chaddr_ok (compares with the attacker-controlled source MAC)",
+        "os/kernel/arch-aarch64/src/nat.rs:238-243 (lookup rewrites in_mac/in_if)",
+        "tools/ci/shipping-features.txt (eth1-rx-ack shipping, lanbridge not)"
+      ],
+      "impact": "A compromised wired device spoofs an associated station's MAC and IP. Its traffic passes the lease binding and is attributed to the victim (alerts, devpolicy). Sending on the victim's (proto, ip, port) moves the NAT mapping's interface, so the victim's return traffic goes to the wire. A forged DHCPRELEASE drops the victim's lease. (Correction 2026-12-24: quarantine escape is NOT unique to this path. Policy is MAC-keyed and unlisted MACs default to full, so any quarantined device, wired or Wi-Fi, can escape by changing its MAC; that is an inherent limit of MAC-keyed quarantine, recorded below as a design note.)",
+      "preconditions": "A device on the wired LAN port (eth1) under attacker control, e.g. a compromised TV or IoT box.",
+      "reproduction": "Source trace. Planned QEMU: frames on the eth1 path with a Wi-Fi lease's MAC/IP; check binding, NAT in_if and attribution. Metal needs a wired host on eth1 (not available from the Pi 4 over Wi-Fi).",
+      "evidence": [
+        "source analysis at 8aa47b83f"
+      ],
+      "expected": "A MAC learned on the radio is not accepted from the wire (the audit F5 behaviour), in every shipping build.",
+      "observed": "The guard exists only behind the bench lanbridge feature.",
+      "remediation": "Apply the F5 port-ownership check (lanport::heard_wired with the associated-station list) on eth1 whenever eth1 is live, not only with lanbridge; record the ingress port in the lease and refuse a binding from the other port; do not let a lookup move a NAT mapping to another interface without that check.",
+      "regression_test": "Self-test: a wired frame carrying an associated station's MAC/IP is refused and counted; the station's NAT mapping keeps its interface; DHCPRELEASE from the wire for a radio lease is ignored.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "fix_pr": "#2875 (merged as 44b3b9e67)"
+    },
+    {
+      "id": "HQ-RPI4-F12",
+      "title": "A Wi-Fi station can redirect the Mission Control node's traffic for another station by forged ARP",
+      "severity": "Low",
+      "priority": "P2",
+      "confidence": "Confirmed: source path plus a host test of smoltcp 0.13.1 (one ARP request with a forged sender IP replaces the cache entry; nine from other IPs evict a real one). Not run on QEMU or metal.",
+      "affected": [
+        "os/kernel/kernel/src/main.rs:5709-5713",
+        "smoltcp 0.13.1 process_arp"
+      ],
+      "commit": "8aa47b83f4fbbe1812d77be42665b62bdc4f35dd",
+      "build_features": "shipping (apmc includes mcserve)",
+      "description": "Every station ARP frame addressed to the AP's IP goes to the Mission Control smoltcp node with no check that the sender IP is the sender MAC's lease. smoltcp updates its neighbour cache from any ARP request for its own address.",
+      "impact": "A station holding the network key can make the node send another station's Mission Control replies to itself. While the TLS host is ready (the normal case) it receives only https redirects and TLS ciphertext, so the victim loses Mission Control access. In the fallback without TLS (plain HTTP) a login response with its session cookie would go to the attacker.",
+      "repro": "Host: sa05-h05-smoltcp-arp.rs (node at <target-lan-ip>; victim ARP, then a forged ARP with the victim's IP and attacker MAC; next node frame goes to the attacker). Live (stage C, needs approval): from a test station send one ARP request for the AP's IP with a test station's leased IP as sender; observe Mission Control on that test station.",
+      "remediation": "Hand an ARP frame to the node only if its sender IP is the lease of its sender MAC (dh lease table); also require the Ethernet source to equal the ARP sender MAC.",
+      "regression_test": "A P-row: forged-sender ARP to the AP's address does not change the node's neighbour entry; a genuine one does.",
+      "status": "Reported to the kernel session 2026-12-25"
+    },
+    {
+      "id": "HQ-RPI4-F13",
+      "title": "Blank-OTP units sign attestation with a shared software key whose private half is in the public source",
+      "severity": "Low",
+      "priority": "P2",
+      "confidence": "Confirmed in source (key material deliberately not reproduced here). Verifier behaviour: no off-device check refusing the software key found in the repo.",
+      "affected": [
+        "os/kernel/hboot/src/attest_keys.rs (software AK, generated by heqk-sign akgen)",
+        "os/kernel/hboot/src/ak_derive.rs:116-129,211-218 (fallback when customer OTP is blank or low-entropy)",
+        "os/kernel/boot-abi/src/lib.rs:150 (ak_hw_bound)"
+      ],
+      "commit": "8aa47b83f4fbbe1812d77be42665b62bdc4f35dd",
+      "build_features": "shipping hboot (without otp-provision)",
+      "description": "When customer OTP is blank (or a partial burn), HBoot signs the boot quote and the ephemeral-key certificate with the software AK compiled into HBoot. Every such unit shares that key, and its private half is in the public repository. HBoot reports ak_hw_bound=0, which is honest, but nothing found in the repo makes a verifier refuse it.",
+      "impact": "Anyone can mint a boot quote or ephemeral-key certificate that verifies as coming from any blank-OTP unit. A verifier that pins (TOFU) the software AK public key gains no device assurance and can be impersonated. Related known gaps: V4 (unsigned first stage, attestation is TOFU) and V5 (AK not measurement-bound) in os/kernel/HEQK_REMEDIATION_PLAN.md.",
+      "repro": "Source review only: read ak_derive.rs provision_and_derive() for the blank-OTP branch and attest_keys.rs for where the software AK comes from. No key extraction is needed or done.",
+      "remediation": "Verifiers (enrollment responder, Mission Control attestation view, control plane) treat ak_hw_bound=0 or the known software AK public key as 'not attested' and never pin it. Preferably stop embedding a shared private key: on blank OTP, sign with a per-boot random key and label it unattested, so a third party cannot forge quotes offline. Show 'attestation: none (OTP not provisioned)' in the UI.",
+      "regression_test": "A verifier test that a quote under the software AK public key is classified unattested; a host test that no HBoot build without otp-provision embeds a private AK.",
+      "status": "Accepted as Low by the kernel session; HBoot change, waits for the operator with F-02"
+    }
+  ],
+  "open_hypotheses_reported": [
+    {
+      "id": "HQ-RPI4-H07",
+      "title": "Excursion syscalls are not filtered (SYS_TASK_EXIT from a resident server)",
+      "confidence": "Hypothesis (code path confirmed, consequence unproven)",
+      "locations": [
+        "os/kernel/kernel/src/main.rs:15444-15453",
+        "os/kernel/kernel/src/main.rs:15581-15671"
+      ],
+      "question": "Can a compromised EL0 excursion server (e.g. el0-tlshost) corrupt the kernel's tid-0 scheduler state through p12_task_exit?",
+      "validation": "QEMU: an EL0 fixture issues SYS_TASK_EXIT inside a bounded excursion; check scheduler state and the next excursion.",
+      "reported_to_kernel_session": "2026-12-24"
+    },
+    {
+      "id": "HQ-RPI4-H10",
+      "title": "Rule 126 never sees the SNI when a ClientHello spans two TCP segments",
+      "confidence": "Strong indication (synthetic model: SNI outside the first 1460-byte segment in about 43-47% of Chrome-like post-quantum ClientHello orders); real-browser confirmation pending",
+      "locations": [
+        "os/kernel/kernel/src/packet.rs (one segment per call to ja4::observe_dev)",
+        "os/kernel/kernel/src/tlshello.rs:137-142 (the extension walk stops at the segment end)"
+      ],
+      "question": "Post-quantum ClientHellos (X25519MLKEM768 key share of about 1.2 KB) exceed the 1460-byte MSS, and browsers randomize extension order, so the SNI extension often lands in the second segment, which is never parsed. What share of real browser connections escape rule 126 this way?",
+      "validation": "Host test replaying recorded browser ClientHellos (Chrome, Firefox, Safari) segmented at MSS 1460; count hellos where the SNI is missed.",
+      "reported_to_kernel_session": "2026-12-24",
+      "evidence": [
+        "sa03-h10-model.txt",
+        "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
+      ]
+    },
+    {
+      "id": "HQ-RPI4-H07b",
+      "title": "Scheduler and capability syscalls are not refused during a bounded EL0 excursion",
+      "detail": "handle_lower_sync (main.rs:15443-15528) serves SYS_TASK_EXIT, SYS_WAIT, SYS_CALL, SYS_EP_RECV and the cap syscalls for an excursion as for the current scheduler thread. On CM5 (cooperative) that is the boot thread: SYS_TASK_EXIT marks it dead, clears its restart record and CSpace, and on_tick falls back to slot 0, so control likely returns to the excursion with kernel state changed. Only code inside a signed EL0 service can issue it (for example after a bug in the TLS host).",
+      "confidence": "Hypothesis from source; QEMU row needed",
+      "suggested_fix": "While an excursion is active (EXC_WD_ACTIVE), allow only SYS_EXIT_USER and the excursion ABI; refuse the rest with an error and count them."
+    }
+  ],
+  "pending_hypotheses": [
+    "H2 boot trust root is the dev key pair; release gate is an env var and mkimage-hboot.sh bypasses it",
+    "H3 anti-rollback ineffective between releases (SVN 1 everywhere) — folded into F02 evidence; separate finding pending",
+    "H5 software attestation key public on blank-OTP units",
+    "H7 cntpct-derived DHCP xid on WAN/mgmt; unauthenticated SNTP",
+    "H8 plaintext :80 login when TLS is unavailable",
+    "H9 config anchor record unauthenticated; floor reset on double corruption",
+    "H11 replayed Noise msg1 evicts sessions",
+    "H12 PSKs compiled into images; zero pseudonym key on blank-OTP units"
+  ],
+  "design_notes": [
+    {
+      "id": "HQ-RPI4-D01",
+      "title": "MAC-keyed quarantine is evadable by changing MAC",
+      "detail": "devpolicy is keyed on MAC and unlisted MACs get the full policy (os/kernel/kernel/src/devpolicy.rs:10), so a quarantined device that changes its MAC (wired, or Wi-Fi with the network key) gets a fresh lease with full access. Possible control: an owner option that starts new devices as lan_only or quarantine until approved (allowlist mode).",
+      "reported_to_kernel_session": "2026-12-24"
+    }
+  ],
+  "informational": [
+    {
+      "id": "HQ-RPI4-I01",
+      "from": "trust-chain H2",
+      "title": "The dev-key release check lives only in the factory script",
+      "detail": "make-cm5-heqk-image.sh runs heqk-boot-key-check.sh (a release signed with a dev-fingerprint key is FATAL); the low-level os/kernel/cm5-boot/mkimage-hboot.sh signs with any KEYDIR and has no such check. Only a process risk if someone builds a release by hand. Suggested: call the check from mkimage-hboot.sh too, or refuse to run it outside the factory unless a debug flag is set."
+    },
+    {
+      "id": "HQ-RPI4-I02",
+      "from": "trust-chain H8",
+      "title": "Plain HTTP serves Mission Control only while the TLS host is not ready",
+      "detail": "mcserve.rs:960 answers every plain request with an https redirect when https_ready(); the model upload path refuses plain (:1535). Plaintext login exists only in the no-TLS fallback (relevant to F-12)."
+    },
+    {
+      "id": "HQ-RPI4-I03",
+      "from": "trust-chain H12",
+      "title": "The factory refuses a bench AP key but not a build-time uplink key",
+      "detail": "make-cm5-heqk-disk.sh:40-41 is FATAL on HEQK_AP_PSK without HEQK_ALLOW_BENCH_PSK; HEQK_JOIN_SSID/HEQK_JOIN_PSK (main.rs:38, :6793, compiled in as plain bytes) have no matching guard. Suggested: the same refusal for HEQK_JOIN_PSK."
+    },
+    {
+      "id": "HQ-RPI4-I04",
+      "from": "trust-chain H7",
+      "title": "Time sync is nonce-checked but not authenticated; management DHCP xid comes from cntpct",
+      "detail": "wanntp accepts only a reply from the server asked, from port 123, echoing a 64-bit nonce from rng200::next_word_strict (main.rs:6587), with stratum and build-era floor checks. Only an on-path attacker can set the clock (no NTS). uplink.rs:185/:595 derive DHCP xids from cntpct; DHCP is broadcast, so an attacker able to answer can see the xid anyway."
+    },
+    {
+      "id": "HQ-RPI4-I05",
+      "from": "trust-chain H9",
+      "title": "Anchor record is checksummed, not MAC'd",
+      "detail": "anchor.rs stores HQANCH2 with a sha256 only. Rewriting it (new pinned key, lower floors) needs physical eMMC access, which the design treats as the owner's action. Owner-key rotation requires a strictly increasing generation, so a replayed rotation is refused. Optional hardening: an HMAC under a key derived from the SRK when one exists, so a card edit without the SRK fails closed."
+    },
+    {
+      "id": "HQ-RPI4-I06",
+      "from": "trust-chain H11",
+      "title": "Noise IK message-1 replay is a responder-side concern, outside the device",
+      "detail": "The device is always the initiator; replay of msg1 matters to the off-device control-plane responder. The in-repo responder-sim refuses record replays (AntiReplayRx). The production responder should take no state-changing action before the handshake completes, or use a timestamp like WireGuard's."
+    }
+  ]
+}
