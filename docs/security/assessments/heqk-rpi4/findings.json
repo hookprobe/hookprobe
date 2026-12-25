@@ -55,7 +55,8 @@
       "remediation": "HBoot derives CDI = HKDF(OTP-SRK, PCR1) and hands over only the CDI; the kernel seals under the CDI. Advance the SVN per release and use the OTP thermometer floor. This changes HBoot bytes, so it ships by reflash. Plan a migration for existing sealed blobs.",
       "regression_test": "QEMU: two kernels with different measurements derive different seal keys; a blob sealed by one fails to unseal under the other.",
       "priority": "P1",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Waiting for the operator (HBoot change, with F-13)"
     },
     {
       "id": "HQ-RPI4-F03",
@@ -137,7 +138,8 @@
       "remediation": "Keyed hash with a per-boot TRNG key; cap the probe length; per-client mapping quota.",
       "regression_test": "Unit test: the computed adversarial key set yields a longest run below a fixed bound with the keyed hash; a per-client quota refuses the 129th (or chosen) mapping.",
       "priority": "P1",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Open: in the kernel session's fix queue"
     },
     {
       "id": "HQ-RPI4-F06",
@@ -162,7 +164,8 @@
       "remediation": "Verify a correct token before applying the global gate (still constant time and still counted), or exempt the configured management source; account per MAC or per /24.",
       "regression_test": "mcauth unit test: global budget exhausted by other sources, owner token still accepted; wrong tokens still throttled.",
       "priority": "P2",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Waiting for the operator's choice of fix"
     },
     {
       "id": "HQ-RPI4-F07",
@@ -187,7 +190,8 @@
       "remediation": "Count consecutive kind 1/2 crashes in the crash record; after K within N minutes stay up in a degraded mode (detection only) or fall back to the other slot, and report it.",
       "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
       "priority": "P2",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Open: in the kernel session's fix queue"
     },
     {
       "id": "HQ-RPI4-F08",
@@ -215,7 +219,8 @@
       "remediation": "Do not rely on smoltcp's Rand for security values: patch or wrap it so each draw comes from RNG200 or a ChaCha-based CSPRNG keyed from RNG200, or reseed per connection; for TCP, use an RFC 6528 ISN (keyed hash of the 4-tuple plus a clock). Consider offering the fix upstream.",
       "regression_test": "Host test: two consecutive ISNs from the node's generator do not let the model above recover the state (candidate set empty or astronomically large).",
       "priority": "P2",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Open: in the kernel session's fix queue"
     },
     {
       "id": "HQ-RPI4-F09",
@@ -241,7 +246,8 @@
       "remediation": "Keep the SNI's tail instead of its head (suffix matching needs the end), or store up to 253 bytes; flag SNI truncation and, for Shield-on devices, judge a truncated SNI on its retained suffix. Reject, do not silently drop, characters outside the hostname alphabet.",
       "regression_test": "tlshello unit test: a 63-char label + blocked suffix gives Blocked; the KAT still passes.",
       "priority": "P1",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Open: in the kernel session's fix queue"
     },
     {
       "id": "HQ-RPI4-F10",
@@ -266,7 +272,8 @@
       "remediation": "For Shield-on devices: drop or reassemble fragmented UDP/53; for TCP/53, keep a small per-connection buffer to reassemble the length-prefixed stream (or refuse TCP/53 except to the AP and inspect there); walk pipelined messages in a segment.",
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Open: in the kernel session's fix queue"
     },
     {
       "id": "HQ-RPI4-F11",
@@ -314,7 +321,7 @@
       "repro": "Host: sa05-h05-smoltcp-arp.rs (node at <target-lan-ip>; victim ARP, then a forged ARP with the victim's IP and attacker MAC; next node frame goes to the attacker). Live (stage C, needs approval): from a test station send one ARP request for the AP's IP with a test station's leased IP as sender; observe Mission Control on that test station.",
       "remediation": "Hand an ARP frame to the node only if its sender IP is the lease of its sender MAC (dh lease table); also require the Ethernet source to equal the ARP sender MAC.",
       "regression_test": "A P-row: forged-sender ARP to the AP's address does not change the node's neighbour entry; a genuine one does.",
-      "status": "Reported to the kernel session 2026-12-25"
+      "status": "Open: in the kernel session's fix queue (accepted Low)"
     },
     {
       "id": "HQ-RPI4-F13",
