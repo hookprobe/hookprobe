@@ -139,6 +139,25 @@ impl LabelTab {
         ok
     }
 
+    /// Put back a record that was read from this table before a restart (`graphsrv::CMD_LABELS_LOAD`). The
+    /// same closed lists are checked as when it was first written, so a damaged or made-up saved record is
+    /// refused; a label and an outcome keep their own form. It is not counted as a relabel.
+    pub fn restore(&mut self, r: Rec) -> bool {
+        let ok = match r.what {
+            W_LABEL => Self::target_ok(r.tkind, r.target) && matches!(r.verdict, V_RIGHT | V_WRONG | V_UNSURE) && matches!(r.reason, R_OWN_DEVICE..=R_OTHER),
+            W_HELD | W_RETURNED | W_RESTORED => r.tkind == T_DETECTION && r.target != 0 && r.verdict == 0 && r.reason == 0,
+            _ => false,
+        };
+        if ok {
+            let before = self.replaced;
+            self.put(r);
+            self.replaced = before;
+        } else {
+            self.refused = self.refused.wrapping_add(1);
+        }
+        ok
+    }
+
     /// What became of an action on a detection. Written by the kernel. An outcome is never a label.
     pub fn outcome(&mut self, what: u8, target: u64, ts: u32) -> bool {
         let ok = matches!(what, W_HELD | W_RETURNED | W_RESTORED) && target != 0;
