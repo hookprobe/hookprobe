@@ -377,7 +377,12 @@ impl Heal {
             self.last_action = now;
             #[cfg(feature = "wifiheal-bench")]
             self.note(Action::BssBounce, Class::Freeze, s);
-            let _ = p.bounce();
+            // A bounce that does not bring the BSS back (the firmware's control path is dead as well) is not a recovery:
+            // the stations are gone and the queue drains, so the classifier would see "no station" and stop there, with
+            // the radio beaconing and nothing served (REL-06 run, 2026-12-24). The reload is owed at once.
+            if !p.bounce() {
+                self.pending = Some(Class::Freeze);
+            }
             self.settle(now);
             return Action::BssBounce;
         }
@@ -769,6 +774,7 @@ struct Mock {
     n: usize,
     probe: Probe,
     reload_ok: bool,
+    bounce_ok: bool,
     flags: [u32; 16],
     nrec: usize,
     recorded_class: u32,
@@ -776,7 +782,7 @@ struct Mock {
 
 impl Mock {
     fn new(probe: Probe) -> Mock {
-        Mock { log: [0; 160], at: [0; 160], n: 0, probe, reload_ok: true, flags: [0; 16], nrec: 0, recorded_class: 99 }
+        Mock { log: [0; 160], at: [0; 160], n: 0, probe, reload_ok: true, bounce_ok: true, flags: [0; 16], nrec: 0, recorded_class: 99 }
     }
     fn push(&mut self, c: u8) {
         if self.n < self.log.len() {
@@ -836,7 +842,7 @@ impl Port for Mock {
     }
     fn bounce(&mut self) -> bool {
         self.push(b'b');
-        true
+        self.bounce_ok
     }
     fn reload(&mut self) -> bool {
         self.push(b'L');
@@ -911,6 +917,20 @@ pub fn selftest() -> bool {
             && d.w[W_STATIONS] == 1 && d.w[W_COUNTS] >> 24 == 2);
     let once = h.step(&Sample { now_ms: 500_000, queued: 8, tx_seq: 40, tx_max: 40, rx_frames: 0, stations: 1, fw_halts: 9, bus_faults: 0 }, &mut m) == Action::None
         && m.count(b'R') == 1;
+    // 4b. the bounce does NOT bring the BSS back, the stations are gone and the queue is empty afterwards (what the
+    //     classifier alone reads as "no station"): the firmware reload follows on the next tick, once, and it is enough
+    let mut hb = Heal::from_boot(None, false);
+    let mut mb = Mock::new(Probe::Awake);
+    mb.bounce_ok = false;
+    run(&mut hb, &mut mb, 1_000, 200_000, &mut |t, s| {
+        if t > 11_000 {
+            s.stations = 0;
+            s.queued = 0;
+        }
+    });
+    let mut blt = [0u64; 4];
+    let failed_bounce = mb.count(b'b') == 1 && mb.times(b'L', &mut blt) == 1 && blt[0] > 11_000 && blt[0] < 12_000 && mb.count(b'R') + mb.count(b'D') == 0
+        && mb.first(b'b') < mb.first(b'L') && mb.recorded_class == Class::Freeze as u32;
     // 5. the boot after that reboot: the same failure within the window -> Degrade, Wi-Fi off, NO reset, ever
     let rec = Some((F_REBOOTED, h.last.map_or([0; WORDS], |d| d.w)));
     let mut h2 = Heal::from_boot(rec, false);
@@ -1004,13 +1024,13 @@ pub fn selftest() -> bool {
     let st = status().0.starts_with("degraded") && status().5;
     publish(&Heal::from_boot(None, false));
     let heap = crate::heap::used() == heap0;
-    let pass = congestion && nosta && sleep && ladder && diag && once && degrade && early && later && crash1 && crash2 && refill && bus_burst && bus_spread && bus_cascade && bus_steady && record && sta && st && heap;
+    let pass = congestion && nosta && sleep && ladder && failed_bounce && diag && once && degrade && early && later && crash1 && crash2 && refill && bus_burst && bus_spread && bus_cascade && bus_steady && record && sta && st && heap;
     // BENCH ONLY: the metal trigger reaches the real ladder ([P-wifiheal-bench], its own line)
     #[cfg(feature = "wifiheal-bench")]
     let pass = pass && bench_selftest();
     arch_aarch64::_print(format_args!(
-        " [P-wifiheal] {} — audit A7 Wi-Fi self-heal: congestion (completions advancing) no action={} no station no action={} power-save / gone station: kicks then no recovery={} freeze ladder kick 100ms/500ms -> bounce 10s -> reload 25s -> reload 85s (60s backoff) -> RebootOnce 100s={} diagnostics captured + recorded before every bounce / reload / reboot={} at most one reboot={} post-reboot recurrence -> Degrade, no reset, halts ignored={} early self-heal counts as rebooted={} new incident after the window={} firmware halt -> reload at once, backoff, failed reload retried, then reboot={}/{} budget refill after 1 h={} 3 bus-server faults in 60 s -> one reload={} the same 3 spread over 80 s -> none={} a 4-fault cascade in 1.5 s = one episode, no reload={} steady faults every 1 s escalate (R8)={} record taken once, torn = none={} stations={} status={} heap growth 0={}\n",
-        if pass { "PASS" } else { "FAIL" }, congestion, nosta, sleep, ladder, diag, once, degrade, early, later, crash1, crash2, refill, bus_burst, bus_spread, bus_cascade, bus_steady, record, sta, st, heap
+        " [P-wifiheal] {} — audit A7 Wi-Fi self-heal: congestion (completions advancing) no action={} no station no action={} power-save / gone station: kicks then no recovery={} freeze ladder kick 100ms/500ms -> bounce 10s -> reload 25s -> reload 85s (60s backoff) -> RebootOnce 100s={} a bounce that leaves the BSS down -> reload at once={} diagnostics captured + recorded before every bounce / reload / reboot={} at most one reboot={} post-reboot recurrence -> Degrade, no reset, halts ignored={} early self-heal counts as rebooted={} new incident after the window={} firmware halt -> reload at once, backoff, failed reload retried, then reboot={}/{} budget refill after 1 h={} 3 bus-server faults in 60 s -> one reload={} the same 3 spread over 80 s -> none={} a 4-fault cascade in 1.5 s = one episode, no reload={} steady faults every 1 s escalate (R8)={} record taken once, torn = none={} stations={} status={} heap growth 0={}\n",
+        if pass { "PASS" } else { "FAIL" }, congestion, nosta, sleep, ladder, failed_bounce, diag, once, degrade, early, later, crash1, crash2, refill, bus_burst, bus_spread, bus_cascade, bus_steady, record, sta, st, heap
     ));
     pass
 }
