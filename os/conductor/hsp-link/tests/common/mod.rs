@@ -40,7 +40,7 @@ impl EntropySource for Counter {
 }
 
 /// Who a session's commands come from: the node knows it from the handshake, never from a message.
-pub struct Who(pub u64);
+pub struct Who(pub u64, pub Volume);
 impl Authority for Who {
     fn device(&self) -> u64 {
         self.0
@@ -49,7 +49,7 @@ impl Authority for Who {
         Rights { read: true, write: true, delete: true, status: true }
     }
     fn volume(&self, _: Option<&[u8]>) -> Volume {
-        Volume::default()
+        self.1
     }
 }
 
@@ -90,6 +90,8 @@ pub struct Node {
     pub pending: bool,
     /// `CLOSE` messages that opened in a session.
     pub closes: usize,
+    /// What the enrolled device may do to the whole volume: nothing unless a test sets it.
+    pub volume: Volume,
 }
 
 pub fn node() -> Node {
@@ -116,10 +118,16 @@ pub fn node() -> Node {
         hellos: 0,
         closes: 0,
         pending: false,
+        volume: Volume::default(),
     }
 }
 
 impl Node {
+    /// The node knows the time: wall-clock seconds since 1970. A lock on a snapshot needs it.
+    pub fn set_wall(&mut self, wall: u64) {
+        self.core.set_wall_clock(Some(wall));
+    }
+
     pub fn public(&self) -> pair::NodeKeys {
         let public = self.keys.public();
         let mut keys = pair::NodeKeys { x25519: public.x_pk(), mlkem_ek: [0; pair::MLKEM_EK_LEN] };
@@ -311,7 +319,7 @@ impl Node {
             let (answer, data_out) = s.answer.split_at_mut(MSG_MAX);
             let (msg, data) = s.request[..total].split_at(message);
             s.commands += 1;
-            let r = self.core.handle(&mut self.fs, &Who(1), now as u64 / 1000, msg, data, answer, data_out).expect("a direct engine never waits");
+            let r = self.core.handle(&mut self.fs, &Who(1, self.volume), now as u64 / 1000, msg, data, answer, data_out).expect("a direct engine never waits");
             s.answer.copy_within(MSG_MAX..MSG_MAX + r.data, r.len);
             s.server.answer(r.len, r.len + r.data).unwrap();
         }
