@@ -5,30 +5,41 @@
 //! # spectrum-ingest
 //!
 //! The Layer-3 crates as one pipeline, the way `rid-ingest` is for Layer 1. A caller
-//! hands it power spectra one frame at a time and gets back three kinds of event:
+//! hands it power spectra one frame at a time and gets back four kinds of event:
 //!
 //! ```text
-//! spectra → burst-extract → window of bursts → burst-sorter → detectors → events
+//! spectra ─┬→ burst-extract → window of bursts → burst-sorter → detectors ─┬→ events
+//!          └→ steady-detector ─────────────────────────────────────────────┘
 //! ```
 //!
 //! | Event | What it states | Stage in the RF evidence schema |
 //! |---|---|---|
 //! | [`Event::Window`] | What was measured in one window of time: mean level, noise floor, how many bursts, how many were lost | Observation (a band aggregate) |
 //! | [`Event::Detection`] | A rule fired on that window's bursts, with the rule, its confidence and the window it fired on | Detection |
+//! | [`Event::Span`] / [`Event::Steady`] | A stretch of the band was occupied, with its share of time on air; and the rule for one that never pauses fired | Observation / Detection |
 //! | [`Event::ReceptionDegraded`] / [`Event::ReceptionRestored`] | The band's noise floor left, or returned to, the range it was calibrated for | The fact behind the schema's operational condition OP-12 |
 //!
 //! Time is cut into windows that do not overlap. When a window ends, its bursts are
 //! sorted into per-emitter groups, each group is offered to the detectors, and the window
 //! is reported. A window also ends early when its burst list is full.
 //!
+//! The two paths split what is on air between them. A packet is a burst, and goes to the
+//! hopping detectors. What stays on air is not a burst (the extractor only counts it, as
+//! `carriers`), and goes to `steady-detector`, which reads the same frames, keeps its own
+//! windows counted in frames, and follows a span from one of them to the next.
+//!
 //! ## What it does not do
 //!
 //! - **It raises no alert and writes no record.** Those belong to the kernel's rule path.
 //!   This crate produces values for that path to judge.
-//! - **It does not follow an emitter from one window to the next.** An emitter that
+//! - **It does not follow a hopping emitter from one window to the next.** One that
 //!   stays on air fires once per window. Deciding that two firings are the same activity
 //!   is a correlator's work (the schema's Hypothesis stage), and a measured signal
-//!   signature must never be used as a key for a device.
+//!   signature must never be used as a key for a device. A steady emitter is followed, by
+//!   where it sits in the band and for as long as it stays; that makes it one span of the
+//!   band, not a device.
+//! - **[`finish`](Ingest::finish) does not report the steady detector's window in
+//!   progress.** A share of time on air over part of a window is not a measurement.
 //! - **A reception event says the floor is outside its range and nothing else** — not
 //!   why, and not who. The schema fixes the wording as "reception degraded in band X".
 //! - The noise floor follows a sudden rise only after a delay (the extractor first treats
@@ -42,6 +53,11 @@ use burst_extract::{Extractor, Stats, Window, WARMUP_FRAMES};
 pub use burst_sorter::Group;
 pub use rf_evidence::RfEvidence;
 use rf_evidence::Provenance;
+pub use steady_detector::{Span, Steady};
+
+/// Spans of the band the steady detector follows at once. More than that in one window
+/// are still measured, and counted as lost: no rule can fire on a span that is not followed.
+pub const STEADY_TRACKS: usize = 8;
 
 /// How the pipeline is set up.
 #[derive(Debug, Clone, Copy)]
@@ -58,6 +74,10 @@ pub struct Config {
     pub sorter: burst_sorter::Config,
     pub elrs: elrs_detector::Config,
     pub hopper: hop_detector::Config,
+    /// The detector for emitters that stay on air, or `None` to leave it out. Its three
+    /// geometry fields are overwritten from `spectrum`, so they cannot disagree. Its
+    /// window is counted in frames and is its own; by default both are 400 ms.
+    pub steady: Option<steady_detector::Config>,
     /// The range the band's mean noise floor was calibrated to lie in, tenths of a dB.
     /// `None`: no calibration, so no reception events.
     pub floor_range_db10: Option<(i16, i16)>,
@@ -76,6 +96,7 @@ impl Config {
             sorter: burst_sorter::Config::default(),
             elrs: elrs_detector::Config::default(),
             hopper: hop_detector::Config::default(),
+            steady: Some(steady_detector::Config::new(spectrum.first_bin_hz, spectrum.bin_hz, spectrum.frame_us)),
             floor_range_db10: None,
             degraded_after_us: 5_000_000,
         }
@@ -114,8 +135,15 @@ pub struct WindowReport {
     pub too_short: u32,
     /// Transmissions too long to be bursts.
     pub carriers: u32,
-    /// Bursts lost because a fixed-size table was full.
+    /// Bursts lost, and occupied spans measured but not followed, because a fixed-size
+    /// table was full.
     pub lost: u32,
+    /// Occupied spans the steady detector reported while this window was open; one
+    /// [`Event::Span`] was sent for each. Its windows are its own, so this counts the
+    /// ones that ended in this window.
+    pub occupied_spans: u16,
+    /// Of those, the ones its rule fired on; one [`Event::Steady`] was sent for each.
+    pub steady: u16,
 }
 
 /// A rule fired on one group of a window's bursts.
@@ -126,6 +154,15 @@ pub struct Detection {
     /// The group of bursts within that window.
     pub group: Group,
     /// Rule, confidence, band and timing, as every layer reports them.
+    pub evidence: RfEvidence,
+}
+
+/// The steady-emitter rule fired on a span of the band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SteadyDetection {
+    /// Where, how wide, how long on air, and for how many windows.
+    pub found: Steady,
+    /// Rule, confidence and band, as every layer reports them. It names no protocol.
     pub evidence: RfEvidence,
 }
 
@@ -149,6 +186,11 @@ pub struct Reception {
 pub enum Event {
     /// A rule fired. Sent before the report of the window it belongs to.
     Detection(Detection),
+    /// A stretch of the band was occupied over one of the steady detector's windows,
+    /// steady or not. A measurement, sent before the report of the window it ended in.
+    Span(Span),
+    /// The steady-emitter rule fired. Sent after the span it fired on.
+    Steady(SteadyDetection),
     /// A window ended.
     Window(WindowReport),
     /// The noise floor has been outside its calibrated range for the configured time.
@@ -161,6 +203,10 @@ pub enum Event {
 pub struct Ingest<const N: usize, const M: usize> {
     cfg: Config,
     extractor: Extractor<N>,
+    steady: Option<steady_detector::Detector<N, STEADY_TRACKS>>,
+    steady_spans: u16,
+    steady_fired: u16,
+    steady_lost: u32,
     window: Window<M>,
     seq: u32,
     window_start: Option<u64>,
@@ -174,15 +220,28 @@ pub struct Ingest<const N: usize, const M: usize> {
 }
 
 impl<const N: usize, const M: usize> Ingest<N, M> {
-    /// `None` if the spectrum geometry is unusable, the window length is zero, or `M`
-    /// is zero or more than the sorter examines ([`burst_sorter::MAX_BURSTS`]).
-    pub fn new(cfg: Config) -> Option<Self> {
+    /// `None` if the spectrum geometry is unusable, the window length is zero, `M` is
+    /// zero or more than the sorter examines ([`burst_sorter::MAX_BURSTS`]), or the
+    /// steady detector is asked for and refuses its setup (it needs between
+    /// [`steady_detector::MIN_BINS`] and [`steady_detector::MAX_BINS`] bins).
+    pub fn new(mut cfg: Config) -> Option<Self> {
         if M == 0 || M > burst_sorter::MAX_BURSTS || cfg.window_us == 0 {
             return None;
         }
+        let steady = match cfg.steady.as_mut() {
+            Some(s) => {
+                (s.first_bin_hz, s.bin_hz, s.frame_us) = (cfg.spectrum.first_bin_hz, cfg.spectrum.bin_hz, cfg.spectrum.frame_us);
+                Some(steady_detector::Detector::new(*s).ok()?)
+            }
+            None => None,
+        };
         Some(Ingest {
             cfg,
             extractor: Extractor::new(cfg.spectrum)?,
+            steady,
+            steady_spans: 0,
+            steady_fired: 0,
+            steady_lost: 0,
             window: Window::default(),
             seq: 0,
             window_start: None,
@@ -214,6 +273,30 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         self.frames += 1;
         self.level_sum += bins.iter().map(|&b| b as i64).sum::<i64>();
         self.last_frame_us = t_us;
+
+        if let Some(det) = self.steady.as_mut() {
+            let provenance = |at_us| Provenance {
+                sensor_id: self.cfg.sensor_id,
+                rx_time_us: at_us,
+                time_uncertainty_us: self.cfg.clock_uncertainty_us.saturating_add(self.cfg.spectrum.frame_us),
+            };
+            let (spans, fired, lost) = (&mut self.steady_spans, &mut self.steady_fired, &mut self.steady_lost);
+            let pushed = det.push_frame(t_us, bins, |e| match e {
+                steady_detector::Event::Span(s) => {
+                    *spans = spans.saturating_add(1);
+                    sink(Event::Span(s));
+                }
+                steady_detector::Event::Detection(found) => {
+                    *fired = fired.saturating_add(1);
+                    let evidence = rf_evidence::from_steady(&found, provenance(found.window_start_us));
+                    sink(Event::Steady(SteadyDetection { found, evidence }));
+                }
+                steady_detector::Event::Window(w) => *lost = lost.saturating_add(w.lost as u32),
+            });
+            if pushed.is_err() {
+                return Err(FrameError::WrongLength);
+            }
+        }
 
         if self.window.is_full() {
             self.close(t_us + self.cfg.spectrum.frame_us as u64, &mut sink);
@@ -269,8 +352,11 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
             detections,
             too_short: now.too_short - then.too_short,
             carriers: now.carriers - then.carriers,
-            lost: (now.dropped - then.dropped) + (self.window.dropped() - self.window_dropped_at_open),
+            lost: (now.dropped - then.dropped) + (self.window.dropped() - self.window_dropped_at_open) + self.steady_lost,
+            occupied_spans: self.steady_spans,
+            steady: self.steady_fired,
         }));
+        (self.steady_spans, self.steady_fired, self.steady_lost) = (0, 0, 0);
 
         self.reception(floor, start_us, end_us, sink);
 
@@ -326,10 +412,10 @@ mod tests {
     }
 
     /// Feed `frames` frames from frame number `from`; `level(frame, bin)` gives each level.
-    fn feed<const M: usize>(ing: &mut Ingest<BINS, M>, from: u64, frames: u64, level: impl Fn(u64, usize) -> i16) -> Vec<Event> {
+    fn feed<const B: usize, const M: usize>(ing: &mut Ingest<B, M>, from: u64, frames: u64, level: impl Fn(u64, usize) -> i16) -> Vec<Event> {
         let mut out = Vec::new();
         for f in from..from + frames {
-            let mut bins = [0i16; BINS];
+            let mut bins = [0i16; B];
             for (i, b) in bins.iter_mut().enumerate() {
                 *b = level(f, i);
             }
@@ -450,12 +536,123 @@ mod tests {
         assert!(events.iter().all(|e| matches!(e, Event::Window(_))));
     }
 
+    /// 128 bins: the hopper in the lower half, and from frame 100 a 2 MHz emitter that
+    /// never pauses in bins 80 to 99, 20 dB above the floor.
+    fn hopper_and_steady(f: u64, i: usize) -> i16 {
+        if f >= 100 && (80..100).contains(&i) { FLOOR + 200 } else { hopper(f, i) }
+    }
+
+    /// The steady detector's window set to the pipeline's 200 ms: 4000 frames.
+    fn cfg_aligned() -> Config {
+        let mut c = cfg();
+        c.steady.as_mut().unwrap().window_frames = 4_000;
+        c
+    }
+
+    #[test]
+    fn a_steady_emitter_and_a_hopper_in_one_band_are_each_found_by_their_own_path() {
+        let mut ing = Ingest::<128, 256>::new(cfg_aligned()).unwrap();
+        let events = feed(&mut ing, 0, 24_100, hopper_and_steady); // six windows and a little more
+        let wins = reports(&events);
+        assert_eq!(wins.len(), 6);
+
+        // the hopper is found as before, in every window
+        let dets = detections(&events);
+        assert_eq!(dets.len(), 6);
+        assert!(dets.iter().all(|d| d.evidence.source == Source::UnknownHopper && d.group.interval_us == 4_000));
+
+        // the emitter is measured in every window, and ruled steady from the fourth on:
+        // one window to see it, three to measure it
+        let spans: Vec<Span> = events.iter().filter_map(|e| if let Event::Span(s) = e { Some(*s) } else { None }).collect();
+        assert_eq!(spans.len(), 6);
+        for (k, s) in spans.iter().enumerate() {
+            assert_eq!((s.window_start_us, s.centre_hz, s.width_hz, s.clipped), (k as u64 * 200_000, 876_950_000, 2_000_000, false));
+            assert_eq!(s.duty_pct, if k == 0 { None } else { Some(100) });
+        }
+        let fired: Vec<SteadyDetection> = events.iter().filter_map(|e| if let Event::Steady(s) = e { Some(*s) } else { None }).collect();
+        assert_eq!(fired.len(), 3);
+        for (k, s) in fired.iter().enumerate() {
+            assert_eq!((s.found.window_start_us, s.found.steady_windows), ((k as u64 + 3) * 200_000, k as u16 + 3));
+            assert_eq!((s.found.centre_hz, s.found.width_hz, s.found.first_seen_us), (876_950_000, 2_000_000, 0));
+            assert_eq!((s.evidence.source, s.evidence.stage), (Source::SteadyEmitter, Stage::Detection));
+            assert_eq!(s.evidence.provenance.sensor_id, 7);
+            assert_eq!(s.evidence.provenance.rx_time_us, s.found.window_start_us);
+            assert_eq!(s.evidence.provenance.time_uncertainty_us, 20 + 50, "the clock's, plus one frame");
+            let e = s.evidence.emitter.unwrap();
+            assert_eq!((e.rule.name, e.protocol, e.interval_us), ("steady-emitter", "unknown steady emitter", 0));
+            assert_eq!((e.band_low_hz, e.band_high_hz), (875_950_000, 877_950_000));
+            assert!(e.confidence_pct <= 50);
+            assert!(!s.evidence.raises_threat_alert_alone() && !s.evidence.establishes_identity());
+        }
+
+        // each window's report counts what the steady path sent while it was open
+        for (k, w) in wins.iter().enumerate() {
+            assert_eq!((w.detections, w.occupied_spans, w.steady, w.lost), (1, 1, u16::from(k >= 3), 0), "window {k}");
+        }
+        // what stays on air is not a burst: the hopping path saw only the hopper's packets
+        assert!(wins.iter().all(|w| w.groups == 1 && (48..=50).contains(&w.bursts)), "{wins:?}");
+        assert!(wins[0].carriers >= 1, "the extractor counted it and passed nothing on: {:?}", wins[0]);
+
+        // a span and the rule's firing on it come before the report of the window they ended in
+        let order: Vec<u8> = events
+            .iter()
+            .skip_while(|e| !matches!(e, Event::Steady(_)))
+            .take(3)
+            .map(|e| match e {
+                Event::Steady(_) => 0,
+                Event::Detection(_) => 1,
+                Event::Window(_) => 2,
+                _ => 9,
+            })
+            .collect();
+        assert_eq!(order, [0, 1, 2]);
+    }
+
+    #[test]
+    fn the_steady_path_can_be_left_out() {
+        let mut ing = Ingest::<128, 256>::new(Config { steady: None, ..cfg() }).unwrap();
+        let events = feed(&mut ing, 0, 24_100, hopper_and_steady);
+        assert!(events.iter().all(|e| matches!(e, Event::Detection(_) | Event::Window(_))));
+        let wins = reports(&events);
+        assert_eq!(wins.len(), 6);
+        assert!(wins.iter().all(|w| (w.detections, w.occupied_spans, w.steady) == (1, 0, 0)));
+    }
+
+    #[test]
+    fn the_steady_path_takes_its_geometry_from_the_spectrum() {
+        // a steady setup written for another band and frame rate is corrected, not obeyed
+        let other = steady_detector::Config { window_frames: 4_000, ..steady_detector::Config::new(2_400_000_000, 250_000, 16) };
+        let mut ing = Ingest::<128, 256>::new(Config { steady: Some(other), ..cfg() }).unwrap();
+        let events = feed(&mut ing, 0, 8_100, hopper_and_steady);
+        let span = events.iter().find_map(|e| if let Event::Span(s) = e { Some(*s) } else { None }).unwrap();
+        assert_eq!((span.centre_hz, span.width_hz), (876_950_000, 2_000_000));
+    }
+
+    #[test]
+    fn more_occupied_spans_than_can_be_followed_are_counted_as_lost() {
+        // ten emitters of 1.2 MHz, 2 MHz apart, in 256 bins: two more than the table holds
+        let level = |_: u64, i: usize| if (20..220).contains(&i) && (i - 20) % 20 < 12 { FLOOR + 200 } else { FLOOR };
+        let mut ing = Ingest::<256, 256>::new(cfg_aligned()).unwrap();
+        let events = feed(&mut ing, 0, 8_100, level);
+        let wins = reports(&events);
+        assert_eq!(wins.len(), 2);
+        for w in &wins {
+            assert_eq!((w.occupied_spans as usize, w.lost), (STEADY_TRACKS + 2, 2), "every span is measured; two could not be followed: {w:?}");
+        }
+    }
+
     #[test]
     fn unusable_setups_and_wrong_frame_lengths_are_refused() {
         assert!(Ingest::<BINS, 0>::new(cfg()).is_none());
         assert!(Ingest::<BINS, 257>::new(cfg()).is_none());
         assert!(Ingest::<BINS, 256>::new(Config { window_us: 0, ..cfg() }).is_none());
         assert!(Ingest::<0, 256>::new(cfg()).is_none());
+        // too few bins for the steady path: refused with it, accepted without it
+        assert!(Ingest::<4, 256>::new(cfg()).is_none());
+        assert!(Ingest::<4, 256>::new(Config { steady: None, ..cfg() }).is_some());
+        let mut bad = cfg();
+        bad.steady.as_mut().unwrap().min_windows = 0;
+        assert!(Ingest::<BINS, 256>::new(bad).is_none(), "a steady setup the detector refuses");
         let mut ing = Ingest::<BINS, 256>::new(cfg()).unwrap();
         let mut n = 0;
         assert_eq!(ing.push_frame(0, &[0; 3], |_| n += 1), Err(FrameError::WrongLength));

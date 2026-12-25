@@ -17,6 +17,11 @@ It measures that something transmitted, when and where in the band. It demodulat
 and never looks at what a transmission carries.
 
 - `Extractor<N>` reads one frame of `N` bins at a time and reports each burst as it ends.
+- A burst's span widens only for a short time after it starts (`settle_us`, 1 ms by
+  default). Before this, whatever stayed on air spread: each noise spike near its edge
+  widened it, the next was measured from the new edge, and in time it covered the band
+  and took every burst for part of itself. With a carrier 1.7 MHz from a hopping link in
+  one synthetic sample stream, the link was found in the first 400 ms and never again.
 - `Window<M>` keeps the most recent bursts in time order, as the detectors need them.
 - `power_to_db10` converts a linear power reading to tenths of a decibel without floating
   point.
@@ -27,5 +32,8 @@ and never looks at what a transmission carries.
 **Limits.** Tested on synthetic spectra only (modelled noise with rectangular signals
 added); real receivers have spurs, gain steps and impulsive noise. A burst's start time is
 good to one frame, two when a noise spike directly precedes it, so the frame period must be
-well under the detectors' 100–150 µs timing tolerance. The thresholds are starting points;
-no false-alarm or detection rate is claimed.
+well under the detectors' 100–150 µs timing tolerance. A burst within the merge margin of
+a continuous carrier is taken for part of it, and one under the carrier cannot be seen by
+energy at all. A signal that takes longer than the settling time to show its full width,
+and is wider than the margin, is reported as more than one burst. The thresholds are
+starting points; no false-alarm or detection rate is claimed.

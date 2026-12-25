@@ -20,18 +20,18 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`iq-spectrum/`](iq-spectrum/) | 3 | Turns complex baseband samples into power spectra with an integer FFT: a software model of the step that feeds `burst-extract` | None needed |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
-| [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline: spectra in; per-window measurements, rule firings and reception-quality facts out | None needed |
+| [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 204 tests, on the host
+cargo test --workspace --release --locked      # 211 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 204 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 211 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -106,8 +106,8 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `steady-detector`: every continuous transmitter matches (declared false positives), so it
   says that something stays on air and never what; no recording of a real video link has
   been used, and whether a real analog video signal passes the time-on-air limit is not
-  known; one floor for the whole band; no channel plan is built in; it is not in the
-  `spectrum-ingest` pipeline yet; thresholds are starting values.
+  known; one floor for the whole band; no channel plan is built in; thresholds are
+  starting values.
 - `hop-detector`: Bluetooth and every other legitimate frequency hopper match (declared
   false positives); one emitter per burst list is assumed; closely spaced channels merge;
   thresholds are heuristics. Closed links such as TBS Crossfire or ImmersionRC Ghost would
@@ -121,10 +121,14 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `burst-extract`: `min_frames` counts frames, so the shortest burst it accepts changes with
   the frame period: at 32 µs frames the default of three let noise chains through (26 stray
   bursts in 20.8 million readings of the `iq-spectrum` test), six did not (none); start times are good to one frame, two when a noise spike directly
-  precedes a burst; overlapping transmissions within the merge margin are one burst; the
-  thresholds are starting points, not measured operating points.
-- `spectrum-ingest`: an emitter that stays on air fires once per window, with nothing
-  linking the firings; a reception event lags a sudden change by a window or more.
+  precedes a burst; overlapping transmissions within the merge margin are one burst, so a
+  burst that close to a continuous carrier is taken for part of it; a carrier holds one of
+  the sixteen burst slots for as long as it stays; the thresholds are starting points, not
+  measured operating points.
+- `spectrum-ingest`: a hopping emitter that stays on air fires once per window, with
+  nothing linking the firings; a reception event lags a sudden change by a window or more;
+  a burst within the merge margin of a steady emitter, or under it, is not seen by the
+  hopping path.
 - `rf-correlate`: confidences and thresholds are hand-chosen placeholders; two
   transmitters with the same settings cannot be told apart; "no broadcast received" does
   not mean none was sent.
