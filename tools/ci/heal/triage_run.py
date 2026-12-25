@@ -215,7 +215,30 @@ def fetch_job_log(repo, run_id, job_id):
                        capture_output=True, text=True)
     if p.returncode == 0 and p.stdout.strip():
         return p.stdout
-    return f"(log unavailable: {p.stderr.strip()[:300]})"
+    text = f"(log unavailable: {p.stderr.strip()[:300]})"
+    # A job whose runner was lost has no log at all. Its step list says so (readable with actions: read), and
+    # without that line the failure was triaged `unknown` and left to a person (#2867, 2026-12-24).
+    q = subprocess.run(["gh", "api", f"repos/{repo}/actions/jobs/{job_id}"], capture_output=True, text=True)
+    try:
+        lost = runner_lost(json.loads(q.stdout)) if q.returncode == 0 else ""
+    except (ValueError, TypeError, AttributeError):
+        lost = ""
+    return text + (f"\n{lost}" if lost else "")
+
+
+RUNNER_LOST = "The hosted runner lost communication with the server"   # GitHub's own words for it
+
+
+def runner_lost(job) -> str:
+    """Pure: the line that says a job's runner was lost, or "". The job failed, no step of it failed, and a step
+    never finished: the job did not fail by anything it ran. A job with a failed step is never this."""
+    steps = job.get("steps") or []
+    if job.get("conclusion") != "failure" or any(s.get("conclusion") == "failure" for s in steps):
+        return ""
+    unfinished = [s for s in steps if s.get("status") == "in_progress"]
+    if not unfinished:
+        return ""
+    return f"{RUNNER_LOST} (no step failed; step {unfinished[0].get('number')} never finished)"
 
 
 def stabilise_signature(d):
