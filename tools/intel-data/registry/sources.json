@@ -7430,7 +7430,7 @@
    "commercial_use": "yes",
    "training_use": "yes",
    "redistribution": "yes",
-   "attribution": "NVD asks API products to display a notice that the product uses the NVD API but is not endorsed or certified by the NVD (exact wording not re-verified).",
+   "attribution": "NVD asks services that use its API to display: \"This product uses the NVD API but is not endorsed or certified by the NVD.\" Content that was modified may not be attributed to the NVD. (Terms of Use page read 2026-12-25.)",
    "personal_data": "none",
    "sensitivity": "low",
    "access": "api_key",
@@ -7441,7 +7441,7 @@
    ],
    "priority": 4,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-25",
    "verification_status": "partially_verified",
    "evidence": [],
    "notes": "Rate limits per NVD developer page (search snippet): 5 requests / rolling 30 s without key, 50 / 30 s with free API key; NVD recommends 6 s sleep between requests. Terms page could not be rendered (JS/403) so attribution wording and licence wording are not verbatim-verified. NVD has had a large analysis backlog since 2024 - many CVEs lack NVD CVSS/CPE; supplement with Vulnrichment/CNA data."

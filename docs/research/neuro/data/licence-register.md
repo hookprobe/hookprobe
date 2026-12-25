@@ -1,6 +1,6 @@
 # HEQK intel-data source and licence register
 
-Generated read-only from `tools/intel-data/registry/` at origin/main c8e819f9, on 2026-12-25. 211 sources. No downloads, no builds.
+Generated read-only from `tools/intel-data/registry/` at origin/main 828f700c, on 2026-12-25. 211 sources. No downloads, no builds.
 
 How to read it:
 - **training / evaluation / live_intel** are the output of `licensing.decide()` for the purposes `commercial_training`, `evaluation` and `live_intel`, from the registry alone. *yes* means the gate allows it, *no* means it denies it.

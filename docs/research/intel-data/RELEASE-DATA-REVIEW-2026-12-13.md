@@ -106,3 +106,17 @@ At release, the pass repeats on the exact files embedded:
 - re-run `notice` on the embedded lookup build;
 - re-verify the NVD notice wording;
 - write the image NOTICE: the lookup NOTICE, the Qwen3 LICENSE with a modification statement, and the ftN attribution lines above.
+
+## Release-time pass, 2026-12-25 (model files `explainer-v3` and `investigation-v3`)
+
+Done on the two unsigned release files of `os/conductor/KERNEL_REQUESTS.md` (KR-9), before the key ceremony.
+
+- **Weights.** *Checked:* `ftFg-q4_k_m.gguf` (`15b0cd0b…939a`) and `ftN-q4_k_m.gguf` (`08f24ea9…3a4b`) re-hashed, equal to this review and to KR-9. The base model's two weight files equal `provenance.json`, and ftN's training file equals doc 88.
+- **Signing requests.** *Checked:* both 59-byte files hash to the KR-9 values.
+- **Not checked:** that each `.hnx` holds those weights. It is taken from the "packed from" hash that the packer wrote in the notice.
+- **Notices beside the files.** Each names the base model and carries Qwen's Apache-2.0 text (equal to upstream's `LICENSE` except for one blank line at the end). They did **not** carry what this review asks for: a statement that the weights were modified, ftN's attribution lines, and ftFg's disclosures.
+- **Fixed by text to append:** [`release-notices/explainer-v3.data-notice.txt`](release-notices/explainer-v3.data-notice.txt) and [`release-notices/investigation-v3.data-notice.txt`](release-notices/investigation-v3.data-notice.txt). The notice is not signed, so adding them does not change a request or the ceremony. **The files are not ready to ship until each notice carries its text** (Conductor owns the notices).
+- **ATT&CK and CAPEC in the training text.** *Checked* on ftN's training file and the five rebuilt ftFg prompt files: ATT&CK technique ids only (at most 14 different ones in a file), no technique name or description, no CAPEC text. ftFg's teacher answers are lost and may have named techniques, so both notices credit ATT&CK.
+- **MITRE wording.** The CAPEC and ATT&CK licence paragraphs were copied by script from their terms pages on 2026-12-25.
+- **NVD wording.** Read on the NVD terms page on 2026-12-25. The page also says that modified content may not be attributed to the NVD, so the notice carries only the sentence the page asks for.
+- **Vulnerability lookup.** Neither model file contains it. `lookup-a5ea4de22a2b` still matches its manifest and `notice` passes; its NOTICE is needed when an image or package first ships the tables.
