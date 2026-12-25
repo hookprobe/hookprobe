@@ -1,0 +1,50 @@
+
+----- begin data notice -----
+
+Changes to the base model: HookProbe fine-tuned Qwen/Qwen3-1.7B, quantised the weights and packed
+them in its own file format. These weights are a modified version, not the original.
+
+Data used in training. Nine training examples carry a line derived from a table of vulnerability
+facts (CVE ids, vendor, product and category values). The table was built from the sources below;
+HookProbe selected, combined and reduced their data.
+
+NVD (National Vulnerability Database)
+  This product uses the NVD API but is not endorsed or certified by the NVD.
+
+CISA Known Exploited Vulnerabilities Catalog
+  CC0-1.0, https://creativecommons.org/publicdomain/zero/1.0/
+
+Mappings Explorer, Center for Threat-Informed Defense
+  © 2024 MITRE. Approved for public release. Document number(s) CT0104.
+  Apache-2.0 (the licence text above).
+
+CAPEC, https://capec.mitre.org/about/termsofuse.html
+  Copyright © 2007-2026, The MITRE Corporation.
+
+  The MITRE Corporation (MITRE) hereby grants you a non-exclusive, royalty-free license to use Common
+  Attack Pattern Enumeration and Classification (CAPEC™) for research, development, and commercial
+  purposes. Any copy you make for such purposes is authorized provided that you reproduce MITRE’s
+  copyright designation and this license in any such copy.
+
+  ALL DOCUMENTS AND THE INFORMATION CONTAINED THEREIN ARE PROVIDED ON AN "AS IS" BASIS AND THE
+  CONTRIBUTOR, THE ORGANIZATION HE/SHE REPRESENTS OR IS SPONSORED BY (IF ANY), THE MITRE CORPORATION,
+  ITS BOARD OF TRUSTEES, OFFICERS, AGENTS, AND EMPLOYEES, DISCLAIM ALL WARRANTIES, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO ANY WARRANTY THAT THE USE OF THE INFORMATION THEREIN WILL NOT INFRINGE
+  ANY RIGHTS OR ANY IMPLIED WARRANTIES OF MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+
+MITRE ATT&CK, https://attack.mitre.org/resources/legal-and-branding/terms-of-use/
+  © 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The
+  MITRE Corporation.
+
+  The MITRE Corporation (MITRE) hereby grants you a non-exclusive, royalty-free license to use ATT&CK®
+  for research, development, and commercial purposes. Any copy you make for such purposes is
+  authorized provided that you reproduce MITRE's copyright designation and this license in any such
+  copy.
+
+  ALL DOCUMENTS AND THE INFORMATION CONTAINED THEREIN ARE PROVIDED ON AN "AS IS" BASIS AND THE
+  CONTRIBUTOR, THE ORGANIZATION HE/SHE REPRESENTS OR IS SPONSORED BY (IF ANY), THE MITRE CORPORATION,
+  ITS BOARD OF TRUSTEES, OFFICERS, AGENTS, AND EMPLOYEES, DISCLAIM ALL WARRANTIES, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO ANY WARRANTY THAT THE USE OF THE INFORMATION THEREIN WILL NOT INFRINGE
+  ANY RIGHTS OR ANY IMPLIED WARRANTIES OF MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+
+----- end data notice -----
