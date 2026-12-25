@@ -1,0 +1,12 @@
+CARGO_TERM_COLOR: never
+HEQK_QEMU_TIMEOUT: 900
+BASE_REF: canary/heal-20261224
+HEAD_REF: autofix/test_failure-117917d9ff1d-r51592298040
+fatal: invalid object name 'origin/canary/heal-20261224'.
+##[error]Process completed with exit code 128.
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/0133f736-84fc-467d-b104-99e1ca9b2b54' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+Removing SSH command configuration
+Removing HTTP extra header
+Removing includeIf entries pointing to credentials config files

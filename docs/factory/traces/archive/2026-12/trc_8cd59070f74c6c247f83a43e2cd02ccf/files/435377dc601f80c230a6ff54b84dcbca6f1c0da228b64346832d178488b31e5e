@@ -1,0 +1,5 @@
+error[rejected]: failed to satisfy license requirements
+error[rejected]: failed to satisfy license requirements
+error[rejected]: failed to satisfy license requirements
+error[wildcard]: found 3 wildcard dependencies for crate 'rf-evidence'. allow-wildcard-paths is enabled, but does not apply to public crates as crates.io disallows path dependencies.
+error[rejected]: failed to satisfy license requirements

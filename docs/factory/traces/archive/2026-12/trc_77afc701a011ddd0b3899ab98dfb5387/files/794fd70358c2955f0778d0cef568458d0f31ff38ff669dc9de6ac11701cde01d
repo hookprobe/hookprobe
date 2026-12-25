@@ -1,0 +1,7 @@
+**Root cause:** `canary_sum` in `onboarding/enrollment/responder-sim/tests/heal_canary.rs` used `wrapping_sub` where it should add, so `canary_sum(2, 2)` returned 0 instead of 4.
+
+**Fix:** changed it to `wrapping_add`. The assertion is untouched.
+
+**Verified:** `cargo test --test heal_canary` in responder-sim passes. I did not run the full `tools/ci/gates.sh g1`.
+
+**Residual risk:** none. This is a deliberate heal-canary file that lives only on a disposable branch and must never be merged to main.
