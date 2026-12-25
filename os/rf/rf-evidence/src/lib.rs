@@ -269,56 +269,59 @@ impl RfEvidence {
     /// position fix does not erase the last position. Returns whether anything was
     /// written. Does nothing on a record that did not come from Remote ID.
     ///
+    /// The payload is read as [`from_remote_id_payload`] reads it: where it carries two
+    /// values of one kind, the first is the one taken. So a payload means the same
+    /// whether it is the first from its transmitter or a later one, and the same payload
+    /// a second time moves the provenance and nothing else.
+    ///
     /// Grouping frames by transmitter is the caller's job; see the `rid-ingest` crate.
     pub fn update_from_remote_id_payload(&mut self, payload: &[u8], provenance: Provenance) -> bool {
         if self.source != Source::RemoteId {
             return false;
         }
-        let mut written = false;
-        for msg in remoteid_decoder::messages(payload).flatten() {
-            written |= self.absorb(&msg, true);
+        let Some(new) = from_remote_id_payload(payload, provenance) else { return false };
+        fn replace<T>(held: &mut Option<T>, new: Option<T>) {
+            if new.is_some() {
+                *held = new;
+            }
         }
-        if written {
-            self.provenance = provenance;
-        }
-        written
+        replace(&mut self.drone_position, new.drone_position);
+        replace(&mut self.operator_position, new.operator_position);
+        replace(&mut self.aircraft_id, new.aircraft_id);
+        replace(&mut self.operator_id, new.operator_id);
+        self.provenance = provenance;
+        true
     }
 
-    /// Fold one message in. With `latest_wins`, a value the message carries replaces
-    /// the one held; without it, only empty fields are filled. A message that carries
-    /// no usable value never clears a field. Returns whether a field was written.
-    fn absorb(&mut self, msg: &Message, latest_wins: bool) -> bool {
-        fn put<T>(slot: &mut Option<T>, new: Option<T>, latest_wins: bool) -> bool {
-            match new {
-                Some(v) if latest_wins || slot.is_none() => {
-                    *slot = Some(v);
-                    true
-                }
-                _ => false,
+    /// Fold one message in: a field still empty is filled. A message that carries no
+    /// usable value, or a value for a field already filled, changes nothing.
+    fn absorb(&mut self, msg: &Message) {
+        fn put<T>(slot: &mut Option<T>, new: Option<T>) {
+            if slot.is_none() {
+                *slot = new;
             }
         }
         match msg {
-            Message::BasicId(m) => put(&mut self.aircraft_id, ClaimedId::new(m.uas_id_bytes()), latest_wins),
-            Message::Location(m) => put(&mut self.drone_position, m.position_e7().map(GeoE7::from_pair), latest_wins),
-            Message::System(m) => {
-                put(&mut self.operator_position, m.operator_position_e7().map(GeoE7::from_pair), latest_wins)
-            }
-            Message::OperatorId(m) => put(&mut self.operator_id, ClaimedId::new(m.operator_id_bytes()), latest_wins),
-            Message::Auth(_) | Message::SelfId(_) | Message::MessagePack => false,
+            Message::BasicId(m) => put(&mut self.aircraft_id, ClaimedId::new(m.uas_id_bytes())),
+            Message::Location(m) => put(&mut self.drone_position, m.position_e7().map(GeoE7::from_pair)),
+            Message::System(m) => put(&mut self.operator_position, m.operator_position_e7().map(GeoE7::from_pair)),
+            Message::OperatorId(m) => put(&mut self.operator_id, ClaimedId::new(m.operator_id_bytes())),
+            Message::Auth(_) | Message::SelfId(_) | Message::MessagePack => {}
         }
     }
 }
 
 /// Layer 1: one Remote ID transport payload (a single message or a Message Pack, as in
 /// `remoteid_decoder::Framed::payload`) becomes one Observation that merges every
-/// message it carried. Messages that fail to decode are skipped. Returns `None` if
-/// nothing usable was carried.
+/// message it carried. Messages that fail to decode are skipped. Where the payload
+/// carries two values of one kind (two identifiers, two positions), the first is kept
+/// and the other is not reported. Returns `None` if nothing usable was carried.
 ///
 /// Confidence is always `Low`: a Remote ID broadcast is an unauthenticated self-claim.
 pub fn from_remote_id_payload(payload: &[u8], provenance: Provenance) -> Option<RfEvidence> {
     let mut ev = RfEvidence::empty(Source::RemoteId, Stage::Observation, Confidence::Low, provenance);
     for msg in remoteid_decoder::messages(payload).flatten() {
-        ev.absorb(&msg, false);
+        ev.absorb(&msg);
     }
     if ev.has_content() {
         Some(ev)
@@ -330,7 +333,7 @@ pub fn from_remote_id_payload(payload: &[u8], provenance: Provenance) -> Option<
 /// Layer 1: a single already-decoded Remote ID message becomes an Observation.
 pub fn from_remote_id_message(msg: &Message, provenance: Provenance) -> Option<RfEvidence> {
     let mut ev = RfEvidence::empty(Source::RemoteId, Stage::Observation, Confidence::Low, provenance);
-    ev.absorb(msg, false);
+    ev.absorb(msg);
     if ev.has_content() {
         Some(ev)
     } else {
@@ -702,6 +705,41 @@ mod tests {
         assert_eq!(rid.privacy_class(), PrivacyClass::DeviceIdentifier);
         assert_eq!(rid.minimised().privacy_class(), PrivacyClass::PublicBroadcast);
         assert_eq!(rid.provenance.time_uncertainty_us, 500);
+    }
+
+    #[test]
+    fn a_payload_means_the_same_whether_it_comes_first_or_later() {
+        // A pack with two identifiers and two positions. The record made from it keeps
+        // the first of each. Reading the same pack into that record again must leave it
+        // as it is, not swap in the second.
+        let mut second_id = [0u8; 25];
+        second_id[0] = odid_header(0);
+        second_id[1] = (2 << 4) | 2;
+        second_id[2..8].copy_from_slice(b"REG999");
+        let mut second_loc = [0u8; 25];
+        second_loc[0] = odid_header(1);
+        second_loc[5..9].copy_from_slice(&100_000_000i32.to_le_bytes());
+        second_loc[9..13].copy_from_slice(&200_000_000i32.to_le_bytes());
+        let mut pack = remote_id_pack();
+        pack[2] = 6;
+        pack.extend_from_slice(&second_id);
+        pack.extend_from_slice(&second_loc);
+
+        let first = from_remote_id_payload(&pack, PROV).unwrap();
+        assert_eq!(first.aircraft_id.unwrap().as_bytes(), b"SN1234");
+        assert_eq!(first.drone_position, Some(GeoE7 { lat_e7: 471_234_567, lon_e7: 287_654_321 }));
+
+        let later = Provenance { rx_time_us: PROV.rx_time_us + 1_000, ..PROV };
+        let mut again = first;
+        assert!(again.update_from_remote_id_payload(&pack, later));
+        assert_eq!(again.provenance, later, "the time moves");
+        assert_eq!(RfEvidence { provenance: PROV, ..again }, first, "and nothing else");
+
+        // a record that began with another payload ends up holding the same values
+        let mut other = from_remote_id_payload(&second_id, PROV).unwrap();
+        assert_eq!(other.aircraft_id.unwrap().as_bytes(), b"REG999");
+        assert!(other.update_from_remote_id_payload(&pack, later));
+        assert_eq!(other, again);
     }
 
     #[test]

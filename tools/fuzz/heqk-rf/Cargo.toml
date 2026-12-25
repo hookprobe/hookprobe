@@ -1,0 +1,44 @@
+[package]
+name = "heqk-rf-fuzz"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# the checks themselves: what must hold for any input. os/rf's own tests run the same ones.
+rf-fuzz = { path = "../../../os/rf/rf-fuzz" }
+
+[workspace]
+
+[[bin]]
+name = "rid_message"
+path = "fuzz_targets/rid_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rid_framing"
+path = "fuzz_targets/rid_framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rid_ingest"
+path = "fuzz_targets/rid_ingest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dji_droneid"
+path = "fuzz_targets/dji_droneid.rs"
+test = false
+doc = false
+bench = false
