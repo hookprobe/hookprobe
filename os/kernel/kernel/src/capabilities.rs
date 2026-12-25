@@ -138,7 +138,7 @@ pub fn render_granted(w: &mut JsonBuf) {
 /// The whole manifest document.
 pub fn render(w: &mut JsonBuf) {
     w.raw("{\"source\":\"manifest\",\"schema\":2,\"granted\":");
-    render_granted(w);
+    render_granted(w); #[cfg(feature = "graphsrv")] w.raw(",\"graph_labels\":true"); // bench: this build has POST /api/graph/label
     w.raw(",\"denied\":{");
     let mut first = true;
     for (id, why) in DENIED {

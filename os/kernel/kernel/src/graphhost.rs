@@ -459,6 +459,47 @@ pub fn labels() -> Option<Labels> {
     }
 }
 
+/// One answer of `CMD_LABELS` has room for the whole learning record, so `labels_each` needs one call.
+const _: () = assert!(gs::LABELS_HDR + neuro_core::labeltab::LABELS * gs::LABEL_REC <= gs::OUT_MAX);
+
+/// Every record the learning table holds (labels and outcomes), each to `f`, from ONE `CMD_LABELS` call (skip 0).
+/// `Some(true)`: that was the whole table. `Some(false)`: the server says it holds more than it sent. None: the
+/// server is not loaded, or the answer broke the format (then the server is reset, as for a walk).
+///
+/// This does not load the server: a server no command has loaded holds no label, and the callers are GET routes
+/// that the Mission Control self-test also drives, before the graph's own self-test.
+pub fn labels_each(mut f: impl FnMut(neuro_core::labeltab::Rec)) -> Option<bool> {
+    // SAFETY: as `server()`: one core, and no other reference to SRV is live here.
+    let s = unsafe { (*core::ptr::addr_of_mut!(SRV)).as_mut() }?;
+    let (st, len) = s.call(gs::CMD_LABELS, &0u32.to_le_bytes(), None, BUDGET_US)?;
+    if st != gs::ST_OK || len < gs::LABELS_HDR || !(len - gs::LABELS_HDR).is_multiple_of(gs::LABEL_REC) {
+        return None;
+    }
+    let mut hdr = [0u8; gs::LABELS_HDR];
+    s.read(gs::OUT_OFF, &mut hdr);
+    let total = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+    let next = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+    let nrec = (len - gs::LABELS_HDR) / gs::LABEL_REC;
+    if next != nrec as u32 || next > total {
+        counts().complaints += 1;
+        s.reset();
+        return None;
+    }
+    for i in 0..nrec {
+        let mut r = [0u8; gs::LABEL_REC];
+        s.read(gs::OUT_OFF + gs::LABELS_HDR + i * gs::LABEL_REC, &mut r);
+        match gs::decode_label(&r) {
+            Some((rec, _class)) => f(rec),
+            None => {
+                counts().complaints += 1;
+                s.reset();
+                return None;
+            }
+        }
+    }
+    Some(next == total)
+}
+
 /// `GET /api/graph` (bench `graphsrv`, owner session): the server's state. Counts only; no id is shown.
 pub fn render(w: &mut crate::mcstate::JsonBuf) {
     let c = *counts();
