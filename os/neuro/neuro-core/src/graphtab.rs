@@ -165,7 +165,7 @@ pub struct EdgeView {
 }
 
 /// Which step of `walk` an edge belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Hop {
     /// An edge the device holds.
     Own,
@@ -353,6 +353,48 @@ impl<const E: usize, const N: usize> GraphTab<E, N> {
                 f(Hop::Named { asked: on(e.from) }, self.view(e));
             }
         }
+    }
+
+    /// What the table holds about one device and one address (the incident view: a detection names a
+    /// device and a destination). It calls `f` with the edges of `walk(dev)` that concern `addr`, in the
+    /// same form: `Hop::Own` for the device's connections to the address and for the names it asked for
+    /// that the address was reached under; `Hop::Named` for the `answered` edges to the address. Returns how
+    /// many **other** devices hold a connection to the address. An address the table does not hold gives
+    /// nothing and 0. Three passes over the edge table; 4 KiB of stack.
+    pub fn explain(&self, dev: u8, addr: u64, mut f: impl FnMut(Hop, EdgeView)) -> u32 {
+        let Some(slot) = self.node_find(N_ADDR, addr) else {
+            return 0;
+        };
+        const { assert!(N <= 16_384) }; // the two maps below are sized for A2's node table: 4 KiB of stack
+        let mut named = [0u64; 16_384 / 64]; // name slots with an answered edge to the address
+        let mut asked = [0u64; 16_384 / 64]; // of those, the ones the device asked for
+        let mut others = [0u64; DEVS / 64];
+        for e in self.edges.iter() {
+            if e.kind == K_ANSWERED && e.to == slot {
+                named[e.from as usize / 64] |= 1 << (e.from % 64);
+            } else if e.kind != K_EMPTY && e.kind != K_ASKED && e.kind != K_ANSWERED && e.to == slot && e.from != dev as u16 {
+                others[e.from as usize / 64] |= 1 << (e.from % 64);
+            }
+        }
+        for e in self.edges.iter() {
+            if e.kind == K_EMPTY || e.kind == K_ANSWERED || e.from != dev as u16 {
+                continue;
+            }
+            if e.kind == K_ASKED {
+                if named[e.to as usize / 64] >> (e.to % 64) & 1 == 1 {
+                    asked[e.to as usize / 64] |= 1 << (e.to % 64);
+                    f(Hop::Own, self.view(e));
+                }
+            } else if e.to == slot {
+                f(Hop::Own, self.view(e));
+            }
+        }
+        for e in self.edges.iter() {
+            if e.kind == K_ANSWERED && e.to == slot {
+                f(Hop::Named { asked: asked[e.from as usize / 64] >> (e.from % 64) & 1 == 1 }, self.view(e));
+            }
+        }
+        others.iter().map(|w| w.count_ones()).sum()
     }
 
     /// Every stored node, in table order.
