@@ -11,6 +11,7 @@
 mod support;
 
 use rf_evidence::Provenance;
+use radio_environment::{Baseline, Census, Change, Class, Config, Environment, Event as Counted, Key};
 use rf_fuzz::{events, TARGETS};
 use rid_ingest::replay::STEPS;
 
@@ -41,8 +42,42 @@ fn depth(target: &str, b: &[u8]) -> u32 {
                 } as u32)
                 .sum()
         }
+        "radio_environment" => events(b)
+            .map(|e| match e.entry {
+                0 => rid_ingest::hci::le_reports(e.bytes).filter(|r| Class::of_bluetooth(r.addr_type, &r.addr).is_some()).count() as u32,
+                1 => rid_ingest::escan::bss_from_escan_result(e.bytes).is_some() as u32,
+                _ => 0,
+            })
+            .sum(),
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
     }
+}
+
+/// What the count of the scans reports for an input, at the starting values: the
+/// baselines, the changes, and the census of every pass.
+fn counted(input: &[u8]) -> (Vec<Baseline>, Vec<Change>, Vec<Census>) {
+    let mut env = Environment::new(Config::default(), Key::new(11, 12), 1, 50).unwrap();
+    let (mut baselines, mut changes, mut censuses, mut last) = (Vec::new(), Vec::new(), Vec::new(), 0);
+    for e in events(input) {
+        match e.entry {
+            0 => rid_ingest::hci::le_reports(e.bytes).for_each(|r| env.on_advertising_report(&r)),
+            1 => {
+                if let Some(bss) = rid_ingest::escan::bss_from_escan_result(e.bytes) {
+                    env.on_bss(&bss)
+                }
+            }
+            2 => env.discard(),
+            _ => {
+                env.close(last, e.now_us, |ev| match ev {
+                    Counted::Baseline(b) => baselines.push(b),
+                    Counted::Change(c) => changes.push(c),
+                    Counted::Census(c) => censuses.push(c),
+                });
+                last = e.now_us;
+            }
+        }
+    }
+    (baselines, changes, censuses)
 }
 
 /// The usual constants of a 64-bit linear congruential generator.
@@ -217,6 +252,55 @@ fn there_is_a_seed_corpus_for_every_target_and_it_is_what_it_says() {
     let (lat, lon) = d.drone_position_e7().unwrap();
     assert!((lat - 444_268_000).abs() < 100 && (lon - 261_025_000).abs() < 100, "{lat} {lon}");
     assert!(d.operator_position_e7().is_some() && d.home_position_e7().is_some());
+}
+
+#[test]
+fn the_seeds_for_the_count_hold_the_scenes_they_are_named_for() {
+    let seeds = support::seeds();
+    let of = |name: &str| counted(&seeds.iter().find(|s| s.target == "radio_environment" && s.name == name).unwrap().bytes);
+    let seen = |c: &Census| c.seen.map(|n| n.addresses);
+
+    // the builders give what the readers read
+    let event = support::adv_event(&[(1, support::sender(support::STATIC, 7)), (0, support::sender(0, 8))]);
+    let reports: Vec<_> = rid_ingest::hci::le_reports(&event).map(|r| (r.addr_type, r.addr, r.data.len())).collect();
+    assert_eq!(reports, [(1, support::sender(support::STATIC, 7), 0), (0, support::sender(0, 8), 0)]);
+    let scan = support::scan_result(3, 0xD024);
+    let bss = rid_ingest::escan::bss_from_escan_result(&scan).unwrap();
+    assert_eq!((bss.bssid, bss.chanspec), ([0x02, 0x00, 0x5E, 0xED, 0x00, 3], 0xD024));
+
+    let (baselines, changes, censuses) = of("steady");
+    assert_eq!((baselines.len(), changes.len(), censuses.len()), (7, 0, 4));
+    assert!(censuses.iter().all(|c| seen(c) == [3, 6, 0, 0, 1, 1, 0] && c.window_us == 400_300), "{:?}", seen(&censuses[0]));
+
+    let (_, changes, censuses) = of("arrivals");
+    assert_eq!(censuses.len(), 5);
+    assert_eq!(changes.iter().map(|c| (c.class, c.before, c.now, c.appeared, c.vanished)).collect::<Vec<_>>(), [(Class::BtPublic, 3, 10, Some(7), Some(0))]);
+    let (_, changes, _) = of("departures");
+    assert_eq!(changes.iter().map(|c| (c.class, c.before, c.now, c.appeared, c.vanished)).collect::<Vec<_>>(), [(Class::BtStatic, 10, 2, Some(0), Some(8))]);
+    let (_, changes, _) = of("as-many-others");
+    assert_eq!(changes.iter().map(|c| (c.class, c.before, c.now, c.appeared, c.vanished)).collect::<Vec<_>>(), [(Class::BtStatic, 6, 6, Some(6), Some(6))]);
+    let (baselines, changes, _) = of("rotating");
+    // eight and then twenty, give or take the ones that share a place
+    let level = baselines[Class::BtResolvable.index()].count.addresses;
+    assert!((7..=8).contains(&level), "{level}");
+    assert_eq!(changes.iter().map(|c| (c.class, c.before, c.appeared, c.vanished)).collect::<Vec<_>>(), [(Class::BtResolvable, level, None, None)]);
+    assert!((18..=20).contains(&changes[0].now), "{}", changes[0].now);
+
+    // the smaller scenes are under the starting thresholds; the census shows them
+    let (_, changes, censuses) = of("networks");
+    assert!(changes.is_empty());
+    assert_eq!(censuses.iter().map(seen).collect::<Vec<_>>(), [[0, 0, 0, 0, 2, 0, 0], [0, 0, 0, 0, 2, 0, 0], [0, 0, 0, 0, 2, 2, 0], [0, 0, 0, 0, 2, 2, 0]]);
+    let (_, changes, censuses) = of("given-up");
+    assert!(changes.is_empty());
+    assert_eq!(censuses.iter().map(|c| (seen(c)[0], c.reports)).collect::<Vec<_>>(), [(5, 5); 3], "the pass given up left nothing");
+    let (_, _, censuses) = of("nothing-to-count");
+    assert!(censuses.iter().all(|c| (c.reports, c.uncounted) == (7, 3) && seen(c) == [1, 1, 0, 1, 0, 0, 1]), "{:?}", censuses[0]);
+    let (_, _, censuses) = of("replay");
+    assert_eq!(censuses.len(), 2);
+    assert!(censuses[0].reports >= 9 && censuses[0].seen[Class::Wifi2G4.index()].addresses + censuses[0].seen[Class::Wifi5G.index()].addresses == 2, "{:?}", censuses[0]);
+    assert_eq!(seen(&censuses[0]), seen(&censuses[1]));
+    let (_, _, censuses) = of("clock-back");
+    assert_eq!(censuses.iter().map(|c| c.window_us).collect::<Vec<_>>(), [400_100, 0]);
 }
 
 #[test]

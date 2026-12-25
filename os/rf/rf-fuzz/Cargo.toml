@@ -15,6 +15,7 @@ remoteid-decoder = { path = "../remoteid-decoder" }
 dji-droneid-decoder = { path = "../dji-droneid-decoder" }
 rf-evidence = { path = "../rf-evidence" }
 rid-ingest = { path = "../rid-ingest" }
+radio-environment = { path = "../radio-environment" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

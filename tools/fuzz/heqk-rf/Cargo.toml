@@ -42,3 +42,10 @@ path = "fuzz_targets/dji_droneid.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "radio_environment"
+path = "fuzz_targets/radio_environment.rs"
+test = false
+doc = false
+bench = false
