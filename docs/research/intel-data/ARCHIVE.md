@@ -74,9 +74,19 @@ Archive: `/Volumes/THINKPAD/hookprobe-archive/neuro/` (was `~/.cache/hookprobe-n
 
 **Deleted without an archive copy, both rebuildable:** `unsw-sorted` (81 files; rebuild from `pcaps.zip` with `tools/neuro-research/lab/unsw_sort_pcap.py`), and 26 extracted `.pcap` files of UNSW-IoTraffic, byte-identical to members of `pcaps.zip`. That zip (registry source `unsw-iotraffic`) is now `neuro/dna-v2/data/unsw-iotraffic/pcaps.zip`.
 
+## Raw datasets (moved 2026-12-25)
+
+| Dataset | Files | Size (KiB) | Now at | SHA-256 of its list |
+|---|---:|---:|---|---|
+| CIC-IDS2017, five daily captures (sealed, spent for web rules) | 8 | 51,204,500 | `/Volumes/THINKPAD/hookprobe-archive/intel-data/raw/cic-ids2017/` | `d5f97d3cd3db1094285253425cb08064ac4dca139377c3e44c99004df66ec08e` |
+
+It was in `~/.cache/hookprobe-intel-data/raw/cic-ids2017/`, the path docs 95 and 96 name. The list is `cic-ids2017.SHA256SUMS` beside the folder; the original `SHA256SUMS*` files moved with the data. `http95_run.sh` and `http96_run.sh` take the folder as their second argument.
+
+**Deleted 2026-12-25, no copy kept** (operator: "Delete it"): doc 108's volume pilot `pilot1.pcap`, 60,701,765,313 bytes, SHA-256 `b3f39882059b193dc143356ff4151cfa9c3cad1d53bd4e9529522652a5a00916`. Never scored; no figure uses it.
+
 ## Other
 
 - `~/.cache/hookprobe-intel-data/.windows-jewml8u6`: the temp folder of an interrupted window build (2026-11-22), 26 files, 9.7 GB, not cited. Now `/Volumes/THINKPAD/hookprobe-archive/intel-data/windows-tmp-jewml8u6/`, SUMS `windows-tmp-jewml8u6.SHA256SUMS` (SHA-256 `98078209272720c050b6e8cf4600b4e7de5912fc91193e1543f34dcf47e46553`).
 - `~/Downloads/Mirai-greeth_flood1.pcap` (2,048,000,201 bytes, file date 2026-11-23): a loose file named like a CICIoT2023 capture, so it is under that seal (`sealed.json`, `loose_files`); not opened. Now `/Volumes/THINKPAD/hookprobe-archive/intel-data/sealed-loose/Mirai-greeth_flood1.pcap`, SHA-256 `bf95576801ecb65d4beffcf73ed3e391f173a9b1411c535ef7ebf39077625378`.
 
-The raw datasets stay on the Mac or where their seal records say.
+The other raw datasets stay on the Mac or where their seal records say.
