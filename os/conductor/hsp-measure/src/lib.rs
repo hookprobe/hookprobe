@@ -299,6 +299,11 @@ impl<'d, 'k> Shell<'d, 'k> {
     /// Wait for a session.
     pub fn connect(&mut self, within_ms: i64) -> Result<i64, String> {
         let began = self.link.now();
+        // A session that is open took no time to open: the clock is not read a second time, so a millisecond
+        // that turns between two readings is not reported as a wait.
+        if self.device.connected(began) {
+            return Ok(0);
+        }
         while !self.device.connected(self.link.now()) {
             if self.link.now() - began > within_ms {
                 return Err(format!("no session in {} s: an unknown or removed key, or the node is not reachable", within_ms / 1000));
