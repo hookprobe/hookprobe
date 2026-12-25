@@ -1,0 +1,48 @@
+**Factory proposal, type `docs-fix` (ADR 0084). DRAFT: a person reviews and merges.**
+
+### Notes from the agent
+
+**What was wrong.** Five Pi 4 assessment documents (`pi4-architecture`, `pi4-detection-coverage`, `pi4-hardware-inventory`, `pi4-operations`, `pi4-test-plan`) in `docs/security/` were not linked from any Markdown file. I confirmed by grep that no other `*.md` outside `legacy/` names them.
+
+**What changed.** `docs/security/README.md` (the security index) now has a row for each of the five, with a one-line description taken from each document's title and opening note. I also added rows for the two already-referenced Pi 4 documents (`pi4-assessment`, `pi4-wireless-monitoring`) so the set is listed together. The seven documents are unchanged.
+
+**How verified.** I read the headings and opening notes of all five documents for the descriptions. I checked that all seven link targets exist in `docs/security/` with `ls`, and the links are relative to the README's own directory.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**`; limits 200 lines / 10 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/51570838879
+
+Files the issue did not name: `docs/security/README.md`. Advisory (ADR 0084 D7): the issue's paths are not enforced as a scope; check that each change belongs to this issue.
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The patch changes only docs/security/README.md, which is in scope, and adds relative links that resolve from that directory. Check four things. (1) The patch also adds rows for pi4-assessment.md and pi4-wireless-monitoring.md, which the issue says are already referenced elsewhere. This is small and on topic, but it goes beyond the five documents the issue lists. (2) Confirm that the descriptions match each document's own text, especially 'bench/lab sensor that hardens heqk; receive-only 802.11', 'M0 hardware inventory and visibility report', and 'test plan and results'. I cannot see the documents, and the last one implies results are recorded. (3) Confirm that all seven target files exist at those paths. (4) Confirm that the new rows fit the existing table's column layout and appear in a sensible place.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #2794
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-24
+    paths:
+      - docs/security/README.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #2794
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

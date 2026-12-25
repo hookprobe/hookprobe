@@ -1,0 +1,42 @@
+**Autofix proposal (ADR 0063 L2) — DRAFT, needs human review.**
+
+**Root cause:** `canary_sum` in `onboarding/enrollment/responder-sim/tests/heal_canary.rs` used `wrapping_sub` where it should add, so `canary_sum(2, 2)` returned 0 instead of 4.
+
+**Fix:** changed it to `wrapping_add`. The assertion is untouched.
+
+**Verified:** `cargo test --test heal_canary` in responder-sim passes. I did not run the full `tools/ci/gates.sh g1`.
+
+**Residual risk:** none. This is a deliberate heal-canary file that lives only on a disposable branch and must never be merged to main.
+
+- signature: `test_failure-117917d9ff1d` · gate `g1` re-ran green with no secrets present · trusted guard: PASS (twice)
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- tracking issue: #2814
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: One-line change in the helper `canary_sum` in tests/heal_canary.rs: `wrapping_sub` becomes `wrapping_add`. This plausibly fixes the `canary_sum(2, 2)` panic, and the assertion is unchanged. The helper is inside the test file, so check that the fix is not just editing test-side code to match the assertion; the file's comment says the assertion is correct. The commit message says this is a disposable heal-canary file that must never be merged to main. The reviewer should confirm whether merging this PR is appropriate or whether it is only a canary exercise. The author did not run the full g1, but the harness reports g1 re-ran green. No protected path is touched, and nothing under os/kernel/.
+
+This was a second model call with no tools. It saw the failure, the guard's rules and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-24
+    paths:
+      - onboarding/enrollment/responder-sim/tests/heal_canary.rs
+    evidence:
+      - PR #NNNN (this pull request)
+    gate: g1
+    signature: test_failure-117917d9ff1d
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

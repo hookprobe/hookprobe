@@ -1,0 +1,34 @@
+From 97cf47d53b9331247f542de38e189a23232a1dbd Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:35:33 +0000
+Subject: [PATCH] autofix(test_failure): heal g1 [test_failure-117917d9ff1d]
+
+**Root cause:** `canary_sum` in `onboarding/enrollment/responder-sim/tests/heal_canary.rs` used `wrapping_sub` where it should add, so `canary_sum(2, 2)` returned 0 instead of 4.
+
+**Fix:** changed it to `wrapping_add`. The assertion is untouched.
+
+**Verified:** `cargo test --test heal_canary` in responder-sim passes. I did not run the full `tools/ci/gates.sh g1`.
+
+**Residual risk:** none. This is a deliberate heal-canary file that lives only on a disposable branch and must never be merged to main.
+
+Generated-by: tools/ci/heal (ADR 0063)
+---
+ onboarding/enrollment/responder-sim/tests/heal_canary.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/onboarding/enrollment/responder-sim/tests/heal_canary.rs b/onboarding/enrollment/responder-sim/tests/heal_canary.rs
+index a97f21a8..10eff09d 100644
+--- a/onboarding/enrollment/responder-sim/tests/heal_canary.rs
++++ b/onboarding/enrollment/responder-sim/tests/heal_canary.rs
+@@ -4,7 +4,7 @@
+ // assertion is correct and must not change.
+ 
+ fn canary_sum(a: u32, b: u32) -> u32 {
+-    a.wrapping_sub(b)
++    a.wrapping_add(b)
+ }
+ 
+ #[test]
+-- 
+2.56.1
+
