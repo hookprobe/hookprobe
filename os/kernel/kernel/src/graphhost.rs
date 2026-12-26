@@ -380,6 +380,37 @@ pub const fn class_name(class: u8) -> &'static str {
     }
 }
 
+/// One walk record as `/api/graph/walk` and `/api/graph/explain` serve it, without its closing brace: the caller
+/// writes that, after any field of its own.
+fn edge_json(w: &mut crate::mcstate::JsonBuf, first: bool, r: &gs::WalkRec) {
+    let e = r.edge;
+    let (hop, kind) = (
+        match r.hop {
+            Hop::Own => "own",
+            Hop::Named { asked: true } => "named_asked",
+            Hop::Named { asked: false } => "named",
+        },
+        match e.kind {
+            Kind::Asked => "asked",
+            Kind::Answered => "answered",
+            Kind::Tcp => "tcp",
+            Kind::Udp => "udp",
+            Kind::ManyTcp => "many_tcp",
+            Kind::ManyUdp => "many_udp",
+        },
+    );
+    let _ = write!(w, "{}{{\"hop\":\"{}\",\"kind\":\"{}\",\"class\":\"{}\",\"confidence_permille\":{},\"from\":\"{:x}\",\"to\":\"{:x}\",\"port\":{},\"count\":{},\"last_s\":{}",
+        if first { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind, e.class), e.from, e.to, e.port, e.count, e.last);
+    // the name of an `asked` or `answered` edge, from the feed's id-to-name record (KN-6), when it is held
+    if matches!(e.kind, Kind::Asked | Kind::Answered) {
+        if let Some((nm, cut)) = [e.to, e.from].into_iter().find_map(crate::graphfeed::name_of) {
+            if nm.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')) {
+                let _ = write!(w, ",\"name\":\"{}\"{}", core::str::from_utf8(nm).unwrap_or(""), if cut { ",\"name_cut\":true" } else { "" });
+            }
+        }
+    }
+}
+
 /// `GET /api/graph/walk?dev=N` (bench `graphsrv`, owner session; ADR 0089 KN-5): the two-hop walk from one
 /// device, each edge with its class (stored, D2) and its confidence (the table above). Ids only: a name or an
 /// address is its id in hex, as the server holds it. Edges are written while the answer has room; `served` of
@@ -393,32 +424,7 @@ pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8, from: u32) {
     let total = walk(dev, |r| {
         if n >= from && served == n - from && w.len + ROOM <= w.capacity() {
             served += 1;
-            let e = r.edge;
-            let (hop, kind) = (
-                match r.hop {
-                    Hop::Own => "own",
-                    Hop::Named { asked: true } => "named_asked",
-                    Hop::Named { asked: false } => "named",
-                },
-                match e.kind {
-                    Kind::Asked => "asked",
-                    Kind::Answered => "answered",
-                    Kind::Tcp => "tcp",
-                    Kind::Udp => "udp",
-                    Kind::ManyTcp => "many_tcp",
-                    Kind::ManyUdp => "many_udp",
-                },
-            );
-            let _ = write!(w, "{}{{\"hop\":\"{}\",\"kind\":\"{}\",\"class\":\"{}\",\"confidence_permille\":{},\"from\":\"{:x}\",\"to\":\"{:x}\",\"port\":{},\"count\":{},\"last_s\":{}",
-                if served == 1 { "" } else { "," }, hop, kind, class_name(e.class), confidence(e.kind, e.class), e.from, e.to, e.port, e.count, e.last);
-            // the name of an `asked` or `answered` edge, from the feed's id-to-name record (KN-6), when it is held
-            if matches!(e.kind, Kind::Asked | Kind::Answered) {
-                if let Some((nm, cut)) = [e.to, e.from].into_iter().find_map(crate::graphfeed::name_of) {
-                    if nm.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')) {
-                        let _ = write!(w, ",\"name\":\"{}\"{}", core::str::from_utf8(nm).unwrap_or(""), if cut { ",\"name_cut\":true" } else { "" });
-                    }
-                }
-            }
+            edge_json(w, served == 1, &r);
             let _ = write!(w, "}}");
         }
         n += 1;
@@ -637,4 +643,135 @@ pub fn selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, identity, applied, served, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
     ));
     pass
+}
+
+/// A detection's destination (`mcstate::Det::dst`) as the address the feed hashes. `dst` is the frame's IPv4
+/// destination with the first octet in the top byte: `packet::classify` stamps `net::eth_ipv4_dst` on the hit, and
+/// `mcstate::ipv4` prints it from the top byte down. So its big-endian bytes are the four address bytes of
+/// `Ip::V4`, which is what `graphfeed::addr_id` takes from `neuro_dp::parse`. `[P-graphexplain]` checks it.
+pub fn det_addr(dst: u32) -> neuro_core::peerkey::Ip {
+    neuro_core::peerkey::Ip::V4(dst.to_be_bytes())
+}
+
+/// Pages of `CMD_EXPLAIN` read for one answer at most. One page holds 637 records (`gs::OUT_MAX`).
+const EXPLAIN_PAGES: usize = 4;
+
+/// `CMD_EXPLAIN`: what the table holds about device `dev` and the address with id `addr`, each record to `f`.
+/// `Some((total, others, whole))`: the server's record count, how many other devices hold a connection to the
+/// address, and whether every record was read (false: `EXPLAIN_PAGES` pages did not reach the end). None as for
+/// `walk`: the server is not there, a page failed, or a record broke the format (then the server is reset). A
+/// record is also refused when its edge does not end at `addr`, except the device's own `asked` edges, which end
+/// at a name.
+pub fn explain(dev: u8, addr: u64, mut f: impl FnMut(gs::WalkRec)) -> Option<(u32, u32, bool)> {
+    let (mut skip, mut total, mut others) = (0u32, 0u32, 0u32);
+    for _ in 0..EXPLAIN_PAGES {
+        let s = server()?;
+        let mut inp = [0u8; gs::EXPLAIN_IN];
+        inp[0] = dev;
+        inp[4..8].copy_from_slice(&skip.to_le_bytes());
+        inp[8..].copy_from_slice(&addr.to_le_bytes());
+        let (st, len) = s.call(gs::CMD_EXPLAIN, &inp, None, BUDGET_US)?;
+        if st != gs::ST_OK || len < gs::EXPLAIN_HDR || !(len - gs::EXPLAIN_HDR).is_multiple_of(gs::WALK_REC) {
+            return None;
+        }
+        let mut hdr = [0u8; gs::EXPLAIN_HDR];
+        s.read(gs::OUT_OFF, &mut hdr);
+        let u = |o: usize| u32::from_le_bytes([hdr[o], hdr[o + 1], hdr[o + 2], hdr[o + 3]]);
+        let next = u(4);
+        (total, others) = (u(0), u(8));
+        let nrec = (len - gs::EXPLAIN_HDR) / gs::WALK_REC;
+        if skip.checked_add(nrec as u32) != Some(next) || next > total || (nrec == 0 && next != total) {
+            counts().complaints += 1;
+            s.reset();
+            return None;
+        }
+        for i in 0..nrec {
+            let mut r = [0u8; gs::WALK_REC];
+            s.read(gs::OUT_OFF + gs::EXPLAIN_HDR + i * gs::WALK_REC, &mut r);
+            match gs::decode_walk(&r, dev).filter(|w| w.edge.to == addr || (w.hop == Hop::Own && w.edge.kind == Kind::Asked)) {
+                Some(w) => f(w),
+                None => {
+                    counts().complaints += 1;
+                    s.reset();
+                    return None;
+                }
+            }
+        }
+        if next == total {
+            return Some((total, others, true));
+        }
+        skip = next;
+    }
+    Some((total, others, false))
+}
+
+/// `GET /api/graph/explain?det=<sequence>` (bench `graphsrv`, owner session): the incident view's join. For one
+/// detection: what the graph holds about its device (`slot`, the feed's slot, None when the feed has none for the
+/// detection's source) and its destination (`dst`, as `Det::dst`; 0 = the detection has none).
+///
+/// `connections`: the device's own edges to the address. `asked`: its questions for the names the address was
+/// reached under. `names`: the `answered` edges to the address, each with `"asked"`: the device asked for that
+/// name (`HOP_NAMED_ASKED`). A record is written as `/api/graph/walk` writes it. `total` and `others` are the
+/// server's; `served` counts the records written here; `complete` is true when that is all of them. At most `KEEP`
+/// records are held, and they are written while the answer has room.
+///
+/// No slot, no destination, or nothing held for the pair: `total` 0, empty lists and a `note`; the server is asked
+/// only in the last case. The server not answering: `total` and `others` null, `complete` false, as the walk.
+/// The slot is the device's as the feed and the lease table stand now, not as they stood at the detection.
+pub fn render_explain(w: &mut crate::mcstate::JsonBuf, seq: u64, slot: Option<u8>, dst: u32) {
+    const KEEP: usize = 48;
+    const ROOM: usize = 512; // one record, the two list heads and the tail
+    let _ = write!(w, "{{\"det\":{},\"device\":", seq);
+    let _ = match slot {
+        Some(d) => write!(w, "{}", d),
+        None => write!(w, "null"),
+    };
+    let ip = det_addr(dst);
+    let _ = match ip {
+        neuro_core::peerkey::Ip::V4([a, b, c, d]) if dst != 0 => write!(w, ",\"address\":\"{}.{}.{}.{}\"", a, b, c, d),
+        _ => write!(w, ",\"address\":null"),
+    };
+    let mut recs = [None::<gs::WalkRec>; KEEP];
+    let mut n = 0usize;
+    let got = match slot {
+        Some(dev) if dst != 0 => explain(dev, crate::graphfeed::addr_id(&ip), |r| {
+            if n < KEEP {
+                recs[n] = Some(r);
+                n += 1;
+            }
+        }),
+        _ => Some((0, 0, true)),
+    };
+    let _ = match got {
+        Some((t, o, _)) => write!(w, ",\"total\":{},\"others\":{}", t, o),
+        None => write!(w, ",\"total\":null,\"others\":null"),
+    };
+    let mut served = 0u32;
+    for (list, head) in [",\"connections\":[", "],\"asked\":[", "],\"names\":["].into_iter().enumerate() {
+        w.raw(head);
+        let mut first = true;
+        for r in recs[..n].iter().flatten() {
+            let its_list = match (r.hop, r.edge.kind) {
+                (Hop::Own, Kind::Asked) => 1,
+                (Hop::Own, _) => 0,
+                (Hop::Named { .. }, _) => 2,
+            };
+            if list != its_list || w.len + ROOM > w.capacity() {
+                continue;
+            }
+            edge_json(w, first, r);
+            let _ = match r.hop {
+                Hop::Named { asked } => write!(w, ",\"asked\":{}}}", asked),
+                Hop::Own => write!(w, "}}"),
+            };
+            first = false;
+            served += 1;
+        }
+    }
+    let whole = got.is_some_and(|(t, _, whole)| whole && served == t);
+    let _ = write!(w, "],\"served\":{},\"complete\":{}", served, whole);
+    if matches!(got, Some((0, _, _))) {
+        let _ = write!(w, ",\"note\":\"{}\"", if dst == 0 { "this detection has no IPv4 destination" } else { "no network history kept for this period" });
+    }
+    w.raw("}");
 }
