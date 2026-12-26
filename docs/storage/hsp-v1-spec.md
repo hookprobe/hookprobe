@@ -295,7 +295,8 @@ detail is a generation or an index, never a secret.
 | 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional). A part: also 2 the block it starts at, 3 blocks at most (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data. A part: also 3 the chunk's length in blocks, 4 the block the part starts at, and the part as bulk data |
 | 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
 | 0x32 | `VERIFY_OBJECT` | 0 object, 1 first chunk (default 0) | 0 generation, 1 next chunk or null (done), 2 damaged chunk or null |
-| 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent) |
+| 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent); of the envelope's namespace: 4 blocks live, 5 blocks only snapshots hold (both absent when the volume is not counted), 6 limit in blocks (0: none) |
+| 0x41 | `SET_QUOTA` | 0 limit in blocks (0: none) | 0 root generation, 1 limit. The owner only; the limit of the envelope's namespace (`namespace-quota.md`) |
 | 0x50 | `CREATE_SNAPSHOT` | 0 number (0 to 63), 1 locked until (seconds; 0 none), 2 label (encrypted) | 0 number, 1 generation it names, 2 root generation |
 | 0x51 | `RESTORE_SNAPSHOT` | 0 number | 0 root generation |
 | 0x52 | `LIST_SNAPSHOTS` | 0 cursor | 0 `[[number, generation, locked until, label]…]` (at most 8), 1 next cursor or null |
@@ -312,6 +313,10 @@ detail is a generation or an index, never a secret.
   chunk; 0 means begin again).
 - 19 no clock: the node does not know the time yet, so it cannot say whether the lock has run out (detail: the
   time it is locked until). Send again later.
+- 21 quota: the namespace would hold more than the limit its owner set, counting what snapshots keep of what it
+  deleted or replaced and what its unfinished uploads hold (detail: the limit, in blocks). The node has
+  counted anew before it answers this, unless it did so in the last 15 minutes. Deleting frees room only once
+  no snapshot holds what was deleted.
 
 **The rules it enforces:**
 - **Concurrent modification.** A commit or a delete names the generation the client last saw (0 for none). If

@@ -351,7 +351,7 @@ fn scrub_finds_a_block_the_map_lost_and_keeps_it() {
     root.map = Ptr { sum: sum_in(META, &node), ..top };
     dev.blocks[top.a as usize] = node;
     dev.blocks[top.b as usize] = node;
-    root.encode(&mut b);
+    root.encode(&mut b, None);
     dev.blocks[Root::slot(root.generation) as usize] = b;
     // The mount trusts the map; scrub finds the block and keeps it from the allocator.
     let mut bitmap = vec![0u64; Space::words(SMALL as u64)];

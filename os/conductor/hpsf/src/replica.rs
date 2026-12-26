@@ -557,6 +557,9 @@ impl Pass {
     /// One step on the destination. On an error the destination should drop its uncommitted changes (a publish under
     /// way): [`replicate`] and [`restore`] do.
     pub fn step_dest<B: BlockDev>(&mut self, s: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<(), FsError> {
+        // What replication writes is not counted by namespace ([`crate::quota`]): the destination is not counted
+        // from its next commit, and a walk counts a restored primary anew.
+        s.count.c = crate::root::Counts::default();
         let mut c = self.clone();
         match c.dest(s, buf) {
             // Out of space while publishing: drop the transaction, reclaim, and publish again, once.

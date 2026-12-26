@@ -87,6 +87,18 @@ version 1 volumes were test volumes only). In order, little-endian:
 - the dead list's pointer, and whether it holds every run that waits;
 - the sweep: the first map leaf not refreshed since a walk (section 8).
 
+**Format version 3** (magic `HPSF\0\0\0\x03`, 2026-12-26, ADR 0079 amendment 2) adds the count of each
+namespace's blocks, in bytes that version 2 left zero (`namespace-quota.md`, "As built"):
+- at byte 171: whether the volume is counted, the newest snapshot's number, the generation counting began at,
+  and the generation of the last restore (0: none since counting began);
+- from byte 192: for each namespace 1 to 255, six bytes of blocks live, then six bytes of blocks only
+  snapshots hold.
+
+A version 2 root is still read, as a volume that is not counted. This engine writes version 3 only, so a
+version 2 volume is version 3 from its first commit, and an older engine does not open it after that.
+The limits are one record (`HPSFLIM1`) under a reserved raw key; the top 16 keys of the raw table are refused
+to `put`, `get` and `delete`. A snapshot's record carries the live numbers of the tree it names.
+
 The root's own sum, over everything before it, fills its last 16 bytes.
 
 ## 4. Pointers and checksums (as built)

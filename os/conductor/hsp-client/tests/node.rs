@@ -45,6 +45,7 @@ fn mounted(d: Ram) -> Node {
     let bitmap = Box::leak(vec![0u64; hpsf::Space::words(blocks as u64)].into_boxed_slice());
     let block = Box::leak(Box::new([0u8; BLOCK]));
     let mut fs = Fs::mount(d, bitmap, block).unwrap();
+    fs.keep_use(Box::leak(Box::new(hpsf::quota::Usage::new())));
     fs.forget_transfers().unwrap();
     let hashes = Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
     Node { fs, core: Core::new([7; 32], hashes), out: vec![0; 1400], data_out: vec![0; WINDOW as usize * BLOCK], calls: 0, volume: Volume::default() }
@@ -128,8 +129,8 @@ fn down(n: &mut Node, client: Client, object: u32, mut lost: impl FnMut(usize) -
 fn the_message_numbers_are_the_nodes() {
     use hsp_client::{code as c, msg as m};
     use hsp_core::{code, msg};
-    assert_eq!([m::LIST_OBJECTS, m::BEGIN_PUT, m::PUT_CHUNK, m::COMMIT_OBJECT, m::RESUME_TRANSFER, m::ABORT_TRANSFER, m::GET_OBJECT, m::DELETE_OBJECT, m::VERIFY_OBJECT, m::GET_STORAGE_STATUS, m::CREATE_SNAPSHOT, m::RESTORE_SNAPSHOT, m::LIST_SNAPSHOTS, m::DELETE_SNAPSHOT], [msg::LIST_OBJECTS, msg::BEGIN_PUT, msg::PUT_CHUNK, msg::COMMIT_OBJECT, msg::RESUME_TRANSFER, msg::ABORT_TRANSFER, msg::GET_OBJECT, msg::DELETE_OBJECT, msg::VERIFY_OBJECT, msg::GET_STORAGE_STATUS, msg::CREATE_SNAPSHOT, msg::RESTORE_SNAPSHOT, msg::LIST_SNAPSHOTS, msg::DELETE_SNAPSHOT]);
-    assert_eq!([c::FULL, c::UNAVAILABLE, c::BUSY, c::OUT_OF_ORDER, c::EXISTS, c::LOCKED, c::NO_CLOCK], [code::FULL, code::UNAVAILABLE, code::BUSY, code::OUT_OF_ORDER, code::EXISTS, code::LOCKED, code::NO_CLOCK]);
+    assert_eq!([m::LIST_OBJECTS, m::BEGIN_PUT, m::PUT_CHUNK, m::COMMIT_OBJECT, m::RESUME_TRANSFER, m::ABORT_TRANSFER, m::GET_OBJECT, m::DELETE_OBJECT, m::VERIFY_OBJECT, m::GET_STORAGE_STATUS, m::CREATE_SNAPSHOT, m::RESTORE_SNAPSHOT, m::LIST_SNAPSHOTS, m::DELETE_SNAPSHOT, m::SET_QUOTA], [msg::LIST_OBJECTS, msg::BEGIN_PUT, msg::PUT_CHUNK, msg::COMMIT_OBJECT, msg::RESUME_TRANSFER, msg::ABORT_TRANSFER, msg::GET_OBJECT, msg::DELETE_OBJECT, msg::VERIFY_OBJECT, msg::GET_STORAGE_STATUS, msg::CREATE_SNAPSHOT, msg::RESTORE_SNAPSHOT, msg::LIST_SNAPSHOTS, msg::DELETE_SNAPSHOT, msg::SET_QUOTA]);
+    assert_eq!([c::FULL, c::UNAVAILABLE, c::BUSY, c::OUT_OF_ORDER, c::EXISTS, c::LOCKED, c::NO_CLOCK, c::QUOTA], [code::FULL, code::UNAVAILABLE, code::BUSY, code::OUT_OF_ORDER, code::EXISTS, code::LOCKED, code::NO_CLOCK, code::QUOTA]);
     assert_eq!(hsp_client::LABEL_MAX, hpsf::object::LABEL_MAX);
     assert_eq!((hsp_client::BLOCK, hsp_client::VERSION), (BLOCK, hsp_core::VERSION));
 }
@@ -554,6 +555,43 @@ fn a_namespace_is_listed_page_by_page_and_an_object_deleted() {
     // Another namespace sees none of it.
     assert_eq!(list(&mut n, Client::new(2), 0, 0).0, Vec::<u32>::new());
     let _ = client;
+}
+
+/// The owner sets the namespace's limit; the client reads what the namespace holds and is told the limit when an
+/// upload would pass it, and the refused upload is given up (its chunks' space comes back).
+#[test]
+fn a_namespace_limit_is_set_read_and_names_itself_in_the_refusal() {
+    use hsp_client::{code, quota_set, status};
+    let mut n = node();
+    let mut client = Client::new(1);
+    let mut msg = vec![0u8; 256];
+    let read = |n: &mut Node, client: &mut Client| {
+        let mut msg = vec![0u8; 256];
+        let (len, request) = client.storage_status(&mut msg).unwrap();
+        status(&n.call(&msg[..len], &[]).0, request).unwrap()
+    };
+    let first = read(&mut n, &mut client);
+    assert_eq!((first.mine, first.limit), (Some((0, 0)), 0));
+    // Not the owner: refused. The owner: in force from the root the answer names.
+    let (len, request) = client.set_quota(&mut msg, 40).unwrap();
+    assert_eq!(quota_set(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(hsp_core::code::DENIED, None)));
+    n.volume = Volume { snapshot: true, owner: true };
+    let (len, request) = client.set_quota(&mut msg, 40).unwrap();
+    let root = quota_set(&n.call(&msg[..len], &[]).0, request).unwrap();
+    assert!(root > first.root_generation);
+    n.volume = Volume::default();
+    // 16 blocks and the record: 18. Twice fits in 40, a third time does not.
+    let (a, c) = up(&mut n, client, 1, 0, &mut Chunks(vec![chunk(16, 1)]), |_, _| false);
+    let (b, c) = up(&mut n, c, 2, 0, &mut Chunks(vec![chunk(16, 2)]), |_, _| false);
+    assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+    let (third, mut client) = up(&mut n, c, 3, 0, &mut Chunks(vec![chunk(16, 3)]), |_, _| false);
+    assert_eq!(third, Err(Error::Refused(code::QUOTA, Some(40))));
+    let now = read(&mut n, &mut client);
+    assert_eq!((now.mine, now.limit), (Some((36, 0)), 40));
+    assert_eq!(n.core.staged(), (0, 0), "the refused upload was given up");
+    // A smaller one still fits: the refusal was for the size, not for the namespace.
+    let (small, _) = up(&mut n, client, 3, 0, &mut Chunks(vec![chunk(2, 3)]), |_, _| false);
+    assert!(small.is_ok(), "{small:?}");
 }
 
 #[test]

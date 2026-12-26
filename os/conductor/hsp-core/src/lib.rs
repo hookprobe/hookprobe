@@ -56,6 +56,8 @@ pub mod msg {
     pub const DELETE_OBJECT: u64 = 0x31;
     pub const VERIFY_OBJECT: u64 = 0x32;
     pub const GET_STORAGE_STATUS: u64 = 0x40;
+    /// Set the limit of the envelope's namespace, in blocks (0: none). The owner's.
+    pub const SET_QUOTA: u64 = 0x41;
     pub const CREATE_SNAPSHOT: u64 = 0x50;
     pub const RESTORE_SNAPSHOT: u64 = 0x51;
     pub const LIST_SNAPSHOTS: u64 = 0x52;
@@ -103,6 +105,9 @@ pub mod code {
     /// A part of a chunk that is not the next one; the detail is the offset (in blocks) the node takes next for
     /// that chunk (0: it holds none of it, begin again).
     pub const OUT_OF_ORDER: u64 = 20;
+    /// The namespace would hold more than its limit, counting what snapshots keep of it and what its unfinished
+    /// uploads hold (after one walk has counted anew). The detail is the limit, in blocks.
+    pub const QUOTA: u64 = 21;
 }
 
 /// What a device may do in a namespace.
@@ -211,6 +216,10 @@ struct Work {
     reclaiming: bool,
     /// That reclaim was asked for: a command that finds the volume full again is refused.
     reclaimed: bool,
+    /// The command found its namespace at its limit: a walk counts anew before it carries on, once. 1: the walk
+    /// is to run; 2: what it counted is to be committed; 0: neither.
+    recounting: u8,
+    recounted: bool,
 }
 
 // One command is under way at a time, so one stage is kept: no allocator to box the large one into.
@@ -248,6 +257,10 @@ impl Schedule {
     /// The operator's limits (2026-12-13): daily, 30 kept, each locked for 30 days.
     pub const DEFAULT: Schedule = Schedule { every: 86_400, keep: 30, lock: 30 * 86_400 };
 }
+
+/// The least time between two walks that count anew because a namespace was at its limit, in seconds. Such a
+/// walk reads every tree: without a bound a device at its limit could keep the node walking.
+pub const RECOUNT_EVERY: u64 = 900;
 
 /// The longest a device may lock a snapshot it takes, in seconds from the node's wall clock (30 days, the lock of
 /// a scheduled one). Without a bound, a device with the snapshot right could hold `SCHEDULED` snapshots for ever
@@ -355,6 +368,8 @@ pub struct Core<'c> {
     /// [`Core::mass_change`] across the boundary. All zero if the window before had no change.
     before_device: [u64; WATCHED],
     before_objects: [u32; WATCHED],
+    /// No walk to count anew for a namespace at its limit before this time ([`RECOUNT_EVERY`]).
+    recount_after: u64,
 }
 
 /// The fields of a request's envelope.
@@ -481,7 +496,7 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED], recount_after: 0 }
     }
 
     /// A core that is not started: for a `static`, so that the core (about 16 KiB) is never built on a stack
@@ -490,7 +505,7 @@ impl<'c> Core<'c> {
     ///
     /// `static mut CORE: Core<'static> = Core::idle();` then, once, `CORE.start(secret, hashes)`.
     pub const fn idle() -> Self {
-        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED] }
+        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED], recount_after: 0 }
     }
 
     /// Start a core in place, as [`Core::new`] would make it: `secret` and the room for hashes are set, and
@@ -512,6 +527,7 @@ impl<'c> Core<'c> {
         self.seen.as_flattened_mut().fill(0);
         self.window = 0;
         (self.before_device, self.before_objects) = ([0; WATCHED], [0; WATCHED]);
+        self.recount_after = 0;
     }
 
     /// The time for locks and the schedule: wall-clock seconds since 1970, or `None` while the node does not know
@@ -797,7 +813,7 @@ impl<'c> Core<'c> {
         }
         let rights = who.rights(env.namespace, env.capability);
         let volume = who.volume(env.capability);
-        let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start, reclaiming: false, reclaimed: false });
+        let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start, reclaiming: false, reclaimed: false, recounting: 0, recounted: false });
         // A command that finds the volume full has the store reclaim, once, and carries on from where it stopped:
         // space that deletes and overwrites gave back is used without anyone asking for a reclaim. On a volume with
         // snapshots that reclaim walks every tree (`docs/storage/snapshot-aware-reclaim.md`, option 0).
@@ -808,8 +824,29 @@ impl<'c> Core<'c> {
                     Err(e) => break Err(e),
                 }
             }
+            // The walk, then the commit of what it counted (a count in memory only would be lost at a restart).
+            // Two steps: as one, a commit that had to wait for the device undid the walk, and the walk run again
+            // took from the cache what the commit was waiting for (seen in the event loop's test, 2026-12-26).
+            if work.recounting == 1 {
+                match step(fs, |fs| fs.recount()) {
+                    Ok(_) => work.recounting = 2,
+                    Err(e) => break Err(e),
+                }
+            }
+            if work.recounting == 2 {
+                match step(fs, |fs| fs.commit()) {
+                    Ok(()) => work.recounting = 0,
+                    Err(e) => break Err(e),
+                }
+            }
             match self.command(fs, &env, rights, volume, device, now, msg, data, out, data_out, &mut work) {
                 Err(Stop::Refuse(Refuse(code::FULL, _))) if !work.reclaimed => (work.reclaiming, work.reclaimed) = (true, true),
+                // What snapshots hold of a namespace is right or too high between walks: a namespace is refused
+                // only on a count a walk has made, and a device cannot make the node walk more often than this.
+                Err(Stop::Refuse(Refuse(code::QUOTA, _))) if !work.recounted && now >= self.recount_after => {
+                    (work.recounting, work.recounted) = (1, true);
+                    self.recount_after = now.saturating_add(RECOUNT_EVERY);
+                }
                 r => break r,
             }
         };
@@ -926,6 +963,7 @@ impl<'c> Core<'c> {
                             }
                             // The first part: the chunk begins (again, if some of it was here).
                             _ if part_at == 0 => {
+                                self.room(fs, ns, Some((t.id, index)), u64::from(of))?;
                                 let (was, up) = step(fs, |fs| Ok((fs.staged_len(t.id, index)?, fs.stage_begin(t.id, index, of)?)))?;
                                 self.restaged(i, was, of);
                                 up
@@ -987,6 +1025,7 @@ impl<'c> Core<'c> {
                     }));
                 }
                 let hash = if blocks <= STAGE_STEP {
+                    self.room(fs, ns, Some((t.id, index)), blocks as u64)?;
                     let (was, hash) = step(fs, |fs| Ok((fs.staged_len(t.id, index)?, fs.stage_chunk(t.id, index, data)?)))?;
                     self.restaged(i, was, blocks as u32);
                     hash
@@ -995,6 +1034,7 @@ impl<'c> Core<'c> {
                         let (up, at) = match &work.stage {
                             Stage::Upload(up, at) => (up.clone(), *at),
                             _ => {
+                                self.room(fs, ns, Some((t.id, index)), blocks as u64)?;
                                 let (was, up) = step(fs, |fs| Ok((fs.staged_len(t.id, index)?, fs.stage_begin(t.id, index, blocks as u32)?)))?;
                                 self.restaged(i, was, blocks as u32);
                                 work.stage = Stage::Upload(up.clone(), 0);
@@ -1200,6 +1240,9 @@ impl<'c> Core<'c> {
                 let generation = match work.stage {
                     Stage::Built(g) => g,
                     _ => {
+                        // The record and its lists of chunks are the namespace's blocks too.
+                        let lists = if hashes.len() > object::INLINE_CHUNKS { hashes.len().div_ceil(object::LIST_EXTENTS) } else { 0 };
+                        self.room(fs, ns, None, 2 + 2 * lists as u64)?;
                         let current = step(fs, |fs| Ok(fs.object(id)?.map_or(0, |i| i.generation)))?;
                         let g = if current == base {
                             loop {
@@ -1558,8 +1601,11 @@ impl<'c> Core<'c> {
                 need(rights.status)?;
                 fields(&mut r, &mut |_, _| Err(refuse(code::BAD_MESSAGE)))?;
                 let (root, used, total) = (fs.generation(), fs.space().count(), fs.dev_mut().blocks());
+                // The namespace's own blocks and its limit (0: none). What it holds is left out on a volume
+                // that is not counted: no number is better than a wrong one.
+                let (mine, limit) = step(fs, |fs| Ok((fs.used(ns)?, fs.limit(ns)?)))?;
                 Ok(answer(out, head, 0, &mut |w| {
-                    w.map(4);
+                    w.map(5 + 2 * u64::from(mine.is_some()));
                     w.uint(0);
                     w.uint(root);
                     w.uint(1);
@@ -1569,6 +1615,39 @@ impl<'c> Core<'c> {
                     // The secondary: 0, absent. Never reported healthy when it is not there (section 8).
                     w.uint(3);
                     w.uint(0);
+                    if let Some(u) = mine {
+                        w.uint(4);
+                        w.uint(u.live);
+                        w.uint(5);
+                        w.uint(u.held);
+                    }
+                    w.uint(6);
+                    w.uint(limit);
+                }))
+            }
+            msg::SET_QUOTA => {
+                need(volume.owner)?;
+                let mut blocks = None;
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => blocks = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let blocks = blocks.ok_or(refuse(code::BAD_MESSAGE))?;
+                // Set and committed as one step: a limit is in force when it is answered.
+                step(fs, |fs| {
+                    fs.set_limit(ns, blocks)?;
+                    fs.commit()
+                })?;
+                let root = fs.generation();
+                Ok(answer(out, head, root, &mut |w| {
+                    w.map(2);
+                    w.uint(0);
+                    w.uint(root);
+                    w.uint(1);
+                    w.uint(blocks);
                 }))
             }
             msg::CREATE_SNAPSHOT => {
@@ -1756,6 +1835,30 @@ impl<'c> Core<'c> {
                 return id;
             }
         }
+    }
+
+    /// Whether namespace `ns` may take `add` more blocks: what it holds, what snapshots keep of it and what its
+    /// unfinished uploads hold must stay within its limit. `chunk`: the staged chunk the blocks replace, if any
+    /// (a chunk sent again is not counted twice). No limit, or a volume that is not counted: always.
+    fn room<D: BlockDev>(&self, fs: &mut Fs<'_, D>, ns: u8, chunk: Option<(u32, u16)>, add: u64) -> Result<(), Stop> {
+        let (used, limit, was) = step(fs, |fs| {
+            let limit = fs.limit(ns)?;
+            if limit == 0 {
+                return Ok((None, 0, 0));
+            }
+            let was = match chunk {
+                Some((transfer, index)) => fs.staged_len(transfer, index)?,
+                None => 0,
+            };
+            Ok((fs.used(ns)?, limit, was))
+        })?;
+        let Some(u) = used else { return Ok(()) };
+        let staged: u64 = self.transfers.iter().flatten().filter(|t| t.namespace == ns && t.done.is_none()).map(|t| t.staged).sum();
+        let after = u.live.saturating_add(u.held).saturating_add(staged).saturating_sub(u64::from(was)).saturating_add(add);
+        if after > limit {
+            return Err(Stop::Refuse(Refuse(code::QUOTA, Some(limit))));
+        }
+        Ok(())
     }
 
     /// Chunk of transfer `i` staged, or begun: `was` blocks under its key before, `now` blocks after.

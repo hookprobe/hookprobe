@@ -36,6 +36,7 @@
 pub mod ledger;
 pub mod map;
 pub mod object;
+pub mod quota;
 pub mod replica;
 pub mod root;
 pub mod sansio;
@@ -295,6 +296,12 @@ pub struct Space<'m> {
     quiet: bool,
     /// Something was taken or freed since the store was opened.
     touched: bool,
+    /// The numbers of each namespace's blocks, if the caller gave memory for them ([`Fs::keep_use`]).
+    pub(crate) usage: Option<&'m mut quota::Usage>,
+    /// The survey under way counts: 0 not here, 1 in the current tree, 2 in a snapshot's ([`quota`]).
+    counting: u8,
+    /// The survey under way is to count (the current tree first).
+    count_want: bool,
 }
 
 /// Runs of blocks one operation may take and still be undone.
@@ -307,7 +314,7 @@ impl<'m> Space<'m> {
     }
 
     fn new(bits: &'m mut [u64], blocks: u64) -> Option<Self> {
-        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, top: blocks - 1, top_at_start: blocks - 1, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false, dirty: Default::default(), written: Default::default(), quiet: false, touched: false })
+        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, top: blocks - 1, top_at_start: blocks - 1, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false, dirty: Default::default(), written: Default::default(), quiet: false, touched: false, usage: None, counting: 0, count_want: false })
     }
 
     fn clear(&mut self) {
@@ -686,6 +693,9 @@ impl Survey {
     fn step<D: BlockDev>(&mut self, dev: &mut D, space: &mut Space<'_>, node: &mut Block, working: Ptr, held: &[tree::Change], path: &[u64], pinned: Ptr) -> Result<(Root, u64), FsError> {
         if !self.started {
             space.clear();
+            if let Some(u) = space.usage.as_deref_mut() {
+                (u.walk_live, u.walk_all) = ([0; 256], [0; 256]);
+            }
             self.started = true;
         }
         while let Some(slot) = self.roots.get_mut(self.ring) {
@@ -714,6 +724,15 @@ impl Survey {
                     }
                 }
             }
+        }
+        if space.count_want {
+            // The current tree first, counting: what it names is live, what only its snapshots name is held. A
+            // block it shares with another root of the ring is then marked already when that root is walked, and
+            // what only another root of the ring names is not counted. Walked before, it is one read.
+            space.counting = 1;
+            let r = mark_tree(dev, node, &mut scratch, space, working, tree::LEVELS - 1, 0);
+            space.counting = 0;
+            r?;
         }
         let height = map::height(dev.blocks());
         while let Some(r) = self.roots.get(self.tree).copied() {
@@ -806,6 +825,13 @@ pub struct Fs<'m, D: BlockDev> {
     dead_load: Ptr,
     /// The next reclaim walks: the store was opened from a map that may keep blocks a walk freed.
     walk_wanted: bool,
+    /// The count of each namespace's blocks, as the next commit writes it ([`quota`]).
+    pub(crate) count: quota::Count,
+    count_faults: u64,
+    /// The newest snapshot is not known (the count began at a walk): found when it is needed.
+    newest_stale: bool,
+    /// A walk has counted and nothing it counted has changed since: another would find the same.
+    count_fresh: bool,
 }
 
 /// Bottom nodes of the tree whose changes are held at once. Two, because an object's commit in steps changes two
@@ -884,7 +910,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         dev.flush()?;
         let mut b = [0u8; BLOCK];
-        Root { generation: 1, tree: Ptr::NONE, blocks, id, map: Ptr::NONE, dead: Ptr::NONE, dead_whole: false, sweep: u64::MAX }.encode(&mut b);
+        // A new volume is counted from its first root: nothing is on it. Not a secondary, which replication writes.
+        let counts = root::Counts { on: !id.is_secondary(), newest: 0, since: 1, restored_at: 0 };
+        Root { generation: 1, tree: Ptr::NONE, blocks, id, map: Ptr::NONE, dead: Ptr::NONE, dead_whole: false, sweep: u64::MAX, counts }.encode(&mut b, None);
         dev.write(Root::slot(1), &b)?;
         dev.flush()?;
         Ok(())
@@ -933,9 +961,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     fn open(dev: D, bitmap: &'m mut [u64], node: &'m mut Block, strict: bool, map: bool) -> Result<Self, FsError> {
         let blocks = dev.blocks();
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
-        let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default(), map: Ptr::NONE, dead: Ptr::NONE, dead_whole: false, sweep: u64::MAX };
+        let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default(), map: Ptr::NONE, dead: Ptr::NONE, dead_whole: false, sweep: u64::MAX, counts: root::Counts::default() };
         let goal = Goal::Mount { strict, map };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(goal)), newest: 0, scrubbing: None, keep: false, work: Ptr::NONE, held: Held::start(), nheld: 0, groups: [0; GROUPS], ngroups: 0, paths: [[0; tree::PATH_BLOCKS]; GROUPS], dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE, ring: [None; RING as usize], map: None, map_mounted: false, mount_dead_whole: false, dead_load: Ptr::NONE, walk_wanted: false })
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(goal)), newest: 0, scrubbing: None, keep: false, work: Ptr::NONE, held: Held::start(), nheld: 0, groups: [0; GROUPS], ngroups: 0, paths: [[0; tree::PATH_BLOCKS]; GROUPS], dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE, ring: [None; RING as usize], map: None, map_mounted: false, mount_dead_whole: false, dead_load: Ptr::NONE, walk_wanted: false, count: quota::Count::default(), count_faults: 0, newest_stale: false, count_fresh: false })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -944,6 +972,13 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let Some(mut sv) = self.survey else {
             return Ok(());
         };
+        // A walk of a store with nothing uncommitted counts each namespace's blocks, if there is memory for it.
+        // The numbers it is checked against are brought in before it starts.
+        let count = sv.goal == Goal::Check && self.space.usage.is_some() && !self.dirty && self.nheld == 0 && !self.id.is_secondary();
+        if count && !sv.started {
+            self.load_use()?;
+        }
+        self.space.count_want = count;
         self.space.quiet = true;
         let held = self.held.all().get(..self.nheld).unwrap_or(&[]);
         let path = self.paths.as_flattened().get(..self.ngroups * tree::PATH_BLOCKS).unwrap_or(&[]);
@@ -962,6 +997,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 let ok = match sv.goal {
                     Goal::Mount { strict, .. } => {
                         (self.committed, self.work, self.nheld, self.ngroups, self.newest, self.id) = (best, best.tree, 0, 0, newest, best.id);
+                        (self.count, self.newest_stale, self.count_fresh) = (quota::Count { c: best.counts, loaded: false, foreign: false }, false, false);
                         !strict || best.generation == newest
                     }
                     // The state this store is at must still be readable from the device.
@@ -1011,6 +1047,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                         k.sweep = 0;
                     }
                 }
+                if count {
+                    self.count_walked();
+                }
                 // A scrub under way read the ring before this survey: the roots it holds may have left the ring and
                 // their blocks may be free now. It starts again.
                 if self.scrubbing.is_some() {
@@ -1048,6 +1087,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let (nheld, groups, ngroups, paths) = (self.nheld, self.groups, self.ngroups, self.paths);
         let half = self.held.all().len() / 2;
         self.held.all_mut().copy_within(..nheld.min(half), half);
+        let (count, newest_stale, count_fresh) = (self.count, self.newest_stale, self.count_fresh);
+        if let Some(u) = self.space.usage.as_deref_mut() {
+            u.save();
+        }
         let cp = self.dev.checkpoint();
         self.space.begin_op();
         self.keep = false;
@@ -1062,6 +1105,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 (self.work, self.dirty, self.committed, self.id, self.dead_load) = (tree, dirty, committed, id, dead_load);
                 (self.nheld, self.groups, self.ngroups, self.paths) = (nheld, groups, ngroups, paths);
                 self.held.all_mut().copy_within(half..half + nheld.min(half), 0);
+                (self.count, self.newest_stale, self.count_fresh) = (count, newest_stale, count_fresh);
+                if let Some(u) = self.space.usage.as_deref_mut() {
+                    u.put_back();
+                }
                 self.dev.rollback(cp);
                 if !self.space.abort_op() {
                     self.needs_survey = true;
@@ -1118,10 +1165,15 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 
     pub(crate) fn set(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
+        // What the change does to the namespace's count is worked out first (it reads), and made once the tree
+        // has changed (it cannot fail): the two never differ.
+        let plan = self.count_plan(key, p)?;
         let r = self.set_inner(key, p);
-        if r.is_err() {
+        match (&r, plan) {
+            (Ok(()), Some(plan)) => self.count_apply(plan),
             // Half a change: the ledger may hold events the tree does not. (An undone run puts it back.)
-            self.space.ledger_off();
+            (Err(_), _) => self.space.ledger_off(),
+            _ => {}
         }
         r
     }
@@ -1280,6 +1332,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 
     fn commit_inner(&mut self) -> Result<(), FsError> {
+        // The numbers this root carries are in memory, or the volume is not counted from here.
+        self.load_use()?;
         self.settle()?;
         self.load_dead()?;
         let generation = (self.committed.generation + 1).max(self.floor);
@@ -1333,8 +1387,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             Some(k) if k.sweep < leaves => k.sweep.saturating_add(map::SWEEP),
             _ => u64::MAX,
         };
-        let next = Root { generation, tree: self.work, blocks: self.committed.blocks, id: self.id, map: map_top, dead, dead_whole, sweep };
-        next.encode(self.node);
+        let next = Root { generation, tree: self.work, blocks: self.committed.blocks, id: self.id, map: map_top, dead, dead_whole, sweep, counts: self.count.c };
+        next.encode(self.node, self.space.usage.as_deref().map(|u| (&u.live, &u.held)));
         self.dev.write(Root::slot(next.generation), self.node)?;
         self.dev.flush_commit(next.generation)?;
         self.committed = next;
@@ -1396,6 +1450,14 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Err(FsError::Busy);
         }
         if self.dirty {
+            // Only what a walk just counted is uncommitted: the reclaim is that walk, and it is done. What it
+            // counted goes with the next commit (lost before that, the numbers on the volume are as they were:
+            // right, or held too high). Without this, a reclaim run again after its walk (the event loop)
+            // committed the count, walked for the root that left the ring, counted, and so on without end (seen
+            // in hsp-core's quota test, 2026-12-26).
+            if self.count_fresh && self.space.fresh && self.survey.is_none() {
+                return Ok(());
+            }
             self.commit()?;
         }
         if self.survey.is_none() {
@@ -1410,6 +1472,17 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             self.survey = Some(Survey::new(Goal::Check));
         }
         // Damaged if the state this store is at can no longer be read from the device.
+        self.step_survey()
+    }
+
+    /// Commit, then walk every tree whatever the ledger knows, counting ([`Fs::recount`]).
+    pub(crate) fn walk_counting(&mut self) -> Result<(), FsError> {
+        if self.dirty {
+            self.commit()?;
+        }
+        if self.survey.is_none() {
+            self.survey = Some(Survey::new(Goal::Check));
+        }
         self.step_survey()
     }
 
@@ -1505,7 +1578,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
 /// The raw block table is keys below 2^40; the other tables are the object layer's ([`object`]).
 fn raw_key(key: u64) -> Result<(), FsError> {
-    if key >> object::TABLE_SHIFT == 0 {
+    if key < (1 << object::TABLE_SHIFT) - quota::RESERVED {
         Ok(())
     } else {
         Err(FsError::Key)
@@ -1567,7 +1640,10 @@ fn mark_value<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, s
             match k >> object::TABLE_SHIFT {
                 object::OBJECTS | object::STAGED => {
                     read_checked(dev, e, scratch)?;
+                    // What the record takes, for the count of its namespace: added when all of it is marked.
+                    let mut taken = 1 + u64::from(e.b != 0);
                     let mut mark = |x: object::Extent| {
+                        taken += u64::from(x.blocks);
                         for b in x.start..x.start.saturating_add(u64::from(x.blocks)) {
                             space.mark(b);
                         }
@@ -1590,12 +1666,26 @@ fn mark_value<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, s
                         }
                         None => object::each_extent(scratch, &mut mark)?,
                     }
+                    if let (true, Some(u)) = (k >> object::TABLE_SHIFT == object::OBJECTS, space.usage.as_deref_mut()) {
+                        let ns = quota::namespace(k);
+                        if let (1, Some(l)) = (space.counting, u.walk_live.get_mut(ns)) {
+                            *l += taken;
+                        }
+                        if let (1 | 2, Some(a)) = (space.counting, u.walk_all.get_mut(ns)) {
+                            *a += taken;
+                        }
+                    }
                 }
                 object::SNAPSHOTS => {
                     space.saw_snapshot = true;
                     read_checked(dev, e, scratch)?;
                     let top = object::snapshot_tree(scratch)?;
-                    mark_tree(dev, node, scratch, space, top, tree::LEVELS - 1, 0)?;
+                    // What a snapshot of the current tree names beyond it is held.
+                    let was = space.counting;
+                    space.counting = if was == 1 { 2 } else { was };
+                    let r = mark_tree(dev, node, scratch, space, top, tree::LEVELS - 1, 0);
+                    space.counting = was;
+                    r?;
                     used = true;
                 }
                 _ => {}
