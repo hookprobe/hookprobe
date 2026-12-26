@@ -193,7 +193,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 - The command core's stack on the kernel's own builds: the host builds are measured (aarch64 20 KiB, x86-64
   40 KiB, 2026-12-24, `hsp-core/tests/core.rs`, bounded at 32 and 48 in every CI run); what the storage
   service needs on the device is HomePods' to measure.
-- A coverage-guided fuzzer, reproducible builds, an independent review. (`seal` has vectors for a whole object
+- A coverage-guided fuzzer, reproducible builds, an independent review. A disk forged with every sum right (the sums have no key) is mounted and used without a panic or endless work: 25,500 disks, `hsp-core/tests/forged.rs`, 2026-12-26; by rule, not guided by coverage. (`seal` has vectors for a whole object
   since 2026-12-17; they found that a chunk's length is little-endian where the rest of the format is
   big-endian, which is now written down and listed for the review.)
 
