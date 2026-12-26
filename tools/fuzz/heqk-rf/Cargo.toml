@@ -63,3 +63,10 @@ path = "fuzz_targets/sensor_command.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sensor_detect"
+path = "fuzz_targets/sensor_detect.rs"
+test = false
+doc = false
+bench = false

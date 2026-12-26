@@ -87,6 +87,11 @@ pub const HEADER_LEN: usize = 44;
 pub const MAX_RECORD: usize = 512;
 /// The longest broadcast message an observation may carry.
 pub const MAX_MESSAGE: usize = 250;
+/// The protocol byte of a broadcast message that is a Remote ID payload: one message or
+/// a message pack.
+pub const PROTOCOL_REMOTE_ID: u8 = 1;
+/// The protocol byte of a broadcast message that is a DJI DroneID payload.
+pub const PROTOCOL_DJI_DRONEID: u8 = 2;
 /// How far behind the highest sequence number a late record is still taken.
 pub const REPLAY_WINDOW: u64 = 64;
 /// Bytes of a firmware measurement.
@@ -356,7 +361,8 @@ pub enum Detail<'a> {
     /// Kind 2, 8 bytes: start within the window (4) and duration (4), microseconds;
     /// the burst ends inside the window. The value is the burst's power.
     Burst { offset_us: u32, duration_us: u32 },
-    /// Kind 3: protocol (1: 1 is Remote ID), then the broadcast message as received,
+    /// Kind 3: protocol (1: [`PROTOCOL_REMOTE_ID`] or [`PROTOCOL_DJI_DRONEID`]; any
+    /// other value is refused), then the broadcast message as received,
     /// 1 to [`MAX_MESSAGE`] bytes. Not read here: its decoder judges it.
     Message { protocol: u8, bytes: &'a [u8] },
 }
@@ -696,7 +702,7 @@ fn observation(body: &[u8], strict: bool) -> Result<Observation<'_>, Refusal> {
             if tail.len() < 2 || tail.len() > 1 + MAX_MESSAGE {
                 return Err(Refusal::Malformed(Field::Length));
             }
-            if tail[0] != 1 {
+            if !matches!(tail[0], PROTOCOL_REMOTE_ID | PROTOCOL_DJI_DRONEID) {
                 return Err(BAD);
             }
             Detail::Message { protocol: tail[0], bytes: &tail[1..] }
