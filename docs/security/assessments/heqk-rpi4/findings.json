@@ -281,7 +281,7 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Operator decision confirmed in the kernel session 2026-12-26. Fix written, in the gate queue, not merged. Covers: first fragments of UDP/53 from Shield-on devices dropped and counted (frag_query); TCP/53 to the AP forwarded to the upstream resolver like UDP (closes O-1). NOT covered, still open: TCP/53 queries split after the length prefix or pipelined in one segment, to the AP or any resolver; refusing TCP/53 to other hosts is deferred by the operator. Read-only review 2026-12-26: also, the CNAME check on replies (on_reply_frame) reads UDP only, so an answer fetched over TCP is not checked",
+      "status": "Operator decision confirmed in the kernel session 2026-12-26. Partly fixed by #2955 (merged as 2f30f8826), not metal-tested. Covers: first fragments of UDP/53 from Shield-on devices dropped and counted (frag_query); TCP/53 to the AP forwarded to the upstream resolver like UDP (closes O-1). NOT covered, still open: TCP/53 queries split after the length prefix or pipelined in one segment, to the AP or any resolver; refusing TCP/53 to other hosts is deferred by the operator. Read-only review 2026-12-26: also, the CNAME check on replies (on_reply_frame) reads UDP only, so an answer fetched over TCP is not checked",
       "metal_verification": "AC-5 2026-12-25: NOT TESTED on metal (no list, no scapy)"
     },
     {
@@ -356,15 +356,15 @@
     },
     {
       "id": "HQ-RPI4-F14",
-      "title": "Shield does not cover DNS over IPv6: queries to an IPv6 resolver are neither filtered nor refused",
-      "class": "confirmed_vulnerability_source",
+      "title": "Shield does not cover DNS over IPv6 (deferred in ADR 0052, now to be closed)",
+      "class": "known_gap_confirmed_source",
       "severity": "Medium",
       "confidence": "Confirmed (source); not run on QEMU or metal",
       "component": "apcore::client6 (IPv6 forward path) + Shield",
       "locations": [
         "os/kernel/kernel/src/apcore.rs (client6: no call to shield::on_client_frame; its only datapath call is in forward4, apcore.rs:399)",
         "os/kernel/kernel/src/shield.rs (on_client_frame passes every non-IPv4 frame; on_reply_frame reads IPv4/UDP only)",
-        "docs/adr/0052-shield-v2-dns-protection-on-heqk.md D1 (every client DNS query goes through Shield; for IPv6 only the RA's resolver option is withheld)"
+        "docs/adr/0052-shield-v2-dns-protection-on-heqk.md: D1 covers IPv6 only by withholding the RA's resolver option; Consequences lists clients with hard-coded IPv6 resolvers under 'not in this ADR (later)'"
       ],
       "impact": "A Shield-on device that uses an IPv6 resolver address resolves blocked names with ordinary queries over UDP/53 or TCP/53, no crafting needed; DNS over TLS (TCP/853) over IPv6 is not refused under encrypted_dns=block either. Nothing appears in the Shield query log. Partial backstops: rule 119 and the DNS volume detectors observe IPv6 queries, and rule 126 still refuses a TLS-over-TCP connection to a blocked name over IPv6 when it can read the SNI.",
       "preconditions": "The WAN provides IPv6 and the device has an IPv6 resolver configured or hard-coded. The AP itself does not advertise one.",
@@ -372,13 +372,13 @@
       "evidence": [
         "source reading at 1da8c0432 (origin/main code), 2026-12-26; also reported independently by the kernel session"
       ],
-      "expected": "ADR 0052 D1: a client DNS query to any resolver is policy-checked, whatever the IP version.",
+      "expected": "Operator decision 2026-12-26: IPv6 DNS is filtered the same way as IPv4.",
       "observed": "IPv6 DNS is forwarded without a Shield decision or log entry.",
-      "remediation": "Judge UDP/53 and TCP/53 in client6 with the same per-device decision and answer blocked names in IPv6; refuse TCP/853 as on IPv4; check IPv6 replies for blocked CNAMEs. Refusing all IPv6 DNS instead is simpler but would leave IPv6-only devices without DNS. This changes enforcement, so it is the operator's decision.",
+      "remediation": "Judge UDP/53 and TCP/53 in client6 with the same per-device decision and answer blocked names in IPv6; refuse TCP/853 as on IPv4; check IPv6 replies for blocked CNAMEs. IPv6 fragments and extension headers need no work: V6Lan::on_lan already refuses them outbound.",
       "regression_test": "Self-test through client6: blocked name over UDP and TCP refused, allowed name forwarded, Shield-off device untouched, TCP/853 refused under encrypted_dns=block, each logged.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-26 (raised by both sessions)",
-      "status": "Open: waiting for the operator's decision",
+      "status": "Operator agreed 2026-12-26 (in the assessment session) that IPv6 DNS is filtered like IPv4; awaiting the operator's confirmation in the kernel session before code",
       "metal_verification": "Not tested"
     }
   ],
@@ -410,7 +410,7 @@
         "sa03-h10-model.txt",
         "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
       ],
-      "status": "Fix written by the kernel session, in the gate queue, not merged: 8 joins x 2 KiB, 2 s, at most 4 per source, LAN sources only; a joined hello to a blocked name is refused like a single-segment one (operator decision given in the kernel session 2026-12-26), with a 32-entry mark table so retransmissions stay refused. Read-only review 2026-12-26: seven remarks, six applied, one (bench-only) deferred. Not covered by design: out-of-order segments, hellos over 2 KiB or split over several TLS records. /api/tls sni_cut rides with it"
+      "status": "Fixed by #2956 (merged as c4d2d1db9), not metal-tested: 8 joins x 2 KiB, 2 s, at most 4 per source, LAN sources only; a joined hello to a blocked name is refused like a single-segment one (operator decision given in the kernel session 2026-12-26), with a 32-entry mark table so retransmissions stay refused. Read-only review 2026-12-26: seven remarks, six applied, one (bench-only) deferred. Not covered by design: out-of-order segments, hellos over 2 KiB or split over several TLS records. /api/tls sni_cut rides with it"
     },
     {
       "id": "HQ-RPI4-H07b",
