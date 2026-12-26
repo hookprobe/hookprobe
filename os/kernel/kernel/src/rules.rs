@@ -2121,7 +2121,11 @@ pub fn victim_flood_observe(nframe: &[u8], src: u32, dst: u32, now: u64) -> Opti
 /// A pure SYN `src` -> (`dst`, `dport`): rule 133's sweep meter. Observe-only.
 pub fn sweep_observe(src: u32, dst: u32, dport: u16) -> Option<Verdict> {
     let now = crate::behavioral::now_secs();
-    if crate::ratelimit::is_local_ip(src) || !crate::ratelimit::sweep_syn_at(src, dst, dport, now) {
+    if crate::ratelimit::is_local_ip(src) {
+        return None;
+    }
+    slow_sweep_observe(src, dst, dport, now);
+    if !crate::ratelimit::sweep_syn_at(src, dst, dport, now) {
         return None;
     }
     if !refire_ok(RULE_PORT_SWEEP, src, now) {
@@ -2132,10 +2136,101 @@ pub fn sweep_observe(src: u32, dst: u32, dport: u16) -> Option<Verdict> {
     Some(v)
 }
 
+/// Rule 150 (Neuro doc 111, operator go 2026-12-26): the slow tier of rule 133, a LAN source that contacted
+/// `SLOW_DISTINCT` public addresses on one port in `SLOW_WINDOW_SECS` without an answer. An event and nothing else:
+/// the verdict is `Observe` by construction (not through `verdict::decide`), so no confidence or repeat can turn it
+/// into a limit or a quarantine, and it has no caller that reads a result.
+fn slow_sweep_observe(src: u32, dst: u32, dport: u16, now: u64) {
+    // a frame known to have come in on the WAN side is never counted, whatever its source address says
+    if crate::packet::ingress_side() == Some(false) || !crate::net::is_lan_v4(src) || !crate::ratelimit::slow_public(dst) || !crate::ratelimit::slow_syn_at(src, dst, dport, now) {
+        return;
+    }
+    if refire_ok(RULE_SLOW_SWEEP, src, now) {
+        fire(RULE_SLOW_SWEEP, SEV_LOW, Verdict::Observe, src);
+    }
+}
+pub const RULE_SLOW_SWEEP: u16 = 150;
+
 /// R-M6's meter takes LAN unicast only: a /24 network (x.y.z.0) or subnet-directed broadcast (x.y.z.255) address is
 /// not one host's conversation (review 2026-12-02).
 fn lan_unicast(dst: u32) -> bool {
     !matches!(dst & 0xFF, 0 | 0xFF)
+}
+
+/// `[P-slowsweep]`: rule 150's counter on a synthetic clock (part of `[P-rm4]`).
+fn slow_sweep_selftest() -> bool {
+    use crate::ratelimit as rl;
+    use core::sync::atomic::Ordering::Relaxed;
+    let dev = 0x0A63_0042u32;
+    let t0 = 3_000_000u64;
+    let addr = |i: u32| 0x2D00_0000 + i * 7919;
+    // one address every 12 s on port 25: far under rule 133's 64 in 60 s, over rule 150's 32 in 600 s
+    rl::sweep_reset();
+    let (mut slow_at, mut fast) = (0u32, false);
+    for i in 0..45u32 {
+        let now = t0 + i as u64 * 12;
+        fast |= rl::sweep_syn_at(dev, addr(i), 25, now);
+        if rl::slow_syn_at(dev, addr(i), 25, now) && slow_at == 0 {
+            slow_at = i + 1;
+        }
+    }
+    let fires = (rl::SLOW_DISTINCT..=rl::SLOW_DISTINCT + 4).contains(&slow_at) && !fast; // a hashed map: a few collisions
+    // one event per window: the further addresses of the same window raise nothing
+    let once = !(45..60u32).any(|i| rl::slow_syn_at(dev, addr(i), 25, t0 + 45 * 12 + i as u64));
+    // answered destinations do not count, and one answer clears the address in both tables
+    rl::sweep_reset();
+    let mut answered = false;
+    for i in 0..200u32 {
+        answered |= rl::slow_syn_at(dev, addr(i), 443, t0 + i as u64);
+        rl::sweep_answer(addr(i), 443, dev);
+    }
+    // a new window starts the count again: 20 addresses, 601 s later 20 more, no event
+    rl::sweep_reset();
+    let mut windowed = false;
+    for i in 0..20u32 {
+        windowed |= rl::slow_syn_at(dev, addr(i), 6667, t0);
+    }
+    for i in 20..40u32 {
+        windowed |= rl::slow_syn_at(dev, addr(i), 6667, t0 + rl::SLOW_WINDOW_SECS + 1);
+    }
+    // a colliding (source, port): a holder with fewer than SLOW_TAKEOVER addresses gives its slot up, a holder with
+    // that many keeps it (the newcomer's SYNs are counted as skipped), and a holder that raised its event keeps it
+    rl::sweep_reset();
+    let s = rl::slow_slot(dev, 25);
+    let other = (1..100_000u32).map(|i| dev + i).find(|&o| rl::slow_slot(o, 25) == s).unwrap_or(0);
+    for i in 0..rl::SLOW_TAKEOVER - 1 {
+        let _ = rl::slow_syn_at(dev, addr(i), 25, t0);
+    }
+    let _ = rl::slow_syn_at(other, addr(900), 25, t0 + 1);
+    let taken = rl::SLOW_TAKEN.load(Relaxed) == 1 && rl::SLOW_SKIPPED.load(Relaxed) == 0;
+    rl::sweep_reset();
+    for i in 0..rl::SLOW_TAKEOVER {
+        let _ = rl::slow_syn_at(dev, addr(i), 25, t0);
+    }
+    for i in 0..3u32 {
+        let _ = rl::slow_syn_at(other, addr(900 + i), 25, t0 + 1);
+    }
+    let mut kept_at = 0u32;
+    for i in rl::SLOW_TAKEOVER..45 {
+        if rl::slow_syn_at(dev, addr(i), 25, t0 + 2) && kept_at == 0 {
+            kept_at = i + 1;
+        }
+    }
+    let _ = rl::slow_syn_at(other, addr(903), 25, t0 + 3); // the holder has raised its event: still not taken
+    let kept = other != 0 && rl::SLOW_TAKEN.load(Relaxed) == 0 && rl::SLOW_SKIPPED.load(Relaxed) == 4 && (rl::SLOW_DISTINCT..=rl::SLOW_DISTINCT + 4).contains(&kept_at);
+    // after the window the colliding pair gets the slot
+    let _ = rl::slow_syn_at(other, addr(904), 25, t0 + rl::SLOW_WINDOW_SECS + 2);
+    let freed = rl::SLOW_SKIPPED.load(Relaxed) == 4 && rl::SLOW_TAKEN.load(Relaxed) == 0;
+    // the direction filter: public destinations only
+    let filter = rl::slow_public(0x2D00_0001)
+        && ![0x0A00_0001u32, 0xAC10_0001, 0xC0A8_0101, 0x6440_0001, 0x7F00_0001, 0xA9FE_0101, 0xE000_00FB, 0xFFFF_FFFF, 0x0000_0001].iter().any(|&a| rl::slow_public(a));
+    rl::sweep_reset();
+    let pass = fires && once && !answered && !windowed && taken && kept && freed && filter;
+    arch_aarch64::_print(format_args!(
+        " [P-slowsweep] {} — Neuro doc 111, rule 150 (event only): one address every 12 s on one port raises the event at address {} (limit {}, window {} s) while rule 133 stays silent {} | one event per window {} | 200 answered destinations never {} | a new window starts the count again {} | a colliding (source, port) takes a slot holding under {} addresses {}, waits for a fuller or fired one (4 SYNs counted as skipped, the holder still alerts at {}) {}, and gets it after the window {} | public destinations only {}\n",
+        if pass { "PASS" } else { "FAIL" }, slow_at, rl::SLOW_DISTINCT, rl::SLOW_WINDOW_SECS, !fast, once, !answered, !windowed, rl::SLOW_TAKEOVER, taken, kept_at, kept, freed, filter
+    ));
+    pass
 }
 
 /// `[P-rm4]`: rules 132 / 133 on a synthetic clock, and the inbound-only port blocks.
@@ -2311,7 +2406,8 @@ pub fn rm4_selftest() -> bool {
         && port_block_scope(302, true, Verdict::FrameDrop) == Verdict::FrameDrop // other rules untouched
         && !crate::packet::ingress_is_lan(); // false outside verdict_lan
     let observe = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(dev)) == Verdict::Observe;
-    let pass = flood && !conv && !burst && streak_ok && enforce && rm6 && mcast && sweep && !browse && windowed && ports && observe;
+    let slow = slow_sweep_selftest();
+    let pass = flood && !conv && !burst && streak_ok && enforce && rm6 && mcast && sweep && !browse && windowed && ports && observe && slow;
     arch_aarch64::_print(format_args!(
         " [P-rm4] {} — Neuro doc 62: rule 132 UDP flood from one LAN source fires after 3 sustained seconds (at second {}, want 4) a conversation never {} bursty / not sustained never {} consecutive-only + no wipe by a colliding source {} | ENFORCE tier: capped from second {} to {} frames/s, re-alert after {} s, cap lifts after one quiet second, alert-tier flood never capped {} | R-M6 LAN-to-LAN alert-only (trips, never capped, two-way never, internet meter untouched, subnet broadcast not metered) {} | multicast ignored {} | rule 133 one-port sweep fires at {} unanswered destinations (want ~{}) a client of 200 answering servers never {} windowed {} | rules 1/2/3 drop inbound only, scoped by ingress port (from a LAN port observed, from the WAN dropped whatever the source address, other rules untouched) {} | observe-only {}\n",
         if pass { "PASS" } else { "FAIL" }, fired_at, !conv, !burst, streak_ok, cap_start, rl::UDP_FLOOD_CAP_PPS, realert_at.saturating_sub(trip_sec), enforce, rm6, mcast, sweep_at, rl::SWEEP_DISTINCT, !browse, windowed, ports, observe
