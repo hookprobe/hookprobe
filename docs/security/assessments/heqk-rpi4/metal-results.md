@@ -40,6 +40,6 @@ Evidence (archived off-repo, hashes in `evidence/README.md`): `live-20261225.tgz
 
 The Shield query counter matched the queries sent (6 before isolation, 7 after: the 3 refused packets never reached Shield). After the lift the Pi reached the test host again (HTTP 204).
 
-Still NOT TESTED on metal: split or pipelined TCP/53 queries (rest of F-10, fix being written), F-14, AC-7, AC-8.
+Still NOT TESTED on metal: split or pipelined TCP/53 queries (rest of F-10), F-14 and DNS over QUIC (all fixed in #2961 after this window), AC-7, AC-8.
 
 Evidence: `live-20261226.tgz`, `rows2.py`, `listen2.py` (hashes in `evidence/README.md`).

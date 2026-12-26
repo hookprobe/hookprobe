@@ -281,7 +281,7 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Operator decision confirmed in the kernel session 2026-12-26. Partly fixed by #2955 (merged as 2f30f8826), fragment drop PASS on metal 2026-12-26. Covers: first fragments of UDP/53 from Shield-on devices dropped and counted (frag_query); TCP/53 to the AP forwarded to the upstream resolver like UDP (closes O-1). NOT covered, still open: TCP/53 queries split after the length prefix or pipelined in one segment, to the AP or any resolver; refusing TCP/53 to other hosts is deferred by the operator. Read-only review 2026-12-26: also, the CNAME check on replies (on_reply_frame) reads UDP only, so an answer fetched over TCP is not checked",
+      "status": "Fixed on main, QEMU (kernel session's gate): UDP fragments and TCP/53 via the AP in #2955 (2f30f8826), fragment drop PASS on metal 2026-12-26; split and pipelined TCP/53 queries in #2961 (a10c567d6), not metal-tested. Residuals are listed in the F-10 comment in shield.rs and counted (tcp_unchecked): segments out of order, more than 16 questions in a segment, idle or evicted parts. Whether to refuse those is with the operator. Refusing TCP/53 to other hosts stays deferred",
       "metal_verification": "UDP fragment half PASS 2026-12-26 (frag_query 0 -> 1); split/pipelined TCP not tested"
     },
     {
@@ -378,7 +378,7 @@
       "regression_test": "Self-test through client6: blocked name over UDP and TCP refused, allowed name forwarded, Shield-off device untouched, TCP/853 refused under encrypted_dns=block, each logged.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-26 (raised by both sessions)",
-      "status": "Operator agreed 2026-12-26 (in the assessment session) that IPv6 DNS is filtered like IPv4; awaiting the operator's confirmation in the kernel session before code",
+      "status": "Fixed in #2961 (merged as a10c567d6), QEMU (kernel session's gate); not metal-tested. Operator's decision confirmed in the kernel session 2026-12-26. A ShieldPause targets an IPv4 address, so an IPv6-only device cannot be paused",
       "metal_verification": "Not tested"
     }
   ],

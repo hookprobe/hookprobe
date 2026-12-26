@@ -9,7 +9,7 @@
 - **F-03 (High) and F-04 (Medium).** A quarantined or isolated device kept its IPv6 internet and UDP/53 to any host. Fixed in #2874 (merged).
 - **F-11 (Medium).** A wired device could take over a connected Wi-Fi station's identity. Fixed in #2875 (merged). Related design note D-01: any quarantined device escapes by changing its MAC, because unlisted devices get full access. That is a product decision for the operator.
 - **F-02, F-05, F-09 (Medium).** Seal keys are not bound to the measured kernel; one client can cluster the NAT table; long blocked names slip past rule 126.
-- **F-14 (Medium, open).** Shield covers DNS over IPv4 only: a device that uses an IPv6 resolver is not filtered. ADR 0052 deferred this; the operator agreed on 2026-12-26 to close it.
+- **F-14 (Medium).** Shield covered DNS over IPv4 only, a gap ADR 0052 had deferred. Fixed in #2961 (merged) together with DNS over QUIC and split DNS-over-TCP queries; not yet checked on metal.
 
 **How sure.** Each finding was re-read in the source. F-05, F-06, F-08 and F-12 were also reproduced in offline host tests, with evidence hashed in `evidence/README.md`. What was proven on metal is listed below; the rest is source, host or QEMU evidence.
 
