@@ -319,7 +319,138 @@ pub fn seeds() -> Vec<Seed> {
     back.extend(event(3 | 0x08, 900, &[]));
     add(&mut out, "radio_environment", "clock-back".into(), &back);
 
+    sensor_seeds(&mut out);
     out
+}
+
+/// A made-up sensor unit: numbers its records as the telemetry contract says and writes
+/// them with `sensor-ingest`'s own writer. No unit firmware exists.
+pub struct SensorUnit {
+    pub key: u32,
+    pub boot: u32,
+    pub seq: u64,
+    pub minor: u8,
+    pub synchronised: bool,
+}
+
+impl SensorUnit {
+    pub fn new(slot: usize) -> Self {
+        SensorUnit { key: rf_fuzz::SENSOR_KEYS[slot], boot: 1, seq: 0, minor: 0, synchronised: true }
+    }
+
+    pub fn record(&mut self, body: sensor_ingest::Body<'_>) -> Vec<u8> {
+        use sensor_ingest::{Header, Record, TimeSource, UnitTime};
+        let time = if self.synchronised {
+            UnitTime { mono_us: self.seq * 10_000, wall_us: Some(1_800_000_000_000_000 + self.seq * 10_000), uncertainty_us: Some(4_000), source: TimeSource::Sntp }
+        } else {
+            UnitTime { mono_us: self.seq * 10_000, wall_us: None, uncertainty_us: None, source: TimeSource::None }
+        };
+        let header = Header { minor: self.minor, key_ref: self.key, boot: self.boot, seq: self.seq, time };
+        self.seq += 1;
+        let mut buf = [0u8; sensor_ingest::MAX_RECORD];
+        let n = sensor_ingest::encode(&Record { header, body }, &mut buf).expect("the record fits the layout");
+        buf[..n].to_vec()
+    }
+
+    pub fn boot_report(&mut self, measurement: [u8; 32], reason: sensor_ingest::Reason) -> Vec<u8> {
+        self.record(sensor_ingest::Body::Boot(sensor_ingest::BootReport { firmware_version: 0x0001_0000, version_counter: 3, measurement, reason }))
+    }
+    pub fn heartbeat(&mut self, dropped: u32) -> Vec<u8> {
+        self.record(sensor_ingest::Body::Heartbeat(sensor_ingest::Heartbeat { dropped, buffered: 1 }))
+    }
+    pub fn health(&mut self, conditions: sensor_ingest::OpSet) -> Vec<u8> {
+        self.record(sensor_ingest::Body::Health(sensor_ingest::Health { conditions, temperature_dc: 412, band_plan: 2, gain_mode: 1 }))
+    }
+    pub fn observation(&mut self, detail: sensor_ingest::Detail<'_>) -> Vec<u8> {
+        self.record(sensor_ingest::Body::Observation(sensor_ingest::Observation {
+            gain: 1,
+            uncertainty_cdb: 200,
+            centre_khz: 868_300,
+            width_khz: 600,
+            window_us: 1_000_000,
+            value_cdb: -10_400,
+            unit: sensor_ingest::Unit::CentiDbfs,
+            detail,
+        }))
+    }
+    pub fn aggregate(&mut self) -> Vec<u8> {
+        self.observation(sensor_ingest::Detail::Aggregate { peak_cdb: -7_000, occupancy_pm: 12 })
+    }
+    /// One record of every kind: a boot report, a heartbeat, a health record, the three
+    /// kinds of observation and an update status.
+    pub fn session(&mut self) -> Vec<Vec<u8>> {
+        use sensor_ingest::{Body, Detail, OpSet, Reason, UpdateState, UpdateStatus};
+        vec![
+            self.boot_report(rf_fuzz::SENSOR_MEASUREMENT, Reason::PowerOn),
+            self.heartbeat(0),
+            self.health(OpSet::EMPTY),
+            self.aggregate(),
+            self.observation(Detail::Burst { offset_us: 1_000, duration_us: 4_000 }),
+            self.observation(Detail::Message { protocol: 1, bytes: &pack_of_every_kind() }),
+            self.record(Body::Update(UpdateStatus { state: UpdateState::Kept, slot: 1, version_counter: 3 })),
+        ]
+    }
+}
+
+/// Records as events through one slot's channel, 100 ms apart.
+pub fn through(slot: u8, records: &[Vec<u8>]) -> Vec<u8> {
+    records.iter().flat_map(|r| event(slot, 1_000, r)).collect()
+}
+
+fn sensor_seeds(out: &mut Vec<Seed>) {
+    use sensor_ingest::{Op, OpSet, Reason};
+    const T: &str = "sensor_ingest";
+    // ---- records from a sensor unit: one of every kind, then what a table must refuse ----
+    let session = SensorUnit::new(0).session();
+    add(out, T, "session".into(), &through(0, &session));
+    // the same recording played again
+    add(out, T, "replayed".into(), &[through(0, &session), through(0, &session)].concat());
+    // a restart, then the earlier boot's records once more
+    let mut unit = SensorUnit::new(0);
+    let earlier = unit.session();
+    unit.boot = 2;
+    unit.seq = 0;
+    let later = vec![unit.boot_report(rf_fuzz::SENSOR_MEASUREMENT, Reason::Watchdog), unit.aggregate()];
+    add(out, T, "restart".into(), &[through(0, &earlier), through(0, &later), through(0, &earlier[1..4])].concat());
+    // two sensors, and a record of one through the channel of the other
+    let other = SensorUnit::new(1).session();
+    add(out, T, "two-sensors".into(), &[through(0, &session[..3]), through(1, &other), through(0, &other[3..4])].concat());
+    // seventy records with two held back: one comes ten late, one sixty-seven late
+    let mut unit = SensorUnit::new(0);
+    let numbered: Vec<_> = (0..70).map(|_| unit.heartbeat(0)).collect();
+    let mut late: Vec<_> = numbered.iter().enumerate().filter(|(i, _)| *i != 2 && *i != 59).map(|(_, r)| r.clone()).collect();
+    late.push(numbered[59].clone());
+    late.push(numbered[2].clone());
+    add(out, T, "out-of-order".into(), &through(0, &late));
+    // sixty records at one moment, against a burst of twenty
+    let mut unit = SensorUnit::new(1);
+    let flood: Vec<u8> = (0..60).flat_map(|_| event(1, 0, &unit.heartbeat(0))).collect();
+    add(out, T, "flood".into(), &flood);
+    // a heartbeat, five seconds of nothing, a datagram no channel could open, a heartbeat
+    let mut unit = SensorUnit::new(0);
+    let mut silence = event(0, 0, &unit.heartbeat(0));
+    silence.extend(event(0x04 | 3, 50, &[]));
+    silence.extend(event(2, 1, &[0]));
+    silence.extend(event(2, 1, &[3]));
+    silence.extend(event(0, 1, &unit.heartbeat(0)));
+    silence.extend(event(3, 1, &[]));
+    add(out, T, "silence".into(), &silence);
+    // what records can state: every health condition, another measurement, drops, a clock never set
+    let mut unit = SensorUnit::new(0);
+    let all = sensor_ingest::HEALTH_CONDITIONS.iter().fold(OpSet::EMPTY, |set, op| set.with(*op));
+    let mut stated = vec![unit.boot_report([0x77; 32], Reason::Update), unit.health(all), unit.heartbeat(5), unit.heartbeat(9)];
+    unit.synchronised = false;
+    stated.push(unit.heartbeat(9));
+    stated.push(unit.health(OpSet::of(Op::Tamper)));
+    add(out, T, "conditions".into(), &through(0, &stated));
+    // a later minor version: a reserved byte in use and a longer body
+    let mut unit = SensorUnit::new(0);
+    unit.minor = 2;
+    let mut newer = unit.heartbeat(1);
+    newer[3] = 0x80;
+    newer.extend_from_slice(&[1, 2, 3, 4]);
+    newer[42..44].copy_from_slice(&12u16.to_le_bytes());
+    add(out, T, "later-minor".into(), &through(0, &[newer, unit.aggregate()]));
 }
 
 /// The two top bits of the last byte of a random Bluetooth address: a static one, and a

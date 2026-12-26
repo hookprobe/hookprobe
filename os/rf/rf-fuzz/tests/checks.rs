@@ -12,7 +12,8 @@ mod support;
 
 use rf_evidence::Provenance;
 use radio_environment::{Baseline, Census, Change, Class, Config, Environment, Event as Counted, Key};
-use rf_fuzz::{events, TARGETS};
+use rf_fuzz::{events, SENSOR_KEYS, SENSOR_LIMITS, SENSOR_MEASUREMENT, TARGETS};
+use sensor_ingest::{Class as Refused, Op, OpSet, Refusal};
 use rid_ingest::replay::STEPS;
 
 const PROV: Provenance = Provenance { sensor_id: 1, rx_time_us: 1, time_uncertainty_us: 50 };
@@ -49,6 +50,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
                 _ => 0,
             })
             .sum(),
+        "sensor_ingest" => sensor_verdicts(b, SENSOR_LIMITS[1]).iter().filter(|v| v.is_ok()).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
     }
 }
@@ -78,6 +80,30 @@ fn counted(input: &[u8]) -> (Vec<Baseline>, Vec<Change>, Vec<Census>) {
         }
     }
     (baselines, changes, censuses)
+}
+
+/// What a table of two sensors answers to each record of an input, with the conditions
+/// and happenings of slot 0 at the end.
+fn sensor_table(input: &[u8], limits: sensor_ingest::Limits) -> (Vec<Result<u64, Refusal>>, OpSet, OpSet) {
+    let mut table: sensor_ingest::Ingest<2> = sensor_ingest::Ingest::new(limits).unwrap();
+    table.enroll(0, SENSOR_KEYS[0], Some(SENSOR_MEASUREMENT), 0);
+    table.enroll(1, SENSOR_KEYS[1], None, 0);
+    let mut verdicts = Vec::new();
+    for e in events(input) {
+        match e.entry {
+            0 | 1 => verdicts.push(match table.on_record(e.entry as usize, e.bytes, e.now_us) {
+                sensor_ingest::Verdict::Accepted(a) => Ok(a.record.header.seq),
+                sensor_ingest::Verdict::Refused(why) => Err(why),
+            }),
+            2 => table.on_auth_failure(e.bytes.first().map_or(0, |b| (*b & 3) as usize)),
+            _ => table.tick(e.now_us, |_| {}),
+        }
+    }
+    (verdicts, table.conditions(0), table.take_events(0))
+}
+
+fn sensor_verdicts(input: &[u8], limits: sensor_ingest::Limits) -> Vec<Result<u64, Refusal>> {
+    sensor_table(input, limits).0
 }
 
 /// The usual constants of a 64-bit linear congruential generator.
@@ -301,6 +327,59 @@ fn the_seeds_for_the_count_hold_the_scenes_they_are_named_for() {
     assert_eq!(seen(&censuses[0]), seen(&censuses[1]));
     let (_, _, censuses) = of("clock-back");
     assert_eq!(censuses.iter().map(|c| c.window_us).collect::<Vec<_>>(), [400_100, 0]);
+}
+
+#[test]
+fn the_seeds_for_the_sensor_table_hold_the_scenes_they_are_named_for() {
+    let seeds = support::seeds();
+    let of = |name: &str| sensor_table(&seeds.iter().find(|s| s.target == "sensor_ingest" && s.name == name).unwrap().bytes, SENSOR_LIMITS[0]);
+    let classes = |v: &[Result<u64, Refusal>]| v.iter().map(|r| r.map_err(|why| why.class()).map(|_| ())).collect::<Vec<_>>();
+
+    // one record of every kind, all taken, nothing to show for it
+    let (verdicts, conditions, happened) = of("session");
+    assert_eq!(verdicts, (0..7).map(Ok).collect::<Vec<_>>());
+    assert_eq!((conditions, happened), (OpSet::EMPTY, OpSet::EMPTY));
+    // and the message it carries is the pack of every kind, whole
+    let session = support::SensorUnit::new(0).session();
+    let sensor_ingest::Body::Observation(o) = sensor_ingest::decode(&session[5]).unwrap().body else { panic!() };
+    let sensor_ingest::Detail::Message { bytes, .. } = o.detail else { panic!() };
+    assert!(o.identifying() && bytes == support::pack_of_every_kind());
+
+    let (verdicts, _, happened) = of("replayed");
+    assert_eq!(classes(&verdicts), [[Ok(()); 7], [Err(Refused::Replay); 7]].concat());
+    assert_eq!(happened, OpSet::of(Op::TelemetryRefused));
+
+    let (verdicts, _, happened) = of("restart");
+    assert_eq!(classes(&verdicts[7..]), [Ok(()), Ok(()), Err(Refused::Replay), Err(Refused::Replay), Err(Refused::Replay)]);
+    assert_eq!(verdicts[9], Err(Refusal::OldBoot { boot: 1 }));
+    assert_eq!(happened, OpSet::of(Op::Restarted).with(Op::TelemetryRefused));
+
+    let (verdicts, ..) = of("two-sensors");
+    assert_eq!(verdicts.iter().filter(|v| v.is_ok()).count(), 10);
+    assert_eq!(verdicts[10], Err(Refusal::WrongSensor { named: SENSOR_KEYS[1] }));
+
+    let (verdicts, ..) = of("out-of-order");
+    assert_eq!(verdicts.len(), 70);
+    assert_eq!((verdicts[68], verdicts[69]), (Ok(59), Err(Refusal::TooOld)));
+
+    let (verdicts, ..) = of("flood");
+    assert_eq!(classes(&verdicts), [vec![Ok(()); 20], vec![Err(Refused::Quota); 40]].concat());
+
+    // the silence ends with the next heartbeat; one failed datagram named this slot, one a slot with no sensor
+    let (verdicts, conditions, happened) = of("silence");
+    assert_eq!(verdicts, [Ok(0), Ok(1)]);
+    assert_eq!((conditions, happened), (OpSet::EMPTY, OpSet::of(Op::TelemetryRefused)));
+    let bytes = &seeds.iter().find(|s| s.target == "sensor_ingest" && s.name == "silence").unwrap().bytes;
+    let until_quiet: Vec<u8> = events(bytes).take(2).flat_map(|e| support::event(e.entry | 0x04, (e.now_us / 100_000) as u16, e.bytes)).collect();
+    assert_eq!(sensor_table(&until_quiet, SENSOR_LIMITS[0]).1, OpSet::of(Op::Silent));
+
+    let (verdicts, conditions, happened) = of("conditions");
+    assert!(verdicts.iter().all(|v| v.is_ok()));
+    assert_eq!(conditions, OpSet::of(Op::MeasurementDiffers).with(Op::ClockUnsynchronised).with(Op::Tamper));
+    assert_eq!(happened, OpSet::of(Op::RecordsDropped));
+
+    let (verdicts, ..) = of("later-minor");
+    assert_eq!(verdicts, [Ok(0), Ok(1)]);
 }
 
 #[test]

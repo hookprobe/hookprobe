@@ -9,7 +9,8 @@ Backlog item R0-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
 first validation level, for "unit tests + fuzz target with a seed corpus" for the Remote ID
 parser, and the same document lists "malformed event inputs" for new parsers and ingest as
-still to add. This crate and `tools/fuzz/heqk-rf` are that, at that level only.
+still to add. Item I-1 asks the same for the sensor-ingest service. This crate and
+`tools/fuzz/heqk-rf` are that, at that level only.
 
 | Check | Code under test | Beyond "it does not crash" |
 |---|---|---|
@@ -17,6 +18,7 @@ still to add. This crate and `tools/fuzz/heqk-rf` are that, at that level only.
 | `rid_framing` | `remoteid-decoder` and `rid-ingest`: Bluetooth advertising data, HCI report events, Wi-Fi beacon elements, scan results, NAN frames | Whatever a reader hands back is a part of its input; a payload sits behind the identifiers the reader documents, in a structure whose own length covers exactly that payload; reports stay inside the event's own length; a fragment is never read as a payload |
 | `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed |
 | `radio_environment` | `radio-environment`: the count of what the scans see, on a sequence of Bluetooth reports and Wi-Fi scan results in passes that end, are given up, or end before they began | One census per pass, after at most one record per class; the census counts the reports fed and never more addresses than reports; a baseline once per class and no change before it; every change starts where the last record left off and is at or over the threshold; hearing every report twice changes no record (run at a threshold of one and at the starting values) |
+| `sensor_ingest` | `sensor-ingest`: the reader of a record from a sensor unit and the table that takes or refuses it, on records through two sensors' channels at times that may jump or go back | A record read is written back byte for byte; a record taken is what its bytes hold, names its own sensor and was never taken before; a refused record changes nothing the table knows; every record is counted once; no more get past the rate than the burst and the rate allow; time passing marks a sensor silent once and changes nothing else (run under ordinary limits and under limits so wide that nearly every readable record reaches the replay rule) |
 | `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
 
 Every record made along the way is also checked against the evidence rules: an Observation
@@ -91,7 +93,17 @@ toolchain and the sanitizer as CI runs it, was not run here.
 
 CI then ran the first four targets that way, 60 s each, with the sanitizer (job "heqk
 parser fuzzing", Actions run 51769150230, 2026-12-25): 2 221 903, 2 736 325, 1 555 785
-and 6 031 577 runs in the order above, no crash. `radio_environment` has not run in CI yet.
+and 6 031 577 runs in the order above, no crash. `radio_environment` ran in CI the same way
+later that day (Actions run 51815685187): 944 309 runs, no crash.
+
+`sensor_ingest` was added on 2026-12-26 and run on the development machine as above, 300 s
+from its nine seeds, without the sanitizer, while other builds used the machine:
+
+```
+sensor_ingest:  Done 38853048 runs in 301 second(s)   cov 154 -> 245   0 crashes
+```
+
+It has not run in CI yet.
 
 Limits:
 

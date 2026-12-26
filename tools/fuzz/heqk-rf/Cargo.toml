@@ -49,3 +49,10 @@ path = "fuzz_targets/radio_environment.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sensor_ingest"
+path = "fuzz_targets/sensor_ingest.rs"
+test = false
+doc = false
+bench = false

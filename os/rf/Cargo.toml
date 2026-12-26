@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 [workspace]
 resolver = "2"
-members = ["remoteid-decoder", "dji-droneid-decoder", "elrs-detector", "hop-detector", "burst-sorter", "burst-extract", "rf-evidence", "rid-ingest", "spectrum-ingest", "rf-correlate", "iq-spectrum", "steady-detector", "rf-fuzz", "radio-environment", "evidence-time", "rf-graph-cost"]
+members = ["remoteid-decoder", "dji-droneid-decoder", "elrs-detector", "hop-detector", "burst-sorter", "burst-extract", "rf-evidence", "rid-ingest", "spectrum-ingest", "rf-correlate", "iq-spectrum", "steady-detector", "rf-fuzz", "radio-environment", "evidence-time", "rf-graph-cost", "sensor-ingest"]

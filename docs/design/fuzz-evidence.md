@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth is below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -77,4 +77,14 @@ rid_message:  Done 2221903 runs      rid_framing:  Done 2736325 runs
 dji_droneid:  Done 6031577 runs      rid_ingest:   Done 1555785 runs
 ```
 
-`radio_environment` has not run in CI yet.
+`radio_environment` ran in CI the same way later that day (Actions run 51815685187): 944309 runs, no crash.
+
+A sixth target, `sensor_ingest`, was added on 2026-12-26 (backlog I-1: the reader of a record from a sensor unit and
+the table that takes or refuses it, `os/rf/sensor-ingest`). Run by hand on the same development machine, 300 s from
+its nine seeds, **without the address sanitizer**:
+
+```
+sensor_ingest:  Done 38853048 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI yet.
