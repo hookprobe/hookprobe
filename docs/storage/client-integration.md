@@ -281,6 +281,20 @@ node. A client shell uses the platform's own interfaces because the system loads
     The chunk length of a version is kept after its first read (the state's `chunklen`), so the reads after
     it fetch only the chunks the bytes are in: 1 chunk for those 1,000 bytes. Every chunk fetched must have
     the length its place gives it, so a kept length that is not the file's is found out and not used.
+  - `push` **holds back a folder rewritten as a whole** (2026-12-26). Every file is hashed before any is
+    stored; when `--mass` files (default 100) or more that the node already holds have changed, nothing is
+    stored, new files included, and the run ends with `RESULT attention`.
+    - Why: a program that rewrote the folder, as ransomware does, is otherwise carried to the node by the
+      next run, and only a snapshot brings the files back. Held back, the node still has them as they were
+      and `pull --to` another folder fetches them.
+    - `--accept-mass-change` is the owner saying the change is theirs. A second run without it is held
+      back again.
+    - It counts this folder against this state. It does not see what another device stores, and a folder
+      of fewer files than the bound is never held back.
+    - **100 is the node's own first value for one device in an hour (`hsp_core::MASS_CHANGE`) and is not
+      measured.** A bound from real use is still owed for both.
+    - Loopback: six documents rewritten and a note added, bound 4: nothing stored, the six fetched as they
+      were by a device with the key alone.
   - `verify [--name FILE | --sample N]` (2026-12-25) reads the store back and checks it as `pull` does,
     **writing nothing**: every chunk opens as the chunk it was stored as, the chunks are as many as the
     manifest names, and the bytes are as many as it says. It is the owner's check that a backup can still

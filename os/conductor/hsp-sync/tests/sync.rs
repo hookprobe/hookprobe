@@ -128,7 +128,7 @@ const NODE: [u8; 32] = [7; 32];
 
 /// Chunks of 64 blocks (256 kB sealed), 16 blocks a command.
 fn cfg(state: &Path) -> Config<'_> {
-    Config { state, namespace: 1, node: NODE, chunk_blocks: 64, window: 16 }
+    Config { state, namespace: 1, node: NODE, chunk_blocks: 64, window: 16, mass: 0 }
 }
 
 fn entropy() -> OsEntropy {
@@ -1095,4 +1095,48 @@ fn everything_stored_is_read_back_and_checked_whole_and_nothing_is_written() {
     init(&stranger.0, &mut entropy()).unwrap();
     let v = node.run(|s| verify(s, &cfg(&stranger.0), None, None)).unwrap();
     assert_eq!((v.whole.len(), v.refused.len()), (0, 3), "{v:?}");
+}
+
+#[test]
+fn a_folder_rewritten_as_a_whole_is_not_stored_until_the_owner_says_so() {
+    let node = Served::start();
+    let (state, folder, out) = (Dir::new("held-state"), Dir::new("held-folder"), Dir::new("held-out"));
+    init(&state.0, &mut entropy()).unwrap();
+    for i in 0..6 {
+        folder.write(&format!("doc{i}.txt"), format!("the text of document {i}").as_bytes());
+    }
+    let bound = |state| Config { mass: 4, ..cfg(state) };
+    // A first run has nothing to replace, however many files it stores.
+    let p = node.run(|s| push(s, &bound(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), p.held_back), (6, 0));
+    // Three changed and two new: under the bound, stored.
+    for i in 0..3 {
+        folder.write(&format!("doc{i}.txt"), format!("document {i}, edited").as_bytes());
+    }
+    folder.write("new-a", b"a");
+    folder.write("new-b", b"b");
+    let p = node.run(|s| push(s, &bound(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), p.held_back), (5, 0));
+
+    // Every document rewritten, and a note left beside them: nothing goes up, the note included.
+    for i in 0..6 {
+        folder.write(&format!("doc{i}.txt"), &[0xA5 ^ i as u8; 40]);
+    }
+    folder.write("READ-ME-TO-GET-YOUR-FILES-BACK", b"pay");
+    let p = node.run(|s| push(s, &bound(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), p.held_back, p.same), (0, 6, 0), "{p:?}");
+    // The node holds the documents as they were: fetched into another folder with the key alone.
+    let other = Dir::new("held-other");
+    std::fs::copy(state.0.join("key"), other.0.join("key")).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&other.0), &out.0)).unwrap();
+    assert_eq!(got.files.len(), 8, "{got:?}");
+    assert_eq!(out.read("doc0.txt"), b"document 0, edited");
+    assert_eq!(out.read("doc5.txt"), b"the text of document 5");
+    assert!(!out.0.join("READ-ME-TO-GET-YOUR-FILES-BACK").exists());
+    // Held back again on the next run: it is not a thing a second try gets past.
+    assert_eq!(node.run(|s| push(s, &bound(&state.0), &folder.0, &mut entropy())).unwrap().held_back, 6);
+
+    // The owner's word (no bound): stored.
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), p.held_back), (7, 0), "{p:?}");
 }
