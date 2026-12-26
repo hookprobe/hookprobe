@@ -1562,6 +1562,9 @@ pub fn client6<N: ApNic>(
                     } else if err {
                         v6.stats.err_tx += 1;
                         Client6::Reply(k)
+                    } else if shield6(frame, attr, me, &v6.gua, nic.ticks(), reply) {
+                        // F-14: Shield answered or refused it (its own counters have it; not an ACL drop)
+                        Client6::Dropped
                     } else if wan_usable && nic.wan_tx6(&v6buf[..k]) {
                         v6.commit(now_ms);
                         Client6::Forwarded(true)
@@ -1584,6 +1587,30 @@ pub fn client6<N: ApNic>(
             }
         }
     }
+}
+
+/// F-14: Shield on a client's IPv6 packet the router is about to forward (after `lan in` / `wan out`, the device
+/// policy and the IDS, as on the IPv4 path): plain DNS (UDP and TCP port 53) by the device's decision, DoT and DoQ
+/// (TCP / UDP port 853) by the `encrypted_dns` setting. `on_lan` has already refused extension headers and
+/// fragments. True = not forwarded: a blocked name was answered (NXDOMAIN from the resolver the client asked), or
+/// the packet was refused (`reject6`: TCP RST, or ICMPv6 administratively prohibited from `gua`).
+fn shield6(frame: &[u8], attr: u32, me: &[u8; 6], gua: &[u8; 16], ticks: u64, reply: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+    let mut dr = [0u8; 1400];
+    match crate::shield::on_client_frame6(frame, attr, me, &mut dr, ticks) {
+        crate::shield::Act::Pass => return false,
+        crate::shield::Act::Drop => {}
+        crate::shield::Act::Answer(n) => {
+            if let Some(a) = dr.get(..n) {
+                let _ = reply(a);
+            }
+        }
+        crate::shield::Act::Reject => {
+            if let Some(r) = arch_aarch64::reject::reject6(frame, gua, me, &mut dr) {
+                let _ = reply(&dr[..r]);
+            }
+        }
+    }
+    true
 }
 
 // ---- step 2b: the WAN IPv6 branch ---------------------------------------------------------------------------
@@ -1620,7 +1647,7 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
         return Wan6::Ignored;
     }
     let no_flow0 = v6.stats.drop_no_flow;
-    {
+    let attrib = {
         let mut s6 = [0u8; 16];
         s6.copy_from_slice(&frame[22..38]);
         let mut d6 = [0u8; 16];
@@ -1633,7 +1660,8 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
             crate::rules::brute_answer6(frame, attrib); // G36: the answer that makes IPv6 brute force count
         }
         let _ = crate::rules::ioc_v6_hit(attrib, &s6); // G24a: an IOC-listed IPv6 source reaching a LAN device
-    }
+        attrib
+    };
     match v6.on_wan(&frame[14..], now_ms, v6buf) {
         WanAction::Drop if v6.stats.drop_no_flow != no_flow0 => Wan6::NewInbound,
         WanAction::Drop => Wan6::Ignored,
@@ -1649,7 +1677,8 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
             } else if wan6_ids_drop(&v6buf[..k]) {
                 Wan6::IdsDrop
             } else {
-                Wan6::Deliver(k)
+                // F-14: Shield's reply check (a CNAME into a blocked name), as `wan4` does for IPv4
+                Wan6::Deliver(crate::shield::on_reply_frame6(v6buf, k, attrib, crate::clock::ticks()))
             }
         }
     }
@@ -2333,7 +2362,46 @@ pub fn selftest() -> bool {
         let _ = crate::actions::add(crate::actions::Kind::Isolate, crate::actions::Target::Mac([0x02, 0, 0, 0, 0, 0x0a]), 600);
         let isolated = matches!(go6(&mut pol, &mut c, &mut nic, &f6, &none, 5060), (Client6::Dropped, 0));
         crate::actions::reset();
-        (free, quar, other, lan_only, held_free && hold && isolated)
+        // F-14: Shield on the IPv6 client path. A UDP 53 query for a blocked name to a resolver on the internet is
+        // answered to the client (one reply, NXDOMAIN) and not forwarded; an allowed name is forwarded; DNS over
+        // QUIC (UDP 853) is refused under the default `encrypted_dns=block` (one ICMPv6 reply, not forwarded).
+        let shield6_rows = {
+            crate::shield::load_text(b"ads.example\n", b"");
+            let mut q4 = [0u8; 200];
+            let mut q6 = [0u8; 260];
+            let mut twin = |name: &[u8], dport: u16, q6: &mut [u8; 260]| -> usize {
+                let n = crate::shield::test_query(name, 1, false, [1, 1, 1, 1], &mut q4);
+                q6.fill(0);
+                q6[..54].copy_from_slice(&f6[..54]);
+                q6[18..20].copy_from_slice(&((n - 34) as u16).to_be_bytes());
+                q6[20] = 17;
+                q6[54..54 + n - 34].copy_from_slice(&q4[34..n]);
+                q6[56..58].copy_from_slice(&dport.to_be_bytes());
+                54 + n - 34
+            };
+            let mut sent = 0u32;
+            let mut nx = false;
+            let mut icmp6 = false;
+            let mut go = |f: &[u8], at: u64| {
+                let w = nic.wan_n;
+                let r = client6(f, &mut v6, at, true, &cfg.me, &mut pol, &mut c, &mut v6buf, &mut nic, &none, &mut |a: &[u8]| {
+                    sent += 1;
+                    nx |= a.get(20) == Some(&17) && a.get(65).is_some_and(|b| b & 0x0f == 3);
+                    icmp6 |= a.get(20) == Some(&58);
+                    true
+                });
+                (r, nic.wan_n - w)
+            };
+            let n = twin(b"ads.example", 53, &mut q6);
+            let blocked = matches!(go(&q6[..n], 5100), (Client6::Dropped, 0));
+            let n = twin(b"good.example", 53, &mut q6);
+            let allowed = matches!(go(&q6[..n], 5110), (Client6::Forwarded(true), 1));
+            let n = twin(b"good.example", 853, &mut q6);
+            let doq = matches!(go(&q6[..n], 5120), (Client6::Dropped, 0));
+            crate::shield::load_text(b"", b"");
+            blocked && allowed && doq && sent == 2 && nx && icmp6
+        };
+        (free, quar, other, lan_only, held_free && hold && isolated && shield6_rows)
     };
     let v6_rows = (v6_rows, q_dns_ap, q_dns_other);
     let quarantined = quarantined && v6_rows == ((true, true, true, true, true), true, true);

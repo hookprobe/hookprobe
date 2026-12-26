@@ -74,6 +74,11 @@ pub fn fired() -> [u32; 3] {
     tab().fired
 }
 
+/// A client's open windows: (rare-type queries, TCP/53 connections); (0, 0) for a client not in the table.
+pub fn counts(ip: u32) -> (u32, u32) {
+    tab().c.iter().find(|c| c.client == ip && ip != 0).map_or((0, 0), |c| (c.rr_n, c.tcp_n))
+}
+
 fn fnv(s: &[u8]) -> u32 {
     let mut h = 0x811c_9dc5u32;
     for &c in s {
@@ -186,8 +191,8 @@ pub fn tcp_syn_at(ip: u32, now: u64) {
     }
 }
 
-/// Audit E7b: an IPv6 client's DNS on the packet path. Shield parses IPv4 only, so an IPv6 query (to the AP or to a
-/// public resolver) reached rule 119 but not these detectors. Keyed on the device attribution of the verdict call
+/// Audit E7b: an IPv6 client's DNS on the packet path. Counted here, before Shield sees the packet (Shield's IPv6
+/// path, F-14, skips its own count of UDP queries and SYNs so nothing is counted twice). Keyed on the device attribution of the verdict call
 /// (`rules::v6_attr`: its IPv4 lease, or its IPv6-only identity), the same number its IPv4 queries are keyed on, so a
 /// dual-stack device's two families count together. UDP queries and TCP SYNs; an IPv4 frame is Shield's, not ours.
 pub fn packet6(frame: &[u8], m: &crate::net::PacketMeta, syn: bool) {
