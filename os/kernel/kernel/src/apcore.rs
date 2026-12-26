@@ -398,6 +398,7 @@ pub fn forward4<N: ApNic>(
         let mut dr = [0u8; 600];
         match crate::shield::on_client_frame(frame, &cfg.me, &mut dr, nic.ticks()) {
             crate::shield::Act::Pass => {}
+            crate::shield::Act::Drop => { act = Act::Drop; shield = true; } // F-10: counted by Shield (frag_query), not an ACL drop
             crate::shield::Act::Answer(k) => {
                 let _ = reply(&dr[..k]);
                 act = Act::Drop;

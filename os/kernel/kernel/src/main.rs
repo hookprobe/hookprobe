@@ -6704,12 +6704,12 @@ fn cm5_p10_probe() {
                                             let (q, b, by) = shield::totals();
                                             let mut lb = [0u8; 64];
                                             let (ll, lc) = shield::last_blocked(&mut lb);
-                                            kprint!("   [SHIELD] list={} allow={} queries={} blocked={} (cname {} tcp {}) bypass-signals={} (ddr {} canary {} relay {} doh {} dot {}) last_blocked={} from {}.{}.{}.{}\n",
+                                            kprint!("   [SHIELD] list={} allow={} queries={} blocked={} (cname {} tcp {}) bypass-signals={} (ddr {} canary {} relay {} doh {} dot {}) last_blocked={} from {}.{}.{}.{} frag_query={}\n",
                                                 shield::block_len(), shield::allow_len(), q, b, shield::counter(shield::Verdict::BlockedCname), shield::counter(shield::Verdict::Tcp53Refused), by,
                                                 shield::counter(shield::Verdict::Ddr), shield::counter(shield::Verdict::Canary),
                                                 shield::counter(shield::Verdict::RelaySeen) + shield::counter(shield::Verdict::RelayBlocked),
                                                 shield::counter(shield::Verdict::DohSeen) + shield::counter(shield::Verdict::DohBlocked), shield::counter(shield::Verdict::DotRefused),
-                                                core::str::from_utf8(&lb[..ll]).unwrap_or("?"), lc >> 24, (lc >> 16) & 0xff, (lc >> 8) & 0xff, lc & 0xff);
+                                                core::str::from_utf8(&lb[..ll]).unwrap_or("?"), lc >> 24, (lc >> 16) & 0xff, (lc >> 8) & 0xff, lc & 0xff, shield::frag_query());
                                         }
                                         kprint!("   [P11-AP3 beat] assocs={} keyed={} leaves={} wifi_frames={} leases={} arp_replies={} chaddr_spoof={} | wan lease={}.{}.{}.{} arp_answered={} gw_refresh={} gw_claims={} | nat out={} in={} out_drop={} in_drop={} frag_drop={} too_big={} mss={} alloc={} evict={} dns_redir={} gem_tx_fail={} wifi_tx_fail={} wan_retries={} renewals={} | ids_drop out={} in={} bind_drop={} | lan frames={} served={} tx_fail={} nolink/busy={}/{} ids_drop={} pool={}/{}\n",
                                             assocs, keyed, leaves, wifi_frames, dh.acks_tx, dh.arp_replies, dh.chaddr_spoof,
@@ -16341,9 +16341,39 @@ fn dnsfwd_selftest() {
     // a non-DNS packet to the AP address stays local (never NATed)
     let n3 = frame(&mut q, ap_mac, cli_mac, cli_ip, ap_ip, 51004, 80);
     let local_ok = nat::outbound_redirect(&q[..n3], nat::IF_WIFI, &inside, Some((&ap_ip, &resolver)), &wan_ip, &wan_mac, &gw_mac, &mut out, now, &mut st).is_none();
-    let ok = out_ok && back_ok && direct_ok && direct_back_ok && local_ok && icmp_ok && adf_ok && icmp_dnat_ok;
-    kprint!(" [P11-dnsfwd] {} — AP DNS: query to the AP -> forwarded to the upstream resolver via SNAT={} reply returns FROM the AP to the client, checksums valid={} | direct query to 1.1.1.1 not redirected={} its reply keeps 1.1.1.1={} | non-DNS to the AP stays local={} | ICMP error quoting a NATed flow translated back (RFC 5508: outer dst + quoted src/port, checksums)={} | another remote to the same live mapping refused (address-dependent filtering)={} | ICMP error for a DNS-redirected query quotes the AP address={}\n",
-        if ok { "PASS" } else { "FAIL" }, out_ok, back_ok, direct_ok, direct_back_ok, local_ok, icmp_ok, adf_ok, icmp_dnat_ok);
+    // F-10 (operator 2026-12-26): DNS over TCP asked of the AP is forwarded the same way (a SYN to port 53 out, the
+    // SYN-ACK back FROM the AP); TCP to another port of the AP stays local
+    fn tcp(buf: &mut [u8], macs: ([u8; 6], [u8; 6]), sip: [u8; 4], dip: [u8; 4], sport: u16, dport: u16, flags: u8) -> usize {
+        buf[..54].fill(0);
+        buf[0..6].copy_from_slice(&macs.0);
+        buf[6..12].copy_from_slice(&macs.1);
+        buf[12] = 0x08;
+        buf[14] = 0x45;
+        buf[16..18].copy_from_slice(&40u16.to_be_bytes());
+        buf[22] = 64;
+        buf[23] = 6;
+        buf[26..30].copy_from_slice(&sip);
+        buf[30..34].copy_from_slice(&dip);
+        buf[34..36].copy_from_slice(&sport.to_be_bytes());
+        buf[36..38].copy_from_slice(&dport.to_be_bytes());
+        buf[46] = 0x50;
+        buf[47] = flags;
+        54
+    }
+    let redirects = st.dns_redirect;
+    let nt = tcp(&mut q, (ap_mac, cli_mac), cli_ip, ap_ip, 51006, 53, 0x02);
+    let tf = nat::outbound_redirect(&q[..nt], nat::IF_WIFI, &inside, Some((&ap_ip, &resolver)), &wan_ip, &wan_mac, &gw_mac, &mut out, now, &mut st);
+    let text = u16::from_be_bytes([out[34], out[35]]);
+    let tcp_out = tf.is_some() && out[23] == 6 && out[26..30] == wan_ip && out[30..34] == resolver && st.dns_redirect == redirects + 1;
+    let rt = tcp(&mut r, (wan_mac, gw_mac), resolver, wan_ip, 53, text, 0x12);
+    let tb = nat::inbound(&r[..rt], &wan_ip, &wan_mac, [&ap_mac, &ap_mac], &mut back, now, &mut st);
+    let tcp_back = tb.is_some() && back[26..30] == ap_ip && back[30..34] == cli_ip && u16::from_be_bytes([back[36], back[37]]) == 51006;
+    let nl = tcp(&mut q, (ap_mac, cli_mac), cli_ip, ap_ip, 51008, 80, 0x02);
+    let tcp_local = nat::outbound_redirect(&q[..nl], nat::IF_WIFI, &inside, Some((&ap_ip, &resolver)), &wan_ip, &wan_mac, &gw_mac, &mut out, now, &mut st).is_none();
+    let tcp53 = tcp_out && tcp_back && tcp_local;
+    let ok = out_ok && back_ok && direct_ok && direct_back_ok && local_ok && icmp_ok && adf_ok && icmp_dnat_ok && tcp53;
+    kprint!(" [P11-dnsfwd] {} — AP DNS: query to the AP -> forwarded to the upstream resolver via SNAT={} reply returns FROM the AP to the client, checksums valid={} | direct query to 1.1.1.1 not redirected={} its reply keeps 1.1.1.1={} | non-DNS to the AP stays local={} | ICMP error quoting a NATed flow translated back (RFC 5508: outer dst + quoted src/port, checksums)={} | another remote to the same live mapping refused (address-dependent filtering)={} | ICMP error for a DNS-redirected query quotes the AP address={} | F-10 DNS over TCP to the AP is forwarded the same way and answered FROM the AP, TCP to another AP port stays local={}\n",
+        if ok { "PASS" } else { "FAIL" }, out_ok, back_ok, direct_ok, direct_back_ok, local_ok, icmp_ok, adf_ok, icmp_dnat_ok, tcp53);
 }
 
 /// 4-hex-digit formatting helper for a chanspec (no alloc): returns the value for `{:#06x}` printing.
