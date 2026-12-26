@@ -79,6 +79,9 @@ The unit does not label its own data: whether an observation is identifying is d
 from its kind (a broadcast message is; a band aggregate and a burst are not). Raw samples
 are not a record type.
 
+A broadcast message names its protocol in one byte: 1 for a Remote ID payload, 2 for a DJI
+DroneID payload. Any other value is refused. The record names no sender.
+
 ## What the tests show
 
 Against a simulated unit (`tests/simulated_unit.rs`), with made-up limits of 320 bytes,

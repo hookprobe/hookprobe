@@ -53,6 +53,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             .sum(),
         "sensor_ingest" => sensor_verdicts(b, SENSOR_LIMITS[1]).iter().filter(|v| v.is_ok()).count() as u32,
         "sensor_command" => command_answers(b, 1).iter().filter(|a| a.is_ok()).count() as u32,
+        "sensor_detect" => path_events(b, 0).len() as u32 + path_events(b, 1).len() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
     }
 }
@@ -109,6 +110,18 @@ fn command_answers(input: &[u8], tables: usize) -> Vec<Result<Action, CommandRef
     let mut answers = Vec::new();
     sensor_commands_under(input, &COMMAND_TABLES[tables], &mut |a| answers.push(*a));
     answers
+}
+
+/// What the path from a sensor's records reports for an input, under one of the two set-ups.
+fn path_events(input: &[u8], setup: usize) -> Vec<sensor_detect::Event> {
+    let mut found = Vec::new();
+    let cfg = rf_fuzz::detect_configs()[setup];
+    if setup == 0 {
+        rf_fuzz::sensor_events_under::<256>(input, &cfg, &mut |e| found.push(*e));
+    } else {
+        rf_fuzz::sensor_events_under::<4>(input, &cfg, &mut |e| found.push(*e));
+    }
+    found
 }
 
 fn sensor_verdicts(input: &[u8], limits: sensor_ingest::Limits) -> Vec<Result<u64, Refusal>> {
@@ -389,6 +402,62 @@ fn the_seeds_for_the_sensor_table_hold_the_scenes_they_are_named_for() {
 
     let (verdicts, ..) = of("later-minor");
     assert_eq!(verdicts, [Ok(0), Ok(1)]);
+}
+
+#[test]
+fn the_seeds_for_the_path_from_records_hold_the_scenes_they_are_named_for() {
+    use sensor_detect::{Event as Found, UNBOUNDED};
+    let seeds = support::seeds();
+    let of = |name: &str, setup: usize| path_events(&seeds.iter().find(|s| s.target == "sensor_detect" && s.name == name).unwrap().bytes, setup);
+    // (bursts, firings) of each window, in order
+    let windows = |events: &[Found]| events.iter().filter_map(|e| if let Found::Window(w) = e { Some((w.bursts, w.detections)) } else { None }).collect::<Vec<_>>();
+    let firings = |events: &[Found]| events.iter().filter_map(|e| if let Found::Detection(f) = e { Some(*f) } else { None }).collect::<Vec<_>>();
+
+    // twenty packets in one window: the rule fires once, with the link's own interval
+    let link = of("link", 0);
+    assert_eq!(windows(&link), [(20, 1)]);
+    let f = firings(&link)[0];
+    assert_eq!((f.detection.group.interval_us, f.detection.window.start_us, f.stamp.mono_us), (4_000, 400_000, 400_000));
+    assert_eq!(f.stamp.uncertainty_us, 4_000 + 64, "the record's own bound and one frame");
+    // in windows of 50 ms and at most four bursts no rule can fire: thirteen packets in
+    // the first stretch of the grid, seven in the second
+    assert_eq!(windows(&of("link", 1)), [(4, 0), (4, 0), (4, 0), (1, 0), (4, 0), (3, 0)]);
+
+    // the order of arrival inside a window changes nothing
+    let said = |events: &[Found]| firings(events).iter().map(|f| (f.detection.group, f.detection.evidence, f.stamp)).collect::<Vec<_>>();
+    assert_eq!(said(&of("swapped", 0)), said(&link));
+
+    // ten packets either side of a window's end, too few for the rule; of the three
+    // stragglers one is late for the first window and one for a stretch that never opened
+    let late = of("late", 0);
+    assert_eq!(windows(&late), [(10, 0), (10, 0), (1, 0)]);
+
+    // each boot has its window, and the second starts again near zero
+    let restart = of("restart", 0);
+    assert_eq!(windows(&restart), [(20, 1), (20, 1)]);
+    assert_eq!(firings(&restart).iter().map(|f| (f.boot, f.detection.window.start_us)).collect::<Vec<_>>(), [(1, 60_000_000), (2, 0)]);
+
+    // one record with a clock gives its window a time; the window after it has none
+    let unset = firings(&of("no-clock", 0));
+    assert_eq!(unset.len(), 2);
+    assert_eq!((unset[0].stamp.wall_us, unset[0].stamp.uncertainty_us), (Some(1_800_000_000_400_000), 4_000 + 9 + 64), "carried 80 ms");
+    assert_eq!((unset[1].stamp.wall_us, unset[1].stamp.uncertainty_us), (None, UNBOUNDED));
+    assert_eq!(unset[1].detection.evidence.provenance.time_uncertainty_us, u32::MAX);
+
+    // two broadcasts decoded, one message alone, and the aggregate; the rest is counted, not reported
+    for setup in [0, 1] {
+        let found = of("broadcasts", setup);
+        let sources: Vec<_> = found.iter().filter_map(|e| if let Found::Broadcast(b) = e { Some(b.evidence) } else { None }).collect();
+        assert_eq!(sources.iter().map(|e| e.source).collect::<Vec<_>>(), [rf_evidence::Source::RemoteId, rf_evidence::Source::DjiDroneId, rf_evidence::Source::RemoteId]);
+        assert_eq!(sources.iter().map(|e| e.contains_personal_data()).collect::<Vec<_>>(), [setup == 1; 3]);
+        assert!(sources[0].drone_position.is_some() && sources[1].drone_position.is_some());
+        assert_eq!(found.iter().filter(|e| matches!(e, Found::Band(_))).count(), 1);
+        assert_eq!(found.len(), 4);
+    }
+
+    // at the end of the clock's range every burst is still in a window
+    let end = of("end-of-range", 0);
+    assert_eq!(windows(&end).iter().map(|w| w.0 as u32).sum::<u32>(), 6);
 }
 
 #[test]

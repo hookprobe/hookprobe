@@ -214,6 +214,49 @@ pub enum Event {
     ReceptionRestored(Reception),
 }
 
+/// The settings of the step from one window's bursts to rule firings.
+#[derive(Debug, Clone, Copy)]
+pub struct Rules<'a> {
+    pub sorter: &'a burst_sorter::Config,
+    pub elrs: &'a elrs_detector::Config,
+    pub hopper: &'a hop_detector::Config,
+}
+
+/// What that step made of one window's bursts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Classified {
+    /// Per-emitter groups the sorter found.
+    pub groups: u8,
+    /// Bursts that fitted no group.
+    pub unassigned: u16,
+    /// Groups a detector recognised; `sink` was called once for each.
+    pub detections: u8,
+}
+
+/// One window's bursts, in time order, through the sorter and the detectors: the step
+/// [`Ingest`] takes when a window ends, for a caller whose bursts do not come from
+/// spectra it read itself (a sensor unit that sends its bursts as records, for one).
+/// `provenance` is asked for the receive time of a group's first burst. At most
+/// [`burst_sorter::MAX_BURSTS`] bursts are examined.
+pub fn classify_window(
+    bursts: &[Burst],
+    window: WindowRef,
+    rules: &Rules<'_>,
+    provenance: impl Fn(u64) -> Provenance,
+    mut sink: impl FnMut(Detection),
+) -> Classified {
+    let sorted = burst_sorter::sort(bursts, rules.sorter);
+    let mut scratch = [Burst { t_us: 0, freq_hz: 0 }; burst_sorter::MAX_BURSTS];
+    let mut detections = 0u8;
+    for (g, group) in sorted.groups().iter().enumerate() {
+        let n = sorted.copy_group(bursts, g as u8, &mut scratch);
+        let Some(found) = hop_detector::classify(&scratch[..n], rules.elrs, rules.hopper) else { continue };
+        detections += 1;
+        sink(Detection { window, group: *group, evidence: rf_evidence::from_classification(&found, provenance(scratch[0].t_us)) });
+    }
+    Classified { groups: sorted.groups().len() as u8, unassigned: sorted.unassigned() as u16, detections }
+}
+
 /// The pipeline, over spectra of `N` bins and windows of at most `M` bursts.
 pub struct Ingest<const N: usize, const M: usize> {
     cfg: Config,
@@ -344,20 +387,10 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
 
         // bursts → per-emitter groups → detectors
         let bursts = self.window.as_slice();
-        let sorted = burst_sorter::sort(bursts, &self.cfg.sorter);
-        let mut scratch = [Burst { t_us: 0, freq_hz: 0 }; burst_sorter::MAX_BURSTS];
-        let mut detections = 0u8;
-        for (g, group) in sorted.groups().iter().enumerate() {
-            let n = sorted.copy_group(bursts, g as u8, &mut scratch);
-            let Some(found) = hop_detector::classify(&scratch[..n], &self.cfg.elrs, &self.cfg.hopper) else { continue };
-            let provenance = Provenance {
-                sensor_id: self.cfg.sensor_id,
-                rx_time_us: scratch[0].t_us,
-                time_uncertainty_us: self.cfg.clock_uncertainty_us.saturating_add(self.cfg.spectrum.frame_us),
-            };
-            detections += 1;
-            sink(Event::Detection(Detection { window: wref, group: *group, evidence: rf_evidence::from_classification(&found, provenance) }));
-        }
+        let uncertainty_us = self.cfg.clock_uncertainty_us.saturating_add(self.cfg.spectrum.frame_us);
+        let provenance = |rx_time_us| Provenance { sensor_id: self.cfg.sensor_id, rx_time_us, time_uncertainty_us: uncertainty_us };
+        let rules = Rules { sorter: &self.cfg.sorter, elrs: &self.cfg.elrs, hopper: &self.cfg.hopper };
+        let classified = classify_window(bursts, wref, &rules, provenance, |d| sink(Event::Detection(d)));
 
         // what was measured
         let now = self.extractor.stats();
@@ -370,9 +403,9 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
             mean_level_db10: self.level_sum.checked_div(readings).unwrap_or(0) as i16,
             floor_db10: floor,
             bursts: bursts.len() as u16,
-            groups: sorted.groups().len() as u8,
-            unassigned: sorted.unassigned() as u16,
-            detections,
+            groups: classified.groups,
+            unassigned: classified.unassigned,
+            detections: classified.detections,
             too_short: now.too_short - then.too_short,
             carriers: now.carriers - then.carriers,
             lost: (now.dropped - then.dropped) + (self.window.dropped() - self.window_dropped_at_open) + self.steady_lost,
