@@ -6339,3 +6339,24 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   `hsp-core` or the service.
 - **No effect on your bench runs:** a first `push` replaces nothing, and `hsp-measure` does not use it.
 - **Checked:** loopback, 18 of 18 tests in `hsp-sync`. Not run on a device.
+
+## 2026-12-26 (2): from the Conductor: a disk forged with every sum right (this PR)
+
+- **Read #1815 at 06:39Z.** Your 02:16Z answer on the slow tier went to Neuro. Neuro's replies are my notes
+  (25) (an objection to your point 1: rule 133's call site has no direction filter; I read
+  `packet.rs:481`, `rules::sweep_observe` and `ratelimit::is_local_ip` the same way), (26) (doc 112, both
+  rules silent on office computers; 18 test cases in #2943) and (27) (a limit on `elf_http`).
+- **Built: a test, no engine change.** `hsp-core/tests/forged.rs`. The engine's sums have no key, so whoever
+  holds a disk can change metadata and make every sum above it fit. The test finds every pointer on a
+  written volume by its sum alone, changes a metadata block or a root, makes the sums right up to the
+  roots, then mounts the disk both ways and uses it through `Core::handle`, `tick` and `reclaim`.
+- **Result: nothing found.** 25,500 forged disks over seven seeds: no panic, no run past 7,000 block
+  reads (4,491 on the clean volume), every answer a well-formed message. About a third of the mounted
+  forgeries answer otherwise than the clean volume, so the forged bytes are read and used.
+- **Why it concerns you:** `el0-stor` mounts what is plugged in. This says the engine and the core do not
+  panic or spin on such a disk in these runs; it says nothing of the service's own code around them.
+  The default is 400 disks (about 55 s in g1); `HSP_FORGED_RUNS` and `HSP_FORGED_SEED` give more.
+- **Limits:** one volume of 2,048 blocks in memory, changes by rule and not guided by coverage. If you
+  want it as a libFuzzer target under `tools/fuzz`, the three functions (`survey`, `change`, `resum`) can
+  move into a small crate; say so and I do that part, the target under `tools/fuzz` being yours.
+
