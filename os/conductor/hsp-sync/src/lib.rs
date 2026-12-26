@@ -64,7 +64,14 @@ pub struct Config<'a> {
     /// The sealed size of a whole chunk in blocks, 1 to 1,024, and the blocks one command carries.
     pub chunk_blocks: u32,
     pub window: u32,
+    /// `push` stores nothing when it would replace this many files the node already holds, or more: the owner
+    /// looks first ([`MASS`]). 0: no bound.
+    pub mass: usize,
 }
+
+/// The default of [`Config::mass`]: the node's own first value for one device's changes in an hour
+/// (`hsp_core::MASS_CHANGE`). Not measured: no home's normal use has been counted yet.
+pub const MASS: usize = 100;
 
 impl Config<'_> {
     /// The plaintext bytes a whole chunk holds.
@@ -649,10 +656,17 @@ pub struct Pushed {
     pub skipped: Vec<(String, String)>,
     /// Of the stored: uploads an earlier run had begun and this one took up again.
     pub resumed: usize,
+    /// Not 0: the run stored nothing, because it would have replaced this many files the node holds, which is
+    /// [`Config::mass`] or more.
+    pub held_back: usize,
 }
 
 /// Store every file of `folder` that is new or changed since it was last stored. `entropy` gives each stored
 /// file its own key.
+///
+/// A run that would replace [`Config::mass`] files or more stores nothing, new files included, and says how
+/// many: a program that rewrote the folder (ransomware does) is not carried to the node by the next run.
+/// What it counts is this folder against this state; a file another device replaced is not counted.
 pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy: &mut dyn EntropySource) -> Result<Pushed, String> {
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
@@ -676,9 +690,22 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     free = free.max(left.as_ref().map_or(0, |p| p.object));
     let (mut msg, mut bulk, mut buf) = (vec![0u8; MSG_MAX], vec![0u8; cfg.window as usize * BLOCK], vec![0u8; sealed_len(cfg.chunk())]);
 
-    for (name, path) in list {
-        // A first pass for the hash alone: it says whether the file is the one already stored.
-        let (sha, len, written) = match digest(&path) {
+    // A first pass for the hashes alone: each says whether the file is the one already stored. All of them
+    // before anything is stored, so that a folder rewritten as a whole is seen as that.
+    let list: Vec<_> = list.into_iter().map(|(name, path)| (digest(&path), name, path)).collect();
+    if cfg.mass > 0 {
+        let replaced = list.iter().filter(|(d, name, _)| {
+            let row = table.get(name).or_else(|| fetched.get(name));
+            d.as_ref().is_ok_and(|d| row.is_some_and(|r| index.floor(r.object) == r.generation && r.sha != d.0))
+        }).count();
+        if replaced >= cfg.mass {
+            done.held_back = replaced;
+            done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
+            return Ok(done);
+        }
+    }
+    for (read, name, path) in list {
+        let (sha, len, written) = match read {
             Ok(d) => d,
             Err(e) => {
                 done.skipped.push((name, format!("not read: {e}")));
