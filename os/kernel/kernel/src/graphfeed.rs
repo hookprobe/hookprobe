@@ -235,7 +235,7 @@ fn ip_bytes(ip: &Ip) -> &[u8] {
     }
 }
 /// The whole address; IPv4 and IPv6 share one id space (the length keeps them apart).
-fn addr_id(ip: &Ip) -> u64 {
+pub(crate) fn addr_id(ip: &Ip) -> u64 {
     id(b'a', &[ip_bytes(ip)])
 }
 fn ans_key(slot: usize, addr: u64) -> u64 {
@@ -862,6 +862,93 @@ pub fn selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-graphfeed] {} — ADR 0089 KN-6 frames to graph events (bench, ids only, observe-only): a query is asked, its reply only remembered={} | the connection first; to TCP 443 its name waits 3 s, then is joined (Inferred); a ClientHello says the name (Observed) and drops the waiting join, one id for one name; a hello without a name says nothing={} | a UDP flow once and again after 120 s, no multicast, no later fragment, no other device's name={} | an answer ages out at 24 h={} | the server stored the graph and used every answer; a hello before its join leaves a mark and the join is not sent; an HTTP Host says the name, an address or no Host says nothing, the same connection saying it again is not sent, the names are held by id (a long one cut, a full set gives up its least recent, an id two names made shows none)={} | 256 device slots, reused only past the window and a sweep={}\n",
         if pass { "PASS" } else { "FAIL" }, asked, used, udp, aged, stored, slots
+    ));
+    pass
+}
+
+/// The feed slot of a device the feed knows, by its MAC (`GET /api/graph/explain`). A device the feed does not know
+/// gets none: this takes no slot and changes no `seen` time.
+pub fn slot_of(mac: &[u8; 6]) -> Option<u8> {
+    const { assert!(DEVS <= 256) };
+    feed().find(mac).map(|i| i as u8)
+}
+
+/// `[P-graphexplain]` (QEMU): `GET /api/graph/explain`'s join, from a detection's destination to the feed's address id.
+/// One built frame goes both ways: through the feed (`Feed::frame`, which hashes the destination `neuro_dp::parse`
+/// gives) into the real server, and through `net::eth_ipv4_dst`, which is what `packet::classify` stamps on a
+/// detection as `dst`. The route's conversion (`graphhost::det_addr`) must lead to the id the feed stored, and the
+/// other byte order must not.
+#[cfg(not(feature = "cm5"))]
+pub fn explain_selftest() -> bool {
+    const D1: [u8; 6] = [2, 0, 0, 0, 0, 0x11];
+    const D2: [u8; 6] = [2, 0, 0, 0, 0, 0x12];
+    const A1: [u8; 4] = [198, 51, 100, 7];
+    /// Ethernet + IPv4 + TCP SYN to port 8443, no payload (the layout of `selftest`'s `pkt`).
+    fn syn(smac: [u8; 6], d: [u8; 4]) -> [u8; 54] {
+        let mut b = [0u8; 54];
+        b[..6].copy_from_slice(&[2, 0, 0, 0, 0, 0xFE]);
+        b[6..12].copy_from_slice(&smac);
+        b[12..16].copy_from_slice(&[0x08, 0, 0x45, 0]);
+        b[16..18].copy_from_slice(&40u16.to_be_bytes());
+        b[23] = 6;
+        b[26..30].copy_from_slice(&[192, 0, 2, 10]);
+        b[30..34].copy_from_slice(&d);
+        b[34..36].copy_from_slice(&40_000u16.to_be_bytes());
+        b[36..38].copy_from_slice(&8443u16.to_be_bytes());
+        b[46] = 0x50;
+        b[47] = 0x02;
+        b
+    }
+    // start from nothing, as `selftest` does
+    unsafe { core::ptr::write_bytes(core::ptr::addr_of_mut!(FEED), 0, 1) };
+    let _ = crate::graphhost::forget();
+    let fr = syn(D1, A1);
+    // 1. the ids: the feed's function on the address bytes, and on what the route makes of a detection's `dst`
+    let dst = crate::net::eth_ipv4_dst(&fr).unwrap_or(0);
+    let want = addr_id(&Ip::V4(A1));
+    let ids = dst != 0 && addr_id(&crate::graphhost::det_addr(dst)) == want && addr_id(&Ip::V4(dst.to_le_bytes())) != want;
+    // 2. the feed stores device 1's connection; it asked for a name and the connection said it; device 2 connects too
+    feed().frame(&fr, true, 100);
+    let nid = id(b'n', &[b"example.com"]);
+    feed().note_name(nid, b"example.com", 100);
+    let slot = slot_of(&D1);
+    feed().push(gs::EV_ASKED, slot.unwrap_or(0) as usize, 0, 100, nid, 0);
+    feed().push(gs::EV_NAME_SAID, slot.unwrap_or(0) as usize, 0, 100, nid, want);
+    feed().frame(&syn(D2, A1), true, 100);
+    feed().flush(100);
+    let fed = slot.is_some() && slot_of(&D2).is_some() && slot_of(&[2, 0, 0, 0, 0, 0x13]).is_none() && feed().c.delivered == 4 && feed().c.dropped == 0;
+    // 3. the route's answer for a detection of device 1 with that destination
+    let mut jb = [0u8; 2048];
+    let found = {
+        let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
+        crate::graphhost::render_explain(&mut jw, 7, slot, dst);
+        let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+        !jw.overflow && t.starts_with("{\"det\":7,\"device\":") && t.contains("\"address\":\"198.51.100.7\",\"total\":3,\"others\":1,\"connections\":[{\"hop\":\"own\",\"kind\":\"tcp\",\"class\":\"observed\"")
+            && t.contains("\"port\":8443") && t.contains("\"asked\":[{\"hop\":\"own\",\"kind\":\"asked\"") && t.contains("\"names\":[{\"hop\":\"named_asked\",\"kind\":\"answered\",\"class\":\"observed\"")
+            && t.contains("\"name\":\"example.com\",\"asked\":true}") && t.ends_with("],\"served\":3,\"complete\":true}") && !t.contains("\"note\"")
+    };
+    // 4. nothing held: an address no device connected to, a device without a slot, a detection without a destination
+    const NOTE: &str = "\"total\":0,\"others\":0,\"connections\":[],\"asked\":[],\"names\":[],\"served\":0,\"complete\":true,\"note\":\"no network history kept for this period\"}";
+    let mut nothing = true;
+    for (s, d, head) in [(slot, 0xC633_6408u32, "\"address\":\"198.51.100.8\","), (None, dst, "\"device\":null,\"address\":\"198.51.100.7\",")] {
+        let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
+        crate::graphhost::render_explain(&mut jw, 7, s, d);
+        let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+        nothing &= t.contains(head) && t.ends_with(NOTE);
+    }
+    let nothing = nothing && {
+        let mut jw = crate::mcstate::JsonBuf::new(&mut jb);
+        crate::graphhost::render_explain(&mut jw, 7, slot, 0);
+        let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
+        t.contains("\"address\":null,\"total\":0,") && t.ends_with("\"note\":\"this detection has no IPv4 destination\"}")
+    };
+    // leave nothing behind
+    unsafe { core::ptr::write_bytes(core::ptr::addr_of_mut!(FEED), 0, 1) };
+    let _ = crate::graphhost::forget();
+    let pass = ids && fed && found && nothing;
+    arch_aarch64::_print(format_args!(
+        " [P-graphexplain] {} — GET /api/graph/explain (bench, ids only, observe-only): a detection's dst (net::eth_ipv4_dst of a frame) through the route's conversion gives the id the feed makes from the same frame's address, the other byte order does not={} | the feed stored that frame's connection, a slot is found by MAC and none is made for an unknown one={} | the answer for that device and address: its connection, the name it asked for, the name the connection said (asked), one other device={} | an address nobody connected to, a device without a slot and a detection without a destination: total 0 and a note={}\n",
+        if pass { "PASS" } else { "FAIL" }, ids, fed, found, nothing
     ));
     pass
 }
