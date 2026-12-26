@@ -2,7 +2,7 @@
   "schema": "heqk-rpi4-findings/1",
   "assessment": "heqk-rpi4",
   "commit": "8aa47b83f4fbbe1812d77be42665b62bdc4f35dd",
-  "updated": "2026-12-24",
+  "updated": "2026-12-26",
   "findings": [
     {
       "id": "HQ-RPI4-F01",
@@ -114,7 +114,7 @@
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
       "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
-      "metal_verification": "AC-2 2026-12-25: AP resolver still answers (PASS); refusal of UDP/53 to another host INCONCLUSIVE on metal (no listener on 53, no device counter for policy refusals)"
+      "metal_verification": "PASS 2026-12-26 on c4d2d1db9 bench image (AC-2 rerun: device-policy counter 0 -> 3, AP DNS still answers)"
     },
     {
       "id": "HQ-RPI4-F05",
@@ -169,7 +169,7 @@
       "regression_test": "mcauth unit test: global budget exhausted by other sources, owner token still accepted; wrong tokens still throttled.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Waiting for the operator's choice of fix",
+      "status": "Waiting for the operator's choice of fix; live reproduction needs about 12 stations, so it belongs to the many-clients session planned for January 2027",
       "impact_note": "Mission Control traffic from Wi-Fi passes client4's lease binding (source IP must be the sending MAC's lease), so the 60 failures need about 12 leased sources (about 12 associated stations or MACs). One Pi 4 radio cannot reproduce it live; the host test stands.",
       "metal_verification": "AC-8: NOT TESTED by design (single association, lease binding)"
     },
@@ -197,7 +197,7 @@
       "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue"
+      "status": "Policy question for the operator (which crash kinds get reboot backoff); no code until the policy is stated"
     },
     {
       "id": "HQ-RPI4-F08",
@@ -281,8 +281,8 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue",
-      "metal_verification": "AC-5 2026-12-25: NOT TESTED on metal (no list, no scapy)"
+      "status": "Fixed on main, QEMU (kernel session's gate): UDP fragments and TCP/53 via the AP in #2955 (2f30f8826), fragment drop PASS on metal 2026-12-26; split and pipelined TCP/53 queries in #2961 (a10c567d6), not metal-tested. Residuals are listed in the F-10 comment in shield.rs and counted (tcp_unchecked): segments out of order, more than 16 questions in a segment, idle or evicted parts. Whether to refuse those is with the operator. Refusing TCP/53 to other hosts stays deferred",
+      "metal_verification": "UDP fragment half PASS 2026-12-26 (frag_query 0 -> 1); split/pipelined TCP not tested"
     },
     {
       "id": "HQ-RPI4-F11",
@@ -353,6 +353,33 @@
       "remediation": "Verifiers (enrollment responder, Mission Control attestation view, control plane) treat ak_hw_bound=0 or the known software AK public key as 'not attested' and never pin it. Preferably stop embedding a shared private key: on blank OTP, sign with a per-boot random key and label it unattested, so a third party cannot forge quotes offline. Show 'attestation: none (OTP not provisioned)' in the UI.",
       "regression_test": "A verifier test that a quote under the software AK public key is classified unattested; a host test that no HBoot build without otp-provision embeds a private AK.",
       "status": "Accepted as Low by the kernel session; HBoot change, waits for the operator with F-02"
+    },
+    {
+      "id": "HQ-RPI4-F14",
+      "title": "Shield does not cover DNS over IPv6 (deferred in ADR 0052, now to be closed)",
+      "class": "known_gap_confirmed_source",
+      "severity": "Medium",
+      "confidence": "Confirmed (source); not run on QEMU or metal",
+      "component": "apcore::client6 (IPv6 forward path) + Shield",
+      "locations": [
+        "os/kernel/kernel/src/apcore.rs (client6: no call to shield::on_client_frame; its only datapath call is in forward4, apcore.rs:399)",
+        "os/kernel/kernel/src/shield.rs (on_client_frame passes every non-IPv4 frame; on_reply_frame reads IPv4/UDP only)",
+        "docs/adr/0052-shield-v2-dns-protection-on-heqk.md: D1 covers IPv6 only by withholding the RA's resolver option; Consequences lists clients with hard-coded IPv6 resolvers under 'not in this ADR (later)'"
+      ],
+      "impact": "A Shield-on device that uses an IPv6 resolver address resolves blocked names with ordinary queries over UDP/53 or TCP/53, no crafting needed; DNS over TLS (TCP/853) over IPv6 is not refused under encrypted_dns=block either. Nothing appears in the Shield query log. Partial backstops: rule 119 and the DNS volume detectors observe IPv6 queries, and rule 126 still refuses a TLS-over-TCP connection to a blocked name over IPv6 when it can read the SNI.",
+      "preconditions": "The WAN provides IPv6 and the device has an IPv6 resolver configured or hard-coded. The AP itself does not advertise one.",
+      "reproduction": "Source trace. Proposed QEMU row: the same blocked name asked over IPv4 (refused) and over IPv6 through client6 (forwarded today).",
+      "evidence": [
+        "source reading at 1da8c0432 (origin/main code), 2026-12-26; also reported independently by the kernel session"
+      ],
+      "expected": "Operator decision 2026-12-26: IPv6 DNS is filtered the same way as IPv4.",
+      "observed": "IPv6 DNS is forwarded without a Shield decision or log entry.",
+      "remediation": "Judge UDP/53 and TCP/53 in client6 with the same per-device decision and answer blocked names in IPv6; refuse TCP/853 as on IPv4; check IPv6 replies for blocked CNAMEs. IPv6 fragments and extension headers need no work: V6Lan::on_lan already refuses them outbound.",
+      "regression_test": "Self-test through client6: blocked name over UDP and TCP refused, allowed name forwarded, Shield-off device untouched, TCP/853 refused under encrypted_dns=block, each logged.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-26 (raised by both sessions)",
+      "status": "Fixed in #2961 (merged as a10c567d6), QEMU (kernel session's gate); not metal-tested. Operator's decision confirmed in the kernel session 2026-12-26. A ShieldPause targets an IPv4 address, so an IPv6-only device cannot be paused",
+      "metal_verification": "Not tested"
     }
   ],
   "open_hypotheses_reported": [
@@ -382,7 +409,8 @@
       "evidence": [
         "sa03-h10-model.txt",
         "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
-      ]
+      ],
+      "status": "Fixed by #2956 (merged as c4d2d1db9), join PASS on metal 2026-12-26, refusal not tested on metal: 8 joins x 2 KiB, 2 s, at most 4 per source, LAN sources only; a joined hello to a blocked name is refused like a single-segment one (operator decision given in the kernel session 2026-12-26), with a 32-entry mark table so retransmissions stay refused. Read-only review 2026-12-26: seven remarks, six applied, one (bench-only) deferred. Not covered by design: out-of-order segments, hellos over 2 KiB or split over several TLS records. /api/tls sni_cut rides with it"
     },
     {
       "id": "HQ-RPI4-H07b",
