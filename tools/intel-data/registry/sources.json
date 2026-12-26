@@ -1072,7 +1072,7 @@
     "https://zenodo.org/api/records/16752462",
     "https://zenodo.org/api/records/16753890"
    ],
-   "notes": "Licence field cc-by-4.0 on both records read. A different lab from Stratosphere (CTU-13, IoT-23), but the same university is among the authors, so 'second lab' holds for the setup, not for the institution. The record page lists each sample's family, C&C address, port, duration and packet count; intel-data has read that table, so those facts are not unseen. Acquired 2026-12-26, see sealed.json; sealed before acquisition. Do not send details of the held-out part to Neuro."
+   "notes": "Licence field cc-by-4.0 on both records read. A different lab from Stratosphere (CTU-13, IoT-23), but the same university is among the authors, so 'second lab' holds for the setup, not for the institution. The record page lists each sample's family, C&C address, port, duration and packet count; intel-data has read that table, so those facts are not unseen. Acquired 2026-12-26, see sealed.json; sealed before acquisition. Sample 27-u12_7 holds 388 packets, the publisher's table says 338. The star in that table is on a port (10-u5_4, which uses many ports). Do not send details of the held-out part to Neuro."
   },
   {
    "id": "cesnet-datazoo",
