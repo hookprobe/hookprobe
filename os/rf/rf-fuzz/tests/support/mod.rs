@@ -320,6 +320,7 @@ pub fn seeds() -> Vec<Seed> {
     add(&mut out, "radio_environment", "clock-back".into(), &back);
 
     sensor_seeds(&mut out);
+    command_seeds(&mut out);
     out
 }
 
@@ -451,6 +452,96 @@ fn sensor_seeds(out: &mut Vec<Seed>) {
     newer.extend_from_slice(&[1, 2, 3, 4]);
     newer[42..44].copy_from_slice(&12u16.to_le_bytes());
     add(out, T, "later-minor".into(), &through(0, &[newer, unit.aggregate()]));
+}
+
+/// One command for the unit a `sensor_command` run starts with, as its node would write it.
+pub fn command(boot: u32, seq: u64, order: sensor_command::Order) -> Vec<u8> {
+    use sensor_command::{Command, Header};
+    let header = Header { minor: 0, key_ref: rf_fuzz::SENSOR_KEYS[0], boot, seq };
+    let mut buf = [0u8; sensor_command::MAX_COMMAND];
+    let n = sensor_command::encode(&Command { header, order }, &mut buf).expect("the command fits the layout");
+    buf[..n].to_vec()
+}
+
+/// A moment late in 2026, microseconds since the Unix epoch.
+pub const NOON: u64 = 1_798_200_000_000_000;
+
+/// The unit sends what it has, 1 ms on. With nothing else set it is a boot report,
+/// number 0, and a heartbeat, number 1; a second later, a heartbeat alone.
+pub fn unit_sends() -> Vec<u8> {
+    event(1, 10, &[])
+}
+
+/// Each datagram to the unit, 1 ms apart.
+pub fn to_unit(commands: &[Vec<u8>]) -> Vec<u8> {
+    commands.iter().flat_map(|c| event(0, 10, c)).collect()
+}
+
+fn command_seeds(out: &mut Vec<Seed>) {
+    use sensor_command::Order;
+    use sensor_ingest::TimeSource;
+    const T: &str = "sensor_command";
+    const BOOT: u32 = rf_fuzz::COMMAND_BOOT;
+    let time = |echo_seq: u64, uncertainty_us: u32| Order::Time { echo_seq, wall_us: NOON, uncertainty_us, source: TimeSource::Sntp };
+    let offer = |version_counter: u32| Order::OfferUpdate { version_counter, length: 900_000, measurement: [0x77; 32] };
+    // ---- commands to a sensor unit: one of every kind, then what a unit must refuse ----
+    let session = vec![
+        command(BOOT, 0, time(1, 20_000)),
+        command(BOOT, 1, Order::BandPlan { index: 2 }),
+        command(BOOT, 2, Order::GainMode { mode: 1 }),
+        command(BOOT, 3, Order::SelfTest),
+        command(BOOT, 4, offer(4)),
+    ];
+    add(out, T, "session".into(), &[unit_sends(), to_unit(&session)].concat());
+    // the same recording played again
+    add(out, T, "replayed".into(), &[unit_sends(), to_unit(&session), to_unit(&session)].concat());
+    // a commanded restart; the earlier boot's commands once more; then the new boot's
+    let after = vec![command(BOOT + 1, 0, Order::BandPlan { index: 3 }), command(BOOT + 1, 1, time(1, 20_000))];
+    add(
+        out,
+        T,
+        "restart".into(),
+        &[unit_sends(), to_unit(&session[..2]), to_unit(&[command(BOOT, 9, Order::Restart)]), to_unit(&session[2..]), unit_sends(), to_unit(&after)].concat(),
+    );
+    // the unit starts again on its own; a command for the boot that is over
+    add(out, T, "own-restart".into(), &[to_unit(&session[1..2]), event(3, 10, &[]), to_unit(&session[2..3]), to_unit(&after[..1])].concat());
+    // no channel: nothing is taken; a heartbeat of the old channel is not answered on the new
+    add(
+        out,
+        T,
+        "channel".into(),
+        &[unit_sends(), event(2, 10, &[0]), to_unit(&session[1..2]), event(2, 10, &[1]), to_unit(&session[..2])].concat(),
+    );
+    // what a unit refuses for what it asks: outside the table, an older image, another sensor, a late number
+    let mut other = command(BOOT, 0, Order::SelfTest);
+    other[4] ^= 3;
+    let asks = vec![
+        command(BOOT, 0, Order::BandPlan { index: 4 }),
+        command(BOOT, 0, Order::GainMode { mode: 200 }),
+        command(BOOT, 0, offer(2)),
+        other,
+        command(BOOT, 5, Order::SelfTest),
+        command(BOOT, 3, Order::SelfTest),
+    ];
+    add(out, T, "refused".into(), &to_unit(&asks));
+    // time: an answer to a record that is no heartbeat, one that comes after 200 ms, a second answer to one heartbeat
+    let late = [unit_sends(), event(0x04, 2, &command(BOOT, 0, time(1, 20_000)))].concat();
+    add(out, T, "time-late".into(), &late);
+    add(
+        out,
+        T,
+        "time-answers".into(),
+        &[unit_sends(), to_unit(&[command(BOOT, 0, time(0, 20_000)), command(BOOT, 0, time(1, 20_000)), command(BOOT, 1, time(1, 20_000))])].concat(),
+    );
+    // the highest number uses up the boot's numbers
+    add(out, T, "numbers-used-up".into(), &to_unit(&[command(BOOT, u64::MAX, Order::SelfTest), command(BOOT, 0, Order::Restart)]));
+    // a later minor version: a reserved byte in use and a longer body
+    let mut newer = command(BOOT, 0, Order::BandPlan { index: 1 });
+    newer[1] = 2;
+    newer[3] = 0x80;
+    newer.extend_from_slice(&[1, 2, 3, 4]);
+    newer[20..22].copy_from_slice(&8u16.to_le_bytes());
+    add(out, T, "later-minor".into(), &to_unit(&[newer, command(BOOT, 1, Order::SelfTest)]));
 }
 
 /// The two top bits of the last byte of a random Bluetooth address: a static one, and a

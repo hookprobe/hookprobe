@@ -56,3 +56,10 @@ path = "fuzz_targets/sensor_ingest.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sensor_command"
+path = "fuzz_targets/sensor_command.rs"
+test = false
+doc = false
+bench = false

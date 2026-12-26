@@ -12,7 +12,8 @@ mod support;
 
 use rf_evidence::Provenance;
 use radio_environment::{Baseline, Census, Change, Class, Config, Environment, Event as Counted, Key};
-use rf_fuzz::{events, SENSOR_KEYS, SENSOR_LIMITS, SENSOR_MEASUREMENT, TARGETS};
+use rf_fuzz::{events, sensor_commands_under, COMMAND_BOOT, COMMAND_TABLES, SENSOR_KEYS, SENSOR_LIMITS, SENSOR_MEASUREMENT, TARGETS};
+use sensor_unit::{Action, CommandRefusal};
 use sensor_ingest::{Class as Refused, Op, OpSet, Refusal};
 use rid_ingest::replay::STEPS;
 
@@ -51,6 +52,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             })
             .sum(),
         "sensor_ingest" => sensor_verdicts(b, SENSOR_LIMITS[1]).iter().filter(|v| v.is_ok()).count() as u32,
+        "sensor_command" => command_answers(b, 1).iter().filter(|a| a.is_ok()).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
     }
 }
@@ -100,6 +102,13 @@ fn sensor_table(input: &[u8], limits: sensor_ingest::Limits) -> (Vec<Result<u64,
         }
     }
     (verdicts, table.conditions(0), table.take_events(0))
+}
+
+/// What a unit answers to each datagram of an input, under one of the two tables.
+fn command_answers(input: &[u8], tables: usize) -> Vec<Result<Action, CommandRefusal>> {
+    let mut answers = Vec::new();
+    sensor_commands_under(input, &COMMAND_TABLES[tables], &mut |a| answers.push(*a));
+    answers
 }
 
 fn sensor_verdicts(input: &[u8], limits: sensor_ingest::Limits) -> Vec<Result<u64, Refusal>> {
@@ -476,4 +485,64 @@ fn bytes_are_read_as_events_the_same_way_every_time() {
     );
     assert_eq!(events(&[]).count(), 0);
     assert_eq!(events(&[0; 4]).count(), 0);
+}
+
+#[test]
+fn the_seeds_for_the_units_commands_hold_the_scenes_they_are_named_for() {
+    use sensor_command::Refusal as Unreadable;
+    use sensor_ingest::TimeSource;
+    let seeds = support::seeds();
+    let of = |name: &str| command_answers(&seeds.iter().find(|s| s.target == "sensor_command" && s.name == name).unwrap().bytes, 0);
+    let taken = |answers: &[Result<Action, CommandRefusal>]| answers.iter().filter(|a| a.is_ok()).count();
+
+    // one of every kind but the restart, each taken; the time answers the heartbeat 1 ms after it left
+    let session = of("session");
+    let Ok(Action::SetTime(fix)) = session[0] else { panic!("{:?}", session[0]) };
+    assert_eq!((fix.round_trip_us, fix.wall_us, fix.uncertainty_us, fix.source), (1_000, support::NOON + 500, 20_000 + 500 + 1, TimeSource::Sntp));
+    assert_eq!(session[1..4], [Ok(Action::SelectBandPlan(2)), Ok(Action::SelectGainMode(1)), Ok(Action::SelfTest)]);
+    assert!(matches!(session[4], Ok(Action::ConsiderUpdate { version_counter: 4, length: 900_000, .. })));
+
+    let replayed = of("replayed");
+    assert_eq!((replayed.len(), taken(&replayed)), (10, 5));
+    assert!(replayed[5..].iter().enumerate().all(|(seq, a)| *a == Err(CommandRefusal::NotNewer { seq: seq as u64 })));
+
+    let restart = of("restart");
+    assert_eq!(restart[2], Ok(Action::Restart));
+    assert!(restart[3..6].iter().all(|a| *a == Err(CommandRefusal::WrongBoot { boot: COMMAND_BOOT })), "{restart:?}");
+    assert_eq!(restart[6], Ok(Action::SelectBandPlan(3)));
+    assert!(matches!(restart[7], Ok(Action::SetTime(_))), "the new boot's heartbeat is number 1 again");
+
+    assert_eq!(
+        of("own-restart"),
+        [Ok(Action::SelectBandPlan(2)), Err(CommandRefusal::WrongBoot { boot: COMMAND_BOOT }), Ok(Action::SelectBandPlan(3))]
+    );
+    assert_eq!(
+        of("channel"),
+        [Err(CommandRefusal::NotLinked), Err(CommandRefusal::NoSuchHeartbeat { echo_seq: 1 }), Ok(Action::SelectBandPlan(2))]
+    );
+    assert_eq!(
+        of("refused"),
+        [
+            Err(CommandRefusal::OutOfTable { value: 4, entries: 4 }),
+            Err(CommandRefusal::OutOfTable { value: 200, entries: 3 }),
+            Err(CommandRefusal::OlderImage { offered: 2, running: 3 }),
+            Err(CommandRefusal::WrongSensor { named: SENSOR_KEYS[0] ^ 3 }),
+            Ok(Action::SelfTest),
+            Err(CommandRefusal::NotNewer { seq: 3 }),
+        ]
+    );
+    assert_eq!(of("time-late"), [Err(CommandRefusal::TooSlow { round_trip_us: 200_000 })]);
+    let answers = of("time-answers");
+    assert_eq!(answers[0], Err(CommandRefusal::NoSuchHeartbeat { echo_seq: 0 }), "number 0 was the boot report");
+    assert!(matches!(answers[1], Ok(Action::SetTime(_))));
+    assert_eq!(answers[2], Err(CommandRefusal::NoSuchHeartbeat { echo_seq: 1 }), "answered once");
+    assert_eq!(of("numbers-used-up"), [Ok(Action::SelfTest), Err(CommandRefusal::NotNewer { seq: 0 })]);
+    assert_eq!(of("later-minor"), [Ok(Action::SelectBandPlan(1)), Ok(Action::SelfTest)]);
+
+    let wide = |name: &str| command_answers(&seeds.iter().find(|s| s.target == "sensor_command" && s.name == name).unwrap().bytes, 1);
+    // Under the wide tables the first selection is taken, so the next, with the same number, is not.
+    assert_eq!(wide("refused")[..2], [Ok(Action::SelectBandPlan(4)), Err(CommandRefusal::NotNewer { seq: 0 })]);
+    assert_eq!(wide("time-late"), [Err(CommandRefusal::NoBound)], "200 ms measured on an oscillator that may be almost stopped bounds nothing");
+    // A datagram that is no command at all.
+    assert_eq!(command_answers(&support::event(0, 1, &[0u8; 5]), 0), [Err(CommandRefusal::Unreadable(Unreadable::Truncated))]);
 }

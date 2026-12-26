@@ -79,6 +79,46 @@ lost. The unit has to be set below the node's rate by more than its clock can dr
 much is not decided, and no oscillator has been measured. A link that delays datagrams and
 delivers them together would do the same; that is not modelled.
 
+## Commands from the node
+
+`Unit::on_command` reads one command (`sensor-command`) and answers what the firmware may
+do about it, or why not. It does nothing itself. A command is taken only when a channel is
+open, it names this sensor and this boot, its number is above the last one taken in this
+boot, and what it asks is inside the image's own tables (`Tables`): a band plan or gain
+mode the image holds, an image not older than the running one. A refused command changes
+nothing but a count.
+
+**Time.** The node's time comes as the answer to one of the unit's heartbeats. The unit
+knows when that heartbeat left and when the answer arrived, so the node wrote its time
+somewhere between the two. The unit takes the middle and states a bound of the node's own
+bound, half the round trip, and what its oscillator can have mismeasured of the round
+trip. That bound holds wherever in the round trip the delay was, and needs no assumption
+that the two directions take equally long. An answer to anything but the last heartbeat
+of this channel, a second answer to one heartbeat, and an answer later than the image
+allows are refused.
+
+Ten simulated minutes each, with a made-up oscillator and link, the node stating its time
+to within 20 ms, an image that states 100 ppm and allows a round trip of 50 ms. The unit
+feeds each fix into an `evidence-time` clock and states that clock's time in its records.
+Every fix and every time in every record the node took was checked against the true time
+of the simulation:
+
+| Oscillator | Node's clock off by | Delay each way, up to | Answers lost | Fixes the clock took | Widest bound stated | Largest error, as a share of its bound |
+|---|---|---|---|---|---|---|
+| exact | 0 | 0 | none | 600 of 600 | 20.1 ms | 0 % |
+| 80 ppm fast | +15 ms | 6 ms | 68 of 600 | 98 | 24.1 ms | 74 % |
+| 80 ppm slow | −15 ms | 6 ms | 52 of 600 | 101 | 24.6 ms | 75 % |
+| 100 ppm fast | −20 ms | 20 ms | 216 of 600 | 37 | 37.6 ms | 96 % |
+| 100 ppm slow | +20 ms | 20 ms | 216 of 600 | 36 | 30.3 ms | 96 % |
+
+No stated time was outside its bound. The node stopped showing the unit's clock as
+unsynchronised (OP-04) within 1.3 s of the first heartbeat and did not show it again.
+Answers the clock did not take were no better than what it had.
+
+**The bound rests on the drift figure in the image.** A test runs an oscillator ten times
+worse than stated for an hour with no answer: the stated time is then 3.6 s off with a
+stated bound of 0.36 s. No oscillator has been measured.
+
 ## Limits
 
 - **Not firmware.** No processor is chosen, and there is no start-up code, driver, channel,
@@ -95,7 +135,16 @@ delivers them together would do the same; that is not modelled.
 - **No delivery guarantee.** A record that was sent and lost on the link is gone.
 - **The boot counter is taken as given.** It must come from storage on the unit that only
   counts up; one that goes back makes the node refuse everything the unit sends.
-- **The commands the node may send a unit are not here.** The contract lists them; no layout
-  exists for them.
+- **The command with the highest number uses up the numbers of its boot.** The unit keeps
+  one number to refuse a replay. After a command numbered at the top it takes no command,
+  a restart included, until it starts again by other means; it still sends. Only the
+  unit's own node can send such a command.
+- **A selection lasts until the unit starts again.** The unit comes up with what its image
+  has, and the node has to ask again.
+- **An offer of an update is checked against the running image only**, as an early refusal.
+  The decision is the first stage's (`sensor-update`), on the image itself.
+- **The time simulation is a simulation.** Delays are drawn evenly up to a limit, the
+  oscillator's rate is constant, and the node's error is constant. A real link and a real
+  oscillator do none of that.
 - The record layout lives in `sensor-ingest`, which this crate depends on. If a unit is
   built, the layout belongs in a crate of its own that both use.

@@ -25,6 +25,15 @@
 //! - The unit keeps the same size and rate limits the node enforces
 //!   ([`Config::max_record`], [`Config::rate_per_s`], [`Config::burst`]), so a record
 //!   waits in the buffer instead of being sent and refused.
+//! - [`Unit::on_command`] reads one command from the node (`sensor-command`) and says
+//!   what the firmware may do about it, or why not. It takes a command only on an open
+//!   channel, for this sensor and this boot, with a number above the last one taken,
+//!   and with a value inside the image's own tables ([`Tables`]). It does nothing
+//!   itself: the answer is one bounded [`Action`].
+//! - The node's time comes as the answer to one of the unit's heartbeats. The unit knows
+//!   when that heartbeat left and when the answer arrived, so it knows the node wrote
+//!   the answer between the two: the [`TimeFix`] it hands back states common time with
+//!   a bound that holds wherever in that stretch the delay was.
 //!
 //! # What this is not
 //!
@@ -46,6 +55,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+use sensor_command::{Command, Order};
 use sensor_ingest::{
     encode, Body, BootReport, Detail, Header, Health, Heartbeat, Observation, Reason, Record, TimeSource, UnitTime, UpdateStatus,
     HEADER_LEN, MAX_MESSAGE, MAX_RECORD, MEASUREMENT_LEN, MINOR,
@@ -139,6 +149,85 @@ pub struct Stats {
     pub observations_sent: u64,
     /// Records of every kind handed to the channel.
     pub records_sent: u64,
+    /// Commands taken.
+    pub commands_taken: u32,
+    /// Commands refused, for any reason.
+    pub commands_refused: u32,
+}
+
+/// What the signed image says the unit can be asked for. Nothing here has a default:
+/// each is a fact about the image or the hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tables {
+    /// How many band plans the image holds. A command may name index 0 up to this,
+    /// not included.
+    pub band_plans: u8,
+    /// How many gain modes the image holds.
+    pub gain_modes: u8,
+    /// A time answer that arrives later than this after the heartbeat it answers is
+    /// refused: its bound would be at least half of this wide.
+    pub max_round_trip_us: u32,
+    /// The most the unit's oscillator can gain or lose, in parts per million. The time
+    /// between a heartbeat and its answer is measured on it.
+    pub drift_ppm: u32,
+}
+
+/// What the firmware may do about a command that was taken. One bounded value each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Use this band plan. The index is inside [`Tables::band_plans`].
+    SelectBandPlan(u8),
+    /// Use this gain mode. It is inside [`Tables::gain_modes`].
+    SelectGainMode(u8),
+    SelfTest,
+    /// An image is on offer whose version counter is not below the running one. Whether
+    /// it is taken is the verifier's decision, on the image itself.
+    ConsiderUpdate { version_counter: u32, length: u32, measurement: [u8; MEASUREMENT_LEN] },
+    /// Start again. The next boot report gives the reason as commanded.
+    Restart,
+    SetTime(TimeFix),
+}
+
+/// Common time as the node stated it, placed on the unit's own clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeFix {
+    /// The unit's monotonic time when the answer arrived.
+    pub mono_us: u64,
+    /// The estimate of common time at that moment: the node's time plus half the round
+    /// trip.
+    pub wall_us: u64,
+    /// Common time at that moment was within this of `wall_us`: the node's own bound,
+    /// half the round trip, and what the unit's oscillator can have mismeasured of it.
+    pub uncertainty_us: u32,
+    /// What the node's time rests on. The hop from the node is in the bound, not here.
+    pub source: TimeSource,
+    /// From the heartbeat leaving to its answer arriving, on the unit's clock.
+    pub round_trip_us: u32,
+}
+
+/// Why [`Unit::on_command`] took no command. Nothing changed but the count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandRefusal {
+    /// No channel is open: the unit accepts nothing unsolicited.
+    NotLinked,
+    Unreadable(sensor_command::Refusal),
+    /// It names another sensor.
+    WrongSensor { named: u32 },
+    /// It is for another boot of this unit.
+    WrongBoot { boot: u32 },
+    /// Its number is not above the last command taken in this boot.
+    NotNewer { seq: u64 },
+    /// It names a band plan or gain mode the image does not hold.
+    OutOfTable { value: u8, entries: u8 },
+    /// The image on offer has a version counter below the running one.
+    OlderImage { offered: u32, running: u32 },
+    /// The time answers a record that is not the last heartbeat sent on this channel,
+    /// or that heartbeat was answered before.
+    NoSuchHeartbeat { echo_seq: u64 },
+    /// The answer took longer than [`Tables::max_round_trip_us`].
+    TooSlow { round_trip_us: u64 },
+    /// The bound of the time would not fit, or the drift stated is not a drift.
+    NoBound,
 }
 
 // Every slot of the buffer is the size of the largest thing it may hold: there is no
@@ -237,6 +326,10 @@ pub struct Unit<const N: usize> {
     health_sent_us: u64,
     update: Option<UpdateStatus>,
     heartbeat_sent_us: Option<u64>,
+    /// The number and the leaving time of the last heartbeat sent on this channel,
+    /// until a time answers it.
+    probe: Option<(u64, u64)>,
+    last_command: Option<u64>,
     tokens_u: u64,
     filled_us: u64,
     stats: Stats,
@@ -281,6 +374,8 @@ impl<const N: usize> Unit<N> {
             health_sent_us: now_us,
             update: None,
             heartbeat_sent_us: None,
+            probe: None,
+            last_command: None,
             tokens_u: cfg.burst as u64 * TOKEN,
             filled_us: now_us,
             stats: Stats::default(),
@@ -361,12 +456,93 @@ impl<const N: usize> Unit<N> {
         self.boot_sent = false;
         self.health_due = self.health.is_some();
         self.heartbeat_sent_us = None;
+        self.probe = None;
     }
 
     /// The channel is lost. Nothing is sent until [`Unit::link_up`]; observations keep
     /// going into the buffer.
     pub fn link_down(&mut self) {
         self.link = false;
+        self.probe = None;
+    }
+
+    /// The number of the last command taken in this boot.
+    pub fn last_command(&self) -> Option<u64> {
+        self.last_command
+    }
+
+    /// One datagram from the node, opened by the channel, arriving at `now_us` of the
+    /// unit's monotonic time. Answers what the firmware may do, or why the command was
+    /// not taken. Bounded work; a refused command changes nothing but the count.
+    ///
+    /// The checks, in order: a channel is open; the bytes read as a command; it names
+    /// this sensor; it is for this boot; its number is above the last one taken; what it
+    /// asks is inside `tables`.
+    pub fn on_command(&mut self, tables: &Tables, bytes: &[u8], now_us: u64) -> Result<Action, CommandRefusal> {
+        let taken = self.command(tables, bytes, now_us);
+        match taken {
+            Ok(_) => self.stats.commands_taken = self.stats.commands_taken.saturating_add(1),
+            Err(_) => self.stats.commands_refused = self.stats.commands_refused.saturating_add(1),
+        }
+        taken
+    }
+
+    fn command(&mut self, tables: &Tables, bytes: &[u8], now_us: u64) -> Result<Action, CommandRefusal> {
+        if !self.link {
+            return Err(CommandRefusal::NotLinked);
+        }
+        let Command { header, order } = sensor_command::decode(bytes).map_err(CommandRefusal::Unreadable)?;
+        if header.key_ref != self.cfg.key_ref {
+            return Err(CommandRefusal::WrongSensor { named: header.key_ref });
+        }
+        if header.boot != self.boot {
+            return Err(CommandRefusal::WrongBoot { boot: header.boot });
+        }
+        if self.last_command.is_some_and(|last| header.seq <= last) {
+            return Err(CommandRefusal::NotNewer { seq: header.seq });
+        }
+        let within = |value: u8, entries: u8| if value < entries { Ok(value) } else { Err(CommandRefusal::OutOfTable { value, entries }) };
+        let action = match order {
+            Order::BandPlan { index } => Action::SelectBandPlan(within(index, tables.band_plans)?),
+            Order::GainMode { mode } => Action::SelectGainMode(within(mode, tables.gain_modes)?),
+            Order::SelfTest => Action::SelfTest,
+            Order::OfferUpdate { version_counter, length, measurement } => {
+                if version_counter < self.firmware.version_counter {
+                    return Err(CommandRefusal::OlderImage { offered: version_counter, running: self.firmware.version_counter });
+                }
+                Action::ConsiderUpdate { version_counter, length, measurement }
+            }
+            Order::Restart => Action::Restart,
+            Order::Time { echo_seq, wall_us, uncertainty_us, source } => {
+                let Some((_, left_us)) = self.probe.filter(|(seq, _)| *seq == echo_seq) else {
+                    return Err(CommandRefusal::NoSuchHeartbeat { echo_seq });
+                };
+                // The node wrote its time after the heartbeat left and before the answer
+                // arrived. So at this moment common time is between the node's time and
+                // the node's time plus the round trip: the middle, give or take half.
+                let round_trip_us = now_us.saturating_sub(left_us);
+                if round_trip_us > tables.max_round_trip_us as u64 {
+                    return Err(CommandRefusal::TooSlow { round_trip_us });
+                }
+                let half_down = round_trip_us / 2;
+                let half_up = round_trip_us - half_down;
+                // The round trip was measured on the unit's oscillator, which may run slow.
+                let ppm = tables.drift_ppm as u64;
+                let mismeasured = 1_000_000u64.checked_sub(ppm).filter(|d| *d > 0).map(|d| (round_trip_us * ppm).div_ceil(d));
+                let bound = mismeasured
+                    .and_then(|m| m.checked_add(half_up))
+                    .and_then(|b| b.checked_add(uncertainty_us as u64))
+                    .and_then(|b| u32::try_from(b).ok())
+                    .filter(|b| *b != u32::MAX);
+                let (Some(uncertainty_us), Some(wall_us)) = (bound, wall_us.checked_add(half_down)) else {
+                    return Err(CommandRefusal::NoBound);
+                };
+                self.probe = None;
+                Action::SetTime(TimeFix { mono_us: now_us, wall_us, uncertainty_us, source, round_trip_us: round_trip_us as u32 })
+            }
+        };
+        self.last_command = Some(header.seq);
+        Ok(action)
     }
 
     /// Writes the next record to send into `out`, if one is due and the rate allows.
@@ -438,7 +614,10 @@ impl<const N: usize> Unit<N> {
                 self.health_due = false;
                 self.health_sent_us = now.mono_us;
             }
-            Kind::Heartbeat => self.heartbeat_sent_us = Some(now.mono_us),
+            Kind::Heartbeat => {
+                self.heartbeat_sent_us = Some(now.mono_us);
+                self.probe = Some((self.seq, now.mono_us));
+            }
             Kind::Observation => {
                 self.head = (self.head + 1) % N;
                 self.len -= 1;
