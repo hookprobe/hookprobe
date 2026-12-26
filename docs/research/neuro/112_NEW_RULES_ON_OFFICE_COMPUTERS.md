@@ -27,9 +27,12 @@ rule was built or tuned on them. So they are not unseen, but they are unused for
 - **Machines:** the 13 addresses on the publisher's list, five days each.
 - **Left out of C1 and C2, reported apart (C4):** the machines an attacker controlled that day. Thursday .8 and .25;
   Friday .5, .8, .9, .14 and .15. That leaves 58 machine-days. The two servers stay in: they were attacked, not taken over.
+- **.25 on Friday is counted.** An attacker controlled this Mac on Thursday from 14:53 to 15:00, and the page does not
+  say it was cleaned. Counting it is the strict choice; any Friday alert from it is also named on its own line.
 - **One alert** is one machine on one day, and for `slow` also one port.
-- **Rate:** per 24 hours of capture, not per working day. 58 machine-days of about 8 hours are about 19 full days, so
-  the bar allows 2 alerts per rule. This is the strict reading.
+- **Rate:** per 24 hours in which the machine was present, not per working day. `presence.rs` counts, for each machine
+  and day, the 10-minute slots in which it sent anything. A machine that sent nothing that day is left out. If all 58
+  machine-days are present for about 8 hours, that is about 19 full days, and the bar allows 2 alerts per rule.
 
 | Gate | Pass when |
 |---|---|
@@ -55,23 +58,31 @@ mail client meeting many dead servers.
     only. File sharing is the main worry for `slow` (doc 111 §5) and stays open.
   - Software from after 2017, and phones.
   - A true rate. With 0 alerts in about 19 days the 95% upper limit is about 0.16 per day, slightly above the bar.
+    A PASS with 1 or 2 alerts is weaker still.
   - The field study (M6) is still needed before any rule alerts an owner.
 
 ## 5. The run
 
-`tools/neuro-research/bench/officepc/run.sh` reads each file once. The same bytes go to both scanners and to the hash,
-so nothing is copied off the drive. It stops at the first wrong hash or crash. `score.py` refuses an incomplete run and
-prints counts and the last part of the lab addresses only.
+`tools/neuro-research/bench/officepc/run.sh` reads each file once. The same bytes go to both scanners, to
+`presence` and to the hash, so nothing is copied off the drive. It stops at the first wrong hash or crash. `score.py`
+prints counts and the last part of the lab addresses only. It refuses to score an incomplete run, or one where any tool's
+packet count for a day differs from the count docs 95 and 96 found (`FRAMES`): the hash proves the file, this proves the
+tools read to its end. All three tools count enhanced packet blocks; `presence` reports any other kind, and one is
+enough to refuse the score.
 
 | File | SHA-256 |
 |---|---|
-| `officepc/run.sh` | `7fc6a0df241a78ba869c0fb6430812984febb9063024cea09b48ae20e4a61168` |
-| `officepc/score.py` | `eda08b2dc551a7baf61fd733d8addfab132d5bed5df3cad010789220ea563ebb` |
+| `officepc/run.sh` | `9505d5517c948715eabe028bfd053d80f1ffd5f687158a1c3cf0ebaa9799c3c1` |
+| `officepc/score.py` | `227ab34c1269fe0e3177b8d13404022bbcec5480a86ed55247b3da6862e134d3` |
+| `officepc/presence.rs` | `a6888531ac2dc1656aa219105148cf0da84d61fd5040c24924380a1c2dd569dd` |
+| `officepc/FRAMES` | `ae89a6ed1d5f403f45fee99d981cd957d43ad83e5f270e16f2381f601071d037` |
 | `officepc/SHA256SUMS` (the registry's hashes) | `90009c43d07a063820c7e7163be72aedf570aaa998702546931c5ee816ae073c` |
 | `slowscan/slowscan.rs` (as in doc 111) | `37563a0e382a35910e0609acd29117d6a6524116ca8838055460678bdde5683f` |
 | `dropscan/dropscan.rs` (as in doc 110) | `a246ea4f892492dab522733b0b964b7de2066392cb73f0df43e3b398e04a684f` |
 
-- **Checked on made-up captures only:** planted alerts of every kind land in the right row, and a wrong hash stops the run.
+- **Checked on made-up captures only:** planted alerts of every kind land in the right row, an absent machine
+  leaves the rate, and a wrong hash or packet count gives no score. intel-data repeated the check on its own captures
+  with the first version of the scripts, and asked for the presence and packet-count checks.
 - **One run.** If the drive drops out or a tool crashes before a score is printed, the run is repeated from the start
   and that is disclosed. After a score is printed there is no second run.
 - Listing the drive's folder is not needed: the five names are fixed in `SHA256SUMS`.
