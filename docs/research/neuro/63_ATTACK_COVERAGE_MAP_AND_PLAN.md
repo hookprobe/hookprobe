@@ -224,7 +224,7 @@ by 132.
 | Slow one-port sweeps, spam bots | doc 111: held-out PASS; rule requested from HomePods | the operator's approval in the kernel session |
 | Malware download over plain HTTP | doc 110: held-out PASS; rule requested from HomePods | the operator's approval in the kernel session |
 | Malware download over other protocols | open | HTTPS cannot be read; FTP and TFTP need a capture that has them |
-| Quiet botnet control traffic | open | second-lab malware data and real-home data (L1), or IOC lists at runtime |
+| Quiet botnet control traffic | doc 113: signs for three old plain protocols, dev only: 7 of 8 control servers of a second lab (3 of 8 before a sign was added there). HTTP, TLS and UDP control traffic: open | the held-out run of doc 113; for the rest, IOC lists at runtime |
 | Careful AI-driven web probing | open, bounded by doc 64 §9 | a new signal, not a rule on headers |
 | Lateral movement, exfiltration | not measured | an evaluation set: CIC-IDS2017 is spent for web rules, and any other use must disclose that |
 | Home false alerts with computers | office computers: 0 alerts from `slow` and `elf_http` in 19.94 full days (doc 112, PASS). File sharing and games: not measured | the field study (M6), two weeks or more |
