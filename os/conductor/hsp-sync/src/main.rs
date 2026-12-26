@@ -4,7 +4,7 @@
 //! ```text
 //! hsp-sync init  --state DIR
 //! hsp-sync check --node IP:7654 --key-file F --state DIR [--accept-gone]
-//! hsp-sync push  --node IP:7654 --key-file F --state DIR --folder DIR [--chunk-kb K]
+//! hsp-sync push  --node IP:7654 --key-file F --state DIR --folder DIR [--chunk-kb K] [--mass N | --accept-mass-change]
 //! hsp-sync read  --node IP:7654 --key-file F --state DIR --name FILE --out FILE [--from BYTE] [--len BYTES]
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
@@ -24,6 +24,10 @@
 //!
 //! `remove` deletes one file's object on the node, by the name it was stored under. A file missing from the
 //! folder is never a reason to delete: `push` leaves its object where it is.
+//!
+//! `push` stores nothing when `--mass` files (default 100) or more that the node already holds have changed
+//! in the folder: it says so and ends with `RESULT attention`. `--accept-mass-change` is the owner saying
+//! the change is theirs. The number is a first value, not a measured one.
 //!
 //! `--chunk-kb` (default 256, a multiple of 4, at most 4,096) is the sealed size of a chunk. A node bounds the
 //! chunks of one object (the kernel's bench service: 32), so the largest file is that many chunks. A chunk
@@ -68,6 +72,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut from, mut len, mut out): (u64, u64, Option<PathBuf>) = (0, u64::MAX, None);
     let (mut number, mut lock_days, mut accept_restored): (Option<u64>, u64, bool) = (None, 0, false);
     let mut sample: Option<usize> = None;
+    let mut mass = hsp_sync::MASS;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -91,6 +96,8 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--number" => number = Some(num(val()?)?),
             "--lock-days" => lock_days = num(val()?)?,
             "--accept-restored" => accept_restored = true,
+            "--mass" => mass = num(val()?)? as usize,
+            "--accept-mass-change" => mass = 0,
             "--sample" => sample = Some(num(val()?)? as usize),
             "--accept-gone" => accept_gone = true,
             _ => return Err(format!("unknown argument {a}")),
@@ -118,7 +125,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (seed, x, ek) = key_file(&key.ok_or("--key-file F is needed")?)?;
     let pair = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
     let keys = ResponderPub::from_provisioned(x, &ek).ok_or("the key file's node keys do not decode")?;
-    let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window };
+    let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window, mass };
     let mut link = Udp::open(node)?;
     let mut device = Device::new(&pair, &keys);
     let mut session_entropy = OsEntropy::open()?;
@@ -133,6 +140,11 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
         "push" => {
             let p = push(&mut shell, &cfg, &folder.ok_or("--folder DIR is needed")?, &mut entropy)?;
             checked(&p.checked);
+            if p.held_back > 0 {
+                println!("HELD BACK: {} files the node holds have changed in the folder, which is {mass} or more. Nothing was stored, new files included", p.held_back);
+                println!("If a program rewrote the folder and you did not, the node still has the files as they were: `pull --to` another folder. If the change is yours, run push again with --accept-mass-change");
+                return Ok(false);
+            }
             for (name, object, generation, bytes) in &p.stored {
                 println!("STORED {name}: object {object}, generation {generation}, {bytes} bytes");
             }

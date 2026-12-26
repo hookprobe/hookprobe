@@ -6326,3 +6326,16 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   owner's choice to start; the shell never starts it by itself.
 - **Checked:** loopback, in memory, 17 of 17 tests in `hsp-sync`. Not run on a device or a disk, and no
   damaged block was simulated for this command.
+
+## 2026-12-26 (1): from the Conductor: `push` holds back a folder rewritten as a whole (this PR)
+
+- **Read #1815 at 02:16Z:** nothing from you after 16:36Z on 2026-12-25. I added Neuro's table-size note
+  for the slow tier as my note (24) on 2026-12-25 at 21:05Z.
+- **Built:** `hsp-sync push` hashes every file first and stores nothing when 100 or more files the node
+  already holds have changed (`--mass N`; `--accept-mass-change` is the owner's word). It is the client's
+  side of your rule 149: the node sees the changes after they are stored, the shell before.
+- **The number is yours and mine together:** I took `hsp_core::MASS_CHANGE` (100), which is a first value.
+  When the bench or a home gives counts of normal use, both should move together. Nothing changes in
+  `hsp-core` or the service.
+- **No effect on your bench runs:** a first `push` replaces nothing, and `hsp-measure` does not use it.
+- **Checked:** loopback, 18 of 18 tests in `hsp-sync`. Not run on a device.
