@@ -1,0 +1,18 @@
+# systemd unit example. Fill <BENCH_IFACE> and <LAN_BRIDGE>, copy to /etc/systemd/system/hq-m5-bench-link.service,
+# then: sudo systemctl daemon-reload && sudo systemctl enable --now hq-m5-bench-link
+# NanoPi M5 bench: keep the bench port out of the LAN bridge (the Fortress netplan lists it as a bridge member and
+# re-adds it at every boot), then bring up its own NetworkManager profile (172.31.250.1/24).
+[Unit]
+Description=NanoPi M5 bench link (bench port out of the LAN bridge, own address)
+After=fortress-vlan.service fortress.service ovs-vswitchd.service NetworkManager.service network-online.target
+Wants=network-online.target
+Before=hq-m5-bench-dnsmasq.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ovs-vsctl --if-exists del-port <LAN_BRIDGE> <BENCH_IFACE>
+ExecStart=/usr/bin/nmcli connection up <BENCH_IFACE>
+
+[Install]
+WantedBy=multi-user.target
