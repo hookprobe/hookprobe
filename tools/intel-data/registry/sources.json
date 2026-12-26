@@ -496,6 +496,58 @@
    "notes": "Active (last push 2026-11-16)."
   },
   {
+   "id": "attackmate-evaluation",
+   "name": "AttackMate Evaluation Data",
+   "organisation": "AIT Austrian Institute of Technology",
+   "country": "AT",
+   "geographic_coverage": null,
+   "source_url": "https://zenodo.org/records/19810174",
+   "download_url": "https://zenodo.org/records/19810174",
+   "api_endpoint": null,
+   "description": "Logs and network traffic of three scripted attack scenarios (privilege escalation, information gathering, lateral movement) run with AttackMate, MITRE Caldera and Atomic Red Team. 13 archives, about 0.8 GB; four lateral-movement archives of 60 to 92 MB. Earlier versions: 17639280, 18341927.",
+   "category": "attack_simulation",
+   "subcategories": [
+    "lateral_movement"
+   ],
+   "data_format": [
+    "pcap",
+    "logs"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": "2026-04-27",
+   "last_update": null,
+   "update_frequency": "static",
+   "labels_available": true,
+   "label_quality": "Playbooks and execution logs give the attack steps; no flow labels are mentioned.",
+   "known_limitations": "One scripted lateral movement scenario, repeated with different tools. Small. No benign baseline is described.",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "attribution": "required",
+   "personal_data": "none",
+   "sensitivity": "medium",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "First lateral movement check; too narrow for a coverage claim.",
+   "collections": [
+    "network_intelligence"
+   ],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-26",
+   "verification_status": "verified",
+   "evidence": [
+    "https://zenodo.org/api/records/19810174",
+    "https://zenodo.org/api/records/18341927",
+    "https://zenodo.org/api/records/17639280"
+   ],
+   "notes": "Licence field cc-by-4.0 on all three versions; use the latest. Not acquired: only the publisher's record was read (2026-12-26). No split or seal exists yet; agree one with Neuro before any file is opened."
+  },
+  {
    "id": "awid3",
    "name": "AWID3 (Aegean Wi-Fi Intrusion Dataset v3)",
    "organisation": "Info-Sec-Lab, University of the Aegean",
@@ -969,6 +1021,58 @@
     "https://cert.cyber.gouv.fr/flux-rss/"
    ],
    "notes": "Mentions legales: 'Sauf mention explicite de propriete intellectuelle detenue par des tiers, les contenus de ce site sont proposes sous licence etalab-2.0'. Licence Ouverte 2.0 permits commercial reuse with attribution. cert.ssi.gouv.fr now 301-redirects to cert.cyber.gouv.fr. IoC file formats not inventoried."
+  },
+  {
+   "id": "cesnet-cc25",
+   "name": "CESNET-CC25: botnet C&C communication (PCAP, IP flows, time series)",
+   "organisation": "Czech Technical University in Prague, CESNET, Czech University of Life Sciences Prague",
+   "country": "CZ",
+   "geographic_coverage": null,
+   "source_url": "https://zenodo.org/records/16752462",
+   "download_url": "https://zenodo.org/records/16752462",
+   "api_endpoint": null,
+   "description": "32 captures of live botnet samples (Mirai, Gafgyt, Hailbot, Kaiji, Miori, Xorbot), 1,380 hours of C&C traffic, each sample in its own VM. Three records: PCAPNG 16752462 (botnet.tar.gz, 43,421,271 bytes), IP flows 16753890 (botnet.tar.gz 4,218,619; benign.tar.gz 14,929,198,150: 194 M anonymised flows of the CESNET3 network), periodic features 16753981 (not read).",
+   "category": "botnet",
+   "subcategories": [
+    "command_and_control",
+    "iot_malware"
+   ],
+   "data_format": [
+    "pcapng",
+    "csv"
+   ],
+   "machine_readable": true,
+   "records": "160,743 botnet IP flows; 194,150,746 benign IP flows (publisher's figures)",
+   "collection_period": null,
+   "publication_date": "2025-08-06",
+   "last_update": null,
+   "update_frequency": "static",
+   "labels_available": true,
+   "label_quality": "By construction: one botnet sample per capture. The publisher ships a chronological 70:30 split inside each sample.",
+   "known_limitations": "C&C only: the lab blocked attack and other traffic, so the captures hold no scans, spreading or downloads. The publisher's split puts every sample in both halves, so it does not test unseen botnets; split by group of C&C server instead (see sealed.json). Benign side is flows only, from an ISP backbone, not homes.",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "attribution": "required",
+   "personal_data": "raw_ips",
+   "sensitivity": "medium",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "Quiet botnet control traffic (doc 63 section 9): development and held-out test, split by sample and server.",
+   "collections": [
+    "network_intelligence"
+   ],
+   "priority": 1,
+   "acquisition": null,
+   "verified_on": "2026-12-26",
+   "verification_status": "verified",
+   "evidence": [
+    "https://zenodo.org/api/records/16752462",
+    "https://zenodo.org/api/records/16753890"
+   ],
+   "notes": "Licence field cc-by-4.0 on both records read. A different lab from Stratosphere (CTU-13, IoT-23), but the same university is among the authors, so 'second lab' holds for the setup, not for the institution. The record page lists each sample's family, C&C address, port, duration and packet count; intel-data has read that table, so those facts are not unseen. Not acquired: only the publisher's record was read (2026-12-26). Sealed before acquisition, see sealed.json. Do not send details of the held-out part to Neuro."
   },
   {
    "id": "cesnet-datazoo",
@@ -2240,6 +2344,60 @@
    "adapter": "argus_binetflow"
   },
   {
+   "id": "ctu-sme-11",
+   "name": "CTU-SME-11: small-business network, 11 devices, 7 days",
+   "organisation": "Stratosphere Laboratory, Czech Technical University in Prague",
+   "country": "CZ",
+   "geographic_coverage": "One lab network in Prague",
+   "source_url": "https://zenodo.org/records/7958259",
+   "download_url": "https://zenodo.org/records/7958259",
+   "api_endpoint": null,
+   "description": "PCAPs and labelled Zeek flows of 11 devices for 7 days: a MacBook, an Android phone, an iPhone, Windows 7 and Ubuntu VMs, a Raspberry Pi, an Echo and a Chromecast. One archive per device; MacBook 23,655,864,871 bytes, Android 5,887,183,386, iPhone 4,111,128,953. About 80 GB compressed.",
+   "category": "benign_baseline",
+   "subcategories": [
+    "computers",
+    "smartphones",
+    "malware"
+   ],
+   "data_format": [
+    "pcap",
+    "zeek"
+   ],
+   "machine_readable": true,
+   "records": "99 million labelled flows (publisher's figure)",
+   "collection_period": "2023-02-20 to 2023-02-26",
+   "publication_date": "2023-05-25",
+   "last_update": null,
+   "update_frequency": "static",
+   "labels_available": true,
+   "label_quality": "Expert labels per flow: benign, malicious, background, plus a description.",
+   "known_limitations": "One lab, one week, one of each device. Used by volunteers told not to use personal accounts. The dataset's labels are sealed too: see sealed.json.",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "attribution": "required",
+   "personal_data": "raw_ips",
+   "sensitivity": "medium",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "False alerts of the kernel rules on computers and phones, before the home field study. It does not replace that study.",
+   "collections": [
+    "network_intelligence"
+   ],
+   "priority": 1,
+   "acquisition": null,
+   "verified_on": "2026-12-26",
+   "verification_status": "verified",
+   "evidence": [
+    "https://zenodo.org/api/records/7958259",
+    "https://zenodo.org/records/7958259/files/README.md",
+    "https://zenodo.org/records/7958259/files/CTU-SME-11_summary_table.csv"
+   ],
+   "notes": "Licence field cc-by-4.0. Real people used the MacBook and phones. The README states consent from all participants and that they were forbidden to use personal accounts. Privacy terms: counts only, no content, address, name or destination in the tree or in a message, no attempt to identify anyone. Same lab as CTU-13 and IoT-23, so it is not second-lab malware data. intel-data read the README and the per-device totals; no capture and no flow file. The totals are not given here on purpose. Not acquired: only the publisher's record was read (2026-12-26). Sealed before acquisition, see sealed.json. Do not send details of the held-out part to Neuro."
+  },
+  {
    "id": "cve-list-v5",
    "name": "CVE List (CVE JSON 5.x records)",
    "organisation": "CVE Program (MITRE as Secretariat; sponsored by CISA)",
@@ -3217,6 +3375,57 @@
    "notes": "Subscription per sensor; terms not read. Distinguish strictly from ET Open when bundling."
   },
   {
+   "id": "etf-iot-botnet",
+   "name": "ETF IoT Botnet Dataset",
+   "organisation": "University of Belgrade, School of Electrical Engineering",
+   "country": "RS",
+   "geographic_coverage": null,
+   "source_url": "https://data.mendeley.com/datasets/nbs66kvx6n/1",
+   "download_url": "https://data.mendeley.com/datasets/nbs66kvx6n/1",
+   "api_endpoint": null,
+   "description": "PCAPs of IoT malware samples (found through URLhaus, 2019 to 2021) run on Raspberry Pi devices with restricted local network access, plus several hours of benign traffic from one personal computer. malware.zip 496,556,332 bytes, benign.zip 2,372,084,608, malware_description.csv 6,028.",
+   "category": "botnet",
+   "subcategories": [
+    "iot_malware",
+    "command_and_control"
+   ],
+   "data_format": [
+    "pcap",
+    "csv"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": "2019-2021",
+   "publication_date": "2021-01-26",
+   "last_update": "2021-01-25",
+   "update_frequency": "static",
+   "labels_available": true,
+   "label_quality": "Per capture, in malware_description.csv: bot address, malware address, attack presence, attacked address, tags. No audit found.",
+   "known_limitations": "Local addresses anonymised. Benign side is one computer for a few hours. Local spreading was blocked. How each program reached the device is not on tape by the described method (downloaded before the capture started).",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "attribution": "required",
+   "personal_data": "raw_ips",
+   "sensitivity": "medium",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "Malware behaviour from a second lab: development or held-out test for the behaviour, sweep and download rules.",
+   "collections": [
+    "network_intelligence"
+   ],
+   "priority": 1,
+   "acquisition": null,
+   "verified_on": "2026-12-26",
+   "verification_status": "verified",
+   "evidence": [
+    "https://data.mendeley.com/public-api/datasets/nbs66kvx6n"
+   ],
+   "notes": "Licence CC BY 4.0 from the repository's own API, which adds that third-party content may need further permission. The description file carries URLhaus URLs and tags (abuse.ch): treat those columns as abuse.ch data, evaluation use only, never training. The repository publishes SHA-256: malware.zip c8f58bdb..., benign.zip b47cf2d1..., description 7231b988.... Not acquired: only the publisher's record was read (2026-12-26). Sealed before acquisition, see sealed.json. Do not send details of the held-out part to Neuro."
+  },
+  {
    "id": "eu-cert-eu-advisories",
    "name": "CERT-EU Security Advisories",
    "organisation": "CERT-EU",
@@ -4070,6 +4279,58 @@
     "https://docs.virustotal.com/reference/public-vs-premium-api"
    ],
    "notes": "Public API: 500 req/day, 4 req/min; 'must not be used in commercial products or services' nor in business workflows that don't contribute files. Oct 2025: 'VT Lite' tier for small teams (non-commercial wording in snippet; from ~$5k). A dedicated academic programme page could not be read (JS) - academic access status unverified."
+  },
+  {
+   "id": "gotham-2025",
+   "name": "Gotham Dataset 2025 (device-level IoT traffic)",
+   "organisation": "Cardiff University and Toshiba Europe",
+   "country": "GB",
+   "geographic_coverage": null,
+   "source_url": "https://zenodo.org/records/14502760",
+   "download_url": "https://zenodo.org/records/14502760",
+   "api_endpoint": null,
+   "description": "PCAPs and packet-feature CSVs from 78 emulated IoT devices in a virtual smart city, with scripted scanning, brute force, infection, denial of service and command-and-control traffic (Mirai, Merlin). One archive, 23,824,968,355 bytes.",
+   "category": "iot",
+   "subcategories": [
+    "iot_malware",
+    "command_and_control"
+   ],
+   "data_format": [
+    "pcap",
+    "csv"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": "2025-02-05",
+   "last_update": null,
+   "update_frequency": "static",
+   "labels_available": true,
+   "label_quality": "Deterministic, from the testbed's orchestration logs (publisher's statement).",
+   "known_limitations": "Emulated devices and scripted attacks: neither real homes nor live malware. One large archive, so no part can be taken alone.",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "attribution": "required",
+   "personal_data": "none",
+   "sensitivity": "medium",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "Reserve. Only if the real-malware sources above are not enough.",
+   "collections": [
+    "network_intelligence"
+   ],
+   "priority": 4,
+   "acquisition": null,
+   "verified_on": "2026-12-26",
+   "verification_status": "verified",
+   "evidence": [
+    "https://zenodo.org/api/records/14502760",
+    "https://arxiv.org/abs/2502.03134"
+   ],
+   "notes": "Licence field cc-by-4.0. The attack list comes from the paper's abstract and search results, not from the files. Not acquired: only the publisher's record was read (2026-12-26). No split or seal exists yet; agree one with Neuro before any file is opened."
   },
   {
    "id": "greynoise-community",
@@ -5674,6 +5935,58 @@
     "https://csr.lanl.gov/data/"
    ],
    "notes": "Licence text: 'To the extent possible under law, Los Alamos National Laboratory has waived all copyright and related or neighboring rights to Unified Host and Network DataSet.' Approved by the LANL Human Subject Research Review Board. Download needs an email and an intended-use statement (form only, no agreement)."
+  },
+  {
+   "id": "lanterne-exfiltration",
+   "name": "Time/Lanterne: matched-control network exfiltration dataset",
+   "organisation": "Sacha Labastie (individual author)",
+   "country": null,
+   "geographic_coverage": null,
+   "source_url": "https://zenodo.org/records/25421248",
+   "download_url": "https://zenodo.org/records/25421248",
+   "api_endpoint": null,
+   "description": "Fifteen labelled captures of about 12 hours from a 13-VM enterprise lab: 13 exfiltration techniques (HTTP beacons and slow uploads, DNS, ICMP, UDP, NTP, IP-ID and QUIC-mimicry channels) on ten days, and five benign control days under the same conditions. About 2.75 GB in 15 archives.",
+   "category": "attack_simulation",
+   "subcategories": [
+    "exfiltration",
+    "command_and_control"
+   ],
+   "data_format": [
+    "pcap",
+    "zeek",
+    "csv"
+   ],
+   "machine_readable": true,
+   "records": "2,850 exfiltration events (publisher's figure)",
+   "collection_period": null,
+   "publication_date": "2026-12-19",
+   "last_update": null,
+   "update_frequency": "static",
+   "labels_available": true,
+   "label_quality": "Per event, confirmed at the receiver (publisher's statement). The record lists its own label-clock offsets and unlabelled traffic.",
+   "known_limitations": "Simulated office workload, no real users, single author, very new. README not read here.",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "attribution": "required",
+   "personal_data": "none",
+   "sensitivity": "medium",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "Exfiltration evaluation set (doc 63 section 9, 'not measured').",
+   "collections": [
+    "network_intelligence"
+   ],
+   "priority": 2,
+   "acquisition": null,
+   "verified_on": "2026-12-26",
+   "verification_status": "verified",
+   "evidence": [
+    "https://zenodo.org/api/records/25421248"
+   ],
+   "notes": "Licence field cc-by-4.0; data licence in LICENSE-DATA.txt (not read), code archive said to be MIT. Not acquired: only the publisher's record was read (2026-12-26). No split or seal exists yet; agree one with Neuro before any file is opened."
   },
   {
    "id": "lolbas",
