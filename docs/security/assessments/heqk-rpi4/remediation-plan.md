@@ -21,7 +21,7 @@ Generated from `findings.json`. Fix order follows the kernel session's queue as 
 ## Order
 
 1. Merged 2026-12-25 (QEMU gate green; metal check owed, F-01's new boot loader first): F-01 (#2878), F-03 + F-04 (#2874), F-11 (#2875).
-2. Merged 2026-12-25: F-05 (#2884), H-07b (#2902), F-09 (#2904), I-01/I-03 (#2886). In gate: F-12. F-08 needs an operator decision (smoltcp has no RNG hook). Still queued: F-10, H-10, F-07.
+2. Merged 2026-12-25: F-05 (#2884), H-07b (#2902), F-09 (#2904), I-01/I-03 (#2886). In gate: F-12. F-08 needs an operator decision (smoltcp has no RNG hook). H-10: fix in progress (kernel session). F-10: operator agreed (drop UDP/53 first fragments; TCP/53 on the AP first); code after confirmation in the kernel session. F-07: needs the operator's policy. Counter for policy refusals: #2928 (merged); AC-2 rerun planned.
 3. Waiting for the operator: F-02 (seal-key binding and SVN policy, pairs with the F-01 reflash), F-06 (which lockout fix), D-01 (new devices restricted until approved), F-13 (accepted Low, HBoot change, goes with F-02).
 
 ## Open hypotheses

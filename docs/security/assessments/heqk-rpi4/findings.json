@@ -114,7 +114,7 @@
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
       "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
-      "metal_verification": "AC-2 2026-12-25: AP resolver still answers (PASS); refusal of UDP/53 to another host INCONCLUSIVE on metal (no listener on 53, no device counter for policy refusals)"
+      "metal_verification": "AC-2 2026-12-25: AP resolver still answers (PASS); refusal of UDP/53 to another host INCONCLUSIVE on metal (no listener on 53, no device counter for policy refusals); device-side counter for policy refusals added in #2928 (merged as 6cc5f404e); AC-2 rerun planned on the next bench image"
     },
     {
       "id": "HQ-RPI4-F05",
@@ -169,7 +169,7 @@
       "regression_test": "mcauth unit test: global budget exhausted by other sources, owner token still accepted; wrong tokens still throttled.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Waiting for the operator's choice of fix",
+      "status": "Waiting for the operator's choice of fix; live reproduction needs about 12 stations, so it belongs to the many-clients session planned for January 2027",
       "impact_note": "Mission Control traffic from Wi-Fi passes client4's lease binding (source IP must be the sending MAC's lease), so the 60 failures need about 12 leased sources (about 12 associated stations or MACs). One Pi 4 radio cannot reproduce it live; the host test stands.",
       "metal_verification": "AC-8: NOT TESTED by design (single association, lease binding)"
     },
@@ -197,7 +197,7 @@
       "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue"
+      "status": "Policy question for the operator (which crash kinds get reboot backoff); no code until the policy is stated"
     },
     {
       "id": "HQ-RPI4-F08",
@@ -281,7 +281,7 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Open: in the kernel session's fix queue",
+      "status": "Operator agreed 2026-12-26 (in the assessment session): (a) drop UDP/53 first fragments from Shield-on devices, counted; (b) serve TCP/53 on the AP first (also fixes O-1); refusing TCP/53 to other hosts deferred. Awaiting the operator's confirmation in the kernel session before code",
       "metal_verification": "AC-5 2026-12-25: NOT TESTED on metal (no list, no scapy)"
     },
     {
@@ -382,7 +382,8 @@
       "evidence": [
         "sa03-h10-model.txt",
         "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
-      ]
+      ],
+      "status": "Fix in progress by the kernel session (bounded ClientHello reassembly, 8 x 2 KiB, 2 s, counters; ships as a draft with the payload comparison); /api/tls sni_cut to ride with it"
     },
     {
       "id": "HQ-RPI4-H07b",
