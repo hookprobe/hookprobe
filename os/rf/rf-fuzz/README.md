@@ -9,7 +9,8 @@ Backlog item R0-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
 first validation level, for "unit tests + fuzz target with a seed corpus" for the Remote ID
 parser, and the same document lists "malformed event inputs" for new parsers and ingest as
-still to add. Item I-1 asks the same for the sensor-ingest service. This crate and
+still to add. Item I-1 asks the same for the sensor-ingest service, and the unit's reader of
+commands from its node is checked the same way. This crate and
 `tools/fuzz/heqk-rf` are that, at that level only.
 
 | Check | Code under test | Beyond "it does not crash" |
@@ -19,6 +20,7 @@ still to add. Item I-1 asks the same for the sensor-ingest service. This crate a
 | `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed |
 | `radio_environment` | `radio-environment`: the count of what the scans see, on a sequence of Bluetooth reports and Wi-Fi scan results in passes that end, are given up, or end before they began | One census per pass, after at most one record per class; the census counts the reports fed and never more addresses than reports; a baseline once per class and no change before it; every change starts where the last record left off and is at or over the threshold; hearing every report twice changes no record (run at a threshold of one and at the starting values) |
 | `sensor_ingest` | `sensor-ingest`: the reader of a record from a sensor unit and the table that takes or refuses it, on records through two sensors' channels at times that may jump or go back | A record read is written back byte for byte; a record taken is what its bytes hold, names its own sensor and was never taken before; a refused record changes nothing the table knows; every record is counted once; no more get past the rate than the burst and the rate allow; time passing marks a sensor silent once and changes nothing else (run under ordinary limits and under limits so wide that nearly every readable record reaches the replay rule) |
+| `sensor_command` | `sensor-command` and `sensor-unit`'s `on_command`: a unit's reader of commands from its node, on datagrams that arrive with or without a channel, across restarts, at times that may jump or go back | A command read is written back byte for byte; a command taken was readable, came on an open channel, names this sensor and this boot and has a number above the last one taken; what is handed on is inside the image's tables; a time taken answers the last heartbeat of the channel once, and its bound holds the node's time and the node's time plus the round trip; a refused command changes nothing but a count |
 | `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
 
 Every record made along the way is also checked against the evidence rules: an Observation
@@ -106,6 +108,15 @@ sensor_ingest:  Done 38853048 runs in 301 second(s)   cov 154 -> 245   0 crashes
 CI then ran it as `tools/fuzz/run.sh` does, 60 s with the sanitizer (Actions run 51906784067,
 2026-12-26): 1 073 228 runs, no crash.
 
+`sensor_command` was added later on 2026-12-26 and run on the development machine the same
+way, 300 s from its ten seeds, without the sanitizer, while other builds used the machine:
+
+```
+sensor_command:  Done 25983220 runs in 301 second(s)   cov 124 -> 169   0 crashes
+```
+
+It has not run in CI yet.
+
 Limits:
 
 - A pass means no input tried broke a stated property. It is not a proof.
@@ -113,7 +124,8 @@ Limits:
   a question for a capture, and there is none.
 - A property not stated is not checked. The checks do not model what a track should hold
   after a given sequence; the unit tests of `rid-ingest` do that for the cases they cover.
-- Only the code that reads bytes from the air is covered, and the count made from it. The
+- Only the code that reads bytes from the air or from the wired link to a sensor unit is
+  covered, and the count made from the first. The
   Layer-3 crates take numbers a local front end measured, not bytes a sender chose, and are
   not fuzzed here.
 - The CI job that runs `tools/fuzz/run.sh` starts on changes under `tools/fuzz/` and the

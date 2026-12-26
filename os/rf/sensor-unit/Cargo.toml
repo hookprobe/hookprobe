@@ -13,3 +13,9 @@ path = "src/lib.rs"
 [dependencies]
 # the record layout the node reads
 sensor-ingest = { path = "../sensor-ingest" }
+# the commands the node may send
+sensor-command = { path = "../sensor-command" }
+
+[dev-dependencies]
+# the tests set a clock from the node's time and check its bound
+evidence-time = { path = "../evidence-time" }
