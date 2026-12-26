@@ -260,11 +260,28 @@ def should_file_issues(run, default_branch):
     return run.get("head_branch") == default_branch and run.get("event") in ("push", "schedule", "workflow_dispatch")
 
 
+HEAL_MAX_RUNS_PER_MONTH = 40      # heal attempts a calendar month (UTC), counted from their record comments
+
+
+def heal_runs_cap(raw) -> int:
+    """Pure. The monthly cap on heal attempts: HEAL_MAX_RUNS_PER_MONTH, or the environment's value of that name
+    when it is a whole number from 0 to 500 (0 = no heal agent this month). Anything else is the default: a typo
+    never raises the cap. autoheal.yml does not pass the variable yet, so the default is what applies today."""
+    raw = (raw or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) <= 500 else HEAL_MAX_RUNS_PER_MONTH
+
+
+def heal_runs_reason(runs: int, cap: int) -> str:
+    """Pure. "" while another heal attempt may start this month, else the refusal."""
+    return "" if runs < cap else f"monthly heal run cap reached ({runs} of {cap} heal attempts this month)"
+
+
 def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
     """(ok, reason). The monthly and the daily dollar caps on model spend, heal and factory runs together (ADR 0084
     D9; the daily one VAE v1 M6, tools/factory/run.py MAX_USD_PER_DAY):
     tools/factory/run.py sums what each run's record comment says it cost, and a run that reported no cost is
     counted at its per-run cap. The limit is vars.FACTORY_MAX_USD_PER_MONTH (default 300).
+    The same tally gives the month's heal attempts, capped by heal_runs_cap (execution-policy.md, Runs per month).
 
     FAIL CLOSED, as the attempt count is: when that count cannot be read triage fails and no agent starts.
     Here an unreadable sum is `False` with the reason, so the issue is still filed and only the agent is
@@ -287,13 +304,17 @@ def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
         day = factory_run.day_start()
         today = factory_run.month_spend(comments, day, None, factory_run.run_caps(env), probes)
         why = why or factory_run.day_cap_reason(today)
+        runs_cap = heal_runs_cap(env.get("HEAL_MAX_RUNS_PER_MONTH", ""))
+        # `legacy` markers (written before cost recording existed) are no attempt of this loop: not counted
+        why = why or heal_runs_reason(spend["heal"]["runs"] - spend["heal"]["legacy"], runs_cap)
         if facts is not None:
             facts.update(since=since, usd_reported=round(spend["usd"], 4), usd_capped=round(spend["usd_capped"], 4),
                          usd_cap=limit, per_run_caps=spend["caps"],
                          unreported_runs={k: spend[k]["unreported"] for k in ("heal", "factory")},
                          runs_this_month={k: spend[k]["runs"] for k in ("heal", "factory")},
                          day_since=day, usd_today_capped=round(today["usd_capped"], 4),
-                         usd_day_cap=factory_run.MAX_USD_PER_DAY, probe_runs=spend["probe"]["runs"])
+                         usd_day_cap=factory_run.MAX_USD_PER_DAY, probe_runs=spend["probe"]["runs"],
+                         heal_runs_cap=runs_cap)
         return (not why), why
     except Exception as e:  # noqa: BLE001
         return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"

@@ -337,6 +337,21 @@ class TriageSpend(unittest.TestCase):
         with open(os.path.join(CI, "heal", "heal.py")) as f:
             self.assertIn('os.environ.get("HEAL_MAX_BUDGET_USD", "5")', f.read())
 
+    def test_a_month_of_heal_attempts_is_capped(self):
+        cap = triage_run.HEAL_MAX_RUNS_PER_MONTH
+        self.assertEqual(cap, 40)
+        facts = {}
+        self.assertTrue(triage_run.spend_allows("o/r", FakeGh([heal_comment(0.1)] * (cap - 1)), env={}, facts=facts)[0])
+        self.assertEqual((facts["runs_this_month"]["heal"], facts["heal_runs_cap"]), (cap - 1, cap))
+        ok, why = triage_run.spend_allows("o/r", FakeGh([heal_comment(0.1)] * cap), env={})
+        self.assertFalse(ok)
+        self.assertIn(f"monthly heal run cap reached ({cap} of {cap}", why)
+        five = FakeGh([heal_comment(0.1)] * 5)
+        self.assertFalse(triage_run.spend_allows("o/r", five, env={"HEAL_MAX_RUNS_PER_MONTH": "5"})[0])
+        self.assertFalse(triage_run.spend_allows("o/r", FakeGh(), env={"HEAL_MAX_RUNS_PER_MONTH": "0"})[0])
+        for typo in ("", "many", "-1", "9999", "4.5"):               # a typo never raises or removes the cap
+            self.assertEqual(triage_run.heal_runs_cap(typo), cap)
+
     def test_under_the_cap(self):
         ok, why = triage_run.spend_allows("o/r", FakeGh([heal_comment(2.5)] * 4), env={})
         self.assertEqual((ok, why), (True, ""))
