@@ -221,10 +221,10 @@ by 132.
 
 | Gap in §1 | State | What moves it |
 |---|---|---|
-| Slow one-port sweeps, spam bots | doc 111: held-out PASS, not in the kernel | a rule request to HomePods, then the operator's approval in the kernel session |
+| Slow one-port sweeps, spam bots | doc 111: held-out PASS; rule requested from HomePods | the operator's approval in the kernel session |
 | Malware download over plain HTTP | doc 110: held-out PASS; rule requested from HomePods | the operator's approval in the kernel session |
 | Malware download over other protocols | open | HTTPS cannot be read; FTP and TFTP need a capture that has them |
 | Quiet botnet control traffic | open | second-lab malware data and real-home data (L1), or IOC lists at runtime |
 | Careful AI-driven web probing | open, bounded by doc 64 §9 | a new signal, not a rule on headers |
 | Lateral movement, exfiltration | not measured | an evaluation set: CIC-IDS2017 is spent for web rules, and any other use must disclose that |
-| Home false alerts with computers | not measured | the field study (M6), two weeks or more |
+| Home false alerts with computers | office computers: pre-registered (doc 112), not run. File sharing and games: not measured | one run of doc 112 on the operator's go; then the field study (M6), two weeks or more |

@@ -178,3 +178,36 @@ in 30 of 30 runs on each of dev 1, 5 and 8. A hash of a whole output file may th
 
 The five captures and the UNSW second half are now **spent for this rule**. SHA-256 of the list of the 32 output
 hashes: `ff69eba22944ede35ced003498a1a634efdf39b457334946a50440dc282370c4`.
+
+## 9. The kernel table: 256 slots with a takeover rule (dev, 2026-12-25)
+
+§2 left the kernel's table unmodelled. `slots.rs` (SHA-256 `417bb551cc2dceca154741c687d4d46a90c00bf0c79c3a25c8eaa4e683ec3949`) replays the three CTU-13 dev bots
+through a copy of the kernel's table code, 200 trials per cell with the bot at a random address, together with
+**synthetic** background: up to 1,000 busy (source, port) pairs, or 100 pairs plus another device scanning ports at 1
+or 10 a second. Two policies for a slot in use by another key:
+
+- **wait**, as in rule 133 today: the newcomer is not counted until the slot's window ends.
+- **quiet takeover:** the newcomer may also take a slot with fewer than 4 unanswered addresses.
+
+Share of trials in which the bot alerts within 15 minutes of the alert without collisions, worst of the three bots:
+
+| Background | wait, 64 | wait, 512 | wait, 2,048 | takeover, 64 | takeover, 128 | takeover, 256 | takeover, 512 |
+|---|---|---|---|---|---|---|---|
+| none | 100% | 100% | 100% | 99.5% | 99.5% | 99.5% | 100% |
+| 100 pairs | 52% | 92% | 97% | 100% | 100% | 100% | 100% |
+| 300 pairs | 22.5% | 84.5% | 96.5% | 100% | 100% | 100% | 100% |
+| 1,000 pairs | 59% | 47% | 82% | 99.5% | 100% | 100% | 100% |
+| 100 pairs, port scan 10/s | 18.5% | 35% | 59.5% | 60% | 97.5% | 100% | 100% |
+
+**Recommendation: takeover, 256 slots, about 22 KB.** With any background it does better than **wait** with
+2,048 slots. Under **wait** Murlo is still seen in the end, in at least 99% of trials, but in the worst cells the
+median alert comes about 40 minutes late.
+
+- False alerts: a slot counts only unanswered addresses within one 10-minute window, wherever that window starts. The
+  highest home reading over **any** 10 minutes was 7 (§8), far below 32. So a takeover, which only moves the
+  window's start, should add no alert on those homes. This is an argument, not a new home run.
+- The limit 4 was chosen here, on dev, and only this value was tried. The background is invented, with few unanswered
+  addresses per pair; a device with 4 to 31 dead peers on a port holds its slot for the full window.
+- The held-out captures were not used.
+- Rule 133 uses the wait policy with 64 slots and a 60 s window. This was not measured for it.
+
