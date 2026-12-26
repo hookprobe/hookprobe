@@ -2809,7 +2809,7 @@ pub fn sdio_intstatus() -> u32 {
 }
 
 fn apply_window(w1r: u32) {
-    unsafe { FC_MASK = (w1r & 0xff) as u8 };
+    unsafe { FC_MASK = (w1r & 0xff) as u8; PROBE_UNANSWERED = false };
     let mut new_max = ((w1r >> 8) & 0xff) as u8;
     unsafe {
         // case-3 discriminator: the highest window the firmware ever advertised, relative to tx_seq
@@ -7639,7 +7639,7 @@ fn bcdc_dcmd_raw(cmd: u32, flags: u32, payload: &[u8], reply: &mut [u8]) -> (boo
         if want_diag {
             unsafe { BCDC_DIAG[2] = cred as u32; }
         }
-        unsafe { DCMD_NOT_SENT = true };
+        unsafe { DCMD_NOT_SENT = true; CTL_NOT_SENT = CTL_NOT_SENT.wrapping_add(1) };
         return (false, 0);
     }
     let seq = unsafe { TX_SEQ };
@@ -7784,9 +7784,26 @@ pub static mut CREDIT_PROBES: u32 = 0;
 /// offered, with a heal kick every 100 ms; the same stream with a 300 datagram/s trickle from the station lost 0.0 %
 /// at 100 Mbit/s. One harmless control frame (the reserved control credit, never waited for) makes the firmware send
 /// its reply, whose header carries the current window; the serve loop reads it like any other frame.
+///
+/// A probe is never waited for, so it is bounded (REL-06 runs of 2026-12-24/25, 12 stalls of 2 s or more): in every
+/// one the window read 0 (`tx_max == tx_seq`). Data never takes the last two credits, so two control frames had
+/// taken them and neither had been answered; from then on NO control request could be written (`bcdc_dcmd` returns
+/// "not sent" at 0: the timeout counter did not move while the heal ladder's kick, `pktcnts` and `sta_info` failed),
+/// so the one act known to end a stall, a control frame, could not happen. Whether the firmware would have
+/// answered it is not known; this change makes sure it can be written:
+/// - a probe never takes the LAST credit: that one stays for a request that is waited for (the heal kick);
+/// - a second probe is not written until a frame has been read since the first (`apply_window` clears the mark).
+pub static mut CREDIT_PROBE_HELD: u32 = 0;
+static mut PROBE_UNANSWERED: bool = false;
 #[cfg(feature = "credit-probe")]
 pub fn credit_probe() -> bool {
+    let d = credit_avail();
+    if d < 2 || (d & 0x80) != 0 || unsafe { PROBE_UNANSWERED } {
+        unsafe { CREDIT_PROBE_HELD = CREDIT_PROBE_HELD.wrapping_add(1) };
+        return false;
+    }
     let ok = ctl_kick();
+    unsafe { PROBE_UNANSWERED = ok };
     if ok {
         unsafe { CREDIT_PROBES = CREDIT_PROBES.wrapping_add(1) };
     }
@@ -8229,4 +8246,15 @@ fn escan_ie_note(rx: &[u8], bi: usize, lim: usize) {
     if rsne {
         c.0[2] += 1;
     }
+}
+
+/// Control requests that were not written because the window was at 0 (no credit even for a control frame).
+pub static mut CTL_NOT_SENT: u32 = 0;
+/// One integer firmware variable by name, for bench logs (`None` = the firmware refused it or did not answer).
+pub fn fw_iovar_i32(name: &[u8]) -> Option<i32> {
+    let mut b = [0u8; 4];
+    if !bcdc_iovar_get(name, &mut b) {
+        return None;
+    }
+    Some(i32::from_le_bytes(b))
 }
