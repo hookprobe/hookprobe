@@ -1072,7 +1072,7 @@
     "https://zenodo.org/api/records/16752462",
     "https://zenodo.org/api/records/16753890"
    ],
-   "notes": "Licence field cc-by-4.0 on both records read. A different lab from Stratosphere (CTU-13, IoT-23), but the same university is among the authors, so 'second lab' holds for the setup, not for the institution. The record page lists each sample's family, C&C address, port, duration and packet count; intel-data has read that table, so those facts are not unseen. Not acquired: only the publisher's record was read (2026-12-26). Sealed before acquisition, see sealed.json. Do not send details of the held-out part to Neuro."
+   "notes": "Licence field cc-by-4.0 on both records read. A different lab from Stratosphere (CTU-13, IoT-23), but the same university is among the authors, so 'second lab' holds for the setup, not for the institution. The record page lists each sample's family, C&C address, port, duration and packet count; intel-data has read that table, so those facts are not unseen. Acquired 2026-12-26, see sealed.json; sealed before acquisition. Sample 27-u12_7 holds 388 packets, the publisher's table says 338. The star in that table is on a port (10-u5_4, which uses many ports). Do not send details of the held-out part to Neuro."
   },
   {
    "id": "cesnet-datazoo",
@@ -2395,7 +2395,7 @@
     "https://zenodo.org/records/7958259/files/README.md",
     "https://zenodo.org/records/7958259/files/CTU-SME-11_summary_table.csv"
    ],
-   "notes": "Licence field cc-by-4.0. Real people used the MacBook and phones. The README states consent from all participants and that they were forbidden to use personal accounts. Privacy terms: counts only, no content, address, name or destination in the tree or in a message, no attempt to identify anyone. Same lab as CTU-13 and IoT-23, so it is not second-lab malware data. intel-data read the README and the per-device totals; no capture and no flow file. The totals are not given here on purpose. Not acquired: only the publisher's record was read (2026-12-26). Sealed before acquisition, see sealed.json. Do not send details of the held-out part to Neuro."
+   "notes": "Licence field cc-by-4.0. Real people used the MacBook and phones. The README states consent from all participants and that they were forbidden to use personal accounts. Privacy terms: counts only, no content, address, name or destination in the tree or in a message, no attempt to identify anyone. Same lab as CTU-13 and IoT-23, so it is not second-lab malware data. intel-data read the README and the per-device totals; no capture and no flow file has been opened. The totals are not given here on purpose. Acquired 2026-12-26, see sealed.json; sealed before acquisition. Do not send details of the held-out part to Neuro."
   },
   {
    "id": "cve-list-v5",
