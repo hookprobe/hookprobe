@@ -212,12 +212,24 @@ the outputs and its list: every figure is the same (its record: #2964).
   to what a home would see: many bots call a server that is dead.
 - **Which sign did the work:** `mirai_hello` alone names 8 of the 13 Mirai-like groups; `mirai_ping` names all 11. In the
   text class `gafgyt` and `text_ping` always fire together, so `text_ping`, added late, was not needed here.
-- **Missed,** from intel-data's reader: 15-u10 looks encrypted. In the group of 7-u6_3 and 8-u8_3 the client does send
-  `00 00`, but the server answers `33 66 99`, so `mirai_ping` cannot complete. No sign is added for either.
+- **Missed, both Mirai,** from intel-data's reader: 15-u10 looks encrypted; its short messages keep changing. In the group
+  of 7-u6_3 and 8-u8_3 client and server talk in messages that start `33 66 99`; the client also sends `00 00`, but never
+  gets it back, so `mirai_ping` cannot complete. No sign is added: this data is spent and could not test it.
 - One text group mixes protocols: two Gafgyt samples speak text and are both named; the third, Xorbot, is "other" and is
   not. The scorer's per-sample line "2 of 3" for that group is this mix, not a miss.
 - **One lab per result.** All 13 Mirai-like groups come from cc25, both IRC units from the lab the signs were built on.
-  Mirai and Miori were held out as whole families there; Hailbot was already seen on dev (10-u5_4, 13-u8_4, 27-u12_7).
+- **Families of the 13 Mirai-like groups,** named by the publisher, split by intel-data after the score:
+
+| Family | Groups | Named | Seen on dev before? |
+|---|---|---|---|
+| Mirai | 10 | 8 | in the first lab, not in the second |
+| Miori | 1 | 1 | no |
+| Hailbot | 1 | 1 | yes, in the second lab |
+| Hailbot and Mirai in one group | 1 | 1 | yes |
+
+Without the two groups that hold Hailbot it is 9 of 11 (82%). The pass is mostly plain Mirai, whose protocol the signs
+were built on; it says little about new families.
+
 - Server matching for IoT-23 is by address, not by port.
 
 ### 7.3 After the plan was merged (disclosed)
