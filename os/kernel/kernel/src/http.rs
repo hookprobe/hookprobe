@@ -237,9 +237,9 @@ fn render_tls(w: &mut JsonBuf) {
         } else {
             let _ = write!(w, "{}.{}.{}.{}", c >> 24, (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff);
         }
-        let _ = write!(w, "\",\"ja4\":\"{}\",\"sni\":\"{}\",\"count\":{},\"last_ms\":{},\"ioc\":{},\"shield_bypass\":{}}}",
+        let _ = write!(w, "\",\"ja4\":\"{}\",\"sni\":\"{}\",\"sni_cut\":{},\"count\":{},\"last_ms\":{},\"ioc\":{},\"shield_bypass\":{}}}",
             core::str::from_utf8(&e.ja4).unwrap_or(""), core::str::from_utf8(&e.sni[..e.sni_len as usize]).unwrap_or(""),
-            e.count, e.last_ms, e.ioc, e.bypass);
+            e.sni_cut, e.count, e.last_ms, e.ioc, e.bypass);
     });
     w.raw("]}");
 }
