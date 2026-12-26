@@ -106,6 +106,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-graph-cost"
+version = "0.0.26"
+
+[[package]]
 name = "rid-ingest"
 version = "0.0.26"
 dependencies = [
