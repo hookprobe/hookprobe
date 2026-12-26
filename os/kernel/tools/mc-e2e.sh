@@ -427,7 +427,17 @@ case ",$FEATX," in *,graphsrv,*)
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 -H "Origin: $B" --data "target=$DID&verdict=right&reason=other" "$B/api/graph/label")" = 401 ] \
       && [ "$(curl -s -m 10 $C -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $CS" -o /dev/null -w '%{http_code}' --data "target=$DID&verdict=right&reason=other" "$B/api/graph/label")" = 403 ] \
       && [ "$(curl -s -m 10 $C -H "Origin: $B" -H 'X-HQ-CSRF: 00' -o /dev/null -w '%{http_code}' --data "target=$DID&verdict=right&reason=other" "$B/api/graph/label")" = 403 ] \
-      && ok "/api/graph/label needs the owner session (401), its origin and its token (403)" || bad "label route guards" ;;
+      && ok "/api/graph/label needs the owner session (401), its origin and its token (403)" || bad "label route guards"
+    # ADR 0089 (bench graphsrv): the incident view's join, GET /api/graph/explain?det=<sequence>. The graph may hold nothing
+    # for the test detection (QEMU has no AP loop to feed it): `total` 0 with the note is a good answer.
+    grep -qa "\[P-graphexplain\] PASS" "$LOG" && ok "GET /api/graph/explain: a detection's destination gives the feed's address id (not in the other byte order), a slot is found by MAC, the answer lists the connection, the asked name and the said name ([P-graphexplain], bench)" || bad "graph explain: $(grep -a 'P-graphexplain' "$LOG" | head -1)"
+    DSEQ=${DID##*:}
+    EX=$(curl -s -m 30 $C "$B/api/graph/explain?det=$DSEQ")
+    echo "$EX" | jget "d['det']==$DSEQ and set(d)>={'det','device','address','total','others','connections','asked','names','served','complete'} and isinstance(d['total'],int) and isinstance(d['others'],int) and d['served']==len(d['connections'])+len(d['asked'])+len(d['names']) and d['served']<=d['total'] and (d['total']>0 or (d['served']==0 and d.get('note') in ('no network history kept for this period','this detection has no IPv4 destination'))) and all(isinstance(x['asked'],bool) and x['class'] in ('declared','observed','verified','inferred','unset') for x in d['names'])" | grep -q True \
+      && ok "GET /api/graph/explain?det=$DSEQ: the detection's sequence number is echoed, device, address, total, others and the three lists are there (total=$(echo "$EX" | jget "d['total']"))" || bad "explain ($DID): $(echo "$EX" | cut -c1-400)"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C "$B/api/graph/explain?det=99999999")" = 404 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C "$B/api/graph/explain")" = 400 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C "$B/api/graph/explain?det=$DID")" = 400 ] \
+      && ok "/api/graph/explain: a sequence number the ring does not hold is 404; no det, or one that is not a number, is 400" || bad "explain refusals"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph/explain?det=$DSEQ")" = 401 ] && ok "/api/graph/explain needs the owner session" || bad "/api/graph/explain reachable without a session" ;;
   *) echo "$CAP" | jget "'graph_labels' not in d" | grep -q True && ok "/api/capabilities: no graph_labels in a build without the label route" || bad "capabilities graph_labels without graphsrv: $CAP" ;;
 esac
 # G28 logout: a second session ends only itself; the cookie is expired and refused afterwards.

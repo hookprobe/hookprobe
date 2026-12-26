@@ -1578,3 +1578,23 @@ fn label_show(out: &mut JsonBuf, tkind: u8, seq: Option<u64>, reopen: bool) {
     }
     out.raw(core::str::from_utf8(&b[..n]).unwrap_or(""));
 }
+
+/// Bench `graphsrv`, `GET /api/graph/explain`: what the route needs of the alert ring and the lease table.
+#[cfg(feature = "graphsrv")]
+impl McState {
+    /// (`src`, rule id, `dst`) of the detection with sequence number `seq`, if the ring holds it.
+    pub fn explain_det(&self, seq: u64) -> Option<(u32, u16, u32)> {
+        (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.seq == seq).map(|d| (d.src, d.rule_id, d.dst))
+    }
+
+    /// The MAC of the device a detection's `src` names: the remembered MAC of an IPv6-only device's key
+    /// (`srckey::v6_only_mac`), else the lease that holds `src` as its address now (the table `set_leases` copied;
+    /// the same match as `path_json`). None for a rule whose `src` is not an address (`rulecat::src_is_mac_hash`),
+    /// for 0, and for an address without a lease, which includes every source that is not a client of this device.
+    pub fn explain_mac(&self, src: u32, rule_id: u16) -> Option<[u8; 6]> {
+        if src == 0 || rulecat::src_is_mac_hash(rule_id) {
+            return None;
+        }
+        crate::srckey::v6_only_mac(src).or_else(|| self.leases[..self.nleases].iter().find(|l| l.used && u32::from_be_bytes(l.ip) == src).map(|l| l.mac))
+    }
+}
