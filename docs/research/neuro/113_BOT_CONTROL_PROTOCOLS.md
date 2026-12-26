@@ -1,7 +1,7 @@
-# 113: A bot talking to its control server, by the protocol it speaks (dev result and plan, 2026-12-26)
+# 113: A bot talking to its control server, by the protocol it speaks (2026-12-26)
 
-**Status: signs chosen on dev, plan reviewed by intel-data.** Dev result in §3 and §4. No held-out payload has been
-read by this session. The signs and rules freeze when this file is merged.
+**Status: held-out run done (§7). Mirai-like PASS, 11 of 13. IRC 2 of 2 and text commands 3 of 3, both too few to
+judge. 0 home alerts.** §1 to §6 are as frozen by the merge of #2952, before any held-out payload was read.
 
 **Operator's words** (2026-12-26, Neuro session): "merged, continue with the next step on the roadmap". The row is doc
 63 §9, "Quiet botnet control traffic, open". Nothing is trained.
@@ -173,3 +173,66 @@ only after the score.
 - **CTU-13 test** (2, 3, 6, 9, 13) may be reported per family, outside the gates, with its earlier looks disclosed.
 - **Needed first:** the operator's approval to download the nine IoT-23 captures, this plan merged, intel-data's entry,
   and the operator's go.
+
+## 7. Held-out result (2026-12-26)
+
+**Go:** the operator, in the Neuro session, "Yes, run it", to "Run the final doc 113 bot-control test now, once?". The
+download was approved in the intel-data session. One run, ended 18:40:13Z without a crash; scored once at 18:40:47Z.
+
+| Fixed before | SHA-256 |
+|---|---|
+| `score113.py`, `run113.sh` (written and tried on dev only) | `7bd92644…`, `2c11d663…` |
+| the outputs (hash list), sent to intel-data before it showed its protocol list | `59f0590e…` |
+| the protocol list, `sha256(nonce + units.tsv)`, given before the run | `e3dded38…` |
+| the family list, fixed before any payload was read | `5a7da544…` |
+
+All 32 frame counts equal intel-data's (258,741,524 frames). intel-data counted the result again with its own script, from
+the outputs and its list: every figure is the same (its record: #2964).
+
+### 7.1 Gates
+
+| Gate | cc25 | IoT-23 | Together | 95% lower bound | Verdict |
+|---|---|---|---|---|---|
+| Mirai-like | 11 of 13 | 0 of 0 | **11 of 13** (85%) | 59% | **PASS** |
+| Text commands | 3 of 3 | 0 of 0 | 3 of 3 | 37% | too few to judge |
+| IRC | 0 of 0 | 2 of 2 | 2 of 2 | 22% | too few to judge; same lab |
+| Home, each sign and all together | | | 0 alerts in 1,053 device-days | | **PASS** |
+
+- Home: 27 devices, 43,337,531 frames, 10,743,113 segments with payload to public servers and 3,039,743 from them. The
+  95% upper bound is 0.003 alerts per device-day; the bar is 0.14.
+- **Coverage, cc25: 15 of 17 groups** are named by a kept sign, 95% lower bound 67%. One of the 15 (16-u11) has payload in
+  one direction only, so it has no protocol, but `gafgyt` and `text_ping` both fire on it.
+
+### 7.2 What it does not show
+
+- **IoT-23: only 2 of the 9 devices show a sign,** 34-1 and 39-1, both IRC. Four (8-1, 17-1, 33-1, 36-1) never had a
+  two-way talk with their labelled server. Three (9-1, 20-1, 21-1) speak something else. For 9-1 the publisher labels no
+  control server, so its addresses come from intel-data's fallback rule. It counts in no gate.
+- **The cc25 files hold only the control channel,** so 15 of 17 is easier than on a real network. The IoT-23 row is closer
+  to what a home would see: many bots call a server that is dead.
+- **Which sign did the work:** `mirai_hello` alone names 8 of the 13 Mirai-like groups; `mirai_ping` names all 11. In the
+  text class `gafgyt` and `text_ping` always fire together, so `text_ping`, added late, was not needed here.
+- **Missed,** from intel-data's reader: 15-u10 looks encrypted. In the group of 7-u6_3 and 8-u8_3 the client does send
+  `00 00`, but the server answers `33 66 99`, so `mirai_ping` cannot complete. No sign is added for either.
+- One text group mixes protocols: two Gafgyt samples speak text and are both named; the third, Xorbot, is "other" and is
+  not. The scorer's per-sample line "2 of 3" for that group is this mix, not a miss.
+- **One lab per result.** All 13 Mirai-like groups come from cc25, both IRC units from the lab the signs were built on.
+  Mirai and Miori were held out as whole families there; Hailbot was already seen on dev (10-u5_4, 13-u8_4, 27-u12_7).
+- Server matching for IoT-23 is by address, not by port.
+
+### 7.3 After the plan was merged (disclosed)
+
+- intel-data's rule for binary units of a family that no source calls Mirai-derived (own line, outside the gate) was in
+  its registry entry, not in §6.2. It caught no unit.
+- A machine with several labelled servers is one unit, and unassigned rows are dropped where the unit has a protocol.
+  Agreed before the run.
+- The publisher's 39-1 file is cut inside its last packet, on the server too. Both readers leave that packet out.
+- §7.2 was worked out from the outputs after the score. This session opened no held-out payload.
+
+### 7.4 What follows
+
+- These captures and the second half of the homes are spent for these signs. No sign is changed on them.
+- **Ready to ask for, observe-only:** `mirai_ping` with `mirai_hello`. `gafgyt`, `text_ping` and `irc` have no failure
+  against them, but not enough cases for a claim.
+- **First:** one look at computers and phones, pre-registered. The home data has smart devices only, and `irc` and
+  `text_ping` are the signs a person's own software is most likely to raise.
