@@ -47,7 +47,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 7] = [
+pub const TARGETS: [(&str, Check); 8] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -55,6 +55,7 @@ pub const TARGETS: [(&str, Check); 7] = [
     ("radio_environment", radio_environment),
     ("sensor_ingest", sensor_ingest),
     ("sensor_command", sensor_command),
+    ("sensor_detect", sensor_detect),
 ];
 
 const SENSOR: u32 = 7;
@@ -1001,4 +1002,156 @@ pub fn sensor_command(data: &[u8]) {
     for tables in &COMMAND_TABLES {
         sensor_commands_under(data, tables, &mut |_| {});
     }
+}
+
+/// The two set-ups a [`sensor_detect()`] run uses, for the sensor [`SENSOR_KEYS`]`[0]`:
+/// the crate's defaults with a frame of 64 µs and 100 ppm, which leave out what a
+/// broadcast claims about a person; and windows of 50 ms that end at once, the widest
+/// figures a set-up takes, and everything a broadcast claims kept. The first is run with
+/// windows of up to 256 bursts, the second with windows of up to 4.
+pub fn detect_configs() -> [sensor_detect::Config; 2] {
+    let usual = sensor_detect::Config::new(SENSOR_KEYS[0], 64, 100);
+    let wide = sensor_detect::Config {
+        window_us: 50_000,
+        linger_us: 0,
+        measured_within_us: u32::MAX,
+        drift_ppm: 100_000,
+        keep_identifying: true,
+        ..usual
+    };
+    [usual, wide]
+}
+
+/// Runs an input through the table and one sensor's path under `cfg`, with windows of at
+/// most `M` bursts, checks what must hold, and hands each event to `each`. See
+/// [`sensor_detect()`] for how the input is read.
+pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Config, each: &mut dyn FnMut(&sensor_detect::Event)) {
+    use sensor_detect::{Event as Found, Path, Stamp, UNBOUNDED};
+    use sensor_ingest::{Body, Detail, Verdict};
+
+    fn stamp_holds(s: &Stamp) {
+        assert_eq!(s.wall_us.is_some(), s.uncertainty_us != UNBOUNDED, "an estimate without a bound, or a bound without an estimate");
+        assert_eq!(s.wall_us.is_none(), s.source == sensor_detect::Source::None, "a time from no source, or a source and no time");
+    }
+
+    let mut table: sensor_ingest::Ingest<1> = sensor_ingest::Ingest::new(SENSOR_LIMITS[1]).expect("the limits are ones a table takes");
+    assert!(table.enroll(0, cfg.key_ref, Some(SENSOR_MEASUREMENT), 0));
+    let mut path: Path<M> = Path::new(*cfg).expect("a set-up this check chose");
+
+    let (mut burst_records, mut in_windows, mut seen_windows, mut seen_firings) = (0u64, 0u64, 0u64, 0u64);
+    let mut next_seq = 0u32;
+    // the boot and the end of the last window, and the windows of firings not yet followed by their window
+    let mut last = None::<(u32, u64)>;
+    let mut awaiting = [None::<sensor_detect::WindowRef>; 8];
+
+    let mut found = |e: Found, record: Option<&sensor_ingest::Record<'_>>| {
+        match &e {
+            Found::Detection(f) => {
+                let (w, ev) = (f.detection.window, f.detection.evidence);
+                stamp_holds(&f.stamp);
+                assert!(f.stamp.mono_us >= w.start_us && f.stamp.mono_us - w.start_us <= w.length_us as u64, "a firing outside its window");
+                assert_eq!(ev.stage, Stage::Detection);
+                assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                let emitter = ev.emitter.expect("a firing names its rule");
+                assert!(emitter.confidence_pct <= 50, "above every rule's declared most");
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (cfg.key_ref, f.stamp.mono_us));
+                assert_eq!(ev.provenance.time_uncertainty_us as u64, f.stamp.uncertainty_us.min(u32::MAX as u64), "the bound in the record is not the bound");
+                assert!(f.detection.group.bursts as usize <= M);
+                *awaiting.iter_mut().find(|a| a.is_none()).expect("more firings than groups in a window") = Some(w);
+                seen_firings += 1;
+            }
+            Found::Window(w) => {
+                stamp_holds(&w.stamp);
+                assert_eq!(w.window.seq, next_seq, "a window was skipped or counted twice");
+                next_seq = next_seq.wrapping_add(1);
+                assert!(w.bursts >= 1 && w.bursts as usize <= M, "a window of {} bursts", w.bursts);
+                assert!(w.window.length_us <= cfg.window_us);
+                assert!(w.window.length_us >= 1 || w.window.start_us == u64::MAX, "a window of no length");
+                let end = w.window.start_us.saturating_add(w.window.length_us as u64);
+                let stretch = cfg.window_us as u64;
+                assert_eq!(w.window.start_us / stretch, end.saturating_sub(1).max(w.window.start_us) / stretch, "a window over two stretches of the grid");
+                if let Some((boot, until)) = last {
+                    assert!(w.boot > boot || (w.boot == boot && w.window.start_us >= until), "a window before the end of the one before it");
+                }
+                last = Some((w.boot, end));
+                assert_eq!(awaiting.iter().flatten().count(), w.detections as usize, "firings do not match their window's count");
+                assert!(awaiting.iter().flatten().all(|a| *a == w.window), "a firing of another window");
+                awaiting = [None; 8];
+                in_windows += w.bursts as u64;
+                seen_windows += 1;
+            }
+            Found::Broadcast(b) => {
+                stamp_holds(&b.stamp);
+                let record = record.expect("a broadcast with no record behind it");
+                let Body::Observation(o) = record.body else { panic!("a broadcast from a record that is no observation") };
+                assert!(o.identifying() && b.centre_khz == o.centre_khz && b.boot == record.header.boot);
+                assert_eq!((b.stamp.mono_us, b.evidence.provenance.sensor_id), (record.header.time.mono_us, cfg.key_ref));
+                let ev = &b.evidence;
+                assert!(matches!(ev.source, Source::RemoteId | Source::DjiDroneId) && ev.stage == Stage::Observation);
+                if cfg.keep_identifying {
+                    evidence_is_a_claim(ev, ev.source);
+                } else {
+                    assert!(!ev.contains_personal_data(), "what a broadcast claims about a person was passed on");
+                    assert!(!ev.integrity_verified && !ev.raises_threat_alert_alone() && !ev.establishes_identity());
+                    ev.drone_position.into_iter().for_each(on_globe);
+                }
+            }
+            Found::Band(b) => {
+                stamp_holds(&b.stamp);
+                let record = record.expect("an aggregate with no record behind it");
+                let Body::Observation(o) = record.body else { panic!("an aggregate from a record that is no observation") };
+                assert_eq!(o.detail, Detail::Aggregate { peak_cdb: b.peak_cdb, occupancy_pm: b.occupancy_pm });
+                assert_eq!((b.centre_khz, b.width_khz, b.window_us, b.mean_cdb), (o.centre_khz, o.width_khz, o.window_us, o.value_cdb));
+                assert!(b.occupancy_pm <= 1_000 && b.stamp.mono_us == record.header.time.mono_us);
+            }
+        }
+        each(&e);
+    };
+
+    for e in events(data) {
+        match e.entry {
+            3 => path.finish(|f| found(f, None)),
+            _ => {
+                // through the one enrolled sensor's channel; what the table refuses never reaches the path
+                let Verdict::Accepted(a) = table.on_record(0, e.bytes, e.now_us) else { continue };
+                let before = path.stats();
+                let burst = matches!(a.record.body, Body::Observation(o) if matches!(o.detail, Detail::Burst { .. }));
+                burst_records += burst as u64;
+                path.on_accepted(&a, |f| found(f, Some(&a.record)));
+                let after = path.stats();
+                assert_eq!(after.bursts + after.late, burst_records, "a burst is in a window or late, never both and never neither");
+                assert_eq!(after.other_sensor, 0, "the table hands on only this sensor's records");
+                assert!(after.bursts >= before.bursts && after.late >= before.late && after.windows >= before.windows);
+            }
+        }
+    }
+    path.finish(|f| found(f, None));
+    let s = path.stats();
+    assert_eq!((path.pending(), in_windows), (0, s.bursts), "bursts taken that no window reported");
+    assert_eq!((s.windows, s.detections), (seen_windows, seen_firings));
+}
+
+/// The path from a sensor unit's records to events (`sensor-detect`), behind the table
+/// that takes them, on anything a unit can send.
+///
+/// The input is read as [`Events`]: entries 0, 1 and 2 are a datagram through the channel
+/// of the one enrolled sensor, and entry 3 ends the window in progress, as when a sensor
+/// goes silent. For any input, under both of [`detect_configs`]:
+///
+/// - Nothing panics, whatever times, offsets and frequencies the records state.
+/// - Every burst taken is in exactly one window or counted as late. A window holds at
+///   least one burst and at most its list, is no longer than the window length, lies in
+///   one stretch of the grid, and never begins before the one before it ended in the same
+///   boot. Windows are numbered without a gap.
+/// - A firing lies in its window, is sent before that window's summary and is counted
+///   in it, names its rule, claims no identity, cannot raise an alert alone, and carries
+///   the sensor and the bound its stamp states.
+/// - A stated time has an estimate exactly when it has a bound and a source.
+/// - A broadcast is an unverified claim with positions on the globe; unless the set-up
+///   keeps them, nothing it claims about a person is passed on.
+/// - An aggregate is passed on as the record stated it.
+pub fn sensor_detect(data: &[u8]) {
+    let [usual, wide] = detect_configs();
+    sensor_events_under::<256>(data, &usual, &mut |_| {});
+    sensor_events_under::<4>(data, &wide, &mut |_| {});
 }

@@ -52,7 +52,7 @@ if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -
   for t in rid_message rid_framing dji_droneid; do
     fuzz_one heqk-rf "$t" 4096 "seeds/$t"
   done
-  for t in rid_ingest radio_environment sensor_ingest sensor_command; do
+  for t in rid_ingest radio_environment sensor_ingest sensor_command sensor_detect; do
     fuzz_one heqk-rf "$t" 8192 "seeds/$t"                 # a sequence of events, each with its own bytes
   done
 else

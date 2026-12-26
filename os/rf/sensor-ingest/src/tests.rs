@@ -136,7 +136,9 @@ fn each_bad_field_is_named() {
     assert_eq!(at(agg, 44 + 19, 1), Err(Refusal::Malformed(Field::Reserved)));
     assert_eq!(at(agg, 44 + 23, 4), Err(Refusal::Malformed(Field::Observation)), "occupancy above 1,000 per mille");
     assert_eq!(at(burst, 44 + 27, 1), Err(Refusal::Malformed(Field::Observation)), "a burst that ends outside its window");
-    assert_eq!(at(msg, 44 + 20, 2), Err(Refusal::Malformed(Field::Observation)), "a protocol not in the list");
+    assert_eq!(at(msg, 44 + 20, 3), Err(Refusal::Malformed(Field::Observation)), "a protocol not in the list");
+    assert_eq!(at(msg, 44 + 20, 0), Err(Refusal::Malformed(Field::Observation)));
+    assert!(at(msg, 44 + 20, PROTOCOL_DJI_DRONEID).is_ok(), "the second protocol in the list");
     assert_eq!(at(update, 44, 8), Err(Refusal::Malformed(Field::Update)));
     assert_eq!(at(update, 44 + 1, 2), Err(Refusal::Malformed(Field::Update)));
 }

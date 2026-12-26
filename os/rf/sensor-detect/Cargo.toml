@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "sensor-detect"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "What a node does with an observation it has taken from a sensor unit: bursts into windows and the hopping detectors, broadcast messages into their decoders, each result with the time the unit stated and its bound"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# the record a sensor unit sent, as the node's table took it
+sensor-ingest = { path = "../sensor-ingest" }
+# the step from one window's bursts to rule firings, shared with the pipeline that reads spectra
+spectrum-ingest = { path = "../spectrum-ingest" }
+burst-extract = { path = "../burst-extract" }
+burst-sorter = { path = "../burst-sorter" }
+hop-detector = { path = "../hop-detector" }
+elrs-detector = { path = "../elrs-detector" }
+rf-evidence = { path = "../rf-evidence" }
+dji-droneid-decoder = { path = "../dji-droneid-decoder" }
+# a moment with its bound
+evidence-time = { path = "../evidence-time" }
+
+[dev-dependencies]
+# the other end, for the tests that run a simulated unit against the node
+sensor-unit = { path = "../sensor-unit" }
+# the stage after this one, to show the chain ends in a hypothesis
+rf-correlate = { path = "../rf-correlate" }

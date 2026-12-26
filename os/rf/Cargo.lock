@@ -104,6 +104,7 @@ dependencies = [
  "rf-evidence",
  "rid-ingest",
  "sensor-command",
+ "sensor-detect",
  "sensor-ingest",
  "sensor-unit",
 ]
@@ -125,6 +126,23 @@ name = "sensor-command"
 version = "0.0.26"
 dependencies = [
  "sensor-ingest",
+]
+
+[[package]]
+name = "sensor-detect"
+version = "0.0.26"
+dependencies = [
+ "burst-extract",
+ "burst-sorter",
+ "dji-droneid-decoder",
+ "elrs-detector",
+ "evidence-time",
+ "hop-detector",
+ "rf-correlate",
+ "rf-evidence",
+ "sensor-ingest",
+ "sensor-unit",
+ "spectrum-ingest",
 ]
 
 [[package]]

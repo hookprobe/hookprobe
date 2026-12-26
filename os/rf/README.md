@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: twenty
+Drone detection in three layers, joined by one evidence record. Written for heqk: twenty-one
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -29,18 +29,19 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`sensor-unit/`](sensor-unit/) | — | The telemetry side of a sensor unit's firmware, the part with no hardware in it: a fixed buffer that drops its oldest observation and counts it, record numbering, heartbeat and health cadence, the unit's own rate limit, and the checks before a command from the node is handed to the firmware, the node's time among them; tested end to end against `sensor-ingest` (backlog B-2, the part before the handshake and sealing; not firmware) | An Ethernet sensor unit, which does not exist |
 | [`sensor-command/`](sensor-command/) | — | The six commands a node may send a sensor unit, as bytes: the unit's strict reader, the node's writer and its numbering (the layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-update/`](sensor-update/) | — | Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, a recovery image when neither slot can run (backlog B-3, the part with no cryptography in it; the signature check is the caller's) | An Ethernet sensor unit, which does not exist |
+| [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, each result with the time the unit stated and its bound; with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 388 tests, on the host
+cargo test --workspace --release --locked      # 414 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 388 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
-| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and five libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first four also ran in CI with it, 60 s each. Seeds are made up. A pass is not a proof |
+| The code matches the references it was written from | **unit-tested on the host** | 414 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first seven also ran in CI with it, 60 s each, and the eighth has not run in CI. Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -109,8 +110,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   let someone with the key test one known address; thresholds are starting values, chosen
   with no real scan; not called by the kernel.
 - `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
-  figure nobody has measured and on readings the caller vouches for; no crate attaches a
-  stamp to a record yet, and `rf-correlate` does not use the bounds; not called by the kernel.
+  figure nobody has measured and on readings the caller vouches for; `sensor-detect` puts a
+  stamp on what a sensor's records give, nothing else does, and `rf-correlate` does not use
+  the bounds; not called by the kernel.
 - `rf-graph-cost`: a model of the graph table's rules, not the table; its node and edge
   kinds are a reading of a vocabulary draft that is not accepted; its scenes are stated, not
   observed, so its figures say what the rules do with a load, not what load a site has; not
@@ -134,8 +136,15 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   verifier in its tests is a stand-in. The signing identity for sensor firmware is not
   decided, the recovery image is not designed, a torn write of the stored state is not
   modelled, and B-3's own acceptance is not met by it.
+- `sensor-detect`: one sensor's path, tested behind a simulated unit on spectra with no
+  noise and one stand-in transmitter; a unit allowed fewer records a second than a link sends
+  packets still makes the rule fire, with a packet interval that is not the link's, and
+  nothing ties the unit's count of dropped observations to that firing; it follows no
+  transmitter (a broadcast record names no sender), finds no reception fault (an aggregate
+  carries no noise floor) and has no path for what stays on air; a burst that arrives for a
+  window already ended is not used; not called by the kernel.
 - `rf-fuzz`: checks only the properties it states, on made-up seeds; covers the code that
-  reads bytes from the air (Layers 1 and 2) and the count of the scans, not the Layer-3 crates; the libFuzzer run
+  reads bytes from the air (Layers 1 and 2), the count of the scans and the sensor unit's records and commands, not the Layer-3 crates on their own; the libFuzzer run
   recorded there had no address sanitizer, and the CI fuzz job does not start on a change
   to `os/rf` alone.
 - `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a

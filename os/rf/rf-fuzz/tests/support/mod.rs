@@ -321,6 +321,7 @@ pub fn seeds() -> Vec<Seed> {
 
     sensor_seeds(&mut out);
     command_seeds(&mut out);
+    detect_seeds(&mut out);
     out
 }
 
@@ -332,19 +333,22 @@ pub struct SensorUnit {
     pub seq: u64,
     pub minor: u8,
     pub synchronised: bool,
+    /// The monotonic time of the next record, in place of ten milliseconds a record.
+    pub at_us: Option<u64>,
 }
 
 impl SensorUnit {
     pub fn new(slot: usize) -> Self {
-        SensorUnit { key: rf_fuzz::SENSOR_KEYS[slot], boot: 1, seq: 0, minor: 0, synchronised: true }
+        SensorUnit { key: rf_fuzz::SENSOR_KEYS[slot], boot: 1, seq: 0, minor: 0, synchronised: true, at_us: None }
     }
 
     pub fn record(&mut self, body: sensor_ingest::Body<'_>) -> Vec<u8> {
         use sensor_ingest::{Header, Record, TimeSource, UnitTime};
+        let mono_us = self.at_us.take().unwrap_or(self.seq * 10_000);
         let time = if self.synchronised {
-            UnitTime { mono_us: self.seq * 10_000, wall_us: Some(1_800_000_000_000_000 + self.seq * 10_000), uncertainty_us: Some(4_000), source: TimeSource::Sntp }
+            UnitTime { mono_us, wall_us: Some(1_800_000_000_000_000u64.saturating_add(mono_us)), uncertainty_us: Some(4_000), source: TimeSource::Sntp }
         } else {
-            UnitTime { mono_us: self.seq * 10_000, wall_us: None, uncertainty_us: None, source: TimeSource::None }
+            UnitTime { mono_us, wall_us: None, uncertainty_us: None, source: TimeSource::None }
         };
         let header = Header { minor: self.minor, key_ref: self.key, boot: self.boot, seq: self.seq, time };
         self.seq += 1;
@@ -452,6 +456,97 @@ fn sensor_seeds(out: &mut Vec<Seed>) {
     newer.extend_from_slice(&[1, 2, 3, 4]);
     newer[42..44].copy_from_slice(&12u16.to_le_bytes());
     add(out, T, "later-minor".into(), &through(0, &[newer, unit.aggregate()]));
+}
+
+impl SensorUnit {
+    /// A burst record: one millisecond of energy that began at `t_us` of the unit's
+    /// clock, `offset_us` into the stretch the record is over, on `khz`.
+    pub fn burst(&mut self, t_us: u64, offset_us: u32, khz: u32) -> Vec<u8> {
+        self.at_us = Some(t_us - offset_us as u64);
+        self.record(sensor_ingest::Body::Observation(sensor_ingest::Observation {
+            gain: 1,
+            uncertainty_cdb: 150,
+            centre_khz: khz,
+            width_khz: 200,
+            window_us: offset_us + 1_000,
+            value_cdb: -6_200,
+            unit: sensor_ingest::Unit::CentiDbm,
+            detail: sensor_ingest::Detail::Burst { offset_us, duration_us: 1_000 },
+        }))
+    }
+    /// A heartbeat at `t_us` that says the unit holds nothing back.
+    pub fn idle_heartbeat(&mut self, t_us: u64) -> Vec<u8> {
+        self.at_us = Some(t_us);
+        self.record(sensor_ingest::Body::Heartbeat(sensor_ingest::Heartbeat { dropped: 0, buffered: 0 }))
+    }
+    /// Twenty packets of a made-up hopper from `t0_us`: one every 4 ms, on one of twelve
+    /// channels 500 kHz apart from 868.25 MHz.
+    pub fn hopper(&mut self, seed: u64, t0_us: u64) -> Vec<Vec<u8>> {
+        let mut x = seed;
+        (0..20u64)
+            .map(|n| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                self.burst(t0_us + n * 4_000, (n % 3) as u32 * 500, 868_250 + ((x >> 33) % 12) as u32 * 500)
+            })
+            .collect()
+    }
+}
+
+/// Seeds for the path from a unit's records to events: every record is through the
+/// channel of the one sensor a `sensor_detect` run enrols.
+fn detect_seeds(out: &mut Vec<Seed>) {
+    use sensor_ingest::{Detail, Reason};
+    const T: &str = "sensor_detect";
+    let then_end = |records: &[Vec<u8>]| [through(0, records), event(3, 1, &[])].concat();
+    // a link in one window, ended by a heartbeat a window later
+    let mut unit = SensorUnit::new(0);
+    let mut link = vec![unit.boot_report(rf_fuzz::SENSOR_MEASUREMENT, Reason::PowerOn)];
+    link.extend(unit.hopper(1, 400_000));
+    link.push(unit.idle_heartbeat(1_200_000));
+    add(out, T, "link".into(), &through(0, &link));
+    // the same link with every second pair of records swapped, and the sensor then silent
+    let mut swapped = link[1..21].to_vec();
+    swapped.chunks_mut(2).for_each(|pair| pair.swap(0, 1));
+    add(out, T, "swapped".into(), &then_end(&swapped));
+    // a link over the end of a window, then two records the link held back
+    let mut unit = SensorUnit::new(0);
+    let mut late = unit.hopper(2, 760_000);
+    late.push(unit.burst(799_000, 0, 870_250));
+    late.push(unit.burst(2_100_000, 0, 870_250));
+    late.push(unit.burst(1_700_000, 0, 870_250));
+    add(out, T, "late".into(), &then_end(&late));
+    // a link, a restart, and the new boot's clock back near zero
+    let mut unit = SensorUnit::new(0);
+    let mut restart = unit.hopper(3, 60_000_000);
+    (unit.boot, unit.seq) = (2, 0);
+    restart.push(unit.boot_report(rf_fuzz::SENSOR_MEASUREMENT, Reason::Watchdog));
+    restart.extend(unit.hopper(4, 12_000));
+    add(out, T, "restart".into(), &then_end(&restart));
+    // a unit whose clock was never set, but for one record
+    let mut unit = SensorUnit::new(0);
+    unit.synchronised = false;
+    let mut unset = unit.hopper(5, 400_000);
+    unit.synchronised = true;
+    unset.push(unit.burst(480_000, 0, 868_250)); // the link's next packet
+    unit.synchronised = false;
+    unset.extend(unit.hopper(6, 800_000));
+    add(out, T, "no-clock".into(), &then_end(&unset));
+    // what a unit received and decoded, and what it could not
+    let mut unit = SensorUnit::new(0);
+    let frame = dji_frame(b"HP-SEED-DJI-0001", 8_203_047, 4_886_922, (8_203_100, 4_886_900), (8_203_200, 4_887_000));
+    let broadcasts = vec![
+        unit.observation(Detail::Message { protocol: 1, bytes: &pack_of_every_kind() }),
+        unit.observation(Detail::Message { protocol: 2, bytes: &frame }),
+        unit.observation(Detail::Message { protocol: 1, bytes: &pack_of_every_kind()[3..28] }),
+        unit.observation(Detail::Message { protocol: 2, bytes: &frame[..40] }),
+        unit.aggregate(),
+    ];
+    add(out, T, "broadcasts".into(), &through(0, &broadcasts));
+    // bursts as near the end of the clock's range as a record can state: the stretch a
+    // record is over has to end inside the range
+    let mut unit = SensorUnit::new(0);
+    let end: Vec<_> = (0..6u64).map(|n| unit.burst(u64::MAX - 1_000 - 5 + n, (n as u32 % 2) * 3, 868_250)).collect();
+    add(out, T, "end-of-range".into(), &then_end(&end));
 }
 
 /// One command for the unit a `sensor_command` run starts with, as its node would write it.

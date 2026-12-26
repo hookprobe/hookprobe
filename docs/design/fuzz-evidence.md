@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth and a seventh are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth, a seventh and an eighth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -96,6 +96,18 @@ hand on the same development machine, 300 s from its ten seeds, **without the ad
 
 ```
 sensor_command:  Done 25983220 runs in 301 second(s)   0 crashes
+```
+
+CI then ran it as `tools/fuzz/run.sh` does, 60 s with the address sanitizer (Actions run 51979383566, 2026-12-26,
+`FUZZ: PASS`): 1830819 runs, no crash.
+
+An eighth target, `sensor_detect`, was added after that on 2026-12-26: a node's path from a sensor's record, once
+taken, to an event (`os/rf/sensor-detect` behind the table of `os/rf/sensor-ingest`): bursts into windows and the
+hopping detectors, broadcast messages into the Remote ID and DroneID decoders. Run by hand on the same development
+machine, 300 s from its seven seeds, **without the address sanitizer**:
+
+```
+sensor_detect:  Done 41192179 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI yet.
