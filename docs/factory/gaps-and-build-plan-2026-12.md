@@ -353,6 +353,11 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
   - It reports Blocked (a security or evidence-integrity failure), Restricted (some evidence missing or expired:
     only the listed task types run), or Ready.
   - The monthly report shows it. The claim job reading it is a later, reviewed workflow change.
+  - **Read at the claim (2026-12-26).** `run.py readiness_reason`, called by `factory.yml`'s claim and
+    `autoheal.yml`'s triage (type `heal`): computed offline on the trusted checkout and recorded in the trace on
+    every run; it refuses only when the repository variable `FACTORY_READINESS` is `enforce`
+    ([execution-policy.md](execution-policy.md), Readiness at the claim; drill `blocked-readiness`). Unset, it
+    changes nothing: turning it on is the operator's step.
   - **Built 2026-12-16** (`tools/factory/readiness.py check`, section 8 of the monthly report; 24 checks in ten
     dimensions, the expiry table and the exit codes 0 / 10 / 20 in the [README](README.md#factory-readiness-phase-12));
     not read by any workflow yet. On that day it reported **Restricted** (exit 10), offline and online, nothing
