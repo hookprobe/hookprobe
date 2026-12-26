@@ -211,3 +211,17 @@ median alert comes about 40 minutes late.
 - The held-out captures were not used.
 - Rule 133 uses the wait policy with 64 slots and a 60 s window. This was not measured for it.
 
+
+## 10. Synthetic cases for the kernel's self-test, and the direction filter (2026-12-26)
+
+HomePods asked for made-up sequences with known counts (hookprobe/hookprobe#1815, 02:16Z). `gate_cases.rs` (SHA-256
+`b7d7eaab9e42487c9cf0caf6f8917b19e634001a79e25109bbb33d55dd69372f`) has 18: the limit, the
+window's edge, answers, one alert per window, ports counted apart, direction, and the takeover at 3 and 4 unanswered
+addresses. Each expected figure was written by hand and matches the reference model. 13 deliberate mistakes in the
+model (limit, window, takeover, filter, answers, repeat alert) were each caught. This tests a model, not the kernel.
+
+**The direction filter is not at rule 133's call site.** Read from source at `04531c96f`, not run: `packet.rs` calls
+`sweep_observe` for every pure SYN, which skips only the device's own addresses as source (`is_local_ip`). It does not
+test that the source is a LAN device or that the destination is public. All evidence in this document counts only a local
+source to a public destination, so the slow tier needs its own guard. Without one, a device looking through a /24 for
+printers or shares could reach 32, and internet sources could take slots. Cases 11 to 14 check this.

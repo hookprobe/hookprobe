@@ -1,7 +1,7 @@
-# 112: Do the two new rules stay quiet on computers? (pre-registration, 2026-12-26)
+# 112: Do the two new rules stay quiet on computers? (2026-12-26)
 
-**Status: pre-registered, NOT RUN.** The run needs this doc merged, the intel-data registry entry, and the operator's
-go, given in the Neuro session.
+**Status: RUN ONCE, both gates PASS (§6): 0 alerts from either rule in about 20 full days of office-computer use.**
+Sections 1 to 5 are the pre-registration as merged in hookprobe/hookprobe#2937, unchanged.
 
 ## 1. Question
 
@@ -87,3 +87,41 @@ enough to refuse the score.
   and that is disclosed. After a score is printed there is no second run.
 - Listing the drive's folder is not needed: the five names are fixed in `SHA256SUMS`.
 - The scanners' output holds lab addresses only and stays outside the tree.
+
+## 6. Result (one run, 2026-12-26)
+
+On the operator's go ("Yes, run it"), after both the plan and the registry entry were merged. Read 06:03:39Z to
+06:24:40Z, scored once at 06:24:46Z. No crash and no drive drop. All five hashes matched, and every tool's packet count
+equalled `FRAMES`.
+
+| Gate | Result | |
+|---|---|---|
+| **C1** `slow` | **0 false alerts** | **PASS** |
+| **C2** `elf_http` | **0 false alerts** | **PASS** |
+
+- **Base:** all 58 machine-days present, 5.7 to 8.7 hours each, 19.94 full days in all. 56,370,702 packets, 510,721
+  outgoing connection attempts, 536,453 HTTP replies (these three totals cover every machine in the captures).
+- **C3:** the highest `slow` reading on a counted machine was **10** unanswered addresses on one port in 10 minutes; the
+  limit is 32. The homes' highest was 7 (doc 111 §8). Rule 133's meter reached 9 of 64 and never alerted.
+- One meter that is **not** proposed as a rule, failed calls to a single address in an hour, reached 93 on a counted
+  machine. A rule on that meter would have to deal with ordinary computers first.
+- **C4:** no alert on the machines under attack, and none from addresses off the list. So these captures say nothing
+  about detection by either rule; that rests on docs 110 and 111.
+- **Prediction:** both gates were expected to pass, and did.
+
+**What it means.** The two rules may be proposed for office-like computers, observe-only. The requests to HomePods stay
+as they are, with this result added. Three limits:
+
+1. **It is not a measured rate.** With 0 alerts in 19.94 days the 95% upper limit is 0.150 per day, still just above the
+   bar of 0.14. (§4 said about 0.16, for 19 days.)
+2. **C2 never met its hardest case.** The scanner saw no Linux program at the start of any HTTP reply, in either
+   direction, so as far as it can see no machine fetched one that way. C2 shows that `elf_http` does not misfire on ordinary replies. It does
+   **not** show that it stays quiet when someone downloads a tool, which §3 predicted as the likeliest false alert. By its
+   definition the rule would alert on that.
+3. **Simulated users of 2017,** with no file sharing, games or phones (§4). The field study (M6) is still needed.
+
+**Recount.** intel-data recounted from the output files, not from the captures: 0 alerts of any rule on any day, 58
+machine-days, 19.94 days, and every packet count equal to `FRAMES`. They also raised limit 2.
+
+The five captures are now **spent for these two rules**. SHA-256 of the list of output hashes, made before scoring:
+`2191aa6649bcb3ead33537c4e35a5ea3e47f3a82ee8e8e8f6a499088829a0dff`.

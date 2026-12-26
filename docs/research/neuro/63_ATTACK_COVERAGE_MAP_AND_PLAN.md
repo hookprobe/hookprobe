@@ -227,4 +227,4 @@ by 132.
 | Quiet botnet control traffic | open | second-lab malware data and real-home data (L1), or IOC lists at runtime |
 | Careful AI-driven web probing | open, bounded by doc 64 §9 | a new signal, not a rule on headers |
 | Lateral movement, exfiltration | not measured | an evaluation set: CIC-IDS2017 is spent for web rules, and any other use must disclose that |
-| Home false alerts with computers | office computers: pre-registered (doc 112), not run. File sharing and games: not measured | one run of doc 112 on the operator's go; then the field study (M6), two weeks or more |
+| Home false alerts with computers | office computers: 0 alerts from `slow` and `elf_http` in 19.94 full days (doc 112, PASS). File sharing and games: not measured | the field study (M6), two weeks or more |
