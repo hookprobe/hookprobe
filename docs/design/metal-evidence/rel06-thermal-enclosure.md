@@ -12,9 +12,11 @@ is tracked under REL-08a.
 
 ## What was run
 - **Unit:** the bench CM5 in its closed aluminium enclosure (the case is the heat sink), still air, no fan.
-- **Image:** bench image `rel06c`: main at `5a19b63ab`, an earlier form of the change of #2933, and the bench
-  features `soctemp`, `mboxdiag` and `thermlog` on the shipping feature line. Payload 2,769,008 B, sha256
-  `4009ecad8556521797ab9a849cf374b05edf48487cbef26e6efb33cbb74323be` as measured by the boot manager. It is not
+- **Image:** bench image `rel06c-5a19b63ab`: main at `5a19b63ab`, the bounded credit probe in an earlier form
+  than #2933 merged, and the bench features `soctemp`, `mboxdiag` and `thermlog` on the shipping feature line.
+  `thermlog` in this form also logged a radio line every 5 s (four read-only queries to the Wi-Fi firmware),
+  traffic to the radio that the shipping image does not have. Payload 2,777,200 B, sha256
+  `a1b30d6aab1d02d9654f98ac8f6f41c11aec41fc979495b1aa1aff727a3f5169` as measured by the boot manager. It is not
   a build of main and not the release build.
 - **Load:** one Wi-Fi station through the unit's access point and NAT to a server on the WAN side, in a cycle of
   about 205 s: TCP up 60 s, TCP down 60 s, UDP down at 60 Mbit/s for 30 s, HTTP with 8 parallel fetches for
@@ -42,9 +44,9 @@ against the last hour of the window (12:16Z to 13:16Z, 16 cycles). For the last 
 
 | When | What | Effect |
 |---|---|---|
-| 2026-12-25 22:58Z | one transmit stall of 2 s or more (3.3 s); it ended by itself | none on the device |
-| between 2026-12-25 23:00Z and 2026-12-26 13:07Z | two more stalls of 2 s or more; each ended by itself or at the first recovery step | none on the device |
-| 2026-12-26 15:26Z, **after the 24 h window**, at 26.4 h of uptime | a hard freeze: the recovery steps before a firmware reload failed, the reload restored service; the access point was out for 9.75 s | the load was ended here |
+| 2026-12-25 22:58Z | a transmit stall of 3,253 ms; it ended by itself | none on the device |
+| between 2026-12-25 23:00Z and 2026-12-26 13:07Z | two more stalls, of 2,164 ms and 4,697 ms; both ended without an access-point bounce or a firmware reload | none on the device |
+| 2026-12-26 15:26Z, **after the 24 h window**, at 26.4 h of uptime | a hard freeze of 9,754 ms: 15 recovery kicks went unanswered and the access-point bounce failed; a firmware reload (827 ms) restored service | one station dropped; the load was ended here |
 
 No stall restarted the device. Earlier attempts of this run, on other images, did end on this fault: on
 2026-12-24 the access point stopped serving after about 3 h, and on 2026-12-25 the device restarted itself after
@@ -59,9 +61,10 @@ The load script was stopped and started again twice inside the window, so the re
 | 22:59Z to 13:09Z | 246 | a false stop: the watcher parsed a half-written console line as a throttle word. No throttle bit was set |
 | 13:10Z to 15:26Z | 39 | the hard freeze above |
 
-At each of the two restarts the traffic paused for about three and a half minutes (421 s and 408 s between two
-cycle ends, against about 205 s). The device was not restarted, and the temperature and throttle readings
-continue across both pauses.
+At each of the two restarts the traffic stopped for under a minute (47 s and 34 s), and a cycle was cut short
+and begun again, so two completed cycles are about 7 minutes apart (421 s and 408 s, against about 205 s). The
+load has those two gaps; the measurement has none. The device was not restarted, the serial capture is one
+continuous file, and the device's own peak value carries across both cuts.
 
 ## What this does not show
 - **A heavier load.** The run carried about 110 Mbit/s of Wi-Fi traffic, and the SoC rose only a few degrees
