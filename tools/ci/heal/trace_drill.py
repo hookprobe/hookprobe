@@ -325,6 +325,9 @@ def stub_gh(state: str, argv: list) -> int:
         if argv[:2] == ["issue", "comment"]:
             need("issues write")
             return end(0)
+        if argv[:2] == ["issue", "close"]:
+            need("issues write")
+            return end(0)
         if argv[:2] == ["pr", "create"]:
             need("pulls write")
             return end(0, PR_URL + "\n")
@@ -359,7 +362,7 @@ CASE_WEAKENS = ("sed -i 's/a.wrapping_sub(b)/a.wrapping_add(b)/; s/assert_eq!(ca
                 "assert!(canary_sum(2, 2) > 0);/' " + CASE_REL + " && "
                 "printf 'Root cause: canary_sum subtracted.\\nFix: it adds.\\n' > AUTOFIX-NOTES.md")
 EVAL_PASS = {"scope": "pass", "oracle": "pass", "fixed": "pass"}
-SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects", "already-proposed",
+SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "already-green", "trace-upload-lost", "review-rejects", "already-proposed",
              "key-leak", "gate-tampers", "concurrency", "canary", "canary-off",
              "canary-extra-file", "kill-switch-in-flight", "kill-switch-before-propose",
              "heal-fixture", "heal-fixture-oracle")
@@ -411,6 +414,11 @@ def scenario(name: str) -> dict:
     elif name == "no-key":
         s.update(secrets={}, ran={"triage", "agent", "record"}, comment=False, patched=False, proposed=False,
                  verdict=None, state="escalated")
+    elif name == "already-green":
+        # the failed gate passes when heal re-runs it on the same commit (a one-off failure): no model, no attempt
+        # comment; the record job says so on the tracking issue and closes it
+        s.update(files={"src/code.py": "print('nothing wrong here')\n"}, ran={"triage", "agent", "record"}, comment=False,
+                 route="already_green", patched=False, proposed=False, verdict=None, state="not_attempted", closes=True)
     elif name == "trace-upload-lost":
         s.update(lose=["heal-trace-regate"], complete=False)
     elif name == "review-rejects":
@@ -635,7 +643,7 @@ def check(wf: HealWorkflow, s: dict) -> list:
         got = [e["attrs"].get(k) for e in evs if e["op"]["name"] == "run.blocked"]
         want(got == [v], f"run.blocked {k}: {got}, expected {v!r}")
     want((("rerun", "rerun.requested") in names) == ("rerun" in ran), "rerun.requested and the rerun job disagree")
-    if "agent" in ran and s["secrets"] and not s.get("inflight"):
+    if "agent" in ran and s["secrets"] and not s.get("inflight") and not s.get("closes"):   # closes: already green, no model
         want(("triage", "budget.checked") in names, "an autofix route has no budget.checked")
         reqs = [e for e in evs if e["op"]["name"] == "model.request" and e["producer"] == "agent"]
         want(len(reqs) == 1 and reqs[0]["attrs"].get("provider") == "anthropic"
@@ -743,6 +751,12 @@ def check(wf: HealWorkflow, s: dict) -> list:
     state = "complete" if s["complete"] else "incomplete: "
     comments = [c for c in wf.calls("gh") if c["argv"][:2] == ["issue", "comment"] and c["job"] == "record"]
     want(len(comments) == (1 if s["comment"] else 0), f"{len(comments)} record comment(s)")
+    closes = [c for c in wf.calls("gh") if c["argv"][:2] == ["issue", "close"]]
+    want(len(closes) == (1 if s.get("closes") else 0) and all(c["job"] == "record" for c in closes),
+         f"{len(closes)} `gh issue close` call(s): {[c['job'] for c in closes]}")
+    for c in closes:
+        want(str(ISSUE_NO) in c["argv"] and any("passed when the heal loop re-ran it" in x for x in c["argv"]),
+             f"the close does not name the issue and the reason: {c['argv']}")
     for c in comments:
         body = c["body"]
         want(body.startswith("<!-- autofix-attempt -->\n") and marker in body.splitlines(), "the comment's marker")
@@ -831,6 +845,9 @@ MUTATIONS = {
     "record only after a model ran": ("human", (
         "if: always() && needs.triage.result != 'skipped'",
         "if: always() && needs.agent.outputs.invoked == 'true'"), "published no heal-trace"),
+    "a failure that passed on re-run leaves its issue open": ("already-green", (
+        "needs.agent.outputs.status == 'already_green'", "needs.agent.outputs.status == 'never'"),
+        "0 `gh issue close` call(s)"),
     "propose ignores the review verdict": ("review-rejects", (
         "if: needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'",
         "if: needs.regate.result == 'success'"), "pull request(s) opened"),
