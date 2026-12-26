@@ -1,0 +1,46 @@
+**Factory proposal, type `docs-fix` (ADR 0084). DRAFT: a person reviews and merges.**
+
+### Notes from the agent
+
+**What was wrong.** Three documents in `docs/roadmap/` (`base-tier-build-ticket.md`, `heqk-model-p3-runbook.md`, `heqk-mvp-gap-plan-2026-12-09.md`) were not linked by any Markdown file. `git grep` confirmed it; the only mention is a path-map row in `docs/PATHS.md`, which is not a link.
+
+**What changed.** `docs/roadmap/BuildPlan.md` has a new "Other documents in `docs/roadmap/`" list after the Tracks list. It holds one relative link per document. Each description comes from the document's own title or banner (the ticket's is marked retired and historical). The three documents are unchanged.
+
+**How verified.** I read the headings and banners of the three documents. I confirmed all three files exist next to `BuildPlan.md` in `docs/roadmap/`, so the relative links resolve.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**`; limits 200 lines / 10 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/51763047546
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The patch touches only docs/roadmap/BuildPlan.md, which is in scope. It adds three same-directory relative links, so they should resolve. I could not see the three target documents, so please check that each description matches its document. Check these in particular: 'retired, historical Linux tier (ADR 0047)' for base-tier-build-ticket.md, because 'retired' and the ADR number are status claims; 'attended, one time' for the p3 runbook; and that the date 2026-12-09 matches the gap plan (it appears in the filename). Also confirm that ADR 0047 exists and covers the base tier.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #2889
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-25
+    paths:
+      - docs/roadmap/BuildPlan.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #2889
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

@@ -1,0 +1,48 @@
+**Factory proposal, type `cleanup` (ADR 0084). DRAFT: a person reviews and merges.**
+
+**Merge after `ci-ok` has finished on this pull request, not before.** Mark it ready and choose "Enable auto-merge" (or `gh pr merge --auto --squash`): GitHub then merges it when the check passes.
+
+### Notes from the agent
+
+**What was dead.** `docs/architecture/driver-strategy.md` line 6 named `legacy/linux-tier/`, which is not in the repository.
+
+**What it was changed to.** Marked removed: "`legacy/linux-tier/` (since removed from the repository; ...)". On line 5, "now lives under" became "lived under" so the sentence does not contradict the marker. This matches the wording already in `docs/architecture/Architecture.md`.
+
+**How it was verified.** A file search for `legacy/linux-tier/**` found nothing. `.gitignore` records that the directory was removed (AB-21). A search for other mentions of the removal found the same marker in `docs/architecture/Architecture.md` and `docs/architecture/OS-platform-report.md`. The link to `docs/PATHS.md` is unchanged.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**, docs/research/**`; limits 60 lines / 3 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/51833227788
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: I could not check the tree, so please confirm that `legacy/linux-tier/` was actually removed and not moved or renamed. Also check that `docs/PATHS.md` does not still describe it as present, since the sentence still points readers there.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #2927
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-25
+    paths:
+      - docs/architecture/driver-strategy.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #2927
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

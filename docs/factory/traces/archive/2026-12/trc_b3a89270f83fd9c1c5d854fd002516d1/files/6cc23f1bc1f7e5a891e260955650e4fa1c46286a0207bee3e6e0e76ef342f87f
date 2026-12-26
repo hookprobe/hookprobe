@@ -1,0 +1,5 @@
+**What was wrong.** Three documents in `docs/roadmap/` (`base-tier-build-ticket.md`, `heqk-model-p3-runbook.md`, `heqk-mvp-gap-plan-2026-12-09.md`) were not linked by any Markdown file. `git grep` confirmed it; the only mention is a path-map row in `docs/PATHS.md`, which is not a link.
+
+**What changed.** `docs/roadmap/BuildPlan.md` has a new "Other documents in `docs/roadmap/`" list after the Tracks list. It holds one relative link per document. Each description comes from the document's own title or banner (the ticket's is marked retired and historical). The three documents are unchanged.
+
+**How verified.** I read the headings and banners of the three documents. I confirmed all three files exist next to `BuildPlan.md` in `docs/roadmap/`, so the relative links resolve.

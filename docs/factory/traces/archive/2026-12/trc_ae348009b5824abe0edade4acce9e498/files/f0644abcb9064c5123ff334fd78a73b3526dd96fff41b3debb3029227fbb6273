@@ -1,0 +1,5 @@
+**What was dead.** `docs/architecture/driver-strategy.md` line 6 named `legacy/linux-tier/`, which is not in the repository.
+
+**What it was changed to.** Marked removed: "`legacy/linux-tier/` (since removed from the repository; ...)". On line 5, "now lives under" became "lived under" so the sentence does not contradict the marker. This matches the wording already in `docs/architecture/Architecture.md`.
+
+**How it was verified.** A file search for `legacy/linux-tier/**` found nothing. `.gitignore` records that the directory was removed (AB-21). A search for other mentions of the removal found the same marker in `docs/architecture/Architecture.md` and `docs/architecture/OS-platform-report.md`. The link to `docs/PATHS.md` is unchanged.

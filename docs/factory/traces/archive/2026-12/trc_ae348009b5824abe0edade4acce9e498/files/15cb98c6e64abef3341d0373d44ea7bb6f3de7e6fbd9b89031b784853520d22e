@@ -1,0 +1,1 @@
+{"verdict": "no-objection", "reasons": [], "notes": "I could not check the tree, so please confirm that `legacy/linux-tier/` was actually removed and not moved or renamed. Also check that `docs/PATHS.md` does not still describe it as present, since the sentence still points readers there."}
