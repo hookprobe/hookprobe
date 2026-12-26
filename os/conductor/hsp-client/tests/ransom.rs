@@ -151,7 +151,7 @@ fn a_device_that_rewrites_and_deletes_everything_loses_to_the_scheduled_snapshot
         assert_eq!(put(&mut n, family, o, 0, 0), Ok(1));
     }
     assert_eq!(n.core.mass_change(n.now, MASS_CHANGE), None, "a first upload replaces and deletes nothing");
-    assert_eq!(n.core.activity(n.now).collect::<Vec<_>>(), [Activity { device: 1, created: OBJECTS, replaced: 0, deleted: 0, objects: 0 }]);
+    assert_eq!(n.core.activity(n.now).collect::<Vec<_>>(), [Activity { device: 1, created: OBJECTS, replaced: 0, deleted: 0, objects: 0, blocks: 3 * OBJECTS as u64 }]);
     n.at(11 * DAY + 100);
     let good = (SCHEDULED + 11 % 32) as u8;
     let before = snapshots(&mut n, family);
@@ -248,11 +248,11 @@ fn changes_are_counted_per_device_once_each_and_only_what_happened() {
     }
     let a: Vec<Activity> = n.core.activity(n.now).collect();
     assert_eq!(a.len(), hsp_core::WATCHED);
-    assert_eq!(a[..15], (0..15).map(|d| Activity { device: 100 + d, created: 1, replaced: 0, deleted: 0, objects: 0 }).collect::<Vec<_>>()[..]);
-    assert_eq!(a[15], Activity { device: hsp_core::OTHERS, created: 5, replaced: 0, deleted: 0, objects: 0 });
+    assert_eq!(a[..15], (0..15).map(|d| Activity { device: 100 + d, created: 1, replaced: 0, deleted: 0, objects: 0, blocks: 3 }).collect::<Vec<_>>()[..]);
+    assert_eq!(a[15], Activity { device: hsp_core::OTHERS, created: 5, replaced: 0, deleted: 0, objects: 0, blocks: 15 });
     // A device counted apart stays so.
     assert_eq!(put(&mut n, who(103), 3, 1, 1), Ok(2));
-    assert_eq!(n.core.activity(n.now).nth(3), Some(Activity { device: 103, created: 1, replaced: 1, deleted: 0, objects: 1 }));
+    assert_eq!(n.core.activity(n.now).nth(3), Some(Activity { device: 103, created: 1, replaced: 1, deleted: 0, objects: 1, blocks: 6 }));
     // What was refused is not counted: a stale base, an object that is not there.
     assert!(put(&mut n, who(103), 3, 1, 2).is_err());
     let (len, request) = Client::new(1).delete_object(&mut msg, 3, 1).unwrap();
@@ -262,7 +262,7 @@ fn changes_are_counted_per_device_once_each_and_only_what_happened() {
     deleted(&n.call(who(103), &msg[..len], &[]).0, request).unwrap();
     deleted(&n.call(who(103), &msg[..len], &[]).0, request).unwrap();
     // Replaced and then deleted: two changes to one object.
-    let both = Activity { device: 103, created: 1, replaced: 1, deleted: 1, objects: 1 };
+    let both = Activity { device: 103, created: 1, replaced: 1, deleted: 1, objects: 1, blocks: 6 };
     assert_eq!(n.core.activity(n.now).nth(3), Some(both));
     assert_eq!((both.changed(), n.core.mass_change(n.now, 1)), (2, Some(both)));
     assert_eq!(n.core.mass_change(n.now, 2), None);
@@ -270,7 +270,7 @@ fn changes_are_counted_per_device_once_each_and_only_what_happened() {
     n.now += hsp_core::ACTIVITY_WINDOW;
     assert_eq!(n.core.activity(n.now).count(), 0);
     assert_eq!(put(&mut n, who(7), 50, 0, 0), Ok(1));
-    assert_eq!(n.core.activity(n.now).collect::<Vec<_>>(), [Activity { device: 7, created: 1, replaced: 0, deleted: 0, objects: 0 }]);
+    assert_eq!(n.core.activity(n.now).collect::<Vec<_>>(), [Activity { device: 7, created: 1, replaced: 0, deleted: 0, objects: 0, blocks: 3 }]);
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn one_object_saved_again_and_again_is_not_a_mass_change() {
     // The next hour begins empty, and the same objects are told apart afresh.
     n.now += hsp_core::ACTIVITY_WINDOW;
     assert_eq!(put(&mut n, bad, 5, 2, 1), Ok(3));
-    assert_eq!(n.core.activity(n.now).collect::<Vec<_>>(), [Activity { device: 2, created: 0, replaced: 1, deleted: 0, objects: 1 }]);
+    assert_eq!(n.core.activity(n.now).collect::<Vec<_>>(), [Activity { device: 2, created: 0, replaced: 1, deleted: 0, objects: 1, blocks: 3 }]);
 }
 
 #[test]

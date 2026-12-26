@@ -223,6 +223,10 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 9. A cryptographic review of `seal` and, since 2026-12-24, `keys`. The brief for it is
    `docs/storage/security-validation.md` section 3 (eleven questions).
 10. An owner command to change the snapshot schedule (a new stored field).
+14. A quota for a namespace or a device (found 2026-12-26). There is none: one device with the right to write can
+    fill the volume, and what a locked snapshot holds does not come back by deleting. `Core::mass_write` names
+    the device that wrote the most in the hour, as an event. A bound needs a stored count of each namespace's
+    blocks, which is a format change (ADR 0079).
 11. The decisions the client application waits for (ADR 0083).
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
     (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.

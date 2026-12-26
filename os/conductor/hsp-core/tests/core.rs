@@ -1550,3 +1550,53 @@ fn a_change_whose_commit_was_refused_is_committed_before_it_is_answered() {
     assert_eq!((a.error, a.u(1)), (0, 2));
     assert_eq!(on_disk(&mut d), 2);
 }
+
+/// The node has no quota. A device with the right to write can fill the volume, the node sees which device did
+/// (`Core::mass_write`), and what it wrote before a locked snapshot stays held after it is deleted.
+#[test]
+fn a_device_that_fills_the_volume_is_seen_and_a_locked_snapshot_keeps_what_it_wrote() {
+    let mut n = direct();
+    let (filler, other) = (dev(1), dev(2));
+    assert_eq!(n.core.mass_write(0, 1), None);
+    assert_eq!(upload(&mut n, &other, 2, 500, 0, &[chunk(2, 1)], b"small").error, 0);
+    assert_eq!(n.core.mass_write(0, 2).map(|a| (a.device, a.blocks, a.created)), Some((2, 2, 1)));
+    assert_eq!(n.core.mass_write(0, 3), None);
+    // Sixty objects of 64 blocks: 3,840 blocks, near half the volume.
+    for id in 1..=60u64 {
+        assert_eq!(upload(&mut n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m").error, 0);
+    }
+    // An upload that is not committed is not counted here (`staged` has it).
+    let (a, _) = n.call(&filler, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(900)), (1, V::U(1)), (2, V::U(0))]), &[]);
+    n.call(&filler, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(a.u(0))), (1, V::B(a.b(1))), (2, V::U(0))]), &chunk(64, 0));
+    n.call(&filler, 0, &req(msg::ABORT_TRANSFER, 3, 1, &[(0, V::U(a.u(0))), (1, V::B(a.b(1)))]), &[]);
+    let seen = n.core.mass_write(0, 1).expect("the device that wrote the most");
+    assert_eq!((seen.device, seen.blocks, seen.created, seen.replaced), (1, 60 * 64, 60, 0));
+    assert_eq!(n.core.mass_write(0, 60 * 64 + 1), None);
+    assert_eq!(n.core.mass_write(3600, 1), None, "the next hour begins at nothing");
+
+    // The node's scheduled snapshot, locked. Then the device deletes everything it wrote.
+    n.schedule(Some(Schedule { every: 100, keep: 3, lock: 10_000 }));
+    n.tick(1000);
+    for id in 1..=60u64 {
+        let (d, _) = n.call(&filler, 1000, &req(msg::DELETE_OBJECT, 100 + id, 1, &[(0, V::U(id)), (1, V::U(1))]), &[]);
+        assert_eq!(d.error, 0, "{d:?}");
+    }
+    assert_eq!(n.core.mass_write(1000, 1).map(|a| a.blocks), Some(60 * 64), "deleting takes nothing off the count");
+    // The other device now has what was left, not the volume: the deleted blocks are the snapshot's.
+    let mut stored = 0u64;
+    let full = loop {
+        let a = upload(&mut n, &other, 2, 1000 + stored, 0, &[chunk(64, stored as u8)], b"m");
+        if a.error != 0 {
+            break a;
+        }
+        stored += 1;
+        assert!(stored < 200, "the volume never fills");
+    };
+    assert_eq!(full.error, code::FULL, "{full:?}");
+    // This volume takes about 113 such objects when empty: the 60 deleted ones are still there.
+    assert!((40..=56).contains(&stored), "{stored} objects fitted beside 60 deleted ones that a locked snapshot holds");
+    // Until the lock ends nobody gets the space back: not the device, and not by deleting more.
+    let (d, _) = n.call(&filler, 2000, &req(msg::DELETE_SNAPSHOT, 300, 1, &[(0, V::U(SCHEDULED + 10))]), &[]);
+    assert_eq!((d.error, d.detail), (code::LOCKED, Some(11_000)));
+    assert_eq!(upload(&mut n, &other, 2, 5000, 0, &[chunk(64, 9)], b"m").error, code::FULL);
+}

@@ -295,6 +295,9 @@ pub struct Activity {
     /// Never more than [`Activity::changed`]; it can be a few short of the true number (about 9 in 100, 35 in
     /// 200), because the node keeps a table of [`SEEN_BITS`] bits for each device and not a list.
     pub objects: u32,
+    /// Blocks of chunk data in the objects this device committed in the window, new or replaced. Deleting
+    /// them later takes nothing off: on a volume with locked snapshots the space stays held ([`Core::mass_write`]).
+    pub blocks: u64,
 }
 
 impl Activity {
@@ -648,6 +651,20 @@ impl<'c> Core<'c> {
             }
         }
         most.filter(|a| a.objects >= least.max(1))
+    }
+
+    /// The device that committed the most blocks in the window `now` is in, if that is `least` blocks or more.
+    /// For the service to tell the owner: it stops nothing.
+    ///
+    /// Why it is worth telling: the node has no quota, so a device with the right to write can fill the volume,
+    /// and where a scheduled snapshot is locked the space is not free again until the lock ends, whatever is
+    /// deleted. `least` is the service's to choose against the free space it sees (`GET_STORAGE_STATUS`); no
+    /// default is given, because no home's normal use has been counted.
+    ///
+    /// This window only: a device writing across the hour's turn is seen in each window for its part.
+    /// Uploads that were not committed are not here; [`Core::staged`] counts those.
+    pub fn mass_write(&self, now: u64, least: u64) -> Option<Activity> {
+        self.activity(now).max_by_key(|a| a.blocks).filter(|a| a.blocks >= least.max(1))
     }
 
     /// Count one change by `device` at `now`. `object` is the object it replaced or deleted, as (namespace,
@@ -1212,7 +1229,14 @@ impl<'c> Core<'c> {
                     t.last = now;
                 }
                 // Counted once: a commit sent again is answered from `done` above.
-                self.count(device, now, (base != 0).then_some((ns, u64::from(object))), |a| if base == 0 { a.created = a.created.saturating_add(1) } else { a.replaced = a.replaced.saturating_add(1) });
+                self.count(device, now, (base != 0).then_some((ns, u64::from(object))), |a| {
+                    if base == 0 {
+                        a.created = a.created.saturating_add(1);
+                    } else {
+                        a.replaced = a.replaced.saturating_add(1);
+                    }
+                    a.blocks = a.blocks.saturating_add(t.staged);
+                });
                 commit_answer(out, generation, root)
             }
             msg::DELETE_OBJECT => {
