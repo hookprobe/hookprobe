@@ -6,7 +6,7 @@
 import { fetchJson } from './api';
 import { createSignal } from 'solid-js';
 import { setDeployMode, setSubstrate, setDeviceStats, type DeployMode } from './mock';
-import { setDeviceCapabilities } from './capabilities';
+import { setDeviceCapabilities, setBuildGrants, buildGrantsOf } from './capabilities';
 import { setWifiDriver, parseWifiDriver, setWifiSelfHeal, parseWifiSelfHeal } from './wifiDriver';
 
 const MODES: readonly DeployMode[] = ['standalone', 'cloud-linked', 'self-hosted'];
@@ -92,6 +92,7 @@ async function readCapabilities(): Promise<void> {
   try {
     const c = await fetchJson<Capabilities>('/api/capabilities');
     if (Array.isArray(c.granted)) setDeviceCapabilities(c.granted, c.denied ?? {});
+    setBuildGrants(buildGrantsOf(c));
   } catch { /* not served yet */ }
 }
 

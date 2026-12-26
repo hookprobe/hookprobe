@@ -17,7 +17,9 @@ export default async function (t) {
     await page.unroute('**/api/**').catch(() => {});
     await page.route('**/api/**', (r) => {
       const p = new URL(r.request().url()).pathname;
-      if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: caps }));
+      // as heqk answers: /api/health lists the manifest's grants; /api/capabilities adds `"graph_labels":true` in a build with the route
+      if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: caps.filter((c) => c !== 'graph_labels') }));
+      if (p === '/api/capabilities') return r.fulfill(json({ source: 'manifest', schema: 2, granted: caps.filter((c) => c !== 'graph_labels'), ...(caps.includes('graph_labels') ? { graph_labels: true } : {}), denied: {} }));
       if (p === '/api/session') return r.fulfill(json({ csrf: 'tok-7', next_seq: 4 }));
       if (p === '/api/graph/label' && r.request().method() === 'POST') {
         posts.push({ body: Object.fromEntries(new URLSearchParams(r.request().postData() || '')), csrf: r.request().headers()['x-hq-csrf'] });
@@ -54,6 +56,9 @@ export default async function (t) {
   await card.locator('button', { hasText: 'Change' }).click();
   await card.locator('button', { hasText: 'Not sure' }).click();
   ok(await seen(card.locator('text=You marked this: not sure.'), 5000) && posts.length === 1 && posts[0].body.verdict === 'unsure' && posts[0].body.reason === 'other', 'changed in one tap: not sure needs no reason');
+
+  await device(['graph_labels'], { verdict: 'wrong', reason: 'test_traffic', at: 2280, clock: false });
+  ok(await seen(card.locator('text=Marked (the device had no clock)'), 5000), 'a label stored without a clock: no time of day is invented');
 
   await device(['graph_labels'], null, { ok: false, refused: 'unknown target' }, 404);
   await card.locator('button', { hasText: 'Yes, it was right' }).click();

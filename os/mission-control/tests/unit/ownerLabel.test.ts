@@ -22,6 +22,8 @@ test('a stored label is read; one off the lists is not shown', () => {
   assert.deepEqual(parseLabel({ verdict: 'wrong', reason: 'own_device', at: 1795000000.7 }), { verdict: 'wrong', reason: 'own_device', at: 1795000000 });
   assert.deepEqual(parseLabel({ verdict: 'right', reason: 'real_attack' }), { verdict: 'right', reason: 'real_attack', at: 0 });
   assert.equal(parseLabel({ verdict: 'right', reason: 'real_attack', at: -5 })!.at, 0);
+  assert.equal(parseLabel({ verdict: 'right', reason: 'real_attack', at: 2280, clock: false })!.at, 0); // seconds since start: not a time of day
+  assert.equal(parseLabel({ verdict: 'right', reason: 'real_attack', at: 1795000000, clock: true })!.at, 1795000000);
   for (const bad of [null, undefined, 'wrong', 7, {}, { verdict: 'maybe', reason: 'other' }, { verdict: 'wrong', reason: '<b>x</b>' }, { verdict: 'wrong' }]) {
     assert.equal(parseLabel(bad), null);
   }
