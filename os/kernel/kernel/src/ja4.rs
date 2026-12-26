@@ -338,6 +338,27 @@ pub fn selftest() -> bool {
     let _ = feed(&rec[..n], a + 13, 1);
     let whole = hellos() == h5 + 1 && !jt.iter().any(|s| s.used && s.src == a + 13);
     let refused = !b1 && b2 && marked && held && fresh && expired && !o1 && !o2 && wan && capped && whole;
+    // operator 2026-12-26: a hello to a known DoH resolver name under `encrypted_dns=block` (the default) is refused
+    // by the same path, counted apart from rule 126; a split one is joined, refused and its flow marked; a Shield-off
+    // device, `encrypted_dns=allow` and an ordinary site pass. The 1,750-byte hello gets a resolver name of the
+    // same length as its own.
+    let at = big[..bn].windows(15).position(|w| w == b"split.join.test").unwrap_or(0);
+    big[at..at + 15].copy_from_slice(b"dns.adguard.com");
+    let _ = crate::devpolicy::load_text(b"02:00:00:00:00:a1 full shield=off\n");
+    let (d0, blocks2, m0) = (doh_blocks(), sni_blocks(), marks());
+    let d1 = at > 0 && feedm(&big[..bn], a + 14, &std_mac, 43000, 100) && doh_blocks() == d0 + 1 && sni_blocks() == blocks2;
+    let d2 = feedm(&big[..CUT], a + 14, &std_mac, 43001, 5000);
+    let d3 = feedm(&big[CUT..bn], a + 14, &std_mac, 43001, 5000 + CUT as u32);
+    let d4 = feedm(&big[CUT..bn], a + 14, &std_mac, 43001, 5000 + CUT as u32); // retransmitted: refused by the mark
+    let doh_split = !d2 && d3 && d4 && marks() == m0 + 1 && doh_blocks() == d0 + 2 && sni_blocks() == blocks2;
+    let doh_off = !feedm(&big[..bn], a + 15, &off_mac, 43002, 100) && doh_blocks() == d0 + 2;
+    let doh_site = !feedm(&rec[..n], a + 14, &std_mac, 43004, 100);
+    crate::shield::load_text(b"#! encrypted_dns=allow\n", b"");
+    let doh_allow = !feedm(&big[..bn], a + 14, &std_mac, 43003, 100) && doh_blocks() == d0 + 2;
+    crate::shield::load_text(b"", b"");
+    let _ = crate::devpolicy::load_text(b"");
+    unsafe { DOH_BLOCKS = d0 };
+    let doh = d1 && doh_split && doh_off && doh_site && doh_allow;
     for s in unsafe { (*core::ptr::addr_of_mut!(JOINS)).iter_mut() } {
         s.used = false;
     }
@@ -359,10 +380,10 @@ pub fn selftest() -> bool {
     JOIN_LOST.store(st0.2, Relaxed);
     JOIN_OOO.store(st0.3, Relaxed);
     let split = two && three && alone && ooo && timed && nine && one && split6 && refused;
-    let pass = kat && gr && safe && v6 && sni && long && split;
+    let pass = kat && gr && safe && v6 && sni && long && split && doh;
     arch_aarch64::_print(format_args!(
-        " [P-ja4] {} — passive TLS ClientHello fingerprint (FoxIO JA4, linux-tier/reference vector) t13d0204h2_62ed6f6ca7ad_3953dc75acc4 + SNI={} | GREASE ignored={} | every truncation + non-handshake + garbage safe={} | IPv6 client fingerprinted={} | a name over 64 bytes keeps its end from a label boundary={} | H-10 a ClientHello split over TCP segments (1,750 bytes, key share before the name, cut at 1,460) is read as one hello with its name: two segments={} three={} IPv6={} | the second part alone records nothing={} | an out-of-order second part={} and a timed-out join={} record the first part without a name, as before | a ninth flow takes the oldest slot, the other eight join={} | a one-segment hello starts no join={} | a joined hello to a Shield-blocked name is refused like a one-segment one, its retransmissions for the life of the mark, a new connection on the same ports passes, joins start for LAN sources only, at most 4 per source={}\n",
-        if pass { "PASS" } else { "FAIL" }, kat, gr, safe, v6, long, two, three, split6, alone, ooo, timed, nine, one, refused
+        " [P-ja4] {} — passive TLS ClientHello fingerprint (FoxIO JA4, linux-tier/reference vector) t13d0204h2_62ed6f6ca7ad_3953dc75acc4 + SNI={} | GREASE ignored={} | every truncation + non-handshake + garbage safe={} | IPv6 client fingerprinted={} | a name over 64 bytes keeps its end from a label boundary={} | H-10 a ClientHello split over TCP segments (1,750 bytes, key share before the name, cut at 1,460) is read as one hello with its name: two segments={} three={} IPv6={} | the second part alone records nothing={} | an out-of-order second part={} and a timed-out join={} record the first part without a name, as before | a ninth flow takes the oldest slot, the other eight join={} | a one-segment hello starts no join={} | a joined hello to a Shield-blocked name is refused like a one-segment one, its retransmissions for the life of the mark, a new connection on the same ports passes, joins start for LAN sources only, at most 4 per source={} | DoH over TLS to a known resolver name under encrypted_dns=block: refused + counted apart from rule 126={} split hello joined, refused, flow marked={} Shield-off device passes={} encrypted_dns=allow passes={} an ordinary site passes={}\n",
+        if pass { "PASS" } else { "FAIL" }, kat, gr, safe, v6, long, two, three, split6, alone, ooo, timed, nine, one, refused, d1, doh_split, doh_off, doh_allow, doh_site
     ));
     pass
 }
@@ -524,14 +545,16 @@ fn record(h: &Hello, src: u32, src6: [u8; 16], mac: Option<[u8; 6]>, lan: bool, 
         crate::rules::tls_bypass_verdict(src);
     }
     // Enforcement: only a name the DEVICE's Shield decision blocks (category / owner block), only a LAN source.
-    let block = enforce && h.sni_len > 0 && src != 0 && lan && {
+    let v = if enforce && h.sni_len > 0 && src != 0 && lan {
         let sni = &h.sni[..h.sni_len as usize];
-        let v = match mac {
+        match mac {
             Some(m) => crate::shield::decide_for_dev(sni, src, &m),
             None => crate::shield::decide_for(sni, src),
-        };
-        v == crate::shield::Verdict::Blocked
+        }
+    } else {
+        crate::shield::Verdict::Allowed
     };
+    let block = v == crate::shield::Verdict::Blocked;
     if block {
         unsafe { SNI_BLOCKS += 1 };
         if e.count == 1 {
@@ -539,7 +562,33 @@ fn record(h: &Hello, src: u32, src6: [u8; 16], mac: Option<[u8; 6]>, lan: bool, 
             crate::shield::record_tls_block(src, &h.sni[..h.sni_len as usize]);
         }
     }
-    block
+    // DNS over HTTPS to a known resolver (operator 2026-12-26). The name in the hello is one of Shield's DoH resolver
+    // names (`shield::DOH`, the list the DNS side answers NXDOMAIN for) and the network setting `encrypted_dns` is
+    // block: the hello is refused by the mechanism above (the segment is dropped; a joined hello marks its flow), with
+    // its own counter and its own log entry (`doh-blocked`, type 443), never counted as a rule 126 block. The decision
+    // is the device's, as on the DNS side: a Shield-off device gets `DohSeen` from `decide_for_dev` and passes; a
+    // session pause does not lift it (it does not lift the DNS answer either). Under `encrypted_dns=allow` nothing is
+    // refused, also for a `strict` device (the DNS side answers that device NXDOMAIN: TLS is the weaker of the two
+    // there). An owner allow rule does not lift a DoH name, on DNS or on TLS (`classify` settles the encrypted-DNS
+    // controls before the allow rules are read): only `shield=off` on the device does. Matched on the name only, never on the address (ADR 0052 D3: a resolver's address also serves ordinary
+    // sites).
+    // What still passes: a hello without a server name, a hello whose name is hidden (ECH), a resolver whose name is
+    // not on the list, a resolver reached under another name or by address alone, DoH over HTTP/3 (QUIC, UDP 443:
+    // observed only), and every hello this path cannot read (see "Not joined" below).
+    let doh = v == crate::shield::Verdict::DohBlocked && crate::shield::policy().encrypted_dns_block;
+    if doh {
+        unsafe { DOH_BLOCKS += 1 };
+        if e.count == 1 {
+            crate::shield::record_tls_doh(src, &h.sni[..h.sni_len as usize]);
+        }
+    }
+    block || doh
+}
+
+static mut DOH_BLOCKS: u64 = 0;
+/// TLS connections to a known DoH resolver name refused under `encrypted_dns=block` since boot (not in `sni_blocks`).
+pub fn doh_blocks() -> u64 {
+    unsafe { DOH_BLOCKS }
 }
 
 // ---- H-10: a ClientHello that spans TCP segments (a post-quantum key share makes it about 1.75 KB) ----
