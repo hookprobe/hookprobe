@@ -76,6 +76,7 @@ pub fn lookup(id: u16) -> Option<RuleInfo> {
         147 => r("DNS tunnelling record types (many TXT / NULL / ANY queries)", "dns_tunnel", "T1071.004", SEV_MEDIUM),
         148 => r("DNS over TCP volume (many TCP/53 connections)", "dns_tunnel", "T1071.004", SEV_LOW),
         149 => r("Storage: one device replaced or deleted many files in an hour (ransomware sign)", "storage_mass_change", "T1486", SEV_HIGH),
+        150 => r("Contacted many addresses on one port without an answer (slow)", "port_sweep", "T1046", SEV_LOW),
         129 => r("Inspection reduced under load (behaviour detectors paused; no traffic dropped)", "inspection_shed", "", SEV_LOW),
         201 => r("TCP NULL scan", "port_scan", "T1046", SEV_MEDIUM),
         202 => r("TCP FIN scan", "port_scan", "T1046", SEV_MEDIUM),

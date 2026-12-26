@@ -1286,10 +1286,78 @@ pub fn sweep_answer(server: u32, sport: u16, client: u32) {
         let (w, b) = dst_bit(server);
         e.answered[w] |= b;
     }
+    // rule 150's table too: without it a client of many real servers would be counted there
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(SLOW))[slot(k, SLOWSW_N)] };
+    if e.key == k {
+        let (w, b) = dst_bit(server);
+        e.answered[w] |= b;
+    }
 }
 
 pub fn sweep_reset() {
     unsafe { *core::ptr::addr_of_mut!(SW) = [Sweep { key: 0, start: 0, probed: [0; 4], answered: [0; 4], fired: false }; SW_N] };
+    unsafe { *core::ptr::addr_of_mut!(SLOW) = [Sweep { key: 0, start: 0, probed: [0; 4], answered: [0; 4], fired: false }; SLOWSW_N] };
+    SLOW_SKIPPED.store(0, Ordering::Relaxed);
+    SLOW_TAKEN.store(0, Ordering::Relaxed);
+}
+
+// ---- Neuro doc 111 (operator go 2026-12-26): rule 150, the slow tier of rule 133. Event only. ----
+//
+// The same counter as rule 133 with a 600 s window and a limit of 32: a device that contacts many addresses on one
+// port without an answer too slowly for rule 133 (Neuro's held-out test: spam and IRC-port fan-out). Same key
+// (source, destination port), same 256-bit maps, a SYN-ACK clears the address, one event per window. It has its own
+// table, because a slot is held ten times longer. `rules::slow_sweep_observe` applies the direction filter (a LAN
+// source, a public destination) and raises the event; nothing here or there drops, limits or feeds scan escalation.
+pub const SLOW_DISTINCT: u32 = 32;
+pub const SLOW_WINDOW_SECS: u64 = 600;
+/// A colliding (source, port) may take a slot that holds fewer unanswered addresses than this and has not raised
+/// its event (Neuro doc 111 section 9, measured on its dev data: 256 slots with this takeover kept the weakest bot's
+/// alert within 15 minutes in at least 99.5 % of trials; without it 512 slots gave 35 %).
+pub const SLOW_TAKEOVER: u32 = 4;
+const SLOWSW_N: usize = 256;
+static mut SLOW: [Sweep; SLOWSW_N] = [Sweep { key: 0, start: 0, probed: [0; 4], answered: [0; 4], fired: false }; SLOWSW_N];
+/// SYNs not counted because another (source, port) held the slot; and slots taken over from a nearly empty holder.
+pub static SLOW_SKIPPED: AtomicU64 = AtomicU64::new(0);
+pub static SLOW_TAKEN: AtomicU64 = AtomicU64::new(0);
+
+/// The slot a (source, port) pair uses (the self-test builds colliding pairs with it).
+pub fn slow_slot(src: u32, dport: u16) -> usize {
+    slot(sweep_key(src, dport), SLOWSW_N)
+}
+
+/// A pure SYN from `src` to (`dst`, `dport`) at second `now`. True once per window, when the unanswered distinct
+/// destinations reach `SLOW_DISTINCT`.
+pub fn slow_syn_at(src: u32, dst: u32, dport: u16, now: u64) -> bool {
+    if src == 0 || dst == 0 {
+        return false;
+    }
+    let k = sweep_key(src, dport);
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(SLOW))[slot(k, SLOWSW_N)] };
+    let expired = now.saturating_sub(e.start) >= SLOW_WINDOW_SECS;
+    if e.key != k && e.key != 0 && !expired {
+        if e.fired || sweep_count(e) >= SLOW_TAKEOVER {
+            SLOW_SKIPPED.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        SLOW_TAKEN.fetch_add(1, Ordering::Relaxed);
+    }
+    if e.key != k || expired {
+        *e = Sweep { key: k, start: now, probed: [0; 4], answered: [0; 4], fired: false };
+    }
+    let (w, b) = dst_bit(dst);
+    e.probed[w] |= b;
+    if !e.fired && sweep_count(e) >= SLOW_DISTINCT {
+        e.fired = true;
+        return true;
+    }
+    false
+}
+
+/// Rule 150 counts public destinations only: not a private, CGNAT, loopback, link-local, "this network",
+/// multicast or reserved address.
+pub fn slow_public(dst: u32) -> bool {
+    let b = dst.to_be_bytes();
+    !(crate::net::is_lan_v4(dst) || b[0] == 0 || b[0] == 127 || b[0] >= 224 || (b[0] == 169 && b[1] == 254))
 }
 
 

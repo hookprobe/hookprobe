@@ -6448,6 +6448,7 @@ fn cm5_p10_probe() {
                                                     let la = lanaccess::counts();
                                                     kprint!("   [P11-AP3 policy] A-01 upstream private: refused={} (fwd {}) allowed by owner exception={} by POLICY ACL={} exception refused by a guardrail={} | attributed blocks={} | refused by device policy or owner hold={}\n",
                                                         la[0], fc.upstream_private_refused, la[1], la[2], la[3], lanaccess::blocks().n, fc.dev_refused);
+                                                    kprint!("   [P11-AP3 slow-sweep] rule 150 table: SYNs not counted (slot held by another device and port)={} slots taken from a nearly empty holder={}\n", crate::ratelimit::SLOW_SKIPPED.load(core::sync::atomic::Ordering::Relaxed), crate::ratelimit::SLOW_TAKEN.load(core::sync::atomic::Ordering::Relaxed));
                                                 }
                                                 // #129: the HTTPS server's own counters on the AP image too (only the wired production loop
                                                 // printed them) — rate limiting vs a server fault / restart under back-to-back logins
