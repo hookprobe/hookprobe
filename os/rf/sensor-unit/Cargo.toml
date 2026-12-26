@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "sensor-unit"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "The telemetry side of a sensor unit's firmware, the part with no hardware in it: a fixed buffer that drops its oldest observation and counts it, record numbering, heartbeat and health cadence, and the unit's own rate limit"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# the record layout the node reads
+sensor-ingest = { path = "../sensor-ingest" }

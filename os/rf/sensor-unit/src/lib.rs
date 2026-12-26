@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The telemetry side of a sensor unit's firmware: the part with no hardware in it.
+//!
+//! Backlog item B-2 ("unit firmware skeleton") asks for the handshake and record
+//! sealing on the unit's processor, with code and stack size recorded. The handshake
+//! has a first emulated result elsewhere. This crate is the piece before sealing: what
+//! the unit sends, in which order, and what it does when it cannot send. Of the eight
+//! functions the operator's decision DEC-04 permits a unit, it covers **bounded
+//! buffering** and the numbering and cadence of **authenticated telemetry**, and
+//! nothing else.
+//!
+//! # What it does
+//!
+//! - [`Unit::observe`] takes one observation into a fixed buffer of `N`. When the
+//!   buffer is full the oldest observation is dropped and counted. It never waits and
+//!   never grows: acquisition is not held up by the link.
+//! - [`Unit::poll`] writes the next record to send, in the node's layout
+//!   (`sensor-ingest`), or says there is none. The order is: the boot report, first on
+//!   every new channel; an update status; a health record when the health changed or
+//!   its period passed; a heartbeat when its period passed, with the drop count and the
+//!   buffer's fill; then the oldest observation.
+//! - Records are numbered when they are sent, so the numbers of what leaves the unit
+//!   have no gaps. A gap the node sees is a loss on the link; what the unit itself
+//!   dropped is in the heartbeat.
+//! - The unit keeps the same size and rate limits the node enforces
+//!   ([`Config::max_record`], [`Config::rate_per_s`], [`Config::burst`]), so a record
+//!   waits in the buffer instead of being sent and refused.
+//!
+//! # What this is not
+//!
+//! - **Not firmware.** No processor is chosen, there is no start-up code, no driver, no
+//!   channel, no watchdog and no update verifier. Nothing calls this.
+//! - **Not the secure channel.** [`Unit::link_up`] and [`Unit::link_down`] are the
+//!   caller's word that a handshake completed or the channel was lost. Records come out
+//!   plain, for the channel to seal.
+//! - **Not a decoder, detector or policy.** It carries what it is given.
+//! - **Not a delivery guarantee.** The telemetry contract has no acknowledgement: a
+//!   record that was sent and lost on the link is gone, and the node sees the gap.
+//! - **Not measured on a processor.** No code size, no stack bound, no timing.
+//!
+//! The boot counter must come from storage on the unit that only counts up. This crate
+//! takes it as given.
+//!
+//! `no_std`, no heap, no floating point, no `unsafe`.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+use sensor_ingest::{
+    encode, Body, BootReport, Detail, Header, Health, Heartbeat, Observation, Reason, Record, TimeSource, UnitTime, UpdateStatus,
+    HEADER_LEN, MAX_MESSAGE, MAX_RECORD, MEASUREMENT_LEN, MINOR,
+};
+
+const TOKEN: u64 = 1_000_000;
+
+/// What the unit is set up with. The limits are the telemetry contract's, enforced on
+/// both sides; the contract leaves their values to bench measurement, so there is no
+/// default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Config {
+    /// The reference of the key the unit is enrolled with. Every record carries it.
+    pub key_ref: u32,
+    /// The longest record the unit sends, bytes.
+    pub max_record: u16,
+    /// Records the unit sends each second, over time.
+    pub rate_per_s: u16,
+    /// Records the unit sends at once after a quiet spell.
+    pub burst: u16,
+    /// A heartbeat is sent this often, microseconds of the unit's monotonic time.
+    pub heartbeat_period_us: u64,
+    /// The health is sent again this often when it has not changed.
+    pub health_period_us: u64,
+}
+
+/// Why [`Unit::new`] refused a configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigError {
+    /// Shorter than a boot report, or longer than the layout's longest record.
+    RecordSize,
+    Rate,
+    Burst,
+    Heartbeat,
+    Health,
+    /// `N` is zero or above 65,535 (the heartbeat states the fill in 16 bits).
+    Buffer,
+}
+
+/// What is running, as the boot report states it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Firmware {
+    pub version: u32,
+    pub version_counter: u32,
+    pub measurement: [u8; MEASUREMENT_LEN],
+}
+
+/// What [`Unit::observe`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Observed {
+    Held,
+    /// Held, and the oldest observation in the buffer was dropped to make room.
+    HeldDroppingOldest,
+    /// Not held: the layout cannot state it, or its record would be over the size
+    /// limit. Counted.
+    Refused,
+}
+
+/// The kind of record [`Unit::poll`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Boot,
+    Update,
+    Health,
+    Heartbeat,
+    Observation,
+}
+
+/// What [`Unit::poll`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Poll {
+    /// A record of `len` bytes is in the buffer handed over, to seal and send.
+    Record { len: usize, kind: Kind, seq: u64 },
+    /// Nothing to send now: no channel, nothing due, or the rate is spent.
+    Idle,
+    /// A record is due and could not be written: the buffer handed over is too short,
+    /// or the time handed over is one the layout cannot state. Nothing changed.
+    Unwritable,
+}
+
+/// Counts since the unit started. They never go down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stats {
+    /// Observations taken into the buffer.
+    pub observed: u64,
+    /// Observations dropped from the buffer to make room. The heartbeat states it.
+    pub dropped: u32,
+    /// Observations not taken: not statable, or over the size limit.
+    pub refused: u32,
+    /// Observations handed to the channel.
+    pub observations_sent: u64,
+    /// Records of every kind handed to the channel.
+    pub records_sent: u64,
+}
+
+// Every slot of the buffer is the size of the largest thing it may hold: there is no
+// heap to put a message on, and a slot that could not take a message would be no slot.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, Copy)]
+enum HeldDetail {
+    Aggregate { peak_cdb: i16, occupancy_pm: u16 },
+    Burst { offset_us: u32, duration_us: u32 },
+    Message { protocol: u8, len: u8, bytes: [u8; MAX_MESSAGE] },
+}
+
+/// An observation with its own copy of what it carries, and the time it was made.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    time: UnitTime,
+    gain: u8,
+    uncertainty_cdb: u16,
+    centre_khz: u32,
+    width_khz: u32,
+    window_us: u32,
+    value_cdb: i16,
+    unit: sensor_ingest::Unit,
+    detail: HeldDetail,
+}
+
+impl Held {
+    const EMPTY: Held = Held {
+        time: UnitTime { mono_us: 0, wall_us: None, uncertainty_us: None, source: TimeSource::None },
+        gain: 0,
+        uncertainty_cdb: 0,
+        centre_khz: 0,
+        width_khz: 0,
+        window_us: 0,
+        value_cdb: 0,
+        unit: sensor_ingest::Unit::CentiDbfs,
+        detail: HeldDetail::Aggregate { peak_cdb: 0, occupancy_pm: 0 },
+    };
+
+    fn of(time: UnitTime, o: &Observation<'_>) -> Option<Held> {
+        let detail = match o.detail {
+            Detail::Aggregate { peak_cdb, occupancy_pm } => HeldDetail::Aggregate { peak_cdb, occupancy_pm },
+            Detail::Burst { offset_us, duration_us } => HeldDetail::Burst { offset_us, duration_us },
+            Detail::Message { protocol, bytes } => {
+                let mut copy = [0u8; MAX_MESSAGE];
+                copy.get_mut(..bytes.len())?.copy_from_slice(bytes);
+                HeldDetail::Message { protocol, len: bytes.len() as u8, bytes: copy }
+            }
+        };
+        Some(Held {
+            time,
+            gain: o.gain,
+            uncertainty_cdb: o.uncertainty_cdb,
+            centre_khz: o.centre_khz,
+            width_khz: o.width_khz,
+            window_us: o.window_us,
+            value_cdb: o.value_cdb,
+            unit: o.unit,
+            detail,
+        })
+    }
+
+    fn observation(&self) -> Observation<'_> {
+        Observation {
+            gain: self.gain,
+            uncertainty_cdb: self.uncertainty_cdb,
+            centre_khz: self.centre_khz,
+            width_khz: self.width_khz,
+            window_us: self.window_us,
+            value_cdb: self.value_cdb,
+            unit: self.unit,
+            detail: match &self.detail {
+                HeldDetail::Aggregate { peak_cdb, occupancy_pm } => Detail::Aggregate { peak_cdb: *peak_cdb, occupancy_pm: *occupancy_pm },
+                HeldDetail::Burst { offset_us, duration_us } => Detail::Burst { offset_us: *offset_us, duration_us: *duration_us },
+                HeldDetail::Message { protocol, len, bytes } => Detail::Message { protocol: *protocol, bytes: &bytes[..*len as usize] },
+            },
+        }
+    }
+}
+
+/// One boot of a unit, with a buffer of `N` observations.
+#[derive(Debug, Clone)]
+pub struct Unit<const N: usize> {
+    cfg: Config,
+    firmware: Firmware,
+    boot: u32,
+    reason: Reason,
+    seq: u64,
+    slots: [Held; N],
+    head: usize,
+    len: usize,
+    link: bool,
+    boot_sent: bool,
+    health: Option<Health>,
+    health_due: bool,
+    health_sent_us: u64,
+    update: Option<UpdateStatus>,
+    heartbeat_sent_us: Option<u64>,
+    tokens_u: u64,
+    filled_us: u64,
+    stats: Stats,
+}
+
+impl<const N: usize> Unit<N> {
+    /// A unit that has just started, for the `boot`th time, for `reason`. `now_us` is
+    /// its monotonic time.
+    pub fn new(cfg: Config, firmware: Firmware, boot: u32, reason: Reason, now_us: u64) -> Result<Self, ConfigError> {
+        // The boot report is the longest record the unit must always be able to send.
+        if (cfg.max_record as usize) < HEADER_LEN + 44 || cfg.max_record as usize > MAX_RECORD {
+            return Err(ConfigError::RecordSize);
+        }
+        if cfg.rate_per_s == 0 {
+            return Err(ConfigError::Rate);
+        }
+        if cfg.burst == 0 {
+            return Err(ConfigError::Burst);
+        }
+        if cfg.heartbeat_period_us == 0 {
+            return Err(ConfigError::Heartbeat);
+        }
+        if cfg.health_period_us == 0 {
+            return Err(ConfigError::Health);
+        }
+        if N == 0 || N > u16::MAX as usize {
+            return Err(ConfigError::Buffer);
+        }
+        Ok(Unit {
+            cfg,
+            firmware,
+            boot,
+            reason,
+            seq: 0,
+            slots: [Held::EMPTY; N],
+            head: 0,
+            len: 0,
+            link: false,
+            boot_sent: false,
+            health: None,
+            health_due: false,
+            health_sent_us: now_us,
+            update: None,
+            heartbeat_sent_us: None,
+            tokens_u: cfg.burst as u64 * TOKEN,
+            filled_us: now_us,
+            stats: Stats::default(),
+        })
+    }
+
+    pub fn config(&self) -> Config {
+        self.cfg
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    /// Observations waiting in the buffer.
+    pub fn buffered(&self) -> usize {
+        self.len
+    }
+
+    /// The number the next record sent will carry.
+    pub fn next_seq(&self) -> u64 {
+        self.seq
+    }
+
+    pub fn linked(&self) -> bool {
+        self.link
+    }
+
+    /// One observation, made at `time`. Bounded work, whatever the state of the link:
+    /// when the buffer is full the oldest observation goes and is counted.
+    pub fn observe(&mut self, time: UnitTime, observation: &Observation<'_>) -> Observed {
+        // What the node would refuse to read is not held: it is written once here, with
+        // the header it would carry, to find out.
+        let fits = Held::of(time, observation).filter(|_| {
+            let header = Header { minor: MINOR, key_ref: self.cfg.key_ref, boot: self.boot, seq: 0, time };
+            let mut trial = [0u8; MAX_RECORD];
+            encode(&Record { header, body: Body::Observation(*observation) }, &mut trial).is_some_and(|len| len <= self.cfg.max_record as usize)
+        });
+        let Some(held) = fits else {
+            self.stats.refused = self.stats.refused.saturating_add(1);
+            return Observed::Refused;
+        };
+        let dropping = self.len == N;
+        if dropping {
+            self.head = (self.head + 1) % N;
+            self.len -= 1;
+            self.stats.dropped = self.stats.dropped.saturating_add(1);
+        }
+        self.slots[(self.head + self.len) % N] = held;
+        self.len += 1;
+        self.stats.observed = self.stats.observed.saturating_add(1);
+        if dropping {
+            Observed::HeldDroppingOldest
+        } else {
+            Observed::Held
+        }
+    }
+
+    /// The unit's health as of now. Sent at the next [`Unit::poll`] if it differs from
+    /// what was last set, and again every health period.
+    pub fn set_health(&mut self, health: Health) {
+        if self.health != Some(health) {
+            self.health = Some(health);
+            self.health_due = true;
+        }
+    }
+
+    /// Where an update stands. The latest status replaces one not yet sent.
+    pub fn set_update(&mut self, status: UpdateStatus) {
+        self.update = Some(status);
+    }
+
+    /// A channel to the node is open: a handshake completed. The boot report goes first
+    /// on it, then the health as it stands and a heartbeat, whatever was sent on an
+    /// earlier channel. There is no acknowledgement to say the node has them.
+    pub fn link_up(&mut self) {
+        self.link = true;
+        self.boot_sent = false;
+        self.health_due = self.health.is_some();
+        self.heartbeat_sent_us = None;
+    }
+
+    /// The channel is lost. Nothing is sent until [`Unit::link_up`]; observations keep
+    /// going into the buffer.
+    pub fn link_down(&mut self) {
+        self.link = false;
+    }
+
+    /// Writes the next record to send into `out`, if one is due and the rate allows.
+    /// `now` is the unit's time: its monotonic part drives the cadence and the rate, and
+    /// all of it is the time a boot report, a status, a health record or a heartbeat
+    /// carries. An observation carries the time it was made.
+    ///
+    /// Call it until it answers [`Poll::Idle`].
+    pub fn poll(&mut self, now: UnitTime, out: &mut [u8]) -> Poll {
+        if !self.link {
+            return Poll::Idle;
+        }
+        let elapsed = now.mono_us.saturating_sub(self.filled_us);
+        self.filled_us = self.filled_us.max(now.mono_us);
+        self.tokens_u =
+            self.tokens_u.saturating_add(elapsed.saturating_mul(self.cfg.rate_per_s as u64)).min(self.cfg.burst as u64 * TOKEN);
+
+        let health_due = self.health.is_some()
+            && (self.health_due || now.mono_us.saturating_sub(self.health_sent_us) >= self.cfg.health_period_us);
+        let heartbeat_due = self.heartbeat_sent_us.is_none_or(|sent| now.mono_us.saturating_sub(sent) >= self.cfg.heartbeat_period_us);
+        let kind = if !self.boot_sent {
+            Kind::Boot
+        } else if self.update.is_some() {
+            Kind::Update
+        } else if health_due {
+            Kind::Health
+        } else if heartbeat_due {
+            Kind::Heartbeat
+        } else if self.len > 0 {
+            Kind::Observation
+        } else {
+            return Poll::Idle;
+        };
+        if self.tokens_u < TOKEN {
+            return Poll::Idle;
+        }
+
+        let oldest = self.slots[self.head];
+        let (time, body) = match kind {
+            Kind::Boot => (
+                now,
+                Body::Boot(BootReport {
+                    firmware_version: self.firmware.version,
+                    version_counter: self.firmware.version_counter,
+                    measurement: self.firmware.measurement,
+                    reason: self.reason,
+                }),
+            ),
+            Kind::Update => match self.update {
+                Some(status) => (now, Body::Update(status)),
+                None => return Poll::Idle,
+            },
+            Kind::Health => match self.health {
+                Some(health) => (now, Body::Health(health)),
+                None => return Poll::Idle,
+            },
+            Kind::Heartbeat => (now, Body::Heartbeat(Heartbeat { dropped: self.stats.dropped, buffered: self.len as u16 })),
+            Kind::Observation => (oldest.time, Body::Observation(oldest.observation())),
+        };
+        let header = Header { minor: MINOR, key_ref: self.cfg.key_ref, boot: self.boot, seq: self.seq, time };
+        let Some(len) = encode(&Record { header, body }, out) else {
+            return Poll::Unwritable;
+        };
+
+        match kind {
+            Kind::Boot => self.boot_sent = true,
+            Kind::Update => self.update = None,
+            Kind::Health => {
+                self.health_due = false;
+                self.health_sent_us = now.mono_us;
+            }
+            Kind::Heartbeat => self.heartbeat_sent_us = Some(now.mono_us),
+            Kind::Observation => {
+                self.head = (self.head + 1) % N;
+                self.len -= 1;
+                self.stats.observations_sent = self.stats.observations_sent.saturating_add(1);
+            }
+        }
+        let seq = self.seq;
+        self.seq = self.seq.saturating_add(1);
+        self.tokens_u -= TOKEN;
+        self.stats.records_sent = self.stats.records_sent.saturating_add(1);
+        Poll::Record { len, kind, seq }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_buffer_is_as_large_as_its_slots_and_no_larger() {
+        // On this host. A slot holds a whole message, so its size is set by MAX_MESSAGE.
+        let slot = core::mem::size_of::<Held>();
+        println!("a slot is {slot} bytes; a unit with 64 is {} bytes", core::mem::size_of::<Unit<64>>());
+        assert!((MAX_MESSAGE..=320).contains(&slot), "{slot}");
+        let grows_by = core::mem::size_of::<Unit<65>>() - core::mem::size_of::<Unit<64>>();
+        assert_eq!(grows_by, slot);
+    }
+}

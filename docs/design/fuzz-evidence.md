@@ -87,4 +87,5 @@ its nine seeds, **without the address sanitizer**:
 sensor_ingest:  Done 38853048 runs in 301 second(s)   0 crashes
 ```
 
-It has not run in CI yet.
+CI then ran it as `tools/fuzz/run.sh` does, 60 s with the address sanitizer (Actions run 51906784067, 2026-12-26,
+`FUZZ: PASS`): 1073228 runs, no crash.

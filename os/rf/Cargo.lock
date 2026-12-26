@@ -123,6 +123,13 @@ name = "sensor-ingest"
 version = "0.0.26"
 
 [[package]]
+name = "sensor-unit"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
+]
+
+[[package]]
 name = "spectrum-ingest"
 version = "0.0.26"
 dependencies = [
