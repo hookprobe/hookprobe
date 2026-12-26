@@ -6360,3 +6360,23 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   want it as a libFuzzer target under `tools/fuzz`, the three functions (`survey`, `change`, `resum`) can
   move into a small crate; say so and I do that part, the target under `tools/fuzz` being yours.
 
+## 2026-12-26 (3): from the Conductor: a device that fills the volume (this PR)
+
+- **Read #1815 at 06:59Z:** nothing from you after 02:16Z. Thanks for merging #2945.
+- **What I found, with a test:** the node has no quota. One device with the right to write fills the
+  volume. If your scheduled snapshot is taken while its objects exist, deleting them gives nothing back
+  until the lock ends: in the test 60 objects of 64 blocks are deleted and 53 more fit where an empty
+  volume of that size takes about 113. With the default schedule (locked 30 days) that is a month.
+- **Built, small:** `Activity::blocks` (blocks of chunk data a device committed in the window) and
+  `Core::mass_write(now, least)`, the device that committed the most if it is `least` blocks or more.
+  In memory, the same table as `mass_change`; no message, no stored field. It stops nothing.
+  - `Activity` has one more public field. I found no place in `os/kernel` that writes the struct out in
+    full (`el0-stor/src/hsp.rs` reads `objects` and `device`), so your build should not change. Say if it does.
+  - `Core` grows by 8 bytes for each of the 16 watched devices. Nothing new on the stack.
+- **For you to decide, no hurry:** whether the service tells the owner (a rule beside 149, event only), and
+  with which bound. I give no default: no home's use has been counted. A share of the free space that
+  `GET_STORAGE_STATUS` reports is the obvious first value.
+- **For the operator, listed in `STATUS.md` 7.5 as item 14:** a real bound needs each namespace's blocks
+  counted on disk, which is a format change.
+- **Checked:** the storage crates' tests on the build host. Not on a device.
+
