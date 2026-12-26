@@ -282,6 +282,9 @@ files each one changes, and compares them with the files of its own patch. A ren
   model. What is checked before it: triage starts no agent when a heal for the same failure signature is
   already open (an `autofix/<signature>-r<run id>` branch of this repository); the run ends `already_proposed`
   and spends no attempt (tools/ci/README.md).
+  A failure whose gate passes when heal re-runs it on the same commit ends `already_green`: no model, no
+  attempt, and the record job says so on the tracking issue and closes it (drill `already-green`); triage reads
+  closed issues too, so a recurrence is filed again.
 
 What it does not cover:
 

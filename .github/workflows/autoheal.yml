@@ -776,6 +776,15 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: heal-trace, path: "${{ runner.temp }}/heal-trace", if-no-files-found: ignore, retention-days: 90 }
+      # A failure whose gate passed when heal re-ran it on the same commit (heal.py: already_green) started no
+      # model, so the attempt comment below is not written and nobody was told. Say so on the tracking issue and
+      # close it: triage reads closed issues too, so a recurrence is filed again and the attempt count is kept.
+      - if: always() && needs.triage.outputs.issue != '' && needs.agent.outputs.status == 'already_green'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.triage.outputs.issue }}
+        run: |
+          gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "The failing gate passed when the heal loop re-ran it on the same commit (run $GITHUB_RUN_ID): nothing to fix, no model was started, no attempt was spent. Closed; triage files it again if this failure recurs."
       # The attempt comment: only when a model ran. Last, so a trace step that broke cannot stop it (always()).
       - if: >-
           always() && needs.triage.outputs.issue != '' &&
