@@ -864,6 +864,14 @@ pub enum Act {
     Answer(usize),
     /// Refuse (TCP RST / ICMP) via the caller's reject builder; do not forward.
     Reject,
+    /// Drop without an answer; do not forward (F-10: the first fragment of a fragmented UDP DNS query).
+    Drop,
+}
+
+/// Is Shield on for this device right now? The same two tests `decide_for_dev` applies to a blocklist hit: the
+/// device's profile is not `off` (DEVICES.TXT / owner journal) and the client has no session pause (ADR 0053).
+fn shield_on(client: u32, mac: &[u8; 6]) -> bool {
+    crate::devpolicy::shield_profile(mac) != crate::devpolicy::ShieldProfile::Off && !crate::actions::shield_paused(client)
 }
 
 /// A client frame on its way out (Ethernet/IPv4). `now` = cntpct ticks.
@@ -889,6 +897,18 @@ pub fn on_client_frame(f: &[u8], me: &[u8; 6], out: &mut [u8], now: u64) -> Act 
     let u = 14 + ihl;
     let client = u32::from_be_bytes([f[26], f[27], f[28], f[29]]);
     let dport = u16::from_be_bytes([f[u + 2], f[u + 3]]);
+    // F-10 (operator approved 2026-12-26): the FIRST fragment of a fragmented UDP DNS query (MF set; the offset is
+    // 0, checked above; the UDP header is present with destination port 53) from a device whose Shield is on is
+    // dropped and counted. The name cannot be judged from one fragment (the `(17, 53)` arm below let it pass as
+    // unparsable) and the resolver reassembles the query and answers it, so a blocked name got through. This is an
+    // inline drop under the rule "observe by default, drop only a genuine attack": a client DNS query is never
+    // legitimately fragmented (a query is a few hundred bytes at most and fits one packet), so no legitimate connection is touched.
+    // Non-first fragments need no state here and pass as before: without the first fragment the resolver cannot
+    // reassemble the query. A device whose Shield is off or paused is not touched (its fragment passes as before).
+    if f.get(23) == Some(&17) && f.get(20).is_some_and(|b| b & 0x20 != 0) && f.get(u + 2..u + 4) == Some(&[0, 53][..]) && shield_on(client, &smac) {
+        st().frag_query += 1;
+        return Act::Drop;
+    }
     match (f[23], dport) {
         (17, 53) => {
             let ulen = u16::from_be_bytes([f[u + 4], f[u + 5]]) as usize;
@@ -1084,11 +1104,13 @@ struct Stats {
     last_blocked: Ent,
     dga: u64,
     ioc: u64,
+    /// F-10: first fragments of fragmented UDP DNS queries dropped (Shield-on devices only).
+    frag_query: u64,
 }
 // All-zero initializer (ENTZ, not ENT0's cat = CAT_NONE) keeps ST in .bss: ring rows are read only
 // after push() wrote them and last_blocked.cat is never read (image budget, ~27 KB).
 const ENTZ: Ent = Ent { cat: 0, ..ENT0 };
-static mut ST: Stats = Stats { c: [0; NC], ring: [ENTZ; RING], rhead: 0, rlen: 0, top: [TOP0; TOPK], ntop: 0, cli: [CLI0; CLIENTS], ncli: 0, last_blocked: ENTZ, dga: 0, ioc: 0 };
+static mut ST: Stats = Stats { c: [0; NC], ring: [ENTZ; RING], rhead: 0, rlen: 0, top: [TOP0; TOPK], ntop: 0, cli: [CLI0; CLIENTS], ncli: 0, last_blocked: ENTZ, dga: 0, ioc: 0, frag_query: 0 };
 
 fn st() -> &'static mut Stats {
     unsafe { &mut *core::ptr::addr_of_mut!(ST) }
@@ -1108,6 +1130,7 @@ pub fn reset_stats() {
     s.last_blocked = ENT0;
     s.dga = 0;
     s.ioc = 0;
+    s.frag_query = 0;
 }
 
 /// Rule 126 enforcement (operator 2026-11-10): a TLS connection that bypassed DNS (DoH / pinned IP / stale answer)
@@ -1199,6 +1222,11 @@ pub fn last_blocked(out: &mut [u8; NAME_MAX]) -> (usize, u32) {
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
 pub fn dga_hits() -> u64 {
     st().dga
+}
+
+/// F-10: fragmented UDP DNS queries dropped (first fragments, Shield-on devices).
+pub fn frag_query() -> u64 {
+    st().frag_query
 }
 
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
@@ -1451,6 +1479,25 @@ pub fn selftest() -> bool {
     let cname = nl < rn && frame_ok(&r[..nl]) && r[45] & 0x0f == 3 && r[48..54] == [0, 0, 0, 0, 0, 0];
     let rn2 = test_cname_reply(b"shop.example.com", b"cdn.good.example", &mut r);
     let cname_clean = on_reply_frame(&mut r, rn2, 11) == rn2;
+    // F-10: the first fragment (MF set, offset 0) of a UDP/53 query for a blocked name. The UDP length names the whole
+    // datagram, so it is longer than this fragment (the form that passed as unparsable before).
+    let n = test_query(b"ads.tracker.example", 1, false, [8, 8, 8, 8], &mut q);
+    let mut fq = [0u8; 400];
+    fq[..n].copy_from_slice(&q[..n]);
+    fq[20] = 0x20; // MF, offset 0
+    fq[38..40].copy_from_slice(&((n - 34 + 100) as u16).to_be_bytes());
+    let fq0 = frag_query();
+    let frag_drop = matches!(on_client_frame(&fq[..n], &me, &mut out, 12), Act::Drop) && frag_query() == fq0 + 1;
+    // the same fragment from a device whose Shield is off passes, not counted
+    let off_loaded = crate::devpolicy::load_text(b"aa:bb:cc:00:00:10 full shield=off\n") == 0 && crate::devpolicy::shield_profile(&[0xaa, 0xbb, 0xcc, 0, 0, 0x10]) == crate::devpolicy::ShieldProfile::Off;
+    let frag_off = off_loaded && matches!(on_client_frame(&fq[..n], &me, &mut out, 12), Act::Pass) && frag_query() == fq0 + 1;
+    crate::devpolicy::load_text(b"");
+    // a first fragment to another UDP port passes
+    let mut fo = fq;
+    fo[36..38].copy_from_slice(&5353u16.to_be_bytes());
+    let frag_other = matches!(on_client_frame(&fo[..n], &me, &mut out, 12), Act::Pass) && frag_query() == fq0 + 1;
+    // the unfragmented query is answered as before
+    let frag_whole = matches!(on_client_frame(&q[..n], &me, &mut out, 12), Act::Answer(k) if frame_ok(&out[..k]) && out[45] & 0x0f == 3) && frag_query() == fq0 + 1;
     // stats: top-K (space-saving), per-client, ring
     reset_stats();
     for i in 0..40u32 {
@@ -1525,10 +1572,10 @@ pub fn selftest() -> bool {
     reset_tables();
     reset_stats();
     let empty = decide(b"ads.tracker.example") == Allowed && decide(b"_dns.resolver.arpa") == Ddr;
-    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty;
+    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty && frag_drop && frag_off && frag_other && frag_whole;
     arch_aarch64::_print(format_args!(
-        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={}\n",
-        if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty
+        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={} | F-10 fragmented UDP/53 query: first fragment dropped+counted={} Shield-off device passes={} other UDP port passes={} unfragmented answered as before={}\n",
+        if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty, frag_drop, frag_off, frag_other, frag_whole
     ));
     pass_all
 }

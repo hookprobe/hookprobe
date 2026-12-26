@@ -731,7 +731,9 @@ pub fn outbound_redirect(f: &[u8], in_if: u8, inside_net: &[u8; 3], dns: Option<
     }
     let l4p = 14 + ihl;
     let redirect = match dns {
-        Some((ap_ip, resolver)) if proto == 17 && f[30..34] == ap_ip[..] && l4p + 4 <= ip_end
+        // F-10 (operator 2026-12-26): DNS over TCP asked of the AP goes the same way as UDP, so a client whose UDP
+        // answer was truncated has its TCP fallback (it used to be dropped as a local-subnet destination)
+        Some((ap_ip, resolver)) if (proto == 17 || proto == 6) && f[30..34] == ap_ip[..] && l4p + 4 <= ip_end
             && u16::from_be_bytes([f[l4p + 2], f[l4p + 3]]) == 53 => Some((*ap_ip, *resolver)),
         _ => None,
     };
@@ -903,7 +905,7 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
         }
         // DNS-redirected session: the client sent to the AP, not to the resolver — quote what IT sent
         // (peer review SEC-P2), or its stack cannot match the error to the query.
-        if e.dnat_from != [0; 4] && qproto == 17 && u16::from_be_bytes([f[ql4 + 2], f[ql4 + 3]]) == 53 && f[q + 16..q + 20] == e.dnat_to {
+        if e.dnat_from != [0; 4] && (qproto == 17 || qproto == 6) && u16::from_be_bytes([f[ql4 + 2], f[ql4 + 3]]) == 53 && f[q + 16..q + 20] == e.dnat_to {
             out[q + 16..q + 20].copy_from_slice(&e.dnat_from);
         }
         // audit C7 (2026-12-09): the quoted L4 checksum follows the rewrite when it was quoted (UDP and ICMP always fit
@@ -973,7 +975,7 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
         _ => out[l4 + 4..l4 + 6].copy_from_slice(&e.in_port.to_be_bytes()),
     }
     // DNS redirect: the client asked the AP — the answer must come FROM the AP.
-    if e.dnat_from != [0; 4] && proto == 17 && u16::from_be_bytes([f[l4], f[l4 + 1]]) == 53 {
+    if e.dnat_from != [0; 4] && (proto == 17 || proto == 6) && u16::from_be_bytes([f[l4], f[l4 + 1]]) == 53 {
         out[26..30].copy_from_slice(&e.dnat_from);
     }
     fix_csums_incr(f, out, ihl, ip_end);
