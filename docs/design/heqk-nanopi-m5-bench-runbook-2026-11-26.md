@@ -121,6 +121,10 @@ and it interrupts a USB-PD contract (see §3.1).
    `172.31.250.1/24` (the `nmcli` line is in `m5-netboot/dnsmasq-m5.conf.example`), and DHCP + TFTP run as the systemd
    unit `hq-m5-bench-dnsmasq` (`m5-netboot/hq-m5-bench-dnsmasq.service.example`) from `~/heqk-m5-bench/dnsmasq-m5.conf`.
    The M5's stock Linux gets `172.31.250.10`; any other client on that cable (our U-Boot) gets a pool address.
+   On a bench host whose own network setup puts the bench port into a LAN bridge at boot (seen 2026-12-25 after a
+   host update and reboot: the M5 landed on the LAN with a default route, and the bench server got nothing), the unit
+   `hq-m5-bench-link` (`m5-netboot/hq-m5-bench-link.service.example`) takes the port out of the bridge after boot and
+   brings its profile up; the DHCP/TFTP unit requires it.
    Compile the boot script:
    `~/heqk-m5-bench/fw/mkimage -A arm64 -T script -C none -n heqk-m5 -d tools/diagnostics/m5-netboot/boot.cmd ~/heqk-m5-bench/tftp/heqk-m5/boot.scr.uimg`.
 
