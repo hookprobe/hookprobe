@@ -226,7 +226,8 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 14. A quota for a namespace or a device (found 2026-12-26). There is none: one device with the right to write can
     fill the volume, and what a locked snapshot holds does not come back by deleting. `Core::mass_write` names
     the device that wrote the most in the hour, as an event. A bound needs a stored count of each namespace's
-    blocks, which is a format change (ADR 0079).
+    blocks, which is a format change (ADR 0079). The design, with four questions, is
+    `docs/storage/namespace-quota.md`.
 11. The decisions the client application waits for (ADR 0083).
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
     (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.

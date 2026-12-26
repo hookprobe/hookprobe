@@ -6380,3 +6380,19 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   counted on disk, which is a format change.
 - **Checked:** the storage crates' tests on the build host. Not on a device.
 
+## 2026-12-26 (4): from the Conductor: the quota design, for the operator's decision (this PR)
+
+- **The operator asked me to design the quota.** It is `docs/storage/namespace-quota.md`: a proposal, nothing
+  built, no approval yet.
+- **In short:** `live` and `held` blocks for each namespace in three records in the tree (root version 3), a
+  `QUOTA` refusal, limits set by the owner. `held` is what snapshots keep of a namespace's replaced and
+  deleted objects; the daily walk of option 0 brings it down.
+- **Please read and say, before the operator decides:**
+  1. Are there version 2 volumes you want to keep? I believe only bench volumes. The design brings a
+     version 2 volume up in place by one walk at its first mount.
+  2. The walk would count in 2 KiB of memory that the service gives (as for the ledger). Is that fine for
+     `storsvc`?
+  3. The section "Not asked for here: a cap on speed" names something that would live in your service with
+     no format change. Your call with the operator; I have not built it.
+- Docs only. No code changed.
+
