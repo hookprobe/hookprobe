@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: seventeen
+Drone detection in three layers, joined by one evidence record. Written for heqk: eighteen
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -26,17 +26,18 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`evidence-time/`](evidence-time/) | — | A sensor's time as an estimate of common time with a bound that widens until the clock is set again; puts two events in order only when their bounds allow it (backlog T-1, to ADR draft 0092, which is not ratified) | None needed |
 | [`rf-graph-cost/`](rf-graph-cost/) | — | A host model of what RF records would cost the evidence graph: the writes a record causes, and a ledger under ADR 0089 Amendment A2's rules that counts what is held and what is refused (backlog G-2; adds no kind to the graph) | None needed |
 | [`sensor-ingest/`](sensor-ingest/) | — | The decision core of the sensor-ingest service: reads one record a sensor unit sent and takes it, or refuses it as malformed, replayed, out of quota or naming another sensor; keeps the operational conditions those facts show (backlog I-1, to ADR draft 0091, which is not accepted; the record layout is a proposal) | An Ethernet sensor unit, which does not exist |
+| [`sensor-unit/`](sensor-unit/) | — | The telemetry side of a sensor unit's firmware, the part with no hardware in it: a fixed buffer that drops its oldest observation and counts it, record numbering, heartbeat and health cadence, and the unit's own rate limit; tested end to end against `sensor-ingest` (backlog B-2, the part before the handshake and sealing; not firmware) | An Ethernet sensor unit, which does not exist |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 341 tests, on the host
+cargo test --workspace --release --locked      # 357 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 341 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 357 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and five libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first four also ran in CI with it, 60 s each. Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
@@ -117,6 +118,11 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   tested against a simulated unit that uses the crate's own writer; its limits are made up
   (the contract leaves them to bench measurement); that the service cannot stall forwarding
   is backlog I-2 and is not shown; not called by the kernel.
+- `sensor-unit`: not firmware (no processor chosen, no start-up code, driver, channel,
+  watchdog or update verifier); B-2's own acceptance, the handshake and sealing on the
+  unit's processor with code and stack size recorded, is not met by it; checked to build
+  for a 32-bit RISC-V target and never run on one; tested only against `sensor-ingest`,
+  which is this workspace's code too.
 - `rf-fuzz`: checks only the properties it states, on made-up seeds; covers the code that
   reads bytes from the air (Layers 1 and 2) and the count of the scans, not the Layer-3 crates; the libFuzzer run
   recorded there had no address sanitizer, and the CI fuzz job does not start on a change
