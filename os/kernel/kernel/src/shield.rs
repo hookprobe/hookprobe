@@ -1201,8 +1201,12 @@ struct TFlow {
     src6: [u8; 16],
     dst: [u8; 16],
     sport: u16,
+    /// false: the client's own segments (queries). true: the resolver's segments on their way to the client
+    /// (replies; `client` / `src6` are still the LAN device, `dst` the resolver, `sport` the client's port). The two
+    /// directions keep their parts and marks in separate tables (`tj_tab`, `tm_tab`).
+    rx: bool,
 }
-const TF0: TFlow = TFlow { client: 0, src6: [0; 16], dst: [0; 16], sport: 0 };
+const TF0: TFlow = TFlow { client: 0, src6: [0; 16], dst: [0; 16], sport: 0, rx: false };
 
 /// One DNS message of a TCP stream, as far as it has arrived.
 #[derive(Clone, Copy)]
@@ -1243,38 +1247,62 @@ struct TMark {
 const TM0: TMark = TMark { used: false, fl: TF0, seq0: 0, t: 0 };
 static mut TMARKS: [TMark; TM_SLOTS] = [TM0; TM_SLOTS];
 static mut TM_OPEN: u32 = 0;
+/// The same two tables for the reply direction (`TFlow::rx`): parts of replies cut over segments, and flows whose
+/// reply was refused. Kept apart so replies can never push a query's part or mark out.
+static mut RJOINS: [TJoin; TJ_SLOTS] = [TJ0; TJ_SLOTS];
+static mut RJ_OPEN: u32 = 0;
+static mut RMARKS: [TMark; TM_SLOTS] = [TM0; TM_SLOTS];
+static mut RM_OPEN: u32 = 0;
+
+/// The part table / its count of used slots / the mark table / its count, for one direction.
+// SAFETY (all four): the AP loop is the single writer, as for `TJOINS`; no caller holds two references to one table.
+fn tj_tab(rx: bool) -> &'static mut [TJoin; TJ_SLOTS] {
+    unsafe { if rx { &mut *core::ptr::addr_of_mut!(RJOINS) } else { &mut *core::ptr::addr_of_mut!(TJOINS) } }
+}
+fn tj_open(rx: bool) -> &'static mut u32 {
+    unsafe { if rx { &mut *core::ptr::addr_of_mut!(RJ_OPEN) } else { &mut *core::ptr::addr_of_mut!(TJ_OPEN) } }
+}
+fn tm_tab(rx: bool) -> &'static mut [TMark; TM_SLOTS] {
+    unsafe { if rx { &mut *core::ptr::addr_of_mut!(RMARKS) } else { &mut *core::ptr::addr_of_mut!(TMARKS) } }
+}
+fn tm_open(rx: bool) -> &'static mut u32 {
+    unsafe { if rx { &mut *core::ptr::addr_of_mut!(RM_OPEN) } else { &mut *core::ptr::addr_of_mut!(TM_OPEN) } }
+}
 
 /// Forget every kept part, mark and DoQ log time (self-tests).
 fn reset_flows() {
-    unsafe {
-        for j in (*core::ptr::addr_of_mut!(TJOINS)).iter_mut() {
+    for rx in [false, true] {
+        for j in tj_tab(rx).iter_mut() {
             j.used = false;
         }
-        for m in (*core::ptr::addr_of_mut!(TMARKS)).iter_mut() {
+        for m in tm_tab(rx).iter_mut() {
             m.used = false;
         }
+        *tj_open(rx) = 0;
+        *tm_open(rx) = 0;
+    }
+    unsafe {
         for e in (*core::ptr::addr_of_mut!(DOQ_LOG)).iter_mut() {
             e.t = 0;
         }
-        TJ_OPEN = 0;
-        TM_OPEN = 0;
     }
 }
 
-/// A slot was given up. `unchecked`: the message it kept was never judged whole.
-fn tj_closed(unchecked: bool) {
-    unsafe { TJ_OPEN = TJ_OPEN.saturating_sub(1) };
+/// A slot of direction `rx` was given up. `unchecked`: the message it kept was never judged whole.
+fn tj_closed(unchecked: bool, rx: bool) {
+    let open = tj_open(rx);
+    *open = open.saturating_sub(1);
     if unchecked {
-        st().x[X_TCP_UNCHECKED] += 1;
+        st().x[if rx { X_TCPR_UNCHECKED } else { X_TCP_UNCHECKED }] += 1;
     }
 }
 
 /// Give up the part kept for flow `fl`, if any (a SYN on its port); counted when its question was never judged.
 fn tjoin_drop(fl: &TFlow) {
-    let t = unsafe { &mut *core::ptr::addr_of_mut!(TJOINS) };
+    let t = tj_tab(fl.rx);
     for j in t.iter_mut().filter(|j| j.used && j.fl == *fl) {
         j.used = false;
-        tj_closed(!j.part.judged);
+        tj_closed(!j.part.judged, fl.rx);
     }
 }
 
@@ -1285,23 +1313,23 @@ fn tjoin_drop(fl: &TFlow) {
 /// Returns (behind the next byte: the slot is not touched, the kept part to go on with: the part, its first sequence
 /// number, the bytes of this segment to skip). (false, None) = read the segment alone.
 fn tjoin_take(fl: &TFlow, seq: u32, len: usize, now: u64) -> (bool, Option<(Part, u32, usize)>) {
-    let t = unsafe { &mut *core::ptr::addr_of_mut!(TJOINS) };
+    let t = tj_tab(fl.rx);
     let mut r = (false, None);
     for j in t.iter_mut().filter(|j| j.used) {
         if now.wrapping_sub(j.t0) > secs(TJ_S) {
             j.used = false;
-            tj_closed(true);
+            tj_closed(!j.part.judged || !fl.rx, fl.rx);
         } else if j.fl == *fl {
             let seen = j.next.wrapping_sub(seq);
             if (seen as usize) < len {
                 j.used = false;
-                tj_closed(false);
+                tj_closed(false, fl.rx);
                 r = (false, Some((j.part, j.seq0, seen as usize)));
             } else if seen <= TM_SPAN {
                 r = (true, None);
             } else {
                 j.used = false;
-                tj_closed(true);
+                tj_closed(!j.part.judged || !fl.rx, fl.rx);
             }
         }
     }
@@ -1311,7 +1339,7 @@ fn tjoin_take(fl: &TFlow, seq: u32, len: usize, now: u64) -> (bool, Option<(Part
 /// Keep `part` for flow `fl` until the segment with sequence number `next`. A free slot, unless the source already
 /// holds `TJ_PER_SRC`: then its own oldest is given up; with no free slot, the oldest of all.
 fn tjoin_put(fl: &TFlow, seq0: u32, next: u32, part: &Part, now: u64) {
-    let t = unsafe { &mut *core::ptr::addr_of_mut!(TJOINS) };
+    let t = tj_tab(fl.rx);
     let mine = |j: &TJoin| j.used && j.fl.client == fl.client && j.fl.src6 == fl.src6;
     let own = t.iter().filter(|&j| mine(j)).count() >= TJ_PER_SRC;
     let i = match t.iter().position(|j| !j.used).filter(|_| !own) {
@@ -1319,21 +1347,21 @@ fn tjoin_put(fl: &TFlow, seq0: u32, next: u32, part: &Part, now: u64) {
         None => {
             let i = (0..TJ_SLOTS).filter(|&i| t[i].used && (!own || mine(&t[i]))).max_by_key(|&i| now.wrapping_sub(t[i].t0)).unwrap_or(0);
             if t[i].used {
-                tj_closed(true);
+                tj_closed(!t[i].part.judged || !fl.rx, fl.rx);
             }
             i
         }
     };
     t[i] = TJoin { used: true, fl: *fl, seq0, next, t0: now, part: *part };
-    unsafe { TJ_OPEN += 1 };
+    *tj_open(fl.rx) += 1;
 }
 
 /// Mark a flow whose kept query was refused. A free or expired entry, else the one hit longest ago.
 fn tmark_add(fl: &TFlow, seq0: u32, now: u64) {
-    let t = unsafe { &mut *core::ptr::addr_of_mut!(TMARKS) };
+    let t = tm_tab(fl.rx);
     let i = t.iter().position(|m| !m.used || now.wrapping_sub(m.t) > secs(TM_S)).unwrap_or_else(|| (0..TM_SLOTS).max_by_key(|&i| now.wrapping_sub(t[i].t)).unwrap_or(0));
     if !t[i].used {
-        unsafe { TM_OPEN += 1 };
+        *tm_open(fl.rx) += 1;
     }
     t[i] = TMark { used: true, fl: *fl, seq0, t: now };
 }
@@ -1342,13 +1370,14 @@ fn tmark_add(fl: &TFlow, seq0: u32, now: u64) {
 /// Expired marks are freed; so is a mark whose flow sends a sequence number outside `TM_SPAN` (a new connection on
 /// the same addresses and port).
 fn tmark_hit(fl: &TFlow, seq: u32, now: u64) -> bool {
-    let t = unsafe { &mut *core::ptr::addr_of_mut!(TMARKS) };
+    let t = tm_tab(fl.rx);
     let mut hit = false;
     for m in t.iter_mut().filter(|m| m.used) {
         let same = m.fl == *fl;
         if now.wrapping_sub(m.t) > secs(TM_S) || (same && seq.wrapping_sub(m.seq0) >= TM_SPAN) {
             m.used = false;
-            unsafe { TM_OPEN = TM_OPEN.saturating_sub(1) };
+            let open = tm_open(fl.rx);
+            *open = open.saturating_sub(1);
         } else if same {
             m.t = now;
             hit = true;
@@ -1439,7 +1468,7 @@ fn tcp53(s: &Seg, now: u64) -> Dec {
     if flags & 0x12 == 0x02 && !s.v6 {
         crate::dnswatch::tcp_syn(s.client); // audit E7: TCP/53 connections, events only (IPv6: `packet6` did)
     }
-    let fl = TFlow { client: s.client, src6: s.src6, dst: s.dst, sport: sport as u16 };
+    let fl = TFlow { client: s.client, src6: s.src6, dst: s.dst, sport: sport as u16, rx: false };
     // a new connection on this port: what was kept for the old one is given up (before the empty-payload return)
     if flags & 0x12 == 0x02 && unsafe { TJ_OPEN } > 0 {
         tjoin_drop(&fl);
@@ -1498,6 +1527,9 @@ fn tcp53(s: &Seg, now: u64) -> Dec {
 /// If its answer chain CNAMEs into a blocked name (and the queried name itself is not allowed by a rule
 /// or the floor), it is rewritten in place to NXDOMAIN. Returns the (possibly shorter) frame length.
 pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
+    if buf.get(23) == Some(&6) {
+        return reply_tcp4(buf, len, now); // DNS over TCP: reset, never rewritten (see `tcp53_reply`)
+    }
     let f = &buf[..len.min(buf.len())];
     if f.len() < 42 + 12 || f[12..14] != [0x08, 0x00] || f[14] != 0x45 || f[23] != 17 {
         return len;
@@ -1570,11 +1602,238 @@ fn reply_blocked(dns: &[u8], client: u32, now: u64) -> Option<usize> {
     Some(qend)
 }
 
+// ---- DNS over TCP replies: the CNAME check (operator 2026-12-26) ----------------------------------------------
+//
+// A reply on a TCP connection (source port 53, to a LAN client) gets the check a UDP reply gets (`reply_blocked`:
+// the same exemptions: a paused client, a queried name on the floor or under an allow rule; the same log entry,
+// `blocked-cname`). Every whole length-prefixed message in a segment is judged from the segment itself, whatever
+// its length. A message cut over segments is joined in `RJOINS` with the query reader's helpers and rules (in-order
+// bytes only, a repeated segment changes nothing, an overlapping one gives only its new bytes, `TJ_PER_SRC` parts per
+// client, `TJ_S` seconds, wrapping sequence compares); a message that has only its 2-byte length in an earlier
+// segment is still judged from the segment. Otherwise at most `TJ_CAP` bytes of it are kept: a longer cut message is
+// not checked (`tcp_reply_unchecked`), its length is still followed to find the next one.
+// Both callers hand over frames only after the NAT (IPv4) or the IPv6 flow table matched a connection a LAN client
+// opened, so a host outside cannot fill the tables with segments of its own making.
+// On a blocked CNAME the stream is not rewritten and no byte of it is changed. The segment that completes the
+// message is not delivered; in its place the client gets a TCP RST from the resolver's address and port with that
+// segment's sequence number (the one the client expects next when it has every earlier byte; RFC 9293 3.10.7.4), so
+// its resolver library fails at once and does not wait for a timeout. The flow is marked (`RMARKS`, `TM_S` seconds
+// after the last hit, `TM_SPAN` sequence numbers from the message's first segment): each later data segment of it
+// from the resolver, a retransmission above all, is replaced by a RST with its own sequence number in the same way.
+// That also resets a client that did not accept the first RST (it was missing an earlier segment). Segments without
+// data pass. The resolver is not reset: it retransmits until it gives up or the client's stack answers with a RST.
+// What still passes:
+//  - bytes delivered before the CNAME was seen cannot be taken back: the earlier messages of the connection, and
+//    the first part of the blocked message itself (the client holds an unfinished message, then the RST);
+//  - a SYN-ACK that itself carried the blocked reply is not delivered, but the client is not reset by it: a RST
+//    without ACK is not accepted while the client waits for the SYN-ACK (SYN-SENT);
+//  - padding: a zone can pad its answer so that the TCP reply is longer than one segment and than the `TJ_CAP`
+//    bytes a part keeps. The CNAME then passes, counted only. Walking the records that are in the first segment
+//    (a prefix walk) would close most of this; it is a follow-up, not built;
+//  - a cut message longer than `TJ_CAP` bytes, a part given up (not the next byte, `TJ_S` seconds without a segment,
+//    the slot taken: 8 slots, 4 per client), and the messages after the first `TJ_MSGS` of one segment: all counted
+//    in `tcp_reply_unchecked`;
+//  - a whole message over 1,984 bytes (the parser's input limit) or one the parser refuses: passes uncounted, as a
+//    UDP reply does;
+//  - a flow without a kept part is read from byte 0 of each segment: after a give-up the reader can be in the
+//    middle of a message and take two bytes there for a length (the query reader's residual, same effect);
+//  - a segment wholly behind the next byte (a retransmission) passes unread;
+//  - a reply that names the blocked host's address without a CNAME, and a resolver that works with the client to
+//    hide the chain: the check is against CNAME cloaking by an honest resolver, on UDP too;
+//  - DNS inside TLS, QUIC or HTTPS is not readable here.
+
+/// One message of a reply stream: as `part_feed`, for the reply direction. The 2-byte length, then the message: judged
+/// from the segment when all of it is here and only the length was kept, else from the bytes kept once they are all here.
+fn reply_feed(p: &mut Part, pay: &[u8], o: &mut usize, client: u32, now: u64, b: &mut Budget) -> Fed {
+    for _ in 0..2 {
+        if p.have >= 2 {
+            break;
+        }
+        let Some(&x) = pay.get(*o) else { return Fed::More };
+        if let Some(d) = p.buf.get_mut(p.have as usize) {
+            *d = x;
+        }
+        p.have += 1;
+        *o += 1;
+    }
+    let need = 2 + u16::from_be_bytes([p.buf[0], p.buf[1]]) as usize;
+    let have = (p.have as usize).min(need);
+    let rest = pay.get(*o..).unwrap_or(&[]);
+    let take = rest.len().min(need - have);
+    let whole = have == 2 && take == need - 2;
+    let keep = if whole { 0 } else { take.min(TJ_CAP.saturating_sub(have)) };
+    if let (Some(d), Some(x)) = (p.buf.get_mut(have..have + keep), rest.get(..keep)) {
+        d.copy_from_slice(x);
+    }
+    *o += take;
+    p.have = (have + take) as u32;
+    if have + take < need {
+        if need > TJ_CAP && !p.judged && have + take > 2 {
+            // cut inside the message, and longer than a part keeps: counted now, once; only its length is followed
+            // from here on (with nothing but the length here, the next segment may still bring the message whole)
+            p.judged = true;
+            st().x[X_TCPR_UNCHECKED] += 1;
+        }
+        return Fed::More;
+    }
+    if p.judged {
+        return Fed::Done;
+    }
+    let Some(dns) = (if whole { rest.get(..take) } else { p.buf.get(2..need) }) else {
+        st().x[X_TCPR_UNCHECKED] += 1; // not reachable: a part that is not `judged` has need <= TJ_CAP
+        return Fed::Done;
+    };
+    if b.left == 0 {
+        b.over = true; // `TJ_MSGS` messages of this segment were judged already (each can be a call into the EL0 parser)
+        return Fed::Done;
+    }
+    b.left -= 1;
+    if reply_blocked(dns, client, now).is_some() { Fed::Refuse } else { Fed::Done }
+}
+
+/// One TCP segment from a resolver (`tcp` = its TCP header and data, cut at the IP length; source port 53) on its way
+/// to the client of flow `fl`. Some(k): do not deliver it, reset the client (a blocked CNAME in it, or its flow is
+/// marked) with the segment's sequence number plus `k`. `k` is the number of the segment's first bytes the reader had
+/// taken before (an overlapping segment that continues a kept part): the client holds those bytes already, so the
+/// sequence number it accepts is the reader's next byte, not the segment's first. 0 for every other segment.
+fn tcp53_reply(tcp: &[u8], fl: &TFlow, now: u64) -> Option<u32> {
+    let (Some(&offb), Some(&flags), Some(sq)) = (tcp.get(12), tcp.get(13), tcp.get(4..8)) else { return None };
+    // the resolver's SYN (SYN-ACK): a new connection on this port. What was kept for the old one is given up, and so
+    // is its mark (the query side drops a kept part on the client's SYN in the same way).
+    if flags & 0x02 != 0 && *tj_open(true) > 0 {
+        tjoin_drop(fl);
+    }
+    if flags & 0x02 != 0 && *tm_open(true) > 0 {
+        for m in tm_tab(true).iter_mut().filter(|m| m.used && m.fl == *fl) {
+            m.used = false;
+            let open = tm_open(true);
+            *open = open.saturating_sub(1);
+        }
+    }
+    let doff = ((offb >> 4) as usize) * 4;
+    let pay = tcp.get(doff..).filter(|p| doff >= 20 && !p.is_empty() && flags & 0x04 == 0)?;
+    // data in a SYN segment starts one after its sequence number
+    let seq = u32::from_be_bytes([sq[0], sq[1], sq[2], sq[3]]).wrapping_add((flags & 0x02 != 0) as u32);
+    if *tm_open(true) > 0 && tmark_hit(fl, seq, now) {
+        st().x[X_TCPR_MARK] += 1;
+        return Some(0);
+    }
+    let (old, kept) = if *tj_open(true) > 0 { tjoin_take(fl, seq, pay.len(), now) } else { (false, None) };
+    if old {
+        return None; // every byte of it was read before: nothing changes
+    }
+    let (mut part, mark0, mut o) = kept.unwrap_or((PART0, seq, 0));
+    let skipped = o as u32; // fewer than the segment's length (`tjoin_take`)
+    let mut seq0 = mark0;
+    let mut b = Budget { left: TJ_MSGS, over: false };
+    // every message takes at least its 2-byte length, so this bound is never the reason the walk ends
+    for _ in 0..pay.len() / 2 + 2 {
+        if o >= pay.len() {
+            break;
+        }
+        match reply_feed(&mut part, pay, &mut o, fl.client, now, &mut b) {
+            Fed::More => break,
+            Fed::Done => {
+                part = PART0;
+                seq0 = seq;
+            }
+            Fed::Refuse => {
+                // from the first segment this one continues, so a retransmission of any of them is caught
+                tmark_add(fl, mark0, now);
+                st().x[X_TCPR_REFUSED] += 1;
+                return Some(skipped);
+            }
+        }
+    }
+    if b.over {
+        st().x[X_TCPR_UNCHECKED] += 1;
+    }
+    if part.have > 0 {
+        tjoin_put(fl, seq0, seq.wrapping_add(pay.len() as u32), &part, now);
+    }
+    None
+}
+
+/// Turn the TCP segment at `t` (its first 20 bytes) into a bare RST with the segment's sequence number plus `add`
+/// (and one more when it carried SYN), no ACK, no options, window 0. The caller cuts the packet after these 20 bytes
+/// and sets the checksum.
+fn rst_header(t: &mut [u8], add: u32) {
+    let Some(t) = t.get_mut(..20) else { return };
+    let q = u32::from_be_bytes([t[4], t[5], t[6], t[7]]).wrapping_add(add).wrapping_add((t[13] & 0x02 != 0) as u32);
+    t[4..8].copy_from_slice(&q.to_be_bytes());
+    t[8..12].fill(0);
+    t[12] = 5 << 4;
+    t[13] = 0x04;
+    t[14..20].fill(0);
+}
+
+/// `on_reply_frame` for TCP: an un-NATed Ethernet/IPv4 frame for a LAN client. A segment from port 53 goes through
+/// `tcp53_reply`; a refused one becomes the RST described there (same addresses and ports, IP length cut to the
+/// headers, both checksums set) and its length is returned. Anything else, fragments included, is returned as it is.
+fn reply_tcp4(buf: &mut [u8], len: usize, now: u64) -> usize {
+    let Some(f) = buf.get(..len) else { return len };
+    if f.get(12..14) != Some(&[0x08, 0x00][..]) || f.get(23) != Some(&6) {
+        return len;
+    }
+    let (Some(&vihl), Some(tot), Some(frag)) = (f.get(14), rd16(f, 16), rd16(f, 20)) else { return len };
+    let ihl = ((vihl & 0x0f) as usize) * 4;
+    if vihl >> 4 != 4 || ihl < 20 || frag & 0x3fff != 0 || tot < ihl + 20 {
+        return len;
+    }
+    let l4 = 14 + ihl;
+    let (Some(ad), Some(tcp)) = (f.get(26..34), f.get(l4..14 + tot)) else { return len };
+    let (Some(53), Some(cport)) = (rd16(tcp, 0), rd16(tcp, 2)) else { return len };
+    let mut dst = [0u8; 16];
+    dst[12..16].copy_from_slice(&ad[..4]);
+    let fl = TFlow { client: u32::from_be_bytes([ad[4], ad[5], ad[6], ad[7]]), src6: [0; 16], dst, sport: cport as u16, rx: true };
+    let Some(add) = tcp53_reply(tcp, &fl, now) else { return len };
+    // l4 + 20 <= 14 + tot <= len was checked above, so the three `else` arms below are never taken
+    let Some(fr) = buf.get_mut(..l4 + 20) else { return len };
+    fr[16..18].copy_from_slice(&((ihl + 20) as u16).to_be_bytes());
+    fr[24..26].fill(0);
+    let c = csum(&fr[14..l4], 0);
+    fr[24..26].copy_from_slice(&c.to_be_bytes());
+    rst_header(&mut fr[l4..], add);
+    let mut ps = 6u32 + 20;
+    for k in (26..34).step_by(2) {
+        ps += u16::from_be_bytes([fr[k], fr[k + 1]]) as u32;
+    }
+    let c = csum(&fr[l4..], ps);
+    fr[l4 + 16..l4 + 18].copy_from_slice(&c.to_be_bytes());
+    l4 + 20
+}
+
+/// The IPv6 twin (`f` = Ethernet/IPv6, the TCP header at byte 54: the router delivers no extension headers here).
+fn reply_tcp6(buf: &mut [u8], len: usize, client: u32, now: u64) -> usize {
+    let Some(f) = buf.get(..len) else { return len };
+    if f.get(12..14) != Some(&[0x86, 0xdd][..]) || f.get(14).map(|b| b >> 4) != Some(6) || f.get(20) != Some(&6) {
+        return len;
+    }
+    let Some(plen) = rd16(f, 18).filter(|&p| p >= 20) else { return len };
+    let (Some(rs), Some(cl), Some(tcp)) = (f.get(22..38), f.get(38..54), f.get(54..54 + plen)) else { return len };
+    let (Some(53), Some(cport)) = (rd16(tcp, 0), rd16(tcp, 2)) else { return len };
+    let (mut src6, mut dst) = ([0u8; 16], [0u8; 16]);
+    src6.copy_from_slice(cl);
+    dst.copy_from_slice(rs);
+    let fl = TFlow { client, src6, dst, sport: cport as u16, rx: true };
+    let Some(add) = tcp53_reply(tcp, &fl, now) else { return len };
+    // 74 <= 54 + plen <= len was checked above, so this `else` arm is never taken
+    let Some(fr) = buf.get_mut(..74) else { return len };
+    fr[18..20].copy_from_slice(&20u16.to_be_bytes());
+    rst_header(&mut fr[54..], add);
+    let c = hal::ip6::l4_csum(&dst, &src6, 6, &fr[54..74]);
+    fr[70..72].copy_from_slice(&c.to_be_bytes());
+    74
+}
+
 /// F-14: a DNS reply on its way back to a client over IPv6 (`buf[..len]` = the Ethernet/IPv6/UDP frame the router
 /// is about to deliver, source port 53; `client` = the device's attribution). The check is `reply_blocked`, the one
 /// IPv4 uses; a reply that CNAMEs into a blocked name is rewritten in place to NXDOMAIN, with the UDP checksum
 /// recomputed. Returns the (possibly shorter) frame length.
 pub fn on_reply_frame6(buf: &mut [u8], len: usize, client: u32, now: u64) -> usize {
+    if buf.get(20) == Some(&6) {
+        return reply_tcp6(buf, len, client, now); // DNS over TCP: reset, never rewritten (see `tcp53_reply`)
+    }
     let Some(f) = buf.get(..len) else { return len };
     if f.get(12..14) != Some(&[0x86, 0xdd][..]) || f.get(14).map(|b| b >> 4) != Some(6) || f.get(20) != Some(&17) || f.get(54..56) != Some(&[0, 53][..]) {
         return len;
@@ -1670,7 +1929,12 @@ const X_V6_CNAME: usize = 4;
 const X_TCP_JOINED: usize = 5;
 const X_TCP_UNCHECKED: usize = 6;
 const X_TCP_MARK: usize = 7;
-const NX: usize = 8;
+/// DNS over TCP replies: messages refused for a CNAME into a blocked name (the client was reset); not checked (see
+/// `tcp53_reply`); later data segments of a refused flow replaced by a RST.
+const X_TCPR_REFUSED: usize = 8;
+const X_TCPR_UNCHECKED: usize = 9;
+const X_TCPR_MARK: usize = 10;
+const NX: usize = 11;
 // All-zero initializer (ENTZ, not ENT0's cat = CAT_NONE) keeps ST in .bss: ring rows are read only
 // after push() wrote them and last_blocked.cat is never read (image budget, ~27 KB).
 const ENTZ: Ent = Ent { cat: 0, ..ENT0 };
@@ -1705,6 +1969,11 @@ pub fn reset_stats() {
 pub const QTYPE_TLS_SNI: u16 = 443;
 pub fn record_tls_block(client: u32, name: &[u8]) {
     record(crate::clock::ticks(), client, QTYPE_TLS_SNI, name, Verdict::Blocked);
+}
+/// A TLS connection to a known DoH resolver name was refused under `encrypted_dns=block` (`ja4::record`): logged
+/// `doh-blocked` with qtype 443, so the entry reads as a resolver refused on TLS and not as a blocked site.
+pub fn record_tls_doh(client: u32, name: &[u8]) {
+    record(crate::clock::ticks(), client, QTYPE_TLS_SNI, name, Verdict::DohBlocked);
 }
 
 fn record(t: u64, client: u32, qtype: u16, name: &[u8], v: Verdict) {
@@ -1797,9 +2066,10 @@ pub fn frag_query() -> u64 {
 
 /// The per-transport counters for the status line, in this order: DoQ packets refused, DoQ packets passed
 /// (`encrypted_dns=allow`), IPv6 queries answered by the AP, IPv6 packets refused, IPv6 replies rewritten (CNAME),
-/// TCP questions judged from more than one segment, TCP parts given up unchecked, TCP segments refused by a mark.
+/// TCP questions judged from more than one segment, TCP parts given up unchecked, TCP segments refused by a mark,
+/// TCP replies refused (blocked CNAME), TCP replies not checked, TCP reply segments reset by a mark.
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
-pub fn transport_counters() -> [u64; 8] {
+pub fn transport_counters() -> [u64; NX] {
     st().x
 }
 
@@ -1956,6 +2226,114 @@ fn test_tcp53(pay: &[u8], sport: u16, seq: u32, out: &mut [u8]) -> usize {
     out[47] = 0x18;
     out[54..n].copy_from_slice(pay);
     n
+}
+
+/// Test helper: a TCP segment resolver 1.1.1.1:53 -> client 10.99.0.10:`cport` carrying `pay` at sequence number
+/// `seq` (PSH|ACK), as the client's leg sees it after un-NAT.
+fn test_tcp53_reply(pay: &[u8], cport: u16, seq: u32, out: &mut [u8]) -> usize {
+    let n = test_tcp53(pay, cport, seq, out);
+    out[..12].copy_from_slice(&[0xaa, 0xbb, 0xcc, 0, 0, 0x10, 2, 0, 0, 0, 0, 1]);
+    out[26..34].copy_from_slice(&[1, 1, 1, 1, 10, 99, 0, 10]);
+    out[34..36].copy_from_slice(&53u16.to_be_bytes());
+    out[36..38].copy_from_slice(&cport.to_be_bytes());
+    n
+}
+
+/// A bare RST from 1.1.1.1:53 to 10.99.0.10 with sequence number `seq`: 54 bytes, lengths and both checksums right.
+fn rst4_ok(r: &[u8], seq: u32) -> bool {
+    if r.len() != 54 {
+        return false;
+    }
+    let mut ps = 6u32 + 20;
+    for k in (26..34).step_by(2) {
+        ps += u16::from_be_bytes([r[k], r[k + 1]]) as u32;
+    }
+    r[16..18] == [0, 40] && csum(&r[14..34], 0) == 0 && csum(&r[34..54], ps) == 0 && r[26..34] == [1, 1, 1, 1, 10, 99, 0, 10]
+        && r[34..36] == [0, 53] && r[38..42] == seq.to_be_bytes() && r[46] == 0x50 && r[47] == 0x04
+}
+
+/// The `[P-shield]` rows for the CNAME check on DNS-over-TCP replies (the test lists are loaded by the caller), in
+/// the order they are printed: a whole reply with a blocked CNAME is reset; a clean reply passes; a reply cut over two
+/// segments is reset; a second message in one segment is judged; a segment sent again keeps the reader in step (and
+/// the marked flow's retransmission is reset, a bare ACK passes); a long cut reply is counted as not checked and
+/// passes; the IPv6 twin; a segment from another source port is not touched; an overlapping segment that completes a
+/// blocked reply is reset with the reader's next byte as the sequence number, and the resolver's SYN-ACK clears the mark.
+fn reply_tcp_selftest(t1: u64) -> [bool; 9] {
+    reset_flows();
+    let (mut r, mut sg, mut s6) = ([0u8; 600], [0u8; 900], [0u8; 900]);
+    // B = a reply that CNAMEs into a blocked name, C = a clean one, each behind its 2-byte length
+    let (mut bs, mut cs) = ([0u8; 300], [0u8; 300]);
+    let rn = test_cname_reply(b"shop.example.com", b"tracker.cdn.example", &mut r);
+    let b = 2 + rn - 42;
+    bs[..2].copy_from_slice(&((rn - 42) as u16).to_be_bytes());
+    bs[2..b].copy_from_slice(&r[42..rn]);
+    let rn = test_cname_reply(b"shop.example.com", b"cdn.good.example", &mut r);
+    let c = 2 + rn - 42;
+    cs[..2].copy_from_slice(&((rn - 42) as u16).to_be_bytes());
+    cs[2..c].copy_from_slice(&r[42..rn]);
+    let (open, marks) = (|| *tj_open(true), || *tm_open(true));
+    // (delivered unchanged in length, replaced by a valid RST with the segment's sequence number)
+    let mut feed = |pay: &[u8], sport: u16, cport: u16, seq: u32| {
+        let n = test_tcp53_reply(pay, cport, seq, &mut sg);
+        sg[34..36].copy_from_slice(&sport.to_be_bytes());
+        let k = on_reply_frame(&mut sg, n, t1);
+        (k == n, sg.get(..k).is_some_and(|f| rst4_ok(f, seq)))
+    };
+    let (x0, cn0) = (transport_counters(), counter(Verdict::BlockedCname));
+    let (p, rst) = feed(&bs[..b], 53, 42100, 1000);
+    let whole = !p && rst && transport_counters()[X_TCPR_REFUSED] == x0[X_TCPR_REFUSED] + 1 && counter(Verdict::BlockedCname) == cn0 + 1 && marks() == 1 && open() == 0;
+    let (p, _) = feed(&cs[..c], 53, 42101, 1000);
+    let clean = p && transport_counters()[X_TCPR_REFUSED] == x0[X_TCPR_REFUSED] + 1 && open() == 0;
+    let (p1, _) = feed(&bs[..20], 53, 42102, 500);
+    let waits = p1 && open() == 1;
+    let (p2, rst) = feed(&bs[20..b], 53, 42102, 520);
+    let split = waits && !p2 && rst && open() == 0 && marks() == 2;
+    let mut two = [0u8; 600];
+    two[..c].copy_from_slice(&cs[..c]);
+    two[c..c + b].copy_from_slice(&bs[..b]);
+    let (p, rst) = feed(&two[..c + b], 53, 42103, 7000);
+    let second = !p && rst;
+    let (g1, _) = feed(&bs[..20], 53, 42104, 100);
+    let (g2, _) = feed(&bs[..20], 53, 42104, 100);
+    let kept = open() == 1;
+    let (g3, rst) = feed(&bs[20..b], 53, 42104, 120);
+    let xm = transport_counters();
+    let (g4, rst2) = feed(&bs[20..b], 53, 42104, 120);
+    let (g5, _) = feed(&[], 53, 42104, 120);
+    let again = g1 && g2 && kept && !g3 && rst && !g4 && rst2 && g5 && transport_counters()[X_TCPR_MARK] == xm[X_TCPR_MARK] + 1;
+    // the blocked reply made 600 bytes long (padding behind its records) and cut at 300: longer than a part keeps
+    two[..b].copy_from_slice(&bs[..b]);
+    two[b..].fill(0);
+    two[..2].copy_from_slice(&598u16.to_be_bytes());
+    let xl = transport_counters();
+    let (l1, _) = feed(&two[..300], 53, 42105, 100);
+    let (l2, _) = feed(&two[300..600], 53, 42105, 400);
+    let long = l1 && l2 && open() == 0 && transport_counters()[X_TCPR_UNCHECKED] == xl[X_TCPR_UNCHECKED] + 1 && transport_counters()[X_TCPR_REFUSED] == xl[X_TCPR_REFUSED];
+    let xo = transport_counters();
+    let (p, _) = feed(&bs[..b], 5353, 42106, 1000);
+    let other = p && transport_counters() == xo;
+    let n = test_tcp53_reply(&bs[..b], 42107, 3000, &mut sg);
+    let n6 = test_v6_of(&sg[..n], &mut s6);
+    let k6 = on_reply_frame6(&mut s6, n6, 0x0a63_000a, t1);
+    let (mut a6, mut d6) = ([0u8; 16], [0u8; 16]);
+    a6.copy_from_slice(&s6[22..38]);
+    d6.copy_from_slice(&s6[38..54]);
+    let v6 = k6 == 74 && k6 < n6 && s6[18..20] == [0, 20] && s6[54..56] == [0, 53] && s6[58..62] == 3000u32.to_be_bytes() && s6[66] == 0x50 && s6[67] == 0x04
+        && hal::ip6::l4_csum(&a6, &d6, 6, &s6[54..74]) == 0 && transport_counters()[X_TCPR_REFUSED] == xo[X_TCPR_REFUSED] + 1;
+    // the second segment repeats 10 bytes the reader has and completes the blocked reply: the RST carries the
+    // reader's next byte (100 + 20), the sequence number the client expects, not the segment's own (110)
+    let n = test_tcp53_reply(&bs[..20], 42108, 100, &mut sg);
+    let o1 = on_reply_frame(&mut sg, n, t1) == n;
+    let n = test_tcp53_reply(&bs[10..b], 42108, 110, &mut sg);
+    let k = on_reply_frame(&mut sg, n, t1);
+    let straddle = o1 && k < n && sg.get(..k).is_some_and(|f| rst4_ok(f, 120));
+    // the resolver's SYN-ACK on a marked flow clears the mark (a new connection on the client's port)
+    let m1 = marks();
+    let n = test_tcp53_reply(&[], 42108, 9, &mut sg);
+    sg[47] = 0x12;
+    let syn_clears = on_reply_frame(&mut sg, n, t1) == n && m1 > 0 && marks() == m1 - 1;
+    reset_flows();
+    [whole, clean, split, second, again, long, v6, other, straddle && syn_clears]
 }
 
 /// An Ethernet/IPv6/UDP frame whose lengths agree and whose UDP checksum verifies.
@@ -2348,6 +2726,9 @@ pub fn selftest() -> bool {
     let tcp_syn_split = !r1 && !r2 && !r3 && r4;
     let transports = tcp_old && tcp_syn_whole && tcp_syn_split && doq_refused && doq_rotate && dw_once && tcp_again && tcp_straddle && tcp_msgs && doq_allowed && doq_other && doq6 && v6_nx && v6_trunc && off6 && v6_ddr && v6_pass && v6_other && v6_tcp && v6_cname && v6_cname_clean
         && tcp_pipe && tcp_pipe_ok && tcp_split && tcp_mark && tcp_split_ok && tcp_split_pipe && tcp_ooo && tcp_cap && tcp_split6 && tcp_late;
+    // operator 2026-12-26: the CNAME check on DNS-over-TCP replies
+    let rt = reply_tcp_selftest(t2);
+    let transports = transports && rt.iter().all(|&ok| ok);
     // stats: top-K (space-saving), per-client, ring
     reset_stats();
     for i in 0..40u32 {
@@ -2424,11 +2805,12 @@ pub fn selftest() -> bool {
     let empty = decide(b"ads.tracker.example") == Allowed && decide(b"_dns.resolver.arpa") == Ddr;
     let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty && frag_drop && frag_off && frag_other && frag_whole && transports;
     arch_aarch64::_print(format_args!(
-        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={} | F-10 fragmented UDP/53 query: first fragment dropped+counted={} Shield-off device passes={} other UDP port passes={} unfragmented answered as before={} | DoQ udp/853: refused + counted, one log entry per 10 s, ICMP error={} passed + reported under encrypted_dns=allow={} other UDP port untouched={} IPv6 twin refused (ICMPv6)={} | F-14 IPv6: blocked name NXDOMAIN+EDE15 with UDP checksum={} every truncation safe={} Shield-off device passes={} DDR NODATA={} allowed name passes={} other UDP port untouched={} TCP/53 blocked name + DoT refused={} CNAME cloak rewritten={} clean CNAME untouched={} | F-10 TCP/53: blocked name pipelined behind an allowed one refused={} two allowed pipelined pass={} cut after the length joined + refused={} retransmission refused by the mark, bare ACK and other flow pass={} allowed name cut in two passes={} cut then pipelined, cut inside the length refused={} not the next byte: given up + counted, passes={} at most 4 kept parts per source={} IPv6 twin joined + refused={} late second segment: given up + counted={} | review 2026-12-26: DoQ to another destination inside 10 s not logged again={} IPv6 UDP query + SYN not counted twice for rules 146-148={} a segment sent again keeps the reader in step={} overlapping segment: only new bytes read={} 16 questions judged per segment, the 17th passes + counted={} whole blocked query behind a kept part read alone + refused={} SYN gives the old part up, new connection's query refused={} the same in two segments={}\n",
+        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={} | F-10 fragmented UDP/53 query: first fragment dropped+counted={} Shield-off device passes={} other UDP port passes={} unfragmented answered as before={} | DoQ udp/853: refused + counted, one log entry per 10 s, ICMP error={} passed + reported under encrypted_dns=allow={} other UDP port untouched={} IPv6 twin refused (ICMPv6)={} | F-14 IPv6: blocked name NXDOMAIN+EDE15 with UDP checksum={} every truncation safe={} Shield-off device passes={} DDR NODATA={} allowed name passes={} other UDP port untouched={} TCP/53 blocked name + DoT refused={} CNAME cloak rewritten={} clean CNAME untouched={} | F-10 TCP/53: blocked name pipelined behind an allowed one refused={} two allowed pipelined pass={} cut after the length joined + refused={} retransmission refused by the mark, bare ACK and other flow pass={} allowed name cut in two passes={} cut then pipelined, cut inside the length refused={} not the next byte: given up + counted, passes={} at most 4 kept parts per source={} IPv6 twin joined + refused={} late second segment: given up + counted={} | review 2026-12-26: DoQ to another destination inside 10 s not logged again={} IPv6 UDP query + SYN not counted twice for rules 146-148={} a segment sent again keeps the reader in step={} overlapping segment: only new bytes read={} 16 questions judged per segment, the 17th passes + counted={} whole blocked query behind a kept part read alone + refused={} SYN gives the old part up, new connection's query refused={} the same in two segments={} | TCP/53 replies (2026-12-26): blocked CNAME: client reset (RST with the segment's sequence number, checksums right), flow marked={} clean reply passes={} reply cut over two segments joined + reset={} second message in one segment judged={} a segment sent again keeps the reader in step, marked retransmission reset, bare ACK passes={} long cut reply passes + counted not checked={} IPv6 twin reset={} other source port untouched={} overlapping completing segment: RST at the reader's next byte, resolver SYN-ACK clears the mark={}\n",
         if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty, frag_drop, frag_off, frag_other, frag_whole,
         doq_refused, doq_allowed, doq_other, doq6, v6_nx, v6_trunc, off6, v6_ddr, v6_pass, v6_other, v6_tcp, v6_cname, v6_cname_clean,
         tcp_pipe, tcp_pipe_ok, tcp_split, tcp_mark, tcp_split_ok, tcp_split_pipe, tcp_ooo, tcp_cap, tcp_split6, tcp_late,
-        doq_rotate, dw_once, tcp_again, tcp_straddle, tcp_msgs, tcp_old, tcp_syn_whole, tcp_syn_split
+        doq_rotate, dw_once, tcp_again, tcp_straddle, tcp_msgs, tcp_old, tcp_syn_whole, tcp_syn_split,
+        rt[0], rt[1], rt[2], rt[3], rt[4], rt[5], rt[6], rt[7], rt[8]
     ));
     pass_all
 }
