@@ -1,0 +1,28 @@
+From 4c26db900772ad58b709a952126d2d962d2dda5e Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:06:59 +0000
+Subject: [PATCH] factory(cleanup): issue #2927
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ docs/architecture/driver-strategy.md | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/docs/architecture/driver-strategy.md b/docs/architecture/driver-strategy.md
+index 86beda57e..04d02743c 100644
+--- a/docs/architecture/driver-strategy.md
++++ b/docs/architecture/driver-strategy.md
+@@ -2,8 +2,8 @@
+ 
+ > 🛑 **Historical — Linux tier (ADR 0047).** This document describes the bootc/Debian/OVS/nftables/systemd
+ > Linux tier, which ADR [0047](../adr/0047-heqk-everywhere-on-device-mission-control.md) (2026-10-09) replaced
+-> with heqk on every platform. It is kept as a dated record; the code it names now lives under
+-> `legacy/linux-tier/` (path map: [`docs/PATHS.md`](../PATHS.md)). Current status:
++> with heqk on every platform. It is kept as a dated record; the code it names lived under
++> `legacy/linux-tier/` (since removed from the repository; path map: [`docs/PATHS.md`](../PATHS.md)). Current status:
+ > [`heqk-parity-gaps.md`](../design/heqk-parity-gaps.md).
+ 
+ **The constraint (operator, validated):** the OS ships as **one signed, immutable
+-- 
+2.56.1
+
