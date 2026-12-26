@@ -2,7 +2,7 @@
   "schema": "heqk-rpi4-findings/1",
   "assessment": "heqk-rpi4",
   "commit": "8aa47b83f4fbbe1812d77be42665b62bdc4f35dd",
-  "updated": "2026-12-24",
+  "updated": "2026-12-26",
   "findings": [
     {
       "id": "HQ-RPI4-F01",
@@ -281,7 +281,7 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Operator agreed 2026-12-26 (in the assessment session): (a) drop UDP/53 first fragments from Shield-on devices, counted; (b) serve TCP/53 on the AP first (also fixes O-1); refusing TCP/53 to other hosts deferred. Awaiting the operator's confirmation in the kernel session before code",
+      "status": "Operator decision confirmed in the kernel session 2026-12-26. Fix written, in the gate queue, not merged. Covers: first fragments of UDP/53 from Shield-on devices dropped and counted (frag_query); TCP/53 to the AP forwarded to the upstream resolver like UDP (closes O-1). NOT covered, still open: TCP/53 queries split after the length prefix or pipelined in one segment, to the AP or any resolver; refusing TCP/53 to other hosts is deferred by the operator. Read-only review 2026-12-26: also, the CNAME check on replies (on_reply_frame) reads UDP only, so an answer fetched over TCP is not checked",
       "metal_verification": "AC-5 2026-12-25: NOT TESTED on metal (no list, no scapy)"
     },
     {
@@ -353,6 +353,33 @@
       "remediation": "Verifiers (enrollment responder, Mission Control attestation view, control plane) treat ak_hw_bound=0 or the known software AK public key as 'not attested' and never pin it. Preferably stop embedding a shared private key: on blank OTP, sign with a per-boot random key and label it unattested, so a third party cannot forge quotes offline. Show 'attestation: none (OTP not provisioned)' in the UI.",
       "regression_test": "A verifier test that a quote under the software AK public key is classified unattested; a host test that no HBoot build without otp-provision embeds a private AK.",
       "status": "Accepted as Low by the kernel session; HBoot change, waits for the operator with F-02"
+    },
+    {
+      "id": "HQ-RPI4-F14",
+      "title": "Shield does not cover DNS over IPv6: queries to an IPv6 resolver are neither filtered nor refused",
+      "class": "confirmed_vulnerability_source",
+      "severity": "Medium",
+      "confidence": "Confirmed (source); not run on QEMU or metal",
+      "component": "apcore::client6 (IPv6 forward path) + Shield",
+      "locations": [
+        "os/kernel/kernel/src/apcore.rs (client6: no call to shield::on_client_frame; its only datapath call is in forward4, apcore.rs:399)",
+        "os/kernel/kernel/src/shield.rs (on_client_frame passes every non-IPv4 frame; on_reply_frame reads IPv4/UDP only)",
+        "docs/adr/0052-shield-v2-dns-protection-on-heqk.md D1 (every client DNS query goes through Shield; for IPv6 only the RA's resolver option is withheld)"
+      ],
+      "impact": "A Shield-on device that uses an IPv6 resolver address resolves blocked names with ordinary queries over UDP/53 or TCP/53, no crafting needed; DNS over TLS (TCP/853) over IPv6 is not refused under encrypted_dns=block either. Nothing appears in the Shield query log. Partial backstops: rule 119 and the DNS volume detectors observe IPv6 queries, and rule 126 still refuses a TLS-over-TCP connection to a blocked name over IPv6 when it can read the SNI.",
+      "preconditions": "The WAN provides IPv6 and the device has an IPv6 resolver configured or hard-coded. The AP itself does not advertise one.",
+      "reproduction": "Source trace. Proposed QEMU row: the same blocked name asked over IPv4 (refused) and over IPv6 through client6 (forwarded today).",
+      "evidence": [
+        "source reading at 1da8c0432 (origin/main code), 2026-12-26; also reported independently by the kernel session"
+      ],
+      "expected": "ADR 0052 D1: a client DNS query to any resolver is policy-checked, whatever the IP version.",
+      "observed": "IPv6 DNS is forwarded without a Shield decision or log entry.",
+      "remediation": "Judge UDP/53 and TCP/53 in client6 with the same per-device decision and answer blocked names in IPv6; refuse TCP/853 as on IPv4; check IPv6 replies for blocked CNAMEs. Refusing all IPv6 DNS instead is simpler but would leave IPv6-only devices without DNS. This changes enforcement, so it is the operator's decision.",
+      "regression_test": "Self-test through client6: blocked name over UDP and TCP refused, allowed name forwarded, Shield-off device untouched, TCP/853 refused under encrypted_dns=block, each logged.",
+      "priority": "P1",
+      "reported_to_kernel_session": "2026-12-26 (raised by both sessions)",
+      "status": "Open: waiting for the operator's decision",
+      "metal_verification": "Not tested"
     }
   ],
   "open_hypotheses_reported": [
@@ -383,7 +410,7 @@
         "sa03-h10-model.txt",
         "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
       ],
-      "status": "Fix in progress by the kernel session (bounded ClientHello reassembly, 8 x 2 KiB, 2 s, counters; ships as a draft with the payload comparison); /api/tls sni_cut to ride with it"
+      "status": "Fix written by the kernel session, in the gate queue, not merged: 8 joins x 2 KiB, 2 s, at most 4 per source, LAN sources only; a joined hello to a blocked name is refused like a single-segment one (operator decision given in the kernel session 2026-12-26), with a 32-entry mark table so retransmissions stay refused. Read-only review 2026-12-26: seven remarks, six applied, one (bench-only) deferred. Not covered by design: out-of-order segments, hellos over 2 KiB or split over several TLS records. /api/tls sni_cut rides with it"
     },
     {
       "id": "HQ-RPI4-H07b",
