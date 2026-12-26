@@ -28,10 +28,24 @@ fn the_three_domains_give_three_sums_for_the_same_bytes() {
 fn a_root_keeps_its_map_and_dead_list_and_suite() {
     let id = Identity { volume: [1; 16], primary: [2; 16], mirrors: 9 };
     let p = |a: u64| Ptr { a, b: a + 1, sum: [a as u8; 16] };
-    let r = Root { generation: 17, tree: p(30), blocks: 4096, id, map: p(40), dead: p(50), dead_whole: true, sweep: 3 };
+    let counts = hpsf::root::Counts { on: true, newest: 7, since: 5, restored_at: 11 };
+    let r = Root { generation: 17, tree: p(30), blocks: 4096, id, map: p(40), dead: p(50), dead_whole: true, sweep: 3, counts };
     let mut b = [0u8; BLOCK];
-    r.encode(&mut b);
+    // The numbers of the count ride in the root: six bytes for each namespace from 1.
+    let (mut live, mut held) = ([0u64; 256], [0u64; 256]);
+    (live[1], live[255], held[1], held[255]) = (3, (1 << 48) - 1, 5, 1 << 40);
+    r.encode(&mut b, Some((&live, &held)));
     assert_eq!(Root::decode(&b), Some(r));
+    let (mut l, mut h) = ([9u64; 256], [9u64; 256]);
+    Root::numbers(&b, &mut l, &mut h);
+    assert_eq!((l, h), (live, held));
+    // A root that is not counted carries no number, whatever it is given.
+    let off = Root { counts: Default::default(), ..r };
+    off.encode(&mut b, Some((&live, &held)));
+    assert_eq!(Root::decode(&b), Some(off));
+    Root::numbers(&b, &mut l, &mut h);
+    assert_eq!((l, h), ([0; 256], [0; 256]));
+    r.encode(&mut b, Some((&live, &held)));
     assert_eq!(SUITE, 1);
     // One bit changed anywhere before the sum: not a root.
     for at in [0usize, 8, 100, 140, 200] {

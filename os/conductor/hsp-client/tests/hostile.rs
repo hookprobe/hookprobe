@@ -49,6 +49,7 @@ fn node() -> Node {
     let bitmap = Box::leak(vec![0u64; hpsf::Space::words(blocks as u64)].into_boxed_slice());
     let block = Box::leak(Box::new([0u8; BLOCK]));
     let mut fs = Fs::mount(d, bitmap, block).unwrap();
+    fs.keep_use(Box::leak(Box::new(hpsf::quota::Usage::new())));
     fs.forget_transfers().unwrap();
     let hashes = Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
     Node { fs, core: Core::new([7; 32], hashes), out: vec![0; 1400], data_out: vec![0; WINDOW as usize * BLOCK] }

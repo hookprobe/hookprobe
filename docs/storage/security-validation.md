@@ -96,10 +96,13 @@ an independent review.
   not authenticated.
 - A part of a chunk read in parts is not checked by the node; the client must check the whole chunk.
 - heqk's sealing root key is synthetic until the hardware root exists.
-- **No quota.** A device with the right to write, or a program on it, can fill the volume. With the daily
-  snapshot locked for 30 days the space does not come back by deleting; the owner would have to wait for the
-  locks or restore nothing and format. The node can name the device (`Core::mass_write`), which is an alert and
-  not a bound. A bound needs a stored field for each namespace's use: the operator's decision (ADR 0079).
+- **The quota is built and is not yet in force on a device.** Each namespace's blocks are counted on disk,
+  with what snapshots hold of it, and a namespace past the limit its owner set is refused
+  (`namespace-quota.md`, "As built"; ADR 0079 amendment 2). Three things are still true:
+  - there is no limit until the owner sets one, and no owner command sets one yet outside the tests;
+  - the kernel's storage service does not yet give the engine the memory for the numbers, and without it a
+    volume is not counted and nothing is refused;
+  - a limit bounds one namespace. The limits of all namespaces can add up to more than the volume.
 - No physical power-cut qualification of any drive.
 - No reproducible build or independent review yet.
 

@@ -49,6 +49,7 @@ pub mod msg {
     pub const DELETE_OBJECT: u64 = 0x31;
     pub const VERIFY_OBJECT: u64 = 0x32;
     pub const GET_STORAGE_STATUS: u64 = 0x40;
+    pub const SET_QUOTA: u64 = 0x41;
     pub const CREATE_SNAPSHOT: u64 = 0x50;
     pub const RESTORE_SNAPSHOT: u64 = 0x51;
     pub const LIST_SNAPSHOTS: u64 = 0x52;
@@ -69,6 +70,10 @@ pub mod code {
     /// The node does not know the time, so a locked snapshot stays; the detail is the time it is locked until.
     pub const NO_CLOCK: u64 = 19;
     pub const OUT_OF_ORDER: u64 = 20;
+    /// The namespace would hold more than the limit its owner set, counting what snapshots keep of what it
+    /// deleted or replaced. The detail is the limit, in blocks. Deleting frees room only once no snapshot holds
+    /// what was deleted.
+    pub const QUOTA: u64 = 21;
 }
 
 /// What went wrong.
@@ -204,6 +209,20 @@ impl Client {
     pub fn storage_status(&mut self, out: &mut [u8]) -> Result<(usize, u64), Error> {
         let request = self.number();
         Ok((self.write(out, msg::GET_STORAGE_STATUS, request, &mut |w| w.map(0))?, request))
+    }
+
+    /// Write `SET_QUOTA`: this client's namespace may hold `blocks` blocks of [`BLOCK`] bytes (0: no limit),
+    /// counting what snapshots keep of it. The node takes it from the owner only. A limit below what the namespace
+    /// holds removes nothing: it only refuses what would add. The length, and the request's number for
+    /// [`quota_set`].
+    pub fn set_quota(&mut self, out: &mut [u8], blocks: u64) -> Result<(usize, u64), Error> {
+        let request = self.number();
+        let n = self.write(out, msg::SET_QUOTA, request, &mut |w| {
+            w.map(1);
+            w.uint(0);
+            w.uint(blocks);
+        })?;
+        Ok((n, request))
     }
 
     /// Write `CREATE_SNAPSHOT`: snapshot `number` (0 to 31; the higher numbers are the node's own) of the whole
@@ -396,6 +415,11 @@ pub fn snapshot_restored(answer: &[u8], request: u64) -> Result<u64, Error> {
     accepted(answer, request)?.uint(0).ok_or(Error::Answer)
 }
 
+/// Read the answer to [`Client::set_quota`]: the root generation the limit is in force from.
+pub fn quota_set(answer: &[u8], request: u64) -> Result<u64, Error> {
+    accepted(answer, request)?.uint(0).ok_or(Error::Answer)
+}
+
 /// A page of the volume's snapshots, in the order of their numbers. Iterate it for the snapshots.
 pub struct SnapshotPage<'a> {
     entries: Reader<'a>,
@@ -538,13 +562,21 @@ pub struct Status {
     pub used: u64,
     /// The state of a second copy (0: there is none).
     pub secondary: u64,
+    /// This client's namespace: the blocks its objects take now, and the blocks only snapshots still hold of
+    /// what it deleted or replaced. `None`: the volume does not count them (and enforces no limit). The second
+    /// number is right or too high: the node brings it down when it next walks the volume.
+    pub mine: Option<(u64, u64)>,
+    /// The namespace's limit in blocks (0: none), for the two numbers of `mine` and its unfinished uploads together.
+    pub limit: u64,
 }
 
 /// Read the answer to [`Client::storage_status`].
 pub fn status(answer: &[u8], request: u64) -> Result<Status, Error> {
     let a = accepted(answer, request)?;
     let (Some(root_generation), Some(blocks), Some(used), Some(secondary)) = (a.uint(0), a.uint(1), a.uint(2), a.uint(3)) else { return Err(Error::Answer) };
-    Ok(Status { root_generation, blocks, used, secondary })
+    // A node from before the quota answers none of these three.
+    let mine = a.uint(4).zip(a.uint(5));
+    Ok(Status { root_generation, blocks, used, secondary, mine, limit: a.uint(6).unwrap_or(0) })
 }
 
 /// One object of a list page.

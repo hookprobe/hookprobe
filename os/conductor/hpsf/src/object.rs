@@ -622,6 +622,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Ok(());
         }
         let now = self.tree()?;
+        if !self.count.foreign && lo < key(OBJECTS + 1, 0) && hi > key(OBJECTS, 0) {
+            // Objects removed as a range are not counted one by one: a walk counts anew.
+            self.uncount();
+        }
         if let Some(l) = self.space.ledger.as_mut() {
             l.start_drop();
         }
@@ -772,7 +776,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     pub(crate) fn with_tree<R>(&mut self, top: Ptr, f: impl FnOnce(&mut Self) -> Result<R, FsError>) -> Result<R, FsError> {
         let (tree, dirty) = (self.tree()?, self.dirty);
         self.set_tree(top);
+        // What is done to another tree is not counted for the working one.
+        let foreign = core::mem::replace(&mut self.count.foreign, true);
         let r = f(self);
+        self.count.foreign = foreign;
         if self.nheld > 0 || self.tree() != Ok(top) {
             // A change to a tree other than the working one: the ledger does not follow it.
             self.space.ledger_off();
@@ -827,13 +834,35 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         put(b, 32, &t);
         put(b, 64, &(label.len() as u32).to_le_bytes());
         put(b, 68, label);
+        self.snapshot_numbers();
         let p = write_meta(&mut self.dev, &mut self.space, &self.scratch)?;
-        self.set(key(SNAPSHOTS, number), p)
+        self.set(key(SNAPSHOTS, number), p)?;
+        // The newest snapshot, for the count: the one whose tree says whether an object that leaves is held.
+        if self.count.c.on && !self.count.foreign {
+            self.count.c.newest = number as u8 + 1;
+        }
+        Ok(())
+    }
+
+    /// Remove snapshot `number`'s record, and say which snapshot is the newest after it.
+    fn unset_snapshot(&mut self, number: u64) -> Result<(), FsError> {
+        let newest = match self.count.c.on && u64::from(self.count.c.newest) == number + 1 {
+            true => Some(self.newest_snapshot(Some(number))?),
+            false => None,
+        };
+        let restored_at = self.restore_mark(number)?;
+        self.set(key(SNAPSHOTS, number), Ptr::NONE)?;
+        if let Some(n) = newest {
+            self.count.c.newest = n;
+        }
+        self.count.c.restored_at = restored_at;
+        self.count_stale();
+        Ok(())
     }
 
     /// Remove snapshot `number` from this tree, lock or none: replication mirrors a removal the primary made.
     pub(crate) fn drop_snapshot(&mut self, number: u64) -> Result<(), FsError> {
-        self.set(key(SNAPSHOTS, number), Ptr::NONE)
+        self.unset_snapshot(number)
     }
 
     /// The record of object `id`, if it exists in the current tree.
@@ -977,6 +1006,14 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Err(FsError::Missing);
         }
         let old = snapshot_tree(&self.scratch)?;
+        // For the count: the snapshot's generation and the live numbers its record carries, and the limits, which
+        // are the volume's and not a tree's.
+        let generation = rd64(&self.scratch, 16);
+        if self.load_use()? {
+            self.load(key(SNAPSHOTS, number))?;
+            self.snapshot_live();
+        }
+        let (limits_at, limits) = self.limits_ptr()?;
         // The current snapshot table, carried over into the restored tree unchanged; and which of its entries
         // differ there. Everything is read before the working tree changes, so a read error changes nothing.
         let now = self.tree()?;
@@ -993,6 +1030,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 self.set(key(SNAPSHOTS, n), s)?;
             }
         }
+        if self.find(limits_at)? != limits {
+            self.set(limits_at, limits)?;
+        }
+        self.count_restored(generation);
         self.dirty = true;
         Ok(())
     }
@@ -1003,7 +1044,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if now < info.lock_until {
             return Err(FsError::Locked);
         }
-        self.set(key(SNAPSHOTS, number), Ptr::NONE)
+        self.unset_snapshot(number)
     }
 
     /// Remove snapshot `number` whatever its lock. **Only for the protocol layer, after it has verified a
@@ -1012,6 +1053,6 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if self.snapshot(number)?.is_none() {
             return Err(FsError::Missing);
         }
-        self.set(key(SNAPSHOTS, number), Ptr::NONE)
+        self.unset_snapshot(number)
     }
 }

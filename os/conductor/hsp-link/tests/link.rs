@@ -117,6 +117,7 @@ fn node(devices: u32) -> (Node, Vec<Device>) {
     let bitmap = Box::leak(vec![0u64; hpsf::Space::words(8192)].into_boxed_slice());
     let block = Box::leak(Box::new([0u8; BLOCK]));
     let mut fs = Fs::mount(d, bitmap, block).unwrap();
+    fs.keep_use(Box::leak(Box::new(hpsf::quota::Usage::new())));
     fs.forget_transfers().unwrap();
     let hashes = Box::leak(vec![[0u8; 32]; 64].into_boxed_slice());
     let slots: &'static mut [Option<Session<Addr>>] = Box::leak((0..8).map(|_| None).collect::<Vec<_>>().into_boxed_slice());

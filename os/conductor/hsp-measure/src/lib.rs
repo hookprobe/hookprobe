@@ -154,6 +154,7 @@ pub fn why(what: &str, e: hsp_client::Error) -> String {
     let name = match c {
         code::TOO_LARGE => "too large: more chunks, or a larger one, than the node takes",
         code::FULL => "the volume is full",
+        code::QUOTA => "this namespace is at its limit (the detail, in 4 KiB blocks), counting what snapshots still hold of what it deleted",
         code::UNAVAILABLE => "unavailable",
         code::BUSY => "busy",
         code::OUT_OF_ORDER => "out of order",

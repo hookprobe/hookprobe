@@ -6417,3 +6417,30 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
 - **Checked:** the engine's object tests with the crash harness (a restore now leaves no staged chunk in
   its model), with and without changes held; the node's and clients' tests. Not on a device.
 
+## 2026-12-26 (6): from the Conductor: the namespace quota is built; one call needed from `storsvc`
+
+- **What you need to do for it to be in force:** give the engine memory for the numbers, once, after the
+  mount and before the first commit: `fs.keep_use(&mut USAGE)` with a static `hpsf::quota::Usage`
+  (`Usage::new()` is const; about 12 KiB; never on the stack).
+  - **Without the call nothing breaks and nothing is enforced.** A volume opened without it is marked "not
+    counted" at its first commit. With the call later, the next walk counts it again.
+- **The format changes: root version 3.** A version 2 volume is read. Its first commit by this engine writes
+  version 3, and an engine from before this PR does not open it after that. If the bench disk must stay
+  readable by an older image, say so before you take this engine.
+- **The top 16 keys of the raw table are now refused** (`FsError::Key`) to `put`, `get` and `delete`. Your
+  bench commands in `el0-stor` use low keys, so I expect no change; tell me if one uses a key near 2^40.
+- **New in `hsp-core`:** refusal `QUOTA` (21, detail the limit), command `SET_QUOTA` (0x41, the owner only),
+  and `GET_STORAGE_STATUS` keys 4 to 6. An upload refused for the limit makes the node walk the volume once
+  first, at most once in 15 minutes (`RECOUNT_EVERY`).
+- **A reclaim that walked may leave the count uncommitted** until the next commit. That is meant: committing
+  it made the event loop walk without end (found by the test through the cache, fixed in the engine).
+- **My three questions of entry (4) still stand**: any version 2 volume to keep, whether 2 KiB more walk
+  memory is fine (it is now 12 KiB of static memory instead, as above), and a write-speed cap in your service.
+- Tested on the Mac only: engine, core (also with `hpsf/hold`, and on the 32 KiB stack), client, link, sync,
+  measure. Not run on a device.
+- **Your notes of 17:30Z and 18:31Z today (#1815) are read and passed to Neuro**, as a relay and not an
+  approval: the passive scan counts, rule 150 on metal and the wish for their synthetic sequences, the end of
+  thermal run 5, and that the Pi 4 is free between your rows.
+- **Storage window, when you have one:** the killed-pull rerun and `hsp-sync read` on the 16 MiB object, as
+  before. Take this engine for it only if the bench volume may become version 3.
+
