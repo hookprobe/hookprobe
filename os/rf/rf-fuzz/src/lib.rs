@@ -6,8 +6,8 @@
 //!
 //! Checks for the code in this workspace that reads bytes an unknown sender chose: the
 //! Remote ID decoder, the readers that lift a Remote ID payload out of a Bluetooth
-//! report or a Wi-Fi frame, the ingest path behind them, the DJI DroneID decoder, and
-//! the count of what the scans see.
+//! report or a Wi-Fi frame, the ingest path behind them, the DJI DroneID decoder, the
+//! count of what the scans see, and the reader and table for records from a sensor unit.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -46,12 +46,13 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 5] = [
+pub const TARGETS: [(&str, Check); 6] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
     ("dji_droneid", dji_droneid),
     ("radio_environment", radio_environment),
+    ("sensor_ingest", sensor_ingest),
 ];
 
 const SENSOR: u32 = 7;
@@ -688,4 +689,148 @@ fn counts_under(data: &[u8], cfg: CountConfig) {
 pub fn radio_environment(data: &[u8]) {
     counts_under(data, CountConfig { settle_windows: 2, min_change: 1, min_change_pct: 0 });
     counts_under(data, CountConfig::default());
+}
+
+/// The key references of the two sensors a [`sensor_ingest()`] run enrols, slot 0 and
+/// slot 1.
+pub const SENSOR_KEYS: [u32; 2] = [0x005E_0001, 0x005E_0002];
+/// The firmware measurement slot 0 is enrolled with. Slot 1 is enrolled with none.
+pub const SENSOR_MEASUREMENT: [u8; sensor_ingest::MEASUREMENT_LEN] = [0x3C; sensor_ingest::MEASUREMENT_LEN];
+/// The limits a [`sensor_ingest()`] run uses: made-up ones of an ordinary size, and ones
+/// so wide that nearly every record that can be read reaches the replay rule.
+pub const SENSOR_LIMITS: [sensor_ingest::Limits; 2] = [
+    sensor_ingest::Limits { max_record: 320, rate_per_s: 50, burst: 20, heartbeat_limit_us: 3_000_000, max_time_uncertainty_us: 50_000 },
+    sensor_ingest::Limits { max_record: 512, rate_per_s: u16::MAX, burst: u16::MAX, heartbeat_limit_us: 1, max_time_uncertainty_us: 0 },
+];
+
+fn sensor_records_under(data: &[u8], limits: sensor_ingest::Limits) {
+    use sensor_ingest::{decode, encode, Class, Op, OpSet, Refusal, Verdict, MAX_RECORD};
+    const REMEMBERED: usize = 256;
+
+    let mut table: sensor_ingest::Ingest<2> = sensor_ingest::Ingest::new(limits).expect("the limits are ones a table takes");
+    assert!(table.enroll(0, SENSOR_KEYS[0], Some(SENSOR_MEASUREMENT), 0) && table.enroll(1, SENSOR_KEYS[1], None, 0));
+    let mut offered = [0u64; 2];
+    let mut taken = [[(0u32, 0u64); REMEMBERED]; 2];
+    let mut n_taken = [0usize; 2];
+    let mut latest_us = 0u64;
+
+    for e in events(data) {
+        latest_us = latest_us.max(e.now_us);
+        match e.entry {
+            0 | 1 => {
+                let slot = e.entry as usize;
+                // The reader alone: what it reads in the version it knows in full, the
+                // writer writes back byte for byte.
+                let read = decode(e.bytes);
+                if let Ok(record) = &read {
+                    if record.header.minor == sensor_ingest::MINOR {
+                        let mut again = [0u8; MAX_RECORD];
+                        let n = encode(record, &mut again).expect("what was read can be written");
+                        assert_eq!(&again[..n], e.bytes, "a record that reads as another's bytes");
+                    }
+                }
+
+                let before = table.stats(slot);
+                let state = (table.boot(slot), table.conditions(slot), table.restart_reason(slot));
+                offered[slot] += 1;
+                match table.on_record(slot, e.bytes, e.now_us) {
+                    Verdict::Accepted(a) => {
+                        assert_eq!(read, Ok(a.record), "handed on is what the bytes hold");
+                        let h = a.record.header;
+                        assert_eq!(h.key_ref, SENSOR_KEYS[slot], "a record of another sensor was taken");
+                        assert!(e.bytes.len() <= limits.max_record as usize);
+                        let id = (h.boot, h.seq);
+                        assert!(!taken[slot][..n_taken[slot].min(REMEMBERED)].contains(&id), "a record taken twice");
+                        taken[slot][n_taken[slot] % REMEMBERED] = id;
+                        n_taken[slot] += 1;
+                        assert!(state.0.is_none_or(|boot| h.boot >= boot), "an older boot was taken");
+                        assert_eq!(a.new_boot, state.0 != Some(h.boot));
+                        assert_eq!(table.boot(slot), Some(h.boot));
+                        let now = table.conditions(slot);
+                        assert!(!now.contains(Op::Silent), "heard, and still silent");
+                        for op in Op::ALL {
+                            if a.raised.contains(op) {
+                                assert!(op.is_event() || (now.contains(op) && !state.1.contains(op)), "{op:?} raised and not new");
+                            }
+                        }
+                        assert_eq!(table.stats(slot).accepted, before.accepted + 1);
+                    }
+                    Verdict::Refused(why) => {
+                        assert!(why != Refusal::NotEnrolled);
+                        // A record that is refused changes nothing the table knows.
+                        assert_eq!((table.boot(slot), table.conditions(slot), table.restart_reason(slot)), state, "{why:?}");
+                        let s = table.stats(slot);
+                        assert_eq!((s.accepted, s.missing, s.unit_dropped, s.restarts), (before.accepted, before.missing, before.unit_dropped, before.restarts));
+                        match (why.class(), &read) {
+                            // Within the limits and unreadable: the reader's reason is the one given.
+                            (Class::Malformed, unread) => assert_eq!(*unread, Err(why)),
+                            (Class::Identity | Class::Replay, read) => assert!(read.is_ok(), "{why:?} of a record that cannot be read"),
+                            _ => {}
+                        }
+                    }
+                }
+                let s = table.stats(slot);
+                assert_eq!(s.accepted + s.over_size + s.over_rate + s.malformed + s.wrong_sensor + s.replayed, offered[slot]);
+            }
+            2 => table.on_auth_failure(e.bytes.first().map_or(0, |b| (*b & 3) as usize)),
+            _ => {
+                let was = [table.conditions(0), table.conditions(1)];
+                let mut said = OpSet::EMPTY;
+                table.tick(e.now_us, |slot| {
+                    assert!(slot < 2 && !was[slot].contains(Op::Silent), "said silent twice");
+                    said = said.with(Op::ALL[slot]);
+                });
+                for (slot, was) in was.iter().enumerate() {
+                    let now = table.conditions(slot);
+                    assert_eq!(now.without(Op::Silent), was.without(Op::Silent), "time passing changed another condition");
+                    assert_eq!(now.contains(Op::Silent), was.contains(Op::Silent) || said.contains(Op::ALL[slot]));
+                }
+            }
+        }
+        for slot in 0..2 {
+            assert!(!table.conditions(slot).contains(Op::ReceptionDegraded), "a condition about the air, from a table of sensors");
+        }
+    }
+
+    for (slot, offered) in offered.iter().enumerate() {
+        // What got past the rate is the burst and the rate over the time that passed.
+        let s = table.stats(slot);
+        let passed = (offered - s.over_size - s.over_rate) as u128;
+        let allowed = limits.burst as u128 + limits.rate_per_s as u128 * latest_us as u128 / 1_000_000;
+        assert!(passed <= allowed, "{passed} records past a rate that allows {allowed}");
+        // Happenings are read once, and only the three kinds that are happenings.
+        let events = table.take_events(slot);
+        for op in Op::ALL {
+            assert!(!events.contains(op) || op.is_event());
+        }
+        assert_eq!(table.take_events(slot), OpSet::EMPTY);
+    }
+}
+
+/// The reader and the table for records from a sensor unit (`sensor-ingest`), on any
+/// sequence of events (see [`Events`]): entry 0 is a record through the channel of the
+/// sensor in slot 0, entry 1 one through slot 1's, entry 2 a datagram a channel could
+/// not open (its first byte names the slot, which may hold no sensor), entry 3 lets
+/// time pass.
+///
+/// - A record read in the version the reader knows in full is written back byte for
+///   byte.
+/// - A record that is taken is what its bytes hold, names the sensor whose channel it
+///   came through, is within the size limit, and was never taken before; an older boot
+///   is never taken.
+/// - A record that is refused changes nothing the table knows about the sensor: not its
+///   boot, its conditions, or any count but the refusal's own. One that could not be
+///   read is refused with the reader's reason.
+/// - Every record offered is counted once, as taken or under one refusal.
+/// - No more records get past the rate than the burst and the rate over the time that
+///   passed allow.
+/// - Time passing marks a sensor silent once and changes no other condition; a record
+///   taken ends the silence. No condition about the radio environment is ever set.
+///
+/// Run under made-up limits of an ordinary size, and under limits so wide that nearly
+/// every readable record reaches the replay rule.
+pub fn sensor_ingest(data: &[u8]) {
+    for limits in SENSOR_LIMITS {
+        sensor_records_under(data, limits);
+    }
 }

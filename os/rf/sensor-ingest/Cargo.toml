@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "sensor-ingest"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "The decision core of the sensor-ingest service: reads one record a sensor unit sent, and accepts it or refuses it as malformed, replayed, out of quota or naming the wrong sensor; keeps the operational conditions those facts show"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
