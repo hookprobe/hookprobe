@@ -33,7 +33,7 @@ Read in source, not run. The operator's aim is that nothing escapes; the last ro
 | 1 | DNS over IPv6 (UDP/TCP 53, TCP 853) | Not filtered (F-14) | Yes; operator agreed |
 | 2 | TCP/53 query split or pipelined | Passes (rest of F-10) | Yes: bounded per-flow buffer, as H-10 does for TLS |
 | 3 | Blocked CNAME in a TCP DNS answer | Not checked (`on_reply_frame` is UDP only) | Yes, with the same buffer on replies |
-| 4 | DNS over QUIC (UDP 853) | Not refused, not counted; TCP 853 is refused | Yes: same `encrypted_dns` setting; operator decision |
+| 4 | DNS over QUIC (UDP 853) | Not refused, not counted; TCP 853 is refused | Yes: refuse under the same `encrypted_dns` setting, IPv4 and IPv6; operator agreed 2026-12-26 |
 | 5 | HTTP/3 to a blocked name when DNS was bypassed | Rule 126 reads QUIC only in the bench `quictap` build, observe-only | Yes, after the measurements in ADR 0089 D7; operator decision |
 | 6 | Encrypted ClientHello hides the name | Not visible | Partly: the opt-in in ADR 0089 D7.6 (off by default); no such option found in the code |
 | 7 | ClientHello out of order, over 2 KiB, or split over several TLS records | Read without its name | Partly: more buffer; low value |

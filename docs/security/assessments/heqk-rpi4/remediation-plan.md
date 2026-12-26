@@ -23,7 +23,7 @@ Generated from `findings.json`. Fix order follows the kernel session's queue as 
 
 1. Merged 2026-12-25 (QEMU gate green; metal check owed, F-01's new boot loader first): F-01 (#2878), F-03 + F-04 (#2874), F-11 (#2875).
 2. Merged 2026-12-25: F-05 (#2884), H-07b (#2902), F-09 (#2904), I-01/I-03 (#2886). In gate: F-12. F-08 needs an operator decision (smoltcp has no RNG hook). H-10 (#2956) and part of F-10 (#2955): merged 2026-12-26 (operator decisions confirmed in the kernel session 2026-12-26); F-10 leaves split and pipelined TCP/53 queries open. F-07: needs the operator's policy. Counter for policy refusals: #2928 (merged); AC-2 rerun planned.
-3. Waiting for the operator: F-14 (agreed in the assessment session; confirm in the kernel session), F-02 (seal-key binding and SVN policy, pairs with the F-01 reflash), F-06 (which lockout fix), D-01 (new devices restricted until approved), F-13 (accepted Low, HBoot change, goes with F-02).
+3. Waiting for the operator: F-14 and refusing DNS over QUIC (UDP/853) under `encrypted_dns=block` (both agreed in the assessment session; confirm in the kernel session), F-02 (seal-key binding and SVN policy, pairs with the F-01 reflash), F-06 (which lockout fix), D-01 (new devices restricted until approved), F-13 (accepted Low, HBoot change, goes with F-02).
 
 ## Open hypotheses
 
