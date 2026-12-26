@@ -34,7 +34,7 @@ SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gate
          "mc-ui-success", "cleanup-success", "cleanup-files-one")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "eval-fails": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
-            "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-spend": "blocked",
+            "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-readiness": "blocked", "blocked-spend": "blocked",
             "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-exhausted": "blocked",
             "exhausted-override": "success", "kill-switch-in-flight": "blocked", "kill-switch-before-review": "blocked",
             "kill-switch-before-propose": "blocked", "blocked-probe-spend": "blocked",

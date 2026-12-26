@@ -778,6 +778,8 @@ class Workflow:
                 raise DrillError(f"job `{jid}` checks out twice")
             depth = [] if str(with_.get("fetch-depth", 1)) == "0" else ["--depth", "1"]
             git(self.work, "clone", "-q", *depth, "file://" + self.bare, workspace, env=env)
+            for rel in getattr(self, "absent", ()):   # a scenario's repository WITHOUT these paths (no evidence kept)
+                shutil.rmtree(os.path.join(workspace, rel), ignore_errors=True)
             # Credentials: a push works only from a checkout that kept them, in a job that may write contents.
             if with_.get("persist-credentials", True) is False or perms.get("contents") != "write" \
                     or not with_.get("token", self.token):
@@ -1111,6 +1113,11 @@ def scenario(name: str, work: str) -> dict:
         # branch, no PR, not counted; the record comment says why
         s.update(vars={"FACTORY_AGENTS": "off"}, state="blocked", counted=False, models=0, npm=0,
                  reason=[run.KILL_SWITCH_OFF], blocked_attrs={"stopped_at": "kill_switch"})
+    elif name == "blocked-readiness":
+        # VAE v1 phase 12: vars.FACTORY_READINESS=enforce and a checkout with no evidence (the scenario removes
+        # docs/factory/traces after the checkout): the claim refuses, no model, no branch, no PR, not counted
+        s.update(vars={"FACTORY_READINESS": "enforce"}, absent=["docs/factory/traces"], state="blocked", counted=False,
+                 models=0, npm=0, reason=["factory readiness is"], blocked_attrs={"stopped_at": "readiness"})
     elif name.startswith("kill-switch-"):
         # VAE v1 M6, a run past its claim: the operator turns the switch off while the run is in progress. The
         # agent, review and propose jobs read it again before they start a model or open a pull request:
@@ -1324,7 +1331,7 @@ def scenario(name: str, work: str) -> dict:
 
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "gate-tampers-fixture",
              "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap", "blocked-kill-switch",
-             "blocked-spend", "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted", "exhausted-override",
+             "blocked-readiness", "blocked-spend", "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted", "exhausted-override",
              "kill-switch-in-flight", "kill-switch-before-review", "kill-switch-before-propose", "blocked-probe-spend",
              "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "claim-overlap", "claim-overlap-unreadable", "claim-no-paths", "second-run-same-issue",
@@ -1915,6 +1922,7 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         wf = Workflow(load_workflow(workflow), work, event, s["secrets"], dict(s["vars"]), verbose, source)
         wf.vars_after = s.get("vars_after") or {}
         wf.lose = set(s["lose"])
+        wf.absent = tuple(s.get("absent") or ())
         for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail", "fail_in",
                                                        "issue_comments", "runs", "run_jobs")}),
                         ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
@@ -2189,6 +2197,10 @@ MUTATIONS = {
     "the claim is not given the kill switch": ("blocked-kill-switch", _swap(
         "          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent\n",
         ""), "the claim's run.blocked stopped_at: [], expected 'kill_switch'"),
+    # VAE v1 phase 12: the claim not given FACTORY_READINESS reads it as unset (report) and refuses nothing
+    "the claim is not given the readiness switch": ("blocked-readiness", _swap(
+        "          FACTORY_READINESS: ${{ vars.FACTORY_READINESS }}                   # readiness.py at the claim: unset or report = recorded only; enforce = refuses\n",
+        ""), "final state 'success', expected 'blocked'"),
     # VAE v1 M6, past the claim: a job not given the switch would start a model or open a pull request with it off
     "the agent job is not given the kill switch": ("kill-switch-in-flight", _swap(
         "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise run.py ends the run blocked\n"

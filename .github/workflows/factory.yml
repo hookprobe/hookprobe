@@ -113,6 +113,7 @@ jobs:
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent
+          FACTORY_READINESS: ${{ vars.FACTORY_READINESS }}                   # readiness.py at the claim: unset or report = recorded only; enforce = refuses
         run: |
           python3 -I tools/factory/run.py claim --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH" \
             --trace "$RUNNER_TEMP/trace/claim.jsonl"

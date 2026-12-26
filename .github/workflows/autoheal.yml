@@ -125,6 +125,8 @@ jobs:
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                         # the kill switch (execution-policy.md): off = no agent
+          FACTORY_READINESS: ${{ vars.FACTORY_READINESS }}                   # readiness.py at triage: unset or report = recorded only; enforce = refuses
+          HEAL_MAX_RUNS_PER_MONTH: ${{ vars.HEAL_MAX_RUNS_PER_MONTH }}       # heal attempts a month; unset or not a whole number 0-500 = 40
           FACTORY_HEAL_CANARY: ${{ vars.FACTORY_HEAL_CANARY }}               # 'on' = a canary/heal-* branch may be healed (phase 15)
         run: |
           python3 -I tools/ci/heal/triage_run.py --repo "$GITHUB_REPOSITORY" --run-id "$FAILED_RUN_ID" \

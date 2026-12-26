@@ -117,6 +117,8 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
         return "exhausted", f"the attempt budget is spent ({attempts} of {MAX_ATTEMPTS}): a person takes it"
     if facts.get("kill_switch"):   # triage_run.agents_allowed, the first check (VAE v1 M6)
         return "kill_switch", facts.get("refusal") or "kill switch: FACTORY_AGENTS=off"
+    if facts.get("readiness_refused"):   # triage_run.readiness_allows (VAE v1 phase 12, FACTORY_READINESS=enforce)
+        return "readiness", facts.get("refusal") or "factory readiness does not allow a heal agent"
     if out.get("proposal_ok") == "false":   # triage_run.proposal_allows, checked before the gateway and the spend
         if str(out.get("open_pr") or "").isdigit():
             return "already_proposed", f"an open heal proposal for this signature exists: #{out['open_pr']}"
@@ -172,7 +174,7 @@ def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt:
             if out.get("canary") == "true":
                 b["canary"] = True   # the default branch plus the canary commit, admitted by triage (phase 15)
             b.update(facts.get("budget") or {})
-            held = why in ("exhausted", "spend", "gateway", "kill_switch", "concurrency")
+            held = why in ("exhausted", "spend", "gateway", "kill_switch", "concurrency", "readiness")
             b["reason"] = reason if held else ""
             jt.emit("budget.checked", "blocked" if held else "ok", causation_id=cause, attrs=b)
         if why:
@@ -315,7 +317,7 @@ def heal_state(f: dict) -> tuple:
         if f.get("proposal_ok") == "false":
             return "escalated", "blocked", ("no agent: the open pull requests could not be read, so an open heal "
                                             "proposal for this signature could not be ruled out")
-        return "escalated", "blocked", ("no agent: the kill switch, the attempt budget, the commit, the concurrency "
+        return "escalated", "blocked", ("no agent: the kill switch, the readiness state, the attempt budget, the commit, the concurrency "
                                         "limit, the monthly or daily dollar cap or the gateway variables (the triage "
                                         "events say which)")
     if f.get("key_ok") != "true":
