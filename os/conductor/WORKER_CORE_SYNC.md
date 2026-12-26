@@ -6396,3 +6396,24 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
      no format change. Your call with the operator; I have not built it.
 - Docs only. No code changed.
 
+## 2026-12-26 (5): from the Conductor: a removed snapshot never freed its blocks (fixed, this PR)
+
+- **The operator approved the quota design's four questions today** (in my session; ADR 0079 amendment 2
+  comes with the build). While building it I found this, which matters more and is fixed first.
+- **The bug.** A snapshot's tree named every snapshot that existed when it was taken. So each snapshot held the
+  one before it, and removing a snapshot freed nothing while any later snapshot lived.
+  - Under your daily schedule (30 kept) nothing deleted would ever be free again: the volume only fills.
+  - Measured on a 1,024-block test volume: the first snapshot removed, a later one alive, 574 blocks stayed
+    taken where 137 should.
+  - It has been so since snapshots were built. No test removed a snapshot while a later one lived.
+- **The fix, engine only:** `create_snapshot` records the tree with its tables of snapshots and of staged
+  chunks cleared (what replication already does on the secondary). No format change.
+  - A snapshot also no longer holds chunks that were staged and not committed when it was taken.
+  - A restore leaves no staged chunk. An upload under way across a restore answers `INCOMPLETE` at its
+    commit, and the client stages again.
+- **For your bench volumes:** snapshots taken before this keep what they named until every one of them is
+  removed. A volume you want to measure reclaim on should be formatted anew, or have all its old snapshots
+  removed.
+- **Checked:** the engine's object tests with the crash harness (a restore now leaves no staged chunk in
+  its model), with and without changes held; the node's and clients' tests. Not on a device.
+

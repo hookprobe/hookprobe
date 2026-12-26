@@ -294,11 +294,24 @@ the kernel's bench build has measured held changes on the CM5's eMMC for one-blo
 
 ## 9. Snapshots
 
-As built: a snapshot record (stored twice) names a committed tree, with a lock time and an encrypted label. The
-survey walks every snapshot's tree, so nothing it names is reused. Deleting a snapshot before its lock is refused;
-the early removal path exists only for the protocol layer after the owner's signed request and notice period
-(threat model E3). Restoring replaces objects and staged chunks with the snapshot's and leaves the set of
-snapshots as it is.
+As built: a snapshot record (stored twice) names the objects of a committed tree, with a lock time and an
+encrypted label. The survey walks every snapshot's tree, so nothing it names is reused. Deleting a snapshot
+before its lock is refused; the early removal path exists only for the protocol layer after the owner's signed
+request and notice period (threat model E3). Restoring replaces the objects with the snapshot's, leaves no
+staged chunk, and leaves the set of snapshots as it is.
+
+- **A snapshot's tree holds the object table only** (since 2026-12-26). It is the committed tree with the
+  tables of snapshots and of staged chunks cleared, two range removals.
+  - Before, a snapshot's tree named every snapshot that existed when it was taken. Each snapshot so held the
+    one before it, and removing a snapshot freed nothing while any later one lived. Under a daily schedule
+    nothing deleted was ever free again. Test: `a_removed_snapshot_frees_its_blocks_while_a_later_one_lives`
+    (574 blocks held where 137 are).
+  - A chunk staged when the snapshot was taken was held for the length of the lock, although no one had
+    committed it.
+  - Nothing read either table from a snapshot's tree: a restore carries the current table of snapshots over,
+    and the node keeps no upload across one.
+  - A snapshot taken before this change keeps what it named until it is removed. No format change: the tree
+    is the same form with fewer keys.
 
 A snapshot is a root kept out of the ring's expiry, with an encrypted label. Creating one costs one metadata
 update. Deleting one frees only what no other root names. A retention lock (a snapshot that cannot be deleted
