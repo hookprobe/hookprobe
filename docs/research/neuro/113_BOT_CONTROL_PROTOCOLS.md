@@ -231,6 +231,9 @@ Without the two groups that hold Hailbot it is 9 of 11 (82%). The pass is mostly
 were built on; it says little about new families.
 
 - Server matching for IoT-23 is by address, not by port.
+- **The home figure has no blind spot of this kind** (counted afterwards, at intel-data's question): the scanners cannot see
+  a client with a public IPv6 address, a frame with IP length 0, or odd VLAN tags. All 27 home files, both halves,
+  95,543,405 frames, hold none of them, and 7 frames cut short. The same holds for the home figures of docs 110 and 111.
 
 ### 7.3 After the plan was merged (disclosed)
 
