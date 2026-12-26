@@ -103,7 +103,8 @@ from its nine seeds, without the sanitizer, while other builds used the machine:
 sensor_ingest:  Done 38853048 runs in 301 second(s)   cov 154 -> 245   0 crashes
 ```
 
-It has not run in CI yet.
+CI then ran it as `tools/fuzz/run.sh` does, 60 s with the sanitizer (Actions run 51906784067,
+2026-12-26): 1 073 228 runs, no crash.
 
 Limits:
 
