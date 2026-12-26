@@ -11,9 +11,9 @@
 - **F-02, F-05, F-09 (Medium).** Seal keys are not bound to the measured kernel; one client can cluster the NAT table; long blocked names slip past rule 126.
 - **F-14 (Medium, open).** Shield covers DNS over IPv4 only: a device that uses an IPv6 resolver is not filtered. ADR 0052 deferred this; the operator agreed on 2026-12-26 to close it.
 
-**How sure.** Each finding was re-read in the source. F-05, F-06, F-08 and F-12 were also reproduced in offline host tests, with evidence hashed in `evidence/README.md`. Nothing is claimed as proven on metal.
+**How sure.** Each finding was re-read in the source. F-05, F-06, F-08 and F-12 were also reproduced in offline host tests, with evidence hashed in `evidence/README.md`. What was proven on metal is listed below; the rest is source, host or QEMU evidence.
 
-**On metal (2026-12-25).** Live rows on a main build (`5a19b63ab`): the IPv6 quarantine fix (F-03) holds; the F-09 fix keeps a long name's end; the new boot loader serves normal mailbox requests (its refusal of bad requests is proven on host and QEMU only); F-04's outside-DNS half was inconclusive. Details: `metal-results.md`.
+**On metal (2026-12-25 and 2026-12-26).** Live rows on a main build (`5a19b63ab`): the IPv6 quarantine fix (F-03) holds; the F-09 fix keeps a long name's end; the new boot loader serves normal mailbox requests (its refusal of bad requests is proven on host and QEMU only); F-04's outside-DNS half was inconclusive that day and passed on 2026-12-26 (`c4d2d1db9`), together with the split-ClientHello read (H-10), the fragmented-DNS drop (F-10) and DNS over TCP via the AP. Details: `metal-results.md`.
 
 **Decisions for the operator.** Choose the F-06 lockout fix; decide F-02's seal-key policy and D-01 (new devices restricted until approved); decide when to power-cycle the bench so the live stages can run.
 

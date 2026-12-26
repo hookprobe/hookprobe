@@ -23,3 +23,23 @@
 **Follow-ups raised in the window (kernel session):** a counter for frames refused by device policy, shown in the status block and in Mission Control; optionally expose `sni_cut` in `/api/tls`.
 
 Evidence (archived off-repo, hashes in `evidence/README.md`): `live-20261225.tgz` (Pi-side logs, PB-1 capture, PB-2/AC outputs), `rows.sh`, `listen.py`, `listener.log`.
+
+# Second window (2026-12-26)
+
+**Window:** 17:23–17:25Z, opened by the kernel session after a flash approved by the operator there. Rows from the set the operator approved on 2026-12-25.
+**Image:** main at `c4d2d1db9` (contains #2928, #2955, #2956) plus bench features `soctemp,mboxdiag,thermlog,wifi-diag,graphsrv,quictap,svcdeps`. Kernel session: image file sha256 `1c6630def1494247478ce225d4f9093d280706bedd342fe4e2281a5b23d72102`. A bench image, not the shipping payload.
+**Bench state:** still no Shield list (`list=0`). Pi 4 on the AP with the default Shield profile, no pause. One temporary host route on the Pi, removed afterwards.
+**Counters** were read by the kernel session on the CM5 console.
+
+| Row | Finding | What was done | Result | Origin |
+|---|---|---|---|---|
+| AC-2 (rerun) | F-04 | Control, not isolated: 3 UDP/53 packets to the test host behind the WAN. Then isolated (action id 1, 600 s) and the same 3 packets plus one query to the AP | **PASS**: control answered "connection refused" 3 times, device-policy counter 0; isolated: no reply, counter 0 → 3; the AP query was answered. This closes the half that was inconclusive on 2026-12-25 | metal |
+| AC-4b | H-10 | One TLS 1.3 ClientHello of 1,644 bytes, sent as 1,200 + 444 with the whole name in the second part | **PASS for reading**: one `/api/tls` entry with the full name, count 1, `sni_cut` false, no nameless twin. Refusing a blocked name in a split hello: NOT TESTED on metal (`list=0`), QEMU only | metal |
+| AC-5 (fragment) | F-10 | One whole UDP query to the AP, then the same query in two IP fragments | **PASS**: whole query answered; fragmented one no reply, `frag_query` 0 → 1 | metal |
+| AC-5 (TCP) | O-1 | One DNS query over TCP to the AP | **PASS**: answered (NOERROR, 2 addresses). O-1 is closed | metal |
+
+The Shield query counter matched the queries sent (6 before isolation, 7 after: the 3 refused packets never reached Shield). After the lift the Pi reached the test host again (HTTP 204).
+
+Still NOT TESTED on metal: split or pipelined TCP/53 queries (rest of F-10, fix being written), F-14, AC-7, AC-8.
+
+Evidence: `live-20261226.tgz`, `rows2.py`, `listen2.py` (hashes in `evidence/README.md`).

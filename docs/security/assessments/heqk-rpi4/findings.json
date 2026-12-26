@@ -114,7 +114,7 @@
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
       "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
-      "metal_verification": "AC-2 2026-12-25: AP resolver still answers (PASS); refusal of UDP/53 to another host INCONCLUSIVE on metal (no listener on 53, no device counter for policy refusals); device-side counter for policy refusals added in #2928 (merged as 6cc5f404e); AC-2 rerun planned on the next bench image"
+      "metal_verification": "PASS 2026-12-26 on c4d2d1db9 bench image (AC-2 rerun: device-policy counter 0 -> 3, AP DNS still answers)"
     },
     {
       "id": "HQ-RPI4-F05",
@@ -281,8 +281,8 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Operator decision confirmed in the kernel session 2026-12-26. Partly fixed by #2955 (merged as 2f30f8826), not metal-tested. Covers: first fragments of UDP/53 from Shield-on devices dropped and counted (frag_query); TCP/53 to the AP forwarded to the upstream resolver like UDP (closes O-1). NOT covered, still open: TCP/53 queries split after the length prefix or pipelined in one segment, to the AP or any resolver; refusing TCP/53 to other hosts is deferred by the operator. Read-only review 2026-12-26: also, the CNAME check on replies (on_reply_frame) reads UDP only, so an answer fetched over TCP is not checked",
-      "metal_verification": "AC-5 2026-12-25: NOT TESTED on metal (no list, no scapy)"
+      "status": "Operator decision confirmed in the kernel session 2026-12-26. Partly fixed by #2955 (merged as 2f30f8826), fragment drop PASS on metal 2026-12-26. Covers: first fragments of UDP/53 from Shield-on devices dropped and counted (frag_query); TCP/53 to the AP forwarded to the upstream resolver like UDP (closes O-1). NOT covered, still open: TCP/53 queries split after the length prefix or pipelined in one segment, to the AP or any resolver; refusing TCP/53 to other hosts is deferred by the operator. Read-only review 2026-12-26: also, the CNAME check on replies (on_reply_frame) reads UDP only, so an answer fetched over TCP is not checked",
+      "metal_verification": "UDP fragment half PASS 2026-12-26 (frag_query 0 -> 1); split/pipelined TCP not tested"
     },
     {
       "id": "HQ-RPI4-F11",
@@ -410,7 +410,7 @@
         "sa03-h10-model.txt",
         "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
       ],
-      "status": "Fixed by #2956 (merged as c4d2d1db9), not metal-tested: 8 joins x 2 KiB, 2 s, at most 4 per source, LAN sources only; a joined hello to a blocked name is refused like a single-segment one (operator decision given in the kernel session 2026-12-26), with a 32-entry mark table so retransmissions stay refused. Read-only review 2026-12-26: seven remarks, six applied, one (bench-only) deferred. Not covered by design: out-of-order segments, hellos over 2 KiB or split over several TLS records. /api/tls sni_cut rides with it"
+      "status": "Fixed by #2956 (merged as c4d2d1db9), join PASS on metal 2026-12-26, refusal not tested on metal: 8 joins x 2 KiB, 2 s, at most 4 per source, LAN sources only; a joined hello to a blocked name is refused like a single-segment one (operator decision given in the kernel session 2026-12-26), with a 32-entry mark table so retransmissions stay refused. Read-only review 2026-12-26: seven remarks, six applied, one (bench-only) deferred. Not covered by design: out-of-order segments, hellos over 2 KiB or split over several TLS records. /api/tls sni_cut rides with it"
     },
     {
       "id": "HQ-RPI4-H07b",
