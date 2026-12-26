@@ -422,6 +422,7 @@ case ",$FEATX," in *,graphsrv,*)
       && echo "$I1" | jget "d['id']=='$IID' and d['label']['verdict']=='right' and d['label']['reason']=='real_attack' and isinstance(d['label']['at'], int) and isinstance(d['label']['clock'], bool)" | grep -q True \
       && ok "GET /api/incidents and /api/incidents/<id>: the labelled incident carries its label" || bad "label on incident $IID: $(echo "$I1" | cut -c1-300)"
     echo "$CAP" | jget "d.get('graph_labels') is True" | grep -q True && ok "/api/capabilities: graph_labels is true in a build with the label route" || bad "capabilities graph_labels: $CAP"
+    echo "$CAP" | jget "d.get('graph_explain') is True" | grep -q True && ok "/api/capabilities: graph_explain is true in a build with the explain route" || bad "capabilities graph_explain: $CAP"
     [ "$(LBLC "target=det:heqk:99999999&verdict=right&reason=other")" = 404 ] && [ "$(LBLC "target=$DID&verdict=right&reason=because")" = 400 ] && [ "$(LBLC "target=$DID&verdict=maybe&reason=other")" = 400 ] \
       && ok "a target this boot does not show is 404; a reason or verdict off the closed lists is 400" || bad "label refusals"
     [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 -H "Origin: $B" --data "target=$DID&verdict=right&reason=other" "$B/api/graph/label")" = 401 ] \
