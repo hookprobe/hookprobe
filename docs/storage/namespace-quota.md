@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # A quota for each namespace: proposal for decision (2026-12-26)
 
-Status: **proposal; the operator decides.** Nothing here is built. It changes the format, so it needs the
+Status: **approved by the operator on 2026-12-26, all four questions as recommended.** Being built; ADR 0079
+amendment 2 records it with the build. Was: proposal; the operator decides. Nothing here is built. It changes the format, so it needs the
 operator's approval under ADR 0079. The finding behind it is in `security-validation.md` (Outstanding risks, "No
 quota") and the test `a_device_that_fills_the_volume_is_seen_and_a_locked_snapshot_keeps_what_it_wrote` (#2948).
 

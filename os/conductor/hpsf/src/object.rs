@@ -938,6 +938,17 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         self.commit()?;
         let generation = self.committed.generation;
         let top = self.tree()?;
+        // The snapshot names the objects only: the tree without its tables of snapshots and of staged chunks.
+        // With them, every snapshot named the one before it, so the blocks of a snapshot that was removed stayed
+        // taken for as long as any later snapshot lived; under a daily schedule, for ever (found 2026-12-26).
+        // And a chunk staged when the snapshot was taken stayed for the length of its lock, an upload nobody
+        // committed. A restore carries the current table of snapshots over and a node keeps no upload across
+        // one, so nothing read either from a snapshot's tree.
+        let top = self.with_tree(top, |f| {
+            f.clear_table(SNAPSHOTS)?;
+            f.clear_table(STAGED)?;
+            f.tree()
+        })?;
         self.put_snapshot(number, generation, lock_until, label, top)?;
         self.commit()?;
         Ok(generation)
@@ -956,8 +967,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(Some(SnapshotInfo { number: rd64(b, 8), generation: rd64(b, 16), lock_until: rd64(b, 24), label_len: rd32(b, 64) as usize }))
     }
 
-    /// Make the objects and staged chunks of snapshot `number` the current state; the set of snapshots does
-    /// not change. Part of the next commit.
+    /// Make the objects of snapshot `number` the current state; the set of snapshots does not change, and no
+    /// staged chunk is left (a snapshot holds none). Part of the next commit.
     pub fn restore_snapshot(&mut self, number: u64) -> Result<(), FsError> {
         if number >= MAX_SNAPSHOTS {
             return Err(FsError::Key);
