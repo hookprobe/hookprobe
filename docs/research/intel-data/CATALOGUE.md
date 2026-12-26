@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 15, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 212.
+Sources: COMMERCIAL 15, OPEN 97, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 218.
 
 ## attack_simulation
 
@@ -13,6 +13,7 @@ Sources: COMMERCIAL 15, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 |---|---|---|---|---|---|---|---|---|---|
 | `atomic-red-team` | [Atomic Red Team](https://github.com/redcanaryco/atomic-red-team) | Red Canary / US | OPEN | ✅ | ✅ | ✅ | public_download | 4 | partially_verified |
 | `lanl-comprehensive-multisource-2015` | [LANL Comprehensive, Multi-Source Cyber-Security Events (2015)](https://csr.lanl.gov/data/cyber1/) | Los Alamos National Laboratory / US | OPEN | ✅ | ✅ | ✅ | registration | 4 | verified |
+| `attackmate-evaluation` | [AttackMate Evaluation Data](https://zenodo.org/records/19810174) | AIT Austrian Institute of Technology / AT | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `gtfobins` | [GTFOBins](https://gtfobins.github.io/) | GTFOBins project / INT | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
 | `lolbas` | [LOLBAS](https://lolbas-project.github.io/) | LOLBAS Project / INT | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
 | `mitre-caldera` | [MITRE CALDERA](https://github.com/apache/caldera) | MITRE (repo now github.com/apache/calder / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | partially_verified |
@@ -20,6 +21,7 @@ Sources: COMMERCIAL 15, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `splunk-attack-data` | [Splunk attack_data](https://github.com/splunk/attack_data) | Splunk Threat Research Team / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `hookprobe-attack-lab` | [HookProbe attack-lab captures](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
 | `infection-monkey` | [Infection Monkey](https://github.com/guardicore/monkey) | Guardicore (Akamai) / IL | OPEN | — | ✅ | ✅ | public_download | 2 | verified |
+| `lanterne-exfiltration` | [Time/Lanterne: matched-control network exfiltration dataset](https://zenodo.org/records/25421248) | Sacha Labastie (individual author) / - | OPEN | ✅ | ✅ | ✅ | public_download | 2 | verified |
 | `metasploit-framework` | [Metasploit Framework](https://github.com/rapid7/metasploit-framework) | Rapid7 / US | OPEN | — | ✅ | ✅ | public_download | 2 | partially_verified |
 | `neuro-lab-login-2026-12` | [HookProbe login-port lab captures (doc 108)](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
 | `dvwa` | [Damn Vulnerable Web Application (DVWA)](https://github.com/digininja/DVWA) | DVWA project (digininja) / GB | OPEN | — | ✅ | ✅ | public_download | 1 | partially_verified |
@@ -42,6 +44,7 @@ Sources: COMMERCIAL 15, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `unsw-iot-homes-ipfix` | [UNSW IPFIX ML Instances (12 home networks, KDDI Research)](https://iotanalytics.unsw.edu.au/homedataset.html) | UNSW Sydney IoT Traffic Analytics Resear / AU | RESEARCH | — | ✅ | — | public_download | 3 | verified |
 | `mawi-wide` | [MAWI Working Group Traffic Archive (WIDE backbone)](https://mawi.wide.ad.jp/mawi/) | MAWI Working Group, WIDE Project / JP | RESEARCH | — | — | — | public_download | 2 | verified |
 | `caida-anonymized-passive-traces` | [CAIDA Anonymized Internet Traces (passive_dataset)](https://www.caida.org/catalog/datasets/passive_dataset/) | CAIDA, UC San Diego / US | RESTRICTED | — | — | — | agreement | 1 | partially_verified |
+| `ctu-sme-11` | [CTU-SME-11: small-business network, 11 devices, 7 days](https://zenodo.org/records/7958259) | Stratosphere Laboratory, Czech Technical / CZ | OPEN | ✅ | ✅ | ✅ | public_download | 1 | verified |
 
 ## botnet
 
@@ -50,6 +53,8 @@ Sources: COMMERCIAL 15, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `abusech-feodotracker` | [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/) | abuse.ch (Bern University of Applied Sci / CH | OPEN | — | ✅ | ✅ | public_download | 4 | verified |
 | `ctu-13` | [CTU-13 botnet dataset](https://www.stratosphereips.org/datasets-ctu13) | Stratosphere Laboratory, Czech Technical / CZ | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `abusech-sslbl` | [abuse.ch SSL Blacklist (SSLBL)](https://sslbl.abuse.ch/) | abuse.ch (Bern University of Applied Sci / CH | OPEN | — | ✅ | ✅ | api_key | 3 | verified |
+| `cesnet-cc25` | [CESNET-CC25: botnet C&C communication (PCAP, IP flows, time series)](https://zenodo.org/records/16752462) | Czech Technical University in Prague, CE / CZ | OPEN | ✅ | ✅ | ✅ | public_download | 1 | verified |
+| `etf-iot-botnet` | [ETF IoT Botnet Dataset](https://data.mendeley.com/datasets/nbs66kvx6n/1) | University of Belgrade, School of Electr / RS | OPEN | ✅ | ✅ | ✅ | public_download | 1 | verified |
 
 ## collaboration
 
@@ -129,6 +134,7 @@ Sources: COMMERCIAL 15, OPEN 91, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 |---|---|---|---|---|---|---|---|---|---|
 | `iot-23` | [IoT-23 (Aposemat)](https://www.stratosphereips.org/datasets-iot23) | Stratosphere Laboratory, CTU Prague (fun / CZ | OPEN | ✅ | ✅ | ✅ | public_download | 5 | verified |
 | `ciciot2023` | [CICIoT2023](https://www.unb.ca/cic/datasets/iotdataset-2023.html) | Canadian Institute for Cybersecurity, UN / CA | RESEARCH | — | ✅ | — | registration | 4 | verified |
+| `gotham-2025` | [Gotham Dataset 2025 (device-level IoT traffic)](https://zenodo.org/records/14502760) | Cardiff University and Toshiba Europe / GB | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `kitsune-network-attack` | [Kitsune Network Attack Dataset](https://archive.ics.uci.edu/dataset/516/kitsune+network+attack+dataset) | Ben-Gurion University of the Negev (Mirs / IL | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `unsw-iotraffic` | [UNSW-IoTraffic (UNSW IoT traffic data with packets, flows, and protocols)](https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b) | UNSW Sydney (Wannigama, Sivanathan, Habi / AU | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `ton-iot` | [TON_IoT datasets](https://research.unsw.edu.au/projects/toniot-datasets) | UNSW Canberra (Cyber Range and IoT Labs) / AU | RESEARCH | — | — | — | public_download | 3 | verified |
