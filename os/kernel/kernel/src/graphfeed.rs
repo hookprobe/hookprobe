@@ -945,7 +945,9 @@ pub fn explain_selftest() -> bool {
     // leave nothing behind
     unsafe { core::ptr::write_bytes(core::ptr::addr_of_mut!(FEED), 0, 1) };
     let _ = crate::graphhost::forget();
-    let pass = ids && fed && found && nothing;
+    // a lease names the device only if it is older than the detection (one second allowed for whole-second times)
+    let covers = crate::mcstate::explain_lease_covers(600, 599_000) && crate::mcstate::explain_lease_covers(600, 600_900) && !crate::mcstate::explain_lease_covers(600, 602_000) && !crate::mcstate::explain_lease_covers(0, 86_400_000);
+    let pass = ids && fed && found && nothing && covers;
     arch_aarch64::_print(format_args!(
         " [P-graphexplain] {} — GET /api/graph/explain (bench, ids only, observe-only): a detection's dst (net::eth_ipv4_dst of a frame) through the route's conversion gives the id the feed makes from the same frame's address, the other byte order does not={} | the feed stored that frame's connection, a slot is found by MAC and none is made for an unknown one={} | the answer for that device and address: its connection, the name it asked for, the name the connection said (asked), one other device={} | an address nobody connected to, a device without a slot and a detection without a destination: total 0 and a note={}\n",
         if pass { "PASS" } else { "FAIL" }, ids, fed, found, nothing

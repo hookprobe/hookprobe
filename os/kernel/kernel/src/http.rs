@@ -779,7 +779,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         // HookProbe Neuro N0 (`neuro`): behaviour evidence, read-only, evidence only (operator 2026-11-23: in the MVP)
         #[cfg(feature = "neuro")]
         "/api/neuro" => json(scratch, |w| crate::neuro::render(w, limit(32, 64))),
-        "/api/recoveries" => json(scratch, |w| crate::superv::render(w, limit(64, 64))), #[cfg(feature = "svcdeps")] "/api/svcdeps" => json(scratch, crate::svcprobe::render), #[cfg(feature = "quictap")] "/api/quictap" => json(scratch, crate::quictap::render), #[cfg(feature = "graphtab")] "/api/graphcost" => json(scratch, crate::graphcost::render), #[cfg(feature = "graphsrv")] "/api/graph" => json(scratch, crate::graphhost::render), #[cfg(feature = "graphsrv")] "/api/graph/walk" => json(scratch, |w| crate::graphhost::render_walk(w, query_u32(req.query, "dev").unwrap_or(0).min(255) as u8, query_u32(req.query, "from").unwrap_or(0))), #[cfg(feature = "graphsrv")] "/api/graph/explain" => graph_explain(req, st, scratch), // autoheal harness H1; ADR 0089 D3 / D7 (bench)
+        "/api/recoveries" => json(scratch, |w| crate::superv::render(w, limit(64, 64))), #[cfg(feature = "svcdeps")] "/api/svcdeps" => json(scratch, crate::svcprobe::render), #[cfg(feature = "quictap")] "/api/quictap" => json(scratch, crate::quictap::render), #[cfg(feature = "graphtab")] "/api/graphcost" => json(scratch, crate::graphcost::render), #[cfg(feature = "graphsrv")] "/api/graph" => json(scratch, crate::graphhost::render), #[cfg(feature = "graphsrv")] "/api/graph/walk" => json(scratch, |w| crate::graphhost::render_walk(w, query_u32(req.query, "dev").unwrap_or(0).min(255) as u8, query_u32(req.query, "from").unwrap_or(0))), #[cfg(feature = "graphsrv")] "/api/graph/explain" => graph_explain(req, st, now_ms, scratch), // autoheal harness H1; ADR 0089 D3 / D7 (bench)
         "/api/capabilities" => json(scratch, crate::capabilities::render),
         #[cfg(feature = "planner")]
         "/api/planner/status" => json(scratch, |w| match crate::planner::status() {
@@ -1904,13 +1904,14 @@ fn graph_labelled(req: &Req, st: &McState, scratch: &mut [u8]) -> Response {
 /// hold. A detection whose device has no feed slot, or whose pair the graph holds nothing for, is 200 with
 /// `total` 0 and a note.
 #[cfg(feature = "graphsrv")]
-fn graph_explain(req: &Req, st: &McState, scratch: &mut [u8]) -> Response {
+fn graph_explain(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Response {
     let Some(seq) = req.query.split('&').find_map(|kv| kv.strip_prefix("det=")).and_then(|v| v.parse::<u64>().ok()) else {
         return json(scratch, |w| w.raw("{\"error\":\"det=<sequence number> required\"}")).with_status(400);
     };
-    let Some((src, rule_id, dst)) = st.explain_det(seq) else {
+    let Some((src, rule_id, dst, ts_ms)) = st.explain_det(seq) else {
         return json(scratch, |w| w.raw("{\"error\":\"no such detection\"}")).with_status(404);
     };
-    let slot = st.explain_mac(src, rule_id).and_then(|m| crate::graphfeed::slot_of(&m));
+    // the device is named only if its lease is older than the detection (see `McState::explain_mac`)
+    let slot = st.explain_mac(src, rule_id, st.epoch_at_ms(now_ms).saturating_sub(ts_ms)).and_then(|m| crate::graphfeed::slot_of(&m));
     json(scratch, |w| crate::graphhost::render_explain(w, seq, slot, dst))
 }

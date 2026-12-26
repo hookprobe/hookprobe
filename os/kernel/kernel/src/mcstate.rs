@@ -1582,19 +1582,35 @@ fn label_show(out: &mut JsonBuf, tkind: u8, seq: Option<u64>, reopen: bool) {
 /// Bench `graphsrv`, `GET /api/graph/explain`: what the route needs of the alert ring and the lease table.
 #[cfg(feature = "graphsrv")]
 impl McState {
-    /// (`src`, rule id, `dst`) of the detection with sequence number `seq`, if the ring holds it.
-    pub fn explain_det(&self, seq: u64) -> Option<(u32, u16, u32)> {
-        (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.seq == seq).map(|d| (d.src, d.rule_id, d.dst))
+    /// (`src`, rule id, `dst`, time) of the detection with sequence number `seq`, if the ring holds it. The time is
+    /// `Det::ts_ms`, on the scale of `epoch_at_ms`.
+    pub fn explain_det(&self, seq: u64) -> Option<(u32, u16, u32, u64)> {
+        (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.seq == seq).map(|d| (d.src, d.rule_id, d.dst, d.ts_ms))
     }
 
     /// The MAC of the device a detection's `src` names: the remembered MAC of an IPv6-only device's key
     /// (`srckey::v6_only_mac`), else the lease that holds `src` as its address now (the table `set_leases` copied;
     /// the same match as `path_json`). None for a rule whose `src` is not an address (`rulecat::src_is_mac_hash`),
     /// for 0, and for an address without a lease, which includes every source that is not a client of this device.
-    pub fn explain_mac(&self, src: u32, rule_id: u16) -> Option<[u8; 6]> {
+    ///
+    /// K-NIR's review of #2941: the lease must have begun before the detection, or the address has since gone to
+    /// another device and the answer would show that device's history under this detection. `det_age_ms` is how
+    /// long ago the detection was made; the lease's age is `lease_now - first` on the DHCP server's own clock, so
+    /// the two clocks are never mixed (`explain_lease_covers`). A detection restored from before this start is older
+    /// than every lease of this start, so it names no device.
+    pub fn explain_mac(&self, src: u32, rule_id: u16, det_age_ms: u64) -> Option<[u8; 6]> {
         if src == 0 || rulecat::src_is_mac_hash(rule_id) {
             return None;
         }
-        crate::srckey::v6_only_mac(src).or_else(|| self.leases[..self.nleases].iter().find(|l| l.used && u32::from_be_bytes(l.ip) == src).map(|l| l.mac))
+        crate::srckey::v6_only_mac(src).or_else(|| {
+            self.leases[..self.nleases].iter().find(|l| l.used && u32::from_be_bytes(l.ip) == src && explain_lease_covers(self.lease_now.saturating_sub(l.first), det_age_ms)).map(|l| l.mac)
+        })
     }
+}
+
+/// Did a lease that is `lease_age_s` old exist when a detection `det_age_ms` old was made? The lease's times are
+/// whole seconds, so one second is allowed for.
+#[cfg(feature = "graphsrv")]
+pub fn explain_lease_covers(lease_age_s: u64, det_age_ms: u64) -> bool {
+    lease_age_s.saturating_add(1).saturating_mul(1000) >= det_age_ms
 }
