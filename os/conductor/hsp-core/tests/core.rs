@@ -191,6 +191,7 @@ fn direct_of(blocks: usize) -> Direct {
     let bitmap = Box::leak(vec![0u64; hpsf::Space::words(blocks as u64)].into_boxed_slice());
     let node = Box::leak(Box::new([0u8; BLOCK]));
     let mut fs = Fs::mount(d, bitmap, node).unwrap();
+    fs.keep_use(Box::leak(Box::new(hpsf::quota::Usage::new())));
     fs.forget_transfers().unwrap();
     let hashes = Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
     Direct { fs, core: Core::new([7; 32], hashes) }
@@ -234,7 +235,8 @@ fn looped() -> Looped {
     let cache = CacheDev::new(DISK as u64, slots, queue);
     let bitmap = Box::leak(vec![0u64; hpsf::Space::words(DISK as u64)].into_boxed_slice());
     let node = Box::leak(Box::new([0u8; BLOCK]));
-    let fs = Fs::attach(cache, bitmap, node).unwrap();
+    let mut fs = Fs::attach(cache, bitmap, node).unwrap();
+    fs.keep_use(Box::leak(Box::new(hpsf::quota::Usage::new())));
     let hashes = Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
     let mut l = Looped { fs, disk, core: Core::new([7; 32], hashes), waits: 0 };
     l.until(|fs| fs.run(|fs| fs.forget_transfers()).map_err(|_| Wait));
@@ -363,15 +365,21 @@ impl Node for Looped {
     }
 }
 
+thread_local! {
+    /// The time [`upload`] and [`commit`] send their requests at.
+    static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Upload object `id` of namespace `ns` with `chunks` (from base generation `base`): the commit's answer.
 fn upload(n: &mut dyn Node, who: &Who, ns: u64, id: u64, base: u64, chunks: &[Vec<u8>], manifest: &[u8]) -> Ans {
-    let (a, _) = n.call(who, 0, &req(msg::BEGIN_PUT, 1, ns, &[(0, V::U(id)), (1, V::U(chunks.len() as u64)), (2, V::U(base))]), &[]);
+    let at = AT.with(|a| a.get());
+    let (a, _) = n.call(who, at, &req(msg::BEGIN_PUT, 1, ns, &[(0, V::U(id)), (1, V::U(chunks.len() as u64)), (2, V::U(base))]), &[]);
     if a.error != 0 {
         return a;
     }
     let (t, token) = (a.u(0), a.b(1));
     for (i, c) in chunks.iter().enumerate() {
-        let (p, _) = n.call(who, 0, &req(msg::PUT_CHUNK, 2, ns, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i as u64))]), c);
+        let (p, _) = n.call(who, at, &req(msg::PUT_CHUNK, 2, ns, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i as u64))]), c);
         if p.error != 0 {
             return p;
         }
@@ -383,7 +391,7 @@ fn upload(n: &mut dyn Node, who: &Who, ns: u64, id: u64, base: u64, chunks: &[Ve
 
 #[allow(clippy::too_many_arguments)]
 fn commit(n: &mut dyn Node, who: &Who, ns: u64, t: u64, token: &[u8], id: u64, base: u64, hashes: &[[u8; 32]], manifest: &[u8]) -> Ans {
-    n.call(who, 0, &req(msg::COMMIT_OBJECT, 3, ns, &[(0, V::U(t)), (1, V::B(token.to_vec())), (2, V::Hashes(hashes.to_vec())), (3, V::B(manifest.to_vec())), (4, V::U(id)), (5, V::U(base))]), &[]).0
+    n.call(who, AT.with(|a| a.get()), &req(msg::COMMIT_OBJECT, 3, ns, &[(0, V::U(t)), (1, V::B(token.to_vec())), (2, V::Hashes(hashes.to_vec())), (3, V::B(manifest.to_vec())), (4, V::U(id)), (5, V::U(base))]), &[]).0
 }
 
 /// The data commands end to end; returns every answer, to compare the two engines.
@@ -978,6 +986,95 @@ fn scheduled(n: &mut dyn Node) -> Vec<Ans> {
     log
 }
 
+/// The quota of a namespace (ADR 0079 amendment 2): what it holds, what snapshots keep of it and what its
+/// unfinished uploads hold stay within the limit the owner set. Deleting gives nothing back while a snapshot
+/// names what was deleted; another namespace is not touched.
+fn quota(n: &mut dyn Node) -> Vec<Ans> {
+    let (filler, other) = (dev(1), dev(2));
+    let owner = Who { device: 9, rights: ALL, volume: Volume { snapshot: true, owner: true } };
+    let status = |n: &mut dyn Node, who: &Who, ns: u64, r: u64| n.call(who, 0, &req(msg::GET_STORAGE_STATUS, r, ns, &[]), &[]).0;
+    let held = |a: &Ans| (a.u(4), a.u(5), a.u(6));
+    let set = |n: &mut dyn Node, who: &Who, ns: u64, r: u64, blocks: u64| n.call(who, 0, &req(msg::SET_QUOTA, r, ns, &[(0, V::U(blocks))]), &[]).0;
+    let mut log = vec![];
+    // No limit until the owner sets one, and only the owner sets one.
+    let s0 = status(n, &filler, 1, 1);
+    assert_eq!(held(&s0), (0, 0, 0));
+    let denied = set(n, &filler, 1, 2, 300);
+    assert_eq!(denied.error, code::DENIED);
+    let ok = set(n, &owner, 1, 3, 300);
+    assert_eq!((ok.error, ok.u(1)), (0, 300));
+    // An object of one 64-block chunk is 66 blocks with its record. Four fit under 300; the fifth does not.
+    for id in 1..=4u64 {
+        assert_eq!(upload(n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m").error, 0);
+    }
+    assert_eq!(held(&status(n, &filler, 1, 4)), (4 * 66, 0, 300));
+    let fifth = upload_or_abort(n, &filler, 1, 5, &[chunk(64, 5)]);
+    assert_eq!((fifth.error, fifth.detail), (code::QUOTA, Some(300)));
+    assert_eq!(n.staged(), (0, 0), "the refused upload holds nothing");
+    // A chunk that fits and a commit whose record does not: 264 + 35 is 299, and the record is two more.
+    let tight = upload_or_abort(n, &filler, 1, 6, &[chunk(35, 6)]);
+    assert_eq!((tight.error, tight.detail), (code::QUOTA, Some(300)));
+    assert_eq!(upload(n, &filler, 1, 6, 0, &[chunk(34, 6)], b"m").error, 0, "264 + 34 + 2 is the limit");
+    // Another namespace has no limit and is not touched; its numbers are its own.
+    assert_eq!(upload(n, &other, 2, 1, 0, &[chunk(64, 9)], b"m").error, 0);
+    assert_eq!(held(&status(n, &other, 2, 5)), (66, 0, 0));
+    // The node's locked snapshot; then the device deletes all it wrote, and writes again: the attack of #2948.
+    n.schedule(Some(Schedule { every: 100, keep: 3, lock: 300 }));
+    n.tick(1000);
+    for id in [1u64, 2, 3, 4, 6] {
+        let (d, _) = n.call(&filler, 1000, &req(msg::DELETE_OBJECT, 100 + id, 1, &[(0, V::U(id)), (1, V::U(1))]), &[]);
+        assert_eq!(d.error, 0, "{d:?}");
+    }
+    let emptied = status(n, &filler, 1, 6);
+    assert_eq!(held(&emptied), (0, 300, 300), "nothing is live and the snapshot keeps it all");
+    let again = upload_or_abort(n, &filler, 1, 20, &[chunk(2, 1)]);
+    assert_eq!((again.error, again.detail), (code::QUOTA, Some(300)), "deleting gave nothing back");
+    // The owner may lower the limit below what is held: nothing is removed.
+    assert_eq!(set(n, &owner, 1, 7, 10).error, 0);
+    assert_eq!(held(&status(n, &filler, 1, 8)), (0, 300, 10));
+    assert_eq!(set(n, &owner, 1, 9, 300).error, 0);
+    // Three periods on the snapshot has gone, and the walk that follows counts what is held: nothing.
+    for now in [1100u64, 1200, 1300, 1400] {
+        n.tick(now);
+    }
+    let freed = status(n, &filler, 1, 10);
+    assert_eq!(held(&freed), (0, 0, 300));
+    assert_eq!(upload(n, &filler, 1, 21, 0, &[chunk(64, 21)], b"m").error, 0);
+    // A device's own snapshot, removed: what it held is counted as held until a walk. The upload that would be
+    // refused on that count has the node walk first, once, and is taken.
+    let (c, _) = n.call(&filler, 1400, &req(msg::CREATE_SNAPSHOT, 30, 1, &[(0, V::U(3)), (1, V::U(0)), (2, V::B(b"x".to_vec()))]), &[]);
+    let (d, _) = n.call(&filler, 1400, &req(msg::DELETE_OBJECT, 31, 1, &[(0, V::U(21)), (1, V::U(1))]), &[]);
+    let (ds, _) = n.call(&filler, 1400, &req(msg::DELETE_SNAPSHOT, 32, 1, &[(0, V::U(3))]), &[]);
+    assert_eq!((c.error, d.error, ds.error), (0, 0, 0));
+    assert_eq!(held(&status(n, &filler, 1, 11)), (0, 66, 300));
+    // Not twice in a quarter of an hour (`RECOUNT_EVERY`): the refusals above had the node walk at time 0.
+    AT.with(|a| a.set(hsp_core::RECOUNT_EVERY - 1));
+    for id in 40..43u64 {
+        assert_eq!(upload(n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m").error, 0);
+    }
+    let early = upload(n, &filler, 1, 43, 0, &[chunk(64, 43)], b"m");
+    assert_eq!(early.error, code::QUOTA, "refused on the count as it is: the node does not walk again so soon");
+    AT.with(|a| a.set(hsp_core::RECOUNT_EVERY));
+    for id in 43..44u64 {
+        let a = upload(n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m");
+        assert_eq!(a.error, 0, "object {id}: {a:?}");
+    }
+    assert_eq!(held(&status(n, &filler, 1, 13)), (4 * 66, 0, 300));
+    // No limit again.
+    assert_eq!(set(n, &owner, 1, 14, 0).error, 0);
+    assert_eq!(upload(n, &filler, 1, 50, 0, &[chunk(64, 50)], b"m").error, 0);
+    AT.with(|a| a.set(0));
+    log.extend([s0, denied, ok, fifth, tight, emptied, again, freed, early]);
+    log
+}
+
+#[test]
+fn a_namespace_at_its_limit_is_refused_whatever_it_deletes_and_the_others_are_not() {
+    let a = quota(&mut direct());
+    let b = quota(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+}
+
 #[test]
 fn the_node_takes_its_own_snapshots_on_a_schedule_and_removes_expired_ones() {
     let a = scheduled(&mut direct());
@@ -1237,6 +1334,7 @@ fn on_a_stack_of(kb: usize, which: &'static str) {
                 "full" => drop(full_volume(n)),
                 "snapshots" => drop(snapshots(n)),
                 "abort" => drop(aborted(n)),
+                "quota" => drop(quota(n)),
                 _ => drop(script(n)),
             }
         })
@@ -1257,7 +1355,7 @@ fn on_a_stack_of(kb: usize, which: &'static str) {
 #[test]
 #[cfg(all(not(debug_assertions), target_arch = "aarch64"))]
 fn the_core_runs_on_a_small_stack() {
-    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort"] {
+    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort", "quota"] {
         on_a_stack_of(32, which);
     }
     // The `Core` itself is the caller's to place (a static in the service); it is returned by value once.
@@ -1308,7 +1406,7 @@ fn the_stack_each_script_needs_is_found() {
     };
     let mut line = format!("STACK {}:", std::env::consts::ARCH);
     let mut worst = 0;
-    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort"] {
+    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort", "quota"] {
         let need = LADDER.into_iter().find(|kb| passes(*kb, which));
         line.push_str(&format!(" {which} {}", need.map_or("more than 128".into(), |k| k.to_string())));
         worst = worst.max(need.unwrap_or(usize::MAX));
@@ -1551,8 +1649,9 @@ fn a_change_whose_commit_was_refused_is_committed_before_it_is_answered() {
     assert_eq!(on_disk(&mut d), 2);
 }
 
-/// The node has no quota. A device with the right to write can fill the volume, the node sees which device did
-/// (`Core::mass_write`), and what it wrote before a locked snapshot stays held after it is deleted.
+/// A namespace with no limit (the default). A device with the right to write can fill the volume, the node sees
+/// which device did (`Core::mass_write`), and what it wrote before a locked snapshot stays held after it is
+/// deleted. With a limit: `a_namespace_at_its_limit_is_refused_whatever_it_deletes_and_the_others_are_not`.
 #[test]
 fn a_device_that_fills_the_volume_is_seen_and_a_locked_snapshot_keeps_what_it_wrote() {
     let mut n = direct();

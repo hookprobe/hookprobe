@@ -64,3 +64,19 @@ Approved from `docs/storage/persistent-allocation-map.md` (#2305), both question
 - **One format break.** The map lands with ADR 0081's domain-separated hashing, as root version 2, before any
   volume is kept. Volumes of version 1 are test volumes only, and are not migrated.
 
+## Amendment 2: a quota for each namespace (operator, 2026-12-26)
+
+Approved from `docs/storage/namespace-quota.md` (#2958), all four questions:
+
+- **The volume counts each namespace's blocks on disk**: what its objects take now, and what only snapshots
+  still hold of what it deleted or replaced. A write that would take the namespace past its limit is refused.
+  - This is a format break: root version 3. A version 2 volume is read, and written as version 3 from its
+    first commit.
+- **The unit is the namespace**, not the device.
+- **There is no limit until the owner sets one.**
+- **Only a device with the owner's right sets a limit.**
+
+As built, the numbers are in the root block and the limits in one record; the reasons and the cases that are
+not counted are in that document, section "As built". Enforcement on a device needs the storage service to
+give the engine the memory for the numbers.
+

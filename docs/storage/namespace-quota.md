@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # A quota for each namespace: proposal for decision (2026-12-26)
 
-Status: **approved by the operator on 2026-12-26, all four questions as recommended.** Being built; ADR 0079
-amendment 2 records it with the build. Was: proposal; the operator decides. Nothing here is built. It changes the format, so it needs the
-operator's approval under ADR 0079. The finding behind it is in `security-validation.md` (Outstanding risks, "No
-quota") and the test `a_device_that_fills_the_volume_is_seen_and_a_locked_snapshot_keeps_what_it_wrote` (#2948).
+Status: **approved by the operator on 2026-12-26, all four questions as recommended, and built** (ADR 0079
+amendment 2). The text below is the proposal as it was decided. Where the build differs, the section
+"As built" at the end is what holds. Enforcement on a device still needs one call from the kernel's storage
+service (`Fs::keep_use`); until then a volume is not counted and no limit is enforced.
 
 ## The decisions asked for
 
@@ -173,11 +173,52 @@ A cap on the blocks a device may write in an hour would need no format change: t
 fills, which gives the owner time to act on the alert. It could come before the quota. It is HomePods' call
 with the operator, because the bound and the refusal live in the service.
 
-## If approved
+## As built (2026-12-26)
 
-1. ADR 0079 amendment 2 records the decision.
-2. The engine: the three records, the counts in commit, replace, delete and restore, the walk's count, scrub,
-   root version 3 and the upgrade walk.
-3. The core: the check at each staged chunk and at commit, `QUOTA`, `SET_QUOTA`, the status fields.
-4. The clients: `hsp-sync` shows the refusal and the three numbers.
-5. Tests as above. Then HomePods' bench disk, in their window.
+What was decided is built: live and held blocks are counted for each namespace on disk, a namespace past its
+limit is refused, there is no limit until the owner sets one, and only the owner sets it. Four things differ
+from the proposal above.
+
+1. **The numbers are in the root block, not in tree records.** A tree record would have cost about 14 more
+   block writes in every object commit. The root has the room: six bytes for each of 255 namespaces, live and
+   held, summed with the rest of the root. A commit writes nothing more than before. Root version 3.
+   - The limits are one tree record, under a reserved raw key. The top 16 raw keys are now refused to
+     `put`, `get` and `delete`.
+   - A snapshot's record carries the live numbers of the tree it names, so a restore knows them.
+2. **The numbers live in memory the caller gives** (`Fs::keep_use`, a `quota::Usage`, about 12 KiB). The engine
+   keeps no such array itself, by the small-stack rule. **A store opened without it stops counting at its first
+   commit**, and says so in the root: no number rather than a wrong one. A later walk with the memory counts it
+   again.
+3. **Scrub does not check the numbers.** The walk that counts does: it compares what it finds live with what
+   the root said, and a difference is reported (`Fs::count_faults`) and corrected.
+4. **Held after a restore.** The rule "ask the newest snapshot" under-counts after a restore (found by the
+   random test: held 0, the walk found 16). After a restore every snapshot is asked, until no snapshot from
+   before the restore is left.
+
+What is not counted, and so has no limit enforced:
+
+- a version 2 volume until its first walk with the memory (it is then written as version 3; an older engine
+  does not open it again);
+- a secondary volume, and a volume while it is the target of a replication;
+- a volume after a range of object keys was cleared, or after a restore of a snapshot taken before counting
+  began, until the next walk.
+
+How held comes down: only by a walk. The daily reclaim on a volume with snapshots is such a walk. An upload
+refused for the limit has the node walk once first (`Fs::recount`), at most once in 15 minutes
+(`RECOUNT_EVERY`), so a refusal is never made on a count that is too high by more than that.
+
+In the node (`hsp-core`):
+
+- `QUOTA` (21), with the limit as detail. Checked before each chunk is staged and before the commit, counting
+  live, held and what the namespace's unfinished uploads hold.
+- `SET_QUOTA` (0x41), from the owner only: the limit of the envelope's namespace, in blocks; 0 is none. A limit
+  below what is held removes nothing.
+- `GET_STORAGE_STATUS` adds 4 live, 5 held (both absent when the volume is not counted) and 6 the limit.
+
+Tested: the engine against a model over 3,000 random histories with restarts
+(`random_histories_keep_the_count_right_through_restarts`); the attack of #2948 against a limit, directly and
+through the event loop (`a_namespace_at_its_limit_is_refused_whatever_it_deletes_and_the_others_are_not`); the
+client (`a_namespace_limit_is_set_read_and_names_itself_in_the_refusal`). Not tested: on a device.
+
+Still open: the kernel's service gives the memory (HomePods); an owner command in `hsp-sync` and Mission
+Control to set a limit and show the numbers; the cap on speed below.
