@@ -3876,7 +3876,7 @@ fn cm5_p10_probe() {
                                     ["absent", "loaded", "REFUSED"][li.block_file as usize % 3], ["absent", "loaded", "REFUSED"][li.allow_file as usize % 3],
                                     if li.signed { " (operator signature OK)" } else if li.block_file == 1 { " (unsigned — standalone image)" } else { "" },
                                     if li.skipped_lines > 0 || li.truncated > 0 { " — some lines skipped/truncated, see /api/dns" } else { "" },
-                                    if p.encrypted_dns_block { "refused (DoT 853, DoH hostnames)" } else { "allowed + reported" },
+                                    if p.encrypted_dns_block { "refused (DoT + DoQ 853, DoH hostnames)" } else { "allowed + reported" },
                                     if p.private_relay_block { "blocked" } else { "reported" });
                                 if let Some(e) = li.refused {
                                     kprint!(" [SHIELD] list REFUSED ({:?}) — not loaded (a tampered list must not black-hole names); DNS keeps working\n", e);
@@ -6704,12 +6704,13 @@ fn cm5_p10_probe() {
                                             let (q, b, by) = shield::totals();
                                             let mut lb = [0u8; 64];
                                             let (ll, lc) = shield::last_blocked(&mut lb);
-                                            kprint!("   [SHIELD] list={} allow={} queries={} blocked={} (cname {} tcp {}) bypass-signals={} (ddr {} canary {} relay {} doh {} dot {}) last_blocked={} from {}.{}.{}.{} frag_query={}\n",
+                                            let sx = shield::transport_counters(); // DoQ, IPv6 and TCP-join counters, in the order of the labels below
+                                            kprint!("   [SHIELD] list={} allow={} queries={} blocked={} (cname {} tcp {}) bypass-signals={} (ddr {} canary {} relay {} doh {} dot {}) last_blocked={} from {}.{}.{}.{} frag_query={} doq_refused={} doq_seen={} v6_answered={} v6_refused={} v6_cname={} tcp_joined={} tcp_unchecked={} tcp_mark_refused={}\n",
                                                 shield::block_len(), shield::allow_len(), q, b, shield::counter(shield::Verdict::BlockedCname), shield::counter(shield::Verdict::Tcp53Refused), by,
                                                 shield::counter(shield::Verdict::Ddr), shield::counter(shield::Verdict::Canary),
                                                 shield::counter(shield::Verdict::RelaySeen) + shield::counter(shield::Verdict::RelayBlocked),
                                                 shield::counter(shield::Verdict::DohSeen) + shield::counter(shield::Verdict::DohBlocked), shield::counter(shield::Verdict::DotRefused),
-                                                core::str::from_utf8(&lb[..ll]).unwrap_or("?"), lc >> 24, (lc >> 16) & 0xff, (lc >> 8) & 0xff, lc & 0xff, shield::frag_query());
+                                                core::str::from_utf8(&lb[..ll]).unwrap_or("?"), lc >> 24, (lc >> 16) & 0xff, (lc >> 8) & 0xff, lc & 0xff, shield::frag_query(), sx[0], sx[1], sx[2], sx[3], sx[4], sx[5], sx[6], sx[7]);
                                         }
                                         kprint!("   [P11-AP3 beat] assocs={} keyed={} leaves={} wifi_frames={} leases={} arp_replies={} chaddr_spoof={} | wan lease={}.{}.{}.{} arp_answered={} gw_refresh={} gw_claims={} | nat out={} in={} out_drop={} in_drop={} frag_drop={} too_big={} mss={} alloc={} evict={} dns_redir={} gem_tx_fail={} wifi_tx_fail={} wan_retries={} renewals={} | ids_drop out={} in={} bind_drop={} | lan frames={} served={} tx_fail={} nolink/busy={}/{} ids_drop={} pool={}/{}\n",
                                             assocs, keyed, leaves, wifi_frames, dh.acks_tx, dh.arp_replies, dh.chaddr_spoof,

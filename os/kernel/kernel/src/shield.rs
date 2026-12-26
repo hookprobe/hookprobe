@@ -2,7 +2,8 @@
 //! Shield v2 — DNS protection on the heqk AP (ADR 0052; dnsXai model, its bugs not repeated).
 //!
 //! Pure, `no_std`, allocation-free. Every client DNS query the AP forwards passes `on_client_frame`; every
-//! DNS reply on its way back to a client passes `on_reply_frame` (CNAME cloaking). Lists come from the boot
+//! DNS reply on its way back to a client passes `on_reply_frame` (CNAME cloaking). IPv6 has the twins `on_client_frame6` /
+//! `on_reply_frame6`; both families share one decision (`decide_seg`, `reply_blocked`). Lists come from the boot
 //! partition (BLOCK.TXT / ALLOW.TXT, operator-signed). Decisions, in order (ADR 0052 D4):
 //!   1. SYSTEM floor (captive/connectivity checks, NTP, OCSP) — always allowed, cannot be removed;
 //!   2. encrypted-DNS / bypass controls (DDR, Firefox canary, iCloud Private Relay, DoH hostnames);
@@ -815,8 +816,7 @@ fn fix_udp4(f: &mut [u8], udp_len: usize) {
 /// Build the AP's own answer to a client query frame: NXDOMAIN (+EDE 15 when the query used EDNS) or
 /// NODATA (`nodata`). Sent back as if from the resolver the client asked.
 fn answer_frame(f: &[u8], u: usize, dns: &[u8], q: &Q, nodata: bool, me: &[u8; 6], out: &mut [u8]) -> Option<usize> {
-    let opt = if q.edns && !nodata { 11 + 6 } else if q.edns { 11 } else { 0 };
-    let dlen = q.qend + opt;
+    let dlen = answer_len(q, nodata);
     let total = 42 + dlen;
     if total > out.len() {
         return None;
@@ -831,26 +831,88 @@ fn answer_frame(f: &[u8], u: usize, dns: &[u8], q: &Q, nodata: bool, me: &[u8; 6
     out[34..36].copy_from_slice(&f[u + 2..u + 4]);
     out[36..38].copy_from_slice(&f[u..u + 2]);
     out[38..40].copy_from_slice(&((8 + dlen) as u16).to_be_bytes());
-    let d = &mut out[42..42 + dlen];
-    d[..q.qend].copy_from_slice(&dns[..q.qend]);
-    d[2] = 0x80 | (dns[2] & 0x01); // QR, RD echoed
+    answer_dns(dns, q, nodata, out.get_mut(42..total)?)?;
+    fix_udp4(out, 8 + dlen);
+    Some(total)
+}
+
+/// Length of the AP's own answer to query `q`: the header and question, plus an OPT record when the query used EDNS
+/// (11 bytes; 17 with the Extended DNS Error of an NXDOMAIN).
+fn answer_len(q: &Q, nodata: bool) -> usize {
+    q.qend + if q.edns && !nodata { 11 + 6 } else if q.edns { 11 } else { 0 }
+}
+
+/// The DNS message of the AP's own answer, the same for IPv4 and IPv6: `d` is exactly `answer_len` bytes, `dns` is
+/// the client's query (at least up to the end of its question).
+fn answer_dns(dns: &[u8], q: &Q, nodata: bool, d: &mut [u8]) -> Option<()> {
+    if q.qend < 12 {
+        return None;
+    }
+    d.get_mut(..q.qend)?.copy_from_slice(dns.get(..q.qend)?);
+    d[2] = 0x80 | (d[2] & 0x01); // QR, RD echoed
     d[3] = 0x80 | if nodata { 0 } else { 3 }; // RA | RCODE
     d[6..8].copy_from_slice(&[0, 0]); // ANCOUNT
     d[8..10].copy_from_slice(&[0, 0]); // NSCOUNT (no SOA: nothing negatively cached)
-    d[10..12].copy_from_slice(&((opt > 0) as u16).to_be_bytes());
-    if opt > 0 {
-        let o = q.qend;
-        d[o] = 0;
-        d[o + 1..o + 3].copy_from_slice(&41u16.to_be_bytes());
-        d[o + 3..o + 5].copy_from_slice(&1232u16.to_be_bytes());
-        d[o + 5..o + 9].copy_from_slice(&[0, 0, 0, 0]);
-        d[o + 9..o + 11].copy_from_slice(&((opt - 11) as u16).to_be_bytes());
-        if opt > 11 {
+    let t = d.get_mut(q.qend..)?;
+    let opt = t.len() >= 11;
+    if opt {
+        t[0] = 0;
+        t[1..3].copy_from_slice(&41u16.to_be_bytes());
+        t[3..5].copy_from_slice(&1232u16.to_be_bytes());
+        t[5..9].copy_from_slice(&[0, 0, 0, 0]);
+        let rest = t.len() - 11;
+        t[9..11].copy_from_slice(&(rest as u16).to_be_bytes());
+        if let Some(e) = t.get_mut(11..17) {
             // EDE (RFC 8914): option 15, length 2, INFO-CODE 15 "Blocked"
-            d[o + 11..o + 17].copy_from_slice(&[0, 15, 0, 2, 0, 15]);
+            e.copy_from_slice(&[0, 15, 0, 2, 0, 15]);
         }
     }
-    fix_udp4(out, 8 + dlen);
+    d[10..12].copy_from_slice(&(opt as u16).to_be_bytes());
+    Some(())
+}
+
+/// Set the UDP checksum of an Ethernet/IPv6/UDP frame (no extension headers) whose UDP datagram runs to the end of
+/// `f`. IPv6 has no "no checksum" value for UDP (RFC 8200 section 8.1): a computed 0 is sent as 0xffff.
+fn fix_udp6(f: &mut [u8]) {
+    let (mut s, mut d) = ([0u8; 16], [0u8; 16]);
+    let (Some(a), Some(b)) = (f.get(22..38), f.get(38..54)) else { return };
+    s.copy_from_slice(a);
+    d.copy_from_slice(b);
+    if let Some(c) = f.get_mut(60..62) {
+        c.copy_from_slice(&[0, 0]);
+    }
+    let Some(udp) = f.get(54..) else { return };
+    let mut c = hal::ip6::l4_csum(&s, &d, 17, udp);
+    if c == 0 {
+        c = 0xffff;
+    }
+    if let Some(x) = f.get_mut(60..62) {
+        x.copy_from_slice(&c.to_be_bytes());
+    }
+}
+
+/// F-14: the AP's own answer to a client query that came over IPv6 (`f` = Ethernet/IPv6/UDP, no extension headers;
+/// `dns` = its DNS message): the same NXDOMAIN / NODATA as `answer_frame`, sent back as if from the resolver the
+/// client asked, with the UDP checksum IPv6 requires.
+fn answer_frame6(f: &[u8], dns: &[u8], q: &Q, nodata: bool, me: &[u8; 6], out: &mut [u8]) -> Option<usize> {
+    let dlen = answer_len(q, nodata);
+    let total = 62 + dlen;
+    let (cmac, src, dst, ports) = (f.get(6..12)?, f.get(22..38)?, f.get(38..54)?, f.get(54..58)?);
+    let o = out.get_mut(..total)?;
+    o[0..6].copy_from_slice(cmac);
+    o[6..12].copy_from_slice(me);
+    o[12..14].copy_from_slice(&[0x86, 0xdd]);
+    o[14..18].copy_from_slice(&[0x60, 0, 0, 0]);
+    o[18..20].copy_from_slice(&((8 + dlen) as u16).to_be_bytes());
+    o[20] = 17;
+    o[21] = 64;
+    o[22..38].copy_from_slice(dst);
+    o[38..54].copy_from_slice(src);
+    o[54..56].copy_from_slice(&ports[2..4]);
+    o[56..58].copy_from_slice(&ports[0..2]);
+    o[58..60].copy_from_slice(&((8 + dlen) as u16).to_be_bytes());
+    answer_dns(dns, q, nodata, o.get_mut(62..)?)?;
+    fix_udp6(o);
     Some(total)
 }
 
@@ -896,10 +958,9 @@ pub fn on_client_frame(f: &[u8], me: &[u8; 6], out: &mut [u8], now: u64) -> Act 
     }
     let u = 14 + ihl;
     let client = u32::from_be_bytes([f[26], f[27], f[28], f[29]]);
-    let dport = u16::from_be_bytes([f[u + 2], f[u + 3]]);
     // F-10 (operator approved 2026-12-26): the FIRST fragment of a fragmented UDP DNS query (MF set; the offset is
     // 0, checked above; the UDP header is present with destination port 53) from a device whose Shield is on is
-    // dropped and counted. The name cannot be judged from one fragment (the `(17, 53)` arm below let it pass as
+    // dropped and counted. The name cannot be judged from one fragment (`udp53` let it pass as
     // unparsable) and the resolver reassembles the query and answers it, so a blocked name got through. This is an
     // inline drop under the rule "observe by default, drop only a genuine attack": a client DNS query is never
     // legitimately fragmented (a query is a few hundred bytes at most and fits one packet), so no legitimate connection is touched.
@@ -909,74 +970,528 @@ pub fn on_client_frame(f: &[u8], me: &[u8; 6], out: &mut [u8], now: u64) -> Act 
         st().frag_query += 1;
         return Act::Drop;
     }
-    match (f[23], dport) {
-        (17, 53) => {
-            let ulen = u16::from_be_bytes([f[u + 4], f[u + 5]]) as usize;
-            if ulen < 8 + 12 || u + ulen > 14 + tot {
-                stat_unparsable();
-                return Act::Pass;
+    let mut dst = [0u8; 16];
+    dst[12..16].copy_from_slice(&f[30..34]);
+    let s = Seg { proto: f[23], l4: &f[u..14 + tot], client, mac: smac, v6: false, src6: [0; 16], dst };
+    match decide_seg(&s, now) {
+        (Dec::Answer(nodata), Some(q)) => match f.get(u + 8..14 + tot).and_then(|dns| answer_frame(f, u, dns, &q, nodata, me, out)) {
+            Some(n) => Act::Answer(n),
+            None => Act::Pass,
+        },
+        (Dec::Reject, _) => Act::Reject,
+        _ => Act::Pass,
+    }
+}
+
+/// F-14: a client frame on its way out over IPv6. `f` is the Ethernet/IPv6 frame `V6Lan::on_lan` agreed to forward:
+/// that function refuses every outbound packet whose next header is not TCP, UDP or ICMPv6 (extension headers and
+/// fragments included), so the transport header is at byte 54 and a DNS query cannot be hidden behind either.
+/// `client` is the device's attribution (its IPv4 lease, or its IPv6-only key: `srckey::v6_attrib`). The decision
+/// is `decide_seg`, the one IPv4 uses: the same per-device verdict, the same answers. A blocked name over UDP is
+/// answered in `out` (NXDOMAIN / NODATA from the resolver address the client asked); `Reject` asks the caller for
+/// `reject6` (TCP RST, or ICMPv6 administratively prohibited for UDP).
+/// Note: a Shield pause (ADR 0053) targets an IPv4 address. A device with a lease is paused on both families (its
+/// lease is `client` here); an IPv6-only device has no address a pause can name, so it cannot be paused.
+pub fn on_client_frame6(f: &[u8], client: u32, me: &[u8; 6], out: &mut [u8], now: u64) -> Act {
+    let (Some(eth), Some(ip)) = (f.get(..14), f.get(14..54)) else { return Act::Pass };
+    if eth[12..14] != [0x86, 0xdd] || ip[0] >> 4 != 6 || !matches!(ip[6], 6 | 17) {
+        return Act::Pass;
+    }
+    let plen = u16::from_be_bytes([ip[4], ip[5]]) as usize;
+    let Some(l4) = f.get(54..54 + plen) else { return Act::Pass };
+    if l4.len() < if ip[6] == 6 { 20 } else { 8 } {
+        return Act::Pass; // no whole transport header
+    }
+    let (mut smac, mut src6, mut dst) = ([0u8; 6], [0u8; 16], [0u8; 16]);
+    smac.copy_from_slice(&eth[6..12]);
+    src6.copy_from_slice(&ip[8..24]);
+    dst.copy_from_slice(&ip[24..40]);
+    let s = Seg { proto: ip[6], l4, client, mac: smac, v6: true, src6, dst };
+    match decide_seg(&s, now) {
+        (Dec::Answer(nodata), Some(q)) => match l4.get(8..).and_then(|dns| answer_frame6(f, dns, &q, nodata, me, out)) {
+            Some(n) => {
+                st().x[X_V6_ANSWERED] += 1;
+                Act::Answer(n)
             }
-            let dns = &f[u + 8..u + ulen];
-            let Some(q) = crate::lansvc::dns_query(dns) else {
-                stat_unparsable();
-                return Act::Pass;
-            };
-            let v = decide_for_dev(&q.name[..q.nl], client, &smac);
-            record(now, client, q.qtype, &q.name[..q.nl], v);
-            crate::dnswatch::query(client, &q.name[..q.nl], q.qtype); // audit E7: volume, events only
-            // Parity G7: threat-intel domain (IOC pack) — detection only, the name is still answered.
-            if crate::ioc::domain_listed(&q.name[..q.nl]) {
-                st().ioc += 1;
-                let _ = crate::rules::ioc_domain_verdict(client);
-            }
-            // Parity G8: DGA / lookalike / tunnel scoring on names Shield let through — detection only.
-            if v == Verdict::Allowed && crate::dga::score(&q.name[..q.nl]) >= crate::dga::DGA_THRESHOLD {
-                st().dga += 1;
-                let _ = crate::rules::shield_dga_verdict(client);
-            }
-            if v.answered() {
-                if let Some(n) = answer_frame(f, u, dns, &q, v == Verdict::Ddr, me, out) {
-                    return Act::Answer(n);
-                }
-            }
-            Act::Pass
-        }
-        (6, 853) => {
-            if !policy().encrypted_dns_block {
-                if f[u + 13] & 0x12 == 0x02 {
-                    record(now, client, 0, b"(DoT tcp/853)", Verdict::DohSeen);
-                }
-                return Act::Pass;
-            }
-            if f[u + 13] & 0x12 == 0x02 {
-                record(now, client, 0, b"(DoT tcp/853)", Verdict::DotRefused);
-            }
+            None => Act::Pass,
+        },
+        (Dec::Reject, _) => {
+            st().x[X_V6_REFUSED] += 1;
             Act::Reject
-        }
-        (6, 53) => {
-            if f[u + 13] & 0x12 == 0x02 {
-                crate::dnswatch::tcp_syn(client); // audit E7: TCP/53 connections, events only
-            }
-            // DNS over TCP: the first data segment carries len(2) + query
-            let doff = ((f[u + 12] >> 4) as usize) * 4;
-            let p = u + doff;
-            if doff < 20 || p + 2 + 17 > 14 + tot {
-                return Act::Pass;
-            }
-            let dl = u16::from_be_bytes([f[p], f[p + 1]]) as usize;
-            let dns = &f[p + 2..(p + 2 + dl).min(14 + tot)];
-            let Some(q) = crate::lansvc::dns_query(dns) else { return Act::Pass };
-            crate::dnswatch::query(client, &q.name[..q.nl], q.qtype); // audit E7: the same tests over TCP
-            let v = decide_for_dev(&q.name[..q.nl], client, &smac);
-            if v.answered() {
-                record(now, client, q.qtype, &q.name[..q.nl], Verdict::Tcp53Refused);
-                return Act::Reject;
-            }
-            record(now, client, q.qtype, &q.name[..q.nl], v);
-            Act::Pass
         }
         _ => Act::Pass,
     }
+}
+
+/// One client datagram or segment as both families hand it to the shared decision.
+struct Seg<'a> {
+    /// 6 (TCP) or 17 (UDP)
+    proto: u8,
+    /// the transport header and what follows it, cut at the IP length (at least 8 bytes; 20 for TCP)
+    l4: &'a [u8],
+    /// the device's attribution: its IPv4 address, or for IPv6 its lease / IPv6-only key
+    client: u32,
+    mac: [u8; 6],
+    /// IPv6: the packet path (`packet::verdict_lan` -> `dnswatch::packet6`) has already counted this UDP query or
+    /// TCP SYN for rules 146-148 before Shield is called, so Shield must not count it again
+    v6: bool,
+    /// the client's IPv6 address (all zero for IPv4)
+    src6: [u8; 16],
+    /// the destination address (IPv4: in the last four bytes)
+    dst: [u8; 16],
+}
+
+/// What the shared decision asks of the caller.
+enum Dec {
+    Pass,
+    /// refuse through the caller's reject builder
+    Reject,
+    /// answer the UDP query (true = NODATA, false = NXDOMAIN); the parsed question comes with it
+    Answer(bool),
+}
+
+fn rd16(b: &[u8], o: usize) -> Option<usize> {
+    b.get(o..o + 2).map(|x| u16::from_be_bytes([x[0], x[1]]) as usize)
+}
+
+/// The decision for one client DNS datagram / segment, the same for IPv4 and IPv6: plain DNS (UDP and TCP port 53)
+/// by the device's Shield decision, DNS over TLS (TCP 853) and DNS over QUIC (UDP 853, RFC 9250) by the network's
+/// `encrypted_dns` setting.
+fn decide_seg(s: &Seg, now: u64) -> (Dec, Option<Q>) {
+    match (s.proto, rd16(s.l4, 2)) {
+        (17, Some(53)) => udp53(s, now),
+        (6, Some(853)) => {
+            // one log entry per connection attempt (SYN without ACK); every segment is refused
+            let syn = s.l4.get(13).is_some_and(|fl| fl & 0x12 == 0x02);
+            (enc853(s, now, b"(DoT tcp/853)", syn), None)
+        }
+        (17, Some(853)) => {
+            // DNS over QUIC. UDP has no SYN: every packet is counted, the log entry is written at most once per
+            // device in `DOQ_LOG_S` seconds (whatever the destination). Like the DoT arm this follows the network setting only;
+            // the device's Shield profile is not consulted.
+            let blocked = policy().encrypted_dns_block;
+            st().x[if blocked { X_DOQ_REFUSED } else { X_DOQ_SEEN }] += 1;
+            (enc853(s, now, b"(DoQ udp/853)", doq_log_due(s.client, now)), None)
+        }
+        (6, Some(53)) => (tcp53(s, now), None),
+        _ => (Dec::Pass, None),
+    }
+}
+
+/// DoT / DoQ: refused while `encrypted_dns=block` (the default), passed and reported under `allow`. `log`: write
+/// the query-log entry for this packet. Both transports are logged under the DoT verdicts (`dot-refused`, or
+/// `doh-seen` when allowed); the entry's name says which one it was.
+fn enc853(s: &Seg, now: u64, label: &[u8], log: bool) -> Dec {
+    let blocked = policy().encrypted_dns_block;
+    if log {
+        record(now, s.client, 0, label, if blocked { Verdict::DotRefused } else { Verdict::DohSeen });
+    }
+    if blocked { Dec::Reject } else { Dec::Pass }
+}
+
+/// Seconds as counter ticks (`now` is in ticks).
+fn secs(n: u64) -> u64 {
+    n.saturating_mul(crate::clock::freq().max(1))
+}
+
+/// DoQ log entries: at most one per device in this many seconds, so at most `DOQ_LOG_N` devices' entries plus one
+/// per packet of a device beyond those (each a leased device of its own; rotating destinations gains nothing).
+const DOQ_LOG_S: u64 = 10;
+const DOQ_LOG_N: usize = 8;
+#[derive(Clone, Copy)]
+struct DoqLog {
+    client: u32,
+    /// time of the last log entry (0 = unused)
+    t: u64,
+}
+static mut DOQ_LOG: [DoqLog; DOQ_LOG_N] = [DoqLog { client: 0, t: 0 }; DOQ_LOG_N];
+
+/// Is a DoQ log entry due for this device? The device not logged for the longest gives up its place.
+fn doq_log_due(client: u32, now: u64) -> bool {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(DOQ_LOG) };
+    let now = now.max(1);
+    if let Some(e) = t.iter_mut().find(|e| e.t != 0 && e.client == client) {
+        if now.wrapping_sub(e.t) < secs(DOQ_LOG_S) {
+            return false;
+        }
+        e.t = now;
+        return true;
+    }
+    if let Some(e) = t.iter_mut().min_by_key(|e| e.t) {
+        *e = DoqLog { client, t: now };
+    }
+    true
+}
+
+/// Plain DNS over UDP: the device's decision; a blocked name is answered by the AP.
+fn udp53(s: &Seg, now: u64) -> (Dec, Option<Q>) {
+    let client = s.client;
+    let ulen = rd16(s.l4, 4).unwrap_or(0);
+    let Some(dns) = s.l4.get(8..ulen).filter(|d| d.len() >= 12) else {
+        stat_unparsable();
+        return (Dec::Pass, None);
+    };
+    let Some(q) = crate::lansvc::dns_query(dns) else {
+        stat_unparsable();
+        return (Dec::Pass, None);
+    };
+    let v = decide_for_dev(&q.name[..q.nl], client, &s.mac);
+    record(now, client, q.qtype, &q.name[..q.nl], v);
+    if !s.v6 {
+        crate::dnswatch::query(client, &q.name[..q.nl], q.qtype); // audit E7: volume, events only (IPv6: `packet6` did)
+    }
+    // Parity G7: threat-intel domain (IOC pack) — detection only, the name is still answered.
+    if crate::ioc::domain_listed(&q.name[..q.nl]) {
+        st().ioc += 1;
+        let _ = crate::rules::ioc_domain_verdict(client);
+    }
+    // Parity G8: DGA / lookalike / tunnel scoring on names Shield let through — detection only.
+    if v == Verdict::Allowed && crate::dga::score(&q.name[..q.nl]) >= crate::dga::DGA_THRESHOLD {
+        st().dga += 1;
+        let _ = crate::rules::shield_dga_verdict(client);
+    }
+    if v.answered() {
+        return (Dec::Answer(v == Verdict::Ddr), Some(q));
+    }
+    (Dec::Pass, None)
+}
+
+// ---- F-10: DNS over TCP queries that do not sit alone in one segment -------------------------------------------
+//
+// A TCP stream carries DNS messages one after another, each behind a 2-byte length (RFC 7766). Every message in a
+// segment is judged, not only the first. A message that continues into the next segment is kept per flow (the
+// length, the header and the longest possible question: `TJ_CAP` bytes; the rest of a longer message is counted,
+// not kept), judged as soon as its question is whole, and the flow's position is followed to the end of the message
+// so the next one is found. A blocked name anywhere gets what a single blocked query gets: the segment is refused
+// (TCP RST from the resolver's address) and logged `tcp53-refused`. When that segment could only be read thanks to
+// a kept part, the flow is MARKED: for `TM_S` seconds after the last hit its data segments within `TM_SPAN` of the
+// kept part's first byte are refused too, so a retransmission cannot complete the query at the resolver.
+// A segment that repeats bytes already taken (a retransmission) passes and changes nothing; one that repeats some
+// and brings new ones has only the new bytes read. All sequence compares wrap.
+// Residuals, each a way past this check that needs a new inline drop to close (operator decision pending); all pass
+// as they did before this table, and `tcp_unchecked` counts them (once per kept part or segment):
+//  - not joined: the next segment is AHEAD of the next byte (reordered), nothing arrives for `TJ_S` seconds, or the
+//    slot was taken (one source holds at most `TJ_PER_SRC` of the `TJ_SLOTS`);
+//  - more than `TJ_MSGS` questions in one segment: the rest of that segment is not judged (each question is a call
+//    into the EL0 parser, and the AP loop has a time budget); the position in the stream is still followed;
+//  - after an eviction, a timeout, a give-up or a refusal the flow has no slot, and so has a flow whose last
+//    segment ended on a message boundary: the next segment (or a retransmitted one) is read from its byte 0. If that
+//    is the middle of a message, the two bytes there are taken as a length: a wrong length of up to 64 KiB can
+//    swallow every later query on that connection, counted once at most;
+//  - a segment behind the next byte (a retransmission, or a new connection on the same port with a lower sequence
+//    number) is read alone from its byte 0 and refused on a blocked name; the kept part stays. A retransmission
+//    that starts mid-message does not parse and passes;
+//  - a SYN without ACK on a flow with a kept part gives the part up (a new connection on that port). A forged SYN
+//    in the middle of a connection therefore drops a kept part: the same class as "ahead of the next byte".
+
+const TJ_SLOTS: usize = 8;
+const TJ_PER_SRC: usize = 4;
+/// 2 (length) + 12 (header) + 255 + 1 (name) + 4 (type, class), rounded up.
+const TJ_CAP: usize = 280;
+const TJ_S: u64 = 10;
+/// Questions judged per segment (a 1,460-byte segment can hold about 75 minimal queries).
+const TJ_MSGS: u32 = 16;
+const TM_SLOTS: usize = 16;
+const TM_S: u64 = 120;
+const TM_SPAN: u32 = 65_536;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TFlow {
+    client: u32,
+    src6: [u8; 16],
+    dst: [u8; 16],
+    sport: u16,
+}
+const TF0: TFlow = TFlow { client: 0, src6: [0; 16], dst: [0; 16], sport: 0 };
+
+/// One DNS message of a TCP stream, as far as it has arrived.
+#[derive(Clone, Copy)]
+struct Part {
+    /// stream bytes of this message seen so far, its 2-byte length included
+    have: u32,
+    /// its question was judged (or cannot be: not a query)
+    judged: bool,
+    /// the first `TJ_CAP` of those bytes
+    buf: [u8; TJ_CAP],
+}
+const PART0: Part = Part { have: 0, judged: false, buf: [0; TJ_CAP] };
+
+#[derive(Clone, Copy)]
+struct TJoin {
+    used: bool,
+    fl: TFlow,
+    /// sequence number of the segment the kept message began in
+    seq0: u32,
+    /// sequence number the next segment must carry
+    next: u32,
+    /// time of the last segment taken
+    t0: u64,
+    part: Part,
+}
+const TJ0: TJoin = TJoin { used: false, fl: TF0, seq0: 0, next: 0, t0: 0, part: PART0 };
+static mut TJOINS: [TJoin; TJ_SLOTS] = [TJ0; TJ_SLOTS];
+static mut TJ_OPEN: u32 = 0;
+
+#[derive(Clone, Copy)]
+struct TMark {
+    used: bool,
+    fl: TFlow,
+    seq0: u32,
+    /// time of the refusal or of the last refused segment
+    t: u64,
+}
+const TM0: TMark = TMark { used: false, fl: TF0, seq0: 0, t: 0 };
+static mut TMARKS: [TMark; TM_SLOTS] = [TM0; TM_SLOTS];
+static mut TM_OPEN: u32 = 0;
+
+/// Forget every kept part, mark and DoQ log time (self-tests).
+fn reset_flows() {
+    unsafe {
+        for j in (*core::ptr::addr_of_mut!(TJOINS)).iter_mut() {
+            j.used = false;
+        }
+        for m in (*core::ptr::addr_of_mut!(TMARKS)).iter_mut() {
+            m.used = false;
+        }
+        for e in (*core::ptr::addr_of_mut!(DOQ_LOG)).iter_mut() {
+            e.t = 0;
+        }
+        TJ_OPEN = 0;
+        TM_OPEN = 0;
+    }
+}
+
+/// A slot was given up. `unchecked`: the message it kept was never judged whole.
+fn tj_closed(unchecked: bool) {
+    unsafe { TJ_OPEN = TJ_OPEN.saturating_sub(1) };
+    if unchecked {
+        st().x[X_TCP_UNCHECKED] += 1;
+    }
+}
+
+/// Give up the part kept for flow `fl`, if any (a SYN on its port); counted when its question was never judged.
+fn tjoin_drop(fl: &TFlow) {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TJOINS) };
+    for j in t.iter_mut().filter(|j| j.used && j.fl == *fl) {
+        j.used = false;
+        tj_closed(!j.part.judged);
+    }
+}
+
+/// Look up the part kept for flow `fl` for a segment of `len` data bytes at sequence number `seq`. Slots idle for
+/// `TJ_S` are given up here. `next - seq` (wrapping) is how many of the segment's first bytes were taken before:
+/// 0 = in order; fewer than `len` = the rest is new (the slot is freed and returned); `len` or more, within
+/// `TM_SPAN` = behind the next byte (`tcp53` reads it alone, the slot stays); anything else = ahead of the next byte or another connection: given up, counted.
+/// Returns (behind the next byte: the slot is not touched, the kept part to go on with: the part, its first sequence
+/// number, the bytes of this segment to skip). (false, None) = read the segment alone.
+fn tjoin_take(fl: &TFlow, seq: u32, len: usize, now: u64) -> (bool, Option<(Part, u32, usize)>) {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TJOINS) };
+    let mut r = (false, None);
+    for j in t.iter_mut().filter(|j| j.used) {
+        if now.wrapping_sub(j.t0) > secs(TJ_S) {
+            j.used = false;
+            tj_closed(true);
+        } else if j.fl == *fl {
+            let seen = j.next.wrapping_sub(seq);
+            if (seen as usize) < len {
+                j.used = false;
+                tj_closed(false);
+                r = (false, Some((j.part, j.seq0, seen as usize)));
+            } else if seen <= TM_SPAN {
+                r = (true, None);
+            } else {
+                j.used = false;
+                tj_closed(true);
+            }
+        }
+    }
+    r
+}
+
+/// Keep `part` for flow `fl` until the segment with sequence number `next`. A free slot, unless the source already
+/// holds `TJ_PER_SRC`: then its own oldest is given up; with no free slot, the oldest of all.
+fn tjoin_put(fl: &TFlow, seq0: u32, next: u32, part: &Part, now: u64) {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TJOINS) };
+    let mine = |j: &TJoin| j.used && j.fl.client == fl.client && j.fl.src6 == fl.src6;
+    let own = t.iter().filter(|&j| mine(j)).count() >= TJ_PER_SRC;
+    let i = match t.iter().position(|j| !j.used).filter(|_| !own) {
+        Some(i) => i,
+        None => {
+            let i = (0..TJ_SLOTS).filter(|&i| t[i].used && (!own || mine(&t[i]))).max_by_key(|&i| now.wrapping_sub(t[i].t0)).unwrap_or(0);
+            if t[i].used {
+                tj_closed(true);
+            }
+            i
+        }
+    };
+    t[i] = TJoin { used: true, fl: *fl, seq0, next, t0: now, part: *part };
+    unsafe { TJ_OPEN += 1 };
+}
+
+/// Mark a flow whose kept query was refused. A free or expired entry, else the one hit longest ago.
+fn tmark_add(fl: &TFlow, seq0: u32, now: u64) {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TMARKS) };
+    let i = t.iter().position(|m| !m.used || now.wrapping_sub(m.t) > secs(TM_S)).unwrap_or_else(|| (0..TM_SLOTS).max_by_key(|&i| now.wrapping_sub(t[i].t)).unwrap_or(0));
+    if !t[i].used {
+        unsafe { TM_OPEN += 1 };
+    }
+    t[i] = TMark { used: true, fl: *fl, seq0, t: now };
+}
+
+/// A data segment of flow `fl` while marks exist. True: it belongs to a refused connection (the mark is refreshed).
+/// Expired marks are freed; so is a mark whose flow sends a sequence number outside `TM_SPAN` (a new connection on
+/// the same addresses and port).
+fn tmark_hit(fl: &TFlow, seq: u32, now: u64) -> bool {
+    let t = unsafe { &mut *core::ptr::addr_of_mut!(TMARKS) };
+    let mut hit = false;
+    for m in t.iter_mut().filter(|m| m.used) {
+        let same = m.fl == *fl;
+        if now.wrapping_sub(m.t) > secs(TM_S) || (same && seq.wrapping_sub(m.seq0) >= TM_SPAN) {
+            m.used = false;
+            unsafe { TM_OPEN = TM_OPEN.saturating_sub(1) };
+        } else if same {
+            m.t = now;
+            hit = true;
+        }
+    }
+    hit
+}
+
+/// The decision for one whole question read from a TCP stream. True = blocked for this device (logged
+/// `tcp53-refused`); otherwise logged with its verdict.
+fn tcp_verdict(q: &Q, s: &Seg, now: u64) -> bool {
+    // audit E7: the same tests over TCP. Both families: `packet6` counts no IPv6 TCP data segment.
+    crate::dnswatch::query(s.client, &q.name[..q.nl], q.qtype);
+    let v = decide_for_dev(&q.name[..q.nl], s.client, &s.mac);
+    if v.answered() {
+        record(now, s.client, q.qtype, &q.name[..q.nl], Verdict::Tcp53Refused);
+        return true;
+    }
+    record(now, s.client, q.qtype, &q.name[..q.nl], v);
+    false
+}
+
+/// Questions that may still be judged in this segment; `over`: at least one was left unjudged.
+struct Budget {
+    left: u32,
+    over: bool,
+}
+
+enum Fed {
+    /// the segment ended inside the message
+    More,
+    /// the message ended (bytes of the next one may follow)
+    Done,
+    /// its name is blocked for this device
+    Refuse,
+}
+
+/// Give message `p` the bytes of `pay` from `*o` on, up to the message's end. The question is judged once, as soon
+/// as it parses from the bytes kept (a message cut inside its question waits for more).
+fn part_feed(p: &mut Part, pay: &[u8], o: &mut usize, s: &Seg, now: u64, b: &mut Budget) -> Fed {
+    for _ in 0..2 {
+        if p.have >= 2 {
+            break;
+        }
+        let Some(&b) = pay.get(*o) else { return Fed::More };
+        if let Some(d) = p.buf.get_mut(p.have as usize) {
+            *d = b;
+        }
+        p.have += 1;
+        *o += 1;
+    }
+    let need = 2 + u16::from_be_bytes([p.buf[0], p.buf[1]]) as usize;
+    let have = (p.have as usize).min(need);
+    let take = pay.len().saturating_sub(*o).min(need - have);
+    let keep = take.min(TJ_CAP.saturating_sub(have));
+    if let (Some(d), Some(b)) = (p.buf.get_mut(have..have + keep), pay.get(*o..*o + keep)) {
+        d.copy_from_slice(b);
+    }
+    *o += take;
+    let have = have + take;
+    p.have = have as u32;
+    if !p.judged && have >= 2 + 17 && b.left == 0 {
+        // `TJ_MSGS` questions of this segment were judged already: this one is not (the walk goes on, for the position)
+        p.judged = true;
+        b.over = true;
+    }
+    if !p.judged && have >= 2 + 17 {
+        b.left -= 1;
+    }
+    if !p.judged {
+        // 17 = the shortest query (header, root name, type, class), as the single-segment check always required
+        match p.buf.get(2..have.min(TJ_CAP)).filter(|d| d.len() >= 17).and_then(crate::lansvc::dns_query) {
+            Some(q) => {
+                p.judged = true;
+                if tcp_verdict(&q, s, now) {
+                    return Fed::Refuse;
+                }
+            }
+            None => p.judged = have >= need.min(TJ_CAP), // everything that will be kept is here: not a query
+        }
+    }
+    if have < need { Fed::More } else { Fed::Done }
+}
+
+/// Plain DNS over TCP (see the F-10 note above).
+fn tcp53(s: &Seg, now: u64) -> Dec {
+    let (Some(&offb), Some(&flags), Some(sport)) = (s.l4.get(12), s.l4.get(13), rd16(s.l4, 0)) else { return Dec::Pass };
+    if flags & 0x12 == 0x02 && !s.v6 {
+        crate::dnswatch::tcp_syn(s.client); // audit E7: TCP/53 connections, events only (IPv6: `packet6` did)
+    }
+    let fl = TFlow { client: s.client, src6: s.src6, dst: s.dst, sport: sport as u16 };
+    // a new connection on this port: what was kept for the old one is given up (before the empty-payload return)
+    if flags & 0x12 == 0x02 && unsafe { TJ_OPEN } > 0 {
+        tjoin_drop(&fl);
+    }
+    let doff = ((offb >> 4) as usize) * 4;
+    let Some(pay) = s.l4.get(doff..).filter(|p| doff >= 20 && !p.is_empty()) else { return Dec::Pass };
+    let Some(sq) = s.l4.get(4..8) else { return Dec::Pass };
+    // data in a SYN segment starts one after its sequence number
+    let seq = u32::from_be_bytes([sq[0], sq[1], sq[2], sq[3]]).wrapping_add((flags & 0x02 != 0) as u32);
+    if unsafe { TM_OPEN } > 0 && tmark_hit(&fl, seq, now) {
+        st().x[X_TCP_MARK] += 1;
+        return Dec::Reject;
+    }
+    let (old, kept) = if unsafe { TJ_OPEN } > 0 { tjoin_take(&fl, seq, pay.len(), now) } else { (false, None) };
+    // `old`: behind the next byte. Read alone from byte 0 with a fresh part (a new connection's whole query is
+    // judged; an honest mid-message retransmission does not parse); the kept part stays, nothing is kept for this one.
+    let cont = kept.is_some();
+    let (mut part, mark0, mut o) = kept.unwrap_or((PART0, seq, 0));
+    let mut seq0 = mark0;
+    let mut first = cont && !part.judged;
+    let mut b = Budget { left: TJ_MSGS, over: false };
+    // every message takes at least its 2-byte length, so this bound is never the reason the walk ends
+    for _ in 0..pay.len() / 2 + 2 {
+        if o >= pay.len() {
+            break;
+        }
+        let r = part_feed(&mut part, pay, &mut o, s, now, &mut b);
+        if first && part.judged {
+            st().x[X_TCP_JOINED] += 1;
+        }
+        first = false;
+        match r {
+            Fed::More => break,
+            Fed::Done => {
+                part = PART0;
+                seq0 = seq;
+            }
+            Fed::Refuse => {
+                if cont {
+                    tmark_add(&fl, mark0, now);
+                }
+                return Dec::Reject;
+            }
+        }
+    }
+    if b.over {
+        st().x[X_TCP_UNCHECKED] += 1;
+    }
+    if part.have > 0 && !old {
+        tjoin_put(&fl, seq0, seq.wrapping_add(pay.len() as u32), &part, now);
+    }
+    Dec::Pass
 }
 
 /// A DNS reply on its way back to a client (`buf[..len]`, Ethernet/IPv4/UDP src 53, already un-NATed).
@@ -996,47 +1511,8 @@ pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
         return len;
     }
     let dns = &f[42..34 + ulen];
-    // a paused client gets its answers untouched (no CNAME-cloak rewrite either)
-    if crate::actions::shield_paused(u32::from_be_bytes([f[30], f[31], f[32], f[33]])) {
-        return len;
-    }
-    // the job issuer's DNS log: an upstream NXDOMAIN (rcode 3) for this client and name (observe-only)
-    if dns[2] & 0x80 != 0 && dns[3] & 0x0f == 3 && u16::from_be_bytes([dns[4], dns[5]]) == 1 {
-        let mut name = [0u8; 256];
-        if let Some((nl, _)) = crate::dnswire::read_name(dns, 12, &mut name, false) {
-            crate::dnslog::note_nx(u32::from_be_bytes([f[30], f[31], f[32], f[33]]), &name[..nl], now);
-        }
-    }
-    if dns[2] & 0x80 == 0 || dns[3] & 0x0f != 0 || u16::from_be_bytes([dns[4], dns[5]]) != 1 {
-        return len; // not a successful response with one question
-    }
-    let an = u16::from_be_bytes([dns[6], dns[7]]) as usize;
-    if an == 0 || block_table().is_empty() {
-        return len;
-    }
-    // ADR 0050 D4 step 2: the answer walk runs in the EL0 LAN-services server (in-kernel only if it is not loaded)
-    let w = unsafe { &mut *core::ptr::addr_of_mut!(WALK) };
-    if crate::lansvc::dns_walk(dns, w).is_none() {
-        return len;
-    }
-    let (qn, qnl, qend) = (&w.qname, w.qnl, w.qend);
-    let qv = decide(&qn[..qnl]);
-    if matches!(qv, Verdict::Floor | Verdict::AllowRule) {
-        return len;
-    }
-    let mut hit = false;
-    for k in 0..w.ncname {
-        if decide(&w.cnames[k][..w.cnl[k]]) == Verdict::Blocked {
-            hit = true;
-            break;
-        }
-    }
-    if !hit {
-        return len;
-    }
     let client = u32::from_be_bytes([f[30], f[31], f[32], f[33]]);
-    let qtype = u16::from_be_bytes([dns[qend - 4], dns[qend - 3]]);
-    record(now, client, qtype, &qn[..qnl], Verdict::BlockedCname);
+    let Some(qend) = reply_blocked(dns, client, now) else { return len };
     // rewrite: header flags RCODE=3, counts 0/0/0, truncate after the question
     let d = &mut buf[42..];
     d[3] = (d[3] & 0xf0) | 3;
@@ -1046,6 +1522,78 @@ pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
     buf[38..40].copy_from_slice(&(nul as u16).to_be_bytes());
     fix_udp4(buf, nul);
     34 + nul
+}
+
+/// The reply check both families share. `dns` = the DNS message of a UDP reply on its way to `client`. Some(end of
+/// the question) = its answer chain CNAMEs into a blocked name and the queried name is not allowed by a rule or the
+/// floor: the caller rewrites the reply to NXDOMAIN (already logged `blocked-cname` here).
+fn reply_blocked(dns: &[u8], client: u32, now: u64) -> Option<usize> {
+    let h = dns.get(..12)?;
+    // a paused client gets its answers untouched (no CNAME-cloak rewrite either)
+    if crate::actions::shield_paused(client) {
+        return None;
+    }
+    // the job issuer's DNS log: an upstream NXDOMAIN (rcode 3) for this client and name (observe-only)
+    if h[2] & 0x80 != 0 && h[3] & 0x0f == 3 && u16::from_be_bytes([h[4], h[5]]) == 1 {
+        let mut name = [0u8; 256];
+        if let Some((nl, _)) = crate::dnswire::read_name(dns, 12, &mut name, false) {
+            crate::dnslog::note_nx(client, &name[..nl], now);
+        }
+    }
+    if h[2] & 0x80 == 0 || h[3] & 0x0f != 0 || u16::from_be_bytes([h[4], h[5]]) != 1 {
+        return None; // not a successful response with one question
+    }
+    let an = u16::from_be_bytes([h[6], h[7]]) as usize;
+    if an == 0 || block_table().is_empty() {
+        return None;
+    }
+    // ADR 0050 D4 step 2: the answer walk runs in the EL0 LAN-services server (in-kernel only if it is not loaded)
+    let w = unsafe { &mut *core::ptr::addr_of_mut!(WALK) };
+    crate::lansvc::dns_walk(dns, w)?;
+    let (qn, qnl, qend) = (&w.qname, w.qnl, w.qend);
+    let qv = decide(qn.get(..qnl)?);
+    if matches!(qv, Verdict::Floor | Verdict::AllowRule) {
+        return None;
+    }
+    let mut hit = false;
+    for k in 0..w.ncname.min(crate::dnswire::MAX_CNAMES) {
+        if decide(&w.cnames[k][..w.cnl[k].min(256)]) == Verdict::Blocked {
+            hit = true;
+            break;
+        }
+    }
+    if !hit {
+        return None;
+    }
+    let qt = dns.get(qend.checked_sub(4)?..qend)?;
+    record(now, client, u16::from_be_bytes([qt[0], qt[1]]), qn.get(..qnl)?, Verdict::BlockedCname);
+    Some(qend)
+}
+
+/// F-14: a DNS reply on its way back to a client over IPv6 (`buf[..len]` = the Ethernet/IPv6/UDP frame the router
+/// is about to deliver, source port 53; `client` = the device's attribution). The check is `reply_blocked`, the one
+/// IPv4 uses; a reply that CNAMEs into a blocked name is rewritten in place to NXDOMAIN, with the UDP checksum
+/// recomputed. Returns the (possibly shorter) frame length.
+pub fn on_reply_frame6(buf: &mut [u8], len: usize, client: u32, now: u64) -> usize {
+    let Some(f) = buf.get(..len) else { return len };
+    if f.get(12..14) != Some(&[0x86, 0xdd][..]) || f.get(14).map(|b| b >> 4) != Some(6) || f.get(20) != Some(&17) || f.get(54..56) != Some(&[0, 53][..]) {
+        return len;
+    }
+    let (Some(plen), Some(ulen)) = (rd16(f, 18), rd16(f, 58)) else { return len };
+    if ulen < 8 + 12 || ulen > plen || 54 + plen > f.len() {
+        return len;
+    }
+    let Some(qend) = f.get(62..54 + ulen).and_then(|dns| reply_blocked(dns, client, now)) else { return len };
+    // rewrite: RCODE=3, counts 0/0/0, cut after the question; the IPv6 payload length and the UDP length follow
+    let nul = 8 + qend;
+    let Some(fr) = buf.get_mut(..54 + nul).filter(|_| qend >= 12 && nul <= ulen) else { return len };
+    fr[65] = (fr[65] & 0xf0) | 3;
+    fr[68..74].copy_from_slice(&[0, 0, 0, 0, 0, 0]);
+    fr[18..20].copy_from_slice(&(nul as u16).to_be_bytes());
+    fr[58..60].copy_from_slice(&(nul as u16).to_be_bytes());
+    fix_udp6(fr);
+    st().x[X_V6_CNAME] += 1;
+    54 + nul
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1106,11 +1654,27 @@ struct Stats {
     ioc: u64,
     /// F-10: first fragments of fragmented UDP DNS queries dropped (Shield-on devices only).
     frag_query: u64,
+    /// Per-transport counters (`X_*`), printed on the `[SHIELD]` status line.
+    x: [u64; NX],
 }
+/// DNS over QUIC (UDP 853) packets refused / passed under `encrypted_dns=allow`.
+const X_DOQ_REFUSED: usize = 0;
+const X_DOQ_SEEN: usize = 1;
+/// IPv6: queries answered by the AP (NXDOMAIN / NODATA); packets refused (TCP 53 blocked name, DoT, DoQ); replies
+/// rewritten for a CNAME into a blocked name.
+const X_V6_ANSWERED: usize = 2;
+const X_V6_REFUSED: usize = 3;
+const X_V6_CNAME: usize = 4;
+/// DNS over TCP: questions judged from more than one segment; not checked (kept parts given up, and segments
+/// with more than `TJ_MSGS` questions); segments refused because their flow was marked.
+const X_TCP_JOINED: usize = 5;
+const X_TCP_UNCHECKED: usize = 6;
+const X_TCP_MARK: usize = 7;
+const NX: usize = 8;
 // All-zero initializer (ENTZ, not ENT0's cat = CAT_NONE) keeps ST in .bss: ring rows are read only
 // after push() wrote them and last_blocked.cat is never read (image budget, ~27 KB).
 const ENTZ: Ent = Ent { cat: 0, ..ENT0 };
-static mut ST: Stats = Stats { c: [0; NC], ring: [ENTZ; RING], rhead: 0, rlen: 0, top: [TOP0; TOPK], ntop: 0, cli: [CLI0; CLIENTS], ncli: 0, last_blocked: ENTZ, dga: 0, ioc: 0, frag_query: 0 };
+static mut ST: Stats = Stats { c: [0; NC], ring: [ENTZ; RING], rhead: 0, rlen: 0, top: [TOP0; TOPK], ntop: 0, cli: [CLI0; CLIENTS], ncli: 0, last_blocked: ENTZ, dga: 0, ioc: 0, frag_query: 0, x: [0; NX] };
 
 fn st() -> &'static mut Stats {
     unsafe { &mut *core::ptr::addr_of_mut!(ST) }
@@ -1131,6 +1695,8 @@ pub fn reset_stats() {
     s.dga = 0;
     s.ioc = 0;
     s.frag_query = 0;
+    s.x = [0; NX];
+    reset_flows();
 }
 
 /// Rule 126 enforcement (operator 2026-11-10): a TLS connection that bypassed DNS (DoH / pinned IP / stale answer)
@@ -1227,6 +1793,14 @@ pub fn dga_hits() -> u64 {
 /// F-10: fragmented UDP DNS queries dropped (first fragments, Shield-on devices).
 pub fn frag_query() -> u64 {
     st().frag_query
+}
+
+/// The per-transport counters for the status line, in this order: DoQ packets refused, DoQ packets passed
+/// (`encrypted_dns=allow`), IPv6 queries answered by the AP, IPv6 packets refused, IPv6 replies rewritten (CNAME),
+/// TCP questions judged from more than one segment, TCP parts given up unchecked, TCP segments refused by a mark.
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))]
+pub fn transport_counters() -> [u64; 8] {
+    st().x
 }
 
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
@@ -1344,6 +1918,56 @@ pub fn test_query(name: &[u8], qtype: u16, edns: bool, dst: [u8; 4], out: &mut [
     out[42..total].copy_from_slice(&d[..o]);
     fix_udp4(out, 8 + o);
     total
+}
+
+/// Test helper: the Ethernet/IPv6 twin of an Ethernet/IPv4 (no options) test frame: the same MACs and transport
+/// bytes, 2001:db8::<IPv4 source> -> 2001:db8:ee::<IPv4 destination>. The transport checksum is not recomputed
+/// (Shield does not verify it on the way in).
+fn test_v6_of(f4: &[u8], out: &mut [u8]) -> usize {
+    let l4 = &f4[34..];
+    let n = 54 + l4.len();
+    out[..54].fill(0);
+    out[..12].copy_from_slice(&f4[..12]);
+    out[12..14].copy_from_slice(&[0x86, 0xdd]);
+    out[14] = 0x60;
+    out[18..20].copy_from_slice(&(l4.len() as u16).to_be_bytes());
+    out[20] = f4[23];
+    out[21] = 64;
+    out[22..26].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8]);
+    out[34..38].copy_from_slice(&f4[26..30]);
+    out[38..43].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0xee]);
+    out[50..54].copy_from_slice(&f4[30..34]);
+    out[54..n].copy_from_slice(l4);
+    n
+}
+
+/// Test helper: a TCP segment client 10.99.0.10:`sport` -> 1.1.1.1:53 carrying `pay` at sequence number `seq`
+/// (PSH|ACK).
+fn test_tcp53(pay: &[u8], sport: u16, seq: u32, out: &mut [u8]) -> usize {
+    let n = 54 + pay.len();
+    out[..14].copy_from_slice(&[2, 0, 0, 0, 0, 1, 0xaa, 0xbb, 0xcc, 0, 0, 0x10, 0x08, 0x00]);
+    out[14..34].copy_from_slice(&[0x45, 0, 0, 0, 0, 1, 0x40, 0, 64, 6, 0, 0, 10, 99, 0, 10, 1, 1, 1, 1]);
+    out[16..18].copy_from_slice(&((n - 14) as u16).to_be_bytes());
+    out[34..54].fill(0);
+    out[34..36].copy_from_slice(&sport.to_be_bytes());
+    out[36..38].copy_from_slice(&53u16.to_be_bytes());
+    out[38..42].copy_from_slice(&seq.to_be_bytes());
+    out[46] = 0x50;
+    out[47] = 0x18;
+    out[54..n].copy_from_slice(pay);
+    n
+}
+
+/// An Ethernet/IPv6/UDP frame whose lengths agree and whose UDP checksum verifies.
+fn frame6_ok(r: &[u8]) -> bool {
+    if r.len() < 74 || r[12..14] != [0x86, 0xdd] || r[20] != 17 {
+        return false;
+    }
+    let (plen, ulen) = (u16::from_be_bytes([r[18], r[19]]) as usize, u16::from_be_bytes([r[58], r[59]]) as usize);
+    let (mut s, mut d) = ([0u8; 16], [0u8; 16]);
+    s.copy_from_slice(&r[22..38]);
+    d.copy_from_slice(&r[38..54]);
+    54 + plen == r.len() && ulen == plen && hal::ip6::l4_csum(&s, &d, 17, &r[54..]) == 0
 }
 
 fn frame_ok(r: &[u8]) -> bool {
@@ -1498,6 +2122,232 @@ pub fn selftest() -> bool {
     let frag_other = matches!(on_client_frame(&fo[..n], &me, &mut out, 12), Act::Pass) && frag_query() == fq0 + 1;
     // the unfragmented query is answered as before
     let frag_whole = matches!(on_client_frame(&q[..n], &me, &mut out, 12), Act::Answer(k) if frame_ok(&out[..k]) && out[45] & 0x0f == 3) && frag_query() == fq0 + 1;
+    // ---- every DNS transport, both families (operator 2026-12-26) ----
+    // DNS over QUIC (UDP 853) follows `encrypted_dns` as DoT does: refused (the caller's reject builder answers a
+    // UDP packet with an ICMP error), every packet counted, one log entry per device in 10 s
+    reset_flows();
+    let x0 = transport_counters();
+    let n = test_query(b"example.com", 1, false, [1, 1, 1, 1], &mut q);
+    let mut dq = [0u8; 400];
+    dq[..n].copy_from_slice(&q[..n]);
+    dq[36..38].copy_from_slice(&853u16.to_be_bytes());
+    let mut rj = [0u8; 1400];
+    let dot0 = counter(DotRefused);
+    let t1 = 21 + secs(DOQ_LOG_S);
+    let doq_refused = matches!(on_client_frame(&dq[..n], &me, &mut out, 20), Act::Reject)
+        && matches!(on_client_frame(&dq[..n], &me, &mut out, 21), Act::Reject)
+        && transport_counters()[X_DOQ_REFUSED] == x0[X_DOQ_REFUSED] + 2
+        && counter(DotRefused) == dot0 + 1
+        && matches!(on_client_frame(&dq[..n], &me, &mut out, t1), Act::Reject)
+        && counter(DotRefused) == dot0 + 2
+        && arch_aarch64::reject::reject4(&dq[..n], &[10, 99, 0, 1], &me, &mut rj).is_some_and(|k| k >= 42 && rj[23] == 1 && rj[34..36] == [3, 13]);
+    // another destination from the same device inside the 10 s: refused and counted, no new log entry
+    dq[30..34].copy_from_slice(&[9, 9, 9, 9]);
+    let doq_rotate = matches!(on_client_frame(&dq[..n], &me, &mut out, t1 + 1), Act::Reject) && counter(DotRefused) == dot0 + 2 && transport_counters()[X_DOQ_REFUSED] == x0[X_DOQ_REFUSED] + 4;
+    // `encrypted_dns=allow`: passed, counted and reported
+    reset_flows();
+    unsafe { POLICY.encrypted_dns_block = false };
+    let seen0 = counter(DohSeen);
+    let doq_allowed = matches!(on_client_frame(&dq[..n], &me, &mut out, t1), Act::Pass) && transport_counters()[X_DOQ_SEEN] == x0[X_DOQ_SEEN] + 1 && counter(DohSeen) == seen0 + 1;
+    unsafe { POLICY.encrypted_dns_block = true };
+    // the neighbouring UDP port is not touched
+    dq[36..38].copy_from_slice(&854u16.to_be_bytes());
+    let xa = transport_counters();
+    let doq_other = matches!(on_client_frame(&dq[..n], &me, &mut out, t1), Act::Pass) && transport_counters() == xa;
+    // the IPv6 twin: refused, and the reject builder answers with ICMPv6 administratively prohibited
+    let mut s6 = [0u8; 700];
+    let c6 = 0x0a63_000au32;
+    let gua = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    dq[36..38].copy_from_slice(&853u16.to_be_bytes());
+    let n6 = test_v6_of(&dq[..n], &mut s6);
+    let doq6 = matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Reject)
+        && transport_counters()[X_DOQ_REFUSED] == xa[X_DOQ_REFUSED] + 1
+        && transport_counters()[X_V6_REFUSED] == xa[X_V6_REFUSED] + 1
+        && arch_aarch64::reject::reject6(&s6[..n6], &gua, &me, &mut rj).is_some_and(|k| k > 62 && rj[20] == 58 && rj[54..56] == [1, 1]);
+    // F-14, plain DNS over IPv6 with the device's decision: a blocked name is answered NXDOMAIN (+EDE 15) from the
+    // resolver address the client asked, with a valid UDP checksum
+    let n = test_query(b"ads.tracker.example", 1, true, [8, 8, 8, 8], &mut q);
+    let n6 = test_v6_of(&q[..n], &mut s6);
+    let v6_nx = match on_client_frame6(&s6[..n6], c6, &me, &mut out, t1) {
+        Act::Answer(k) => {
+            frame6_ok(&out[..k]) && out[..6] == s6[6..12] && out[22..38] == s6[38..54] && out[38..54] == s6[22..38] && out[54..56] == [0, 53]
+                && out[56..58] == s6[54..56] && out[65] & 0x0f == 3 && out[68..70] == [0, 0] && out[72..74] == [0, 1] && out[k - 6..k] == [0, 15, 0, 2, 0, 15]
+        }
+        _ => false,
+    };
+    let v6_nx = v6_nx && transport_counters()[X_V6_ANSWERED] == xa[X_V6_ANSWERED] + 1;
+    let v6_trunc = (0..n6).all(|l| !matches!(on_client_frame6(&s6[..l], c6, &me, &mut out, t1), Act::Answer(_)));
+    // the same query from a device whose Shield is off passes (the per-device decision, as on IPv4)
+    let off6 = crate::devpolicy::load_text(b"aa:bb:cc:00:00:10 full shield=off\n") == 0 && matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Pass);
+    crate::devpolicy::load_text(b"");
+    let n = test_query(b"_dns.resolver.arpa", 64, false, [1, 1, 1, 1], &mut q);
+    let n6 = test_v6_of(&q[..n], &mut s6);
+    let v6_ddr = matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Answer(k) if frame6_ok(&out[..k]) && out[65] & 0x0f == 0 && out[68..70] == [0, 0]);
+    // an allowed name passes; another UDP port is not looked at
+    let n = test_query(b"example.com", 1, true, [8, 8, 8, 8], &mut q);
+    let n6 = test_v6_of(&q[..n], &mut s6);
+    let xb = transport_counters();
+    let v6_pass = matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Pass);
+    s6[56..58].copy_from_slice(&5353u16.to_be_bytes());
+    let v6_other = matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Pass) && transport_counters() == xb;
+    // TCP 53 with a blocked name and DoT over IPv6: refused
+    let n6 = test_v6_of(&tq[..56 + dl], &mut s6);
+    let v6_tcp = matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Reject);
+    let n6 = test_v6_of(&t[..54], &mut s6);
+    let v6_tcp = v6_tcp && matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Reject) && transport_counters()[X_V6_REFUSED] == xb[X_V6_REFUSED] + 2;
+    // a reply over IPv6 that CNAMEs into a blocked name is rewritten to NXDOMAIN; a clean one is not touched
+    let rn = test_cname_reply(b"shop.example.com", b"tracker.cdn.example", &mut r);
+    let n6 = test_v6_of(&r[..rn], &mut s6);
+    let k6 = on_reply_frame6(&mut s6, n6, c6, t1);
+    let v6_cname = k6 < n6 && frame6_ok(&s6[..k6]) && s6[65] & 0x0f == 3 && s6[68..74] == [0, 0, 0, 0, 0, 0] && transport_counters()[X_V6_CNAME] == xb[X_V6_CNAME] + 1;
+    let rn = test_cname_reply(b"shop.example.com", b"cdn.good.example", &mut r);
+    let n6 = test_v6_of(&r[..rn], &mut s6);
+    let v6_cname_clean = on_reply_frame6(&mut s6, n6, c6, t1) == n6;
+    // F-10, DNS over TCP: a stream of [allowed query][blocked query]
+    let mut strm = [0u8; 200];
+    let mut sg = [0u8; 700];
+    let qa = test_query(b"example.com", 1, false, [1, 1, 1, 1], &mut q);
+    let b0 = 2 + qa - 42;
+    strm[..2].copy_from_slice(&((qa - 42) as u16).to_be_bytes());
+    strm[2..b0].copy_from_slice(&q[42..qa]);
+    let qb = test_query(b"metrics.vendor.example", 1, false, [1, 1, 1, 1], &mut q);
+    let end = b0 + 2 + qb - 42;
+    strm[b0..b0 + 2].copy_from_slice(&((qb - 42) as u16).to_be_bytes());
+    strm[b0 + 2..end].copy_from_slice(&q[42..qb]);
+    // rules 146-148 count an IPv6 UDP query and an IPv6 SYN on the packet path (`dnswatch::packet6`), before Shield:
+    // Shield adds nothing for them; the IPv4 twins are counted here, once each
+    let dw0 = crate::dnswatch::counts(c6);
+    let n = test_query(b"example.com", 16, false, [8, 8, 8, 8], &mut q);
+    let n6 = test_v6_of(&q[..n], &mut s6);
+    let _ = on_client_frame6(&s6[..n6], c6, &me, &mut out, t1);
+    let k = test_tcp53(&[], 41020, 1, &mut sg);
+    sg[47] = 0x02; // SYN
+    let n6 = test_v6_of(&sg[..k], &mut s6);
+    let _ = on_client_frame6(&s6[..n6], c6, &me, &mut out, t1);
+    let dw_once = crate::dnswatch::counts(c6) == dw0;
+    let _ = on_client_frame(&q[..n], &me, &mut out, t1);
+    let _ = on_client_frame(&sg[..k], &me, &mut out, t1);
+    let dw_once = dw_once && crate::dnswatch::counts(c6) == (dw0.0 + 1, dw0.1 + 1);
+    let (open, marks) = (|| unsafe { TJ_OPEN }, || unsafe { TM_OPEN });
+    let mut feed = |pay: &[u8], sport: u16, seq: u32, at: u64| {
+        let k = test_tcp53(pay, sport, seq, &mut sg);
+        matches!(on_client_frame(&sg[..k], &me, &mut out, at), Act::Reject)
+    };
+    // both in one segment: refused (the second name is blocked); nothing is kept, no mark is needed
+    let tcp_pipe = feed(&strm[..end], 41000, 100, t1) && open() == 0 && marks() == 0;
+    // two allowed queries in one segment pass
+    let mut two = [0u8; 80];
+    two[..b0].copy_from_slice(&strm[..b0]);
+    two[b0..2 * b0].copy_from_slice(&strm[..b0]);
+    let tcp_pipe_ok = !feed(&two[..2 * b0], 41000, 300, t1) && open() == 0;
+    // cut right after the 2-byte length: the first segment waits, the second completes a blocked name and is
+    // refused; the flow is marked, so the second segment sent again is refused too; a bare ACK passes; another
+    // flow of the same device is not touched
+    let xc = transport_counters();
+    let s1 = feed(&strm[b0..b0 + 2], 41001, 500, t1);
+    let waits = !s1 && open() == 1;
+    let s2 = feed(&strm[b0 + 2..end], 41001, 502, t1);
+    let tcp_split = waits && s2 && open() == 0 && marks() == 1 && transport_counters()[X_TCP_JOINED] == xc[X_TCP_JOINED] + 1;
+    let s3 = feed(&strm[b0 + 2..end], 41001, 502, t1);
+    let s4 = feed(&[], 41001, 502, t1);
+    let s5 = feed(&strm[..b0], 41002, 1, t1);
+    let tcp_mark = s3 && !s4 && !s5 && marks() == 1 && transport_counters()[X_TCP_MARK] == xc[X_TCP_MARK] + 1;
+    // an allowed query cut inside its name passes whole; the same cut with the blocked query behind it in the
+    // second segment is refused; a cut inside the 2-byte length is joined too
+    let a1 = feed(&strm[..10], 41003, 9000, t1);
+    let a2 = feed(&strm[10..b0], 41003, 9010, t1);
+    let tcp_split_ok = !a1 && !a2 && open() == 0 && marks() == 1 && transport_counters()[X_TCP_JOINED] == xc[X_TCP_JOINED] + 2;
+    let p1 = feed(&strm[..10], 41004, 100, t1);
+    let p2 = feed(&strm[10..end], 41004, 110, t1);
+    let h1 = feed(&strm[b0..b0 + 1], 41005, 7, t1);
+    let h2 = feed(&strm[b0 + 1..end], 41005, 8, t1);
+    let tcp_split_pipe = !p1 && p2 && !h1 && h2 && open() == 0 && marks() == 3;
+    // not the next byte: the kept part is given up and counted, the segment is read alone as before (it passes)
+    let xd = transport_counters();
+    let o1 = feed(&strm[b0..b0 + 2], 41007, 500, t1);
+    let o2 = feed(&strm[b0 + 2..end], 41007, 503, t1);
+    let tcp_ooo = !o1 && !o2 && transport_counters()[X_TCP_UNCHECKED] == xd[X_TCP_UNCHECKED] + 1;
+    // one source keeps at most TJ_PER_SRC parts: its fifth gives up its own oldest
+    reset_flows();
+    for i in 0..5u16 {
+        let _ = feed(&strm[b0..b0 + 2], 42000 + i, 500, t1);
+    }
+    let tcp_cap = open() == TJ_PER_SRC as u32 && transport_counters()[X_TCP_UNCHECKED] == xd[X_TCP_UNCHECKED] + 2;
+    // a segment sent again does not put the reader out of step: A = start of the allowed query, B = its rest and
+    // the first 5 bytes of the blocked one, B again (passes, the kept part stays), C = the rest: refused
+    reset_flows();
+    let g1 = feed(&strm[..10], 41010, 100, t1);
+    let g2 = feed(&strm[10..b0 + 5], 41010, 110, t1);
+    let g3 = feed(&strm[10..b0 + 5], 41010, 110, t1);
+    let kept = open() == 1;
+    let g4 = feed(&strm[b0 + 5..end], 41010, 105 + b0 as u32, t1);
+    let tcp_again = !g1 && !g2 && !g3 && kept && g4;
+    // a segment that repeats 5 bytes and brings new ones: only the new ones are read
+    let g1 = feed(&strm[..10], 41011, 100, t1);
+    let g2 = feed(&strm[5..b0 + 5], 41011, 105, t1);
+    let g3 = feed(&strm[b0 + 5..end], 41011, 105 + b0 as u32, t1);
+    let tcp_straddle = !g1 && !g2 && g3;
+    // at most TJ_MSGS questions are judged per segment: 15 allowed queries and the blocked one are refused; with 16
+    // allowed in front the blocked one is not judged (a named residual): the segment passes and is counted
+    let mut many = [0u8; 600];
+    for i in 0..16 {
+        many[i * b0..(i + 1) * b0].copy_from_slice(&strm[..b0]);
+    }
+    let mend = 16 * b0 + end - b0;
+    many[16 * b0..mend].copy_from_slice(&strm[b0..end]);
+    let xm = transport_counters();
+    let m1 = feed(&many[b0..mend], 41012, 1, t1);
+    let m2 = feed(&many[..mend], 41013, 1, t1);
+    let tcp_msgs = m1 && !m2 && transport_counters()[X_TCP_UNCHECKED] == xm[X_TCP_UNCHECKED] + 1;
+    // the IPv6 twin of the cut after the length: joined and refused
+    reset_flows();
+    let xe = transport_counters();
+    let k = test_tcp53(&strm[b0..b0 + 2], 41006, 500, &mut sg);
+    let n6 = test_v6_of(&sg[..k], &mut s6);
+    let w1 = matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Pass) && unsafe { TJ_OPEN } == 1;
+    let k = test_tcp53(&strm[b0 + 2..end], 41006, 502, &mut sg);
+    let n6 = test_v6_of(&sg[..k], &mut s6);
+    let tcp_split6 = w1 && matches!(on_client_frame6(&s6[..n6], c6, &me, &mut out, t1), Act::Reject) && unsafe { TM_OPEN } == 1
+        && transport_counters()[X_V6_REFUSED] == xe[X_V6_REFUSED] + 1 && transport_counters()[X_TCP_JOINED] == xe[X_TCP_JOINED] + 1;
+    // nothing for longer than TJ_S: the kept part is given up and counted; the late second segment passes
+    reset_flows();
+    let xf = transport_counters();
+    let mut feed = |pay: &[u8], sport: u16, seq: u32, at: u64| {
+        let k = test_tcp53(pay, sport, seq, &mut sg);
+        matches!(on_client_frame(&sg[..k], &me, &mut out, at), Act::Reject)
+    };
+    let l1 = feed(&strm[b0..b0 + 2], 41008, 500, t1);
+    let l2 = feed(&strm[b0 + 2..end], 41008, 502, t1 + secs(TJ_S) + 1);
+    let tcp_late = !l1 && !l2 && transport_counters()[X_TCP_UNCHECKED] == xf[X_TCP_UNCHECKED] + 1;
+    // a new connection on the same port with a LOWER sequence number while the old one's part is kept:
+    // a whole blocked query behind the kept `next` is read alone and refused, the kept part stays
+    reset_flows();
+    let t2 = t1 + secs(TJ_S) + 1;
+    let mut tx = |pay: &[u8], seq: u32, syn: bool| {
+        let k = test_tcp53(pay, 41014, seq, &mut sg);
+        if syn {
+            sg[47] = 0x02;
+        }
+        matches!(on_client_frame(&sg[..k], &me, &mut out, t2), Act::Reject)
+    };
+    let xs = transport_counters();
+    let r1 = tx(&strm[b0..b0 + 2], 2000, false);
+    let r2 = tx(&strm[b0..end], 1000, false);
+    let tcp_old = !r1 && r2 && unsafe { TJ_OPEN } == 1 && transport_counters()[X_TCP_UNCHECKED] == xs[X_TCP_UNCHECKED];
+    // the same with the new connection's SYN seen: the old part is given up (counted), the whole query is refused
+    let r3 = tx(&[], 999, true);
+    let gone = !r3 && unsafe { TJ_OPEN } == 0 && transport_counters()[X_TCP_UNCHECKED] == xs[X_TCP_UNCHECKED] + 1;
+    let r4 = tx(&strm[b0..end], 1000, false);
+    let tcp_syn_whole = gone && r4;
+    // and with the new connection's query in two segments: joined and refused
+    reset_flows();
+    let r1 = tx(&strm[b0..b0 + 2], 2000, false);
+    let r2 = tx(&[], 999, true);
+    let r3 = tx(&strm[b0..b0 + 2], 1000, false);
+    let r4 = tx(&strm[b0 + 2..end], 1002, false);
+    let tcp_syn_split = !r1 && !r2 && !r3 && r4;
+    let transports = tcp_old && tcp_syn_whole && tcp_syn_split && doq_refused && doq_rotate && dw_once && tcp_again && tcp_straddle && tcp_msgs && doq_allowed && doq_other && doq6 && v6_nx && v6_trunc && off6 && v6_ddr && v6_pass && v6_other && v6_tcp && v6_cname && v6_cname_clean
+        && tcp_pipe && tcp_pipe_ok && tcp_split && tcp_mark && tcp_split_ok && tcp_split_pipe && tcp_ooo && tcp_cap && tcp_split6 && tcp_late;
     // stats: top-K (space-saving), per-client, ring
     reset_stats();
     for i in 0..40u32 {
@@ -1572,10 +2422,13 @@ pub fn selftest() -> bool {
     reset_tables();
     reset_stats();
     let empty = decide(b"ads.tracker.example") == Allowed && decide(b"_dns.resolver.arpa") == Ddr;
-    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty && frag_drop && frag_off && frag_other && frag_whole;
+    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty && frag_drop && frag_off && frag_other && frag_whole && transports;
     arch_aarch64::_print(format_args!(
-        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={} | F-10 fragmented UDP/53 query: first fragment dropped+counted={} Shield-off device passes={} other UDP port passes={} unfragmented answered as before={}\n",
-        if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty, frag_drop, frag_off, frag_other, frag_whole
+        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={} | F-10 fragmented UDP/53 query: first fragment dropped+counted={} Shield-off device passes={} other UDP port passes={} unfragmented answered as before={} | DoQ udp/853: refused + counted, one log entry per 10 s, ICMP error={} passed + reported under encrypted_dns=allow={} other UDP port untouched={} IPv6 twin refused (ICMPv6)={} | F-14 IPv6: blocked name NXDOMAIN+EDE15 with UDP checksum={} every truncation safe={} Shield-off device passes={} DDR NODATA={} allowed name passes={} other UDP port untouched={} TCP/53 blocked name + DoT refused={} CNAME cloak rewritten={} clean CNAME untouched={} | F-10 TCP/53: blocked name pipelined behind an allowed one refused={} two allowed pipelined pass={} cut after the length joined + refused={} retransmission refused by the mark, bare ACK and other flow pass={} allowed name cut in two passes={} cut then pipelined, cut inside the length refused={} not the next byte: given up + counted, passes={} at most 4 kept parts per source={} IPv6 twin joined + refused={} late second segment: given up + counted={} | review 2026-12-26: DoQ to another destination inside 10 s not logged again={} IPv6 UDP query + SYN not counted twice for rules 146-148={} a segment sent again keeps the reader in step={} overlapping segment: only new bytes read={} 16 questions judged per segment, the 17th passes + counted={} whole blocked query behind a kept part read alone + refused={} SYN gives the old part up, new connection's query refused={} the same in two segments={}\n",
+        if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty, frag_drop, frag_off, frag_other, frag_whole,
+        doq_refused, doq_allowed, doq_other, doq6, v6_nx, v6_trunc, off6, v6_ddr, v6_pass, v6_other, v6_tcp, v6_cname, v6_cname_clean,
+        tcp_pipe, tcp_pipe_ok, tcp_split, tcp_mark, tcp_split_ok, tcp_split_pipe, tcp_ooo, tcp_cap, tcp_split6, tcp_late,
+        doq_rotate, dw_once, tcp_again, tcp_straddle, tcp_msgs, tcp_old, tcp_syn_whole, tcp_syn_split
     ));
     pass_all
 }
