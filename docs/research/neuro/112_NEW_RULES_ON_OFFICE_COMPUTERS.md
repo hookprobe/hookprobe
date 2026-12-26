@@ -110,9 +110,18 @@ equalled `FRAMES`.
 - **Prediction:** both gates were expected to pass, and did.
 
 **What it means.** The two rules may be proposed for office-like computers, observe-only. The requests to HomePods stay
-as they are, with this result added. It is **not** a measured rate: with 0 alerts in 19.94 days the 95% upper limit is
-0.15 per day, still just above the bar of 0.14. File sharing, games, newer software and phones stay open (§4), and the
-field study (M6) is still needed.
+as they are, with this result added. Three limits:
+
+1. **It is not a measured rate.** With 0 alerts in 19.94 days the 95% upper limit is 0.150 per day, still just above the
+   bar of 0.14. (§4 said about 0.16, for 19 days.)
+2. **C2 never met its hardest case.** The scanner saw no Linux program at the start of any HTTP reply, in either
+   direction, so as far as it can see no machine fetched one that way. C2 shows that `elf_http` does not misfire on ordinary replies. It does
+   **not** show that it stays quiet when someone downloads a tool, which §3 predicted as the likeliest false alert. By its
+   definition the rule would alert on that.
+3. **Simulated users of 2017,** with no file sharing, games or phones (§4). The field study (M6) is still needed.
+
+**Recount.** intel-data recounted from the output files, not from the captures: 0 alerts of any rule on any day, 58
+machine-days, 19.94 days, and every packet count equal to `FRAMES`. They also raised limit 2.
 
 The five captures are now **spent for these two rules**. SHA-256 of the list of output hashes, made before scoring:
 `2191aa6649bcb3ead33537c4e35a5ea3e47f3a82ee8e8e8f6a499088829a0dff`.
