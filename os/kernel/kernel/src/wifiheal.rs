@@ -11,6 +11,8 @@
 //! crash        the firmware's mailbox FWHALT counter moved (an event, not a timer)  -> diagnostics, firmware reload
 //! freeze       queued + window exhausted + tx_max frozen while an AWAKE station is associated:
 //!              KICK_MS -> control-frame kick, every KICK_REPEAT_MS (the metal-proven 2026-11-05 mitigation)
+//!              DEAD_CTL_MS with the station probe failed, and failed again when asked once more (the control path
+//!              is dead) -> diagnostics, firmware reload (no bounce: a bounce needs the control path)
 //!              STAGE_MS -> diagnostics, BSS bounce (ap_stop / ap_start on the same chanspec; firmware kept)
 //!              STAGE_MS again within RECUR_MS of a bounce / reload -> diagnostics, firmware reload
 //! reload       at most MAX_RELOADS per budget, the 2nd no sooner than RELOAD_BACKOFF_MS after the 1st (doubling);
@@ -34,6 +36,12 @@ pub const PROBE_MS: u64 = 2_000;
 pub const REPROBE_MS: u64 = 10_000;
 /// A confirmed freeze this long (an awake station waiting) escalates one stage.
 pub const STAGE_MS: u64 = 10_000;
+/// A freeze this long whose station probe FAILED (the firmware answers no control request) is confirmed by one more
+/// probe; if that fails too, the firmware reload comes now. Waiting for STAGE_MS and a BSS bounce gains nothing: the
+/// bounce is control requests too, and on the CM5 (2026-12-26, 26.4 h under load) it cost a 9.75 s outage where the
+/// reload itself took 827 ms. Not sooner than this: three of the four stalls measured on that image ended by
+/// themselves within 4.7 s, and a reload makes every station join again.
+pub const DEAD_CTL_MS: u64 = 5_000;
 /// After a bounce / reload: stations re-join, nothing escalates.
 pub const SETTLE_MS: u64 = 5_000;
 /// A freeze within this long of the last bounce / reload escalates past the bounce.
@@ -183,6 +191,8 @@ pub struct Heal {
     last_kick: u64,
     ep_kicks: u32,
     probe: Option<(Probe, u64)>,
+    /// This episode's second probe (DEAD_CTL_MS) has been asked.
+    dead_asked: bool,
     settle_until: u64,
     pending: Option<Class>,
     last_bounce: Option<u64>,
@@ -218,6 +228,7 @@ impl Heal {
             last_kick: 0,
             ep_kicks: 0,
             probe: None,
+            dead_asked: false,
             settle_until: 0,
             pending: None,
             last_bounce: None,
@@ -252,6 +263,7 @@ impl Heal {
         self.stall_since = 0;
         self.ep_kicks = 0;
         self.probe = None;
+        self.dead_asked = false;
     }
 
     fn recent(at: Option<u64>, now: u64) -> bool {
@@ -367,6 +379,15 @@ impl Heal {
         }
         // 4. a persistent TX freeze with an awake station
         self.class = Class::Freeze;
+        if d >= DEAD_CTL_MS && matches!(self.probe, Some((Probe::Failed, _))) {
+            if !self.dead_asked {
+                self.dead_asked = true;
+                self.probe = Some((p.probe(), now));
+            }
+            if matches!(self.probe, Some((Probe::Failed, _))) {
+                return self.reload(Class::Freeze, s, p);
+            }
+        }
         if d >= STAGE_MS {
             if Self::recent(self.last_bounce, now) || Self::recent(self.last_reload, now) {
                 return self.reload(Class::Freeze, s, p);
@@ -404,6 +425,7 @@ impl Heal {
         self.stall_since = 0;
         self.ep_kicks = 0;
         self.probe = None;
+        self.dead_asked = false;
     }
 
     fn in_window(&self, now: u64) -> bool {
@@ -1024,7 +1046,23 @@ pub fn selftest() -> bool {
     let st = status().0.starts_with("degraded") && status().5;
     publish(&Heal::from_boot(None, false));
     let heap = crate::heap::used() == heap0;
-    let pass = congestion && nosta && sleep && ladder && failed_bounce && diag && once && degrade && early && later && crash1 && crash2 && refill && bus_burst && bus_spread && bus_cascade && bus_steady && record && sta && st && heap;
+    // 9. the control path is dead (the station probe fails at 2 s and again at 5 s): the reload comes at 5 s with no
+    //    bounce before it; a second probe that answers leaves the ladder as it was (bounce at 10 s)
+    let mut hd = Heal::from_boot(None, false);
+    let mut md = Mock::new(Probe::Failed);
+    run(&mut hd, &mut md, 1_000, 9_000, &mut |_, _| {});
+    let mut tl = [0u64; 2];
+    let dead_reload = md.times(b'L', &mut tl) == 1 && near(tl[0], 1_000 + DEAD_CTL_MS) && md.count(b'b') == 0 && md.count(b'p') == 2 && md.diag_first();
+    let mut ha = Heal::from_boot(None, false);
+    let mut ma = Mock::new(Probe::Failed);
+    run(&mut ha, &mut ma, 1_000, 5_900, &mut |_, _| {});
+    ma.probe = Probe::Awake;
+    run(&mut ha, &mut ma, 5_950, 12_000, &mut |_, _| {});
+    let mut tb = [0u64; 2];
+    let dead_answered = ma.count(b'L') == 0 && ma.times(b'b', &mut tb) == 1 && near(tb[0], 1_000 + STAGE_MS);
+    let dead = dead_reload && dead_answered;
+    arch_aarch64::_print(format_args!("   [P-wifiheal] dead control path: reload at {} ms with no bounce={} | second probe answers -> no early reload, bounce at {} ms={}\n", DEAD_CTL_MS, dead_reload, STAGE_MS, dead_answered));
+    let pass = congestion && nosta && sleep && ladder && failed_bounce && diag && once && degrade && early && later && crash1 && crash2 && refill && bus_burst && bus_spread && bus_cascade && bus_steady && record && sta && st && heap && dead;
     // BENCH ONLY: the metal trigger reaches the real ladder ([P-wifiheal-bench], its own line)
     #[cfg(feature = "wifiheal-bench")]
     let pass = pass && bench_selftest();
