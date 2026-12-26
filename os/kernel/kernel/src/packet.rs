@@ -515,7 +515,14 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
                     if pay < end && frame.len() >= 12 {
                         let mut mac = [0u8; 6];
                         mac.copy_from_slice(&frame[6..12]);
-                        if crate::ja4::observe_dev(&frame[pay..end], src, &mac) {
+                        // H-10: an IPv4 segment carries its flow (destination, ports, sequence number), so a
+                        // ClientHello that spans segments is joined; any other frame is read alone, as before
+                        let seq = if m.ethertype == crate::net::ETHERTYPE_IPV4 { frame[..end].get(m.l4_off + 4..m.l4_off + 8) } else { None };
+                        let refuse = match seq {
+                            Some(q) => crate::ja4::observe_dev_flow(&frame[pay..end], src, &mac, crate::ja4::Flow::v4(dst, m.src_port, m.dst_port, u32::from_be_bytes([q[0], q[1], q[2], q[3]]))),
+                            None => crate::ja4::observe_dev(&frame[pay..end], src, &mac),
+                        };
+                        if refuse {
                             return (0, DROP); // rule 126 enforcement: DNS bypass to a Shield-blocked name
                         }
                     }
