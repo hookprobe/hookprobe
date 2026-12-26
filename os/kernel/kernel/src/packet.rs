@@ -502,7 +502,7 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
                 } else {
                     // neither: `observe` was true for dst port 53
                     let _ = crate::rules::dns_verdict(frame);
-                    crate::dnswatch::packet6(frame, &m, false); // audit E7b: an IPv6 client's query (Shield is IPv4)
+                    crate::dnswatch::packet6(frame, &m, false); // audit E7b: an IPv6 client's query (Shield does not count these again)
                 }
             }
             // Passive TLS ClientHello fingerprint (JA4 + SNI): two byte compares on every other segment.
