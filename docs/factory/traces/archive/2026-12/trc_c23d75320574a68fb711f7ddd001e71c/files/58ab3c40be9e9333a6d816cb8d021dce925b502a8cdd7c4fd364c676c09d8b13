@@ -1,0 +1,2 @@
+thread 'three_runs_in_one_session_each_over_the_last' (?) panicked at hsp-measure/tests/loopback.rs:132:5:
+test result: FAILED. 4 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in ?s

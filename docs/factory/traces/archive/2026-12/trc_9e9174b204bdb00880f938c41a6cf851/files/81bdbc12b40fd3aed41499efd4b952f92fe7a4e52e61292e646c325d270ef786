@@ -1,0 +1,1 @@
+FAIL hqcfg: browser bundle (wan + wifi, no firewall unless edited, device-bound) verifies with hqcfg.py exactly as the device will
