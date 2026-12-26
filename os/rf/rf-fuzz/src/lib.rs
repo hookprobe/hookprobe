@@ -7,7 +7,8 @@
 //! Checks for the code in this workspace that reads bytes an unknown sender chose: the
 //! Remote ID decoder, the readers that lift a Remote ID payload out of a Bluetooth
 //! report or a Wi-Fi frame, the ingest path behind them, the DJI DroneID decoder, the
-//! count of what the scans see, and the reader and table for records from a sensor unit.
+//! count of what the scans see, the reader and table for records from a sensor unit,
+//! and the unit's reader of commands from its node.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -46,13 +47,14 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 6] = [
+pub const TARGETS: [(&str, Check); 7] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
     ("dji_droneid", dji_droneid),
     ("radio_environment", radio_environment),
     ("sensor_ingest", sensor_ingest),
+    ("sensor_command", sensor_command),
 ];
 
 const SENSOR: u32 = 7;
@@ -832,5 +834,171 @@ fn sensor_records_under(data: &[u8], limits: sensor_ingest::Limits) {
 pub fn sensor_ingest(data: &[u8]) {
     for limits in SENSOR_LIMITS {
         sensor_records_under(data, limits);
+    }
+}
+
+/// The boot of the unit a [`sensor_command()`] run starts with. Its key reference is
+/// [`SENSOR_KEYS`]`[0]`.
+pub const COMMAND_BOOT: u32 = 6;
+/// The version counter of the image that unit runs.
+pub const COMMAND_RUNNING: u32 = 3;
+/// The tables a [`sensor_command()`] run uses: made-up ones of an ordinary size, and
+/// ones that let everything through that a table can.
+pub const COMMAND_TABLES: [sensor_unit::Tables; 2] = [
+    sensor_unit::Tables { band_plans: 4, gain_modes: 3, max_round_trip_us: 50_000, drift_ppm: 100 },
+    sensor_unit::Tables { band_plans: u8::MAX, gain_modes: u8::MAX, max_round_trip_us: u32::MAX, drift_ppm: 999_999 },
+];
+
+/// Runs an input through a unit's command reader under `tables`, checks what must hold,
+/// and hands each answer to `each`. See [`sensor_command()`] for how the input is read.
+pub fn sensor_commands_under(data: &[u8], tables: &sensor_unit::Tables, each: &mut dyn FnMut(&Result<sensor_unit::Action, sensor_unit::CommandRefusal>)) {
+    use sensor_command::{decode, encode, MAX_COMMAND};
+    use sensor_ingest::{Reason, TimeSource, UnitTime, MAX_RECORD};
+    use sensor_unit::{Action, CommandRefusal, Config, Firmware, Kind, Poll, Unit};
+
+    let cfg = Config { key_ref: SENSOR_KEYS[0], max_record: 320, rate_per_s: 50, burst: 20, heartbeat_period_us: 1_000_000, health_period_us: 10_000_000 };
+    let firmware = Firmware { version: 0x0001_0000, version_counter: COMMAND_RUNNING, measurement: SENSOR_MEASUREMENT };
+    let start = |boot: u32, reason: Reason, now_us: u64| {
+        let mut unit: Unit<4> = Unit::new(cfg, firmware, boot, reason, now_us).expect("a configuration this check chose");
+        unit.link_up();
+        unit
+    };
+    let mut boot = COMMAND_BOOT;
+    let mut unit = start(boot, Reason::PowerOn, 0);
+    // The number and leaving time of the last heartbeat of this channel, as the check saw it leave.
+    let mut heartbeat = None::<(u64, u64)>;
+    let (mut taken, mut refused) = (0u32, 0u32);
+
+    for e in events(data) {
+        match e.entry {
+            0 => {
+                // The reader alone: what it reads in the version it knows in full, the
+                // writer writes back byte for byte.
+                let read = decode(e.bytes);
+                if let Ok(command) = &read {
+                    if command.header.minor == sensor_command::MINOR {
+                        let mut again = [0u8; MAX_COMMAND];
+                        let len = encode(command, &mut again).expect("what was read can be written");
+                        assert_eq!(&again[..len], e.bytes, "a command read is not the bytes it came from");
+                    }
+                }
+                let before = (unit.last_command(), unit.stats());
+                let answer = unit.on_command(tables, e.bytes, e.now_us);
+                let after = unit.stats();
+                match &answer {
+                    Ok(action) => {
+                        taken += 1;
+                        let command = read.expect("a command that was taken was read");
+                        assert!(unit.linked(), "a command was taken with no channel");
+                        assert_eq!((command.header.key_ref, command.header.boot), (SENSOR_KEYS[0], boot), "a command for another sensor or boot was taken");
+                        assert!(before.0.is_none_or(|last| command.header.seq > last), "a number was taken that is not above the last");
+                        assert_eq!(unit.last_command(), Some(command.header.seq));
+                        match *action {
+                            Action::SelectBandPlan(index) => assert!(index < tables.band_plans, "a band plan outside the table"),
+                            Action::SelectGainMode(mode) => assert!(mode < tables.gain_modes, "a gain mode outside the table"),
+                            Action::ConsiderUpdate { version_counter, length, .. } => {
+                                assert!(version_counter >= COMMAND_RUNNING && length != 0, "an older or empty image was handed on")
+                            }
+                            Action::SetTime(fix) => {
+                                let (seq, left_us) = heartbeat.take().expect("a time was taken that answers no heartbeat");
+                                let sensor_command::Order::Time { echo_seq, wall_us, uncertainty_us, source } = command.order else {
+                                    panic!("a time from a command that is not one")
+                                };
+                                assert_eq!(echo_seq, seq, "a time was taken that answers another record");
+                                let round_trip = e.now_us.saturating_sub(left_us);
+                                assert!(round_trip <= tables.max_round_trip_us as u64, "a time was taken that came too late");
+                                assert_eq!((fix.mono_us, fix.round_trip_us as u64, fix.source), (e.now_us, round_trip, source));
+                                assert!(source != TimeSource::None && fix.uncertainty_us != u32::MAX);
+                                // The node's time and the node's time plus the round trip are both inside the bound.
+                                let (low, high) = (fix.wall_us.saturating_sub(fix.uncertainty_us as u64), fix.wall_us.saturating_add(fix.uncertainty_us as u64));
+                                assert!(low <= wall_us.saturating_sub(uncertainty_us as u64), "the bound leaves out the node's time");
+                                assert!(wall_us.saturating_add(round_trip).saturating_add(uncertainty_us as u64) <= high, "the bound leaves out the end of the round trip");
+                            }
+                            Action::SelfTest | Action::Restart => {}
+                        }
+                        assert_eq!((after.commands_taken, after.commands_refused), (before.1.commands_taken + 1, before.1.commands_refused));
+                    }
+                    Err(why) => {
+                        refused += 1;
+                        assert_eq!(unit.last_command(), before.0, "a refused command changed the number");
+                        assert_eq!((after.commands_taken, after.commands_refused), (before.1.commands_taken, before.1.commands_refused + 1));
+                        if let CommandRefusal::Unreadable(unreadable) = why {
+                            assert_eq!(read, Err(*unreadable));
+                        }
+                    }
+                }
+                each(&answer);
+                if answer == Ok(Action::Restart) {
+                    boot = boot.wrapping_add(1);
+                    unit = start(boot, Reason::Commanded, e.now_us);
+                    heartbeat = None;
+                    (taken, refused) = (0, 0);
+                }
+            }
+            1 => {
+                // The unit sends what it has: a heartbeat among it is what a time may answer.
+                let time = UnitTime { mono_us: e.now_us, wall_us: None, uncertainty_us: None, source: TimeSource::None };
+                let mut buf = [0u8; MAX_RECORD];
+                // Never more at once than the burst allows.
+                for _ in 0..=cfg.burst {
+                    match unit.poll(time, &mut buf) {
+                        Poll::Record { len, kind, seq } => {
+                            let record = sensor_ingest::decode(&buf[..len]).expect("the unit wrote a record the node reads");
+                            assert_eq!((record.header.seq, record.header.boot), (seq, boot));
+                            if kind == Kind::Heartbeat {
+                                heartbeat = Some((seq, e.now_us));
+                            }
+                        }
+                        Poll::Idle => break,
+                        Poll::Unwritable => panic!("a record the unit could not write"),
+                    }
+                }
+            }
+            2 => {
+                // The channel goes, or comes back: no heartbeat of the old one is answered on the new.
+                if e.bytes.first().is_some_and(|b| b & 1 == 1) {
+                    unit.link_up();
+                } else {
+                    unit.link_down();
+                }
+                heartbeat = None;
+            }
+            _ => {
+                // The unit starts again on its own.
+                boot = boot.wrapping_add(1);
+                unit = start(boot, Reason::Watchdog, e.now_us);
+                heartbeat = None;
+                (taken, refused) = (0, 0);
+            }
+        }
+        let s = unit.stats();
+        assert_eq!((s.commands_taken, s.commands_refused), (taken, refused));
+    }
+}
+
+/// A sensor unit's reader of commands from its node (`sensor-command`, and
+/// `sensor-unit`'s `on_command`), on any sequence of datagrams. The input is read as
+/// [`Events`]: entry 0 is one datagram for the unit; entry 1 lets the unit send what it
+/// has, a heartbeat among it; entry 2 takes the channel away or, with the lowest bit of
+/// its first byte set, brings it back; entry 3 starts the unit again. The unit starts
+/// with a channel, as boot [`COMMAND_BOOT`] of sensor [`SENSOR_KEYS`]`[0]`.
+///
+/// For any input, under each of [`COMMAND_TABLES`]:
+/// - No call panics, at any time, with times that jump or go back.
+/// - A command read in the version known here is written back byte for byte.
+/// - A command that is taken was readable, came while a channel was open, names this
+///   sensor and this boot, and has a number above the last one taken in this boot.
+/// - What the unit hands on is inside the tables: a band plan or gain mode the image
+///   holds, an image not older than the running one.
+/// - A time that is taken answers the last heartbeat sent on this channel, once, within
+///   the round trip the tables allow; its bound holds the node's time and the node's
+///   time plus the round trip, each with the node's own bound.
+/// - A command that is refused changes nothing but the count of refusals.
+///
+/// The channel hands the unit only what its own node sealed. This check gives the
+/// reader everything else as well.
+pub fn sensor_command(data: &[u8]) {
+    for tables in &COMMAND_TABLES {
+        sensor_commands_under(data, tables, &mut |_| {});
     }
 }

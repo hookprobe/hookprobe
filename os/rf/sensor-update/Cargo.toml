@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "sensor-update"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, and a recovery image when neither slot can run. The signature check is the caller's"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# the update status record the unit sends its node
+sensor-ingest = { path = "../sensor-ingest" }

@@ -17,6 +17,8 @@ rf-evidence = { path = "../rf-evidence" }
 rid-ingest = { path = "../rid-ingest" }
 radio-environment = { path = "../radio-environment" }
 sensor-ingest = { path = "../sensor-ingest" }
+sensor-command = { path = "../sensor-command" }
+sensor-unit = { path = "../sensor-unit" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

@@ -103,7 +103,9 @@ dependencies = [
  "remoteid-decoder",
  "rf-evidence",
  "rid-ingest",
+ "sensor-command",
  "sensor-ingest",
+ "sensor-unit",
 ]
 
 [[package]]
@@ -119,11 +121,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-command"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
+]
+
+[[package]]
 name = "sensor-ingest"
 version = "0.0.26"
 
 [[package]]
 name = "sensor-unit"
+version = "0.0.26"
+dependencies = [
+ "evidence-time",
+ "sensor-command",
+ "sensor-ingest",
+]
+
+[[package]]
+name = "sensor-update"
 version = "0.0.26"
 dependencies = [
  "sensor-ingest",

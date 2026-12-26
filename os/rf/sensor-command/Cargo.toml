@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "sensor-command"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "The six commands a node may send a sensor unit, as bytes: a layout the unit reads strictly, and the numbering the node gives them"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# the time sources and the measurement length the records use
+sensor-ingest = { path = "../sensor-ingest" }
