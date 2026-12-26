@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+// Unit tests for src/store/graphExplain.ts: the route's answer read defensively, and its sentences.
+// Run: npm run test:unit
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseExplain, detSequence, sequencesToAsk, connectionText, nameText, othersText } from '../../src/store/graphExplain.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const rec = (o: object) => ({ hop: 'own', class: 'observed', confidence_permille: 950, from: 'a1', to: 'b2', port: 0, count: 1, last_s: 10, ...o });
+// As os/kernel graphhost.rs::render_explain writes it.
+const ANSWER = {
+  det: 41, device: 3, address: '203.0.113.9', total: 5, others: 2,
+  connections: [rec({ kind: 'tcp', port: 443, count: 12 }), rec({ kind: 'many_udp', count: 40 })],
+  asked: [rec({ kind: 'asked', name: 'cdn.example.net' })],
+  names: [
+    rec({ hop: 'named_asked', kind: 'answered', class: 'inferred', name: 'cdn.example.net', asked: true }),
+    rec({ hop: 'named', kind: 'answered', class: 'observed', name: 'example.net', asked: false }),
+  ],
+  served: 5, complete: true,
+};
+
+test('the words read are the words the route writes', () => {
+  const rs = readFileSync(join(here, '../../../kernel/kernel/src/graphhost.rs'), 'utf8');
+  for (const w of ['"tcp"', '"udp"', '"many_tcp"', '"many_udp"', '"observed"', '"inferred"', '\\"connections\\":[', '\\"names\\":[', '\\"others\\":', '\\"complete\\":', '\\"address\\":', '\\"asked\\":', '\\"name\\":', '\\"name_cut\\":true', '\\"note\\":']) {
+    assert.ok(rs.includes(w), `graphhost.rs no longer writes ${w}`);
+  }
+});
+
+test('an answer becomes connections, names and a count', () => {
+  const h = parseExplain(ANSWER)!;
+  assert.equal(h.address, '203.0.113.9');
+  assert.deepEqual(h.connections, [{ proto: 'TCP', port: 443, count: 12, many: false }, { proto: 'UDP', port: 0, count: 40, many: true }]);
+  assert.deepEqual(h.names, [{ name: 'cdn.example.net', inferred: true, asked: true }, { name: 'example.net', inferred: false, asked: false }]);
+  assert.equal(h.others, 2);
+  assert.equal(h.complete, true);
+});
+
+test('a name seen both ways is the stronger one; a cut or odd name is left out', () => {
+  const h = parseExplain({ ...ANSWER, names: [
+    rec({ kind: 'answered', class: 'inferred', name: 'a.example', asked: false }),
+    rec({ kind: 'answered', class: 'observed', name: 'a.example', asked: true }),
+    rec({ kind: 'answered', class: 'observed', name: 'long.example', name_cut: true }),
+    rec({ kind: 'answered', class: 'observed', name: '<img src=x>' }),
+    rec({ kind: 'answered', class: 'declared', name: 'b.example' }),
+    rec({ kind: 'answered', class: 'observed' }),
+  ] })!;
+  assert.deepEqual(h.names, [{ name: 'a.example', inferred: false, asked: true }]);
+});
+
+test('nothing held, no address, and junk', () => {
+  const none = parseExplain({ det: 1, device: null, address: '198.51.100.1', total: 0, others: 0, connections: [], asked: [], names: [], served: 0, complete: true, note: 'no network history kept for this period' })!;
+  assert.deepEqual([none.connections.length, none.names.length, none.note], [0, 0, 'no network history kept for this period']);
+  for (const bad of [null, 7, {}, { address: null }, { address: 'not an address' }]) assert.equal(parseExplain(bad), null);
+  const odd = parseExplain({ address: '10.0.0.1', total: null, others: null, connections: 'x', names: [{ kind: 'answered' }], complete: false })!;
+  assert.deepEqual([odd.connections, odd.names, odd.others, odd.complete], [[], [], 0, false]);
+});
+
+test('which detections are asked about', () => {
+  assert.equal(detSequence('det:heqk:41'), 41);
+  for (const bad of ['det:heqk:', 'det:heqk:-1', 'det:other:4', 'inc:heqk:1.2.3.4', 'det:heqk:4x']) assert.equal(detSequence(bad), null);
+  assert.deepEqual(sequencesToAsk(['det:heqk:7', 'det:heqk:8', 'x', 'det:heqk:9', 'det:heqk:9', 'det:heqk:10']), [10, 9, 8]);
+  assert.deepEqual(sequencesToAsk([]), []);
+});
+
+test('the sentences', () => {
+  assert.equal(connectionText({ proto: 'TCP', port: 443, count: 12, many: false }), 'TCP port 443, 12 times');
+  assert.equal(connectionText({ proto: 'UDP', port: 0, count: 1, many: true }), 'UDP, many ports, once');
+  assert.equal(nameText({ name: 'a', inferred: true, asked: true }), 'inferred from a DNS answer, not confirmed by the connection; this device asked for it');
+  assert.equal(nameText({ name: 'a', inferred: false, asked: false }), 'named by the connection itself');
+  assert.equal(othersText(0), 'No other device on this network talks to this address.');
+  assert.equal(othersText(1), 'One other device on this network also talks to this address.');
+  assert.equal(othersText(4), '4 other devices on this network also talk to this address.');
+});
