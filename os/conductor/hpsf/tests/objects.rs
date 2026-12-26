@@ -165,6 +165,52 @@ fn a_locked_snapshot_keeps_history_from_a_client_that_deletes_everything() {
     });
 }
 
+/// What the volume holds once the ring has turned and a reclaim has run.
+fn settled<D: BlockDev>(fs: &mut Fs<'_, D>) -> u64 {
+    for i in 0..12u8 {
+        fs.put(5, &[i; BLOCK]).unwrap();
+        fs.commit().unwrap();
+    }
+    fs.reclaim().unwrap();
+    fs.space().count()
+}
+
+/// A snapshot that is removed gives its blocks back although a later snapshot lives. Before 2026-12-26 it did
+/// not: a snapshot's tree named the snapshots that existed when it was taken, so each held the one before it,
+/// and under a daily schedule nothing deleted was ever free again (here: 574 blocks held where 137 are).
+#[test]
+fn a_removed_snapshot_frees_its_blocks_while_a_later_one_lives() {
+    with_fs(formatted(), |fs| {
+        let empty = settled(fs);
+        for id in 0..40u64 {
+            upload(fs, 100 + id, &[id as u8, 200], b"m").unwrap();
+            fs.commit().unwrap();
+            fs.reclaim().unwrap();
+        }
+        let full = settled(fs);
+        assert!(full >= empty + 40 * (2 * CB as u64 + 2), "40 objects of two chunks and a record: {empty} -> {full}");
+        // A chunk staged and never committed, when the first snapshot is taken.
+        fs.stage_chunk(9, 0, &chunk(77)).unwrap();
+        fs.create_snapshot(0, 0, b"").unwrap();
+        fs.abandon_transfer(9, 1).unwrap();
+        for id in 0..40u64 {
+            fs.delete_object(100 + id).unwrap();
+        }
+        fs.commit().unwrap();
+        assert!(settled(fs) >= full, "the snapshot holds every object");
+        fs.create_snapshot(1, 0, b"").unwrap();
+        fs.delete_snapshot(0, 0).unwrap();
+        fs.commit().unwrap();
+        let after = settled(fs);
+        assert!(after <= empty + 40, "the first snapshot is gone and so are its objects and the staged chunk: {after}, empty {empty}");
+        // The later snapshot is whole and is what it was: no object.
+        fs.restore_snapshot(1).unwrap();
+        fs.commit().unwrap();
+        assert_eq!(fs.next_object(0).unwrap(), None);
+        assert!(fs.snapshot(1).unwrap().is_some() && fs.snapshot(0).unwrap().is_none());
+    });
+}
+
 #[test]
 fn snapshots_are_kept_through_a_restore_of_an_older_one() {
     with_fs(formatted(), |fs| {
@@ -269,7 +315,8 @@ fn run<D: BlockDev>(fs: Option<&mut Fs<'_, D>>, seq: &[Op], start: (u64, Model),
                 }
                 let old = states.get(&g).expect("the snapshot's generation").clone();
                 m.object = old.object;
-                m.staged = old.staged;
+                // A snapshot holds no staged chunk: none is left after a restore.
+                m.staged = [None; 2];
                 dirty = true;
             }
             Op::Commit | Op::Reclaim => {
