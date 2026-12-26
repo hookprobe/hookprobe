@@ -35,8 +35,9 @@ The state:
 
 Exit code: 0 Ready, 10 Restricted, 20 Blocked; 2 on bad arguments. A claim job would run `readiness.py check
 --offline` (or online with a read-only token) on the trusted checkout and refuse a run when the exit is 20, or when
-it is 10 and the run's type is not in "task types that may run" (--json: `task_types[type].allowed`). No workflow
-reads it yet: wiring it into the claim job is a later, reviewed workflow change.
+it is 10 and the run's type is not in "task types that may run" (--json: `task_types[type].allowed`). That is
+run.py readiness_reason, called by factory.yml's claim and autoheal.yml's triage: offline, recorded in the trace
+always, and a refusal only when the repository variable FACTORY_READINESS is `enforce` (execution-policy.md).
 
 Merged pull requests alone never make a check current: governance reads the person's decision from the archive
 (human.merged / human.closed in append.jsonl), and the archive's own freshness and integrity are separate checks.

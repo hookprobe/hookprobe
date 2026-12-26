@@ -266,7 +266,7 @@ HEAL_MAX_RUNS_PER_MONTH = 40      # heal attempts a calendar month (UTC), counte
 def heal_runs_cap(raw) -> int:
     """Pure. The monthly cap on heal attempts: HEAL_MAX_RUNS_PER_MONTH, or the environment's value of that name
     when it is a whole number from 0 to 500 (0 = no heal agent this month). Anything else is the default: a typo
-    never raises the cap. autoheal.yml does not pass the variable yet, so the default is what applies today."""
+    never raises the cap. autoheal.yml's triage passes vars.HEAL_MAX_RUNS_PER_MONTH."""
     raw = (raw or "").strip()
     return int(raw) if raw.isdigit() and int(raw) <= 500 else HEAL_MAX_RUNS_PER_MONTH
 
@@ -318,6 +318,22 @@ def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
         return (not why), why
     except Exception as e:  # noqa: BLE001
         return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"
+
+
+def readiness_allows(env=None, check=None, facts=None) -> tuple:
+    """(ok, reason). The factory readiness state for the `heal` type (tools/factory/run.py readiness_reason, VAE v1
+    phase 12): recorded always; a refusal only under vars.FACTORY_READINESS=enforce, when the state is Blocked or
+    it is Restricted and heal's own evidence (a live eval:heal verdict, from the canary drill) is not current.
+    FAIL CLOSED under enforce: a state that cannot be computed is a refusal."""
+    fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+    try:
+        if fdir not in sys.path:
+            sys.path.insert(0, fdir)
+        import run as factory_run
+        why = factory_run.readiness_reason("heal", os.environ if env is None else env, check, facts)
+        return (not why), why
+    except Exception as e:  # noqa: BLE001
+        return False, f"factory readiness could not be read ({type(e).__name__}): no agent starts"
 
 
 def agents_allowed(env=None) -> tuple:
@@ -515,6 +531,10 @@ def main() -> int:
         ok, why = agents_allowed()
         if not ok:
             model_ok, facts["kill_switch"] = "false", True
+        if ok:   # VAE v1 phase 12: the readiness state; a refusal (enforce only) holds the agent as the switch does
+            ok, why = readiness_allows(facts=facts)
+            if not ok:
+                model_ok, facts["readiness_refused"] = "false", True
         if ok:
             ok, why, open_pr = proposal_allows(a.repo, top["signature"])
             proposal_ok = "true" if ok else "false"

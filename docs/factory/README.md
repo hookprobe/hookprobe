@@ -600,6 +600,7 @@ nothing leaves the machine.
 | `blocked-no-key` | `blocked` | no model call, no `npm`, not counted, no cost line |
 | `blocked-cap` | `blocked` | the run cap, read from earlier comments: no model call |
 | `blocked-kill-switch` | `blocked` | `vars.FACTORY_AGENTS=off`: stopped at `claim` before any API call (`run.blocked` `stopped_at: kill_switch`), no model call, no `npm`, no branch, no pull request, not counted |
+| `blocked-readiness` | `blocked` | `vars.FACTORY_READINESS=enforce` and a checkout with no evidence (the scenario removes `docs/factory/traces`): stopped at `claim` (`run.blocked` `stopped_at: readiness`), no model call, no `npm`, no branch, no pull request, not counted |
 | `blocked-spend` | `blocked` | the dollar cap, heal and factory comments together: no model call |
 | `blocked-daily-cap` | `blocked` | today's recorded cost, heal and factory together, at `MAX_USD_PER_DAY` (50) while the month is under its cap: stopped at `claim` (`stopped_at: budget`), no model call, not counted (docs/factory/execution-policy.md) |
 | `blocked-concurrency` | `blocked` | two other runs hold a model (a factory run in its agent job, a heal run waiting for its review; one still in triage and one past its model jobs do not count): stopped at `claim` (`stopped_at: concurrency`), no model call, not counted |

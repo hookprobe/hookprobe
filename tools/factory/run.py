@@ -1055,6 +1055,59 @@ def kill_switch(env=None) -> str:
     return f"kill switch: FACTORY_AGENTS is neither on nor off ({public(raw, 20)!r}); no agent starts until it is"
 
 
+READINESS_VAR = "FACTORY_READINESS"   # report (or unset) = recorded only; enforce = the claim refuses on it
+
+
+_READINESS = None
+
+
+def _readiness_offline() -> dict:
+    """The factory readiness computed from the files of this (trusted) checkout: no gh call, no model."""
+    global _READINESS
+    if _READINESS is None:   # once a process: a claim is one process, and the files do not change under it
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import readiness
+        _READINESS = readiness.check(readiness.Evidence(readiness.ARCHIVE, readiness.TRACES, readiness.DECISIONS,
+                                                        online=None, git=readiness.run_cmd))
+    return _READINESS
+
+
+def readiness_reason(type_name: str, env=None, check=None, facts=None) -> str:
+    """VAE v1 phase 12, the readiness state read where a run is claimed (factory.yml claim for a task type,
+    autoheal.yml triage for `heal`). "" = the run may go on; otherwise the refusal.
+
+    The repository variable FACTORY_READINESS chooses what the state does:
+      unset, empty or `report`  the state is recorded in `facts` (the trace) and refuses nothing;
+      `enforce`                 Blocked refuses every run; Restricted refuses a type whose own evidence is not
+                                current (readiness.py, task_types[type].allowed); Ready refuses nothing;
+      anything else             read as `enforce`: a mistyped value must not turn the check off.
+    FAIL CLOSED under enforce: a state that cannot be computed is a refusal. Under report it is recorded.
+    The check is offline (files only), so a check that needs GitHub reads `missing`: that can make the state
+    Restricted, never Blocked, and does not change which types may run."""
+    env = os.environ if env is None else env
+    raw = str(env.get(READINESS_VAR) or "").strip().lower()
+    enforce = raw not in ("", "report")
+    fact = {"mode": "enforce" if enforce else "report", "type": type_name}
+    if facts is not None:
+        facts["readiness"] = fact
+    try:
+        res = (check or _readiness_offline)()
+        state = str(res["state"])
+        allowed = bool(((res.get("task_types") or {}).get(type_name) or {}).get("allowed"))
+    except Exception as e:  # noqa: BLE001
+        fact.update(state="unknown", allowed=False, error=type(e).__name__)
+        return (f"factory readiness could not be established ({type(e).__name__}); "
+                f"{READINESS_VAR}=enforce refuses the run") if enforce else ""
+    fact.update(state=state, allowed=allowed)
+    if not enforce or state == "Ready" or (state == "Restricted" and allowed):
+        return ""
+    if state == "Restricted":
+        return (f"factory readiness is Restricted and the evidence for task type {type_name} is not current "
+                f"(tools/factory/readiness.py check; {READINESS_VAR}=enforce)")
+    return f"factory readiness is {public(state, 20)}: no run starts (tools/factory/readiness.py check; {READINESS_VAR}=enforce)"
+
+
 INFLIGHT_JOBS = ("agent", "review", "propose")   # the jobs past the claim that start a model or open a pull request
 
 
@@ -1079,7 +1132,7 @@ def inflight_stop(jt, job: str, env=None) -> str:
 
 
 def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types_dir: str = TYPES_DIR,
-          root: str = ROOT, usd_raw: str = "", env=None, facts: dict = None, tracked=None) -> dict:
+          root: str = ROOT, usd_raw: str = "", env=None, facts: dict = None, tracked=None, readiness_fn=None) -> dict:
     """Decide whether this label event starts a run. `type` empty = the label is not a factory type: say
     nothing. Otherwise `proceed` true, or a state and a reason for the record job to post. The last check is
     the early path overlap (early_overlap): the issue's declared paths against the open proposals. `tracked`
@@ -1123,6 +1176,11 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         bad = f"the model gateway configuration could not be checked: {type(e).__name__}"
     if bad:
         return stop("blocked", bad + " (no model was started)")
+    # VAE v1 phase 12: the readiness state, from this checkout's files (no API call). Recorded always; a refusal
+    # only when the operator set FACTORY_READINESS=enforce. Before the caps: a refused run is not counted.
+    unready = readiness_reason(t["name"], env, readiness_fn, facts)
+    if unready:
+        return stop("blocked", unready + " (no model was started)", "readiness")
     budget = facts.setdefault("budget", {"since": month_start(now)})
     try:
         cap = max_runs(cap_raw)
@@ -2554,7 +2612,9 @@ def trace_claim(jt, event: dict, res: dict, facts: dict) -> None:
             "early_overlap": facts.get("early_overlap", "not reached (the claim stopped before it)"),
             # gap O2: the open proposals for this issue (none | open | unreadable), and their numbers
             "issue_check": facts.get("issue_check", "not reached (the claim stopped before it)"),
-            "issue_proposals": list(facts.get("issue_proposals") or [])})
+            "issue_proposals": list(facts.get("issue_proposals") or []),
+            # VAE v1 phase 12: the readiness state the claim read (mode report or enforce), when it got that far
+            **({"readiness": dict(facts["readiness"])} if isinstance(facts.get("readiness"), dict) else {})})
         cause = (claimed or {}).get("event_id")
         if "budget" in facts:
             at_budget = facts.get("stopped_at") == "budget"

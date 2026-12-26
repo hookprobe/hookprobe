@@ -56,6 +56,84 @@ def jobs_of(text: str) -> dict:
     return out
 
 
+def ready(state, **types):
+    return lambda: {"state": state, "task_types": {k: {"allowed": v} for k, v in types.items()}}
+
+
+class Readiness(unittest.TestCase):
+    """VAE v1 phase 12: the readiness state read at the claim (run.readiness_reason, vars.FACTORY_READINESS)."""
+
+    def test_report_records_and_refuses_nothing(self):
+        for raw in (None, "", "report", " Report "):
+            env, facts = ({} if raw is None else {"FACTORY_READINESS": raw}), {}
+            for check in (ready("Blocked"), ready("Restricted", **{"docs-fix": False}), ready("Ready")):
+                self.assertEqual(run.readiness_reason("docs-fix", env, check, facts), "")
+            self.assertEqual(facts["readiness"], {"mode": "report", "type": "docs-fix", "state": "Ready", "allowed": False})
+
+    def test_enforce(self):
+        env, facts = {"FACTORY_READINESS": "enforce"}, {}
+        self.assertEqual(run.readiness_reason("docs-fix", env, ready("Ready"), facts), "")
+        self.assertEqual(run.readiness_reason("docs-fix", env, ready("Restricted", **{"docs-fix": True}), facts), "")
+        self.assertEqual(facts["readiness"], {"mode": "enforce", "type": "docs-fix", "state": "Restricted", "allowed": True})
+        why = run.readiness_reason("cleanup", env, ready("Restricted", **{"docs-fix": True}))
+        self.assertIn("Restricted and the evidence for task type cleanup is not current", why)
+        for types in ({}, {"docs-fix": True}):   # Blocked: no type runs, whatever its own evidence
+            self.assertIn("factory readiness is Blocked: no run starts", run.readiness_reason("docs-fix", env, ready("Blocked", **types)))
+
+    def test_fail_closed(self):
+        boom = lambda: 1 / 0   # noqa: E731
+        facts = {}
+        self.assertIn("could not be established (ZeroDivisionError)",
+                      run.readiness_reason("docs-fix", {"FACTORY_READINESS": "enforce"}, boom, facts))
+        self.assertEqual(facts["readiness"]["state"], "unknown")
+        self.assertEqual(run.readiness_reason("docs-fix", {}, boom), "")           # report: recorded, not refused
+        for typo in ("on", "enforced", "1", "off"):                                # a typo never turns the check off
+            self.assertTrue(run.readiness_reason("docs-fix", {"FACTORY_READINESS": typo}, ready("Blocked")), typo)
+        self.assertTrue(run.readiness_reason("docs-fix", {"FACTORY_READINESS": "enforce"}, lambda: {"state": "Restricted"}))
+
+    def test_the_claim_refuses_before_the_caps_and_counts_nothing(self):
+        gh, facts = Gh(), {}
+        res = run.claim(event(), "o/r", "", gh, env={"FACTORY_READINESS": "enforce"}, facts=facts,
+                        readiness_fn=ready("Restricted", cleanup=True))
+        self.assertEqual((res["proceed"], res["state"]), ("false", "blocked"))
+        self.assertIn("task type docs-fix is not current", res["reason"])
+        self.assertIn("(no model was started)", res["reason"])
+        self.assertEqual(facts["stopped_at"], "readiness")
+        self.assertNotIn("budget", facts)
+        self.assertFalse([c for c in gh.calls if "issues/comments" in str(c)])   # the month was not even counted
+        facts = {}
+        res = run.claim(event(), "o/r", "", Gh(), env={"FACTORY_READINESS": "enforce"}, facts=facts,
+                        readiness_fn=ready("Restricted", **{"docs-fix": True}))
+        self.assertNotEqual(facts.get("stopped_at"), "readiness")
+        self.assertEqual(facts["readiness"]["allowed"], True)
+
+    def test_the_real_check_runs_offline_on_this_checkout(self):
+        facts = {}
+        self.assertEqual(run.readiness_reason("docs-fix", {}, None, facts), "")
+        self.assertIn(facts["readiness"]["state"], ("Ready", "Restricted", "Blocked"))
+
+    def test_both_workflows_pass_the_variable_to_the_job_that_decides(self):
+        for wf, job in (("factory.yml", "claim:"), ("autoheal.yml", "triage:")):
+            with open(os.path.join(ROOT, ".github", "workflows", wf), encoding="utf-8") as f:
+                text = f.read()
+            self.assertEqual(text.count("FACTORY_READINESS: ${{ vars.FACTORY_READINESS }}"), 1, wf)
+            self.assertLess(text.index("\n  " + job), text.index("FACTORY_READINESS: ${{ vars.FACTORY_READINESS }}"), wf)
+
+    def test_heal_triage(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools", "ci", "heal"))
+        import triage_run
+        import heal_trace
+        self.assertEqual(triage_run.readiness_allows({}, ready("Blocked")), (True, ""))
+        facts = {}
+        ok, why = triage_run.readiness_allows({"FACTORY_READINESS": "enforce"}, ready("Restricted", **{"docs-fix": True}), facts)
+        self.assertFalse(ok)
+        self.assertIn("task type heal is not current", why)
+        self.assertEqual(facts["readiness"]["type"], "heal")
+        self.assertEqual(triage_run.readiness_allows({"FACTORY_READINESS": "enforce"}, ready("Restricted", heal=True)), (True, ""))
+        self.assertEqual(heal_trace.route({"action": "autofix", "is_default_branch": "true", "attempts": "0"}, {},
+                                          {"readiness_refused": True, "refusal": why})[0], "readiness")
+
+
 class KillSwitch(unittest.TestCase):
     def test_values(self):
         for v in (None, "", "on", " ON ", "On"):
