@@ -521,15 +521,20 @@ the kernel's side.
   label, 17 bytes), paging, and 600 labels into 512 places. The EL0 server builds for the CM5 target.
 - **The budget:** 8 KiB more in the server's state (about 907 KiB of its 1 MiB image window). Inside
   Amendment A2's 1,152 KiB.
-- **Not built, HomePods':** the owner's route that sends `CMD_LABEL` (and only it), the places that send
-  `CMD_OUTCOME`, the ids for detections and incidents, and the route Mission Control reads.
+- **The owner's route is built on the bench (2026-12-25/26):** `POST /api/graph/label` (#2907, #2931), the
+  only sender of `CMD_LABEL`. The id is `epoch << 48 | sequence`; an incident's id is its source's first
+  detection and holds over a ring wrap, but a source the ring has forgotten gets a new id. Time is
+  wall-clock when the device has a clock. The stored label comes back in the incident's and the
+  detection rows' answers. **Not built:** the places that send `CMD_OUTCOME`.
 - **Across a restart, the server's half is built (2026-12-25, wire format 0.9, host only):**
   `CMD_LABELS_LOAD` puts back records read with `CMD_LABELS`. Each passes the same closed lists again, and
   loading is accepted only before the first label or outcome of a run, so it cannot put an old label over
   what the owner has said since. **Not built, HomePods':** storing the 8 KiB where nothing else can write
   and loading it at start. Until then a restart of the server forgets the labels.
 - **Not built, open:** the export the owner starts.
-- **Not built, Mission Control:** the control an owner uses. Five reasons and three verdicts; no text box.
+- **Mission Control's control is built (#2923, #2934):** "Was this right?" on the incident view, two taps,
+  three verdicts and five reasons, no text box, shown only where the device states `graph_labels`.
+  Tested in a browser against a simulated device; **not seen on a device.** Not on a detection's row yet.
 
 ## Amendment A4 — detections stay in the kernel; the graph answers one question about them (proposed 2026-12-25)
 
@@ -552,7 +557,14 @@ reads and decides nothing. Three passes over the edge table, 4 KiB of stack.
 
 - **Built, host only:** tested against the full walk on the reference workload (every device, up to 40
   addresses each: the same records) and through the wire format. Not timed on the CM5.
-- **Not built, HomePods':** the route that makes the join, and Mission Control's view of it.
+- **The join is built on the bench (2026-12-26):** `GET /api/graph/explain?det=<sequence>` (#2941, #2951).
+  The address id is made both ways by a gate row. A device is named only if its lease is older than the
+  detection, so an address that changed hands shows no history instead of another device's. IPv4
+  destinations only; a source that is not a LAN client has no slot. Not timed on the CM5.
+- **Mission Control's view is built (#2946):** a "Network history" card on the incident view, read-only,
+  shown only where the device states `graph_explain`. An `Inferred` name is shown as "Probably …,
+  inferred from a DNS answer" (D2 rule 3 on the page). No time is shown: an edge's time counts from the
+  device's start. Tested in a browser against a simulated device; **not seen on a device.**
 - **Known limit:** the graph forgets after 7 days and the alert ring does not. An incident older than the
   window is explained by its detections only; the answer then holds no edges, which is true, not a fault.
 - **Recoveries** (`caused by`, `restored` in D1) wait for KN-3: there is no cause to record while the
