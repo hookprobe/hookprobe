@@ -21,3 +21,6 @@ not in this public repository. This index lets anyone holding the archive check 
 | `rows.sh` | `5d831a8109dba266fc967fdcd8259d3b447ce38da1532febf07a2ee412d92d14` | 2026-12-25 | LIVE | Pi 4 → CM5 (image rel06c-5a19b63ab) | `5a19b63ab` | Debian 13 tools | Live |
 | `listen.py` | `ae361c347bd93fb7a6d3b60b6ce625de56295849b2cdb699a79ffff05ca445a3` | 2026-12-25 | LIVE | Pi 4 → CM5 (image rel06c-5a19b63ab) | `5a19b63ab` | Debian 13 tools | Live |
 | `listener.log` | `ee487d3e3bcd2c69fb5bb98736a4dfdab9dd4fff742ae483f5faa2d00614529e` | 2026-12-25 | LIVE | Pi 4 → CM5 (image rel06c-5a19b63ab) | `5a19b63ab` | Debian 13 tools | Live |
+| `live-20261226.tgz` | `e01b70c009c5a9b133867aa729460ec267f9bf669b1f3330d60017bd43da6fed` | 2026-12-26 | LIVE-2 | Pi 4 → CM5 (bench image) | `c4d2d1db9` | Python 3, Debian 13 tools | Live |
+| `rows2.py` | `83a2a711742db2a2e46049de4db361ea885e9d890bc1e6efe246afe1f4394b72` | 2026-12-26 | LIVE-2 | Pi 4 → CM5 (bench image) | `c4d2d1db9` | Python 3, Debian 13 tools | Live |
+| `listen2.py` | `5971183fdfe2e1c153b8355adeee4bc5afb8a90265433d057a6e2092a38c5b5a` | 2026-12-26 | LIVE-2 | Pi 4 → CM5 (bench image) | `c4d2d1db9` | Python 3, Debian 13 tools | Live |
