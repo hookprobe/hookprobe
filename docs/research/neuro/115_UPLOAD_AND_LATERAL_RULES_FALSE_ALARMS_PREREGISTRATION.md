@@ -213,7 +213,8 @@ of a real household through the kernel (DET-01, `docs/design/det01-home-24h-reme
 score, while planning the field study.
 
 - **Rule 118 alerted twice in that one day,** on the path the product uses. HomePods inspected one of the two: a device sent 59 MB to one
-  server within 60 s, so the rule did what it says. The document calls that household day benign.
+  server within 60 s, so the rule did what it says. The other was not inspected. Each hour was replayed with a fresh start, so 2 is the count of that
+  replay. The document calls that household day benign.
 - **Rule 117 did not alert** in those 24 hours.
 - **What it does to the result:** U1 stays PASS for the three sets, as scored; no gate is changed afterwards. But the PASS does not
   carry over to a home of today. This is one day, and the document does not give the number of devices, so there is no rate to
