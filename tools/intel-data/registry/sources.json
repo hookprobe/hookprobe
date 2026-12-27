@@ -4921,6 +4921,56 @@
    "notes": "In-house data, so the licence is the repository's (hookprobe-hrl-1.0); training_use and redistribution are set to no by policy, not by licence: doc 106 pre-registers the captures as evaluation-only, and they are not published. The tools' licences do not govern traffic they emit; they are recorded because the tools are downloaded and run. Checked 2026-12-13 at the source: iodine 0.7.0-10+b1 (bookworm): Debian copyright says MIT (src/md5.* zlib-style, debian/* GPL-1+); upstream GitHub LICENSE is detected as ISC; both permissive. dns2tcp 0.5.2-3 (bookworm): GPL-2+ per Debian (GitHub detects GPL-2.0). dnscat2 @42f8d783 (2022-01-03): BSD-3-Clause, LICENSE.md read at that commit. Its gems per rubygems: ecdsa 1.2.0, salsa20 0.1.1, sha3 1.0.1, trollop 2.1.2, all MIT. Base image debian:bookworm-slim arm64 sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f (Debian package licences; build use only). ruby, ruby-dev, build-essential are build deps only. netcat-openbsd 1.219-1 also used: BSD-3/BSD-2 per Debian. Doc 106 Set A captured 2026-12-13; hashes in sealed.json. Doc 64 web lab (tools/neuro-research/lab/lab.sh): targets DVWA (GPL-3.0), Juice Shop (MIT), Solr 8.11.0 via vulhub image (Apache-2.0; vulhub MIT); clients nuclei 3.11.1 + nuclei-templates (MIT), sqlmap (GPL-2.0+ with exceptions), ffuf 2.3.0 (MIT) with SecLists Discovery/Web-Content/common.txt (MIT; the lab script does not record its origin, but its git blob 15bb1c17 equals SecLists' file as of commit 0c618cfc, 2026-06-21), nikto 2.5.0 (GPL-2.0; its databases are (c) Chris Sullo, All Rights Reserved, usable only with the full Nikto package). Nikto captures (h-nikto-*) therefore stay evaluation-only and must never feed rules, training or a shipped artefact. 51 files hashed in place 2026-12-13 (SHA256SUMS in ~/.cache/hookprobe-intel-data/raw/hookprobe-attack-lab/doc64, audit acquire bb7e5fe6...); target images were pulled as :latest, so their versions are not pinned. The doc 64 sets have been read across docs 64-97: lab dev and evaluation data, not a fresh holdout (Neuro, 2026-12-13). Licence: hookprobe-hrl-1.0 (ADR 0086)."
   },
   {
+   "id": "hookprobe-household-alarms",
+   "name": "Household network alarm export (looked at on one day, no further use)",
+   "organisation": "HookProbe",
+   "country": "RO",
+   "geographic_coverage": "one household network",
+   "source_url": "https://github.com/hookprobe/hookprobe",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Three alarm and event files (one from the Suricata intrusion detection program) about the operator's own household network, shared by the operator with the Neuro session on 2026-12-27. Household data, not a public dataset. Registered so that the look is on record. No figure from it is given here, because this repository is public. The file stays on the operator's machine; intel-data has not opened it and holds no copy.",
+   "category": "network_intrusion",
+   "subcategories": [
+    "alerts",
+    "household"
+   ],
+   "data_format": [
+    "csv"
+   ],
+   "machine_readable": true,
+   "records": "not stated here (household data)",
+   "collection_period": "December 2026",
+   "publication_date": null,
+   "last_update": "2026-12-27",
+   "update_frequency": "one export",
+   "labels_available": false,
+   "label_quality": "None. The alarms are verdicts of the detection program, not labels.",
+   "known_limitations": "One household; alarms only, no traffic.",
+   "license_id": "hookprobe-hrl-1.0",
+   "license_class": "COMMERCIAL",
+   "commercial_use": "yes",
+   "training_use": "no",
+   "redistribution": "no",
+   "attribution": null,
+   "personal_data": "raw_ips",
+   "sensitivity": "high",
+   "access": "eligibility_restricted",
+   "collaboration_route": null,
+   "recommended_use": "None. Looked at on one day; no further use without the operator's yes. Never training, never a prompt, nothing from it in the tree.",
+   "collections": [
+    "none"
+   ],
+   "priority": 2,
+   "acquisition": null,
+   "verified_on": "2026-12-27",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/hookprobe/hookprobe/blob/main/docs/research/intel-data/HEQK-DATA-GOVERNANCE.md"
+   ],
+   "notes": "READ several times on 2026-12-27, 17:28 to 17:39 UTC, by Neuro: all three files, by scripts in memory on the machine that holds them, to see whether it held real attacks to learn from; it did not show a clear one. No rule, threshold, label or model came from it, and no document uses it (Neuro's statement, not checked by intel-data). Totals and a few row-level details without addresses were brought back into Neuro's session on the Mac, not into the repository. Contacted addresses were also compared with addresses flagged by the server files of the same folder. No pre-registration. training_use and redistribution are no by policy, not by licence. No legal review. At 18:31 UTC only names, sizes, line counts, column headings and the README of the folder were read. The folder's five server files are not part of this entry (see hookprobe-web-server-logs). Retention: undecided; the operator decides."
+  },
+  {
    "id": "hookprobe-pi4-beacons",
    "name": "HookProbe Pi 4 sensor, stored beacon events (doc 109 P2)",
    "organisation": "HookProbe",
@@ -5021,6 +5071,57 @@
     "https://github.com/hookprobe/hookprobe"
    ],
    "notes": "Licence follows ADR 0086: builds carry hookprobe-hrl-1.0 (the builder stamps whatever this entry says)."
+  },
+  {
+   "id": "hookprobe-web-server-logs",
+   "name": "HookProbe public web server, access and firewall logs (doc 117)",
+   "organisation": "HookProbe",
+   "country": "RO",
+   "geographic_coverage": "one public web server; visitors from anywhere",
+   "source_url": "https://github.com/hookprobe/hookprobe",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Two logs of HookProbe's own public web server, shared by the operator with the Neuro session on 2026-12-27. Web access: 19 hours, 26 to 27 December, with status codes. Firewall: April to December, without status codes, with request bodies up to 512 bytes, some removed; internal jobs and tests were left out of the count. Not a public dataset. The files stay on the operator's machine; intel-data has not opened them and holds no copy.",
+   "category": "web",
+   "subcategories": [
+    "access_log",
+    "scanning",
+    "field"
+   ],
+   "data_format": [
+    "log"
+   ],
+   "machine_readable": true,
+   "records": "web access 2,658 requests from 298 sources; firewall 2,420 requests from 630 sources (counted by Neuro, doc 117)",
+   "collection_period": "web access 26 to 27 December 2026 (19 hours); firewall April to December 2026",
+   "publication_date": null,
+   "last_update": "2026-12-27",
+   "update_frequency": "continuous while the server runs",
+   "labels_available": false,
+   "label_quality": "None from a person. Neuro labelled sources with a fixed list of attack patterns, partly like the rules under test.",
+   "known_limitations": "One server. The access log is short. The firewall log is almost only POST and has no status codes, so rules H2 and H5 cannot fire on it. Requests of customers or their devices are probably in both logs; they were not left out and not counted.",
+   "license_id": "hookprobe-hrl-1.0",
+   "license_class": "COMMERCIAL",
+   "commercial_use": "yes",
+   "training_use": "no",
+   "redistribution": "no",
+   "attribution": null,
+   "personal_data": "payloads",
+   "sensitivity": "high",
+   "access": "eligibility_restricted",
+   "collaboration_route": null,
+   "recommended_use": "ON HOLD: not read again until the operator has set the deletion date. After that: development of web rules only, totals only, on the machine that holds the logs. Never training, never a prompt, no copy to intel-data, no address, agent, path or body in the tree. Cannot be a held-out test for web rules v5, v6 or later. Any other use needs this entry changed first.",
+   "collections": [
+    "none"
+   ],
+   "priority": 2,
+   "acquisition": null,
+   "verified_on": "2026-12-27",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/hookprobe/hookprobe/pull/3049"
+   ],
+   "notes": "Visitor addresses and request bodies are personal data or may hold it, so sensitivity is high; personal_data says payloads; raw visitor addresses are in the logs too. training_use and redistribution are no by policy, not by licence. The gate answers for the licence only. No legal review. READ 2026-12-27 by Neuro with web rules v5 and v6, without a pre-registration, so both logs are development data. The operator gave Neuro access to the logs in the Neuro session that day. HELD-OUT, planned: the access log of the same server for at least 7 days that start after doc 117 is merged; nobody opens it before the one run of doc 117 section 5. Sealed in advance in sealed.json. Names of attack targets that also occur in the logs (two back-door names, WordPress API paths) are used in the rules and tests; they are attack tools' own strings. Customers: on 2026-12-27 the operator was asked in the Neuro session \"Do your customers' terms allow using their web requests to improve our security rules?\" and answered \"Yes, they do\". Neither Neuro nor intel-data has read the terms. The answer covers improving rules, not training; HEQK-DATA-GOVERNANCE.md section 3 asks for the owner's permission and a legal basis. The operator's alarm folder of the same day also holds five detector output files of this server, for all sites on it; they fall under the same limits. Neuro read all five on 2026-12-27, 17:28 to 17:39 UTC, some more than once; totals and a few firewall rows (time, verdict, method, path; no address) came back into its session on the Mac, not into the repository. No rule, model or document uses them (Neuro's statement). Retention: undecided, who and when; the operator decides."
   },
   {
    "id": "infection-monkey",
@@ -10994,7 +11095,7 @@
     "https://datadryad.org/api/v2/versions/392848/files",
     "https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b"
    ],
-   "notes": "Licence checked 2026-11-22 by reading pages only, no download. The Dryad API licence field is https://spdx.org/licenses/CC0-1.0.html, and the dataset page links 'Public domain' to creativecommons.org/publicdomain/zero/1.0/. The README on the page states no further terms; it asks for a citation of the IEEE descriptor. Anonymous curl/API file downloads returned 401/403 on 2026-11-22; the files were downloaded earlier by the operator through the page. personal_data is set to payloads because the PCAPs carry full payloads; the devices are lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache (~/.cache/hookprobe-neuro/dna-v2/data/unsw-iotraffic, not copied). pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted (re-extract from the zip and check against SHA256SUMS), the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Doc 110 (2026-12-25): first half per device read for its dev result; the second half was read once as its home-side test (0 alerts in 1,053 device-days). That half was used by other rules before (docs 61 and 98 to 105), so it was unseen for this rule only. Doc 111 (2026-12-25) read the first half for its dev result and the second half once as its home-side test (0 alerts in 1,053 device-days); that half was unseen for that rule only. Frame headers of all 27 pcaps counted by Neuro on 2026-12-26 (no rule run): of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag, 7 are cut short; intel-data re-added the totals. So the 0 home alerts of docs 110, 111 and 113 have no blind spot of these kinds. READ 2026-12-27 by doc 115: all days of the 27 captures, 0 alerts of kernel rules 117 and 118 in 1,497.03 device-days; 118 PASS, 117 not tested (no device opened an inside admin connection). Spent for both. intel-data rescored the output rows, not the captures. Byte counts per flow were used before by Neuro's models."
+   "notes": "Licence checked 2026-11-22 by reading pages only, no download. The Dryad API licence field is https://spdx.org/licenses/CC0-1.0.html, and the dataset page links 'Public domain' to creativecommons.org/publicdomain/zero/1.0/. The README asks only for a citation. The operator downloaded the files through the page. personal_data is set to payloads because the PCAPs carry full payloads; the devices are lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache (~/.cache/hookprobe-neuro/dna-v2/data/unsw-iotraffic, not copied). pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted (re-extract from the zip and check against SHA256SUMS), the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Doc 110 (2026-12-25): first half per device read for its dev result; the second half was read once as its home-side test (0 alerts in 1,053 device-days). That half was used by other rules before (docs 61 and 98 to 105), so it was unseen for this rule only. Doc 111 (2026-12-25) read the first half for its dev result and the second half once as its home-side test (0 alerts in 1,053 device-days); that half was unseen for that rule only. Frame headers of all 27 pcaps counted by Neuro on 2026-12-26 (no rule run): of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag, 7 are cut short; intel-data re-added the totals. So the 0 home alerts of docs 110, 111 and 113 have no blind spot of these kinds. READ 2026-12-27 by doc 115: all days of the 27 captures, 0 alerts of kernel rules 117 and 118 in 1,497.03 device-days; 118 PASS, 117 not tested (no device opened an inside admin connection). Spent for both. intel-data rescored the output rows only. Byte counts per flow were used before by Neuro's models. READ twice 2026-12-27 by Neuro, first half only: web rules v6 (doc 117); DNS answers and inside contacts, 1,047 device-days (doc 119)."
   },
   {
    "id": "unsw-nb15",
