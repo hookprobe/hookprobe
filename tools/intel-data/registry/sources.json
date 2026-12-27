@@ -4946,18 +4946,18 @@
    "update_frequency": "monthly, as the page says",
    "labels_available": true,
    "label_quality": "Written by our own detector (isolation forest and naive Bayes), not by a person. The page itself reports about 98% false alarms in a calibration window, fixed on 2026-03-09.",
-   "known_limitations": "One sensor. The page does not say whose traffic it is, nor whether customers are among it. Row counts and dates on the page disagree.",
+   "known_limitations": "One sensor. The page does not say whose traffic it is; the operator says only our own. Row counts and dates on the page disagree.",
    "license_id": "cc-by-4.0",
    "license_class": "OPEN",
    "commercial_use": "yes",
-   "training_use": "unclear",
+   "training_use": "no",
    "redistribution": "yes",
    "attribution": "HookProbe Security Research (2026), HookProbe Edge IDS Threat Telemetry, CC BY 4.0.",
    "personal_data": "pseudonymised_ips",
    "sensitivity": "medium",
    "access": "public_download",
    "collaboration_route": null,
-   "recommended_use": "None yet. Not for training until the operator has said whose traffic it is; detector verdicts are poor training labels in any case.",
+   "recommended_use": "Background figures on what reaches one sensor. Not for training: its labels are our own detector's verdicts, so a model would learn its mistakes.",
    "collections": [
     "none"
    ],
@@ -4968,7 +4968,7 @@
    "evidence": [
     "https://huggingface.co/datasets/hookprobe/edge-ids-threats"
    ],
-   "notes": "The licence (CC BY 4.0) allows training; training_use is unclear because the origin of the traffic is not stated. The source address is a salted SHA-256 cut to 16 characters and stays the same across releases, so one source can be followed over time: still personal data. The page is our own, so the operator can correct it."
+   "notes": "The licence (CC BY 4.0) allows training; training_use is no by policy, not by licence, because of the labels. Origin: asked on 2026-12-27 \"Does any traffic in your public Hugging Face dataset come from customers?\", the operator answered \"No, only ours\"; not checked against the data. The source address is a salted SHA-256 cut to 16 characters and stays the same across releases, so one source can be followed over time: still personal data. The page is our own, so the operator can correct it."
   },
   {
    "id": "hookprobe-household-alarms",
