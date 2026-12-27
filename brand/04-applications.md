@@ -55,7 +55,7 @@ Start from one of these. They use the generated CSS, so a token change reaches t
 - One question per panel. Label above, number large, trend below. Every number opens its evidence.
 - Severity is the level glyph, the word and the colour, in that order.
 - A missing capability is grey, with the reason. It is not an error.
-- An AI explanation always carries why, confidence, evidence, model and related events, and uses the purple role.
+- An AI explanation always carries why, confidence, evidence, model and related events, and uses the AI role.
 - Data in JetBrains Mono, aligned right in tables.
 
 ## Decks
