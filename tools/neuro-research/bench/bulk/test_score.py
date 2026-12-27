@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""Doc 115: score.py on made-up tables."""
+import os, subprocess, sys, tempfile
+S = os.path.join(os.path.dirname(os.path.abspath(__file__)), "score.py")
+DAY = 19411
+def go(files, frames=None, done=True):
+    with tempfile.TemporaryDirectory() as t:
+        os.mkdir(t + "/o")
+        if done: open(t + "/o/COMPLETE", "w")
+        for l, rows in files.items():
+            open(f"{t}/o/{l}.tsv", "w").write("".join("\t".join(map(str, r)) + "\n" for r in rows) + f"S\t{l}\tframes=9 cut=0 len0=0 ipv6_up_bytes=0 copies=0\n")
+        open(t + "/F", "w").write("".join(f"{l} {(frames or {}).get(l, 9)}\n" for l in files))
+        open(t + "/D", "w").write("gate iphone 2023-02-24\nseal iphone 2023-02-25\n")
+        p = subprocess.run([sys.executable, "-I", S, t + "/o", t + "/F", t + "/D"], capture_output=True, text=True)
+        return p.stdout + p.stderr
+D = lambda l, day, src, slots=144, up=10**6, admin=1: ("D", l, day, src, slots, 9, up, up, up, 1, admin)
+A = lambda l, rule, src, day, port=443: ("A", l, rule, src, day * 86400 + 5.0, port, 6)
+P, O = "10.0.0.2", "192.168.10."
+base = {"home-Cam_1": [D("home-Cam_1", DAY + i, P) for i in range(10)],
+        "office-Thursday": [D("office-Thursday", DAY, O + str(i)) for i in (5, 8, 9, 12, 77)] + [A("office-Thursday", "117", O + "8", DAY), A("office-Thursday", "118m", O + "77", DAY)],
+        "iphone-01": [D("iphone-01", DAY + i, P) for i in range(5)] + [D("iphone-01", DAY, "10.0.0.1", up=5)] + [A("iphone-01", "118m", P, DAY + 1), A("iphone-01", "118m", "10.0.0.1", DAY)]}
+bad = 0
+def check(n, out, *want):
+    global bad
+    for w in want:
+        if w not in out: bad += 1; print("FAIL", n, "|", w, "\n", out)
+o = go(base)   # DAY + 1 is 2023-02-24: left out
+check("clean", o, "117 overall: PASS", "118 overall: PASS", "home   0 alerts (device and day) in 10.00", "office 0 alerts (device and day) in 3.00", "phone  0 alerts (device and day) in 4.00", "'office taken 117': 1", "'office other 118m': 1", "'phone taken 118m': 1", "'phone other 118m': 1")
+f = dict(base); f["iphone-01"] = base["iphone-01"] + [A("iphone-01", "118m", P, DAY), A("iphone-01", "118s", P, DAY)]
+check("one phone day, two windows", go(f), "118 phone  1 alerts (device and day) in 4.00 full days, 0.250 per 24 h: FAIL", "118 overall: FAIL", "'118m': 1, '118s': 1", "117 overall: PASS")
+f = dict(base); f["home-Cam_1"] = base["home-Cam_1"] + [A("home-Cam_1", "118s", P, DAY + i) for i in range(2)]
+check("camera", go(f), "118 home   2 alerts (device and day) in 10.00 full days, 0.200 per 24 h: FAIL", "('118', 'Cam')")
+f = dict(base); f["iphone-01"] = [D("iphone-01", DAY + i, P, admin=0) for i in range(5)]
+check("nothing to see", go(f), "117 phone  0 alerts (device and day) in 4.00 full days, 0.000 per 24 h: NOT TESTED (no inside", "117 overall: NOT SETTLED")
+f = dict(base); f["iphone-01"] = [D("iphone-01", DAY, P)]
+check("little time", go(f), "118 phone  0 alerts (device and day) in 1.00 full days, 0.000 per 24 h: NOT TESTED;", "118 overall: NOT SETTLED")
+check("packet count", go(base, {"iphone-01": 8}), "STOP, packet count: iphone-01")
+check("unfinished", go(base, done=False), "STOP, the run did not complete")
+print("score self-test", "FAIL" if bad else "PASS"); sys.exit(bool(bad))
