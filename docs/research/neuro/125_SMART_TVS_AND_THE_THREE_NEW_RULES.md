@@ -33,8 +33,12 @@ No file was opened as data by then.
 ## 2. The counts
 
 - Rules, names and windows as in docs 122, 123 and 124. **Names come from DNS answers only**, not from TLS. Device-days are hours with a sent frame,
-  divided by 24. Size is the file's `packet_size`; whether it includes the 14 bytes of the Ethernet header is checked on a development file.
-- The TV is the address in the home network that sends most bytes to outside addresses. If a file holds more than one TV, each counts apart.
+  divided by 24. Size is the file's `packet_size`; whether it includes the 14 bytes of the Ethernet header is checked on a development
+  file; if so, 14 is taken off each packet.
+- **One TV for each file:** the hardware address that sends most bytes from a home address to outside. How many others send, and their shares, is
+  printed; none of them is counted.
+- **Repeated rows:** the files are merged from many captures that may overlap. Rows equal in all columns count once; their number is printed.
+- **The DNS reader is checked first:** the number of answers, of answers with an address, and with code 3 is printed for each file.
 - **Gaps first:** hours without a frame are reported for each file before any alert.
 - **Full windows:** a 24-hour window is full if at least 18 of its hours have a sent frame. For each TV the number of full windows is reported. An hour with one
   frame counts as an hour, and a window with few hours reads too low.
@@ -72,7 +76,8 @@ count only after its three learning days, which takes up to 18 of the 80. The ba
 a TV limit exists and passes (50%).
 
 **Changed after review, before any row was read:** B first compared registered domains with the relay's full names; the order of the runs, full
-windows, the days after learning and the share without a name were missing.
+windows, the days after learning and the share without a name were missing. After a second look at the tool: one TV for each file, repeated rows, the DNS
+check. Days for the new-place rule are hours / 24 here and were started days in doc 122; hours are the stricter count.
 
 ## 5. What a result would allow
 

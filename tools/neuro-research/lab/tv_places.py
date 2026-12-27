@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 125: the three new rules on smart TVs. Counts only; no name and no address is printed. Needs pyarrow.
 
-Usage: tv_places.py read <file.parquet>... <out dir>        packets -> small counts per TV
+Usage: tv_places.py peek <file.parquet>                     how sizes and DNS answers are written, first rows of one development file
+       tv_places.py read HEADER <file.parquet>... <out dir> packets -> small counts per TV; HEADER bytes are taken off each packet
        tv_places.py dev <out dir>                           questions A and B on the development files, and B's limit
        tv_places.py test <out dir> host=N|ip=N|none         one run on the set-aside files, A and B together
        tv_places.py --selftest"""
@@ -30,44 +31,69 @@ def addresses(cell):
     return r
 
 
-def read(path):
-    """-> {TV number: counts}. A TV is a hardware address that sends from a home IPv4 address to outside."""
-    import pyarrow as pa, pyarrow.compute as pc, pyarrow.parquet as pq
-    f = pq.ParquetFile(path); parts, dns = [], []; rows = 0
-    for b in f.iter_batches(batch_size=1 << 21, columns=COLS):
-        t = pa.Table.from_batches([b]); rows += len(t)
-        t = t.append_column("m", pc.cast(pc.floor(pc.divide(t["frame_time_epoch"], 60.0)), pa.int64()))
-        parts.append(t.group_by(["src_mac", "src_ip", "dst_ip", "m"]).aggregate([("packet_size", "sum")]))
+def tables(path, columns):
+    import pyarrow as pa, pyarrow.parquet as pq
+    for b in pq.ParquetFile(path).iter_batches(batch_size=1 << 21, columns=columns): yield pa.Table.from_batches([b])
+
+
+def once(path):
+    """the file's rows without exact repeats (all columns equal), as tables; the number of repeats is left in once.repeats"""
+    import pyarrow as pa, pyarrow.compute as pc
+    g = pa.concat_tables(tables(path, [COLS[0]])).group_by(COLS[0]).aggregate([([], "count_all")])
+    twice = g.filter(pc.greater(g["count_all"], 1))[COLS[0]].combine_chunks(); keep = []; once.repeats = 0
+    for t in tables(path, None):
+        m = pc.is_in(t[COLS[0]], value_set=twice)
+        if pc.any(m).as_py(): keep.append(t.filter(m)); t = t.filter(pc.invert(m))
+        yield t.select(COLS)
+    if keep:
+        k = pa.concat_tables(keep, promote_options="permissive"); u = k.group_by(k.column_names).aggregate([]); once.repeats = len(k) - len(u)
+        yield u.select(COLS)
+
+
+def read(path, header):
+    """The TV is the hardware address that sends most bytes from a home IPv4 address to outside. Nothing else is counted."""
+    import pyarrow as pa, pyarrow.compute as pc
+    parts, dns = [], []; rows = 0
+    for t in once(path):
+        rows += len(t)
+        t = t.append_column("m", pc.cast(pc.floor(pc.divide(t["frame_time_epoch"], 60.0)), pa.int64())).append_column("n", pc.subtract(t["packet_size"], header))
+        parts.append(t.group_by(["src_mac", "src_ip", "dst_ip", "m"]).aggregate([("n", "sum")]))
         r = t.filter(pc.fill_null(pc.equal(t["is_response"], 1.0), False))
         dns.append(r.select(["frame_time_epoch", "dst_mac", "rcode", "qry_name", "ans_data"]))
-    v = pa.concat_tables(parts, promote_options="permissive").group_by(["src_mac", "src_ip", "dst_ip", "m"]).aggregate([("packet_size_sum", "sum")])
-    ips = {a: outside(a) for c in ("src_ip", "dst_ip") for a in pc.unique(v[c]).to_pylist() if a}
-    home = {a for a in ips if ":" not in a and ipaddress.ip_address(a).is_private} if ips else set()
-    L = list(zip(*(v[c].to_pylist() for c in ("src_mac", "src_ip", "dst_ip", "m", "packet_size_sum_sum"))))
-    sent = collections.Counter()
+    v = pa.concat_tables(parts, promote_options="permissive").group_by(["src_mac", "src_ip", "dst_ip", "m"]).aggregate([("n_sum", "sum")])
+    ips = {a: outside(a) for c in ("src_ip", "dst_ip") for a in pc.unique(v[c]).to_pylist() if a and re.fullmatch(r"[0-9a-fA-F:.]+", a)}
+    home = {a for a in ips if ":" not in a and ipaddress.ip_address(a).is_private}
+    L = list(zip(*(v[c].to_pylist() for c in ("src_mac", "src_ip", "dst_ip", "m", "n_sum_sum")))); sent = collections.Counter()
     for mac, s, d, m, n in L:
         if s in home and ips.get(d): sent[mac] += n
-    total = sum(sent.values()); tvs = [m for m, n in sent.most_common() if n >= 0.05 * total]; out = {}
-    D = pa.concat_tables(dns, promote_options="permissive"); D = list(zip(*(D[c].to_pylist() for c in D.column_names)))
-    for i, mac in enumerate(tvs):
-        vol, mins, ans, nx = collections.Counter(), set(), set(), []
-        for x, s, d, m, n in L:
-            if x != mac: continue
-            mins.add(m)
-            if ips.get(d): vol[ips[d], m] += n
-        for t, x, rc, q, a in D:
+    mac, top = sent.most_common(1)[0]; total = sum(sent.values()); vol, mins, ans, nx, c = collections.Counter(), set(), set(), [], collections.Counter()
+    for x, s, d, m, n in L:
+        if x != mac: continue
+        mins.add(m)
+        if ips.get(d): vol[ips[d], m] += n
+    for D in dns:
+        for t, x, rc, q, a in zip(*(D[k].to_pylist() for k in D.column_names)):
             if x != mac or not q: continue
-            q = re.split(r"[,;|]", q)[0].lower().rstrip("."); rc = str(rc).split(".")[0].strip()
-            if rc in ("3", "NXDOMAIN"): nx.append([t, q])
-            for k in addresses(a): ans.add((int(t // 60), k, q))
-        out[i] = dict(vol=[[a, m, n] for (a, m), n in sorted(vol.items())], dns=sorted(ans), mins=sorted(mins), nx=sorted(nx), rows=rows, share=sent[mac] / total)
-    return out
+            q = re.split(r"[,;|]", q)[0].lower().rstrip("."); rc = str(rc).split(".")[0].strip(); c["answers"] += 1
+            if rc in ("3", "NXDOMAIN"): nx.append([t, q]); c["code 3"] += 1
+            k = addresses(a); c["with an address"] += bool(k)
+            for y in k: ans.add((int(t // 60), y, q))
+    return dict(vol=[[a, m, n] for (a, m), n in sorted(vol.items())], dns=sorted(ans), mins=sorted(mins), nx=sorted(nx),
+                rows=rows, repeats=once.repeats, answers=dict(c), others=sorted((round(n / total, 4) for x, n in sent.items() if x != mac), reverse=True))
+
+
+def peek(path):
+    import pyarrow.compute as pc
+    t = next(tables(path, None)); print("rows in the first part", len(t), t.schema.names)
+    w = t.filter(pc.and_(pc.is_null(t["is_response"]), pc.is_valid(t["src_port"]))); print("smallest sizes of packets with a port:", collections.Counter(w["packet_size"].to_pylist()).most_common(6), "min", pc.min(w["packet_size"]).as_py(), "max", pc.max(w["packet_size"]).as_py())
+    d = t.filter(pc.fill_null(pc.equal(t["is_response"], 1.0), False)); print("answers", len(d), "codes", collections.Counter(d["rcode"].to_pylist()).most_common(6))
+    for r in d.select(["qry_name", "qry_type", "rcode", "ans_name", "ans_type", "ans_data"]).slice(0, 8).to_pylist(): print("  ", r)
 
 
 def upper(k):
     """95% upper end of a count (Poisson, one-sided)"""
     import math
-    lo, hi = 0.0, 1000.0
+    lo, hi = 0.0, 10.0 * k + 100
     for _ in range(100):
         x = (lo + hi) / 2
         if sum(math.exp(-x + i * math.log(x) - math.lgamma(i + 1)) for i in range(k + 1)) > 0.05: lo = x
@@ -98,9 +124,12 @@ def report(R, limit=None):
     for n, d in sorted(R.items()):
         h = sorted({m // 60 for m in d["mins"]}); span = h[-1] - h[0] + 1; s = d["mins"][0] + N.LEARN
         byte = sum(x[2] for x in d["vol"]); K = M.keyed(d, "host", 0, 1 << 40); un = sum(b for _, k, b in K if k.endswith(("/24", "/48")))
-        named = {a for _, a, _ in d["dns"]}; ad = {a for a, _, _ in d["vol"]}
-        print("%s: rows %d, share of the file's outside bytes %.2f; hours with a frame %d of %d, longest gap %d h; without a name: %.0f%% of bytes, %.0f%% of %d addresses" % (
-            n, d["rows"], d["share"], len(h), span, max([b - a - 1 for a, b in zip(h, h[1:])] or [0]), 100 * un / max(byte, 1), 100 * len(ad - named) / max(len(ad), 1), len(ad)))
+        first, last = {}, {}
+        for m, a, _ in d["dns"]: first[a] = min(m, first.get(a, m))
+        for a, m, _ in d["vol"]: last[a] = max(m, last.get(a, m))
+        un_a = sum(a not in first or last[a] < first[a] for a in last)            # no contact of it came after an answer
+        print("%s: rows %d, exact repeats left out %d; other senders, share of bytes %s; DNS %s; hours with a frame %d of %d, longest gap %d h; without a name: %.0f%% of bytes, %.0f%% of %d addresses" % (
+            n, d["rows"], d["repeats"], d["others"][:5], d["answers"], len(h), span, max([b - a - 1 for a, b in zip(h, h[1:])] or [0]), 100 * un / max(byte, 1), 100 * un_a / max(len(last), 1), len(last)))
         a = N.alerts(d, "host", 1, 0, 1 << 40); tot["new place"] += len(a); dd["new place"] += hours(d, s) / 24
         fails = [(t, F.domain(q)) for t, q in d["nx"] if F.domain(q)]; al = {int(t // 3600) for t, _ in F.alerts(fails, MISSING)}
         tot["missing names"] += len(al); dd["missing names"] += hours(d) / 24
@@ -128,7 +157,7 @@ def choose(best):
     r = min(c)[1:] if c else None; print("LIMIT:", "%s=%d" % r if r else "none"); return r
 
 
-def load(o): return {os.path.basename(f)[:-5]: N.sane(d) | {k: d[k] for k in ("nx", "rows", "share")} for f in sorted(glob.glob(o + "/*.json")) for d in [json.load(open(f))]}
+def load(o): return {os.path.basename(f)[:-5]: N.sane(d) | {k: d[k] for k in ("nx", "rows", "repeats", "answers", "others")} for f in sorted(glob.glob(o + "/*.json")) for d in [json.load(open(f))]}
 
 
 def selftest():
@@ -138,6 +167,7 @@ def selftest():
     T = 17000 * 86400.0; R = []
     def row(t, src, dst, n, resp=None, rc=None, q=None, a=None):
         tv = src == "192.168.1.9"; R.append(dict(zip(COLS, (T + t, n, "tv" if tv else "gw", "gw" if tv else "tv", src, dst, resp, rc, q, a))))
+    for i in range(5): R.append(dict(zip(COLS, (T + 7000 + i, 500, 'phone', 'gw', '192.168.1.7', '7.7.7.7', None, None, None, None))))
     for h in range(24 * 5):
         if 24 <= h < 32: continue                                                 # a gap of 8 hours; the next window starts after it
         for i in range(30 if h < 48 else 3): row(h * 3600 + i, "192.168.1.9", "8.8.%d.8" % i, 600)
@@ -147,9 +177,13 @@ def selftest():
     with tempfile.TemporaryDirectory() as td:
         R.sort(key=lambda r: r["frame_time_epoch"])
         for r in R: r["packet_size"] = int(r["packet_size"])
-        pq.write_table(pa.Table.from_pylist(R), td + "/x.parquet"); x = read(td + "/x.parquet"); assert list(x) == [0], list(x)
-        json.dump(x[0], open(td + "/x-0.json", "w")); D = load(td)
-    d = D["x-0"]; assert hours(d) == 112 and len(d["nx"]) == 20 and d["share"] == 1.0
+        R += [dict(q) for q in R[40:440]] + [dict(R[50], packet_size=R[50]["packet_size"] + 1)]     # 400 repeats, one near repeat
+        pq.write_table(pa.Table.from_pylist(R), td + "/x.parquet"); x = read(td + "/x.parquet", 0); y = read(td + "/x.parquet", 14)
+        json.dump(x, open(td + "/x-0.json", "w")); D = load(td)
+    d = D["x-0"]; assert hours(d) == 112 and len(d["nx"]) == 20 and len(d["others"]) == 1 and d["repeats"] == 400 and d["rows"] == len(R) - 400
+    assert d["answers"] == {"answers": 50, "with an address": 30, "code 3": 20} and upper(1500) > 1500
+    b = lambda z: sum(v[2] for v in z["vol"]); sent = {tuple(q.items()): q["packet_size"] for q in R if q["src_mac"] == "tv" and outside(q["dst_ip"])}
+    assert b(x) == sum(sent.values()) and b(x) - b(y) == 14 * len(sent)
     f, w = full(d, "host"); assert w == 5 and [len(p) for p, _ in f] == [30, 30, 3, 4], (w, [len(p) for p, _ in f])   # the last window has 16 hours
     best, tot = report(D); assert best == {"host": 30, "ip": 30} and tot == {"new place": 1, "missing names": 1, "many places": 0}, (best, tot)
     assert choose(best) == ("ip", 60) and choose({"host": 80, "ip": 103}) is None and choose({"host": 40, "ip": 90}) == ("host", 80)
@@ -161,9 +195,9 @@ def selftest():
 if __name__ == "__main__":
     A = sys.argv[1:]
     if A[0] == "--selftest": selftest()
+    elif A[0] == "peek": peek(A[1])
     elif A[0] == "read":
         os.makedirs(A[-1], exist_ok=True)
-        for p in A[1:-1]:
-            for i, d in read(p).items(): json.dump(d, open("%s/%s-%d.json" % (A[-1], os.path.basename(p)[:-8], i), "w")); print(os.path.basename(p), "TV", i, "read", flush=True)
+        for p in A[2:-1]: json.dump(read(p, int(A[1])), open("%s/%s.json" % (A[-1], os.path.basename(p)[:-8]), "w")); print(os.path.basename(p), "read", flush=True)
     elif A[0] == "dev": choose(report(load(A[1]))[0])
     elif A[0] == "test": report(load(A[1]), None if A[2] == "none" else (A[2].split("=")[0], int(A[2].split("=")[1])))
