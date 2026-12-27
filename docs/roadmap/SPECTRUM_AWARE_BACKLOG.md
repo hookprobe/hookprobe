@@ -44,7 +44,7 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 ### 2.1 Use cases beyond drones (added 2026-12-27, proposal)
 
 From [`PERIMETER_USE_CASE_MATRIX.md`](PERIMETER_USE_CASE_MATRIX.md), whose row numbers (V, H, B, A) are given
-under "Serves". None is started. Each obeys that document's section 1: receive-only, broadcasts of position
+under "Serves". U-1 is built and host-tested (`os/rf/band-plan`, 2026-12-27); none of the others is started. Each obeys that document's section 1: receive-only, broadcasts of position
 only, no identifier of somebody else's device kept, and the fixed wording for a raised noise floor.
 
 | ID | Item | Depends on | Acceptance (measurable) | V1 | V2 | V3 | Start |
