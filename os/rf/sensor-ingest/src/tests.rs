@@ -131,7 +131,8 @@ fn each_bad_field_is_named() {
     assert_eq!(at(boot, 44 + 40, 5), Err(Refusal::Malformed(Field::Boot)), "a restart reason not in the list");
     assert_eq!(at(boot, 44 + 43, 1), Err(Refusal::Malformed(Field::Reserved)));
     assert_eq!(at(health, 44, 0x80), Err(Refusal::Malformed(Field::Health)), "a condition bit outside the list");
-    assert_eq!(at(agg, 44, 4), Err(Refusal::Malformed(Field::Observation)), "an observation kind not in the list");
+    assert_eq!(at(agg, 44, 5), Err(Refusal::Malformed(Field::Observation)), "an observation kind not in the list");
+    assert_eq!(at(agg, 44, 0), Err(Refusal::Malformed(Field::Observation)));
     assert_eq!(at(agg, 44 + 18, 3), Err(Refusal::Malformed(Field::Observation)), "a unit not in the list");
     assert_eq!(at(agg, 44 + 19, 1), Err(Refusal::Malformed(Field::Reserved)));
     assert_eq!(at(agg, 44 + 23, 4), Err(Refusal::Malformed(Field::Observation)), "occupancy above 1,000 per mille");
@@ -258,3 +259,99 @@ fn limits_that_cannot_work_are_refused() {
     assert_eq!(Ingest::<2>::new(Limits { burst: 0, ..good }).err(), Some(LimitError::Burst));
     assert_eq!(Ingest::<2>::new(Limits { heartbeat_limit_us: 0, ..good }).err(), Some(LimitError::Heartbeat));
 }
+
+// ---- a list of bursts in one record
+
+fn listed(n: u32) -> ListedBurst {
+    ListedBurst { offset_us: n * 4_000, duration_us: 1_000, centre_khz: 868_250 + (n % 12) * 500, width_khz: 200, value_cdb: -6_000 - n as i16 }
+}
+
+/// The common fields of a list: the band watched, the stretch the list is over, and the
+/// strongest burst's power.
+fn list_of<'a>(list: BurstList<'a>, window_us: u32) -> Body<'a> {
+    Body::Observation(Observation { centre_khz: 871_000, width_khz: 6_400, window_us, detail: Detail::Bursts(list), ..aggregate() })
+}
+
+#[test]
+fn a_list_of_bursts_reads_back_burst_for_burst() {
+    let bursts: Vec<ListedBurst> = (0..15).map(listed).collect();
+    let mut packed = [0u8; MAX_LISTED_BURSTS * LISTED_BURST_LEN];
+    let list = BurstList::pack(&bursts, &mut packed).unwrap();
+    assert_eq!((list.len(), list.is_empty()), (15, false));
+    let record = Record { header: header(3), body: list_of(list, 57_000) };
+    let bytes = bytes_of(&record);
+    assert_eq!(bytes.len(), HEADER_LEN + 20 + 15 * LISTED_BURST_LEN, "304 bytes for fifteen bursts");
+    let back = decode(&bytes).unwrap();
+    assert_eq!(back, record);
+    let Body::Observation(Observation { detail: Detail::Bursts(read), .. }) = back.body else { panic!("not a list") };
+    assert_eq!(read.iter().collect::<Vec<_>>(), bursts);
+    // the layout of one burst, after the 20 common bytes
+    let third = &bytes[HEADER_LEN + 20 + 2 * LISTED_BURST_LEN..][..LISTED_BURST_LEN];
+    assert_eq!(third[0..4], 8_000u32.to_le_bytes());
+    assert_eq!(third[4..8], 1_000u32.to_le_bytes());
+    assert_eq!(third[8..12], 869_250u32.to_le_bytes());
+    assert_eq!(third[12..14], 200u16.to_le_bytes());
+    assert_eq!(third[14..16], (-6_002i16).to_le_bytes());
+    // it says nothing about who sent a burst
+    assert!(matches!(back.body, Body::Observation(o) if !o.identifying()));
+
+    // the longest record holds 28 bursts, and a list of one is a list
+    assert_eq!(MAX_LISTED_BURSTS, 28);
+    let most: Vec<ListedBurst> = (0..28).map(listed).collect();
+    let mut room = [0u8; MAX_LISTED_BURSTS * LISTED_BURST_LEN];
+    let full = Record { header: header(4), body: list_of(BurstList::pack(&most, &mut room).unwrap(), 200_000) };
+    assert_eq!(bytes_of(&full).len(), MAX_RECORD);
+    assert_eq!(decode(&bytes_of(&full)), Ok(full));
+    let mut one = [0u8; LISTED_BURST_LEN];
+    let single = Record { header: header(5), body: list_of(BurstList::pack(&most[..1], &mut one).unwrap(), 1_000) };
+    assert_eq!(decode(&bytes_of(&single)), Ok(single));
+}
+
+#[test]
+fn a_list_that_is_not_one_is_refused_and_not_written() {
+    let mut room = [0u8; (MAX_LISTED_BURSTS + 1) * LISTED_BURST_LEN];
+    // no burst, one too many, and a buffer with no room
+    assert!(BurstList::pack(&[], &mut room).is_none());
+    let many: Vec<ListedBurst> = (0..29).map(listed).collect();
+    assert!(BurstList::pack(&many, &mut room).is_none());
+    assert!(BurstList::pack(&many[..3], &mut room[..47]).is_none());
+
+    // what the reader would refuse is not written
+    let mut buf = [0u8; MAX_RECORD];
+    let mut refuse = |bursts: &[ListedBurst], window_us: u32| {
+        let mut packed = [0u8; MAX_LISTED_BURSTS * LISTED_BURST_LEN];
+        let list = BurstList::pack(bursts, &mut packed).unwrap();
+        assert_eq!(encode(&Record { header: header(1), body: list_of(list, window_us) }, &mut buf), None, "{bursts:?}");
+    };
+    refuse(&[listed(0), ListedBurst { duration_us: 0, ..listed(1) }], 60_000);
+    refuse(&[listed(0), ListedBurst { centre_khz: 0, ..listed(1) }], 60_000);
+    refuse(&[listed(0), ListedBurst { width_khz: 0, ..listed(1) }], 60_000);
+    refuse(&[listed(0), listed(1)], 4_999);
+    refuse(&[listed(1), listed(0)], 60_000);
+    refuse(&[ListedBurst { offset_us: u32::MAX, duration_us: 2, ..listed(0) }], u32::MAX);
+
+    // and the reader names what is wrong with bytes that state such a list
+    let bursts = [listed(0), listed(1), listed(2)];
+    let mut packed = [0u8; 3 * LISTED_BURST_LEN];
+    let good = bytes_of(&Record { header: header(1), body: list_of(BurstList::pack(&bursts, &mut packed).unwrap(), 60_000) });
+    let entries = HEADER_LEN + 20;
+    let with = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut bytes = good.clone();
+        change(&mut bytes);
+        let body = (bytes.len() - HEADER_LEN) as u16;
+        bytes[42..44].copy_from_slice(&body.to_le_bytes());
+        decode(&bytes).map(|_| ())
+    };
+    assert_eq!(with(&|_| {}), Ok(()));
+    assert_eq!(with(&|b| b.truncate(entries)), Err(Refusal::Malformed(Field::Length)), "no burst");
+    assert_eq!(with(&|b| b.truncate(entries + 40)), Err(Refusal::Malformed(Field::Length)), "two bursts and a half");
+    assert_eq!(with(&|b| b.push(0)), Err(Refusal::Malformed(Field::Length)));
+    assert_eq!(with(&|b| b[entries + 16 + 4..entries + 16 + 8].fill(0)), Err(Refusal::Malformed(Field::Observation)), "a burst of no length");
+    assert_eq!(with(&|b| b[entries + 32 + 8..entries + 32 + 12].fill(0)), Err(Refusal::Malformed(Field::Observation)), "no frequency");
+    assert_eq!(with(&|b| b[entries + 12..entries + 14].fill(0)), Err(Refusal::Malformed(Field::Observation)), "no width");
+    assert_eq!(with(&|b| b[entries + 32..entries + 36].copy_from_slice(&59_001u32.to_le_bytes())), Err(Refusal::Malformed(Field::Observation)), "ends outside the window");
+    assert_eq!(with(&|b| b[entries + 16..entries + 20].copy_from_slice(&9_000u32.to_le_bytes())), Err(Refusal::Malformed(Field::Observation)), "began after the next");
+    // two bursts that began together are in order
+    assert_eq!(with(&|b| b[entries + 16..entries + 20].fill(0)), Ok(()));
+}
+

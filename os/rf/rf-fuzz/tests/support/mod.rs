@@ -456,6 +456,30 @@ fn sensor_seeds(out: &mut Vec<Seed>) {
     newer.extend_from_slice(&[1, 2, 3, 4]);
     newer[42..44].copy_from_slice(&12u16.to_le_bytes());
     add(out, T, "later-minor".into(), &through(0, &[newer, unit.aggregate()]));
+    // lists of bursts: one of six, one as long as the first table's limit allows, one of
+    // a single burst; then lists no table takes: half a burst cut off, half a burst more,
+    // a burst of no length, one that began before the one before it, and one longer than
+    // the limit
+    let mut unit = SensorUnit::new(0);
+    let hops = |n: u32| (0..n).map(|i| (i * 4_000, 868_250 + (i % 12) * 500)).collect::<Vec<_>>();
+    let good = unit.burst_list(100_000, &hops(6));
+    let most = unit.burst_list(200_000, &hops(16));
+    let one = unit.burst_list(300_000, &hops(1));
+    let resized = |record: &[u8], len: usize| {
+        let mut bytes = record.to_vec();
+        bytes.resize(len, 0);
+        bytes[42..44].copy_from_slice(&((len - 44) as u16).to_le_bytes());
+        bytes
+    };
+    let entries = 44 + 20;
+    let cut = resized(&unit.burst_list(400_000, &hops(3)), entries + 40);
+    let more = resized(&unit.burst_list(500_000, &hops(3)), entries + 56);
+    let mut empty = unit.burst_list(600_000, &hops(3));
+    empty[entries + 16 + 4..entries + 16 + 8].fill(0);
+    let mut backwards = unit.burst_list(700_000, &hops(3));
+    backwards[entries + 16..entries + 20].copy_from_slice(&9_000u32.to_le_bytes());
+    let long = unit.burst_list(800_000, &hops(17));
+    add(out, T, "lists".into(), &through(0, &[good, most, one, cut, more, empty, backwards, long]));
 }
 
 impl SensorUnit {
@@ -473,6 +497,44 @@ impl SensorUnit {
             unit: sensor_ingest::Unit::CentiDbm,
             detail: sensor_ingest::Detail::Burst { offset_us, duration_us: 1_000 },
         }))
+    }
+    /// One record with a list of bursts: each one millisecond of energy, `(start, kHz)`
+    /// with the start counted from `t_us` of the unit's clock, in the order they began.
+    pub fn burst_list(&mut self, t_us: u64, bursts: &[(u32, u32)]) -> Vec<u8> {
+        use sensor_ingest::{BurstList, ListedBurst};
+        let listed: Vec<ListedBurst> =
+            bursts.iter().map(|(offset_us, khz)| ListedBurst { offset_us: *offset_us, duration_us: 1_000, centre_khz: *khz, width_khz: 200, value_cdb: -6_200 }).collect();
+        let (low, high) = (bursts.iter().map(|b| b.1).min().unwrap() - 100, bursts.iter().map(|b| b.1).max().unwrap() + 100);
+        let mut packed = [0u8; sensor_ingest::MAX_LISTED_BURSTS * sensor_ingest::LISTED_BURST_LEN];
+        self.at_us = Some(t_us);
+        self.record(sensor_ingest::Body::Observation(sensor_ingest::Observation {
+            gain: 1,
+            uncertainty_cdb: 150,
+            centre_khz: low + (high - low) / 2,
+            width_khz: high - low,
+            window_us: bursts.iter().map(|b| b.0).max().unwrap() + 1_000,
+            value_cdb: -6_200,
+            unit: sensor_ingest::Unit::CentiDbm,
+            detail: sensor_ingest::Detail::Bursts(BurstList::pack(&listed, &mut packed).expect("a list the layout holds")),
+        }))
+    }
+    /// The packets of [`SensorUnit::hopper`], `per_record` to a list.
+    pub fn hopper_lists(&mut self, seed: u64, t0_us: u64, per_record: usize) -> Vec<Vec<u8>> {
+        let mut x = seed;
+        let packets: Vec<(u64, u32)> = (0..20u64)
+            .map(|n| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (t0_us + n * 4_000, 868_250 + ((x >> 33) % 12) as u32 * 500)
+            })
+            .collect();
+        packets
+            .chunks(per_record)
+            .map(|chunk| {
+                let t_us = chunk[0].0;
+                let bursts: Vec<(u32, u32)> = chunk.iter().map(|(t, khz)| ((t - t_us) as u32, *khz)).collect();
+                self.burst_list(t_us, &bursts)
+            })
+            .collect()
     }
     /// A heartbeat at `t_us` that says the unit holds nothing back.
     pub fn idle_heartbeat(&mut self, t_us: u64) -> Vec<u8> {
@@ -543,6 +605,21 @@ fn detect_seeds(out: &mut Vec<Seed>) {
     thinned.push(unit.heartbeat(9));
     thinned.push(unit.burst(1_200_000, 0, 868_250));
     add(out, T, "thinned".into(), &then_end(&thinned));
+    // the first link again, its twenty packets in three records: a list of nine, a list
+    // of nine that the link held back until after the last, and a list of two
+    let mut unit = SensorUnit::new(0);
+    let mut lists = vec![unit.boot_report(rf_fuzz::SENSOR_MEASUREMENT, Reason::PowerOn)];
+    lists.extend(unit.hopper_lists(1, 400_000, 9));
+    lists.swap(2, 3);
+    lists.push(unit.idle_heartbeat(1_200_000));
+    add(out, T, "lists".into(), &through(0, &lists));
+    // one list over three windows, and a list that begins inside a window already ended
+    let mut unit = SensorUnit::new(0);
+    let over = vec![
+        unit.burst_list(390_000, &[(0, 868_250), (5_000, 868_750), (15_000, 869_250), (415_000, 869_750), (900_000, 870_250)]),
+        unit.burst_list(700_000, &[(0, 868_250), (95_000, 868_750), (600_000, 869_250)]),
+    ];
+    add(out, T, "list-over-windows".into(), &then_end(&over));
     // what a unit received and decoded, and what it could not
     let mut unit = SensorUnit::new(0);
     let frame = dji_frame(b"HP-SEED-DJI-0001", 8_203_047, 4_886_922, (8_203_100, 4_886_900), (8_203_200, 4_887_000));

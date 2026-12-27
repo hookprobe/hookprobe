@@ -10,7 +10,7 @@ the crates that carry a unit's records to its node (`sensor-unit`, `sensor-inges
 the step between them, for one enrolled sensor.
 
 ```
-record taken ─┬ burst ────────→ window of bursts → burst-sorter → detectors → Detection
+record taken ─┬ burst or list → window of bursts → burst-sorter → detectors → Detection
               ├ broadcast ────→ Remote ID or DroneID decoder ─────────────→ Broadcast
               └ band aggregate ──────────────────────────────────────────→ Band
 ```
@@ -27,6 +27,9 @@ the chain be run end to end on one machine.
   400 ms on that clock, on a fixed grid. When a window ends its bursts go through
   `spectrum_ingest::classify_window`, the step the pipeline that reads spectra takes, now
   shared. One list of bursts gives one answer whichever way it arrived.
+- **Lists of bursts.** A record may carry up to 28 bursts. Each is put in the window it
+  began in, as if it had come in a record of its own: a list is not held to one window,
+  and the detectors cannot tell the two apart.
 - **Broadcasts.** A Remote ID payload or a DJI DroneID payload is decoded by the crates that
   already do that. What the message claims about a person or one aircraft (identifiers, the
   operator's and the take-off positions) is left out unless the set-up says the site keeps
@@ -59,8 +62,8 @@ sends a packet every 4 ms (250 a second).
 groups and rule accounts, for a hopper on no known plan; and 10 in 4 s for a link on the
 ExpressLRS 2.4 GHz channel plan, named by both.
 
-**The record rate a unit is allowed.** One record carries one burst. With the unit allowed
-fewer records a second than the link sends packets, it drops its oldest:
+**The record rate a unit is allowed, one burst a record.** With the unit allowed fewer
+records a second than the link sends packets, it drops its oldest:
 
 | Allowed, records/s | Dropped at the unit, of 1,998 | Firings in 20 windows | With the link's own packet interval |
 |---|---|---|---|
@@ -74,6 +77,49 @@ fewer records a second than the link sends packets, it drops its oldest:
 The rule goes on firing on what is left, and that is the finding: below the link's own rate
 a firing states a packet interval that is not the link's, and at 100 a second one link is
 often reported as two emitters in one window.
+
+**The same link, up to sixteen bursts a record.** `sensor-unit` puts the bursts that wait
+into one record, as many as a 320-byte record holds. A unit that keeps up sends each burst
+alone, as before.
+
+| Allowed, records/s | Dropped at the unit, of 1,998 | Records that were lists | Firings in 20 windows | Of those, the firing made on the spectra | Windows that told the link twice |
+|---|---|---|---|---|---|
+| 5 | 1,404 | 36 | 31 | 0 | 11 |
+| 10 | 775 | 76 | 23 | 1 | 3 |
+| 16 | 27 | 123 | 20 | 15 | 0 |
+| 17 | 0 | 128 | 20 | 20 | 0 |
+| 20 | 0 | 152 | 20 | 20 | 0 |
+| 50 | 0 | 388 | 20 | 20 | 0 |
+| 100 | 0 | 780 | 20 | 20 | 0 |
+| 300 | 0 | 0 | 20 | 20 | 0 |
+
+**This link needed 260 records a second with one burst a record, and needs 17 with
+sixteen**: sixteen records of bursts and the heartbeat. From there up nothing is dropped
+and every firing is the one the pipeline on the spectra makes. Below it the unit still
+drops, now in runs of sixteen: every firing states the link's own interval, a window with
+a run missing can tell the one link as two emitters, and every firing that differs from
+the one made on the spectra is marked as resting on a thinned list (next section).
+
+A list costs when the link loses records. The unit allowed 20 records a second, so that
+every record of bursts is a list, and records lost at random:
+
+| Lost on the link | Records lost | Bursts that reached the detectors, of 1,998 | Firings | With the link's interval | The firing made on the spectra | Windows that told the link twice | Records missing in a firing's window |
+|---|---|---|---|---|---|---|---|
+| 1 in 20 | 8 | 1,921 | 20 | 20 | 13 | 0 | 0 to 2 |
+| 1 in 10 | 20 | 1,760 | 20 | 20 | 5 | 0 | 0 to 3 |
+| 1 in 5 | 34 | 1,609 | 20 | 19 | 4 | 0 | 0 to 7 |
+| 1 in 3 | 64 | 1,362 | 24 | 24 | 0 | 5 | 1 to 14 |
+| 1 in 2 | 99 | 932 | 26 | 26 | 0 | 7 | 3 to 15 |
+
+One lost record is now up to sixteen bursts, one after the other. With one burst a
+record this link kept twenty right firings up to one record lost in three (table further
+down); here one in three tells the link twice in five windows. No firing that differs from
+the one made on the spectra went unmarked, but the mark counts records, and how many bursts
+a missing record held the node cannot know.
+
+With a drifting clock and every record a list, every time the node stated held the true one
+by the same margins as in the time table below: a burst in a list is timed from the
+list's first burst by the unit's own counter.
 
 **A firing on a thinned list is said to be one.** The rule's own account is left as it is;
 what is known to be missing stands beside it.
@@ -149,7 +195,7 @@ through the whole chain and into `rf-correlate`: 15 firings and 6 broadcasts gav
 continuing emitter" and then, at 2 s, "a broadcast with a control link", confidence 20 of
 100. A hypothesis never opens an alert.
 
-`rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with eight
+`rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with ten
 seeds; `tools/fuzz/heqk-rf` has its libFuzzer target.
 
 ## Limits
@@ -167,12 +213,16 @@ seeds; `tools/fuzz/heqk-rf` has its libFuzzer target.
 - **It reads no spectra.** What stays on air on one frequency is not a burst, and no record
   type carries what `steady-detector` needs.
 - **What is missing is known only in part.** A missing record may have been a heartbeat
-  and no burst. One lost before the first record this path saw, or after the last, is not
-  known to be missing. What a unit dropped just before it restarted is in no heartbeat.
-  The stretch of a unit's report rests on the unit sending its oldest observation first
-  and dropping its oldest; the telemetry contract asks for the count and does not say
-  which observation a full buffer gives up, so that is `sensor-unit`'s choice and another
-  firmware's would need another rule.
+  and no burst, or a list of up to 28 bursts: the count is of records. One lost before the
+  first record this path saw, or after the last, is not known to be missing. What a unit
+  dropped just before it restarted is in no heartbeat. The stretch of a unit's report
+  rests on the unit dropping its oldest observation, which the telemetry contract says,
+  and on its sending its oldest first, which the contract does not say: that order is
+  `sensor-unit`'s choice and another firmware's would need another rule. With lists the
+  stretch begins at the time of the newest list's first burst, so it is wider by up to
+  that list's length.
+- **Lists were measured on one link.** Sixteen to a record, one packet rate, one buffer
+  of 64. The record rate a unit needs moves with all three.
 - **A burst that arrives for a window already ended is not used.** Records leave a unit
   oldest first, so this needs a link that reorders across a window's end. It is counted.
 - **A burst is put in the window it began in.** `spectrum-ingest` puts one in the window
@@ -187,14 +237,19 @@ Found while building; nothing is changed in them.
 - **The record layout** (`sensor-ingest`, a proposal) now names a second protocol for a
   broadcast message, 2 for DJI DroneID. Before, its reader refused every value but 1, so the
   DroneID decoder had no way in from a unit.
-- **One record a burst sets the unit's rate.** The telemetry contract leaves the rate to
-  bench measurement. The table above says what the choice costs: a unit must be allowed
-  more records a second than the fastest link it is to report sends packets, or the layout
-  needs a record that carries several bursts.
+- **One record a burst sets the unit's rate** at more records a second than the fastest
+  link it is to report sends packets. The layout (a proposal) now has a record that
+  carries a list of bursts, and with it the rate is set by the list's length instead.
+  The price is in the second table: a record lost is a run of bursts lost. Which length
+  to allow, and whether a unit should send lists only when behind, as `sensor-unit` does,
+  is for whoever fixes the layout; the telemetry contract leaves size and rate to bench
+  measurement.
 - **A broadcast record names no sender**, and **an aggregate carries no noise floor**. Both
   are in the limits above.
 - **The heartbeat's count of dropped observations is enough to mark a thinned window, if
-  the contract also fixes which observation a full buffer gives up.** Dropping the oldest
-  and sending the oldest first lets a node bound when the dropped ones were made. What a
-  marked firing is worth is for the rule path to say.
+  the contract also fixes the order observations leave in.** It says a full buffer drops
+  its oldest. Dropping the oldest and sending the oldest first lets a node bound when the
+  dropped ones were made. What a marked firing is worth is for the rule path to say.
+  (An earlier version of this file said the contract does not say which observation a full
+  buffer gives up. It does, in its back-pressure row; what it leaves open is the order.)
 - **How exactly a unit times a burst is in no record.** It is a figure of the set-up here.
