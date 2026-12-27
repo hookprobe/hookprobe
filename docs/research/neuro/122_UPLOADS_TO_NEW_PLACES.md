@@ -1,0 +1,59 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 122: A device sends much to a place it never used. Is that rare enough to report? (2026-12-27)
+
+- **Status:** plan, written before any count.
+- **Why:** gap 7 of doc 119. Rule 118 reports 50 MB in a minute or 100 MB in 15 minutes. In our lab it missed thefts of
+  8, 48 and 50 MB. A lower limit for every upload would report cameras and photo backups all day.
+- **Idea:** judge only uploads to a **new** destination. The kernel already remembers which destinations a device used
+  (`pairbase.rs`), but only as background for the model. Nothing is reported from it.
+
+## 1. Question
+
+How often does a harmless device send X MB or more to a destination within 24 hours of its first contact? Which X keeps
+that rare?
+
+## 2. Data
+
+| Part | What | Use |
+|---|---|---|
+| Development | UNSW-IoTraffic, 27 smart-home devices, each device's days before its cut | choose the numbers |
+| Set aside | the same devices from the cut on | tried once, with the numbers committed before |
+| Our lab (doc 118) | thefts of 8 MB, 48 MB in six pieces, 50 MB in fifty pieces, 120 MB | check of the arithmetic only: every place is new there |
+
+- The set-aside part is not unseen. Doc 115 read both halves for uploads per minute and per 15 minutes, among other work.
+  Nobody looked at new destinations. The set stays "spent, new question".
+- These are smart-home devices only. **Computers and phones contact new places every day. Nothing here speaks for them**, and a
+  rule would first be limited to single-purpose devices.
+
+## 3. How it is counted
+
+- **Sent:** IP bytes in frames from the device's hardware address to an address outside the home, IPv4 and IPv6. No
+  broadcast, no multicast.
+- **Destination,** three ways side by side:
+  - `ip`: the address;
+  - `net`: the /24 (IPv6: /48);
+  - `name`: the registered domain that the latest DNS answer to the device gave for that address, otherwise `net`.
+- **New:** the first 24 hours after the device's first frame to that destination, counted in whole hours.
+- **Learning:** nothing is reported in the first 3 days after the device's first frame.
+- **Alert:** one per device and destination, when the bytes sent in those 24 hours reach X.
+- **X:** 1, 2, 5, 10, 20 or 50 MB.
+- **Device-days:** days after the learning time in which the device sent anything.
+
+## 4. Choice and bars, fixed now
+
+- **Bars:** at most **0.01 alerts per device-day** over all devices (a home with 20 devices: one in five days), and no
+  single device above 0.14.
+- **Choice on the development part:** for each kind of destination the smallest X that meets both bars. Of these the smallest X
+  wins; at a tie `ip`, then `net`, then `name`, the simpler first.
+- If no X up to 20 MB meets the bars, the idea fails and the set-aside part is not read.
+- **Test:** the chosen pair once on the set-aside part, same bars. History from the development days counts as known.
+
+**Prediction:** `ip` fails at small X, because cloud services change their addresses. `name` passes at 5 MB (60% sure).
+
+## 5. What a pass would mean
+
+A request to HomePods for a report-only rule for single-purpose devices, with the operator's yes in their session. The text
+would say what happened ("The camera sent 12 MB to a place it had never used"), not "theft".
+
+**What it could not see, whatever the result:** a theft over a service the device already uses; one that starts in the learning
+days; one that is slower than X in 24 hours. The kernel's memory of destinations is lost at a restart.
