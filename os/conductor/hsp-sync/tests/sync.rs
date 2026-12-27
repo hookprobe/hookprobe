@@ -1814,6 +1814,12 @@ fn a_revoked_device_is_removed_at_the_node_first_and_opens_no_session_again() {
     let folder = Dir::new("rm-folder");
     folder.write("one.txt", b"before");
     node.run_as(3, 60_000, |s| push(s, &cfg(&c.0), &folder.0, &mut entropy())).unwrap().unwrap();
+    // Every device shows with the number the node knows it by, so the owner sees beforehand that a revoke
+    // can ask the node. The recovery key is no device.
+    let listed = node.run(|s| hsp_sync::members::list(s, &cfg(&a.0))).unwrap();
+    let number_at = |d: u8| common::number(Some(*KeyPair::from_seed(Seed::new([1; 32])).pk), &KeyPair::from_seed(Seed::new([d; 32])).pk);
+    assert_eq!(listed.iter().filter(|m| !m.recovery).map(|m| m.at_node).collect::<Vec<_>>(), [Some(number_at(1)), Some(number_at(2)), Some(number_at(3)), Some(number_at(4))]);
+    assert_eq!(listed.iter().find(|m| m.recovery).unwrap().at_node, None);
     // A link is no file: nothing of it comes back with the files.
     let out = Dir::new("rm-out");
     let got = node.run(|s| pull(s, &cfg(&a.0), &out.0)).unwrap();
@@ -1845,6 +1851,7 @@ fn a_revoked_device_is_removed_at_the_node_first_and_opens_no_session_again() {
     // not asked, and the shell says so. Once it reads the links again, the device is removed.
     std::fs::remove_file(a.0.join("bindings")).unwrap();
     assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[2])), Ok(AtNode::NoLink));
+    assert!(node.run(|s| hsp_sync::members::list(s, &cfg(&a.0))).unwrap().iter().all(|m| m.at_node.is_none()), "and `members` says so beforehand");
     std::fs::remove_file(a.0.join("bindings-at")).unwrap();
     assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[2])), Ok(AtNode::Removed(number_of(4))));
     assert!(node.run_as(4, 60_000, |_| ()).is_none());

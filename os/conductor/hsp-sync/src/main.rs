@@ -483,9 +483,20 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         "members" => {
+            let mut unlinked = 0;
             for m in hsp_sync::members::list(&mut shell, &cfg)? {
                 let saw = m.saw.map_or(String::new(), |root| format!(", signed root generation {root}"));
-                println!("MEMBER {}{}{}{saw}", m.fingerprint, if m.recovery { " (the recovery key)" } else { "" }, if m.this_device { " (this device)" } else { "" });
+                let at_node = match (m.recovery, m.at_node, m.this_device) {
+                    (true, ..) => String::new(),
+                    (_, Some(n), _) => format!(", at the node {n:016x}"),
+                    (_, None, true) => ", NO LINK to the node: run `hsp-sync bind` here".to_string(),
+                    (_, None, false) => ", NO LINK to the node: run `hsp-sync bind` on it".to_string(),
+                };
+                unlinked += usize::from(!m.recovery && m.at_node.is_none());
+                println!("MEMBER {}{}{}{saw}{at_node}", m.fingerprint, if m.recovery { " (the recovery key)" } else { "" }, if m.this_device { " (this device)" } else { "" });
+            }
+            if unlinked > 0 {
+                println!("{unlinked} device(s) have no link to the node. Revoking one of them cannot ask the node to remove it: you would have to remove it in Mission Control first. A link is made by `bind` on the device itself, while you still have it.");
             }
             if let Some(head) = hsp_sync::members::roster_head(&state) {
                 println!("ROSTER {head}   (for `join --roster` on a new device)");
