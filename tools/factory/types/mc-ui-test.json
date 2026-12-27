@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "name": "mc-ui-test",
+  "label": "factory:mc-ui-test",
+  "description": "One new unit test file for Mission Control's store logic, os/mission-control/tests/unit/ (ADR 0084 Amendment A2). It adds a file and changes nothing that exists.",
+  "allow": ["os/mission-control/tests/unit/*.test.ts"],
+  "deny": [],
+  "new_files_only": true,
+  "gates": ["g0", "g3"],
+  "limits": {"max_lines": 150, "max_files": 1},
+  "prompt": "tools/factory/prompts/mc-ui-test.md",
+  "agent_tools": "Read,Write,Grep,Glob",
+  "toolchain": "heqk",
+  "max_turns": 30,
+  "max_tool_calls": 80,
+  "eval": {
+    "fixture": "tools/factory/eval/mc_ui_test.py",
+    "checks": ["scope", "new", "imports", "asserts", "inert"],
+    "held_out": ["tools/factory/eval/**", "tools/factory/run.py"]
+  },
+  "pr_notes": [
+    "This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how gate g3 judges the UI: read what it asserts before merging."
+  ]
+}

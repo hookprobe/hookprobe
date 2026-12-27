@@ -117,8 +117,8 @@ DRILL_SETS = {
                      "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted"),
     "recovery-drills": ("trace-upload-lost", "review-crash", "claim-issue-unreadable", "blocked-overlap-unreadable"),
 }
-TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "heal")
-EVAL_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "heal")   # every type has a trusted evaluation fixture
+TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "heal")
+EVAL_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "heal")   # every type has a trusted evaluation fixture
 CURRENT, EXPIRED, MISSING, FAILED = "current", "expired", "missing", "failed"
 READY, RESTRICTED, BLOCKED = "Ready", "Restricted", "Blocked"
 EXIT = {READY: 0, RESTRICTED: 10, BLOCKED: 20}
