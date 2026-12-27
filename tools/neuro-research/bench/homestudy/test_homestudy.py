@@ -60,7 +60,7 @@ def run(nets, *opt, cmd=None, lst=LIST, keep=None):
 
 def alerts(rows): return {(int(r[1]), r[3], int(r[4])) for r in rows["closed/counts.tsv"] if r[0] == "A"}
 def field(rows, kind, n, key): return [int(dict(p.split("=") for p in r[3:] if "=" in p)[key]) for r in rows["closed/counts.tsv"] if r[0] == kind and (kind == "T" or int(r[3]) == n)]
-def health(rows): return [dict(p.split("=", 1) for p in r[1:]) for r in rows["health.tsv"]]
+def health(rows): return [dict(p.split("=", 1) for p in r[1:]) for r in rows["health.tsv"] if r[0] == "H"]
 
 
 def clean(d, r):
@@ -183,7 +183,43 @@ ok("the offset moves the day", [h["day"] for h in health(run([x, y], "--offset",
 x = Net(DAY0 + 1800); x.out(11, 443, 2); y = Net(DAY0 + 5400); y.out(11, 443, 2)
 ok("and in the right direction", [h["day"] for h in health(run([x, y], "--offset", "-1")[2])] == ["1", "2"] and [h["day"] for h in health(run([x, y], "--offset", "1")[2])] == ["1", "1"])
 
+ok("nothing is counted past the days agreed", [h["day"] for h in health(run([all_five(13, DAY0 + 86400 * k + 60) for k in (0, 1, 2, 3, 9)], "--days", "2")[2])] == ["1", "2"])
+ok("more than 14 days cannot be asked for", run([Net()], "--days", "15")[1].returncode == 1)
+x = Net(); [x.tcp(DEV[13][2], ROUTER, a, WEB6, 1, 443, 0x10) for a in (f"{P6}::d", "2a0d:9999::d", "fe80::d", "fd00::d")]
+ok("a home prefix that changed is counted", field(run([x])[2], "T", 0, "v6_foreign") == [1])
+x = all_five(13); y = all_five(13, DAY0 + 7200)
+w = run([x, y])[2]
+ok("one question for an alert in two segments of a day", len(w["closed/questions.tsv"]) == 5 and len(alerts(w)) == 5 and sum(r[0] == "A" for r in w["closed/counts.tsv"]) == 10)
+
+
+def again(d, nets, *opt, lst=LIST, flag=("--resume",)):
+    """A second run in the folder of the first, with its own captures, numbered on."""
+    done = len([l for l in open(d + "/out/health.tsv") if l[0] == "B"]) if os.path.exists(d + "/out/health.tsv") else 0
+    for i, n in enumerate(nets, done + 1): n.save(f"{d}/{i}.pcap")
+    open(d + "/list", "w").write(lst)
+    r = subprocess.run([BIN + "/homestudy", "run", d + "/list", BIN, d + "/out", "--segments", str(len(nets)), *flag, *opt, "--", "cat", d + "/{n}.pcap"], capture_output=True, text=True)
+    return r, {f: [l.split("\t") for l in open(f"{d}/out/{f}").read().splitlines()] for f in ("health.tsv", "closed/counts.tsv", "closed/questions.tsv")}
+
+
+d, r, w = run([all_five(13)], "--days", "3")
+r, w = again(d, [all_five(13, DAY0 + 200), all_five(14, DAY0 + 86400 + 60), all_five(14, DAY0 + 86400 * 5)])
+ok("a resumed run goes on in the same folder: days, agreed end, questions", [(h["day"], h["segment"]) for h in health(w)] == [("1", "1"), ("1", "2"), ("2", "3")] and len(w["closed/questions.tsv"]) == 10 and not clean(d, r), (health(w), r.stderr))
+ok("and counts no 10 minutes twice", field(w, "C", 13, "slots")[:2] == [1, 0], field(w, "C", 13, "slots"))
+a = [again(d, [Net()], lst=LIST + "device 60 tv 192.168.77.60 0a:00:00:00:00:60\n")[0], again(d, [Net()], lst=LIST.replace("13 computer", "13 phone"))[0], again(d, [Net()], flag=())[0]]
+ok("no new device, no changed type, no old folder without the word", all(z.returncode == 1 and z.stderr.startswith("STOP") for z in a), [z.stderr for z in a])
+r, w = again(d, [all_five(14, DAY0 + 86400 + 90000 // 10)], lst="".join(l + "\n" for l in LIST.splitlines() if not l.startswith("device 13")))
+ok("a device may be taken out", r.returncode == 0 and health(w)[-1]["day"] == "2" and not [z for z in w["closed/counts.tsv"] if z[0] == "C" and z[2] == "4" and z[3] == "13"], r.stderr)
+
 # faults
+x, y = all_five(13), Net(DAY0 + 86400 + 60); y.out(13, 443, 2); x.f += y.f
+d = tempfile.mkdtemp(); x.save(d + "/a"); t = time.time()
+_, r, w = run([x, x], cmd=["sh", "-c", f"trap '' INT; cat {d}/a; exec sleep 60"])
+ok(f"a capture that ignores the signal cannot hang the study ({time.time() - t:.0f} s)", time.time() - t < 45 and [h["lost"] for h in health(w)] == ["unknown"] * 2 and len(alerts(w)) == 5, (r.stderr, health(w)))
+b = tempfile.mkdtemp()
+for f in ("bulk", "slowscan", "dropscan"): os.symlink(f"{BIN}/{f}", f"{b}/{f}")
+open(b + "/ctlscan", "w").write("#!/bin/sh\nexec sleep 20\n"); os.chmod(b + "/ctlscan", 0o755)
+t = time.time(); _, r, w = run([x], "--patience", "3", keep=b)
+ok("a counter that hangs stops the study aloud", r.returncode == 1 and r.stderr == "STOP, a counter does not answer\n" and time.time() - t < 10, r.stderr)
 x = all_five(13)
 d = tempfile.mkdtemp(); x.save(d + "/a")
 fake = lambda s: ["sh", "-c", f"cat {d}/a; {s}"]
@@ -195,11 +231,13 @@ open(b + "/ctlscan", "w").write("#!/bin/sh\nexit 3\n"); os.chmod(b + "/ctlscan",
 h = health(run([x], keep=b)[2])[0]
 ok("a dead counter is named and fails the live test", h["dead"] == "ctlscan" and h["test"] == "0/5", h)
 s = b + "/second"
-open(s, "w").write(f"#!{sys.executable} -I\nimport sys\nb = sys.stdin.buffer.read()\nn = 13 if len(b) > 60000 and b[24:28] != (1700000000).to_bytes(4, 'little') else 250\nfor r in ('117', '118', 'slow', 'elf_http') + (('mirai',) if n == 250 else ()): print('ALERT', r, n, sep='\\t')\n"); os.chmod(s, 0o755)
+open(s, "w").write(f"#!{sys.executable} -I\nimport sys\nb = sys.stdin.buffer.read()\nn = 13 if len(b) > 60000 and b[24:28] != (1700000000).to_bytes(4, 'little') else 250\nfor r in ('117', '118', 'slow', 'elf_http') + (('mirai',) if n == 250 else ()): print('ALERT', r, n, sep='\\t')\nif n == 250: print('ALERT\\t117\\t251\\nALERT\\tmirai\\t251')\n"); os.chmod(s, 0o755)
 c = b + "/fc"
 open(c, "w").write(f"#!{sys.executable} -I\nimport sys\nb = sys.stdin.buffer.read(); i, n = 24, 0\nwhile i < len(b): i += 16 + int.from_bytes(b[i + 8:i + 12], 'little'); n += 1\nprint('KEPT', n, sep='\\t'); print('DROPPED', 0, sep='\\t')\n"); os.chmod(c, 0o755)
 d2, r, w = run([x], "--second", s, "--filter-check", c)
 ok("the second counter is compared rule by rule, and the filter too", [z[3:] for z in w["closed/counts.tsv"] if z[0] == "X"] == [["117", "differ=0"], ["118", "differ=0"], ["slow", "differ=0"], ["elf_http", "differ=0"], ["mirai", "differ=1"]] and health(w)[0]["filter_agrees"] == "yes" and health(w)[0]["test_second"] == "5/5", (w["closed/counts.tsv"], health(w)))
+t = open(s).read(); open(s, "w").write(t[:t.index("if n == 250: print(")])
+ok("a counter that is blind over IPv6 fails the live test", health(run([x], "--second", s)[2])[0]["test_second"] == "3/5")
 bad = 0
 for l in (LIST + "device 13 phone 192.168.77.50 0a:00:00:00:00:50\n", LIST + "device 50 anna 192.168.77.50 0a:00:00:00:00:50\n", LIST + "device 50 phone 8.8.8.8 0a:00:00:00:00:50\n", LIST + f"device 50 phone 192.168.77.50 {ROUTER}\n", LIST.replace("router", "#router"), LIST + "nonsense\n", LIST + f"router {ROUTER}\n", LIST + "router a:b:c:d:e:f\n"):
     d3, r, w = run([x], lst=l)
@@ -213,7 +251,7 @@ d4 = tempfile.mkdtemp(); open(d4 + "/list", "w").write(LIST)
 p = subprocess.Popen([BIN + "/homestudy", "run", d4 + "/list", BIN, d4 + "/out", "--segments", "2", "--", "sh", "-c", f"cat {d}/a; [ {{n}} = 1 ] || sleep 20"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 time.sleep(4); p.send_signal(signal.SIGSEGV); so, se = p.communicate()
 new = [os.path.join(a, f) for a, _, c in os.walk(d4) for f in c]
-ok("after a crash: no address, no core file", not clean(d4, subprocess.CompletedProcess([], 0, so, se)) and len(new) == 4 and alerts({"closed/counts.tsv": [l.split("\t") for l in open(d4 + "/out/closed/counts.tsv").read().splitlines()]}), (new, so, se))
+ok("after a crash: no address, no core file", not clean(d4, subprocess.CompletedProcess([], 0, so, se)) and len(new) == 5 and alerts({"closed/counts.tsv": [l.split("\t") for l in open(d4 + "/out/closed/counts.tsv").read().splitlines()]}), (new, so, se))
 
 x = Net()
 for k in range(20): x.out(13, 23, 2, to=f"100.64.3.{k + 1}", sp=43000 + k)
