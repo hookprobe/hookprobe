@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 126: Does its upload give a relay away? (2026-12-27)
 
-- **Status:** plan, corrected after the review by the intel-data session. No upload was counted yet.
+- **Status:** done. **No: the amount of upload does not give a relay away on a TV** (§7). A normal TV uploads 99 to 331 MB on its busiest day, as much as many relays. §1 to §6 were
+  written before any upload was counted.
 - **Why:** a hijacked TV box that rents out the line (Kimwolf, doc 119 §2) is found by none of our rules. Doc 125 showed that the number of places cannot find it, because a normal
   TV talks to as many.
 - **Idea:** a TV mostly receives. A relay must send on to its operator what it fetched for a stranger, so it uploads about as much as it downloads.
@@ -64,3 +65,25 @@ built and tried for one minute (38 orders, 38 pages back); its upload was not lo
 ## 6. Order
 
 1. This corrected plan and the tool are committed. 2. One count on the five files. 3. Recount by the intel-data session. 4. The result, whatever it is.
+
+## 7. Result: not useful, the idea ends
+
+One count on 2026-12-27, 21:16 UTC, with plan and tool at `207101a56`; tool SHA-256 `3317097c255dbfeb78c52a4da0e9733fa2b2442e14188006a0c95e99b7c17c1a`. The recount by the intel-data session is open.
+
+| TV | Hours with a frame | Upload | Download | Upload / download | Busiest 24 hours | Busiest hour |
+|---|---|---|---|---|---|---|
+| Fire | 292 | 1,034 MB | 110 GB | 0.009 | 105 MB | 9 MB |
+| Hisense | 170 | 616 MB | 81 GB | 0.008 | 147 MB | 12 MB |
+| Sony | 214 | 769 MB | 124 GB | 0.006 | 109 MB | 10 MB |
+| Sony non ACR | 216 | 923 MB | 47 GB | 0.019 | **331 MB** | 31 MB |
+| TCL non ACR | 150 | 508 MB | 49 GB | 0.010 | 99 MB | 11 MB |
+
+**Limit: twice 331 MB = 662 MB in 24 hours, against at most 100 MB to be useful.** It would reach 2 of the 7 published relays. The result does not hang on the one busy Sony: with the quietest TV
+alone the limit would be 199 MB, also too high.
+
+- **What is different is the balance, not the amount.** A normal TV uploads 0.6 to 2 MB for 100 MB it receives, a relay about as much as it receives. This was printed only and nothing is chosen from it. It is no
+  rule yet: the same TV streams 5 to 14 GB a day, and that hides a relay of some hundred MB in any daily balance. Whether quiet hours show it is a new question with its own plan. The five TVs have now been
+  looked at for upload, so only the six sealed ones could test it.
+- **For heqk:** no rule from this. A hijacked TV box that behaves like a quiet relay stays unseen by our rules on places, names and upload. What remains against it is what does not need its traffic pattern: known
+  bad addresses and names, contacts inside the home to the debugging port 5555, through which such boxes are taken over (proposed, doc 119 §5 row 1), and keeping TVs
+  away from other devices.
