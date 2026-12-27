@@ -51,6 +51,27 @@
 //! caller should [`tick`](Correlator::tick) it from the start, not only once something is
 //! on air.
 //!
+//! ## More than one receiver, more than one clock
+//!
+//! Every time told to one correlator is on one timeline. A firing or a broadcast that was
+//! timed by another clock is handed over with [`Placed`]: which receiver heard it, where
+//! it lies on that timeline, and how far that may be from the truth.
+//!
+//! - **Two things are said to have overlapped only for the time they surely did**, with
+//!   both bounds against them. A pairing that needs two seconds of overlap needs two
+//!   seconds that no error within the bounds can take away.
+//! - **"No broadcast was heard" gives way to a frame that may have been heard** while the
+//!   link was on air, within the bounds.
+//! - **Nothing is dropped as stopped until it surely has.**
+//! - **A rule's firings are followed for each receiver apart.** Two receivers that hear one
+//!   link give two activities and two hypotheses, each resting on its own receiver's
+//!   firings and each saying in [`Hypothesis::receivers`] how many receivers had a
+//!   matching activity then. Nothing joins them: matching settings are a similarity, not
+//!   a key. They are counted as one link, not two, where a pairing asks how many links
+//!   there are.
+//! - **A bound is the caller's statement.** A clock further off than its bound gives a
+//!   wrong pairing, and nothing here can tell.
+//!
 //! **Tested on synthetic detections only.** `no_std`, no heap, integer arithmetic only.
 
 use rf_evidence::{RuleRef, Source};
@@ -58,7 +79,7 @@ use spectrum_ingest::{Detection, SteadyDetection};
 
 /// The method every hypothesis names, as the schema requires.
 pub const METHOD_NAME: &str = "rf-correlate";
-pub const METHOD_VERSION: u16 = 2;
+pub const METHOD_VERSION: u16 = 3;
 /// The class of every record this crate could give rise to (ADR 0089 D2).
 pub const EVIDENCE_CLASS: &str = "Inferred";
 
@@ -108,6 +129,19 @@ impl Default for Config {
             onset_tol_us: 3_000_000,
         }
     }
+}
+
+/// Where a firing or a broadcast frame lies on the one timeline every input of a
+/// correlator shares, and which receiver heard it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    /// The receiver that heard it: the caller's own number for it.
+    pub receiver: u8,
+    /// For a firing, the start of its window; for a broadcast frame, its reception.
+    /// Microseconds on the shared timeline.
+    pub at_us: u64,
+    /// How far `at_us` may be from the truth, either way, microseconds.
+    pub bound_us: u64,
 }
 
 /// What a hypothesis proposes.
@@ -166,8 +200,14 @@ pub struct Support {
     pub rule: Option<RuleRef>,
     /// The caller's handle for the broadcasting transmitter; `None` for an emitter.
     pub handle: Option<u16>,
+    /// The receiver whose firings these are; for a broadcast, the receiver of its first
+    /// frame.
+    pub receiver: u8,
     pub first_seen_us: u64,
     pub last_seen_us: u64,
+    /// How far each of the two times may be from the truth, either way, microseconds.
+    pub first_bound_us: u64,
+    pub last_bound_us: u64,
     /// Windows the rule fired in, or broadcast frames heard.
     pub sightings: u32,
     /// The first and last window the rule fired in (both 0 for a broadcast and for a
@@ -191,6 +231,10 @@ pub struct Hypothesis {
     /// The most firings with these settings seen in a single window. Above 1, the
     /// "several emitters" alternative has direct support.
     pub concurrent: u8,
+    /// Receivers that had an activity with these settings which may have been on air at
+    /// the same time, this one's included, when the hypothesis was formed. A receiver that
+    /// reports later is not in it.
+    pub receivers: u8,
     /// This hypothesis's own confidence, 0 to 100, never above its kind's maximum.
     pub confidence_pct: u8,
     pub method: RuleRef,
@@ -221,8 +265,11 @@ enum Kind {
 struct Activity {
     source: Source,
     kind: Kind,
+    receiver: u8,
     first_us: u64,
     last_us: u64,
+    first_bound_us: u64,
+    last_bound_us: u64,
     sightings: u32,
     first_window: u32,
     last_window: u32,
@@ -247,8 +294,11 @@ impl Activity {
             source: self.source,
             rule,
             handle,
+            receiver: self.receiver,
             first_seen_us: self.first_us,
             last_seen_us: self.last_us,
+            first_bound_us: self.first_bound_us,
+            last_bound_us: self.last_bound_us,
             sightings: self.sightings,
             first_window: self.first_window,
             last_window: self.last_window,
@@ -263,12 +313,65 @@ impl Activity {
         matches!(self.kind, Kind::Steady { .. })
     }
 
-    const fn fresh(source: Source, kind: Kind, first_us: u64, last_us: u64) -> Self {
+    /// The latest it can have begun and the earliest it can have been seen last.
+    fn latest_first(&self) -> u64 {
+        self.first_us.saturating_add(self.first_bound_us)
+    }
+
+    fn earliest_first(&self) -> u64 {
+        self.first_us.saturating_sub(self.first_bound_us)
+    }
+
+    fn earliest_last(&self) -> u64 {
+        self.last_us.saturating_sub(self.last_bound_us)
+    }
+
+    fn latest_last(&self) -> u64 {
+        self.last_us.saturating_add(self.last_bound_us)
+    }
+
+    /// How long it was surely on air.
+    fn sure_length_us(&self) -> u64 {
+        self.earliest_last().saturating_sub(self.latest_first())
+    }
+
+    /// How long the two were surely on air together, whatever the errors within the bounds.
+    fn sure_overlap_us(&self, o: &Activity) -> u64 {
+        core::cmp::min(self.earliest_last(), o.earliest_last()).saturating_sub(core::cmp::max(self.latest_first(), o.latest_first()))
+    }
+
+    /// The two may have been on air at one moment.
+    fn may_overlap(&self, o: &Activity) -> bool {
+        o.latest_last() >= self.earliest_first() && o.earliest_first() <= self.latest_last()
+    }
+
+    /// A new last sighting, with the bound of whichever sighting is now the last.
+    fn seen_until(&mut self, t_us: u64, bound_us: u64) {
+        if t_us >= self.last_us {
+            (self.last_us, self.last_bound_us) = (t_us, bound_us);
+        }
+    }
+
+    /// The same rule with matching settings at another receiver, possibly at one time:
+    /// as far as anything here can tell, one emitter heard twice.
+    fn heard_also_as(&self, o: &Activity, tol_us: u32) -> bool {
+        match (self.kind, o.kind) {
+            (Kind::Emitter { rule, interval_us, hop_interval, low_hz, high_hz }, Kind::Emitter { rule: r, interval_us: i, hop_interval: h, low_hz: l, high_hz: u }) => {
+                self.receiver != o.receiver && self.source == o.source && rule == r && interval_us.abs_diff(i) <= tol_us && hop_interval == h && low_hz <= u && l <= high_hz && self.may_overlap(o)
+            }
+            _ => false,
+        }
+    }
+
+    const fn fresh(source: Source, kind: Kind, receiver: u8, first_us: u64, last_us: u64, bound_us: u64) -> Self {
         Activity {
             source,
             kind,
+            receiver,
             first_us,
             last_us,
+            first_bound_us: bound_us,
+            last_bound_us: bound_us,
             sightings: 1,
             first_window: 0,
             last_window: 0,
@@ -312,27 +415,31 @@ impl<const A: usize> Correlator<A> {
         self.acts.iter().flatten().map(Activity::support)
     }
 
-    /// When watching began, as far as this correlator was told: the earliest time any
-    /// input spoke of.
+    /// When watching had surely begun, as far as this correlator was told: the earliest
+    /// of the latest moments its inputs can have spoken of.
     pub fn watching_since(&self) -> Option<u64> {
         self.since_us
     }
 
-    fn told_of(&mut self, t_us: u64) {
+    /// Watching had surely begun by the latest moment an input can have spoken of.
+    fn told_of(&mut self, t_us: u64, bound_us: u64) {
+        let t_us = t_us.saturating_add(bound_us);
         self.since_us = Some(self.since_us.map_or(t_us, |s| core::cmp::min(s, t_us)));
     }
 
     /// The steady-emitter rule fired on a span. Evidence that describes no emitter, or
     /// comes from another rule, is ignored. A span that stopped and came back is a new
-    /// activity: its detector gives it a new first sighting.
+    /// activity: its detector gives it a new first sighting. Its times are taken as they
+    /// stand, as receiver 0's: no record from a sensor unit carries a steady emitter, so
+    /// one comes only from spectra the node reads itself.
     pub fn steady(&mut self, s: &SteadyDetection, mut sink: impl FnMut(Hypothesis)) {
         let Some(em) = s.evidence.emitter else { return };
         if s.evidence.source != Source::SteadyEmitter {
             return;
         }
         let (first_us, now_us) = (s.found.first_seen_us, s.found.window_start_us);
-        self.told_of(first_us);
-        self.expire(now_us);
+        self.told_of(first_us, 0);
+        self.expire(now_us, 0);
         let same = |a: &Activity| match a.kind {
             Kind::Steady { rule, low_hz, high_hz } => rule == em.rule && a.first_us == first_us && low_hz <= em.band_high_hz && em.band_low_hz <= high_hz,
             _ => false,
@@ -340,12 +447,12 @@ impl<const A: usize> Correlator<A> {
         match self.acts.iter_mut().flatten().find(|a| same(a)) {
             Some(a) => {
                 a.sightings += 1;
-                a.last_us = core::cmp::max(a.last_us, now_us);
+                a.seen_until(now_us, 0);
                 a.kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz };
             }
             None => {
                 let kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz };
-                if self.insert(Activity::fresh(Source::SteadyEmitter, kind, first_us, core::cmp::max(first_us, now_us))).is_none() {
+                if self.insert(Activity::fresh(Source::SteadyEmitter, kind, 0, first_us, core::cmp::max(first_us, now_us), 0)).is_none() {
                     return;
                 }
             }
@@ -355,17 +462,26 @@ impl<const A: usize> Correlator<A> {
         }
     }
 
-    /// A Layer-3 rule fired on a window. Evidence that describes no emitter is ignored.
-    pub fn detection(&mut self, d: &Detection, mut sink: impl FnMut(Hypothesis)) {
+    /// A Layer-3 rule fired on a window whose times are this correlator's own: receiver
+    /// 0, known exactly. Evidence that describes no emitter is ignored.
+    pub fn detection(&mut self, d: &Detection, sink: impl FnMut(Hypothesis)) {
+        self.detection_placed(d, Placed { receiver: 0, at_us: d.window.start_us, bound_us: 0 }, sink)
+    }
+
+    /// A Layer-3 rule fired on a window that `placed` puts on the shared timeline.
+    /// The window's own start is not used: it is on its receiver's clock.
+    pub fn detection_placed(&mut self, d: &Detection, placed: Placed, mut sink: impl FnMut(Hypothesis)) {
         let Some(em) = d.evidence.emitter else { return };
-        let end_us = d.window.start_us + d.window.length_us as u64;
-        self.told_of(d.window.start_us);
-        self.expire(d.window.start_us);
+        let (start_us, bound_us) = (placed.at_us, placed.bound_us);
+        let end_us = start_us.saturating_add(d.window.length_us as u64);
+        self.told_of(start_us, bound_us);
+        self.expire(start_us, bound_us);
 
         let tol = self.cfg.interval_tol_us;
         let same = |a: &Activity| match a.kind {
             Kind::Emitter { rule, interval_us, hop_interval, low_hz, high_hz } => {
                 a.source == d.evidence.source
+                    && a.receiver == placed.receiver
                     && rule == em.rule
                     && interval_us.abs_diff(em.interval_us) <= tol
                     && hop_interval == em.hop_interval
@@ -386,7 +502,7 @@ impl<const A: usize> Correlator<A> {
                     a.concurrent_now = 1;
                 }
                 a.concurrent_max = core::cmp::max(a.concurrent_max, a.concurrent_now);
-                a.last_us = core::cmp::max(a.last_us, end_us);
+                a.seen_until(end_us, bound_us);
                 if let Kind::Emitter { low_hz, high_hz, .. } = &mut a.kind {
                     *low_hz = core::cmp::min(*low_hz, em.band_low_hz);
                     *high_hz = core::cmp::max(*high_hz, em.band_high_hz);
@@ -403,8 +519,11 @@ impl<const A: usize> Correlator<A> {
                         low_hz: em.band_low_hz,
                         high_hz: em.band_high_hz,
                     },
-                    first_us: d.window.start_us,
+                    receiver: placed.receiver,
+                    first_us: start_us,
                     last_us: end_us,
+                    first_bound_us: bound_us,
+                    last_bound_us: bound_us,
                     sightings: 1,
                     first_window: d.window.seq,
                     last_window: d.window.seq,
@@ -427,35 +546,27 @@ impl<const A: usize> Correlator<A> {
     /// A location broadcast frame (Remote ID or DJI DroneID) was received at `t_us` from
     /// the transmitter the caller follows under `handle`. The handle is the caller's own
     /// number for it; no identifier or position from the frame comes in here.
-    pub fn broadcast(&mut self, source: Source, handle: u16, t_us: u64, mut sink: impl FnMut(Hypothesis)) {
+    pub fn broadcast(&mut self, source: Source, handle: u16, t_us: u64, sink: impl FnMut(Hypothesis)) {
+        self.broadcast_placed(source, handle, Placed { receiver: 0, at_us: t_us, bound_us: 0 }, sink)
+    }
+
+    /// A location broadcast frame whose reception `placed` puts on the shared timeline.
+    /// A transmitter's frames are followed under its handle whichever receiver heard them.
+    pub fn broadcast_placed(&mut self, source: Source, handle: u16, placed: Placed, mut sink: impl FnMut(Hypothesis)) {
         if !matches!(source, Source::RemoteId | Source::DjiDroneId) {
             return;
         }
-        self.told_of(t_us);
-        self.expire(t_us);
+        let (t_us, bound_us) = (placed.at_us, placed.bound_us);
+        self.told_of(t_us, bound_us);
+        self.expire(t_us, bound_us);
         let same = |a: &Activity| a.source == source && matches!(a.kind, Kind::Broadcast { handle: h } if h == handle);
         match self.acts.iter_mut().flatten().find(|a| same(a)) {
             Some(a) => {
                 a.sightings += 1;
-                a.last_us = core::cmp::max(a.last_us, t_us);
+                a.seen_until(t_us, bound_us);
             }
             None => {
-                let fresh = Activity {
-                    source,
-                    kind: Kind::Broadcast { handle },
-                    first_us: t_us,
-                    last_us: t_us,
-                    sightings: 1,
-                    first_window: 0,
-                    last_window: 0,
-                    concurrent_now: 0,
-                    concurrent_max: 0,
-                    continuing_reported: false,
-                    without_broadcast_reported: false,
-                    heard_a_broadcast: false,
-                    paired: 0,
-                };
-                if self.insert(fresh).is_none() {
+                if self.insert(Activity::fresh(source, Kind::Broadcast { handle }, placed.receiver, t_us, t_us, bound_us)).is_none() {
                     return;
                 }
             }
@@ -467,8 +578,8 @@ impl<const A: usize> Correlator<A> {
 
     /// Time has passed with nothing new: drop what has stopped and judge what remains.
     pub fn tick(&mut self, now_us: u64, mut sink: impl FnMut(Hypothesis)) {
-        self.told_of(now_us);
-        self.expire(now_us);
+        self.told_of(now_us, 0);
+        self.expire(now_us, 0);
         for i in 0..A {
             self.judge(i, now_us, &mut sink);
         }
@@ -487,11 +598,13 @@ impl<const A: usize> Correlator<A> {
         }
     }
 
-    fn expire(&mut self, now_us: u64) {
+    /// Drop what has surely stopped: not seen for longer than its gap, with the bound of
+    /// the moment that says so and of its last sighting both in its favour.
+    fn expire(&mut self, now_us: u64, bound_us: u64) {
         for i in 0..A {
             let Some(a) = self.acts[i] else { continue };
             let gap = if a.is_broadcast() { self.cfg.broadcast_gap_us } else { self.cfg.emitter_gap_us };
-            if now_us.saturating_sub(a.last_us) > gap {
+            if now_us.saturating_sub(bound_us).saturating_sub(a.latest_last()) > gap {
                 self.acts[i] = None;
                 for other in self.acts.iter_mut().flatten() {
                     other.paired &= !(1 << i); // the slot may be reused by another broadcast
@@ -508,6 +621,9 @@ impl<const A: usize> Correlator<A> {
             return;
         }
         let method = RuleRef { name: METHOD_NAME, version: METHOD_VERSION };
+        let (tol, min_firings) = (self.cfg.interval_tol_us, self.cfg.min_firings);
+        let also = self.acts.iter().flatten().filter(|x| x.sightings >= min_firings && a.heard_also_as(x, tol)).count();
+        let receivers = core::cmp::min(1 + also, u8::MAX as usize) as u8;
         let hypothesis = |candidate: Candidate, a: &Activity, other: Option<Support>, confidence: u8| Hypothesis {
             candidate,
             alternatives: candidate.alternatives(),
@@ -515,6 +631,7 @@ impl<const A: usize> Correlator<A> {
             broadcast: other.filter(|_| candidate == Candidate::BroadcastWithControlLink),
             steady: other.filter(|_| candidate == Candidate::ControlLinkWithSteadyEmitter),
             concurrent: a.concurrent_max,
+            receivers,
             confidence_pct: core::cmp::min(confidence, candidate.max_confidence()),
             method,
             at_us: now_us,
@@ -530,15 +647,19 @@ impl<const A: usize> Correlator<A> {
 
         // the remaining three concern a control link, which only ExpressLRS is known to be
         if a.source == Source::ElrsSignature {
-            let links = self.acts.iter().flatten().filter(|x| x.source == Source::ElrsSignature && x.sightings >= self.cfg.min_firings).count();
+            // one link heard by two receivers is counted once: by the first of its activities
+            let is_link = |x: &Activity| x.source == Source::ElrsSignature && x.sightings >= min_firings;
+            let links = (0..A)
+                .filter(|&n| self.acts[n].is_some_and(|x| is_link(&x) && !self.acts[..n].iter().flatten().any(|y| is_link(y) && x.heard_also_as(y, tol))))
+                .count();
             let broadcasts = self.acts.iter().flatten().filter(|x| x.is_broadcast() && x.sightings >= self.cfg.min_broadcasts).count();
             for (j, b) in self.acts.iter().enumerate() {
                 let Some(b) = b else { continue };
                 if !b.is_broadcast() {
                     continue;
                 }
-                let overlap = core::cmp::min(a.last_us, b.last_us).saturating_sub(core::cmp::max(a.first_us, b.first_us));
-                if b.last_us >= a.first_us && b.first_us <= a.last_us {
+                let overlap = a.sure_overlap_us(b);
+                if a.may_overlap(b) {
                     a.heard_a_broadcast = true;
                 }
                 if b.sightings >= self.cfg.min_broadcasts && overlap >= self.cfg.min_overlap_us && a.paired & (1 << j) == 0 {
@@ -549,21 +670,23 @@ impl<const A: usize> Correlator<A> {
                 }
             }
             // a steady emitter that was seen to come on air, on air together with the link
+            // (a steady emitter's own times are exact: it comes from spectra the node reads)
             let came_on_air = |x: &Activity| x.is_steady() && self.since_us.is_some_and(|s| x.first_us >= s.saturating_add(self.cfg.onset_guard_us));
             let steadies = self.acts.iter().flatten().filter(|x| came_on_air(x)).count();
             for (j, b) in self.acts.iter().enumerate() {
                 let Some(b) = b else { continue };
-                let overlap = core::cmp::min(a.last_us, b.last_us).saturating_sub(core::cmp::max(a.first_us, b.first_us));
+                let overlap = a.sure_overlap_us(b);
                 if came_on_air(b) && overlap >= self.cfg.min_overlap_us && a.paired & (1 << j) == 0 {
                     a.paired |= 1 << j;
                     // together is more than merely overlapping; more than one candidate and it is a guess
-                    let together = a.first_us.abs_diff(b.first_us) <= self.cfg.onset_tol_us;
+                    let apart = a.first_us.abs_diff(b.first_us).saturating_add(a.first_bound_us).saturating_add(b.first_bound_us);
+                    let together = apart <= self.cfg.onset_tol_us;
                     let base = if together { 20 } else { 10 };
                     let confidence = if links == 1 && steadies == 1 { base } else { base / 2 };
                     sink(hypothesis(Candidate::ControlLinkWithSteadyEmitter, &a, Some(b.support()), confidence));
                 }
             }
-            if !a.without_broadcast_reported && !a.heard_a_broadcast && a.last_us - a.first_us >= self.cfg.no_broadcast_after_us {
+            if !a.without_broadcast_reported && !a.heard_a_broadcast && a.sure_length_us() >= self.cfg.no_broadcast_after_us {
                 a.without_broadcast_reported = true;
                 sink(hypothesis(Candidate::ControlLinkWithoutBroadcast, &a, None, 15));
             }
@@ -636,7 +759,7 @@ mod tests {
         assert_eq!(got.len(), 1);
         let h = got[0];
         assert_eq!((h.candidate, h.confidence_pct, h.concurrent), (Candidate::ContinuingEmitter, 30, 1));
-        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 2 });
+        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 3 });
         assert!(h.alternatives.contains(&Alternative::SeveralEmittersWithTheSameSettings));
         assert_eq!(
             h.emitter,
@@ -644,8 +767,11 @@ mod tests {
                 source: Source::ElrsSignature,
                 rule: Some(RuleRef { name: "expresslrs-fhss", version: 2 }),
                 handle: None,
+                receiver: 0,
                 first_seen_us: 0,
                 last_seen_us: 1_200_000,
+                first_bound_us: 0,
+                last_bound_us: 0,
                 sightings: 3,
                 first_window: 0,
                 last_window: 2,
@@ -998,5 +1124,246 @@ mod tests {
             assert!(!h.alternatives.is_empty(), "every hypothesis names what it could not rule out");
             assert_eq!((h.method.name, EVIDENCE_CLASS), ("rf-correlate", "Inferred"));
         }
+    }
+
+    // ---- more than one receiver, more than one clock ----
+
+    const MS: u64 = 1_000;
+
+    /// A firing of the 250 Hz link in window `seq` of `receiver`, whose windows begin
+    /// `shift_us` after the shared timeline's and are placed to within `bound_us`.
+    fn heard<const A: usize>(c: &mut Correlator<A>, receiver: u8, seq: u32, shift_us: u64, bound_us: u64, interval: u64, got: &mut Vec<Hypothesis>) {
+        let placed = Placed { receiver, at_us: seq as u64 * WINDOW_US + shift_us, bound_us };
+        c.detection_placed(&elrs(seq, "ISM2G4", interval), placed, |h| got.push(h));
+    }
+
+    fn kinds(got: &[Hypothesis]) -> Vec<Candidate> {
+        got.iter().map(|h| h.candidate).collect()
+    }
+
+    #[test]
+    fn a_firing_placed_exactly_at_its_own_time_is_the_firing_as_it_stands() {
+        let scene = |placed: bool| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            for seq in 0..30u32 {
+                let (d, t) = (elrs(seq, "ISM2G4", 4_000), seq as u64 * WINDOW_US);
+                if placed {
+                    c.detection_placed(&d, Placed { receiver: 0, at_us: t, bound_us: 0 }, |h| got.push(h));
+                    c.broadcast_placed(Source::DjiDroneId, 9, Placed { receiver: 0, at_us: t + 100 * MS, bound_us: 0 }, |h| got.push(h));
+                } else {
+                    c.detection(&d, |h| got.push(h));
+                    c.broadcast(Source::DjiDroneId, 9, t + 100 * MS, |h| got.push(h));
+                }
+            }
+            got
+        };
+        assert_eq!(scene(true), scene(false));
+        assert_eq!(kinds(&scene(true)), [Candidate::ContinuingEmitter, Candidate::BroadcastWithControlLink]);
+        // where the window says it began is not used once a place is given
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..3u32 {
+            c.detection_placed(&elrs(seq + 100, "ISM2G4", 4_000), Placed { receiver: 4, at_us: 7_000_000 + seq as u64 * WINDOW_US, bound_us: 250 }, |h| got.push(h));
+        }
+        let e = got[0].emitter;
+        assert_eq!((e.receiver, e.first_seen_us, e.last_seen_us, e.first_bound_us, e.last_bound_us), (4, 7_000_000, 8_200_000, 250, 250));
+        assert_eq!((e.first_window, e.last_window, got[0].receivers, got[0].at_us), (100, 102, 1, 8_200_000));
+        assert_eq!(c.watching_since(), Some(7_000_250), "watching had surely begun by the latest moment the first input can mean");
+    }
+
+    #[test]
+    fn a_pairing_needs_overlap_that_no_error_within_the_bounds_can_take_away() {
+        // A link heard by a sensor unit, receiver 1, and a broadcast heard by another
+        // receiver, 3, every 400 ms from 0.1 s. When is the pairing proposed?
+        let paired_at = |link_bound: u64, frame_bound: u64| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            for seq in 0..20u32 {
+                heard(&mut c, 1, seq, 0, link_bound, 4_000, &mut got);
+                c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 3, at_us: seq as u64 * WINDOW_US + 100 * MS, bound_us: frame_bound }, |h| got.push(h));
+            }
+            assert_eq!(kinds(&got), [Candidate::ContinuingEmitter, Candidate::BroadcastWithControlLink]);
+            let h = got[1];
+            let b = h.broadcast.unwrap();
+            assert_eq!((h.emitter.receiver, h.emitter.first_bound_us, b.receiver, b.first_bound_us, b.last_bound_us), (1, link_bound, 3, frame_bound, frame_bound));
+            h.at_us
+        };
+        // with both known exactly: two seconds after the first frame
+        assert_eq!(paired_at(0, 0), 2_100 * MS);
+        // each bound counts twice, once at each end of the overlap
+        assert_eq!(paired_at(0, 100 * MS), 2_500 * MS);
+        assert_eq!(paired_at(2 * MS, 2 * MS), 2_500 * MS);
+        assert_eq!(paired_at(300 * MS, 100 * MS), 2_500 * MS);
+        // 700 ms on the link: the overlap can begin as late as 0.7 s and has to reach 2.7 s
+        // with 700 ms to spare, which the window that ends at 3.6 s is the first to give
+        assert_eq!(paired_at(700 * MS, 0), 3_600 * MS);
+        // a bound of two seconds on the link: four seconds of doubt, so the window that
+        // ends at 6.0 s
+        assert_eq!(paired_at(2_000 * MS, 0), 6_000 * MS);
+    }
+
+    #[test]
+    fn a_frame_that_may_have_been_heard_during_the_link_withholds_the_no_broadcast_hypothesis() {
+        // One broadcast frame at 3.9 s; the link's first window begins at 4.0 s.
+        let run = |link_bound: u64, frame_bound: u64| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 0, at_us: 3_900 * MS, bound_us: frame_bound }, |h| got.push(h));
+            for seq in 10..50u32 {
+                heard(&mut c, 1, seq, 0, link_bound, 4_000, &mut got);
+            }
+            assert_eq!(got[0].candidate, Candidate::ContinuingEmitter);
+            got.get(1).map(|h| (h.candidate, h.at_us))
+        };
+        // surely before the link: the link is on air ten seconds with no broadcast heard
+        assert_eq!(run(0, 0), Some((Candidate::ControlLinkWithoutBroadcast, 14_000 * MS)));
+        assert_eq!(run(0, 99 * MS), Some((Candidate::ControlLinkWithoutBroadcast, 14_000 * MS)));
+        // the frame may have been as late as the link's start, or the link as early as the frame
+        assert_eq!(run(0, 100 * MS), None);
+        assert_eq!(run(100 * MS, 0), None);
+        assert_eq!(run(60 * MS, 40 * MS), None);
+        // and ten seconds on air means ten seconds for sure: 40 ms of doubt at each end is one window more
+        assert_eq!(run(40 * MS, 0), Some((Candidate::ControlLinkWithoutBroadcast, 14_400 * MS)));
+    }
+
+    #[test]
+    fn the_last_sighting_is_the_latest_one_and_carries_its_own_bound() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let frame = |c: &mut Correlator<8>, at_us: u64, bound_us: u64| c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 3, at_us, bound_us }, |_| {});
+        let seen = |c: &Correlator<8>| {
+            let s = c.activities().next().unwrap();
+            (s.first_seen_us, s.first_bound_us, s.last_seen_us, s.last_bound_us, s.sightings)
+        };
+        frame(&mut c, 1_000 * MS, 5 * MS);
+        frame(&mut c, 2_000 * MS, 300 * MS);
+        // the receiver's clock is worse by now: the last sighting is known less well
+        assert_eq!(seen(&c), (1_000 * MS, 5 * MS, 2_000 * MS, 300 * MS, 2));
+        // a frame that is placed earlier than the last one is counted and moves nothing
+        frame(&mut c, 1_500 * MS, MS);
+        assert_eq!(seen(&c), (1_000 * MS, 5 * MS, 2_000 * MS, 300 * MS, 3));
+        // one at the same moment is the newer sighting
+        frame(&mut c, 2_000 * MS, 7 * MS);
+        assert_eq!(seen(&c), (1_000 * MS, 5 * MS, 2_000 * MS, 7 * MS, 4));
+
+        // The same for a rule's firings: a window placed before the last one moves nothing.
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        heard(&mut c, 1, 5, 0, 2 * MS, 4_000, &mut got);
+        heard(&mut c, 1, 6, 0, 90 * MS, 4_000, &mut got);
+        c.detection_placed(&elrs(7, "ISM2G4", 4_000), Placed { receiver: 1, at_us: 2_100 * MS, bound_us: MS }, |h| got.push(h));
+        let e = got[0].emitter;
+        assert_eq!((e.first_seen_us, e.first_bound_us, e.last_seen_us, e.last_bound_us, e.sightings), (2_000 * MS, 2 * MS, 2_800 * MS, 90 * MS, 3));
+    }
+
+    #[test]
+    fn two_receivers_that_hear_one_link_are_two_activities_and_one_link() {
+        // Receivers 1 and 2 hear the same link; their windows lie 137 ms apart. The node
+        // hears one transmitter's broadcast.
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 2, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+            c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 0, at_us: seq as u64 * WINDOW_US + 100 * MS, bound_us: 0 }, |h| got.push(h));
+        }
+        assert_eq!(c.live(), 3);
+        assert_eq!(kinds(&got), [Candidate::ContinuingEmitter, Candidate::ContinuingEmitter, Candidate::BroadcastWithControlLink, Candidate::BroadcastWithControlLink]);
+        // Each receiver's firings are its own activity: no two "at once", full confidence.
+        // The first to be formed did not yet know of the second.
+        assert_eq!(got.iter().map(|h| (h.emitter.receiver, h.receivers, h.concurrent, h.confidence_pct)).collect::<Vec<_>>(), [(1, 1, 1, 30), (2, 2, 1, 30), (1, 2, 1, 20), (2, 2, 1, 20)]);
+        // one link and one broadcast: the clear case, said for each receiver's firings
+        assert!(got[2..].iter().all(|h| h.broadcast.unwrap().handle == Some(5) && h.emitter.sightings >= 3));
+
+        // The same firings handed over as one receiver's are two transmitters at once.
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 1, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+        }
+        assert_eq!((c.live(), got[0].concurrent, got[0].confidence_pct, got[0].receivers), (1, 2, 15, 1));
+
+        // Two receivers that hear links with different settings hear two links: with one
+        // broadcast the pairing is a guess, and each stands alone.
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 2, seq, 137 * MS, 2 * MS, 2_000, &mut got);
+            c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 0, at_us: seq as u64 * WINDOW_US + 100 * MS, bound_us: 0 }, |h| got.push(h));
+        }
+        let pairs: Vec<_> = got.iter().filter(|h| h.candidate == Candidate::BroadcastWithControlLink).map(|h| (h.emitter.receiver, h.receivers, h.confidence_pct)).collect();
+        assert_eq!(pairs, [(1, 1, 10), (2, 1, 10)]);
+    }
+
+    #[test]
+    fn matching_settings_at_two_receivers_count_as_one_only_if_the_two_may_have_been_on_air_together() {
+        // Receiver 1 hears a link until 3.2 s. Receiver 2 hears one with the same settings
+        // from 4.0 s. How many receivers does the second one's hypothesis count?
+        let receivers = |first_bound: u64| {
+            let mut c = Correlator::<8>::new(Config { emitter_gap_us: 5_000_000, ..Config::default() }).unwrap();
+            let mut got = Vec::new();
+            for seq in 0..8u32 {
+                heard(&mut c, 1, seq, 0, first_bound, 4_000, &mut got);
+            }
+            for seq in 10..13u32 {
+                heard(&mut c, 2, seq, 0, 2 * MS, 4_000, &mut got);
+            }
+            assert_eq!((c.live(), kinds(&got)), (2, vec![Candidate::ContinuingEmitter; 2]));
+            got[1].receivers
+        };
+        assert_eq!(receivers(2 * MS), 1, "0.8 s apart for sure");
+        assert_eq!(receivers(797 * MS), 1);
+        // 3.2 s + 798 ms reaches 4.0 s - 2 ms
+        assert_eq!(receivers(798 * MS), 2);
+    }
+
+    #[test]
+    fn nothing_is_dropped_until_it_has_surely_stopped() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        // one window, ending at 0.4 s give or take 300 ms
+        heard(&mut c, 1, 0, 0, 300 * MS, 4_000, &mut got);
+        c.tick(2_000 * MS, |_| {});
+        assert_eq!(c.live(), 1, "1.6 s after 0.4 s, but only 1.3 s after 0.7 s");
+        c.tick(2_200 * MS, |_| {});
+        assert_eq!(c.live(), 1, "the gap is 1.5 s and it has to be passed");
+        // a frame from a clock known to 300 ms says "2.5 s": it may be 2.2 s
+        c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 0, at_us: 2_500 * MS, bound_us: 300 * MS }, |_| {});
+        assert_eq!(c.live(), 2);
+        c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 0, at_us: 2_501 * MS, bound_us: 300 * MS }, |_| {});
+        assert_eq!(c.live(), 1);
+        // the same with everything known exactly: gone at the first tick
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        heard(&mut c, 1, 0, 0, 0, 4_000, &mut got);
+        c.tick(2_000 * MS, |_| {});
+        assert_eq!(c.live(), 0);
+    }
+
+    #[test]
+    fn a_link_and_a_steady_emitter_came_on_air_together_only_if_they_surely_did() {
+        // The node sees a steady emitter come on air at 2.4 s. A sensor unit, receiver 1,
+        // hears a link from 4.0 s, placed to within `bound`.
+        let run = |bound: u64, tick_first: bool| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            if tick_first {
+                c.tick(0, |_| {});
+            }
+            for seq in 10..40u32 {
+                heard(&mut c, 1, seq, 0, bound, 4_000, &mut got);
+                c.steady(&steady_at(2_400_000, seq as u64 * WINDOW_US, 5_800_000_000), |h| got.push(h));
+            }
+            got.iter().find(|h| h.candidate == Candidate::ControlLinkWithSteadyEmitter).map(|h| (h.confidence_pct, h.at_us))
+        };
+        // 1.6 s apart, within the 3 s that count as together; two seconds of overlap at 6.0 s
+        assert_eq!(run(0, true), Some((20, 6_000 * MS)));
+        assert_eq!(run(1_400 * MS, true), Some((20, 8_800 * MS)));
+        // 1.6 s apart give or take 1.401 s may be more than 3 s apart
+        assert_eq!(run(1_401 * MS, true), Some((10, 9_200 * MS)));
+        // With no tick, watching is known to have begun only at the first input: 2.4 s is
+        // the steady emitter's own first report, so it was not seen to come on air.
+        assert_eq!(run(0, false), None);
     }
 }

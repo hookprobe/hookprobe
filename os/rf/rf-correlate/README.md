@@ -37,7 +37,35 @@ the start, not only once something is on air. A steady emitter that stops and re
 new activity. A steady emitter alone forms no hypothesis here: its detector already
 follows it.
 
-**Limits.** The confidence values and every threshold are placeholders chosen by hand, not
+**More than one receiver, more than one clock.** Every time told to one correlator is on
+one timeline. A firing or a broadcast frame timed by another clock is handed over with
+`Placed`: which receiver heard it, where it lies on that timeline, and how far that may be
+from the truth (`detection_placed`, `broadcast_placed`; the calls without a place mean
+receiver 0, known exactly).
+
+- Two things are said to have overlapped only for the time they surely did, with both
+  bounds against them. A link heard by a sensor unit and a broadcast heard by the node,
+  each known to 2 ms, are paired at 2.5 s where exact times pair them at 2.1 s: the
+  broadcast comes every 400 ms, and each bound counts twice. With the link known to 2 s
+  it is 6.0 s.
+- "No broadcast was heard" gives way to a frame that may have been heard while the link
+  was on air. A frame 100 ms before the link's first window withholds the hypothesis if
+  the two bounds together reach 100 ms.
+- Nothing is dropped as stopped until it surely has.
+- A rule's firings are followed for each receiver apart. Two receivers that hear one link
+  give two activities and two hypotheses, each resting on its own receiver's firings and
+  each stating in `receivers` how many receivers had a matching activity that may have
+  been on air at the same time. Nothing joins them: matching settings are a similarity
+  inside a hypothesis, not a key. Where a pairing asks how many links there are, one link
+  heard twice is counted once. Handed over as one receiver's, the same firings are two
+  transmitters at once, at half the confidence.
+
+**Limits.** A bound is the caller's statement: a clock further off than its bound gives a
+wrong pairing and nothing here can tell. `receivers` is the count when the hypothesis was
+formed; a receiver that reports later is not in it, and the hypothesis is not said again.
+A steady emitter is taken as receiver 0's with its times exact, since no record from a
+sensor unit carries one. Bounds apply at both ends of everything, so a link's own length
+is understated by twice its bound although one clock measured both ends. The confidence values and every threshold are placeholders chosen by hand, not
 calibrated. Only an ExpressLRS detection counts as a control link; an unknown hopper does
 not, because that rule also matches Bluetooth. The caller refers to a broadcasting
 transmitter by its own handle; no identifier or position from a frame enters this crate.
