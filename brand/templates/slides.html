@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HookProbe slide archetypes</title>
+<link rel="stylesheet" href="../dist/tokens.css"><link rel="stylesheet" href="../dist/type.css"><link rel="stylesheet" href="../dist/components.css"><link rel="stylesheet" href="layout.css">
+<style>.slide { width: 1280px; height: 720px; padding: var(--hp-space-64); display: flex; flex-direction: column; gap: var(--hp-space-32); overflow: hidden; background: var(--hp-color-surface-canvas); border-bottom: 1px solid var(--hp-color-border-default); break-after: page; }
+.slide h1 { font: 700 64px/1.05 var(--hp-font-family-sans); letter-spacing: -0.03em; color: var(--hp-color-text-strong); }
+.slide h2 { font: 700 40px/1.15 var(--hp-font-family-sans); letter-spacing: -0.02em; color: var(--hp-color-text-strong); }
+.slide .shot { flex: 1; min-height: 0; aspect-ratio: auto; }
+.metric { font: 700 180px/1 var(--hp-font-family-mono); }
+@page { size: 1280px 720px; margin: 0; }</style>
+</head>
+<body>
+<!-- COMPONENT: slide-title -->
+<section class="slide"><img class="on-dark" src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="360"><img class="on-light" src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" width="360"><div class="stack" style="margin-block:auto"><h1>One device becomes a complete, local SOC.</h1><p class="hp-type-expressive-lead lead">The AI-native security operating system.</p></div><hr class="rule"></section>
+<!-- COMPONENT: slide-claim -->
+<section class="slide"><h2>A consumer router shows nothing about what crosses it.</h2><p class="hp-type-expressive-lead lead prose">HookProbe OS records each flow, names the device behind it and keeps the evidence on site.</p><div class="shot">Real screenshot: the flow table</div></section>
+<!-- COMPONENT: slide-steps -->
+<section class="slide"><h2>Three steps from a packet to an answer.</h2><div class="cols">
+<article class="hp-card stack-8"><h3 class="hp-type-expressive-h5">Observe</h3><p class="quiet">Senzorium records the flows that cross your network and shows how far back it can see.</p></article>
+<article class="hp-card stack-8"><h3 class="hp-type-expressive-h5">Detect</h3><p class="quiet">NAPSE raises an alert. HYDRA adds what is known about the address behind it.</p></article>
+<article class="hp-card stack-8"><h3 class="hp-type-expressive-h5">Respond</h3><p class="quiet">State the outcome you want. AEGIS shows the plan as a diff; you approve it.</p></article>
+</div></section>
+<!-- COMPONENT: slide-metric -->
+<section class="slide"><h2>A release is blocked unless every row passes.</h2><p class="metric strong">33</p><p class="hp-type-expressive-lead lead">rows in the separation matrix: legitimate traffic passes, attacks are caught.</p><p class="quiet">Source: gate 0.7-separation-matrix</p></section>
+<!-- COMPONENT: slide-comparison -->
+<section class="slide"><h2>One system replaces an assembly of parts.</h2><table class="hp-type-expressive-body"><thead><tr class="hp-table-row"><th scope="col">What you need</th><th scope="col">Assembled stack</th><th scope="col">HookProbe OS</th></tr></thead><tbody><tr><td>Consoles</td><td>One per product</td><td>One</td></tr><tr><td>Cloud account</td><td>Often required</td><td>Not required</td></tr><tr><td>Asking a question</td><td>A query language</td><td>Plain words, then a plan to approve</td></tr></tbody></table></section>
+<!-- COMPONENT: slide-close -->
+<section class="slide"><h2>See it on your own network.</h2><p class="hp-type-expressive-lead lead prose">Free for your household and for non-commercial research. A commercial licence for everyone else.</p><div style="margin-top:auto"><img class="on-dark" src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="280"><img class="on-light" src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" width="280"></div></section>
+</body>
+</html>

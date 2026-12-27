@@ -94,5 +94,5 @@ Copy these as they are.
 > HookProbe OS is a security operating system by FORENSICS SRL, owner of the HookProbe brand. It is source-available under the HookProbe Home and Research License 1.0: free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence. HookProbe OS is in pre-release.
 <!-- END GENERATED:descriptions -->
 
-What we learned from Vodafone, IBM Carbon and Atlassian, with sources, is in
+What we learned from IBM Carbon and Atlassian, with sources, is in
 [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).

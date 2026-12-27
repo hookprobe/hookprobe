@@ -4,7 +4,8 @@
 
     tools/brand/lint.py                   check everything; exit 1 on any finding
     tools/brand/lint.py --text FILE...    check only the wording of the given files (any page, deck export or draft)
-    tools/brand/lint.py --update-baseline record a LOWER count of hard-coded colours (it refuses to raise it)
+    tools/brand/lint.py --css FILE...     check the style values of the given files, strictly
+    tools/brand/lint.py --update-baseline record LOWER counts for Mission Control (it refuses to raise one)
 
 Standard library only, no network.
 """
@@ -22,9 +23,10 @@ if HERE not in sys.path:
 
 import build  # noqa: E402
 import colorlab  # noqa: E402
+import styles  # noqa: E402
 import tokens as tk  # noqa: E402
 
-PUBLIC = ("README.md", "DESIGN.md", "brand/*.md", "docs/getting-started/**/*.md")
+PUBLIC = ("README.md", "DESIGN.md", "brand/*.md", "brand/templates/*.html", "docs/getting-started/**/*.md")
 UI = "os/mission-control/src"
 BASELINE = "tools/brand/baseline.json"
 RAW_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])|\b(?:rgb|hsl)a?\(\s*\d")
@@ -141,6 +143,36 @@ def check_logos(root) -> list:
     return out
 
 
+def style_findings(text: str, t, expressive=False) -> list:
+    """[(rule, line, message)]: hard-coded colours (D1), off-scale values (S), symbols used as icons (E1)."""
+    code = blank(text, COMMENT)
+    out = [("D1", code.count("\n", 0, m.start()) + 1, "hard-coded colour. Use var(--hp-...) from the tokens") for m in RAW_COLOUR.finditer(code)]
+    return out + styles.scan(code, styles.scales(t, expressive))
+
+
+def check_templates(root, t) -> list:
+    """Templates get no allowance."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(root, "brand/templates/*"))):
+        rel = os.path.relpath(path, root)
+        out += [f"{r} {rel}:{n}: {m}" for r, n, m in style_findings(read(root, rel), t, expressive=True)]
+    return out
+
+
+def ui_debt(root, t) -> dict:
+    """{rule: {file: count}} for Mission Control."""
+    counts, allowed = {"D1": raw_colours(root)}, styles.scales(t)
+    for dirpath, dirs, files in os.walk(os.path.join(root, UI)):
+        dirs.sort()
+        for f in sorted(files):
+            if f.endswith((".css", ".tsx", ".ts", ".astro")):
+                rel = os.path.relpath(os.path.join(dirpath, f), root)
+                for rule, _, _ in styles.scan(blank(read(root, rel), COMMENT), allowed):
+                    per = counts.setdefault(rule, {})
+                    per[rel] = per.get(rel, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def raw_colours(root) -> dict:
     counts = {}
     for dirpath, dirs, files in os.walk(os.path.join(root, UI)):
@@ -154,26 +186,32 @@ def raw_colours(root) -> dict:
     return counts
 
 
-def check_debt(root, counts=None) -> list:
-    """Per file, so that a clean-up in one file cannot pay for new debt in another."""
-    counts = raw_colours(root) if counts is None else counts
-    base = json.loads(read(root, BASELINE))["rawColours"]
-    return [f"D1 {f}: {n} hard-coded colours, {base.get(f, 0)} allowed. Use var(--hp-...) from the tokens"
-            for f, n in sorted(counts.items()) if n > base.get(f, 0)]
+def check_debt(root, t, counts=None) -> list:
+    """Per rule and file, so that a clean-up in one file cannot pay for new debt in another."""
+    counts = ui_debt(root, t) if counts is None else counts
+    base, out = json.loads(read(root, BASELINE))["debt"], []
+    for rule, files in counts.items():
+        for f, n in sorted(files.items()):
+            allowed = base.get(rule, {}).get(f, 0)
+            if n > allowed:
+                hits = [f"line {ln}: {m}" for r, ln, m in style_findings(read(root, f), t) if r == rule] if os.path.isfile(os.path.join(root, f)) else []
+                out.append(f"{rule} {f}: {n} finding(s), {allowed} allowed. " + "; ".join(hits[:4]) + ("; ..." if len(hits) > 4 else ""))
+    return out
 
 
 def update_baseline(root) -> int:
-    path, now = os.path.join(root, BASELINE), raw_colours(root)
+    t = tk.Tokens(tk.load(root))
+    path, now = os.path.join(root, BASELINE), ui_debt(root, t)
     if os.path.isfile(path):
-        worse = check_debt(root, now)
+        worse = check_debt(root, t, now)
         if worse:
             print("\n".join(worse) + "\nbaseline not changed: a count may only fall")
             return 1
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump({"$comment": "Hard-coded colours left in Mission Control. Lower with tools/brand/lint.py --update-baseline; never raise.",
-                   "rawColours": now}, fh, indent=2)
+        json.dump({"$comment": "Brand debt left in Mission Control, per rule and file. Lower with tools/brand/lint.py --update-baseline; never raise.",
+                   "debt": now}, fh, indent=2)
         fh.write("\n")
-    print(f"baseline: {sum(now.values())} hard-coded colours in {len(now)} files")
+    print("baseline: " + ", ".join(f"{r} {sum(f.values())}" for r, f in now.items()))
     return 0
 
 
@@ -186,19 +224,25 @@ def check(root) -> list:
     errs += check_contrast(t) + check_separation(t) + check_recipes(t)
     for rel in public_files(root):
         errs += check_text(read(root, rel), rules, rel)
-    return errs + check_logos(root) + check_debt(root)
+    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=None, help="repository root (default: found from this file)")
     ap.add_argument("--text", nargs="+", metavar="FILE", help="check only the wording of these files")
-    ap.add_argument("--update-baseline", action="store_true", help="record a lower count of hard-coded colours")
+    ap.add_argument("--css", nargs="+", metavar="FILE", help="check only the style values of these files")
+    ap.add_argument("--update-baseline", action="store_true", help="record lower counts for Mission Control")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root) if a.root else tk.repo_root()
     if a.update_baseline:
         return update_baseline(root)
-    if a.text:
+    if a.css:
+        t, errs = tk.Tokens(tk.load(root)), []
+        for f in a.css:
+            with open(f, encoding="utf-8") as fh:
+                errs += [f"{r} {f}:{n}: {m}" for r, n, m in style_findings(fh.read(), t, expressive=True)]
+    elif a.text:
         rules, errs = json.loads(read(root, "brand/rules.json")), []
         for f in a.text:
             with open(f, encoding="utf-8") as fh:
