@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 123: A device asks for many names that do not exist. Is counting them a usable sign? (2026-12-27)
 
-- **Status:** plan. §1 to §5 were written before any count of this kind; §7 narrows the test, before the set-aside part was read.
+- **Status:** done, **PASS for smart-home devices**, on data already used for other rules (§8). Computers and phones are open. No rule
+  exists yet. §1 to §5 were written before any count of this kind; §7 narrowed the test before the set-aside part was read.
 - **Why:** some malware invents names by the hundred and tries them until one answers (MITRE T1568.002). In our lab (doc 119 §4) a
   client asked for 300 such names, all answered "no such name", and **no rule saw it**. Rule 119 judges how one name looks: it wants
   digits or a high score, and the lab names had only letters.
@@ -88,3 +89,33 @@ That session recounted §6 with its own program and got the same readings. It fo
 7. The smart-home lists hold the wrong-clock frames of doc 122 §6. They can only add a window of their own; the highest reading is 2.
 
 **The test, once:** the 27 smart-home devices from each cut on, limits 20 / 20 / 26, bar 0.01 alerts per device-day by the stricter count.
+
+## 8. The test: PASS
+
+One run on 2026-12-27, 20:02:39 UTC, with plan and tool at `57df15378` (tool SHA-256
+`27fbbc2d050eaee9e37047529e637784ef10f5c4fd18ae79e100e1f286ad1302`), on `unsw2_spent.tsv` (SHA-256 `990e0bb3e6cfc511...`, as in doc 61 §10.5).
+
+| Smart-home devices, set-aside part | Result | Bar |
+|---|---|---|
+| Devices | 27 | |
+| Device-days (hours with a lookup / 24) | 583.9 (918 started days) | |
+| Alerts | **0** | 0.01 per device-day |
+| Highest reading, each window | **4** | limits 20 / 20 / 26 |
+
+- With 0 alerts in 583.9 device-days the true rate is below about 0.005 per device-day (95%).
+- The sealed CTU-13 lists were not opened.
+
+**What this supports:** a report-only rule for smart-home devices: "This device asked for 20 different names that do not exist". The
+limit is five times the highest harmless reading, and the lab attack passes it after 10 seconds. **What it does not support:** a rule for
+computers or phones, a claim how many bots it catches, or a block.
+
+## 9. What a rule would need
+
+1. The count of different registered domains per device, kept as hashes: at most 26 per window. A window starts at the first failed name.
+2. **Only NXDOMAIN from upstream.** Shield answers its blocked names with NXDOMAIN too. A device whose adverts are blocked would raise the
+   alert at once if those counted. `dnslog.rs` already keeps the two apart: `note_nx` is fed by upstream answers only.
+3. The names left out in §3, or a wrong search domain in the network would count.
+4. The operator's yes in the HomePods session.
+
+**To do before computers and phones:** harmless lookups of modern ones. The 14-day test (doc 118) could count the highest reading per
+device and day, as totals only, without a name.
