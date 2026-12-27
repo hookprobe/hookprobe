@@ -25,6 +25,8 @@ rf-evidence = { path = "../rf-evidence" }
 dji-droneid-decoder = { path = "../dji-droneid-decoder" }
 # a moment with its bound
 evidence-time = { path = "../evidence-time" }
+# the published bands, to say where an event lies; a label, read by no rule
+band-plan = { path = "../band-plan" }
 
 [dev-dependencies]
 # the other end, for the tests that run a simulated unit against the node

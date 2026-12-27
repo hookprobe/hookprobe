@@ -8,18 +8,18 @@ use sensor_ingest::{Heartbeat, OpSet, Record, TimeSource};
 
 const KEY: u32 = 0x005E_0A01;
 const WALL: u64 = 1_800_000_000_000_000;
-const WINDOW: u64 = 400_000;
+pub(crate) const WINDOW: u64 = 400_000;
 
 fn cfg() -> Config {
     Config::new(KEY, 64, 100)
 }
 
-fn path<const M: usize>() -> Path<M> {
+pub(crate) fn path<const M: usize>() -> Path<M> {
     Path::new(cfg()).unwrap()
 }
 
 /// A clock set from the network, 4 ms sure.
-fn set(mono_us: u64) -> UnitTime {
+pub(crate) fn set(mono_us: u64) -> UnitTime {
     UnitTime { mono_us, wall_us: Some(WALL + mono_us), uncertainty_us: Some(4_000), source: TimeSource::Sntp }
 }
 
@@ -54,12 +54,12 @@ impl Rng {
 
 /// A hopper on no known plan: a packet every 4 ms from `t0`, on one of twelve channels
 /// 500 kHz apart from 868 MHz. Returns (time, kHz).
-fn hopper(seed: u64, packets: u64, t0: u64) -> Vec<(u64, u32)> {
+pub(crate) fn hopper(seed: u64, packets: u64, t0: u64) -> Vec<(u64, u32)> {
     let mut rng = Rng(seed);
     (0..packets).map(|p| (t0 + p * 4_000, 868_000 + rng.below(12) as u32 * 500)).collect()
 }
 
-fn feed<const M: usize>(p: &mut Path<M>, boot: u32, bursts: &[(u64, u32)], time: impl Fn(u64) -> UnitTime) -> Vec<Event> {
+pub(crate) fn feed<const M: usize>(p: &mut Path<M>, boot: u32, bursts: &[(u64, u32)], time: impl Fn(u64) -> UnitTime) -> Vec<Event> {
     let mut out = Vec::new();
     for &(t, khz) in bursts {
         p.on_accepted(&burst(boot, time(t), khz), |e| out.push(e));
@@ -276,7 +276,7 @@ fn a_window_whose_unit_had_no_clock_gives_a_time_with_no_estimate_and_no_bound()
 }
 
 /// A Message Pack: Basic ID, Location, System, Operator ID.
-fn remote_id_pack() -> Vec<u8> {
+pub(crate) fn remote_id_pack() -> Vec<u8> {
     let header = |t: u8| (t << 4) | 2;
     let mut basic = [0u8; 25];
     basic[0] = header(0);
@@ -316,7 +316,7 @@ fn dji_payload() -> [u8; 91] {
     b
 }
 
-fn message<const M: usize>(p: &mut Path<M>, protocol: u8, bytes: &[u8]) -> Option<Broadcast> {
+pub(crate) fn message<const M: usize>(p: &mut Path<M>, protocol: u8, bytes: &[u8]) -> Option<Broadcast> {
     let mut out = None;
     let body = Body::Observation(observation(Detail::Message { protocol, bytes }, 2_437_000));
     p.on_accepted(&taken(3, set(7_000_000), body), |e| match e {
