@@ -3,8 +3,8 @@
 
 - **Status:** done, **PASS for smart-home devices**, on data already used for other rules (§8). Computers and phones are open. No rule
   exists yet. §1 to §5 were written before any count of this kind; §7 narrowed the test before the set-aside part was read.
-- **Order of the commits:** the commit ids here refer to the branch `agent/neuro-failed-names`, which is kept. It shows the plan before the
-  count and the limits before the test, however main holds this work.
+- **Order of the commits:** the commit ids here can be read on GitHub in `refs/pull/3072/head` (`2f5a73392` to `63338781f`). They show the plan
+  before the count and the limits before the test, however main holds this work.
 - **Why:** some malware invents names by the hundred and tries them until one answers (MITRE T1568.002). In our lab (doc 119 §4) a
   client asked for 300 such names, all answered "no such name", and **no rule saw it**. Rule 119 judges how one name looks: it wants
   digits or a high score, and the lab names had only letters.
