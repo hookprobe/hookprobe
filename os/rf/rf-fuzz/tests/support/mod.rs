@@ -497,6 +497,19 @@ fn sensor_seeds(out: &mut Vec<Seed>) {
     let longer = resized(&unit.floor(500_000, -10_400, 900), entries + 5);
     let again = unit.floor(600_000, -9_000, 1_000);
     add(out, T, "floor".into(), &through(0, &[good, none, over, reserved, short, longer, again]));
+    // a span that stays on air: one that is taken; then ones no table takes: on air for
+    // more than all of its window, with a flag that has no meaning, with a period as long
+    // as the window, a byte short and a byte long; then one whose time on air was not
+    // measured, which is taken
+    let mut unit = SensorUnit::new(0);
+    let good = unit.span(0, 5_801_000, Some(1_000), 0, None);
+    let over = with(unit.span(400_000, 5_801_000, Some(1_000), 0, None), entries + 2, &1_001u16.to_le_bytes());
+    let flag = with(unit.span(800_000, 5_801_000, Some(1_000), 0, None), entries + 4, &[2]);
+    let period = with(unit.span(1_200_000, 5_801_000, Some(500), 500, Some(800)), entries + 8, &400_000u32.to_le_bytes());
+    let short = resized(&unit.span(1_600_000, 5_801_000, Some(1_000), 0, None), entries + 11);
+    let longer = resized(&unit.span(2_000_000, 5_801_000, Some(1_000), 0, None), entries + 13);
+    let unmeasured = unit.span(2_400_000, 5_801_000, None, 0, None);
+    add(out, T, "span".into(), &through(0, &[good, over, flag, period, short, longer, unmeasured]));
 }
 
 impl SensorUnit {
@@ -528,6 +541,21 @@ impl SensorUnit {
             value_cdb: floor_cdb,
             unit: sensor_ingest::Unit::CentiDbfs,
             detail: sensor_ingest::Detail::Floor { covered_pm },
+        }))
+    }
+    /// A span 6 MHz wide on `khz`, 15 dB over the floor, as measured over the 400 ms
+    /// from `t_us` of the unit's clock.
+    pub fn span(&mut self, t_us: u64, khz: u32, on_air_pm: Option<u16>, starts: u16, period_us: Option<u32>) -> Vec<u8> {
+        self.at_us = Some(t_us);
+        self.record(sensor_ingest::Body::Observation(sensor_ingest::Observation {
+            gain: 1,
+            uncertainty_cdb: 200,
+            centre_khz: khz,
+            width_khz: 6_000,
+            window_us: 400_000,
+            value_cdb: -6_150,
+            unit: sensor_ingest::Unit::CentiDbfs,
+            detail: sensor_ingest::Detail::Span { above_floor_cdb: 1_500, on_air_pm, clipped: false, starts, period_us },
         }))
     }
     /// One record with a list of bursts: each one millisecond of energy, `(start, kHz)`
@@ -657,6 +685,22 @@ fn detect_seeds(out: &mut Vec<Seed>) {
     floor.extend((7..11u64).map(|i| unit.floor(i * 100_000, -10_400, 1_000)));
     floor.push(unit.floor(300_000, -8_000, 1_000));
     add(out, T, "floor".into(), &then_end(&floor));
+    // What stays on air, in windows of 400 ms. A carrier: seen, then on air all of five
+    // windows. Beside it from the second window something that is on half the time with a
+    // period of 800 µs. The carrier's seventh window never comes; its eighth does. Last, a
+    // span of a window long passed.
+    let mut unit = SensorUnit::new(0);
+    let mut spans = Vec::new();
+    for k in 0..6u64 {
+        spans.push(unit.span(k * 400_000, 5_801_000, (k > 0).then_some(1_000), 0, None));
+        if k >= 1 {
+            let measured = k > 1;
+            spans.push(unit.span(k * 400_000, 5_820_000, measured.then_some(500), if measured { 500 } else { 0 }, measured.then_some(800)));
+        }
+    }
+    spans.push(unit.span(7 * 400_000, 5_801_000, Some(1_000), 0, None));
+    spans.push(unit.span(2 * 400_000, 5_801_000, Some(1_000), 0, None));
+    add(out, T, "stays-on-air".into(), &then_end(&spans));
     // one list over three windows, and a list that begins inside a window already ended
     let mut unit = SensorUnit::new(0);
     let over = vec![

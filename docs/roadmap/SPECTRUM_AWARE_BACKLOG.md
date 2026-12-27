@@ -39,12 +39,13 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 | B-1 | Receiver bench, architectures A and B | Phase 0 sign-off; evaluation boards | The seven measurements in the RF document, with setups | — | — | Bench record | after sign-off |
 | B-2 | Unit firmware skeleton (bare-metal Rust, shared `htp-noise`) | ADR draft 0091 | Handshake and record sealing on the chosen core; code and stack size recorded | Host tests | Emulated core (first result exists: see the RF document) | Evaluation board | after 0091 |
 | B-3 | Bitstream and firmware signing with recovery image | Key decision | Tampered image refused; recovery image boots; rollback refused | Verifier tests | Simulation | Evaluation board | after B-2 |
+| B-4 | Trial: heqk itself on the unit's own processor (owner's decision 2026-12-27; ADR draft 0091 D4a) | The board chosen; the architecture work in `os/kernel` (a third architecture if the board's cores are 32-bit Arm), which is the kernel owner's | heqk starts on the board's processor without another operating system, completes the `htp-noise` handshake with a node over the board's Ethernet, and sends one record `sensor-ingest` takes; image size, memory and handshake time recorded. A stated result that ends the trial either way | `os/rf` unit-side crates build for `armv7a-none-eabi` (done, build only) | Emulated board, if one models it | The board | kernel owner |
 | H-1 | Rev A schematic edits U1 to U5 | Operator; hardware lead | `validate.py` and `allocation_check.py` still pass | Design checks | — | Gate H4 | after approval |
 
 ### 2.1 Use cases beyond drones (added 2026-12-27, proposal)
 
 From [`PERIMETER_USE_CASE_MATRIX.md`](PERIMETER_USE_CASE_MATRIX.md), whose row numbers (V, H, B, A) are given
-under "Serves". None is started. Each obeys that document's section 1: receive-only, broadcasts of position
+under "Serves". U-1 is built and host-tested (`os/rf/band-plan`, 2026-12-27). Of U-2 the part a host can do exists: the narrow set-up of `steady-detector` on made-up spectra; its thresholds wait for recordings. None of the others is started. Each obeys that document's section 1: receive-only, broadcasts of position
 only, no identifier of somebody else's device kept, and the fixed wording for a raised noise floor.
 
 | ID | Item | Depends on | Acceptance (measurable) | V1 | V2 | V3 | Start |

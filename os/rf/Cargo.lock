@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "band-plan"
+version = "0.0.26"
+
+[[package]]
 name = "burst-extract"
 version = "0.0.26"
 dependencies = [
@@ -154,6 +158,7 @@ dependencies = [
  "sensor-ingest",
  "sensor-unit",
  "spectrum-ingest",
+ "steady-detector",
 ]
 
 [[package]]
@@ -191,3 +196,6 @@ dependencies = [
 [[package]]
 name = "steady-detector"
 version = "0.0.26"
+dependencies = [
+ "band-plan",
+]
