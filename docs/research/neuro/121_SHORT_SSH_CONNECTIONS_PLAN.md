@@ -6,6 +6,11 @@
   backup jobs. heqk sees a connection's length and size, never whether the login failed.
 - **Permission (operator, 2026-12-27):** use for security rules only, never training; only totals leave the machine; all
   of it deleted by 2027-01-31 at the latest, the login records as soon as this work is done.
+- **Login records in detail:** `lastb_full.txt` and `auth.log.snapshot` are used by nobody and can go now.
+  `btmp_failures.tsv` (addresses and times, no names) is needed once more for the test in §3, so it stays until that
+  test or 2027-01-31, whichever comes first.
+- **Changed before any read** after a review by the intel-data session: the login records, figures per source, own
+  addresses, the check for lost records, and the order in which "short" is fixed.
 
 ## 1. Questions
 
@@ -35,14 +40,25 @@
 
 - A guessing source is an address with 5 or more failed logins from 1 to 14 December.
 - Reported: number of sources and connections; for duration, bytes each way and packets, the 5th, 50th, 95th and 99th
-  percentile; connections per source in the busiest day; how many sources reach rule 124's limits by connections.
+  percentile, once **per connection** and once **per source** (over each source's median), because one busy source can
+  decide the first; connections per source in the busiest day; how many sources reach rule 124's limits by connections.
+- **Our own side:** a person who mistypes or a script with an old key can fail 5 times too. Such an address should be
+  taken out if it also signed in. The ground truth file has no column for successful logins, and we do not open the
+  login log for it. So this stays a limit: a guessing source may be one of ours.
+- **Lost records:** the share of the failures from 1 to 14 December for which a port 22 connection of the same address
+  is recorded within 300 seconds before or after.
 - Connections to port 22 from all other addresses are counted, but they are **not** called harmless: nobody has labelled
   them.
 - If fewer than 5 guessing sources or fewer than 100 connections are found, the answer is "too few" and no limit is set.
-- Known weakness: the server's flow recorder can drop or shorten records when busy, so counts may be too low.
+- The reader stops on anything it does not know and never skips. Its row count must equal the known 2,760,035 within the
+  few records that arrived between the listing and the export; a difference is reported.
 
 ## 5. What would lead to a proposal
 
-A limit on short connections per source and day is proposed only if the lab's real sign-ins, copies and backup job
-fall outside "short" while at least 90% of the guessing connections fall inside. Report only, never block. Otherwise we
-write that heqk cannot tell them apart, and rule 124 stays as it is.
+"Short" is chosen on the development part and the lab, committed as numbers, and only then tried once on the set-aside
+part.
+
+A limit on short connections per source and day is proposed only if the lab's real sign-ins, copies and backup job fall
+outside "short" while at least 90% of the guessing connections **and** at least 90% of the guessing sources (by their
+median) fall inside. Report only, never block. Otherwise we write that heqk cannot tell them apart, and rule 124 stays as
+it is.
