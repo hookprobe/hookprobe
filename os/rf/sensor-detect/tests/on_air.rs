@@ -460,3 +460,130 @@ fn a_span_at_full_scale_is_passed_on_and_fires_nothing() {
     assert_eq!(spans, [(1, true), (2, true), (3, true), (4, true), (5, true)]);
     assert_eq!(events.len(), 5);
 }
+
+// ---- to the stage after this one
+
+const EPOCH: u64 = 1_800_000_000_000_000;
+
+/// An ExpressLRS link's firing on the window that began `seq` windows after [`EPOCH`],
+/// as the node's own pipeline reports one: a stand-in transmitter on the published
+/// channel plan, through the real detector.
+fn link(seq: u32) -> sensor_detect::Detection {
+    use elrs_detector::{sim, Burst, DOMAINS};
+    let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
+    let t0 = seq as u64 * WINDOW_US;
+    let bursts: Vec<Burst> = (0..100u64).map(|n| Burst { t_us: t0 + n * 4_000, freq_hz: dom.channel_hz(sim::hop_channel(0xABCD, n / 4, dom.channels)) }).collect();
+    let found = hop_detector::classify(&bursts, &elrs_detector::Config::default(), &hop_detector::Config::default()).expect("a detection");
+    let evidence = rf_evidence::from_classification(&found, rf_evidence::Provenance { sensor_id: 7, rx_time_us: t0, time_uncertainty_us: 0 });
+    assert_eq!(evidence.source, rf_evidence::Source::ElrsSignature);
+    let group = spectrum_ingest::Group { bursts: 100, interval_us: 0, fill_pct: 100, low_hz: 0, high_hz: 0 };
+    sensor_detect::Detection { window: sensor_detect::WindowRef { seq, start_us: t0, length_us: WINDOW_US as u32 }, group, evidence }
+}
+
+/// Where a firing of the path lies in common time, for the stage after it. `None` if
+/// the unit's clock was not set: such a firing cannot be placed.
+fn placed(receiver: u8, s: &sensor_detect::StaysOnAir) -> Option<rf_correlate::SteadyPlaced> {
+    let bounded = |stamp: &sensor_detect::Stamp| stamp.wall_us.filter(|_| stamp.uncertainty_us != sensor_detect::UNBOUNDED).map(|wall| (wall, stamp.uncertainty_us));
+    let ((first_seen_us, first_bound_us), (at_us, bound_us)) = (bounded(&s.first_seen)?, bounded(&s.stamp)?);
+    // whole since the latest moment that statement can mean
+    let whole_since_us = s.whole_since.interval().map(|i| i.latest_us);
+    Some(rf_correlate::SteadyPlaced { receiver, clock_run: s.boot, first_seen_us, first_bound_us, at_us, bound_us, whole_since_us })
+}
+
+/// The node hears a link from 2.0 s on with its own receiver. A sensor unit, receiver 1,
+/// measures the scene; what its path fires goes to the correlator with the link's
+/// firings, window by window. `stated` may put another statement in place of the path's.
+fn beside_a_link(o: &Outcome, stated: impl Fn(rf_correlate::SteadyPlaced) -> rf_correlate::SteadyPlaced) -> Vec<rf_correlate::Hypothesis> {
+    use rf_correlate::{Correlator, Placed};
+    let mut c = Correlator::<8>::new(rf_correlate::Config::default()).unwrap();
+    let mut got = Vec::new();
+    c.tick(EPOCH, |_| {});
+    for seq in 0..20u32 {
+        let start = seq as u64 * WINDOW_US;
+        if seq >= 5 {
+            c.detection_placed(&link(seq), Placed { receiver: 0, at_us: EPOCH + start, bound_us: 0 }, |h| got.push(h));
+        }
+        for e in &o.events {
+            let Event::Steady(s) = e else { continue };
+            if s.boot == 1 && s.stamp.mono_us == start {
+                c.steady_placed(&s.detection, stated(placed(1, s).expect("a unit whose clock is set")), |h| got.push(h));
+            }
+        }
+    }
+    got
+}
+
+fn pairings(got: &[rf_correlate::Hypothesis]) -> Vec<(u8, u64)> {
+    got.iter().filter(|h| h.candidate == rf_correlate::Candidate::ControlLinkWithSteadyEmitter).map(|h| (h.confidence_pct, h.at_us - EPOCH)).collect()
+}
+
+/// The windows the node fired the steady rule on, each with the window the span was
+/// first seen in and the moment what is known is whole since, on the unit's clock.
+fn stays(o: &Outcome) -> Vec<(u64, u64, u64)> {
+    o.events.iter().filter_map(|e| if let Event::Steady(s) = e { Some((s.stamp.mono_us / WINDOW_US, s.first_seen.mono_us / WINDOW_US, s.whole_since.mono_us)) } else { None }).collect()
+}
+
+#[test]
+fn a_span_a_unit_saw_come_on_air_reaches_the_stage_after_this_one_and_one_it_did_not_see_is_not_paired() {
+    let from_2s = |window: u64| if window >= 5 { vec![CARRIER] } else { Vec::new() };
+    let scene = Scene { windows: 20, emitters: &from_2s, ..Scene::usual() };
+
+    // A carrier that comes on air at 2.0 s, with the link. The unit's first record was
+    // made at 1 ms and none was lost since.
+    let o = play(&scene);
+    // (the window it comes on air in is not yet a steady one: the rule fires on the fourth)
+    assert_eq!(stays(&o), (8..20).map(|w| (w, 5, 1_000)).collect::<Vec<_>>());
+    let got = beside_a_link(&o, |p| p);
+    assert_eq!(pairings(&got), [(20, 4_400_000)]);
+    let h = got.iter().find(|h| h.steady.is_some()).unwrap();
+    let s = h.steady.unwrap();
+    // It rests on the unit's times in common time, each with its bound: the first
+    // sighting 1.2 s back from the record it was told with, the last on that record.
+    assert_eq!((s.receiver, s.first_seen_us - EPOCH, s.first_bound_us, s.last_seen_us - EPOCH, s.last_bound_us, s.sightings), (1, 2_000_000, 4_000 + 121 + 64, 4_400_000, 4_000 + 64, 4));
+    assert_eq!((h.emitter.receiver, h.receivers), (0, 1));
+    assert!(!h.may_open_alert() && !h.establishes_identity());
+
+    // The same carrier, on air before the unit started: followed, fired on, never paired.
+    let always = |_: u64| vec![CARRIER];
+    let o = play(&Scene { emitters: &always, ..scene });
+    assert_eq!(stays(&o)[0], (3, 0, 1_000));
+    assert_eq!(pairings(&beside_a_link(&o, |p| p)), []);
+
+    // On air all along, and its record of the window at 2.4 s is lost. The node counts
+    // from one again at 2.8 s, which looks like something that came on air then, beside
+    // a link that began at 2.0 s. The path says what is known is whole only since 2.8 s.
+    let lost = |window: u64, _: u64| window == 6;
+    let o = play(&Scene { emitters: &always, lost: &lost, ..scene });
+    assert_eq!(stays(&o).iter().find(|s| s.0 > 6), Some(&(9, 7, 7 * WINDOW_US)));
+    assert_eq!(pairings(&beside_a_link(&o, |p| p)), []);
+    // (and that statement is all that stands between this and a pairing)
+    let whole_all_along = |p: rf_correlate::SteadyPlaced| rf_correlate::SteadyPlaced { whole_since_us: Some(EPOCH), ..p };
+    assert_eq!(pairings(&beside_a_link(&o, whole_all_along)), [(20, 5_200_000)]);
+
+    // The carrier comes on air at 2.0 s, and a record of something else is lost.
+    let both = |window: u64| if window >= 5 { vec![CARRIER, KEEPS_A_PERIOD] } else { vec![KEEPS_A_PERIOD] };
+    let other_lost_at = |at: u64| {
+        let lost = move |window: u64, mhz: u64| window == at && mhz >= 5_797;
+        let o = play(&Scene { emitters: &both, lost: &lost, ..scene });
+        (stays(&o)[0], pairings(&beside_a_link(&o, |p| p)))
+    };
+    // Lost at 0 s, long before: whole since the next record, and the carrier is paired.
+    assert_eq!(other_lost_at(0), ((8, 5, WINDOW_US), vec![(20, 4_400_000)]));
+    // Lost at 1.6 s: the record lost may have been the carrier's own first, for all the
+    // node can tell. (The first record after it was a heartbeat the unit made at 2.4 s.)
+    assert_eq!(other_lost_at(4), ((8, 5, 6 * WINDOW_US), vec![]));
+}
+
+#[test]
+fn a_unit_that_restarts_has_not_seen_what_is_on_air_come_on_air() {
+    let o = play(&Scene { restart_before: Some(6), ..Scene::usual() });
+    let second: Vec<_> = o.events.iter().filter_map(|e| if let Event::Steady(s) = e { Some(s) } else { None }).filter(|s| s.boot == 2).collect();
+    assert!(!second.is_empty());
+    for s in second {
+        // first seen in the new boot's first window, which began before its first record was made
+        assert_eq!((s.first_seen.mono_us, s.whole_since.mono_us), (0, 1_000));
+        let p = placed(1, s).unwrap();
+        assert!(p.first_seen_us < p.whole_since_us.unwrap());
+        assert_eq!(p.clock_run, 2);
+    }
+}
