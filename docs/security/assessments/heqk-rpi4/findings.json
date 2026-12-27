@@ -57,7 +57,7 @@
       "regression_test": "QEMU: two kernels with different measurements derive different seal keys; a blob sealed by one fails to unseal under the other.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Waiting for the operator (HBoot change, with F-13)"
+      "status": "Operator agreed 2026-12-27 to plan it (with F-13): ADR and migration plan first, no code yet; see design-proposals.md"
     },
     {
       "id": "HQ-RPI4-F03",
@@ -169,7 +169,7 @@
       "regression_test": "mcauth unit test: global budget exhausted by other sources, owner token still accepted; wrong tokens still throttled.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Waiting for the operator's choice of fix; live reproduction needs about 12 stations, so it belongs to the many-clients session planned for January 2027",
+      "status": "Operator chose the fix 2026-12-27: verify the key before applying the global limit; see design-proposals.md. Waiting for the operator's go in the kernel session",
       "impact_note": "Mission Control traffic from Wi-Fi passes client4's lease binding (source IP must be the sending MAC's lease), so the 60 failures need about 12 leased sources (about 12 associated stations or MACs). One Pi 4 radio cannot reproduce it live; the host test stands.",
       "metal_verification": "AC-8: NOT TESTED by design (single association, lease binding)"
     },
@@ -197,7 +197,7 @@
       "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Policy question for the operator (which crash kinds get reboot backoff); no code until the policy is stated"
+      "status": "Policy proposed in design-proposals.md (backoff after three quick crashes); waiting for the operator"
     },
     {
       "id": "HQ-RPI4-F08",
@@ -226,7 +226,7 @@
       "regression_test": "Host test: two consecutive ISNs from the node's generator do not let the model above recover the state (candidate set empty or astronomically large).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "No hook in smoltcp 0.13.1 (Rand is crate-private, seeded only at construction): needs a patched dependency or an outside rewrite layer; put to the operator"
+      "status": "Risk accepted by the operator 2026-12-27; revisit when smoltcp offers a hook"
     },
     {
       "id": "HQ-RPI4-F09",
@@ -352,7 +352,7 @@
       "repro": "Source review only: read ak_derive.rs provision_and_derive() for the blank-OTP branch and attest_keys.rs for where the software AK comes from. No key extraction is needed or done.",
       "remediation": "Verifiers (enrollment responder, Mission Control attestation view, control plane) treat ak_hw_bound=0 or the known software AK public key as 'not attested' and never pin it. Preferably stop embedding a shared private key: on blank OTP, sign with a per-boot random key and label it unattested, so a third party cannot forge quotes offline. Show 'attestation: none (OTP not provisioned)' in the UI.",
       "regression_test": "A verifier test that a quote under the software AK public key is classified unattested; a host test that no HBoot build without otp-provision embeds a private AK.",
-      "status": "Accepted as Low by the kernel session; HBoot change, waits for the operator with F-02"
+      "status": "Accepted as Low; planned with F-02 (operator, 2026-12-27)"
     },
     {
       "id": "HQ-RPI4-F14",
@@ -437,7 +437,8 @@
       "id": "HQ-RPI4-D01",
       "title": "MAC-keyed quarantine is evadable by changing MAC",
       "detail": "devpolicy is keyed on MAC and unlisted MACs get the full policy (os/kernel/kernel/src/devpolicy.rs:10), so a quarantined device that changes its MAC (wired, or Wi-Fi with the network key) gets a fresh lease with full access. Possible control: an owner option that starts new devices as lan_only or quarantine until approved (allowlist mode).",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Operator chose an opt-in setting 2026-12-27; see design-proposals.md. Waiting for the operator's go in the kernel session"
     }
   ],
   "informational": [
