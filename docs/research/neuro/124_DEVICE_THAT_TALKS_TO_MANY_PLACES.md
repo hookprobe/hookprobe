@@ -22,7 +22,7 @@ their own line and published totals (§4.1 and table A2, read on 2026-12-27):
 
 Computed from this, not stated by them: **at least 100 and 17 different addresses in a mean hour, at least 2,400 and 412 in a mean 24 hours.**
 (An address can count in several hours, so the true means are higher.) It is one node; malware may behave otherwise.
-A larger study ([Huang and others, 2024](https://arxiv.org/pdf/2404.10610)) confirms the kind of traffic; we did not find a figure per device in it.
+A larger study ([Huang and others, 2024](https://arxiv.org/pdf/2404.10610)) confirms the kind of traffic; a figure per device can be computed from its §3.1 and table 2 ([doc 126](126_UPLOAD_OF_A_RELAY_PLAN.md) §1; an earlier version of this line said there was none).
 
 ## 2. Data
 
