@@ -69,7 +69,7 @@ in a bench build only.
 | Attack | Noticed by | Verdict |
 |---|---|---|
 | Port scan, 1,000 ports fast; 200 ports by full connection | 113 (and 301) | seen |
-| Port scan, one port every 12 s, 45 ports | only 2 (it touched telnet) | **missed as a scan** |
+| Port scan, one port every 12 s, cut off after 40 ports, 39 of them closed | only 2 (it touched telnet) | one port short of rule 113's slow tier (§4.1) |
 | One port on many outside addresses, fast and slow | 133, 150 | seen |
 | SSH guessing, 200 passwords fast | 124 | seen |
 | SSH guessing, about 21 tries in 9 minutes | none | missed, below rule 124's 30 in half an hour |
@@ -104,6 +104,25 @@ removed the true router's own answer; with that frame back, rule 127 fires.
 These are smart-home devices. Computers, phones and media servers were not in this count; some media servers do use outside
 names with inside addresses.
 
+### 4.1 Correction: the slow port scan (2026-12-27)
+
+An earlier version of the table said "45 ports, missed as a scan". That was wrong. Our time limit had stopped nmap after 40 ports; port 22 was open and 39 were closed. Rule 113 has a slow tier that reports
+40 **closed** ports in 30 minutes, so the scan ended one port short of it.
+
+Made-up scans replayed through the kernel (`tools/neuro-research/lab/slow_ports.py`), the same on the direct and on the router's path:
+
+| Scan of one inside device | Rule 113 |
+|---|---|
+| 45 or 40 closed ports, one every 12 s | alert |
+| 39 closed ports, one every 12 s | quiet |
+| 60 closed ports, one every 29 s | alert |
+| 60 closed ports, one every 60 s | quiet: only 30 fall into 30 minutes |
+| **200 ports, one every 12 s, the target answers nothing** | **quiet** |
+| **200 ports, 50 a second, the target answers nothing** | **quiet** |
+
+The last two are the real gap. Rule 113 counts only ports that were answered (ADR 0049 D3), so that forged or stray packets cannot make someone look like a scanner. A computer whose firewall drops packets
+silently hides the scan of itself. Rules 133 and 150 do not help: they count addresses, not ports.
+
 ## 5. How to close the gaps
 
 Order by use for the owner and by effort. All are "see and tell", none blocks unless stated.
@@ -119,10 +138,22 @@ Order by use for the owner and by effort. All are "see and tell", none blocks un
 | 7 | Small thefts: a device that sends unusually much to a place it never used | a fixed limit cannot separate this from a photo backup | measured in [doc 122](122_UPLOADS_TO_NEW_PLACES.md): 1 MB or more to a new name is rare on smart-home devices (2 alerts in 1,053 device-days), but not on smart TVs (12 in 23 days, [doc 125](125_SMART_TVS_AND_THE_THREE_NEW_RULES.md)); no rule yet, computers and phones open | Neuro, then HomePods |
 | 8 | Check that a station claiming the router's **own** address raises rule 127 on the real device | the rule compares with an earlier claim, and we did not find where the router's own address is entered | open question | HomePods |
 | 9 | Report a smart-home device that asks for 20 different names that do not exist | malware that invents names; missed in our lab | [doc 123](123_MANY_NAMES_THAT_DO_NOT_EXIST.md): 0 alerts in 584 device-days, and on three smart TVs 0 in 33, just enough days ([doc 125](125_SMART_TVS_AND_THE_THREE_NEW_RULES.md)); blind where lookups are encrypted; computers and phones open | HomePods, with the operator's yes |
-| 10 | Report a smart-home device that talks to 48 different places in a day | a TV box or app that rents out the line (Kimwolf); rules 133 and 150 skip places that answer | [doc 124](124_DEVICE_THAT_TALKS_TO_MANY_PLACES.md): 0 alerts in 770 device-days; **not for smart TVs**: a normal TV talks to as many places as a relay ([doc 125](125_SMART_TVS_AND_THE_THREE_NEW_RULES.md)); no real relay measured | HomePods, with the operator's yes |
+| 10 | Report a smart-home device that talks to 48 different places in a day | a TV box or app that rents out the line (Kimwolf); rules 133 and 150 skip places that answer | [doc 124](124_DEVICE_THAT_TALKS_TO_MANY_PLACES.md): 0 alerts in 770 device-days; **not for smart TVs**: a normal TV talks to as many places as a relay ([doc 125](125_SMART_TVS_AND_THE_THREE_NEW_RULES.md)) and uploads as much as many of them ([doc 126](126_UPLOAD_OF_A_RELAY_PLAN.md)); no real relay measured | HomePods, with the operator's yes |
+| 11 | Report a device that tries many different ports of one inside device that answers none of them | a scan of a firewalled computer raises nothing, however fast (§4.1) | not measured yet | Neuro |
 
 For the owner today: use WPA3, not the mixed mode, where all devices allow it (`security=wpa3` exists). Update every OpenSSH on
 Alpine, OpenWrt or Buildroot to a fixed package.
+
+### 5.1 A fixed test for the four points under way (2026-12-27)
+
+HomePods reports that the operator approved four event-only points in their session: rule 127 for the device's own addresses, rule 117 with ports 23, 2323 and 5555, rule 118 for IPv6, and a new rule 151
+for public names answered with inside addresses (rows 1, 2, 4 and 8). They are written there and not on main yet.
+
+`tools/neuro-research/lab/gap_cases.py` holds 19 made-up cases, 11 attacks and 8 harmless look-alikes, with the expected answer of each fixed before the new code was seen. Replayed through the kernel's own code in
+QEMU **without** the four points: **0 of 11 attacks seen, 8 of 8 look-alikes quiet.** With ports that rule 117 watched before (22, 445, 3389) in place of the new ones, it fires at 6 inside devices and not at
+5, so the cases for it are sound. The other three rules' cases are proven only by a kernel that has them.
+
+"Quiet" speaks for the rule under test: 20 tries of one port at an even pace raise rule 116, as before.
 
 ## 6. What we should say openly
 
