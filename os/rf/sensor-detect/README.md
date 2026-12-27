@@ -16,6 +16,9 @@ record taken ─┬ burst or list → window of bursts → burst-sorter → dete
               └ noise floor ─────────────────────────────────────────────→ Floor
                                                                              │
                              reception::Watch: outside its range for longer than a set time?
+
+one path and one watch a sensor ──→ compare::Compare: what did each other sensor have for
+                                    the stretch of time in which this one's rule fired?
 ```
 
 It is not a backlog item of its own. It is the part of I-1 ("sensor-ingest service against a
@@ -305,6 +308,84 @@ early and never of a floor that was inside.
 level, which is absolute. The fact said in the first boot stands, is not said twice, and
 is restored in the second with no length stated.
 
+## Several sensors
+
+A path is one sensor's. `compare::Compare` is given the reports of every sensor of a site
+and, for each firing, says what each other sensor has for the same stretch of time. It
+answers one question a single sensor cannot: was this heard in one place or in several,
+and where it was not heard, was anyone there to hear it.
+
+For each other sensor the answer is one of nine:
+
+| Answer | Meaning |
+|---|---|
+| `Heard` | It fired the same rule, with a packet interval within the set tolerance, in a band that meets this one, in a window that may have shared time. `surely` says the two windows shared time whatever the two clocks' errors within their bounds |
+| `NothingMatching` | It was there for the whole stretch, all it had arrived, and it fired nothing that matches |
+| `ReceptionDegraded` | Its noise floor in a band that meets this one was outside its range then |
+| `RecordsMissing` | A record of its from around then did not arrive, or it said it dropped observations, or it had not yet said it held nothing back |
+| `NotReceiving` | Nothing came from it around then: silent, restarting, or never heard from |
+| `NotCovered` | It does not receive the band |
+| `NoCommonTime` | Its clock, or this sensor's, was not set, so nothing can be laid side by side |
+| `NotKept` | What it said of that stretch is no longer held here |
+
+and `Itself`. Only `NothingMatching` is a sensor that listened and did not hear, and every
+doubt goes the other way: a record lost, a unit behind, a clock unset, something forgotten
+here, each turns "did not hear" into "its silence says nothing", never the reverse.
+
+**How "was there for the whole stretch" is known.** From record numbers and heartbeats, not
+from the absence of bursts. One run of consecutive record numbers of one boot has to have
+begun for sure before the stretch, and in it the unit has to have said, for sure after the
+stretch, that it holds no observation back. Before and after are meant with both clocks'
+bounds and the oscillator's drift over the window.
+
+**When.** A firing is compared once the latest moment its window can have ended is a set
+time in the past, by the clock the caller hands to `tick`, so that the other sensors'
+records have had that long to arrive. Nothing is kept on the heap: `W` windows a sensor,
+four firings a window, four stretches of degraded reception and of dropped observations
+a sensor. What has to make room is compared early, and counted.
+
+**What a test shows** (`tests/compare.rs`). Three sensors, each through the node's table,
+its own path and its own watch. The records are written by hand from a stand-in link: a
+1 ms packet every 4 ms on one of twelve channels for three seconds, in lists of sixteen
+bursts, heartbeats every 250 ms. The three units were switched on at different moments, so
+their windows do not line up. Sensors 0 and 1 hear the link; sensor 2 hears nothing.
+
+Each of sensor 0's eight firings and sensor 1's nine finds the other with a sure match, and
+sensor 2 as `NothingMatching`, a second after its window ended and not before.
+
+What sensor 2 has for sensor 0's eight windows, when something is the matter with it:
+
+| Sensor 2 | For windows 1 to 8 |
+|---|---|
+| does not receive the band | `NotCovered` × 8 |
+| never sent a record | `NotReceiving` × 8 |
+| off from 1.5 s, started again at 3.0 s | `RecordsMissing`, `NotReceiving` × 3, `RecordsMissing` × 2, `NothingMatching` × 2 |
+| noise floor 14 dB up from 0.5 s to 2.5 s | `ReceptionDegraded` × 4, `NothingMatching` × 4 |
+| one heartbeat lost, the one written at 2.0 s | `NothingMatching`, `RecordsMissing` × 3, `NothingMatching` × 4 |
+| says from 2.5 s that it dropped seven observations | `NothingMatching`, `RecordsMissing` × 3, `NothingMatching` × 4 |
+| says from 1 s to 3 s that it holds five back | `RecordsMissing` × 2, `NothingMatching` × 6 |
+
+One lost heartbeat costs three windows: heartbeats are 250 ms apart and a window is
+400 ms, and a window counts as listened to only with an idle heartbeat after its end in the
+same run of record numbers.
+
+Clocks, sensor 1's against the scene's:
+
+| Its clock | What sensor 0's firings find |
+|---|---|
+| never set | `NoCommonTime` × 8 (and sensor 1's firings find it for both others) |
+| 150 ms off, says "within 200 ms" | a sure match × 8; one of sensor 1's nine, at an end of the link, only "may have" |
+| 390 ms off, says "within 400 ms" | a match × 8, none sure: a window is 400 ms |
+| **2 s off, says "within 2 ms"** | `NotReceiving` × 2, `RecordsMissing`, `NothingMatching`, then a sure match × 4 with firings made 2 s earlier |
+
+The last row is the limit the whole comparison rests on, and it is pinned as a test so it
+cannot be forgotten: a bound is the unit's own statement, and nothing here can tell a
+clock that is further off than it says.
+
+A second link at the same time with a packet every 5 ms is not a match: both sensors find
+`NothingMatching` in the other, which is why the answer is not called "nothing". With one
+window kept a sensor, the same scene gives `NotKept` instead.
+
 ## Limits
 
 - **Every part is this workspace's code** and the spectra are a model. The figures say how
@@ -345,7 +426,25 @@ is restored in the second with no length stated.
   oldest first, so this needs a link that reorders across a window's end. It is counted.
 - **A burst is put in the window it began in.** `spectrum-ingest` puts one in the window
   it ended in. The two agree unless a burst lies across a window's end.
-- **It does not compare two sensors**, and `rf-correlate` does not use the bounds yet.
+- **A match is not "the same transmitter".** It is the same rule, a like packet interval,
+  bands that meet and windows that may have shared time. Two links of one kind at one
+  packet rate in one band match, wherever they are. The comparison names no emitter,
+  joins nothing, and is no key to anything in the graph.
+- **"Listened and did not hear" is not "it was not there".** A sensor can be too far, behind
+  a wall or pointed elsewhere, and its band can be the right one with too little gain. The
+  comparison knows what a sensor reported and whether its report is whole, and nothing of
+  what it could have heard. Where sensors stand is not in any record.
+- **The comparison believes every clock's bound.** See the last row of the clock table.
+- **It believes the set-up for what each sensor receives**: one band a sensor, given by the
+  caller. A unit's band plan is an index in its health record with no table behind it.
+- **"All it had arrived" rests on the unit sending its oldest observation first**, which is
+  `sensor-unit`'s choice and not in the telemetry contract. A unit that sent its newest
+  first would have to be read another way.
+- **The comparison was run on hand-written records**, not behind `sensor-unit` and a link
+  as the chain test is, on one link of one rate, with made-up clock errors. Its figures
+  are the scene's.
+- **It compares firings only.** Broadcasts and band aggregates are not laid side by side,
+  and `rf-correlate` does not use the bounds or the comparison yet.
 - Not run under QEMU or on a CM5.
 
 ## For the documents this follows
@@ -373,6 +472,15 @@ Found while building; nothing is changed in them.
   also takes a reading's uncertainty into account, which the schema does not mention.
   Where the ranges come from (the unit's calibration, the node's set-up, a signed table)
   is open, and so is who raises the alert from the change this reports.
+- **The schema asks an assessment for at least two independent supports.** Whether two
+  sensors that fired the same rule in the same stretch are two supports or one is for the
+  rule path and its owner. `Compare` states what each sensor had and builds nothing on it.
+- **No record says which bands a unit receives**, and none says where it stands. The first
+  is taken from the set-up here; without the second, "heard here and not there" cannot be
+  turned into anything about where a transmitter is.
+- **How long to wait for the other sensors' records** before saying what they had is a
+  set-up figure here. It belongs with the link's limits, which the telemetry contract
+  leaves to bench measurement.
 - **Readings of the floor are dropped like bursts.** The contract's back-pressure row has
   one buffer for observations and drops the oldest. A unit that is behind because a band
   is busy then stops saying how the band's floor stands, as the third table shows.
