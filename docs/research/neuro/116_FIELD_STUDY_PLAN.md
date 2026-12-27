@@ -1,7 +1,8 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: plan passed by intel-data; tools not yet passed for a start.** They are written and tested on made-up traffic only (§10), and the faults of its reviews are mended,
-and intel-data has passed the version of 79e73b6e8 on the Mac; its last rerun, on the repaired crash test and for Linux, is open. Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
+**Status: plan and tools passed by intel-data (2026-12-27); no start is approved.** The pass is for the tools of commit 63b8cfd36 with the hashes of §10, tested on made-up traffic
+only, on macOS and 64-bit ARM Linux (§10.2). Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other
+decision of §9 is open.
 
 ## 1. Why
 
@@ -205,7 +206,7 @@ What a crash loses: the counts and alerts since the last 04:00 are in memory onl
 **The first version of the crash test proved nothing.** It sent one SIGSEGV, which does not end a Rust program, and the shell allowed no core file anyway, so it passed without a crash. intel-data
 found this when it repeated the Linux tests on 79e73b6e8, repaired the test, and ran it with the protection (no core file) and without (a core file from all seven programs).
 The version recorded here allows core files first, shows that an unprotected program leaves one, checks that each program really ended, and judges each by its own file. Neuro ran it both ways with
-the same result; intel-data's rerun of this version is open.
+the same result, and intel-data repeated this version on Linux with its own builds: all seven programs crashed and left no core file, the control left one.
 Of 29 mistakes planted in the new code of both rounds, 28 are noticed; the other one changes no result.
 
 **A full made-up day, on the Mac:** 40,000,000 frames (about 40 GB) with the second counter and the filter check in 58 s; all agree. Memory: runner 13 MB, `side` 102 MB, **`bulk` up to 491 MB,
@@ -221,6 +222,15 @@ second. The machine that would run it is not tested.
 - The device list itself holds addresses, in one file on the capture host (§4).
 - If the capture program gives no figure for lost frames, the day counts as one with lost frames.
 - An alert question can name only what the counters know: port, size, and a 10-minute slot.
+
+### 10.2 What the pass covers
+
+- **These hashes only:** `homestudy.rs`, `score.py`, `side.rs`, `keepcheck.rs` and the four counters, as in the table. A change to any of them needs a new pass.
+- **macOS and 64-bit ARM Linux. Not x86_64:** if the place is an N100 (fortress001 is one) or another PC, the programs are built for it and `test_homestudy.py` runs there on made-up
+  traffic first, never `test_linux.py`; intel-data repeats it.
+- **Made-up traffic only.** Load and memory of the real machine are untested. The one-hour identity check is the first time that any of this meets real traffic.
+- **It is a pass of the tools, not permission to start.** Consent, place, reserved addresses, identity check and start are asked of the operator one by one. intel-data sees each question and
+  answer word for word, and writes the registry entry when consent, place and dates are there, before the first frame.
 
 `second/` holds intel-data's two programs, copied unchanged.
 
