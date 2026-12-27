@@ -13,7 +13,7 @@ This box is **not a passive SOC sensor** — it is the household/site **edge rou
 - **Systemd units (fortress/fts/aiochi):** 27 services + 7 named timers (+ ~21 transient podman-healthcheck timers).
 - **Long-running daemons actually running:** 12 systemd `simple` services + ~21 podman containers (3 stacks: fortress-core, fortress-IDS/HYDRA, AIOCHI).
 - **Datastores live:** PostgreSQL (`fortress` DB), ClickHouse (`hookprobe_ids` DB), Redis, ~20 SQLite DBs in `/var/lib/hookprobe`.
-- **WAN:** PPPoE on `enp1s0` → `ppp0` (primary) + LTE `wwan0` (Vodafone, backup) with PBR failover. **VPN:** custom HTP tunnel `htp0` → `mesh.hookprobe.com:8144`.
+- **WAN:** PPPoE on `enp1s0` → `ppp0` (primary) + LTE `wwan0` (backup) with PBR failover. **VPN:** custom HTP tunnel `htp0` → `mesh.hookprobe.com:8144`.
 - **Cloud:** MSSP **enabled by default** (`mssp.hookprobe.com`, API key on disk).
 
 ---
@@ -48,7 +48,7 @@ This box is **not a passive SOC sensor** — it is the household/site **edge rou
 | `fortress-ovs-cleanup.service` | Pre-netplan: removes stray OVS bridges/ports |
 | `fts-xdp.service` | Attaches `core/napse/kernel/xdp_hydra.o` to `FTS-mirror` in **xdpgeneric/SKB monitor mode** (prog id 567 confirmed attached) |
 | `fts-wanguard.service` | `nft -f /etc/hookprobe/wanguard.nft` — drops unsolicited inbound on `ppp0`/`wwan0` |
-| `fts-lte.service` | Brings up LTE modem, `connect_lte internet.vodafone.ro` |
+| `fts-lte.service` | Brings up LTE modem, `connect_lte <apn>` |
 | `ids-mirror.service` | Creates `dummy-mirror` (169.254.255.1/32) |
 
 ### 1c. Timer-driven / currently `inactive (dead)` (run on schedule, see §2)
@@ -114,7 +114,7 @@ fortress.conf            FORTRESS_VERSION=5.5.0, NETWORK_MODE=flat, LAN 10.200.0
                          SKIP_OVS_CONTAINER_ATTACH=true, WIFI_SSID=hookprobe
 node.conf                API_KEY=hp_… , MSSP_URL=https://mssp.hookprobe.com   (← cloud creds on disk)
 host-services.env        PG 172.20.200.10 / Redis 172.20.200.11 / DATABASE_PASSWORD=… (plaintext)
-optional-services.conf   INSTALL_CLICKHOUSE=true, INSTALL_IDS=true, INSTALL_N8N=false, LTE_APN=internet.vodafone.ro
+optional-services.conf   INSTALL_CLICKHOUSE=true, INSTALL_IDS=true, INSTALL_N8N=false, LTE_APN=<apn>
 wan-failover.conf        PRIMARY=ppp0, BACKUP=wwan0, PING 1.1.1.1/8.8.8.8/9.9.9.9
 slaai.conf               primary=enp1s0, backup=wwan0 (metered, 500MB/day, 10GB/mo)
 vpn-state.json           state=connected, server mesh.hookprobe.com:8144, ChaCha20-Poly1305, htp0=10.250.0.2, uptime 123h
@@ -165,7 +165,7 @@ persistent/dnsxai/  whitelist.txt, config.json, stats.json
 |---|---|---|
 | `enp1s0` | WAN uplink (PPPoE carrier) | UP, no IP (PPP rides on it) |
 | `ppp0` | **Primary WAN** | `100.102.132.57` peer `10.0.4.209` |
-| `wwan0` | **Backup WAN (LTE Vodafone)** | `10.179.24.179/29`, gw `10.179.24.180` |
+| `wwan0` | **Backup WAN (LTE)** | `10.179.24.179/29`, gw `10.179.24.180` |
 | `FTS` | **LAN gateway** (OVS bridge) | `10.200.0.1/28` + IPv6 `fd14:facf:22f3:4407::/64` |
 | `FTS-mirror` | OVS mirror of `FTS` (IDS tap) | IPv6 only; **XDP prog id 567 attached (xdpgeneric)** |
 | `wan-mirror` | dummy, PROMISC (WAN tap) | link-local |
