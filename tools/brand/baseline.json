@@ -1,17 +1,84 @@
 {
-  "$comment": "Hard-coded colours left in Mission Control. Lower with tools/brand/lint.py --update-baseline; never raise.",
-  "rawColours": {
-    "os/mission-control/src/components/AdministrationApp.tsx": 1,
-    "os/mission-control/src/components/AdvancedConfigApp.tsx": 1,
-    "os/mission-control/src/components/App.tsx": 1,
-    "os/mission-control/src/components/DetectApp.tsx": 1,
-    "os/mission-control/src/components/MissionControlApp.tsx": 1,
-    "os/mission-control/src/components/QrSheet.tsx": 2,
-    "os/mission-control/src/components/SigningKeyPanel.tsx": 1,
-    "os/mission-control/src/layouts/Shell.astro": 1,
-    "os/mission-control/src/styles/global.css": 115,
-    "os/mission-control/src/styles/layer0.css": 12,
-    "os/mission-control/src/styles/pro.css": 16,
-    "os/mission-control/src/styles/shell.css": 42
+  "$comment": "Brand debt left in Mission Control, per rule and file. Lower with tools/brand/lint.py --update-baseline; never raise.",
+  "debt": {
+    "D1": {
+      "os/mission-control/src/components/AdministrationApp.tsx": 1,
+      "os/mission-control/src/components/AdvancedConfigApp.tsx": 1,
+      "os/mission-control/src/components/App.tsx": 1,
+      "os/mission-control/src/components/DetectApp.tsx": 1,
+      "os/mission-control/src/components/MissionControlApp.tsx": 1,
+      "os/mission-control/src/components/QrSheet.tsx": 2,
+      "os/mission-control/src/components/SigningKeyPanel.tsx": 1,
+      "os/mission-control/src/layouts/Shell.astro": 1,
+      "os/mission-control/src/styles/global.css": 115,
+      "os/mission-control/src/styles/layer0.css": 12,
+      "os/mission-control/src/styles/pro.css": 16,
+      "os/mission-control/src/styles/shell.css": 42
+    },
+    "E1": {
+      "os/mission-control/src/components/AdministrationApp.tsx": 1,
+      "os/mission-control/src/components/AdvancedConfigApp.tsx": 8,
+      "os/mission-control/src/components/CommandPalette.tsx": 1,
+      "os/mission-control/src/components/DetectApp.tsx": 1,
+      "os/mission-control/src/components/LiveState.tsx": 1,
+      "os/mission-control/src/components/PlanDiff.tsx": 2,
+      "os/mission-control/src/components/SetupApp.tsx": 3,
+      "os/mission-control/src/components/SigningKeyPanel.tsx": 2,
+      "os/mission-control/src/components/WifiDriverStatus.tsx": 1,
+      "os/mission-control/src/components/WorkspaceApp.tsx": 2,
+      "os/mission-control/src/store/explain.ts": 3,
+      "os/mission-control/src/styles/shell.css": 2
+    },
+    "S1": {
+      "os/mission-control/src/components/AutomateApp.tsx": 1,
+      "os/mission-control/src/components/BusinessApp.tsx": 1,
+      "os/mission-control/src/components/DetectApp.tsx": 1,
+      "os/mission-control/src/components/IncidentApp.tsx": 1,
+      "os/mission-control/src/components/MissionControlApp.tsx": 1,
+      "os/mission-control/src/components/TimelineApp.tsx": 2,
+      "os/mission-control/src/styles/global.css": 24,
+      "os/mission-control/src/styles/layer0.css": 8,
+      "os/mission-control/src/styles/pro.css": 4,
+      "os/mission-control/src/styles/shell.css": 7
+    },
+    "S2": {
+      "os/mission-control/src/styles/global.css": 36,
+      "os/mission-control/src/styles/layer0.css": 6,
+      "os/mission-control/src/styles/pro.css": 3,
+      "os/mission-control/src/styles/shell.css": 6
+    },
+    "S3": {
+      "os/mission-control/src/components/AdvancedConfigApp.tsx": 6,
+      "os/mission-control/src/components/AutomateApp.tsx": 2,
+      "os/mission-control/src/components/CustomersApp.tsx": 1,
+      "os/mission-control/src/components/InvestigateApp.tsx": 1,
+      "os/mission-control/src/components/NetworkHistory.tsx": 2,
+      "os/mission-control/src/components/ObserveApp.tsx": 1,
+      "os/mission-control/src/components/RestartButton.tsx": 1,
+      "os/mission-control/src/components/SetupApp.tsx": 1,
+      "os/mission-control/src/components/WifiCalibration.tsx": 1,
+      "os/mission-control/src/styles/global.css": 143,
+      "os/mission-control/src/styles/layer0.css": 26,
+      "os/mission-control/src/styles/pro.css": 34,
+      "os/mission-control/src/styles/shell.css": 24
+    },
+    "S4": {
+      "os/mission-control/src/styles/pro.css": 1,
+      "os/mission-control/src/styles/shell.css": 8
+    },
+    "S5": {
+      "os/mission-control/src/components/ShieldApp.tsx": 1,
+      "os/mission-control/src/styles/global.css": 21,
+      "os/mission-control/src/styles/layer0.css": 1,
+      "os/mission-control/src/styles/shell.css": 2
+    },
+    "S6": {
+      "os/mission-control/src/styles/global.css": 3,
+      "os/mission-control/src/styles/layer0.css": 1,
+      "os/mission-control/src/styles/shell.css": 1
+    },
+    "S7": {
+      "os/mission-control/src/styles/global.css": 2
+    }
   }
 }

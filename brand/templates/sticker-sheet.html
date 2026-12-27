@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HookProbe sticker sheet</title>
+<link rel="stylesheet" href="../dist/tokens.css"><link rel="stylesheet" href="../dist/type.css"><link rel="stylesheet" href="../dist/components.css"><link rel="stylesheet" href="layout.css">
+</head>
+<body>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr))"><section class="panel stack" data-theme="dark">
+<header class="row" style="justify-content:space-between"><img class="on-dark" src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="180"><img class="on-light" src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" width="180"><span class="hp-type-product-label quiet">dark theme</span></header>
+<!-- COMPONENT: button -->
+<div class="row"><button class="btn hp-button-primary">Apply plan</button><button class="btn hp-button-secondary">View evidence</button><button class="btn hp-button-danger">Quarantine printer-2</button></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: severity-badge -->
+<div class="row"><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-critical);color:var(--hp-color-severity-on-critical)"><span class="bars" data-n="4" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Critical</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-high);color:var(--hp-color-severity-on-high)"><span class="bars" data-n="3" aria-hidden="true"><i></i><i></i><i></i><i></i></span>High</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-medium);color:var(--hp-color-severity-on-medium)"><span class="bars" data-n="2" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Medium</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-low);color:var(--hp-color-severity-on-low)"><span class="bars" data-n="1" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Low</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-info);color:var(--hp-color-severity-on-info)"><span class="bars" data-n="0" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Info</span></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: chip -->
+<div class="row"><span class="hp-chip badge">VLAN 20</span><span class="hp-chip badge">Last 24 hours</span></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: input -->
+<label class="stack-8"><span class="hp-type-product-label quiet">Device name</span><input class="hp-input" value="printer-2"></label>
+<!-- /COMPONENT -->
+<!-- COMPONENT: status-banner -->
+<p class="hp-status-banner">Update ready. The image signature is verified. <a href="#update" style="color:var(--hp-color-text-link)">Install v0.0-26</a></p>
+<!-- /COMPONENT -->
+<!-- COMPONENT: kpi-tile -->
+<div class="cols"><div class="hp-kpi-tile"><p class="hp-kpi-label">Flows today</p><p>1,284</p><p class="hp-type-product-caption quiet">12 % above yesterday</p></div><div class="hp-kpi-tile"><p class="hp-kpi-label">Retention</p><p>9 days</p><p class="hp-type-product-caption quiet">Measured on this device</p></div></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: table -->
+<div class="hp-card"><table><thead><tr class="hp-table-row"><th scope="col">Device</th><th scope="col">Severity</th><th scope="col" class="num">Flows</th></tr></thead><tbody><tr class="hp-table-row"><td>printer-2</td><td><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-critical);color:var(--hp-color-severity-on-critical)"><span class="bars" data-n="4" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Critical</span></td><td class="num">214</td></tr><tr class="hp-table-row"><td>nas-1</td><td><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-low);color:var(--hp-color-severity-on-low)"><span class="bars" data-n="1" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Low</span></td><td class="num">1,070</td></tr></tbody></table></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: chart -->
+<figure class="hp-card stack-8"><figcaption class="hp-type-product-h3">Chart series, in order (example data)</figcaption><svg viewBox="0 0 320 132" role="img" aria-label="Example bar chart, eight series"><rect x="8" y="15" width="30" height="93" rx="2" style="fill:var(--hp-color-data-series-1)"/><text x="23" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S1</text><rect x="46" y="36" width="30" height="72" rx="2" style="fill:var(--hp-color-data-series-2)"/><text x="61" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S2</text><rect x="84" y="46" width="30" height="62" rx="2" style="fill:var(--hp-color-data-series-3)"/><text x="99" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S3</text><rect x="122" y="58" width="30" height="50" rx="2" style="fill:var(--hp-color-data-series-4)"/><text x="137" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S4</text><rect x="160" y="68" width="30" height="40" rx="2" style="fill:var(--hp-color-data-series-5)"/><text x="175" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S5</text><rect x="198" y="80" width="30" height="28" rx="2" style="fill:var(--hp-color-data-series-6)"/><text x="213" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S6</text><rect x="236" y="87" width="30" height="21" rx="2" style="fill:var(--hp-color-data-series-7)"/><text x="251" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S7</text><rect x="274" y="94" width="30" height="14" rx="2" style="fill:var(--hp-color-data-series-8)"/><text x="289" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S8</text><path d="M4 108H316" style="stroke:var(--hp-color-data-axis)"/></svg></figure>
+<!-- /COMPONENT -->
+<!-- COMPONENT: nav -->
+<nav class="stack-8" aria-label="Example"><a class="hp-nav-item hp-nav-item-active btn" style="justify-content:start" href="#observe">Observe</a><a class="hp-nav-item btn" style="justify-content:start" href="#detect">Detect</a></nav>
+<!-- /COMPONENT -->
+<!-- COMPONENT: dialog -->
+<div class="hp-dialog stack"><h3 class="hp-type-product-h2">Quarantine printer-2?</h3><p>It loses network access until you release it. Its evidence is kept.</p><div class="row"><button class="btn hp-button-danger">Quarantine printer-2</button><button class="btn hp-button-secondary">Cancel</button></div></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: code-block -->
+<pre class="hp-code-block" style="overflow:auto;margin:0">error: update not installed
+  why   signature does not match the pinned operator key
+  now   still running v0.0-26
+  next  check where the image came from, then try again</pre>
+<!-- /COMPONENT -->
+<!-- COMPONENT: type -->
+<div class="stack-8"><p class="hp-type-product-display">Display 24</p><p class="hp-type-product-h1">Heading 20</p><p class="hp-type-product-h2">Heading 16</p><p>Body 14. Every alert comes with its evidence.</p><p class="hp-type-product-caption quiet">Caption 12</p><p class="hp-type-product-label">Label 11</p></div>
+<!-- /COMPONENT -->
+</section><section class="panel stack" data-theme="light">
+<header class="row" style="justify-content:space-between"><img class="on-dark" src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="180"><img class="on-light" src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" width="180"><span class="hp-type-product-label quiet">light theme</span></header>
+<!-- COMPONENT: button -->
+<div class="row"><button class="btn hp-button-primary">Apply plan</button><button class="btn hp-button-secondary">View evidence</button><button class="btn hp-button-danger">Quarantine printer-2</button></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: severity-badge -->
+<div class="row"><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-critical);color:var(--hp-color-severity-on-critical)"><span class="bars" data-n="4" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Critical</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-high);color:var(--hp-color-severity-on-high)"><span class="bars" data-n="3" aria-hidden="true"><i></i><i></i><i></i><i></i></span>High</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-medium);color:var(--hp-color-severity-on-medium)"><span class="bars" data-n="2" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Medium</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-low);color:var(--hp-color-severity-on-low)"><span class="bars" data-n="1" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Low</span><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-info);color:var(--hp-color-severity-on-info)"><span class="bars" data-n="0" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Info</span></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: chip -->
+<div class="row"><span class="hp-chip badge">VLAN 20</span><span class="hp-chip badge">Last 24 hours</span></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: input -->
+<label class="stack-8"><span class="hp-type-product-label quiet">Device name</span><input class="hp-input" value="printer-2"></label>
+<!-- /COMPONENT -->
+<!-- COMPONENT: status-banner -->
+<p class="hp-status-banner">Update ready. The image signature is verified. <a href="#update" style="color:var(--hp-color-text-link)">Install v0.0-26</a></p>
+<!-- /COMPONENT -->
+<!-- COMPONENT: kpi-tile -->
+<div class="cols"><div class="hp-kpi-tile"><p class="hp-kpi-label">Flows today</p><p>1,284</p><p class="hp-type-product-caption quiet">12 % above yesterday</p></div><div class="hp-kpi-tile"><p class="hp-kpi-label">Retention</p><p>9 days</p><p class="hp-type-product-caption quiet">Measured on this device</p></div></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: table -->
+<div class="hp-card"><table><thead><tr class="hp-table-row"><th scope="col">Device</th><th scope="col">Severity</th><th scope="col" class="num">Flows</th></tr></thead><tbody><tr class="hp-table-row"><td>printer-2</td><td><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-critical);color:var(--hp-color-severity-on-critical)"><span class="bars" data-n="4" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Critical</span></td><td class="num">214</td></tr><tr class="hp-table-row"><td>nas-1</td><td><span class="hp-severity-badge badge" style="background-color:var(--hp-color-severity-low);color:var(--hp-color-severity-on-low)"><span class="bars" data-n="1" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Low</span></td><td class="num">1,070</td></tr></tbody></table></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: chart -->
+<figure class="hp-card stack-8"><figcaption class="hp-type-product-h3">Chart series, in order (example data)</figcaption><svg viewBox="0 0 320 132" role="img" aria-label="Example bar chart, eight series"><rect x="8" y="15" width="30" height="93" rx="2" style="fill:var(--hp-color-data-series-1)"/><text x="23" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S1</text><rect x="46" y="36" width="30" height="72" rx="2" style="fill:var(--hp-color-data-series-2)"/><text x="61" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S2</text><rect x="84" y="46" width="30" height="62" rx="2" style="fill:var(--hp-color-data-series-3)"/><text x="99" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S3</text><rect x="122" y="58" width="30" height="50" rx="2" style="fill:var(--hp-color-data-series-4)"/><text x="137" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S4</text><rect x="160" y="68" width="30" height="40" rx="2" style="fill:var(--hp-color-data-series-5)"/><text x="175" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S5</text><rect x="198" y="80" width="30" height="28" rx="2" style="fill:var(--hp-color-data-series-6)"/><text x="213" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S6</text><rect x="236" y="87" width="30" height="21" rx="2" style="fill:var(--hp-color-data-series-7)"/><text x="251" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S7</text><rect x="274" y="94" width="30" height="14" rx="2" style="fill:var(--hp-color-data-series-8)"/><text x="289" y="124" text-anchor="middle" style="fill:var(--hp-color-text-muted);font:var(--hp-type-product-label)">S8</text><path d="M4 108H316" style="stroke:var(--hp-color-data-axis)"/></svg></figure>
+<!-- /COMPONENT -->
+<!-- COMPONENT: nav -->
+<nav class="stack-8" aria-label="Example"><a class="hp-nav-item hp-nav-item-active btn" style="justify-content:start" href="#observe">Observe</a><a class="hp-nav-item btn" style="justify-content:start" href="#detect">Detect</a></nav>
+<!-- /COMPONENT -->
+<!-- COMPONENT: dialog -->
+<div class="hp-dialog stack"><h3 class="hp-type-product-h2">Quarantine printer-2?</h3><p>It loses network access until you release it. Its evidence is kept.</p><div class="row"><button class="btn hp-button-danger">Quarantine printer-2</button><button class="btn hp-button-secondary">Cancel</button></div></div>
+<!-- /COMPONENT -->
+<!-- COMPONENT: code-block -->
+<pre class="hp-code-block" style="overflow:auto;margin:0">error: update not installed
+  why   signature does not match the pinned operator key
+  now   still running v0.0-26
+  next  check where the image came from, then try again</pre>
+<!-- /COMPONENT -->
+<!-- COMPONENT: type -->
+<div class="stack-8"><p class="hp-type-product-display">Display 24</p><p class="hp-type-product-h1">Heading 20</p><p class="hp-type-product-h2">Heading 16</p><p>Body 14. Every alert comes with its evidence.</p><p class="hp-type-product-caption quiet">Caption 12</p><p class="hp-type-product-label">Label 11</p></div>
+<!-- /COMPONENT -->
+</section></div>
+</body>
+</html>

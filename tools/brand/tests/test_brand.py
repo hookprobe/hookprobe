@@ -122,6 +122,25 @@ class FrontMatter(unittest.TestCase):
         self.assertEqual(sorted(refs - names), [])
 
 
+class Styles(unittest.TestCase):
+    def hit(self, css):
+        return [r for r, _, _ in lint.style_findings(css, tk.Tokens(TREE))]
+
+    def test_each_rule_fires(self):
+        for rule, css in (("S1", "a{font-size:12.5px}"), ("S1", "a{font-size:1rem}"), ("S2", "a{border-radius:6px}"), ("S3", "a{padding:8px 10px}"),
+                          ("S4", "a{z-index:250}"), ("S5", "a{transition:color 0.15s}"), ("S6", "a{font-weight:800}"), ("S7", "a{outline:none}"),
+                          ("E1", "<b>\u2713</b>"), ("S1", "<p style={{ 'font-size': '13.5px', 'font-weight': 600, padding: '8px' }}>")):
+            self.assertEqual(self.hit(css), [rule], css)
+
+    def test_scale_values_pass(self):
+        self.assertEqual(self.hit("a{padding:8px 16px;border-radius:50%;z-index:1;transition:color 120ms;font-size:var(--x, 9px);outline:2px solid}"), [])
+
+    def test_every_type_class_sets_tracking(self):
+        """letter-spacing inherits, so a class that leaves it out picks up its parent's."""
+        css = build.gen_type_css(tk.Tokens(TREE))
+        self.assertEqual(css.count("  font: "), css.count("letter-spacing: "))
+
+
 class Repository(unittest.TestCase):
     """Rules that read files, on a small copy so the repository is never written to."""
 
@@ -154,6 +173,14 @@ class Repository(unittest.TestCase):
         self.append("os/mission-control/src/styles/global.css", "\n.x { color: #123456; }\n")
         self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})
         self.assertEqual(lint.update_baseline(self.root), 1)
+
+    def test_new_off_scale_value_and_symbol(self):
+        self.append("os/mission-control/src/styles/global.css", "\n.x { font-size: 12.5px; }\n.x::before { content: '\u2713'; }\n")
+        self.assertEqual(rules_hit(lint.check(self.root)), {"S1", "E1"})
+
+    def test_a_template_gets_no_allowance(self):
+        self.append("brand/templates/layout.css", ".x { padding: 7px; color: #123456; }\n")
+        self.assertEqual(rules_hit(lint.check(self.root)), {"S3", "D1"})
 
     def test_colour_in_a_comment_is_not_debt(self):
         self.append("os/mission-control/src/styles/global.css", "\n/* was #123456 */\n")
