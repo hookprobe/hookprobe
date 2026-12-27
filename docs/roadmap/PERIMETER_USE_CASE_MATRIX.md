@@ -62,7 +62,7 @@ the part, and falls under the same open counsel question as any transceiver.
 | V-5 | A transmitter near the vehicle that degrades satellite navigation | L1 1575.42 MHz: all 18 devices tested emitted at or near it, most as a linear sweep of about 9 µs [M] | From a navigation module: its gain control and its carrier-to-noise figures falling together. From a wideband unit: reception degraded at 1575.42 MHz, or a wide span that stays on air there | C3, or C2 | Observation (OP-11, OP-12) | Noise-floor watch; `steady-detector` | None for the band. The vehicle's own position is the owner's data |
 | V-6 | Navigation signals that are false | L1, E1, B1C at 1575.42 MHz [N] | From a navigation module only: gain control falling while carrier-to-noise rises, and its time departing from another clock's [A] | C3 | Observation | `evidence-time` carries a time's bound and source | Needs a module that reports both figures. A wideband unit alone cannot tell |
 | V-7 | A tag that travels with the vehicle and is not the owner's | Bluetooth advertising channels 2402, 2426, 2480 MHz [B]; the draft's advertisement with service 0xFCB2 and its "near owner" bit [D] | The same advertisement, in separated mode, present across a journey. The address changes every 24 hours when separated | C0 after R0-1 | Detection, Low | `radio-environment` counts by class and stores no address | The work is an Internet-Draft, not a standard, and its section on what a detector must do is unwritten [D]. Following one tag over a day is following a device: counsel before any storage |
-| V-8 | Vehicle-to-vehicle messages | 5855 to 5875 MHz non-safety [E5]; 5875 to 5935 MHz safety (the EU designation, as the research reported it; its text was not kept); awareness messages every 100 to 1000 ms [C] | Occupancy. They are broadcasts of position, but of other people's vehicles | C2 | Observation | Aggregates | Not decoded: no use case here needs another driver's track |
+| V-8 | Vehicle-to-vehicle messages | 5855 to 5875 MHz non-safety [E5]; 5875 to 5935 MHz safety, urban rail only in its top 10 MHz [C2]; awareness messages every 100 to 1000 ms [C] | Occupancy. They are broadcasts of position, but of other people's vehicles | C2 | Observation | Aggregates | Not decoded: no use case here needs another driver's track |
 | V-9 | Digital key by ultra-wideband | Channel 9, 7.7 to 8.3 GHz, with Bluetooth; channel 5 a former alternate [U] | Nothing | out | — | — | Above the unit's 6 GHz |
 | V-10 | Radar | 24.05 to 24.25, 76 to 77, 77 to 81 GHz [E5] | Nothing | out | — | — | — |
 
@@ -104,6 +104,8 @@ the part, and falls under the same open counsel question as any transceiver.
 
 Tier 1 is what the ideas above need first and what a single 70 MHz to 6 GHz receiver, or a small sub-GHz radio,
 reaches. Tier 2 is useful and waits. This is the proposed answer to "which bands must be covered".
+The same list with exact edges, and what code and which receiver exist for each band today, is the reference
+page [`RF_FREQUENCY_COVERAGE.md`](../hardware/RF_FREQUENCY_COVERAGE.md).
 
 | Tier | Band | Width to cover | Serves | Class |
 |---|---|---|---|---|
@@ -147,7 +149,7 @@ Two consequences for the receiver:
 
 | The notes said | The source says |
 |---|---|
-| Vehicle-to-vehicle band 5855 to 5925 MHz | 5855 to 5875 MHz non-safety and 5875 to 5935 MHz safety [C] |
+| Vehicle-to-vehicle band 5855 to 5925 MHz | 5855 to 5875 MHz non-safety [E5] and 5875 to 5935 MHz safety [C2] |
 | Keyless entry also at 134.2 kHz | 120 to 135 kHz with a 125 kHz wake-up receiver [F]; no source for 134.2 kHz was found |
 | Digital key on ultra-wideband "6 to 8.5 GHz, channels 5 and 9" | Channel 9 in use, channel 5 a former alternate [U] |
 | 868.0 to 868.6 MHz is an alarm band | It is general-purpose. Alarms have five narrow slices between 868.6 and 869.7 MHz [E7] |
@@ -204,6 +206,7 @@ Opened on 2026-12-27 unless marked. A paper is named by its authors and venue.
 | AS | ScioSense, AS3933 low-frequency receiver product page |
 | B | Nordic Semiconductor, "Bluetooth 5's advertising extensions" (a maker's page; the core specification was not opened) |
 | C | ETSI EN 302 637-2 (cooperative awareness messages) |
+| C2 | Commission Implementing Decision (EU) 2020/1426, Article 3 (the Publications Office copy of the Official Journal text) |
 | D | IETF Internet-Drafts `draft-ietf-dult-accessory-protocol-01` and `draft-ietf-dult-threat-model-04` |
 | E1, E3, E5, E7 | CEPT ERC Recommendation 70-03, Annexes 1, 3, 5 and 7, <https://docdb.cept.org/download/4635> and the EFIS annex pages |
 | F | Francillon, Danev and Capkun, "Relay attacks on passive keyless entry and start systems in modern cars", NDSS 2011 |
