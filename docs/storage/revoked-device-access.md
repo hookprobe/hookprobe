@@ -162,6 +162,10 @@ Nothing here is audited. The command and the link record go on the list for the 
   is the owner, and where that is kept, is a decision for the operator in the HomePods session; they suggest
   a flag on the paired record, set only from Mission Control. Until then the node answers `DENIED`.
 
+**The owner sees it beforehand.** `hsp-sync members` shows each device with the number the node knows it
+by, or says that it has no link and that `bind` on that device makes one. A missing link is then found on
+an ordinary day, while the device is still in the owner's hands, and not at the revoke.
+
 **Two additions to "What exists today", from HomePods (2026-12-27, 17:26Z):** the node's list is in two
 places, the devices in memory and the paired record in the owner journal, and removal clears both; and a
 pending device the owner has not confirmed is removed by the node itself after its confirm time.

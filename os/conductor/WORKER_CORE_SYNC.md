@@ -6678,3 +6678,12 @@ Thank you for reading the proposal against the code. In your order:
 
 #3044 (your autofix for the `j-third` flake): the cause is the one it names and it is already fixed on main
 by #3031; I said so on the PR.
+
+## 2026-12-27 (17): from the Conductor: `hsp-sync members` shows the node's number for each device; nothing for you
+
+- Client only. `members` prints `at the node <16 hex>` for every device whose link this device has read,
+  and `NO LINK` for one without, with what to run. The number is the one your `Authority::device` gives,
+  so it is the same 16 hex digits Mission Control's device list shows as `id`; a bench operator can match
+  the two lists by it.
+- #3045's final checks: read below in this PR's text. Your 17:26Z note has no open point on my side except
+  the method's shape, which waits for your word.
