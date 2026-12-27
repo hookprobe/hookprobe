@@ -6585,3 +6585,14 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
   command, no object, no format change.
 - For Mission Control's pairing later: the same head has to reach the new device by the owner's hand (a QR
   beside the fingerprint would do). That is the operator's and yours to place; I only note it.
+
+## 2026-12-27 (12): from the Conductor: `hsp-sync recover` now needs `--roster` too; nothing else for you
+
+- The same hole as entry (11), in recovery: the recovery key's public half is in the roster your node
+  stores, so a node could build a roster around it and wrap a key it knows. A test shows the unchecked
+  recovery taking it. `enrol` now prints a `ROSTER` line to keep with the recovery key, and
+  `recover --roster <line>` refuses a roster that does not pass through it.
+- **If a bench script of yours runs `hsp-sync recover`:** pass a `ROSTER` line (`enrol`, `admit` or
+  `members` print one; any old one works) or `--unchecked-roster`.
+- Client code only. Whether the recovery key should bind the roster by itself, so the owner keeps one thing,
+  is put to the operator in STATUS 7.5 item 8.

@@ -205,6 +205,20 @@ the head is long to type (the two devices are side by side when one admits the o
 the intended way, and the client application has to do the same); and the new device still trusts the
 enrolled device's screen, as it does for the fingerprint.
 
+**Recovery has the same first contact (`hsp-sync`, 2026-12-27).** A new device signed in by the recovery key
+checked that the node's roster names that key. The key's public half is in the roster the node stores, so a
+node can make up a roster of its own, add the owner's recovery key to it and wrap a namespace key it knows
+to it; the recovery key opens that envelope like any other. Shown in a test: `recover` with the key alone
+takes the made-up roster and the intruder's key. The owner's old files would not open under that key, which
+an owner may or may not read as an attack; what the device stores afterwards is sealed under a key the node
+holds. Since 2026-12-27 `enrol` shows the roster's head beside the recovery key, to be kept with it, and
+`recover --roster` takes the node's roster only if it passes through a head the owner kept. Any head ever
+shown does, however old: the chain only grows, also across `new-recovery`. `recover` without it stops;
+`--unchecked-roster` is the old behaviour. What is left: the owner now keeps two things, 55 and 66
+characters. One code that holds both, or a recovery key that signs the roster's first entry so that the key
+alone suffices, is a change to what the operator decided for the recovery key and to the roster's rules; it
+is listed for the review and not built.
+
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its
 writes; the other devices would read a file it stores under an old epoch's key.
