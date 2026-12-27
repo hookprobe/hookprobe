@@ -402,6 +402,18 @@ fn the_seeds_for_the_sensor_table_hold_the_scenes_they_are_named_for() {
 
     let (verdicts, ..) = of("later-minor");
     assert_eq!(verdicts, [Ok(0), Ok(1)]);
+
+    // three lists taken, the second exactly at this table's limit; then four no reader
+    // takes, each for its own reason, and one a burst over the limit
+    let (verdicts, conditions, happened) = of("lists");
+    let length = Err(Refusal::Malformed(sensor_ingest::Field::Length));
+    let content = Err(Refusal::Malformed(sensor_ingest::Field::Observation));
+    assert_eq!(verdicts, [Ok(0), Ok(1), Ok(2), length, length, content, content, Err(Refusal::TooLarge { len: 336 })]);
+    // (the list has no condition for a record that cannot be read; one over the size limit is a record dropped)
+    assert_eq!((conditions, happened), (OpSet::EMPTY, OpSet::of(Op::RecordsDropped)));
+    // the table with the layout's own limit takes the long one
+    let bytes = &seeds.iter().find(|s| s.target == "sensor_ingest" && s.name == "lists").unwrap().bytes;
+    assert_eq!(sensor_verdicts(bytes, SENSOR_LIMITS[1])[7], Ok(7));
 }
 
 #[test]
@@ -426,6 +438,22 @@ fn the_seeds_for_the_path_from_records_hold_the_scenes_they_are_named_for() {
     // the order of arrival inside a window changes nothing
     let said = |events: &[Found]| firings(events).iter().map(|f| (f.detection.group, f.detection.evidence, f.stamp)).collect::<Vec<_>>();
     assert_eq!(said(&of("swapped", 0)), said(&link));
+
+    // The same twenty packets in three records, one of them late: the same firing, said
+    // of the same moment with the same bound, and no record is counted as missing.
+    let lists = of("lists", 0);
+    assert_eq!(windows(&lists), [(20, 1)]);
+    assert_eq!(said(&lists), said(&link));
+    let whole = |events: &[Found]| events.iter().all(|e| !matches!(e, Found::Window(w) if w.gaps.any()));
+    assert!(whole(&lists) && whole(&link));
+    // A list is not held to one window. Its bursts at 0.390, 0.395 and 0.405 s fall
+    // either side of a window's end, the one at 0.805 s in the window after, the one
+    // at 1.29 s in the one after that. Of the second list, the bursts at 0.700 and
+    // 0.795 s are for a window that has ended.
+    let over = of("list-over-windows", 0);
+    assert_eq!(windows(&over), [(2, 0), (1, 0), (1, 0), (2, 0)]);
+    let starts: Vec<_> = over.iter().filter_map(|e| if let Found::Window(w) = e { Some(w.window.start_us) } else { None }).collect();
+    assert_eq!(starts, [0, 400_000, 800_000, 1_200_000]);
 
     // ten packets either side of a window's end, too few for the rule; of the three
     // stragglers one is late for the first window and one for a stretch that never opened

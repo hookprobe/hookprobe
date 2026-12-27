@@ -6,7 +6,7 @@
 //! what comes back carries the time the unit stated and how far off that time may be.
 //!
 //! ```text
-//! record taken ─┬ burst ────────→ window of bursts → burst-sorter → detectors → Detection
+//! record taken ─┬ burst or list → window of bursts → burst-sorter → detectors → Detection
 //!               ├ broadcast ────→ Remote ID or DroneID decoder ─────────────→ Broadcast
 //!               └ band aggregate ──────────────────────────────────────────→ Band
 //! ```
@@ -18,7 +18,8 @@
 //! # Windows
 //!
 //! A burst's time is the unit's monotonic time: the record's time plus the burst's
-//! offset. Time is cut into windows of a fixed length on that clock, window `k` being
+//! offset. A record may carry one burst or a list of them; each burst of a list is put
+//! in the window it began in, as if it had come in a record of its own. Time is cut into windows of a fixed length on that clock, window `k` being
 //! `k * window_us ..< (k + 1) * window_us`. A window ends when a burst of a later window
 //! arrives, when its list is full, when the unit restarts, when [`Path::finish`] is
 //! called, or when a heartbeat says the unit holds nothing back and is past the window's
@@ -50,14 +51,16 @@
 //! - **Records missing.** Records are numbered. A number passed over is a record the
 //!   link lost or the table refused. It is counted for the window whose bursts lie
 //!   either side of it ([`Gaps::records_missing`]), and for both windows when it lies
-//!   between two. What kind of record it was is not known.
+//!   between two. What kind of record it was is not known, nor how many bursts it
+//!   held: a record may carry a list.
 //! - **Observations the unit dropped.** A unit that cannot send as fast as it observes
 //!   drops its oldest observations and states the running count in its heartbeat. When
 //!   the count has risen, [`Event::Dropped`] names the stretch of the unit's clock the
 //!   dropped observations were made in: after the newest observation the unit had sent
 //!   before an earlier heartbeat, and up to this heartbeat. That rests on the unit handing
 //!   over its observations in the order it made them, oldest first, which `sensor-unit`
-//!   does. A window that ends after such a report and overlaps its stretch says so
+//!   does. (When that newest observation is a list, the stretch begins at the list's
+//!   own time, the start of its first burst.) A window that ends after such a report and overlaps its stretch says so
 //!   itself ([`Gaps::unit_dropped`]); a window that ended before the report came does
 //!   not, and [`Dropped::covers`] is for whoever holds its firings.
 //!
@@ -265,6 +268,8 @@ pub enum Event {
 pub struct Stats {
     /// Bursts put into a window.
     pub bursts: u64,
+    /// Records that carried a list of bursts.
+    pub lists: u64,
     /// Bursts that arrived for a window already ended.
     pub late: u64,
     pub windows: u64,
@@ -377,7 +382,8 @@ impl<const M: usize> Path<M> {
     }
 
     /// One record the table took from this sensor. `sink` is called for every event it
-    /// completes. Bounded work: at most one window of `M` bursts is judged per call.
+    /// completes. Bounded work: a record with one burst completes at most one window of
+    /// `M` bursts, and a list of bursts at most one for each burst it holds.
     pub fn on_accepted(&mut self, accepted: &Accepted<'_>, mut sink: impl FnMut(Event)) {
         let header = accepted.record.header;
         if header.key_ref != self.cfg.key_ref {
@@ -482,6 +488,15 @@ impl<const M: usize> Path<M> {
             Detail::Burst { offset_us, .. } => {
                 let t_us = header.time.mono_us.saturating_add(offset_us as u64);
                 self.burst(header.time, Burst { t_us, freq_hz: o.centre_khz as u64 * 1_000 }, sink);
+            }
+            // A list is its bursts, each as if it had come in a record of its own with
+            // the list's time: the detectors cannot tell the two apart.
+            Detail::Bursts(list) => {
+                self.stats.lists += 1;
+                for b in list.iter() {
+                    let t_us = header.time.mono_us.saturating_add(b.offset_us as u64);
+                    self.burst(header.time, Burst { t_us, freq_hz: b.centre_khz as u64 * 1_000 }, sink);
+                }
             }
             Detail::Message { protocol, bytes } => {
                 let stamp = self.stamp(known_of(header.time), header.time.mono_us);

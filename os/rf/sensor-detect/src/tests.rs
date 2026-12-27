@@ -716,3 +716,124 @@ fn a_window_that_ends_after_the_units_report_says_so_itself() {
     assert_eq!(wins.iter().map(|w| w.gaps.any()).collect::<Vec<_>>(), [false, false, false, true]);
 }
 
+// ---- bursts that come as a list
+
+/// One record with `bursts` as a list: its time is the first burst's start, and each
+/// burst states its start from there.
+fn list<'a>(boot: u32, time: UnitTime, bursts: &[(u64, u32)], packed: &'a mut [u8]) -> Accepted<'a> {
+    use sensor_ingest::{BurstList, ListedBurst};
+    let t0 = bursts[0].0;
+    let listed: Vec<ListedBurst> = bursts
+        .iter()
+        .map(|&(t, khz)| ListedBurst { offset_us: (t - t0) as u32, duration_us: 1_000, centre_khz: khz, width_khz: 500, value_cdb: -6_200 })
+        .collect();
+    let stretch = (bursts.last().unwrap().0 - t0) as u32 + 1_000;
+    let whole = Observation { window_us: stretch, ..observation(Detail::Bursts(BurstList::pack(&listed, packed).unwrap()), 870_750) };
+    taken(boot, time, Body::Observation(whole))
+}
+
+/// The bursts in records of `per_record`, numbered from zero.
+fn feed_lists<const M: usize>(p: &mut Path<M>, bursts: &[(u64, u32)], per_record: usize) -> Vec<Event> {
+    let mut out = Vec::new();
+    for (seq, chunk) in bursts.chunks(per_record).enumerate() {
+        let mut packed = [0u8; sensor_ingest::MAX_LISTED_BURSTS * sensor_ingest::LISTED_BURST_LEN];
+        p.on_accepted(&number(seq as u64, list(1, set(chunk[0].0), chunk, &mut packed)), |e| out.push(e));
+    }
+    p.finish(|e| out.push(e));
+    out
+}
+
+#[test]
+fn bursts_in_lists_say_what_the_same_bursts_say_one_record_each() {
+    // 500 packets: five windows and the first two packets of a sixth
+    let link = hopper(9, 500, 8_000);
+    let mut alone = path::<256>();
+    let mut singles = Vec::new();
+    for (i, &(t, khz)) in link.iter().enumerate() {
+        alone.on_accepted(&number(i as u64, burst(1, set(t), khz)), |e| singles.push(e));
+    }
+    alone.finish(|e| singles.push(e));
+    assert_eq!((fired(&singles).len(), summaries(&singles).len()), (5, 6));
+
+    for per_record in [2usize, 7, 16, 28] {
+        let mut p = path::<256>();
+        let lists = feed_lists(&mut p, &link, per_record);
+        // what the rules say, of which window, and when
+        let said = |events: &[Event]| fired(events).iter().map(|f| (f.detection.window, f.detection.group, f.detection.evidence.emitter, f.stamp.mono_us, f.stamp.wall_us, f.gaps)).collect::<Vec<_>>();
+        assert_eq!(said(&lists), said(&singles), "{per_record} to a record");
+        let counted = |events: &[Event]| summaries(events).iter().map(|w| (w.window, w.bursts, w.groups, w.unassigned, w.detections, w.gaps)).collect::<Vec<_>>();
+        assert_eq!(counted(&lists), counted(&singles), "{per_record} to a record");
+        // A window's time comes from a record: with lists that record may have begun
+        // before the window did, and the bound grows by what the clock may have drifted
+        // since. 28 packets are 108 ms, at 100 parts in a million 11 µs.
+        for (a, b) in fired(&lists).iter().zip(fired(&singles)) {
+            let wider = a.stamp.uncertainty_us - b.stamp.uncertainty_us;
+            assert!(wider <= (per_record as u64 - 1) * 4_000 / 10_000 + 1, "{per_record} to a record: {wider} µs wider");
+            assert_eq!(a.detection.evidence.provenance.time_uncertainty_us as u64, a.stamp.uncertainty_us);
+        }
+        let (s, t) = (p.stats(), alone.stats());
+        assert_eq!(s.lists, link.len().div_ceil(per_record) as u64);
+        assert_eq!(Stats { lists: 0, ..s }, t, "nothing else is counted differently");
+    }
+}
+
+#[test]
+fn a_list_is_not_held_to_one_window_and_fills_as_many_as_its_bursts_reach() {
+    // 28 bursts 40 ms apart in one record: 1.08 s, over three stretches of the grid
+    let spread: Vec<(u64, u32)> = (0..28u64).map(|n| (390_000 + n * 40_000, 868_000 + (n % 5) as u32 * 500)).collect();
+    let mut p = path::<256>();
+    let out = feed_lists(&mut p, &spread, 28);
+    assert_eq!(summaries(&out).iter().map(|w| (w.window.start_us, w.bursts)).collect::<Vec<_>>(), [(0, 1), (400_000, 10), (800_000, 10), (1_200_000, 7)]);
+    assert_eq!((p.stats().lists, p.stats().bursts, p.stats().late, p.stats().windows), (1, 28, 0, 4));
+
+    // with room for four bursts a window, the one record ends seven windows
+    let mut p = path::<4>();
+    let mut out = Vec::new();
+    let mut packed = [0u8; sensor_ingest::MAX_LISTED_BURSTS * sensor_ingest::LISTED_BURST_LEN];
+    let close: Vec<(u64, u32)> = (0..28u64).map(|n| (10_000 + n * 1_000, 868_000)).collect();
+    p.on_accepted(&list(1, set(10_000), &close, &mut packed), |e| out.push(e));
+    assert_eq!((summaries(&out).len(), p.pending(), p.stats().bursts), (7, 0, 28));
+
+    // a list whose first bursts are for a window already ended: those are late, the rest are used
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    p.on_accepted(&number(0, burst(1, set(500_000), 868_000)), |e| out.push(e));
+    p.on_accepted(&number(1, burst(1, set(900_000), 868_000)), |e| out.push(e));
+    let mut packed = [0u8; sensor_ingest::MAX_LISTED_BURSTS * sensor_ingest::LISTED_BURST_LEN];
+    let straggling = [(700_000, 868_500), (790_000, 869_000), (910_000, 869_500), (1_300_000, 870_000)];
+    p.on_accepted(&number(2, list(1, set(700_000), &straggling, &mut packed)), |e| out.push(e));
+    p.finish(|e| out.push(e));
+    assert_eq!(summaries(&out).iter().map(|w| (w.window.start_us, w.bursts)).collect::<Vec<_>>(), [(400_000, 1), (800_000, 2), (1_200_000, 1)]);
+    assert_eq!((p.stats().late, p.stats().bursts), (2, 4));
+}
+
+#[test]
+fn a_record_missing_before_a_list_is_set_against_the_window_of_the_lists_first_burst() {
+    // records 0 and 1 are single bursts in the first window; number 2 never arrives;
+    // number 3 is a list that begins in the first window and ends in the third
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    p.on_accepted(&number(0, burst(1, set(100_000), 868_000)), |e| out.push(e));
+    p.on_accepted(&number(1, burst(1, set(200_000), 868_500)), |e| out.push(e));
+    let mut packed = [0u8; sensor_ingest::MAX_LISTED_BURSTS * sensor_ingest::LISTED_BURST_LEN];
+    let long = [(300_000, 869_000), (500_000, 869_500), (900_000, 870_000)];
+    p.on_accepted(&number(3, list(1, set(300_000), &long, &mut packed)), |e| out.push(e));
+    p.finish(|e| out.push(e));
+    // The unit sends its oldest first: what record 2 held was made before the list's
+    // first burst, so it is the first window that may be short. The later windows got
+    // every burst the list had for them.
+    assert_eq!(summaries(&out).iter().map(|w| (w.bursts, w.gaps.records_missing)).collect::<Vec<_>>(), [(3, 1), (1, 0), (1, 0)]);
+    assert_eq!((p.stats().missing, p.stats().short_windows), (1, 1));
+
+    // a list that is itself missing is one record missing, however many bursts it held
+    let link = hopper(4, 96, 8_000);
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    for (seq, chunk) in link.chunks(16).enumerate().filter(|(seq, _)| *seq != 2) {
+        let mut packed = [0u8; sensor_ingest::MAX_LISTED_BURSTS * sensor_ingest::LISTED_BURST_LEN];
+        p.on_accepted(&number(seq as u64, list(1, set(chunk[0].0), chunk, &mut packed)), |e| out.push(e));
+    }
+    p.finish(|e| out.push(e));
+    assert_eq!(summaries(&out).iter().map(|w| (w.bursts, w.gaps.records_missing)).collect::<Vec<_>>(), [(80, 1)]);
+}
+

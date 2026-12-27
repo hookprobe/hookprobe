@@ -76,8 +76,19 @@ layout in the crate documentation makes that concrete enough to test. `encode` w
 `decode` reads it, and what one writes the other reads back as the same record.
 
 The unit does not label its own data: whether an observation is identifying is decided here
-from its kind (a broadcast message is; a band aggregate and a burst are not). Raw samples
-are not a record type.
+from its kind (a broadcast message is; a band aggregate, a burst and a list of bursts are
+not). Raw samples are not a record type.
+
+An observation is one of four kinds: a band aggregate, one burst, one broadcast message, or
+a **list of bursts**. A list holds 1 to 28 bursts of 16 bytes each (start within the list's
+stretch, duration, centre frequency, width, power), in the order they began; 28 is what the
+longest record of 512 bytes has room for, and a limit of 320 bytes allows 16. The common
+fields of the observation are then of the list as a whole: the band its bursts lie in, the
+stretch from the record's time to the last burst's end, the strongest burst's power; gain
+state, unit of power and measurement uncertainty are one for all its bursts. The reader
+refuses a list with no burst, part of a burst, a burst of no length, frequency or width, a
+burst that ends outside the stretch, and a burst that began before the one before it.
+Why a list at all is measured in [`sensor-detect`](../sensor-detect/README.md).
 
 A broadcast message names its protocol in one byte: 1 for a Remote ID payload, 2 for a DJI
 DroneID payload. Any other value is refused. The record names no sender.
@@ -98,7 +109,7 @@ Against a simulated unit (`tests/simulated_unit.rs`), with made-up limits of 320
 | 1,000 records over the size limit | Refused unread; the rate is not spent |
 | 60,000 records, about half of them damaged or repeated | 30,046 taken, none twice; a refused one never changed the table |
 
-`rf-fuzz` holds the same properties as a check for any input, with nine seeds;
+`rf-fuzz` holds the same properties as a check for any input, with ten seeds;
 `tools/fuzz/heqk-rf` has its libFuzzer target.
 
 ## Limits

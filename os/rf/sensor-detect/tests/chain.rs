@@ -153,6 +153,8 @@ struct Opts {
     /// The unit's allowed rate; the node allows the same and a little more at once.
     rate_per_s: u16,
     burst: u16,
+    /// The most bursts the unit puts in one record.
+    bursts_per_record: u8,
     lose_one_in: Option<u64>,
     /// The link is down between these times of the unit's clock.
     down: Option<(u64, u64)>,
@@ -169,6 +171,7 @@ fn opts(geometry: Geometry, seconds: u64) -> Opts {
         frames: seconds * SECOND / geometry.frame_us as u64,
         rate_per_s: 400,
         burst: 100,
+        bursts_per_record: 1,
         lose_one_in: None,
         down: None,
         restart_at_frame: None,
@@ -241,6 +244,7 @@ fn run<const B: usize>(txs: &[Tx], o: Opts) -> Outcome {
         burst: o.burst,
         heartbeat_period_us: SECOND,
         health_period_us: 10 * SECOND,
+        bursts_per_record: o.bursts_per_record,
     };
     let limits = Limits { max_record: 320, rate_per_s: o.rate_per_s, burst: o.burst + 20, heartbeat_limit_us: 3 * SECOND, max_time_uncertainty_us: 50_000 };
     let mut node = Ingest::<1>::new(limits).unwrap();
@@ -412,6 +416,28 @@ fn firings(o: &Outcome) -> (usize, usize) {
     (all.len(), all.iter().filter(|f| f.detection.group.interval_us == 4_000).count())
 }
 
+/// The firings that say what the pipeline on the spectra says of the same window: the
+/// same group and the same emitter.
+fn same_as_reference(o: &Outcome) -> Vec<Fired> {
+    let on_spectra = |f: &Fired| {
+        let d = f.detection;
+        o.reference.iter().any(|r| (r.window.start_us, r.group, r.evidence.emitter) == (d.window.start_us, d.group, d.evidence.emitter))
+    };
+    fired(&o.ours).into_iter().filter(on_spectra).collect()
+}
+
+/// Windows in which the rules fired more than once.
+fn told_twice(o: &Outcome) -> usize {
+    windows(&o.ours).iter().filter(|w| w.detections > 1).count()
+}
+
+/// Firings that are not the one made on the spectra and are not said, at once or by a
+/// later report of the unit, to rest on a list with something missing.
+fn differ_unmarked(o: &Outcome) -> usize {
+    let (same, reports) = (same_as_reference(o), dropped(&o.ours));
+    fired(&o.ours).iter().filter(|f| !same.contains(f) && !f.gaps.any() && !reports.iter().any(|d| d.covers(f.boot, &f.detection.window))).count()
+}
+
 fn dropped(events: &[Event]) -> Vec<sensor_detect::Dropped> {
     events.iter().filter_map(|e| if let Event::Dropped(d) = e { Some(*d) } else { None }).collect()
 }
@@ -564,6 +590,92 @@ fn the_record_rate_a_unit_is_allowed_decides_whether_a_link_is_seen() {
         table,
         [(50, 1_524, 474, 21, 2), (100, 1_124, 874, 38, 2), (150, 724, 1_274, 26, 17), (200, 324, 1_674, 20, 20), (240, 5, 1_993, 20, 20), (260, 0, 1_998, 20, 20), (300, 0, 1_998, 20, 20)]
     );
+}
+
+#[test]
+fn with_lists_of_bursts_the_record_rate_decides_far_less() {
+    // the same link as above, 250 packets a second for 8 s, and up to sixteen bursts a record
+    println!("allowed/s  dropped at the unit  reached the detectors  lists  firings  as on the spectra  windows with two  differ and unmarked");
+    let mut table = Vec::new();
+    for rate in [5u16, 10, 16, 17, 20, 50, 100, 300] {
+        let o = run::<64>(&[hopper(2, 8)], Opts { rate_per_s: rate, burst: 20, bursts_per_record: 16, ..opts(SUB_GHZ, 8) });
+        let (all, right) = firings(&o);
+        let (same, twice, unmarked) = (same_as_reference(&o).len(), told_twice(&o), differ_unmarked(&o));
+        println!("{rate:>9}  {:>19}  {:>21}  {:>5}  {all:>7}  {same:>17}  {twice:>16}  {unmarked:>19}", o.unit.dropped, o.path.bursts, o.path.lists);
+        assert_eq!((o.unit.observed, o.refused, o.path.late, o.path.missing), (1_998, 0, 0, 0));
+        assert_eq!((o.unit.lists_sent, o.path.unit_dropped), (o.path.lists, o.unit.dropped as u64));
+        // a list keeps a run of packets whole, so what is left has the link's interval
+        assert_eq!(right, all, "at {rate} a second");
+        // and a firing that is not the one made on the spectra is said to rest on a thinned list
+        assert_eq!(unmarked, 0, "at {rate} a second");
+        table.push((rate, o.unit.dropped, o.path.bursts, o.path.lists, all, same, twice));
+    }
+    // (allowed, dropped, reached the detectors, lists, firings, of those as on the
+    // spectra, windows with two firings.) One record a burst needed 260 records a second
+    // for this link. Sixteen bursts a record need 17: sixteen records of bursts and the
+    // heartbeat. Above that nothing is dropped and every firing is the one made on the
+    // spectra. A unit that keeps up sends no list at all. Below it, what is dropped is
+    // dropped in runs, and a window with a run missing can tell the one link as two.
+    assert_eq!(
+        table,
+        [
+            (5, 1_404, 594, 36, 31, 0, 11),
+            (10, 775, 1_223, 76, 23, 1, 3),
+            (16, 27, 1_971, 123, 20, 15, 0),
+            (17, 0, 1_998, 128, 20, 20, 0),
+            (20, 0, 1_998, 152, 20, 20, 0),
+            (50, 0, 1_998, 388, 20, 20, 0),
+            (100, 0, 1_998, 780, 20, 20, 0),
+            (300, 0, 1_998, 0, 20, 20, 0)
+        ]
+    );
+
+    // Records lost at random from a unit that is behind. A record lost is now up to
+    // sixteen bursts, one after the other.
+    println!("lost     records lost  reached the detectors  firings  link's interval  as on the spectra  windows with two  differ and unmarked  missing in a firing's window");
+    let mut by_loss = Vec::new();
+    for one_in in [20u64, 10, 5, 3, 2] {
+        let o = run::<64>(&[hopper(4, 8)], Opts { rate_per_s: 20, burst: 20, bursts_per_record: 16, lose_one_in: Some(one_in), ..opts(SUB_GHZ, 8) });
+        let (all, right) = firings(&o);
+        let (same, twice, unmarked) = (same_as_reference(&o).len(), told_twice(&o), differ_unmarked(&o));
+        let per_window: Vec<u32> = fired(&o.ours).iter().map(|f| f.gaps.records_missing).collect();
+        let (least, most) = (*per_window.iter().min().unwrap(), *per_window.iter().max().unwrap());
+        println!("1 in {one_in:<2}  {:>12}  {:>21}  {all:>7}  {right:>15}  {same:>17}  {twice:>16}  {unmarked:>19}  {least:>5} to {most}", o.lost_on_link, o.path.bursts);
+        assert_eq!((o.unit.dropped, o.refused, o.path.late), (0, 0, 0));
+        assert_eq!(o.path.missing, o.lost_on_link - o.lost_at_the_start - o.lost_at_the_end);
+        assert_eq!(unmarked, 0, "one in {one_in}");
+        by_loss.push((one_in, o.lost_on_link, o.path.bursts, all, right, same, twice, least, most));
+    }
+    // (one in, records lost, bursts that reached the detectors, firings, with the link's
+    // interval, as on the spectra, windows with two firings, least and most records
+    // missing in a firing's window.) One record a burst, on the same link with nothing
+    // held back, kept twenty right firings up to one record in three. Here eight
+    // records lost are 77 bursts, and at one in three five windows tell the link twice.
+    // Every firing that differs from the one made on the spectra says a record is
+    // missing; how many bursts that record held, the node cannot know.
+    assert_eq!(
+        by_loss,
+        [
+            (20, 8, 1_921, 20, 20, 13, 0, 0, 2),
+            (10, 20, 1_760, 20, 20, 5, 0, 0, 3),
+            (5, 34, 1_609, 20, 19, 4, 0, 0, 7),
+            (3, 64, 1_362, 24, 24, 0, 5, 1, 14),
+            (2, 99, 932, 26, 26, 0, 7, 3, 15)
+        ]
+    );
+
+    // A unit whose clock drifts and that is behind, so that every record of bursts is a
+    // list: a burst in a list is timed from the list's first burst by the unit's own
+    // counter. Every time stated holds the true one (checked in `run`), by the same
+    // margin as with a record a burst.
+    let mut by_clock = Vec::new();
+    for (fast_ppm, node_off_us, first_fix_us, fix_every_us) in [(80i64, 1_500i64, 0u64, SECOND), (-100, 2_000, 1_500_000, 5 * SECOND)] {
+        let clock = ClockOpts { fast_ppm, node_off_us, first_fix_us, fix_every_us };
+        let o = run::<64>(&[hopper(6, 12)], Opts { clock, rate_per_s: 20, burst: 20, bursts_per_record: 16, ..opts(SUB_GHZ, 12) });
+        assert_eq!(o.unit.observations_sent, o.unit.observed, "nothing dropped, nothing left");
+        by_clock.push((fired(&o.ours).len(), o.path.lists, o.unit.dropped, o.bounded, o.unbounded, o.worst_pm));
+    }
+    assert_eq!(by_clock, [(30, 228, 0, 60, 0, 733), (30, 228, 0, 54, 6, 975)]);
 }
 
 #[test]

@@ -857,7 +857,7 @@ pub fn sensor_commands_under(data: &[u8], tables: &sensor_unit::Tables, each: &m
     use sensor_ingest::{Reason, TimeSource, UnitTime, MAX_RECORD};
     use sensor_unit::{Action, CommandRefusal, Config, Firmware, Kind, Poll, Unit};
 
-    let cfg = Config { key_ref: SENSOR_KEYS[0], max_record: 320, rate_per_s: 50, burst: 20, heartbeat_period_us: 1_000_000, health_period_us: 10_000_000 };
+    let cfg = Config { key_ref: SENSOR_KEYS[0], max_record: 320, rate_per_s: 50, burst: 20, heartbeat_period_us: 1_000_000, health_period_us: 10_000_000, bursts_per_record: 1 };
     let firmware = Firmware { version: 0x0001_0000, version_counter: COMMAND_RUNNING, measurement: SENSOR_MEASUREMENT };
     let start = |boot: u32, reason: Reason, now_us: u64| {
         let mut unit: Unit<4> = Unit::new(cfg, firmware, boot, reason, now_us).expect("a configuration this check chose");
@@ -1137,8 +1137,16 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 // through the one enrolled sensor's channel; what the table refuses never reaches the path
                 let Verdict::Accepted(a) = table.on_record(0, e.bytes, e.now_us) else { continue };
                 let before = path.stats();
-                let burst = matches!(a.record.body, Body::Observation(o) if matches!(o.detail, Detail::Burst { .. }));
-                burst_records += burst as u64;
+                // a burst in a record of its own, or as many as a list holds
+                burst_records += match a.record.body {
+                    Body::Observation(o) => match o.detail {
+                        Detail::Burst { .. } => 1,
+                        Detail::Bursts(list) => list.len() as u64,
+                        _ => 0,
+                    },
+                    _ => 0,
+                };
+                let lists_before = path.stats().lists;
                 // The table takes a number once. A boot's numbers start at zero; the count
                 // starts at the first record this path sees.
                 let (boot, seq) = (a.record.header.boot, a.record.header.seq);
@@ -1155,6 +1163,8 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 path.on_accepted(&a, |f| found(f, Some(&a.record), jumps));
                 let after = path.stats();
                 assert_eq!(after.bursts + after.late, burst_records, "a burst is in a window or late, never both and never neither");
+                let list = matches!(a.record.body, Body::Observation(o) if matches!(o.detail, Detail::Bursts(_)));
+                assert_eq!(after.lists, lists_before + list as u64);
                 assert_eq!(after.other_sensor, 0, "the table hands on only this sensor's records");
                 assert!(after.bursts >= before.bursts && after.late >= before.late && after.windows >= before.windows);
             }
@@ -1180,7 +1190,8 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
 /// goes silent. For any input, under both of [`detect_configs`]:
 ///
 /// - Nothing panics, whatever times, offsets and frequencies the records state.
-/// - Every burst taken is in exactly one window or counted as late. A window holds at
+/// - Every burst taken, in a record of its own or in a list, is in exactly one window or
+///   counted as late. A window holds at
 ///   least one burst and at most its list, is no longer than the window length, lies in
 ///   one stretch of the grid, and never begins before the one before it ended in the same
 ///   boot. Windows are numbered without a gap.

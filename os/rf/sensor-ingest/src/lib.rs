@@ -69,7 +69,8 @@
 //! | 42 | 2 | Body length |
 //!
 //! Bodies are on [`BootReport`], [`Heartbeat`], [`Health`], [`Observation`] and
-//! [`UpdateStatus`]. With a minor version above [`MINOR`], reserved bytes are not checked
+//! [`UpdateStatus`]. An observation is a band aggregate, one burst, one broadcast message
+//! or a list of bursts ([`Detail`]). With a minor version above [`MINOR`], reserved bytes are not checked
 //! and a fixed-size body may be longer than this version knows; the rest is ignored.
 //!
 //! `no_std`, no dependency, no heap, no floating point, no `unsafe`.
@@ -92,6 +93,10 @@ pub const MAX_MESSAGE: usize = 250;
 pub const PROTOCOL_REMOTE_ID: u8 = 1;
 /// The protocol byte of a broadcast message that is a DJI DroneID payload.
 pub const PROTOCOL_DJI_DRONEID: u8 = 2;
+/// Bytes of one burst in a burst list.
+pub const LISTED_BURST_LEN: usize = 16;
+/// The most bursts one burst list holds: what the longest record has room for.
+pub const MAX_LISTED_BURSTS: usize = (MAX_RECORD - HEADER_LEN - OBS_LEN) / LISTED_BURST_LEN;
 /// How far behind the highest sequence number a late record is still taken.
 pub const REPLAY_WINDOW: u64 = 64;
 /// Bytes of a firmware measurement.
@@ -365,6 +370,68 @@ pub enum Detail<'a> {
     /// other value is refused), then the broadcast message as received,
     /// 1 to [`MAX_MESSAGE`] bytes. Not read here: its decoder judges it.
     Message { protocol: u8, bytes: &'a [u8] },
+    /// Kind 4: 1 to [`MAX_LISTED_BURSTS`] bursts of [`LISTED_BURST_LEN`] bytes each, in
+    /// the order they began. The common fields are then of the whole list: the band its
+    /// bursts lie in, the stretch from the record's time to the last one's end, and the
+    /// strongest burst's power.
+    Bursts(BurstList<'a>),
+}
+
+/// One burst of a burst list, 16 bytes: start within the window (4) and duration (4,
+/// not zero), microseconds, the burst ending inside the window; centre frequency in kHz
+/// (4, not zero); width in kHz (2, not zero); power (2, signed, the observation's unit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListedBurst {
+    pub offset_us: u32,
+    pub duration_us: u32,
+    pub centre_khz: u32,
+    pub width_khz: u16,
+    pub value_cdb: i16,
+}
+
+/// The bursts of a burst list, as they lie in a record. One read from a record holds
+/// what the reader checked: a whole number of bursts, at least one and at most
+/// [`MAX_LISTED_BURSTS`], each inside the window, none beginning before the one before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BurstList<'a>(&'a [u8]);
+
+impl<'a> BurstList<'a> {
+    /// Lay `bursts` out in `buf` for a record. `None` for no burst, more than
+    /// [`MAX_LISTED_BURSTS`], or a buffer too short. Whether the list is one the reader
+    /// takes is decided when the record is written.
+    pub fn pack(bursts: &[ListedBurst], buf: &'a mut [u8]) -> Option<BurstList<'a>> {
+        if bursts.is_empty() || bursts.len() > MAX_LISTED_BURSTS {
+            return None;
+        }
+        let bytes = buf.get_mut(..bursts.len() * LISTED_BURST_LEN)?;
+        for (b, at) in bursts.iter().zip(bytes.as_chunks_mut::<LISTED_BURST_LEN>().0) {
+            at[0..4].copy_from_slice(&b.offset_us.to_le_bytes());
+            at[4..8].copy_from_slice(&b.duration_us.to_le_bytes());
+            at[8..12].copy_from_slice(&b.centre_khz.to_le_bytes());
+            at[12..14].copy_from_slice(&b.width_khz.to_le_bytes());
+            at[14..16].copy_from_slice(&b.value_cdb.to_le_bytes());
+        }
+        Some(BurstList(bytes))
+    }
+
+    /// How many bursts.
+    pub fn len(&self) -> usize {
+        self.0.len() / LISTED_BURST_LEN
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ListedBurst> + 'a {
+        self.0.as_chunks::<LISTED_BURST_LEN>().0.iter().map(|at| ListedBurst {
+            offset_us: u32_at(at, 0),
+            duration_us: u32_at(at, 4),
+            centre_khz: u32_at(at, 8),
+            width_khz: u16_at(at, 12),
+            value_cdb: i16_at(at, 14),
+        })
+    }
 }
 
 /// Body of record type 4, 20 bytes and a detail: kind (1), gain state (1), measurement
@@ -707,6 +774,21 @@ fn observation(body: &[u8], strict: bool) -> Result<Observation<'_>, Refusal> {
             }
             Detail::Message { protocol: tail[0], bytes: &tail[1..] }
         }
+        4 => {
+            if tail.is_empty() || !tail.len().is_multiple_of(LISTED_BURST_LEN) || tail.len() > MAX_LISTED_BURSTS * LISTED_BURST_LEN {
+                return Err(Refusal::Malformed(Field::Length));
+            }
+            let list = BurstList(tail);
+            let mut began = 0u32;
+            for b in list.iter() {
+                let inside = b.offset_us as u64 + b.duration_us as u64 <= window_us as u64;
+                if b.duration_us == 0 || b.centre_khz == 0 || b.width_khz == 0 || !inside || b.offset_us < began {
+                    return Err(BAD);
+                }
+                began = b.offset_us;
+            }
+            Detail::Bursts(list)
+        }
         _ => return Err(BAD),
     };
     Ok(Observation {
@@ -797,6 +879,7 @@ pub fn encode(record: &Record<'_>, out: &mut [u8]) -> Option<usize> {
                     Detail::Aggregate { .. } => 1,
                     Detail::Burst { .. } => 2,
                     Detail::Message { .. } => 3,
+                    Detail::Bursts(_) => 4,
                 };
                 let unit: u8 = match b.unit {
                     Unit::CentiDbm => 1,
@@ -822,6 +905,7 @@ pub fn encode(record: &Record<'_>, out: &mut [u8]) -> Option<usize> {
                         w.put(&[protocol])?;
                         w.put(bytes)?;
                     }
+                    Detail::Bursts(list) => w.put(list.0)?,
                 }
             }
             Body::Update(b) => {
