@@ -9,6 +9,8 @@
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
 //! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
+//! hsp-sync carry-checkpoints --key-file F --state DIR [--out FILE]     (no node: what this device saw, signed, as text)
+//! hsp-sync take-checkpoints --key-file F --state DIR --file FILE       (no node: take another device's; `check` compares)
 //! hsp-sync put-back --number N --name FILE --folder DIR               (one old file back as the newest version)
 //! hsp-sync snapshot-files --number N                                   (what a snapshot holds against now; reads no file)
 //! hsp-sync verify --number N [--name FILE | --sample N]                (reads a snapshot's files back and checks them)
@@ -149,6 +151,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut from, mut len, mut out): (u64, u64, Option<PathBuf>) = (0, u64::MAX, None);
     let (mut number, mut lock_days, mut accept_restored): (Option<u64>, u64, bool) = (None, 0, false);
     let mut sample: Option<usize> = None;
+    let mut file: Option<PathBuf> = None;
     let mut megabytes: Option<u64> = None;
     let (mut every_hours, mut keep, mut lock_hours): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
     let mut mass = hsp_sync::MASS;
@@ -172,6 +175,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--from" => from = num(val()?)?,
             "--len" => len = num(val()?)?,
             "--out" => out = Some(PathBuf::from(val()?)),
+            "--file" => file = Some(PathBuf::from(val()?)),
             "--number" => number = Some(num(val()?)?),
             "--lock-days" => lock_days = num(val()?)?,
             "--mb" => megabytes = Some(num(val()?)?),
@@ -204,8 +208,29 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     if chunk_kb == 0 || chunk_kb % 4 != 0 || chunk_kb > 4096 || window == 0 || window > WINDOW_MAX {
         return Err(format!("--chunk-kb is a multiple of 4 up to 4096, and --window is 1 to {WINDOW_MAX} blocks"));
     }
-    let node = node.ok_or("--node IP:PORT is needed")?;
     let (seed, x, ek) = key_file(&key.ok_or("--key-file F is needed")?)?;
+    // Two commands ask no node: what one device signs is carried to another by hand.
+    if command == "carry-checkpoints" || command == "take-checkpoints" {
+        let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window, mass };
+        if command == "carry-checkpoints" {
+            let c = hsp_sync::members::carry(&cfg)?;
+            match &out {
+                Some(path) => std::fs::write(path, &c.text).map_err(|e| format!("{}: {e}", path.display()))?,
+                None => print!("{}", c.text),
+            }
+            eprintln!("CARRY: this device signs that it saw root generation {}; checkpoints of {} members. No key and nothing of any file is in it. Hand it to another device by a way the node does not see, and run `take-checkpoints --file` there", c.newest, c.members);
+            return Ok(true);
+        }
+        let path = file.ok_or("--file F is needed: what `carry-checkpoints` wrote on another device")?;
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let t = hsp_sync::members::take_carried(&cfg, &text)?;
+        println!("TOOK {} checkpoints ({} told nothing new, {} refused). A member signed root generation {}; this device has seen {}", t.taken, t.known, t.refused, t.signed, t.seen);
+        if t.signed > t.seen {
+            println!("A member saw a newer state than this device has. Run `check`: if the node answers less than {}, it is on an older state of its disk", t.signed);
+        }
+        return Ok(t.refused == 0);
+    }
+    let node = node.ok_or("--node IP:PORT is needed")?;
     let pair = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
     let keys = ResponderPub::from_provisioned(x, &ek).ok_or("the key file's node keys do not decode")?;
     let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window, mass };
@@ -478,7 +503,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, pull-snapshot, put-back, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, carry-checkpoints, take-checkpoints, pull-snapshot, put-back, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
     }
 }
 

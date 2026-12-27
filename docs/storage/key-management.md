@@ -146,7 +146,8 @@ So a device that was away learns nothing from them about a whole rollback; `chec
 serves a checkpoint newer than its own root, which a consistent rollback never does. What tells a device of a
 rollback is still its own index, and a device that never saw the newer state cannot tell. For checkpoints to
 do what section 9 asks, they must reach the other devices by a way the node does not control (a second
-node, or the devices telling each other when they meet). That is not designed here. What a checkpoint does
+node, or the devices telling each other when they meet). The second is built in the reference shell since
+2026-12-27, see "Checkpoints carried by hand" below. What a checkpoint does
 give today is a member's signature on a state, which is what section 9 needs to tell a restore the owner
 made from one the node made by itself.
 
@@ -176,6 +177,19 @@ that costs and what it gives:
   and what it stored under that key the others cannot read; and if the member that revokes is itself the one
   holding the wrong key, that key is the one kept. A commitment to each epoch's key in the roster would
   close both; that is a change to the roster's format and is listed for the review.
+
+**Checkpoints carried by hand (`hsp-sync`, 2026-12-27).** `carry-checkpoints` writes, with no node asked,
+what a device knows as text: its own checkpoint for the newest root generation its index holds, signed at
+that moment, and the newest it holds of every other member. `take-checkpoints --file` on another device
+checks each line as a checkpoint read from the node is checked (a member of the roster that device last
+read, this node, this namespace) and keeps them in the state's `carried`. The next `check` compares the node
+with them too. So a device that never saw the newer state is told that the node is behind, and a node on an
+older disk cannot leave them out, because it never held them. Limits: it rests on someone carrying the text
+(a file, a message; 310 characters a member); a device added after the taking device last ran is refused
+until that device runs `check`; a member that signs a root generation far ahead makes the others report the
+node as behind until it is revoked, which it can also do through the node; it says that the node is behind,
+not which files. The text holds root generations, members' public keys and signatures: no key and nothing of
+a file. Listed for the review with the rest of section 5a.
 
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its

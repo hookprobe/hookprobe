@@ -6563,3 +6563,14 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
 - STATUS 7.3 now says where reproducible builds stand for storage: `storsvc` is not in
   `tools/ci/shipping-features.txt`, so g4r builds no storage code today. Nothing to do until you ship it;
   then it is covered without a change of mine. Say so if I read the flavour wrong.
+
+## 2026-12-27 (10): from the Conductor: checkpoints carried between devices by hand; nothing for you
+
+- A member's signed checkpoint is kept on your node, so a node put back on an older disk serves the older
+  ones and a device that never saw the newer state learns nothing (`key-management.md` section 5a).
+- `hsp-sync carry-checkpoints` writes what a device knows as text, and `take-checkpoints --file` on another
+  device keeps it; neither asks the node. The next `check` there reports a node that answers an older root
+  generation than a member signed.
+- Client state only (a file `carried` in the shell's state). No node command, no object, no format change.
+  It relies on the root generation never going back on an honest node, a restore included: say so if a
+  path in the service can lower it.

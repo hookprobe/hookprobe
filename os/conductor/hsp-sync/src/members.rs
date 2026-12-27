@@ -342,8 +342,129 @@ pub(crate) fn behind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut C
     }
     let roster = current(shell, cfg, client, index)?;
     let (all, withheld) = marks(shell, cfg, client, index, &roster)?;
-    let seen = all.chunks(CHECKPOINT).filter_map(|c| checkpoint::read(&roster, c).ok()).map(|c| c.root_generation).max().unwrap_or(0);
+    // With what other devices handed this one directly ([`take_carried`]): the node never held those, so
+    // they do not count as withheld, and a node on an older disk cannot leave them out.
+    let carried = std::fs::read(cfg.state.join("carried")).unwrap_or_default();
+    let seen = all.chunks(CHECKPOINT).chain(carried.chunks(CHECKPOINT)).filter_map(|c| checkpoint::read(&roster, c).ok()).map(|c| c.root_generation).max().unwrap_or(0);
     Ok(((seen > index.newest()).then_some((seen, index.newest())), withheld))
+}
+
+/// The roster this device last read, from its own copy of the chain: no node is asked.
+fn kept_roster(cfg: &Config<'_>) -> Result<Roster, String> {
+    let mine = known(cfg.state).ok_or("this device has seen no roster: run `enrol` on the first device, or `join` on this one")?;
+    let chain = std::fs::read(cfg.state.join("chain")).map_err(|e| format!("the state's copy of the roster: {e}"))?;
+    roster_of(cfg, &chain, Some(mine))
+}
+
+/// For every signer the checkpoint in `all` that names the newest root generation, of those `roster` accepts.
+fn newest_each(roster: &Roster, all: &[u8]) -> BTreeMap<[u8; 32], (u64, Vec<u8>)> {
+    let mut best: BTreeMap<[u8; 32], (u64, Vec<u8>)> = BTreeMap::new();
+    for c in all.chunks(CHECKPOINT) {
+        if let Ok(mark) = checkpoint::read(roster, c) {
+            if best.get(&mark.signer).is_none_or(|b| b.0 < mark.root_generation) {
+                best.insert(mark.signer, (mark.root_generation, c.to_vec()));
+            }
+        }
+    }
+    best
+}
+
+/// How a carried checkpoint is written: this word, then the checkpoint in hex, one a line.
+const CARRIED: &str = "HPSC1-";
+
+/// What [`carry`] wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carried {
+    /// The lines to hand to another device.
+    pub text: String,
+    /// The newest root generation this device has seen from the node, which it signs here.
+    pub newest: u64,
+    /// Members whose checkpoints are in the text, this device among them.
+    pub members: usize,
+}
+
+/// What this device knows of the node's state, signed, as text to hand to another device **by a way the
+/// node does not control** (a file on a stick, a message): its own checkpoint for the newest root generation
+/// it has seen, signed now, and the newest it holds of every other member. No node is asked.
+///
+/// The checkpoints kept on the node go back with it when the node is put on an older disk. These do not: a
+/// device that takes them ([`take_carried`]) is told by its next `check` that the node is behind, also if it
+/// never saw the newer state itself. The text holds no key and nothing of any file: root generations, member
+/// keys the node knows anyway, signatures.
+pub fn carry(cfg: &Config<'_>) -> Result<Carried, String> {
+    let (roster, me) = (kept_roster(cfg)?, device(cfg.state)?);
+    let signer = me.public().sign;
+    if !roster.member(&signer) {
+        return Err("this device is not on the roster it last read: it signs nothing".into());
+    }
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let newest = open_index(cfg, &mut room)?.newest();
+    let (epoch, _) = newest_key(cfg.state)?;
+    let mut held = std::fs::read(cfg.state.join("marks")).unwrap_or_default();
+    held.extend(std::fs::read(cfg.state.join("carried")).unwrap_or_default());
+    let mut best = newest_each(&roster, &held);
+    // This device's own is signed now, for what its index holds: it may have read a newer state since it
+    // last stored. Not kept in `marks`, which holds what the node was given.
+    best.insert(signer, (newest, checkpoint::sign(&roster, &me, epoch, newest).to_vec()));
+    let text: String = best.values().map(|(_, c)| format!("{CARRIED}{}\n", hex(c))).collect();
+    Ok(Carried { text, newest, members: best.len() })
+}
+
+/// What [`take_carried`] took.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Taken {
+    /// Checkpoints by members of the roster this device last read, newer than what it held of that member.
+    pub taken: usize,
+    /// Lines that are a checkpoint by a member and tell this device nothing new.
+    pub known: usize,
+    /// Lines refused: not a checkpoint, another node's or namespace's, or signed by a key that is no member
+    /// of the roster this device last read (a device revoked, or one added since: run `check`, then again).
+    pub refused: usize,
+    /// The newest root generation a member signed, of all this device now holds from other devices.
+    pub signed: u64,
+    /// The newest root generation this device has itself seen from the node.
+    pub seen: u64,
+}
+
+/// Take the checkpoints another device wrote with [`carry`]. Each is checked as one read from the node is:
+/// signed by a member of the roster this device last read, for this node and namespace. They are kept in the
+/// state's `carried`, apart from the ones the node served, and the next `check` compares the node with them:
+/// a node that answers an older root generation than a member signed is reported as behind. No node is asked.
+///
+/// - A member that signs a root generation far ahead makes every device that takes it report the node as
+///   behind until that member is revoked. A member can do the same through the node; this adds no new way.
+/// - It does not say which files changed, only that the node once showed a member a newer state than it
+///   shows now.
+pub fn take_carried(cfg: &Config<'_>, text: &str) -> Result<Taken, String> {
+    let roster = kept_roster(cfg)?;
+    let kept = std::fs::read(cfg.state.join("carried")).unwrap_or_default();
+    let mut best = newest_each(&roster, &kept);
+    let mut done = Taken::default();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let bytes = line.strip_prefix(CARRIED).filter(|h| h.len() == 2 * CHECKPOINT && h.is_ascii()).and_then(|h| (0..CHECKPOINT).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok()).collect::<Option<Vec<u8>>>());
+        match bytes.and_then(|b| checkpoint::read(&roster, &b).ok().map(|c| (c, b))) {
+            None => done.refused += 1,
+            Some((c, b)) => {
+                if best.get(&c.signer).is_none_or(|h| h.0 < c.root_generation) {
+                    best.insert(c.signer, (c.root_generation, b));
+                    done.taken += 1;
+                } else {
+                    done.known += 1;
+                }
+            }
+        }
+    }
+    if done.taken + done.known == 0 && done.refused > 0 {
+        return Err(format!("none of the {} lines is a checkpoint by a member of the roster this device last read. If the other device was added after this one last ran, run `check` first", done.refused));
+    }
+    done.signed = best.values().map(|b| b.0).max().unwrap_or(0);
+    let all: Vec<u8> = best.into_values().flat_map(|(_, bytes)| bytes).collect();
+    if all != kept {
+        replace(&cfg.state.join("carried"), &all)?;
+    }
+    let mut room = vec![(0u32, 0u64); ROOM];
+    done.seen = open_index(cfg, &mut room)?.newest();
+    Ok(done)
 }
 
 /// The roster as the node holds it, checked against what this device saw.
