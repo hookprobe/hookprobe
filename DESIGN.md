@@ -116,7 +116,7 @@ components:
 
 Read this file before you generate any HookProbe interface, page, chart, slide or picture. The values above are
 generated from `@tokens.json`. The complete set, as CSS variables for both themes, is `@brand/dist/tokens.css`; type
-classes are `@brand/dist/type.css`. Names, wording and messaging are in `@brand/rules.json`. After any change run
+classes are `@brand/dist/type.css`, component classes are `@brand/dist/components.css`. Names, wording and messaging are in `@brand/rules.json`. After any change run
 `python3 tools/brand/build.py`, then `python3 tools/brand/lint.py`. The full guide is in [`brand/`](brand/README.md).
 
 If a decision you need is missing here, stop, say what is missing and propose an answer. Never invent a colour, a font, a

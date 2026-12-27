@@ -1,12 +1,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Audit and benchmark
 
-What the brand looked like before this system existed, what three mature design systems do, and what HookProbe takes
+What the brand looked like before this system existed, what two mature design systems do, and what HookProbe takes
 from each. Every number here was measured on the repository at commit `a6e83f6` (2026-12-27) unless a row says
 otherwise.
 
-**Not covered.** The brand guideline documents held outside the repository were not available; the Vodafone rows below come from
-Vodafone's public component library instead.
+**Not covered.** The brand guideline documents held outside the repository were not available.
 
 ## 1. What already works
 
@@ -37,7 +36,7 @@ Severity: **A** damages trust or legibility today, **B** is inconsistency that w
 | 10 | No light theme is possible | `#00B4FF` is 2.34:1 on white. | B | Light values chosen per token. |
 | 11 | Duplicate and drifting tokens | `--hp-cyan` and `--hp-blue` hold the same value. `--hp-text-muted` is `#7a7a8a` in the requirements and `#8a8a9a` in the code. | C | One source file. |
 | 12 | A second palette crept in | 141 `rgba()` literals, 113 distinct, among them a green, a blue and a red that match no token. 26 hex literals outside the token block. | B | **Done.** The count per file can only fall. |
-| 13 | Scales are not scales | 241 `font-size` declarations with 20 distinct values, some with half pixels and some as small as 8.5 px. 125 `border-radius` declarations, 59 from tokens. 25 distinct gaps, 15 ad hoc `z-index` values, 19 shadows, 10 breakpoints. | B | Closed scales in `tokens.json`. The checks are not built yet. |
+| 13 | Scales are not scales | 241 `font-size` declarations with 20 distinct values, some with half pixels and some as small as 8.5 px. 125 `border-radius` declarations, 59 from tokens. 25 distinct gaps, 15 ad hoc `z-index` values, 19 shadows, 10 breakpoints. | B | Closed scales in `tokens.json`. The count per file can only fall (rules S1 to S7). |
 | 14 | Accessibility gaps | 6 `:focus-visible` rules, 6 reduced-motion rules, no `forced-colors` rule. 30 text pictographs stand in for icons. | A | Focus ring recipe, motion tokens that zero themselves, the icon rule. |
 | 15 | Fonts are specified but not shipped | The requirements call for bundled fonts; the product uses the system stack. | C | A decision; see section 5. |
 | 16 | No brand governance | No design file, no token file, no prose check in CI. | B | **Done.** This system, in gate g0. |
@@ -56,20 +55,6 @@ Read on 2026-12-27.
 
 Provenance of each row: **V** read from the primary source and confirmed by independent re-reading; **P** read from
 the primary source once; **K** general practice, not checked against a source for this document.
-
-### Vodafone
-
-Source: the public component library `@vodafone_de/brix-components` v21.0.0.
-
-| Aspect | What it does | Prov. |
-|---|---|---|
-| Palette | 30 primitives. One hero red `#e60000` with two darker reds; seven secondaries, each with a tint; six neutrals named by percentage of black; no pure black. | V |
-| Tiers | Two: 30 primitives feed 45 semantic roles in five groups (background, border, icon, object, text). No component tier. | V |
-| Themes | Every semantic token is a light and dark pair, so parity is structural. Dark is a class on a section, not a media query. | V |
-| States | Hover and press are computed by mixing 8 % and 16 % of a colour over the base. | V |
-| Type | One variable family with an Arial fallback; weights 300, 400, 700; body 16/20 growing to 18/26; smallest text 14 px; headings left or centred. | V |
-| Layout | Breakpoints 768 and 1025; 12 columns, 16 px gap; content up to 1240 px; spacing on a 4 px base. | P |
-| Shape | Radii 0, 3, 6, 100; border widths 0, 1, 2, 4; one shadow. | P |
 
 ### IBM Carbon
 
@@ -103,7 +88,7 @@ Source: the published package `@atlaskit/tokens` v20.17.0 and the design system'
 
 | From | Adopted | Changed for HookProbe | Left out |
 |---|---|---|---|
-| Vodafone | One hero colour used with restraint. Every semantic token exists in both themes. State colours as overlays. | Overlays are tokens (6 %, 10 %, 14 %), not computed in each stylesheet. The focus ring is 2 px with a 2 px offset. | Light weights for large headings: thin strokes blur on a black canvas. |
+| General practice | One hero colour used with restraint. Every semantic token exists in both themes. State colours as overlays. | Overlays are tokens (6 %, 10 %, 14 %), not computed in each stylesheet. The focus ring is 2 px with a 2 px offset. | Light weights for large headings: thin strokes blur on a black canvas. |
 | IBM Carbon | Ramps named by grade. Identical role names across themes. Two type sets. A fixed categorical order. Sentence case. A token file as the source. | Grades are defined by luminance, so the distance rule holds for every pair: 5,151 pairs were checked, none fail. Carbon's own grade table has exceptions. | Four themes (two are enough). A 14-colour chart palette (eight). Hundreds of component tokens (24 recipes). |
 | Atlassian | Line heights on the 4 px grid. Fixed personality with tone by context. The error pattern. | Tone is a table of eight contexts, each with reader, goal, length and rules. | A separate brand portal: the repository is the portal. |
 

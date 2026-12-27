@@ -11,15 +11,19 @@
 }
 .hp-type-product-h2 {
   font: var(--hp-type-product-h2);
+  letter-spacing: 0;
 }
 .hp-type-product-h3 {
   font: var(--hp-type-product-h3);
+  letter-spacing: 0;
 }
 .hp-type-product-h4 {
   font: var(--hp-type-product-h4);
+  letter-spacing: 0;
 }
 .hp-type-product-h5 {
   font: var(--hp-type-product-h5);
+  letter-spacing: 0;
 }
 .hp-type-product-h6 {
   font: var(--hp-type-product-h6);
@@ -28,15 +32,19 @@
 }
 .hp-type-product-body {
   font: var(--hp-type-product-body);
+  letter-spacing: 0;
 }
 .hp-type-product-body-lg {
   font: var(--hp-type-product-body-lg);
+  letter-spacing: 0;
 }
 .hp-type-product-body-sm {
   font: var(--hp-type-product-body-sm);
+  letter-spacing: 0;
 }
 .hp-type-product-caption {
   font: var(--hp-type-product-caption);
+  letter-spacing: 0;
 }
 .hp-type-product-label {
   font: var(--hp-type-product-label);
@@ -46,10 +54,12 @@
 }
 .hp-type-product-code {
   font: var(--hp-type-product-code);
+  letter-spacing: 0;
   font-feature-settings: "calt" 0;
 }
 .hp-type-product-data {
   font: var(--hp-type-product-data);
+  letter-spacing: 0;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "calt" 0;
 }
@@ -81,21 +91,27 @@
 }
 .hp-type-expressive-h5 {
   font: var(--hp-type-expressive-h5);
+  letter-spacing: 0;
 }
 .hp-type-expressive-h6 {
   font: var(--hp-type-expressive-h6);
+  letter-spacing: 0;
 }
 .hp-type-expressive-lead {
   font: var(--hp-type-expressive-lead);
+  letter-spacing: 0;
 }
 .hp-type-expressive-body {
   font: var(--hp-type-expressive-body);
+  letter-spacing: 0;
 }
 .hp-type-expressive-body-sm {
   font: var(--hp-type-expressive-body-sm);
+  letter-spacing: 0;
 }
 .hp-type-expressive-caption {
   font: var(--hp-type-expressive-caption);
+  letter-spacing: 0;
 }
 .hp-type-expressive-eyebrow {
   font: var(--hp-type-expressive-eyebrow);
@@ -105,6 +121,7 @@
 }
 .hp-type-expressive-code {
   font: var(--hp-type-expressive-code);
+  letter-spacing: 0;
   font-feature-settings: "calt" 0;
 }
 .hp-type-expressive-stat {

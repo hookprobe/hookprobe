@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HookProbe OS one-pager</title>
+<link rel="stylesheet" href="../dist/tokens.css"><link rel="stylesheet" href="../dist/type.css"><link rel="stylesheet" href="../dist/components.css"><link rel="stylesheet" href="layout.css">
+<style>@page { margin: 14mm; } @media print { main { padding: 0 !important; } }</style>
+</head>
+<body>
+<main class="stack" style="max-width:760px;margin-inline:auto;padding:var(--hp-space-32);gap:var(--hp-space-24)">
+<header class="row" style="justify-content:space-between"><img class="on-dark" src="../logo/hookprobe-logo-white.svg" alt="HookProbe" width="190"><img class="on-light" src="../logo/hookprobe-logo-ink.svg" alt="HookProbe" width="190"><span class="hp-type-product-label quiet">v0.0-26, pre-release</span></header>
+<h1 class="hp-type-expressive-h3">One device becomes a complete, local SOC.</h1>
+<p class="hp-type-product-body-lg">HookProbe OS is a security operating system. It observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself.</p>
+<div class="cols">
+<article class="hp-card stack-8"><h3 class="hp-type-product-h2">Observe</h3><p class="quiet">Senzorium records the flows that cross your network and shows how far back it can see.</p></article>
+<article class="hp-card stack-8"><h3 class="hp-type-product-h2">Detect</h3><p class="quiet">NAPSE raises an alert. HYDRA adds what is known about the address behind it.</p></article>
+<article class="hp-card stack-8"><h3 class="hp-type-product-h2">Respond</h3><p class="quiet">State the outcome you want. AEGIS shows the plan as a diff; you approve it.</p></article>
+</div>
+<h2 class="hp-type-product-h1">Why you can trust it</h2>
+<table><tbody>
+<tr class="hp-table-row"><th scope="row">Evidence</th><td>Every alert opens to the packets, flows and devices behind it.</td></tr>
+<tr class="hp-table-row"><th scope="row">Boot</th><td>Images are verified against Ed25519 and SLH-DSA signatures. An unsigned image does not boot.</td></tr>
+<tr class="hp-table-row"><th scope="row">Enforcement</th><td>Observes by default. Drops only a confirmed attack or a resource-exhaustion event.</td></tr>
+<tr class="hp-table-row"><th scope="row">Your data</th><td>Stays on the device unless you send it somewhere. Runs air-gapped.</td></tr>
+</tbody></table>
+<h2 class="hp-type-product-h1">Licence</h2>
+<p>Free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence.</p>
+<footer class="hp-type-product-caption quiet">HookProbe is a brand of FORENSICS SRL. Source: github.com/hookprobe/hookprobe</footer>
+</main>
+</body>
+</html>

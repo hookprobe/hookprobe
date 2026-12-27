@@ -11,6 +11,7 @@ Inputs (hand-maintained):   tokens.json            colour, type, space, shape, m
 Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark default + light, values resolved
                             brand/dist/palette.css        primitive ramps and signal colours
                             brand/dist/type.css           type classes for both type sets
+                            brand/dist/components.css     the component recipes as classes
                             brand/dist/legacy-bridge.css  today's --hp-* names expressed in the new tokens
                             brand/dist/palette.svg        the ramps as a picture
                             brand/dist/themes.svg         both themes as a picture
@@ -155,8 +156,7 @@ def gen_type_css(t: tk.Tokens) -> str:
             continue
         parts, var = type_parts(t, p), t.css_var(p)
         decls = [("font", f"var({var})")]
-        if parts["tracking"] != "0":
-            decls.append(("letter-spacing", f"var({var}-tracking)"))
+        decls.append(("letter-spacing", f"var({var}-tracking)" if parts["tracking"] != "0" else "0"))    # always set: tracking inherits
         if parts["transform"]:
             decls.append(("text-transform", parts["transform"]))
         if parts["numeric"]:
@@ -258,6 +258,41 @@ def gen_themes_svg(t: tk.Tokens) -> str:
         o.append("</g>")
     o.append("</svg>")
     return "\n".join(o) + "\n"
+
+
+RECIPE_CSS = {"backgroundColor": "background-color", "textColor": "color", "rounded": "border-radius", "height": "min-height"}
+
+
+def gen_components_css(t: tk.Tokens) -> str:
+    """The component recipes as classes: tier three, made of tier two."""
+    out = [f"/* {BANNER} */\n/* Component recipes as classes. Needs tokens.css. Themes follow data-theme. */\n\n"]
+    for name, props in t.ext["components"].items():
+        decls = []
+        for key, ref in props.items():
+            m = tk.ALIAS.match(ref)
+            if key.startswith("$"):
+                continue
+            path = m.group(1) if m else None
+            var = "--hp-" + path.replace(".", "-") if path else None
+            if key == "typography":
+                p = type_parts(t, path)
+                decls.append(("font", f"var({var})"))
+                for css, val in (("letter-spacing", p["tracking"]), ("text-transform", p["transform"]),
+                                 ("font-variant-numeric", p["numeric"])):
+                    if val:
+                        decls.append((css, f"var({var}-tracking)" if css == "letter-spacing" and val != "0" else val))
+            elif key == "borderColor":
+                edge = "border-bottom" if name == "table-row" else "border"
+                decls.append((edge, f"var(--hp-border-width-hairline) solid var({var})"))
+            elif key == "padding":
+                decls.append(("padding-inline" if "height" in props else "padding-block" if name in ("hero", "section") else "padding", f"var({var})"))
+            else:
+                decls.append((RECIPE_CSS[key], f"var({var})" if var else ref))
+        out.append(block(".hp-" + name, decls))
+    out.append(":where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {\n"
+               "  outline: var(--hp-border-width-strong) solid var(--hp-color-border-focus);\n"
+               "  outline-offset: var(--hp-border-width-focus-offset);\n}\n")
+    return "".join(out)
 
 
 # ---------------------------------------------------------------- DESIGN.md front matter
@@ -759,6 +794,7 @@ def outputs(root: str) -> dict:
     out["brand/dist/tokens.css"] = gen_tokens_css(t)
     out["brand/dist/palette.css"] = gen_palette_css(t)
     out["brand/dist/type.css"] = gen_type_css(t)
+    out["brand/dist/components.css"] = gen_components_css(t)
     out["brand/dist/legacy-bridge.css"] = gen_bridge_css(t)
     out["brand/dist/palette.svg"] = gen_palette_svg(t)
     out["brand/dist/themes.svg"] = gen_themes_svg(t)
