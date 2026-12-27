@@ -2081,7 +2081,7 @@ pub fn hsp_selftest() -> bool {
         }
         for o in out.iter_mut().take(n as usize) {
             let (Some(Item::Array(4)), Some(Item::Uint(num)), Some(Item::Uint(_)), Some(Item::Uint(lock)), Some(Item::Bytes(l))) = (r.next_item(), r.next_item(), r.next_item(), r.next_item(), r.next_item()) else { return (u64::MAX, out) };
-            *o = (num, lock, l.len() == 16 && l[..8] == *b"hp-sched");
+            *o = (num, lock, l.len() == 16 && l[..8] == *b"hp-schd2");
         }
         (n, out)
     };
