@@ -88,6 +88,9 @@
 //!
 //! `no_std`, no heap, no floating point.
 
+mod follow;
+pub use follow::{Follower, Taken};
+
 /// Name of the rule, carried on every detection.
 pub const RULE_NAME: &str = "steady-emitter";
 /// Version of the rule.
@@ -276,6 +279,12 @@ pub struct Span {
     pub clipped: bool,
     /// Windows in a row it has been seen in, this one included.
     pub windows: u16,
+    /// Times it came on air in this window. 0 when its time on air is not known.
+    pub starts: u16,
+    /// The median time from one start to the next in this window, microseconds, if it
+    /// came on air at least three times and most of those intervals agree with the
+    /// median. Good to one frame. `None` when its time on air is not known.
+    pub period_us: Option<u32>,
 }
 
 /// Which channel of which plan an emitter sits on. A label only.
@@ -374,9 +383,7 @@ struct Track {
     last_bin: u16,
     centre_hz: u64,
     width_hz: u32,
-    first_seen_us: u64,
-    windows: u16,
-    steady_windows: u16,
+    row: Row,
     on_frames: u32,
     /// On air as of the last frame, after the gap rule.
     on: bool,
@@ -387,8 +394,6 @@ struct Track {
     starts: u16,
     kept: u8,
     intervals: [u16; CADENCE_INTERVALS],
-    periodic_windows: u16,
-    period_frames: u16,
 }
 
 impl Track {
@@ -400,9 +405,7 @@ impl Track {
         last_bin: 0,
         centre_hz: 0,
         width_hz: 0,
-        first_seen_us: 0,
-        windows: 0,
-        steady_windows: 0,
+        row: Row::new(0),
         on_frames: 0,
         on: false,
         on_run: 0,
@@ -411,15 +414,13 @@ impl Track {
         starts: 0,
         kept: 0,
         intervals: [0; CADENCE_INTERVALS],
-        periodic_windows: 0,
-        period_frames: 0,
     };
 
-    /// The median interval between starts, in frames, if there are enough of them and
-    /// enough of them agree with it.
+    /// The median interval between starts, in frames, if there are two or more and
+    /// enough of them agree with it. Whether there were starts enough is the rule's.
     fn period(&self, cfg: &Config) -> Option<u16> {
         let n = self.kept as usize;
-        if (self.starts as u32) < cfg.min_starts as u32 || n < 2 {
+        if n < 2 {
             return None;
         }
         let mut sorted = self.intervals;
@@ -434,9 +435,121 @@ impl Track {
     }
 }
 
-/// How far from `period` an interval, or the next window's period, may be: frames.
+/// How far from `period` an interval may be: frames.
 fn tolerance(period: u16, cfg: &Config) -> u16 {
     core::cmp::max(1, (period as u32 * cfg.period_tolerance_pct as u32 / 100) as u16)
+}
+
+/// How far from `period_us` the next window's period may be, microseconds: the same
+/// share, and never less than one frame. For periods that are whole frames this is the
+/// same test as [`tolerance`] makes in frames.
+fn period_tolerance_us(period_us: u32, cfg: &Config) -> u64 {
+    core::cmp::max(cfg.frame_us as u64, period_us as u64 * cfg.period_tolerance_pct as u64 / 100)
+}
+
+/// Whether the thresholds of `cfg` can be worked with.
+fn thresholds_ok(cfg: &Config) -> bool {
+    !(cfg.mean_threshold_db10 < 0
+        || cfg.peak_threshold_db10 < 0
+        || cfg.floor_step_db10 < 0
+        || cfg.min_duty_pct > 100
+        || cfg.periodic_min_duty_pct > cfg.min_duty_pct
+        || cfg.period_tolerance_pct > 100
+        || cfg.regular_pct > 100
+        || cfg.min_starts < 3
+        || cfg.min_width_hz > cfg.max_width_hz
+        || cfg.min_windows == 0
+        || cfg.medium_windows < cfg.min_windows)
+}
+
+/// The first channel of the caller's plans that an emitter of this centre and width
+/// sits on.
+fn plan_of(cfg: &Config, centre_hz: u64, width_hz: u32) -> Option<PlanMatch> {
+    for plan in cfg.plans {
+        if width_hz < plan.min_width_hz || width_hz > plan.max_width_hz {
+            continue;
+        }
+        for (k, &ch) in plan.channels_hz.iter().enumerate().take(256) {
+            if centre_hz.abs_diff(ch) <= cfg.plan_tolerance_hz as u64 {
+                return Some(PlanMatch { plan: plan.name, channel: k as u8 });
+            }
+        }
+    }
+    None
+}
+
+/// What the rules keep of one span from window to window. The detector that reads
+/// spectra and the [`Follower`] that is handed measured spans both judge with this, so
+/// the two cannot come to differ.
+#[derive(Debug, Clone, Copy)]
+struct Row {
+    first_seen_us: u64,
+    windows: u16,
+    steady_windows: u16,
+    periodic_windows: u16,
+    /// The period of the window before, microseconds, while `periodic_windows` is not 0.
+    period_us: u32,
+}
+
+impl Row {
+    /// For a span first seen in the window that began at `first_seen_us`.
+    const fn new(first_seen_us: u64) -> Row {
+        Row { first_seen_us, windows: 0, steady_windows: 0, periodic_windows: 0, period_us: 0 }
+    }
+
+    /// One more window of the span, as measured. Writes into `span` how many windows in
+    /// a row that makes, and returns the rule that fires on it, if one does.
+    fn take(&mut self, cfg: &Config, span: &mut Span, plan: Option<PlanMatch>) -> Option<Event> {
+        let duty = span.duty_pct;
+        let steady = !span.clipped && duty.is_some_and(|d| d >= cfg.min_duty_pct);
+        self.steady_windows = if steady { self.steady_windows.saturating_add(1) } else { 0 };
+        // the second rule: between the two duty limits, with enough evenly spaced starts
+        let between = !span.clipped && duty.is_some_and(|d| d >= cfg.periodic_min_duty_pct && d < cfg.min_duty_pct);
+        let period = if between && span.starts >= cfg.min_starts { span.period_us } else { None };
+        self.periodic_windows = match period {
+            Some(p) if self.periodic_windows > 0 && p.abs_diff(self.period_us) as u64 <= period_tolerance_us(self.period_us, cfg) => {
+                self.periodic_windows.saturating_add(1)
+            }
+            Some(_) => 1,
+            None => 0,
+        };
+        self.period_us = period.unwrap_or(0);
+        self.windows = self.windows.saturating_add(1);
+        span.windows = self.windows;
+        if span.width_hz > cfg.max_width_hz {
+            return None;
+        }
+        let confidence = |windows: u16| if windows >= cfg.medium_windows { Confidence::Medium } else { Confidence::Low };
+        if self.steady_windows >= cfg.min_windows {
+            Some(Event::Detection(Steady {
+                window_start_us: span.window_start_us,
+                first_seen_us: self.first_seen_us,
+                centre_hz: span.centre_hz,
+                width_hz: span.width_hz,
+                level_db10: span.level_db10,
+                duty_pct: duty.unwrap_or(0),
+                steady_windows: self.steady_windows,
+                confidence: confidence(self.steady_windows),
+                plan,
+            }))
+        } else if self.periodic_windows >= cfg.min_windows {
+            Some(Event::Periodic(Periodic {
+                window_start_us: span.window_start_us,
+                first_seen_us: self.first_seen_us,
+                centre_hz: span.centre_hz,
+                width_hz: span.width_hz,
+                level_db10: span.level_db10,
+                duty_pct: duty.unwrap_or(0),
+                period_us: self.period_us,
+                starts: span.starts,
+                periodic_windows: self.periodic_windows,
+                confidence: confidence(self.periodic_windows),
+                plan,
+            }))
+        } else {
+            None
+        }
+    }
 }
 
 /// The detector for frames of `N` bins, following up to `M` spans at once.
@@ -465,18 +578,7 @@ impl<const N: usize, const M: usize> Detector<N, M> {
         if !(MIN_WINDOW_FRAMES..=MAX_WINDOW_FRAMES).contains(&cfg.window_frames) {
             return Err(ConfigError::Window);
         }
-        if cfg.mean_threshold_db10 < 0
-            || cfg.peak_threshold_db10 < 0
-            || cfg.floor_step_db10 < 0
-            || cfg.min_duty_pct > 100
-            || cfg.periodic_min_duty_pct > cfg.min_duty_pct
-            || cfg.period_tolerance_pct > 100
-            || cfg.regular_pct > 100
-            || cfg.min_starts < 3
-            || cfg.min_width_hz > cfg.max_width_hz
-            || cfg.min_windows == 0
-            || cfg.medium_windows < cfg.min_windows
-        {
+        if !thresholds_ok(&cfg) {
             return Err(ConfigError::Threshold);
         }
         Ok(Detector { cfg, sum: [0; N], mean: [0; N], sorted: [0; N], tracks: [Track::EMPTY; M], frames: 0, start_us: 0, floor: None, windows: 0 })
@@ -554,20 +656,6 @@ impl<const N: usize, const M: usize> Detector<N, M> {
         Ok(())
     }
 
-    fn plan_of(&self, centre_hz: u64, width_hz: u32) -> Option<PlanMatch> {
-        for plan in self.cfg.plans {
-            if width_hz < plan.min_width_hz || width_hz > plan.max_width_hz {
-                continue;
-            }
-            for (k, &ch) in plan.channels_hz.iter().enumerate().take(256) {
-                if centre_hz.abs_diff(ch) <= self.cfg.plan_tolerance_hz as u64 {
-                    return Some(PlanMatch { plan: plan.name, channel: k as u8 });
-                }
-            }
-        }
-        None
-    }
-
     /// End the window: find the spans, match them to the ones followed, apply the rule.
     fn close(&mut self, mut sink: impl FnMut(Event)) {
         let frames = self.frames;
@@ -631,86 +719,42 @@ impl<const N: usize, const M: usize> Detector<N, M> {
                 }
             }
 
-            let mut span = Span { window_start_us: self.start_us, centre_hz, width_hz, level_db10, duty_pct: None, clipped, windows: 1 };
-            match best {
+            let mut span =
+                Span { window_start_us: self.start_us, centre_hz, width_hz, level_db10, duty_pct: None, clipped, windows: 1, starts: 0, period_us: None };
+            let plan = plan_of(&self.cfg, centre_hz, width_hz);
+            let fired = match best {
                 Some(k) => {
-                    let plan = self.plan_of(centre_hz, width_hz);
                     let t = &mut self.tracks[k];
-                    let duty = if t.watched && measured { Some((t.on_frames as u64 * 100 / frames as u64) as u8) } else { None };
-                    let steady = !clipped && duty.is_some_and(|d| d >= self.cfg.min_duty_pct);
-                    t.steady_windows = if steady { t.steady_windows.saturating_add(1) } else { 0 };
-                    // the second rule: between the two duty limits, with evenly spaced starts
-                    let between = !clipped && duty.is_some_and(|d| d >= self.cfg.periodic_min_duty_pct && d < self.cfg.min_duty_pct);
-                    let period = if between { t.period(&self.cfg) } else { None };
-                    t.periodic_windows = match period {
-                        Some(p) if t.periodic_windows > 0 && p.abs_diff(t.period_frames) <= tolerance(t.period_frames, &self.cfg) => t.periodic_windows.saturating_add(1),
-                        Some(_) => 1,
-                        None => 0,
-                    };
-                    t.period_frames = period.unwrap_or(0);
-                    let starts = t.starts;
-                    t.windows = t.windows.saturating_add(1);
+                    if t.watched && measured {
+                        span.duty_pct = Some((t.on_frames as u64 * 100 / frames as u64) as u8);
+                        span.starts = t.starts;
+                        span.period_us = t.period(&self.cfg).map(|p| (p as u32).saturating_mul(self.cfg.frame_us));
+                    }
                     t.seen = true;
                     t.first_bin = first as u16;
                     t.last_bin = last as u16;
                     t.centre_hz = centre_hz;
                     t.width_hz = width_hz;
-                    span.duty_pct = duty;
-                    span.windows = t.windows;
-                    spans += 1;
-                    sink(Event::Span(span));
-                    if t.steady_windows >= self.cfg.min_windows && width_hz <= self.cfg.max_width_hz {
-                        let confidence = if t.steady_windows >= self.cfg.medium_windows { Confidence::Medium } else { Confidence::Low };
-                        detections += 1;
-                        sink(Event::Detection(Steady {
-                            window_start_us: self.start_us,
-                            first_seen_us: t.first_seen_us,
-                            centre_hz,
-                            width_hz,
-                            level_db10,
-                            duty_pct: duty.unwrap_or(0),
-                            steady_windows: t.steady_windows,
-                            confidence,
-                            plan,
-                        }));
-                    } else if t.periodic_windows >= self.cfg.min_windows && width_hz <= self.cfg.max_width_hz {
-                        let confidence = if t.periodic_windows >= self.cfg.medium_windows { Confidence::Medium } else { Confidence::Low };
-                        sink(Event::Periodic(Periodic {
-                            window_start_us: self.start_us,
-                            first_seen_us: t.first_seen_us,
-                            centre_hz,
-                            width_hz,
-                            level_db10,
-                            duty_pct: duty.unwrap_or(0),
-                            period_us: (t.period_frames as u32).saturating_mul(self.cfg.frame_us),
-                            starts,
-                            periodic_windows: t.periodic_windows,
-                            confidence,
-                            plan,
-                        }));
-                    }
+                    t.row.take(&self.cfg, &mut span, plan)
                 }
                 None => {
+                    // seen for the first time: nothing is known of its time on air yet
+                    let mut row = Row::new(self.start_us);
+                    let fired = row.take(&self.cfg, &mut span, plan);
                     match self.tracks.iter_mut().find(|t| !t.active) {
                         Some(t) => {
-                            *t = Track {
-                                active: true,
-                                seen: true,
-                                watched: false,
-                                first_bin: first as u16,
-                                last_bin: last as u16,
-                                centre_hz,
-                                width_hz,
-                                first_seen_us: self.start_us,
-                                windows: 1,
-                                ..Track::EMPTY
-                            };
+                            *t = Track { active: true, seen: true, first_bin: first as u16, last_bin: last as u16, centre_hz, width_hz, row, ..Track::EMPTY };
                         }
                         None => lost += 1,
                     }
-                    spans += 1;
-                    sink(Event::Span(span));
+                    fired
                 }
+            };
+            spans += 1;
+            sink(Event::Span(span));
+            if let Some(e) = fired {
+                detections += u16::from(matches!(e, Event::Detection(_)));
+                sink(e);
             }
         }
 
@@ -1192,5 +1236,281 @@ mod tests {
             det.push_frame(n, &[i16::MIN; 8], |_| {}).unwrap();
         }
         assert_eq!(det.windows(), 1);
+    }
+
+    // ---- spans measured elsewhere: the follower ----
+
+    const WINDOW_US: u32 = WINDOW * 16;
+
+    /// Hand a follower every span the detector reported, window by window, leaving out
+    /// the windows `skip` names. Per window: what the follower reported, and how many
+    /// spans it had no room for.
+    fn follow<const M: usize>(cfg: Config, out: &[Vec<Event>], skip: impl Fn(usize) -> bool) -> Vec<(Vec<Event>, u16)> {
+        let mut f = Follower::<M>::new(cfg).unwrap();
+        out.iter()
+            .enumerate()
+            .map(|(k, w)| {
+                let (mut got, mut no_room) = (Vec::new(), 0);
+                for s in spans(w).into_iter().filter(|_| !skip(k)) {
+                    // the count the measuring side kept is not read
+                    let taken = f.span(Span { windows: 0, ..s }, WINDOW_US, |e| got.push(e));
+                    no_room += u16::from(taken == Taken::NoRoom);
+                }
+                (got, no_room)
+            })
+            .collect()
+    }
+
+    /// The follower reports what the detector reported, window for window. Returns how
+    /// often each rule fired.
+    fn same<const M: usize>(what: &str, cfg: Config, out: &[Vec<Event>]) -> (usize, usize) {
+        let followed = follow::<M>(cfg, out, |_| false);
+        let (mut steady, mut rhythm) = (0, 0);
+        for (k, (w, (got, no_room))) in out.iter().zip(&followed).enumerate() {
+            assert_eq!(got[..], w[..w.len() - 1], "{what}, window {k}");
+            assert_eq!(*no_room, report(w).lost, "{what}, window {k}");
+            steady += detections(w).len();
+            rhythm += periodic(w).len();
+        }
+        (steady, rhythm)
+    }
+
+    #[test]
+    fn the_follower_comes_to_what_the_detector_came_to() {
+        let w = WINDOW as u64;
+        let flat = signal(WIDE.0, WIDE.1, 15.0, Kind::Flat);
+        let mut stops = flat;
+        stops.to = 6 * w;
+        let mut returns = flat;
+        returns.from = 8 * w;
+        let cfg = config();
+        assert_eq!(same::<4>("steady", cfg, &run(1, 6, &[flat])), (3, 0));
+        assert_eq!(same::<4>("moving", cfg, &run(3, 6, &[signal(WIDE.0, WIDE.1, 22.0, Kind::Moving { lit: 32 })])), (3, 0));
+        assert_eq!(same::<4>("fixed period", cfg, &run(40, 14, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Packets { on: 25, period: 50 })])), (0, 11));
+        let changes = Kind::TwoPeriods { on: 25, first: 50, second: 40, change: 7 * w };
+        assert_eq!(same::<4>("period changes", cfg, &run(41, 14, &[signal(WIDE.0, WIDE.1, 15.0, changes)])), (0, 9));
+        assert_eq!(same::<4>("no period", cfg, &run(42, 8, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Irregular)])), (0, 0));
+        assert_eq!(same::<4>("stops and returns", cfg, &run_with::<4>(cfg, 6, 14, &[stops, returns], |_| 0.0)), (6, 0));
+        let stepped = run_with::<4>(cfg, 12, 10, &[flat], |k| if k >= 5 { 10.0 } else { 0.0 });
+        assert_eq!(same::<4>("gain step", cfg, &stepped), (4, 0));
+        let two = [signal(20, 59, 15.0, Kind::Flat), signal(120, 199, 15.0, Kind::Flat)];
+        assert_eq!(same::<1>("one place", cfg, &run_with::<1>(cfg, 11, 6, &two, |_| 0.0)), (3, 0));
+        assert_eq!(same::<4>("two emitters", cfg, &run_with::<4>(cfg, 11, 6, &two, |_| 0.0)), (6, 0));
+        let planned = Config { plans: &PLANS, ..cfg };
+        assert_eq!(same::<4>("a plan", planned, &run_with::<4>(planned, 2, 5, &[flat], |_| 0.0)), (2, 0));
+        // cut by the edge of the band, and wider than is ruled on: reported, never ruled on
+        assert_eq!(same::<4>("at the edge", cfg, &run(8, 6, &[signal(0, 60, 15.0, Kind::Flat)])), (0, 0));
+        let narrow = Config { max_width_hz: 4_000_000, ..cfg };
+        assert_eq!(same::<4>("too wide", narrow, &run_with::<4>(narrow, 9, 6, &[flat], |_| 0.0)), (0, 0));
+    }
+
+    #[test]
+    fn a_span_that_never_arrived_starts_the_count_again() {
+        let out = run(1, 9, &[signal(WIDE.0, WIDE.1, 15.0, Kind::Flat)]);
+        let got = follow::<4>(config(), &out, |k| k == 4);
+        let fired: Vec<_> = got.iter().map(|(e, _)| detections(e).first().map(|d| (d.steady_windows, d.first_seen_us))).collect();
+        // Window 4 is not known. Window 5's span was measured on air, so it is the first
+        // of a new row of three, first seen where that row begins.
+        let again = 5 * WINDOW_US as u64;
+        assert_eq!(fired, [None, None, None, Some((3, 0)), None, None, None, Some((3, again)), Some((4, again))]);
+        let counted: Vec<_> = got.iter().map(|(e, _)| spans(e).first().map(|s| s.windows)).collect();
+        assert_eq!(counted, [Some(1), Some(2), Some(3), Some(4), None, Some(1), Some(2), Some(3), Some(4)]);
+    }
+
+    /// A span as a unit would report it for window `window`: 6 MHz wide, 15 dB up.
+    fn seen(window: u64, centre_hz: u64, duty_pct: Option<u8>) -> Span {
+        let window_start_us = window * WINDOW_US as u64;
+        Span { window_start_us, centre_hz, width_hz: 6_000_000, level_db10: 150, duty_pct, clipped: false, windows: 0, starts: 0, period_us: None }
+    }
+
+    /// Hand one span over and return what was done with it and the count it was given.
+    fn hand<const M: usize>(f: &mut Follower<M>, span: Span) -> (Taken, Option<u16>) {
+        let mut windows = None;
+        let taken = f.span(span, WINDOW_US, |e| {
+            if let Event::Span(s) = e {
+                windows = Some(s.windows);
+            }
+        });
+        (taken, windows)
+    }
+
+    #[test]
+    fn a_span_of_a_window_already_passed_is_left_out() {
+        let at = 5_801_000_000;
+        let mut f = Follower::<4>::new(config()).unwrap();
+        assert_eq!(hand(&mut f, seen(0, at, None)), (Taken::Fresh, Some(1)));
+        assert_eq!(hand(&mut f, seen(1, at, Some(100))), (Taken::Continued, Some(2)));
+        assert_eq!(hand(&mut f, seen(3, at, Some(100))), (Taken::Fresh, Some(1)));
+        // window 2's span comes after window 3's: not reported, and nothing changes
+        assert_eq!(hand(&mut f, seen(2, at, Some(100))), (Taken::Late, None));
+        assert_eq!(hand(&mut f, seen(4, at, Some(100))), (Taken::Continued, Some(2)));
+        // a window that began a frame before the newest is not late; one more microsecond is
+        let mut early = seen(4, at + 20_000_000, None);
+        early.window_start_us -= 16;
+        assert_eq!(hand(&mut f, early).0, Taken::Fresh);
+        early.window_start_us -= 1;
+        assert_eq!(hand(&mut f, early).0, Taken::Late);
+    }
+
+    #[test]
+    fn the_next_window_is_the_one_that_begins_where_the_last_ended_to_within_a_frame() {
+        let at = 5_801_000_000;
+        for (off, taken) in [(0i64, Taken::Continued), (16, Taken::Continued), (-16, Taken::Continued), (17, Taken::Fresh), (-17, Taken::Fresh)] {
+            let mut f = Follower::<4>::new(config()).unwrap();
+            assert_eq!(hand(&mut f, seen(3, at, None)).0, Taken::Fresh);
+            let mut next = seen(4, at, Some(100));
+            next.window_start_us = next.window_start_us.checked_add_signed(off).unwrap();
+            assert_eq!(hand(&mut f, next).0, taken, "{off} µs");
+        }
+        // the window's own length is what says where it ended
+        let mut f = Follower::<4>::new(config()).unwrap();
+        assert_eq!(f.span(seen(3, at, None), WINDOW_US / 2, |_| {}), Taken::Fresh);
+        assert_eq!(hand(&mut f, seen(4, at, Some(100))).0, Taken::Fresh);
+    }
+
+    #[test]
+    fn the_same_span_is_the_nearest_in_centre_within_the_tolerances() {
+        let at = 5_801_000_000u64;
+        let mut f = Follower::<4>::new(config()).unwrap();
+        // one span for two windows, and from the second a neighbour 800 kHz up
+        hand(&mut f, seen(0, at - 400_000, None));
+        assert_eq!(hand(&mut f, seen(1, at - 400_000, Some(100))), (Taken::Continued, Some(2)));
+        assert_eq!(hand(&mut f, seen(1, at + 400_000, None)), (Taken::Fresh, Some(1)));
+        // 300 kHz from the neighbour and 500 kHz from the first: the neighbour's next window
+        assert_eq!(hand(&mut f, seen(2, at + 100_000, Some(100))), (Taken::Continued, Some(2)));
+        // the neighbour has its span of this window; the first takes the next one in reach
+        assert_eq!(hand(&mut f, seen(2, at - 100_000, Some(100))), (Taken::Continued, Some(3)));
+
+        for (centre, width, taken) in [
+            (at + 500_000, 6_000_000, Taken::Continued),
+            (at + 500_001, 6_000_000, Taken::Fresh),
+            (at - 500_001, 6_000_000, Taken::Fresh),
+            (at, 7_000_000, Taken::Continued),
+            (at, 7_000_001, Taken::Fresh),
+            (at, 4_999_999, Taken::Fresh),
+        ] {
+            let mut f = Follower::<4>::new(config()).unwrap();
+            hand(&mut f, seen(0, at, None));
+            assert_eq!(hand(&mut f, Span { width_hz: width, ..seen(1, centre, Some(100)) }).0, taken, "{centre} {width}");
+        }
+    }
+
+    #[test]
+    fn the_nearest_is_taken_wherever_it_is_held() {
+        let at = 5_801_000_000u64;
+        let mut f = Follower::<4>::new(config()).unwrap();
+        // one span from the first window, in the first place; another from the second, 800 kHz down
+        hand(&mut f, seen(0, at + 400_000, None));
+        assert_eq!(hand(&mut f, seen(1, at + 400_000, Some(100))), (Taken::Continued, Some(2)));
+        assert_eq!(hand(&mut f, seen(1, at - 400_000, None)), (Taken::Fresh, Some(1)));
+        // 300 kHz from the first and 500 kHz from the second, both in reach: the first's third window
+        assert_eq!(hand(&mut f, seen(2, at + 100_000, Some(100))), (Taken::Continued, Some(3)));
+    }
+
+    #[test]
+    fn two_spans_of_one_window_are_two_spans_however_short_the_window() {
+        let at = 5_801_000_000;
+        // a window stated as no longer than a frame ends where it began
+        for window_us in [0, 16] {
+            let mut f = Follower::<4>::new(config()).unwrap();
+            let mut counts = Vec::new();
+            for _ in 0..3 {
+                let taken = f.span(seen(5, at, Some(100)), window_us, |e| {
+                    if let Event::Span(s) = e {
+                        counts.push(s.windows);
+                    }
+                });
+                assert_eq!(taken, Taken::Fresh, "{window_us}");
+            }
+            // each is a span seen once: handing one over again is not another window
+            assert_eq!(counts, [1, 1, 1], "{window_us}");
+        }
+    }
+
+    #[test]
+    fn a_span_at_full_scale_fires_neither_rule_from_the_follower() {
+        let at = 5_801_000_000;
+        for (duty, starts, period_us) in [(100, 0, None), (50, 20, Some(800))] {
+            for clipped in [false, true] {
+                let mut f = Follower::<2>::new(config()).unwrap();
+                let mut fired = 0;
+                for window in 0..6 {
+                    f.span(Span { clipped, starts, period_us, ..seen(window, at, Some(duty)) }, WINDOW_US, |e| fired += !matches!(e, Event::Span(_)) as u32);
+                }
+                // four firings from the third window on, or none
+                assert_eq!(fired, if clipped { 0 } else { 4 }, "{duty} % on air, at full scale: {clipped}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_is_free_once_its_span_has_missed_a_window() {
+        let (a, b) = (5_796_000_000, 5_806_000_000);
+        let mut f = Follower::<1>::new(config()).unwrap();
+        assert_eq!(hand(&mut f, seen(0, a, None)), (Taken::Fresh, Some(1)));
+        assert_eq!(hand(&mut f, seen(1, a, Some(100))), (Taken::Continued, Some(2)));
+        // In window 2 the first has not come, but the window is not over: its place is
+        // its own. The other span is reported and not followed.
+        assert_eq!(hand(&mut f, seen(2, b, None)), (Taken::NoRoom, Some(1)));
+        assert_eq!(hand(&mut f, seen(3, b, None)), (Taken::Fresh, Some(1)));
+        assert_eq!(hand(&mut f, seen(4, b, Some(100))), (Taken::Continued, Some(2)));
+        // after a restart of the measuring side nothing is held, and its clock may begin again
+        f.reset();
+        assert_eq!(hand(&mut f, seen(0, a, Some(100))), (Taken::Fresh, Some(1)));
+        assert_eq!(Follower::<0>::new(config()).unwrap().span(seen(0, a, None), WINDOW_US, |_| {}), Taken::NoRoom);
+    }
+
+    #[test]
+    fn the_follower_rules_with_its_own_thresholds() {
+        let at = 5_801_000_000;
+        // one steady window is enough here, so a span followed from this window fires at once
+        let quick = Config { min_windows: 1, medium_windows: 2, ..config() };
+        let mut f = Follower::<2>::new(quick).unwrap();
+        let mut got = Vec::new();
+        assert_eq!(f.span(seen(7, at, Some(95)), WINDOW_US, |e| got.push(e)), Taken::Fresh);
+        let first = 7 * WINDOW_US as u64;
+        match got[..] {
+            [Event::Span(s), Event::Detection(d)] => {
+                assert_eq!((s.windows, d.steady_windows, d.duty_pct, d.confidence), (1, 1, 95, Confidence::Low));
+                assert_eq!((d.window_start_us, d.first_seen_us, d.centre_hz, d.width_hz, d.level_db10), (first, first, at, 6_000_000, 150));
+            }
+            ref other => panic!("{other:?}"),
+        }
+        // 89 % is not steady, and with starts enough and a period it is the second rule's
+        got.clear();
+        let rhythm = Span { starts: 10, period_us: Some(800), ..seen(8, at, Some(89)) };
+        f.span(rhythm, WINDOW_US, |e| got.push(e));
+        match got[..] {
+            [Event::Span(s), Event::Periodic(p)] => assert_eq!((s.windows, p.periodic_windows, p.period_us, p.starts, p.first_seen_us), (2, 1, 800, 10, first)),
+            ref other => panic!("{other:?}"),
+        }
+        // From one window to the next the period may move by a tenth, or by a frame (16 µs)
+        // if that is more; past that the count of windows starts again.
+        let rhythm_windows = |f: &mut Follower<2>, window: u64, period_us: u32| {
+            let mut fired = None;
+            f.span(Span { starts: 10, period_us: Some(period_us), ..seen(window, at, Some(50)) }, WINDOW_US, |e| {
+                if let Event::Periodic(p) = e {
+                    fired = Some((p.periodic_windows, p.period_us));
+                }
+            });
+            fired
+        };
+        assert_eq!(rhythm_windows(&mut f, 9, 880), Some((2, 880)));
+        assert_eq!(rhythm_windows(&mut f, 10, 968), Some((3, 968)));
+        assert_eq!(rhythm_windows(&mut f, 11, 1_065), Some((1, 1_065)));
+        assert_eq!(rhythm_windows(&mut f, 12, 100), Some((1, 100)));
+        assert_eq!(rhythm_windows(&mut f, 13, 116), Some((2, 116)));
+        assert_eq!(rhythm_windows(&mut f, 14, 99), Some((1, 99)));
+        // seven starts are not enough to judge a rhythm, and no period is none
+        for span in [Span { starts: 7, period_us: Some(800), ..seen(20, at, Some(50)) }, Span { starts: 10, ..seen(21, at, Some(50)) }] {
+            got.clear();
+            f.span(span, WINDOW_US, |e| got.push(e));
+            assert!(matches!(got[..], [Event::Span(_)]), "{got:?}");
+        }
+
+        assert_eq!(Follower::<2>::new(Config { frame_us: 0, ..config() }).err(), Some(ConfigError::Geometry));
+        assert_eq!(Follower::<2>::new(Config { min_windows: 0, ..config() }).err(), Some(ConfigError::Threshold));
+        // the geometry of the spectra is the measuring side's
+        assert!(Follower::<2>::new(Config { bin_hz: 0, window_frames: 0, ..config() }).is_ok());
     }
 }

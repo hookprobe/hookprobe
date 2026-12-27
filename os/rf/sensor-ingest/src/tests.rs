@@ -131,7 +131,7 @@ fn each_bad_field_is_named() {
     assert_eq!(at(boot, 44 + 40, 5), Err(Refusal::Malformed(Field::Boot)), "a restart reason not in the list");
     assert_eq!(at(boot, 44 + 43, 1), Err(Refusal::Malformed(Field::Reserved)));
     assert_eq!(at(health, 44, 0x80), Err(Refusal::Malformed(Field::Health)), "a condition bit outside the list");
-    assert_eq!(at(agg, 44, 6), Err(Refusal::Malformed(Field::Observation)), "an observation kind not in the list");
+    assert_eq!(at(agg, 44, 7), Err(Refusal::Malformed(Field::Observation)), "an observation kind not in the list");
     assert_eq!(at(agg, 44, 0), Err(Refusal::Malformed(Field::Observation)));
     assert_eq!(at(agg, 44 + 18, 3), Err(Refusal::Malformed(Field::Observation)), "a unit not in the list");
     assert_eq!(at(agg, 44 + 19, 1), Err(Refusal::Malformed(Field::Reserved)));
@@ -398,5 +398,113 @@ fn a_noise_floor_reads_back_and_says_how_much_of_the_window_it_is_from() {
     assert_eq!(with(detail + 3, 1, detail + 4), Err(Refusal::Malformed(Field::Reserved)));
     assert_eq!(with(detail, 250, detail + 3), Err(Refusal::Malformed(Field::Length)));
     assert_eq!(with(detail, 250, detail + 5), Err(Refusal::Malformed(Field::Length)));
+}
+
+// ---- a span that stays on air
+
+fn span(on_air_pm: Option<u16>, clipped: bool, starts: u16, period_us: Option<u32>) -> Body<'static> {
+    Body::Observation(Observation {
+        centre_khz: 5_801_000,
+        width_khz: 6_000,
+        window_us: 400_000,
+        value_cdb: -6_150,
+        detail: Detail::Span { above_floor_cdb: 1_530, on_air_pm, clipped, starts, period_us },
+        ..aggregate()
+    })
+}
+
+#[test]
+fn a_span_reads_back_with_its_time_on_air_and_its_rhythm() {
+    let record = Record { header: header(9), body: span(Some(520), false, 500, Some(800)) };
+    let bytes = bytes_of(&record);
+    assert_eq!(bytes.len(), HEADER_LEN + 20 + 12);
+    assert_eq!(bytes[HEADER_LEN], 6, "the kind");
+    assert_eq!(bytes[HEADER_LEN + 16..HEADER_LEN + 18], (-6_150i16).to_le_bytes(), "the span's mean level is the observation's value");
+    // 15.30 dB over the floor, 520 per mille, no flag, reserved, 500 starts, 800 µs
+    assert_eq!(bytes[HEADER_LEN + 20..], [0xFA, 0x05, 0x08, 0x02, 0, 0, 0xF4, 0x01, 0x20, 0x03, 0, 0]);
+    assert_eq!(decode(&bytes), Ok(record));
+    // it says where something is on air, not who
+    assert!(matches!(record.body, Body::Observation(o) if !o.identifying()));
+
+    // every state the layout holds reads back as it was written
+    for body in [
+        span(None, false, 0, None),
+        span(None, true, 0, None),
+        span(Some(0), false, 0, None),
+        span(Some(1_000), true, 1, None),
+        span(Some(1_000), false, 0, None),
+        span(Some(400), false, 2, Some(399_999)),
+        span(Some(400), false, u16::MAX, Some(1)),
+        span(Some(400), true, 9, None),
+    ] {
+        let record = Record { header: header(9), body };
+        assert_eq!(decode(&bytes_of(&record)), Ok(record), "{body:?}");
+    }
+    let unmeasured = bytes_of(&Record { header: header(9), body: span(None, true, 0, None) });
+    assert_eq!(unmeasured[HEADER_LEN + 20..], [0xFA, 0x05, 0xFF, 0xFF, 1, 0, 0, 0, 0, 0, 0, 0]);
+
+    // what the layout cannot hold is not written
+    let mut buf = [0u8; MAX_RECORD];
+    for (why, body) in [
+        ("more than all of the window", span(Some(1_001), false, 0, None)),
+        ("the mark for not measured, as a share", span(Some(u16::MAX), false, 0, None)),
+        ("starts with no time on air", span(None, false, 3, None)),
+        ("a period with no time on air", span(None, false, 0, Some(800))),
+        ("a period of nothing", span(Some(400), false, 9, Some(0))),
+        ("a period as long as the window", span(Some(400), false, 9, Some(400_000))),
+        ("a period between fewer than two starts", span(Some(400), false, 1, Some(800))),
+    ] {
+        assert_eq!(encode(&Record { header: header(9), body }, &mut buf), None, "{why}");
+    }
+}
+
+#[test]
+fn a_span_the_layout_cannot_hold_is_refused_by_the_reader() {
+    let bytes = bytes_of(&Record { header: header(9), body: span(Some(520), false, 500, Some(800)) });
+    let with = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut b = bytes.clone();
+        change(&mut b);
+        let body = (b.len() - HEADER_LEN) as u16;
+        b[42..44].copy_from_slice(&body.to_le_bytes());
+        decode(&b).map(|_| ())
+    };
+    let detail = HEADER_LEN + 20;
+    let put16 = |at: usize, v: u16| move |b: &mut Vec<u8>| b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    let put32 = |at: usize, v: u32| move |b: &mut Vec<u8>| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    const BAD: Result<(), Refusal> = Err(Refusal::Malformed(Field::Observation));
+    assert_eq!(with(&|_| {}), Ok(()));
+    assert_eq!(with(&put16(detail + 2, 1_000)), Ok(()));
+    assert_eq!(with(&put16(detail + 2, 1_001)), BAD);
+    assert_eq!(with(&put16(detail + 2, 65_534)), BAD);
+    assert_eq!(with(&put16(detail + 2, 65_535)), BAD, "not measured, with starts and a period");
+    assert_eq!(with(&|b| b[detail + 4] = 1), Ok(()), "cut by the edge");
+    assert_eq!(with(&|b| b[detail + 4] = 2), Err(Refusal::Malformed(Field::Reserved)), "a flag with no meaning");
+    assert_eq!(with(&|b| b[detail + 4] = 3), Err(Refusal::Malformed(Field::Reserved)));
+    assert_eq!(with(&|b| b[detail + 5] = 1), Err(Refusal::Malformed(Field::Reserved)));
+    assert_eq!(with(&put32(detail + 8, 399_999)), Ok(()));
+    assert_eq!(with(&put32(detail + 8, 400_000)), BAD, "a period as long as the window");
+    assert_eq!(with(&put16(detail + 6, 2)), Ok(()));
+    assert_eq!(with(&put16(detail + 6, 1)), BAD, "one start has no period");
+    assert_eq!(with(&|b| b[detail + 6..detail + 12].fill(0)), Ok(()), "no starts and no period");
+    assert_eq!(with(&|b| b.truncate(detail + 11)), Err(Refusal::Malformed(Field::Length)));
+    assert_eq!(with(&|b| b.push(0)), Err(Refusal::Malformed(Field::Length)));
+    // the common fields are checked as for every observation
+    assert_eq!(with(&|b| b[HEADER_LEN + 8..HEADER_LEN + 12].fill(0)), BAD, "no width");
+
+    // Under a later minor version the reserved byte and the unused flags may be in use,
+    // and the body may be longer: the flag this code knows is still read.
+    let mut later = bytes.clone();
+    later[1] = 3;
+    later[detail + 4] = 0b101;
+    later[detail + 5] = 7;
+    later.push(9);
+    let body = (later.len() - HEADER_LEN) as u16;
+    later[42..44].copy_from_slice(&body.to_le_bytes());
+    match decode(&later).map(|r| r.body) {
+        Ok(Body::Observation(o)) => {
+            assert_eq!(o.detail, Detail::Span { above_floor_cdb: 1_530, on_air_pm: Some(520), clipped: true, starts: 500, period_us: Some(800) })
+        }
+        other => panic!("{other:?}"),
+    }
 }
 

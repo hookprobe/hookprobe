@@ -287,3 +287,52 @@ fn a_reading_of_the_noise_floor_goes_out_as_it_was_handed_over_and_alone() {
     }
     assert!(drain(&mut unit, 400_000).is_empty());
 }
+
+#[test]
+fn a_span_that_stays_on_air_goes_out_as_it_was_handed_over_and_alone() {
+    let span = |on_air_pm: Option<u16>, starts: u16, period_us: Option<u32>| Observation {
+        gain: 1,
+        uncertainty_cdb: 200,
+        centre_khz: 5_801_000,
+        width_khz: 6_000,
+        window_us: 400_000,
+        value_cdb: -6_150,
+        unit: sensor_ingest::Unit::CentiDbfs,
+        detail: Detail::Span { above_floor_cdb: 1_500, on_air_pm, clipped: true, starts, period_us },
+    };
+    let mut unit: Unit<16> = started(CONFIG);
+    let mut node = Ingest::<1>::new(NODE).unwrap();
+    assert!(node.enroll(0, KEY, Some(MEASUREMENT), 0));
+
+    // two bursts, a span with a period, a span that was not measured, two bursts
+    for n in 0..2 {
+        let (time, o) = packet(n);
+        assert_eq!(unit.observe(time, &o), Observed::Held);
+    }
+    let (with_period, unmeasured) = (span(Some(250), 125, Some(3_200)), span(None, 0, None));
+    assert_eq!(unit.observe(at(100_000), &with_period), Observed::Held);
+    assert_eq!(unit.observe(at(100_000), &unmeasured), Observed::Held);
+    for n in 2..4 {
+        let (time, o) = packet(n);
+        assert_eq!(unit.observe(time, &o), Observed::Held);
+    }
+    let sent = drain(&mut unit, 600_000);
+    // a list, the two spans each in a record of its own, a list
+    assert_eq!(sent.len(), 4);
+    assert_eq!((read(&sent[0]).0.len(), read(&sent[3]).0.len()), (2, 2));
+    for (bytes, handed) in sent[1..3].iter().zip([with_period, unmeasured]) {
+        let record = decode(bytes).unwrap();
+        assert_eq!(bytes.len(), 44 + 20 + 12);
+        assert_eq!(record.header.time, at(100_000), "its time is the start of the window it was measured over");
+        assert_eq!(record.body, Body::Observation(handed));
+    }
+    for bytes in &sent {
+        assert!(matches!(node.on_record(0, bytes, 600_000), Verdict::Accepted(_)));
+    }
+
+    // a span the layout does not hold is refused when it is handed over, not when it is sent
+    for bad in [span(Some(1_001), 0, None), span(Some(500), 1, Some(3_200)), span(Some(500), 9, Some(400_000)), span(None, 3, None)] {
+        assert_eq!(unit.observe(at(700_000), &bad), Observed::Refused, "{bad:?}");
+    }
+    assert!(drain(&mut unit, 800_000).is_empty());
+}

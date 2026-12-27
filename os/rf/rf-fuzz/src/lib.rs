@@ -1039,6 +1039,7 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
     let mut path: Path<M> = Path::new(*cfg).expect("a set-up this check chose");
 
     let (mut burst_records, mut in_windows, mut seen_windows, mut seen_firings) = (0u64, 0u64, 0u64, 0u64);
+    let mut span_records = 0u64;
     let mut next_seq = 0u32;
     // the boot and the end of the last window, and the windows of firings not yet followed by their window
     let mut last = None::<(u32, u64)>;
@@ -1049,6 +1050,10 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
     // record numbers: (boot, the number the count starts at, the number after the highest, records taken from the start on)
     let mut numbers = None::<(u32, u64, u128, u128)>;
     let (mut passed_over_before, mut jumps) = (0u128, 0u128);
+    // spans passed on, of them not followed, and firings of the two rules for what stays on air
+    let (mut seen_spans, mut seen_unfollowed, mut seen_steady, mut seen_periodic) = (0u64, 0u64, 0u64, 0u64);
+    // the span last passed on: (record time, centre, width, windows in a row, followed)
+    let mut last_span = None::<(u64, u64, u32, u16, bool)>;
 
     let mut found = |e: Found, record: Option<&sensor_ingest::Record<'_>>, jumps: u128| {
         match &e {
@@ -1124,6 +1129,55 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 assert_eq!((f.gain, f.unit, f.uncertainty_cdb, f.boot), (o.gain, o.unit, o.uncertainty_cdb, record.header.boot));
                 assert!((1..=1_000).contains(&f.covered_pm) && f.stamp.mono_us == record.header.time.mono_us);
             }
+            Found::Span(s) => {
+                stamp_holds(&s.stamp);
+                let record = record.expect("a span with no record behind it");
+                let Body::Observation(o) = record.body else { panic!("a span from a record that is no observation") };
+                let stated = sensor_detect::on_air::span_of(record.header.time.mono_us, &o).expect("a span from an observation of another kind");
+                let m = &s.span;
+                assert_eq!(
+                    (m.window_start_us, m.centre_hz, m.width_hz, m.level_db10, m.duty_pct, m.clipped, m.starts, m.period_us),
+                    (stated.window_start_us, stated.centre_hz, stated.width_hz, stated.level_db10, stated.duty_pct, stated.clipped, stated.starts, stated.period_us),
+                    "the span passed on is not the one the record states"
+                );
+                assert!(m.windows >= 1 && m.duty_pct.is_none_or(|d| d <= 100));
+                assert!(s.followed || m.windows == 1, "a span not followed, with a count of windows");
+                assert_eq!((s.window_us, s.level_cdb, s.gain, s.unit, s.uncertainty_cdb, s.boot), (o.window_us, o.value_cdb, o.gain, o.unit, o.uncertainty_cdb, record.header.boot));
+                assert_eq!(s.stamp.mono_us, record.header.time.mono_us);
+                last_span = Some((m.window_start_us, m.centre_hz, m.width_hz, m.windows, s.followed));
+                seen_spans += 1;
+                seen_unfollowed += !s.followed as u64;
+            }
+            Found::Steady(f) => {
+                stamp_holds(&f.stamp);
+                let (d, ev) = (f.detection.found, f.detection.evidence);
+                // a rule fires on the span just passed on, of the same record
+                let record = record.expect("a firing with no record behind it");
+                assert_eq!(last_span.take().map(|(t, c, w, ..)| (t, c, w)), Some((d.window_start_us, d.centre_hz, d.width_hz)), "a rule on a span that was not passed on");
+                assert_eq!((f.boot, f.stamp.mono_us, d.window_start_us), (record.header.boot, record.header.time.mono_us, record.header.time.mono_us));
+                assert!(d.steady_windows >= cfg.steady.min_windows && d.duty_pct >= cfg.steady.min_duty_pct && d.width_hz <= cfg.steady.max_width_hz);
+                assert!(d.first_seen_us <= d.window_start_us, "first seen after it fired");
+                assert!(ev.source == Source::SteadyEmitter && ev.stage == Stage::Detection);
+                assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.emitter.expect("a firing names its rule").confidence_pct <= 50, "above the rule's declared most");
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (cfg.key_ref, f.stamp.mono_us));
+                seen_steady += 1;
+            }
+            Found::Periodic(f) => {
+                stamp_holds(&f.stamp);
+                let (d, ev) = (f.detection.found, f.detection.evidence);
+                let record = record.expect("a firing with no record behind it");
+                assert_eq!(last_span.take().map(|(t, c, w, ..)| (t, c, w)), Some((d.window_start_us, d.centre_hz, d.width_hz)), "a rule on a span that was not passed on");
+                assert_eq!((f.boot, f.stamp.mono_us, d.window_start_us), (record.header.boot, record.header.time.mono_us, record.header.time.mono_us));
+                assert!(d.periodic_windows >= cfg.steady.min_windows && d.width_hz <= cfg.steady.max_width_hz);
+                assert!(d.duty_pct >= cfg.steady.periodic_min_duty_pct && d.duty_pct < cfg.steady.min_duty_pct);
+                assert!(d.starts >= cfg.steady.min_starts && d.period_us > 0 && d.first_seen_us <= d.window_start_us);
+                assert!(ev.source == Source::PeriodicEmitter && ev.stage == Stage::Detection);
+                assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.emitter.expect("a firing names its rule").confidence_pct <= 40, "above the rule's declared most");
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (cfg.key_ref, f.stamp.mono_us));
+                seen_periodic += 1;
+            }
             Found::Dropped(d) => {
                 stamp_holds(&d.stamp);
                 let record = record.expect("dropped observations with no record behind them");
@@ -1155,6 +1209,7 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                     },
                     _ => 0,
                 };
+                span_records += matches!(a.record.body, Body::Observation(o) if matches!(o.detail, Detail::Span { .. })) as u64;
                 let lists_before = path.stats().lists;
                 // The table takes a number once. A boot's numbers start at zero; the count
                 // starts at the first record this path sees.
@@ -1174,6 +1229,7 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 assert_eq!(after.bursts + after.late, burst_records, "a burst is in a window or late, never both and never neither");
                 let list = matches!(a.record.body, Body::Observation(o) if matches!(o.detail, Detail::Bursts(_)));
                 assert_eq!(after.lists, lists_before + list as u64);
+                assert_eq!(after.spans + after.late_spans, span_records, "a span is passed on or late, never both and never neither");
                 assert_eq!(after.other_sensor, 0, "the table hands on only this sensor's records");
                 assert!(after.bursts >= before.bursts && after.late >= before.late && after.windows >= before.windows);
             }
@@ -1189,6 +1245,7 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
     }
     assert_eq!((path.pending(), in_windows), (0, s.bursts), "bursts taken that no window reported");
     assert_eq!((s.windows, s.detections), (seen_windows, seen_firings));
+    assert_eq!((s.spans, s.unfollowed_spans, s.steady, s.periodic), (seen_spans, seen_unfollowed, seen_steady, seen_periodic));
 }
 
 /// The times and the ranges the check of [`sensor_detect()`] watches noise floors with:
@@ -1305,6 +1362,12 @@ pub fn reception_under<const M: usize>(
 ///   a reading shown outside its range that ends a stretch longer than the set time, says
 ///   it is restored only after it said degraded and on a reading shown inside, never
 ///   says either twice in a row, and states a length only within one boot.
+/// - A span that stays on air is passed on as the record stated it, or counted as late,
+///   never both and never neither. A rule for what stays on air fires only on the span
+///   just passed on, with that record's time, only past the set-up's own thresholds, and
+///   is a detection that names no one and cannot raise an alert alone. The path's counts
+///   of spans, of spans it had no place to follow, and of firings are the counts of
+///   those events.
 pub fn sensor_detect(data: &[u8]) {
     let [usual, wide] = detect_configs();
     reception_under::<256>(data, &usual, 0, &mut |_| {});
