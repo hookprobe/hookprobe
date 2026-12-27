@@ -14,6 +14,8 @@ Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark 
                             brand/dist/legacy-bridge.css  today's --hp-* names expressed in the new tokens
                             brand/dist/palette.svg        the ramps as a picture
                             brand/dist/themes.svg         both themes as a picture
+                            brand/logo/*.svg              the logo files, framed to the artwork in assets/hookprobe-logo.svg
+                            brand/assets.json             every approved asset with its use, limits and SHA-256
                             the YAML front matter of DESIGN.md
                             every region between <!-- BEGIN GENERATED:name --> and <!-- END GENERATED:name --> in
                             DESIGN.md and brand/**/*.md
@@ -22,7 +24,9 @@ The build is deterministic: same inputs, same bytes. Standard library only.
 """
 import argparse
 import collections
+import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -270,6 +274,8 @@ def design_ref(t: tk.Tokens, ref: str) -> str:
         return ref
     parts = m.group(1).split(".")
     if parts[0] == "color":
+        if parts[1] not in DESIGN_COLOR_GROUPS or DESIGN_SKIP.search(parts[2]):
+            return t.opaque("dark", ".".join(parts[1:])).upper()       # a role the compact block leaves out: give its value
         return "{colors.dark." + ".".join(parts[1:]) + "}"
     if parts[0] == "type":
         return "{typography." + ".".join(parts[1:]) + "}"
@@ -305,7 +311,7 @@ def gen_front_matter(t: tk.Tokens) -> str:
                 parts = p.split(".")
                 if parts[0] != "color" or parts[2] != group or DESIGN_SKIP.search(parts[3]):
                     continue
-                pairs.append((parts[3], yq(t.hex(p))))
+                pairs.append((parts[3], yq(t.opaque(theme, ".".join(parts[2:])))))   # translucent roles as seen on the canvas
             L.append(f"    {group}: {flow(pairs)}")
     L.append("typography:")
     for group in ("product", "expressive"):
@@ -314,7 +320,9 @@ def gen_front_matter(t: tk.Tokens) -> str:
             if not p.startswith(f"type.{group}."):
                 continue
             parts = type_parts(t, p)
-            pairs = [("fontFamily", yq(tk.css_font_family(parts["family_names"][:1]).strip('"'))), ("fontSize", f"{tk.fmt_num(parts['size_px'])}px"),
+            first = parts["family_names"][0]
+            first = "system-ui" if first.startswith("-") else first     # the product uses the system stack
+            pairs = [("fontFamily", yq(first)), ("fontSize", f"{tk.fmt_num(parts['size_px'])}px"),
                      ("fontWeight", parts["weight"]), ("lineHeight", tk.fmt_num(parts["ratio"]))]
             if parts["tracking"] != "0":
                 pairs.append(("letterSpacing", parts["tracking"]))
@@ -601,6 +609,32 @@ def r_contexts(t, ctx):
     return table(["Context", "Reader", "Goal", "Person and tense", "Length", "Rules"], rows)
 
 
+def r_claims(t, ctx):
+    return table(["Claim status", "Write", "What it means"], [[f"**{c['status']}**", c["say"], c["means"]] for c in ctx["rules"]["claims"]])
+
+
+def r_logos(t, ctx):
+    rows = [[f"`brand/logo/{n}.svg`", use, css_value(t, "logo.min-width." + kind) if kind != "tile" else "16px"] for n, (kind, _, use) in LOGO_USE.items()]
+    return table(["File", "Use", "Minimum width"], rows)
+
+
+def r_foundation(t, ctx):
+    f = ctx["rules"]["foundation"]
+    rows = [[f"**{k.capitalize()}**", f[k]] for k in ("mission", "vision", "positioning", "promise")]
+    return table(["", "Statement"], rows) + "\n" + table(
+        ["Value", "What it means", "What it looks like"], [[f"**{v['name']}**", v["means"], v["looks_like"]] for v in f["values"]])
+
+
+def r_traits(t, ctx):
+    rows = [[f"**{x['name']}**", x["means"], x["do"], x["dont"]] for x in ctx["rules"]["traits"]]
+    return table(["Trait", "Means", "Do", "Don't"], rows)
+
+
+def r_writing(t, ctx):
+    rows = [[f"**{x['topic']}**", x["rule"], x["right"], x["wrong"]] for x in ctx["rules"]["writing"]]
+    return table(["Topic", "Rule", "Right", "Wrong"], rows)
+
+
 def scenarios(area):
     def render(t, ctx):
         rows = [[s["situation"], s["right"], s["wrong"], s["reason"]] for s in ctx["rules"]["scenarios"] if s["area"] == area]
@@ -614,7 +648,7 @@ REGIONS = {
     "fonts": r_fonts, "space": r_space, "size": r_size, "radius": r_radius, "layer": r_layer, "motion": r_motion, "elevation": r_elevation,
     "grid": r_grid, "charts": r_charts, "severity": r_severity, "status": r_status, "bridge": r_bridge, "components": r_components,
     "terms": r_terms, "banned": r_banned, "taglines": r_taglines, "descriptions": r_descriptions, "personas": r_personas, "pillars": r_pillars,
-    "contexts": r_contexts, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
+    "contexts": r_contexts, "claims": r_claims, "foundation": r_foundation, "traits": r_traits, "writing": r_writing, "logos": r_logos, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
     "scenarios-marketing": scenarios("marketing"),
 }
 
@@ -626,6 +660,81 @@ def fill_regions(text: str, t: tk.Tokens, ctx: dict, where: str) -> str:
             raise SystemExit(f"{where}: unknown generated region {name!r}")
         return m.group(1) + REGIONS[name](t, ctx) + m.group(4)
     return MARK.sub(repl, text)
+
+
+# ---------------------------------------------------------------- logo files and the asset list
+
+LOGO_SOURCE = "assets/hookprobe-logo.svg"       # the original artwork; its first path is the emblem, the rest are the letters
+LOGO_USE = collections.OrderedDict((
+    ("hookprobe-logo-white", ("lockup", "white", "Dark backgrounds")),
+    ("hookprobe-logo-ink", ("lockup", "ink", "Light backgrounds and print")),
+    ("hookprobe-emblem-white", ("emblem", "white", "Dark backgrounds, where the name is already present")),
+    ("hookprobe-emblem-ink", ("emblem", "ink", "Light backgrounds, where the name is already present")),
+    ("hookprobe-app-tile", ("tile", "white", "App icon, avatar, and any size below the emblem minimum")),
+))
+
+
+def path_bbox(d: str) -> tuple:
+    """Bounds of an SVG path made of absolute M, L, C and Z commands. Curves are measured at their true extremes."""
+    xs, ys, cur = [], [], None
+    for cmd, args in re.findall(r"([A-Za-z])([^A-Za-z]*)", d):
+        n = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", args)]
+        if cmd not in "MLCZ":
+            raise SystemExit(f"{LOGO_SOURCE}: path command {cmd!r} is not supported")
+        step = 6 if cmd == "C" else 2
+        for i in range(0, len(n), step):
+            pts = [tuple(n[i + j:i + j + 2]) for j in range(0, step, 2)]
+            for axis, out in ((0, xs), (1, ys)):
+                out.append(pts[-1][axis])
+                if cmd != "C":
+                    continue
+                p0, p1, p2, p3 = (p[axis] for p in [cur] + pts)
+                a, b, c = 3 * (p3 - 3 * p2 + 3 * p1 - p0), 6 * (p2 - 2 * p1 + p0), 3 * (p1 - p0)
+                if abs(a) < 1e-9:
+                    roots = [-c / b] if abs(b) > 1e-9 else []
+                else:
+                    disc = b * b - 4 * a * c
+                    roots = [(-b + s * math.sqrt(disc)) / (2 * a) for s in (1, -1)] if disc >= 0 else []
+                for r in roots:
+                    if 0 < r < 1:
+                        out.append((1 - r) ** 3 * p0 + 3 * (1 - r) ** 2 * r * p1 + 3 * (1 - r) * r * r * p2 + r ** 3 * p3)
+            cur = pts[-1]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def gen_logos(root: str, t: tk.Tokens) -> dict:
+    with open(os.path.join(root, LOGO_SOURCE), encoding="utf-8") as fh:
+        paths = re.findall(r'<path [^>]*? d="([^"]+)"', fh.read())
+    boxes = [path_bbox(d) for d in paths]
+    ink = t.hex("color.dark.surface.canvas")
+    out = collections.OrderedDict()
+    for name, (kind, colour, use) in LOGO_USE.items():
+        ds, bs = (paths, boxes) if kind == "lockup" else (paths[:1], boxes[:1])
+        x0, y0 = math.floor(min(b[0] for b in bs)), math.floor(min(b[1] for b in bs))
+        x1, y1 = math.ceil(max(b[2] for b in bs)), math.ceil(max(b[3] for b in bs))
+        w, h, plate = x1 - x0, y1 - y0, ""
+        if kind == "tile":
+            side = round(max(w, h) / 0.72)
+            x0, y0, w, h = x0 - (side - w) // 2, y0 - (side - h) // 2, side, side
+            plate = f'  <rect x="{x0}" y="{y0}" width="{w}" height="{h}" rx="{round(side * 0.1875)}" fill="{ink}"/>\n'
+        fill = ink if colour == "ink" else "#FFFFFF"
+        out[f"brand/logo/{name}.svg"] = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x0} {y0} {w} {h}" width="{w}" height="{h}" role="img" aria-label="HookProbe">\n'
+            f"  <!-- Generated by tools/brand/build.py from {LOGO_SOURCE}. Do not edit. -->\n" + plate
+            + "".join(f'  <path fill="{fill}" d="{d}"/>\n' for d in ds) + "</svg>\n")
+    return out
+
+
+def gen_assets(t: tk.Tokens, logos: dict) -> str:
+    """The approved assets. An asset that is not listed here is not approved."""
+    small = {"lockup": css_value(t, "logo.min-width.lockup"), "emblem": css_value(t, "logo.min-width.emblem"), "tile": "16px"}
+    rows = []
+    for rel, text in logos.items():
+        kind, colour, use = LOGO_USE[os.path.basename(rel)[:-4]]
+        rows.append(collections.OrderedDict((("id", os.path.basename(rel)[:-4]), ("path", rel), ("kind", kind), ("use", use), ("minWidth", small[kind]),
+                                             ("source", LOGO_SOURCE), ("sha256", hashlib.sha256(text.encode()).hexdigest()))))
+    return json.dumps({"$comment": "Generated by tools/brand/build.py. Do not edit.", "licence": "HookProbe trademark. Not covered by the software licence.",
+                       "assets": rows}, indent=2, ensure_ascii=False) + "\n"
 
 
 # ---------------------------------------------------------------- driver
@@ -653,6 +762,9 @@ def outputs(root: str) -> dict:
     out["brand/dist/legacy-bridge.css"] = gen_bridge_css(t)
     out["brand/dist/palette.svg"] = gen_palette_svg(t)
     out["brand/dist/themes.svg"] = gen_themes_svg(t)
+    logos = gen_logos(root, t)
+    out.update(logos)
+    out["brand/assets.json"] = gen_assets(t, logos)
     for rel in markdown_targets(root):
         path = os.path.join(root, rel)
         if not os.path.isfile(path):

@@ -1,0 +1,43 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# HookProbe brand
+
+One source, checked on every change.
+
+| File | What it is | Who edits it |
+|---|---|---|
+| [`tokens.json`](../tokens.json) | Colour, type, space, shape, motion and component recipes (W3C Design Tokens 2025.10) | People |
+| [`rules.json`](rules.json) | Names, banned words, approved text, personas, scenarios | People |
+| [`DESIGN.md`](../DESIGN.md) | The short brief that people and agents read first | People; its tables are generated |
+| [`01-strategy.md`](01-strategy.md) | Mission, vision, values, audience, messages | People; tables generated |
+| [`02-voice.md`](02-voice.md) | How we write | People; tables generated |
+| [`03-visual-identity.md`](03-visual-identity.md) | Logo, colour, type, space, charts | People; tables generated |
+| [`04-applications.md`](04-applications.md) | Website, product, decks, social, docs, diagrams, command line | People; tables generated |
+| [`05-governance.md`](05-governance.md) | Checks, who approves, what is not built yet | People |
+| [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md) | What was wrong, what others do, decisions waiting for the operator | People |
+| [`golden-tests.md`](golden-tests.md) | Three briefs that test a new contributor or agent | People |
+| [`assets.json`](assets.json), `logo/`, `dist/` | Approved assets with checksums, logo files, CSS | Nobody: generated |
+
+## Use it
+
+```html
+<link rel="stylesheet" href="brand/dist/tokens.css">
+<link rel="stylesheet" href="brand/dist/type.css">
+```
+
+```css
+.panel { background: var(--hp-color-surface-raised); border: 1px solid var(--hp-color-border-default); }
+```
+
+Dark is the default. Add `data-theme="light"` to any element for the light theme.
+
+## Change it
+
+```sh
+python3 tools/brand/build.py
+python3 tools/brand/lint.py
+```
+
+Edit `tokens.json` or `rules.json`, run both, and commit the inputs and outputs together.
+
+**Status: proposed.** The palette, the taglines and the messages take effect when the operator approves the pull request
+that adds them. Mission Control does not use these tokens yet.
