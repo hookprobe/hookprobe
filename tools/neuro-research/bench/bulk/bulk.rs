@@ -183,7 +183,7 @@ fn main() {
             let (t, len) = (u32::from_le_bytes(h[..4].try_into().unwrap()), u32::from_le_bytes(h[4..].try_into().unwrap()) as usize);
             assert!((12..1 << 26).contains(&len), "bad block");
             b.resize(len - 8, 0);
-            r.read_exact(&mut b).expect("cut block");
+            if r.read_exact(&mut b).is_err() { a.n[1] += 1; break; }   // the file ends inside a block
             let u = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
             match t {
                 0x0a0d0d0a => ifs.clear(),
