@@ -30,17 +30,17 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`sensor-command/`](sensor-command/) | — | The six commands a node may send a sensor unit, as bytes: the unit's strict reader, the node's writer and its numbering (the layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-update/`](sensor-update/) | — | Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, a recovery image when neither slot can run (backlog B-3, the part with no cryptography in it; the signature check is the caller's) | An Ethernet sensor unit, which does not exist |
 | [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts, one to a record or in lists, into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, each result with the time the unit stated and its bound, and with what is known not to have arrived (record numbers passed over, observations the unit says it dropped); a watch that says when a band's noise floor, as the unit reports it, has been outside its calibrated range for longer than a set time (the fact behind OP-12, with no cause named); a comparison that lays the firings of several sensors of a site side by side in common time and says, for each, which other sensors fired the same and which listened and did not, with every reason a sensor's silence says nothing told apart; with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
-| [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
+| [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 463 tests, on the host
+cargo test --workspace --release --locked      # 472 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 463 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 472 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; all eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
@@ -113,7 +113,7 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
   figure nobody has measured and on readings the caller vouches for; `sensor-detect` puts a
   stamp on what a sensor's records give and compares several sensors' firings within the
-  bounds, nothing else does, and `rf-correlate` does not use the bounds; not called by the
+  bounds, and `rf-correlate` takes a time with its bound from the caller; not called by the
   kernel.
 - `rf-graph-cost`: a model of the graph table's rules, not the table; its node and edge
   kinds are a reading of a vocabulary draft that is not accepted; its scenes are stated, not
@@ -207,7 +207,11 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   often on well before its aircraft, so links of one system need not start together;
   confidences and thresholds are hand-chosen placeholders; two
   transmitters with the same settings cannot be told apart; "no broadcast received" does
-  not mean none was sent.
+  not mean none was sent; it believes the bound it is given for each time, and a clock
+  further off than its bound gives a wrong pairing; two receivers that hear one link give
+  two hypotheses that nothing joins, and the count of receivers each states is the count
+  when it was formed; a steady emitter is taken as one receiver's with its times exact;
+  the comparison of several sensors in `sensor-detect` is not an input to it.
 - Floating point: the default build of every crate has none. The two decoders offer `f64`
   and `f32` convenience accessors (degrees, metres, m/s) behind a `float` feature that is
   off by default; every such value also has an integer accessor (1e-7 degree, decimetres,
