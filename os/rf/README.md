@@ -40,14 +40,14 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady and periodic emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; takes a steady or periodic emitter a sensor unit measured, and pairs it only if the unit was seen to have been watching before it came on air; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 711 tests, on the host
+cargo test --workspace --release --locked      # 715 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 711 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 715 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and ten libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not, nor have the ninth and tenth targets, `ais_line` and `adsb_frame`). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed. [`capture-replay`](capture-replay/) is the way a recording gets in, and has read only recordings its own tests made |
@@ -207,10 +207,11 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   surface here only if a front end delivers their bursts, which has not been tried.
 - `burst-sorter`: groups are mostly, not purely, one emitter (a stray burst can land on a
   lattice by chance); dense irregular traffic forms lattices of its own; an emitter much
-  quieter than the rest of its band is missed; same interval and phase cannot be split,
-  nor a train on one frequency whose interval is a whole multiple of a hopper's, in step
-  with it; a hopper's last stay on a channel new to the list is split off as a train; the
-  thresholds that tell a train from a hopper's channel were chosen by hand.
+  quieter than the rest of its band is missed; two hoppers of the same interval and phase
+  cannot be split, nor a hopper and a train on one frequency of the hopper's own interval
+  that falls exactly between its packets; a hopper that stays on one channel for more
+  than two thirds of the list is split; the thresholds that tell a train from a hopper's
+  channel were chosen by hand.
 - `iq-spectrum`: a software model, not timed on any device; a real receiver's DC offset,
   I/Q imbalance, spurs and filter slopes are not modelled; levels are on an arbitrary
   reference; an input of only a count or two gives coarse decibel steps.

@@ -59,9 +59,9 @@ at 4.4 s with confidence 16, as with an emitter on for 20 ms of every 40 ms. Tha
 on [`burst-sorter`](../burst-sorter/) taking a train on one frequency out before it sorts
 a band by timing: sorted by timing alone the link was reported as a hopper of unknown
 protocol, which is never a control link here, and nothing was paired. Both are tests
-(`tests/pipeline.rs`). The sorter's own limits still apply: a train whose interval is a
-whole multiple of the link's, in step with it, is not told from one of the link's
-channels.
+(`tests/pipeline.rs`). The sorter's own limits still apply: an emitter of the link's own
+interval whose bursts fall exactly between the link's packets is not told from one of the
+link's channels.
 
 The correlator learns when the node's own watching began from the first thing receiver 0
 is told and from `tick`, so tick it from the start, not only once something is on air.

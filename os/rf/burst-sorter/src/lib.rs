@@ -18,7 +18,8 @@
 //!    the bursts of that frequency alone, so that it cannot trade bursts with a hopper
 //!    whose packets fall at the same moments. It is left in if it is part of something
 //!    wider: a hopper that stayed on one channel for a while, or one that visits its
-//!    channels in turn ([`Config::same_freq_hz`]).
+//!    channels in turn ([`Config::same_freq_hz`]). A train that sends while something
+//!    else in the band does, on another frequency, is never part of that.
 //! 3. **Packet timing.** Inside a band, the bursts of one emitter fall on a regular time
 //!    lattice (one packet per interval, some missing). The sorter finds the lattice that
 //!    explains the most bursts, takes those bursts out as a group, and repeats.
@@ -38,18 +39,20 @@
 //!   each other in the list — that is, the rest of the band is not much more than five
 //!   times busier than it is.
 //! - Two emitters with the same interval and nearly the same phase cannot be told apart
-//!   by timing. A train on one frequency whose interval is a whole multiple of a
-//!   hopper's, in step with it, is taken for one of the hopper's channels and left in;
-//!   the two then trade bursts as before.
+//!   by timing. A train on one frequency in step with a hopper is told from it by the
+//!   hopper's bursts beside its own, on other frequencies at the same moments, when at
+//!   least half of the train's bursts have one. With fewer (a hopper that loses more
+//!   than half its packets, or a train of several times its interval that it only
+//!   sometimes meets) the train can be taken for one of the hopper's channels and left
+//!   in; the two then trade bursts as before.
 //! - A train on one frequency is told from a hopper's channel by two counts, each with a
-//!   threshold chosen by hand. After the train's last burst: the same interval carried
-//!   on through the band by half as many bursts again, in slots as full as a group's
-//!   must be. While the train is on air: a whole fraction of its interval whose slots
-//!   are four fifths as full as the train's own. So a hopper's last stay on a channel
-//!   it was not on before in the list is split off as a train (the hopper is still
-//!   found, without those bursts), and a train of the hopper's own interval that falls
-//!   exactly between the hopper's packets is taken for a second channel and left in.
-//! - Only what follows a train is looked at, never what came before it.
+//!   threshold chosen by hand. Before the train's first burst and after its last: the
+//!   same interval carried on through the band by half as many bursts again, in slots
+//!   as full as a group's must be. While the train is on air: a whole fraction of its
+//!   interval whose slots are four fifths as full as the train's own. So a hopper that
+//!   stays on one channel for more than two thirds of the list is split, and a train
+//!   of the hopper's own interval that falls exactly between the hopper's packets is
+//!   taken for a second channel and left in.
 //! - An emitter needs enough bursts in the window to form a group (12 by default).
 //! - At most [`MAX_BURSTS`] bursts are examined, and at most [`MAX_GROUPS`] groups found.
 //! - Thresholds are heuristics. **Tested only on synthetic mixes**; no real capture.
@@ -235,21 +238,43 @@ fn extract(bursts: &[Burst], lo: u64, hi: u64, cfg: &Config, out: &mut Sorted) {
 fn extract_trains(bursts: &[Burst], one: (u64, u64), band: (u64, u64), cfg: &Config, out: &mut Sorted) {
     while (out.count as usize) < MAX_GROUPS {
         let Some((anchor, d, w)) = best_lattice(bursts, one.0, one.1, cfg, out) else { return };
-        if part_of_something_wider(bursts, band, anchor, &w, cfg, out) {
+        if !sends_beside_another(bursts, one, band, (anchor, d), cfg, out) && part_of_something_wider(bursts, band, anchor, &w, cfg, out) {
             return;
         }
         take(bursts, one.0, one.1, (anchor, d, w), cfg, out);
     }
 }
 
+/// Whether at least half of the train's bursts have a free burst of the band beside them
+/// in time, on another frequency. One emitter does not send on two frequencies at once:
+/// what is in the band at those moments is a second emitter, and whatever it does to
+/// the slots around the train, the train is not part of it.
+fn sends_beside_another(bursts: &[Burst], one: (u64, u64), band: (u64, u64), (anchor, d): (usize, u64), cfg: &Config, out: &Sorted) -> bool {
+    let tol = cfg.time_tol_us as u64;
+    let other = |j: usize, t_us: u64| {
+        let b = &bursts[j];
+        out.group_of[j] == UNASSIGNED && b.freq_hz >= band.0 && b.freq_hz <= band.1 && (b.freq_hz < one.0 || b.freq_hz > one.1) && b.t_us.abs_diff(t_us) <= tol
+    };
+    let (mut train, mut beside) = (0u32, 0u32);
+    walk(bursts, &out.group_of, one.0, one.1, anchor, d, cfg.time_tol_us, |i| {
+        let t_us = bursts[i].t_us;
+        // the list is in order of time: the bursts near in time are near in the list
+        let before = (0..i).rev().take_while(|&j| t_us.saturating_sub(bursts[j].t_us) <= tol).any(|j| other(j, t_us));
+        let after = || (i + 1..bursts.len()).take_while(|&j| bursts[j].t_us.saturating_sub(t_us) <= tol).any(|j| other(j, t_us));
+        train += 1;
+        beside += (before || after()) as u32;
+    });
+    beside * 2 >= train
+}
+
 /// Whether the train `own`, found on one frequency from burst `anchor`, is one channel
-/// of a hopper: the free bursts of the whole band carry its lattice on after its last
-/// burst, or fill the slots between its bursts.
+/// of a hopper: the free bursts of the whole band carry its lattice on before its first
+/// burst and after its last, or fill the slots between its bursts.
 ///
 /// Both are counted where a second emitter cannot make them up. A lattice followed
-/// through a busy band collects the bursts that happen to fall on it: after the train
-/// has ended those must be a lattice in their own right, and between its bursts only
-/// the time the train itself was on air is looked at.
+/// through a busy band collects the bursts that happen to fall on it: outside the
+/// train's own time those must be a lattice in their own right, and between its bursts
+/// only the time the train itself was on air is looked at.
 fn part_of_something_wider(bursts: &[Burst], band: (u64, u64), anchor: usize, own: &Walk, cfg: &Config, out: &Sorted) -> bool {
     let (train, all) = (own.hits as u64, bursts.len() as u64);
     let ended_us = own.last_us.saturating_add(cfg.time_tol_us as u64);
@@ -271,10 +296,13 @@ fn part_of_something_wider(bursts: &[Burst], band: (u64, u64), anchor: usize, ow
             }
         });
         if k == 1 {
-            // The same interval, carried on by half as many bursts again, in slots as
-            // full as a group's must be: a hopper that was on this channel for a while.
-            let slots_after = wide.slots.saturating_sub(own.slots);
-            if after * 2 >= train && after * 100 >= slots_after * cfg.min_fill_pct as u64 {
+            // The same interval, carried on before and after by half as many bursts
+            // again, in slots as full as a group's must be: a hopper that was on this
+            // channel for a while.
+            let earlier = follow(bursts, &out.group_of, band.0, band.1, anchor, d, cfg.time_tol_us, true, |_| {});
+            let around = (earlier.hits as u64 - 1) + after;
+            let slots_around = (earlier.slots - 1) + wide.slots.saturating_sub(own.slots);
+            if around * 2 >= train && around * 100 >= slots_around * cfg.min_fill_pct as u64 {
                 return true;
             }
         } else {
@@ -363,12 +391,19 @@ struct Walk {
     slots: u64,
     /// The interval measured over the whole lattice, microseconds.
     interval_us: u64,
-    /// When the last burst on it began.
+    /// When the last burst on it began (walked back: the earliest).
     last_us: u64,
 }
 
-/// Follow the lattice that starts at burst `anchor` with interval `d` through the free
-/// in-band bursts, calling `on_hit` for every burst on it (the anchor first).
+/// Follow the lattice that starts at burst `anchor` with interval `d` forward through the
+/// free in-band bursts, calling `on_hit` for every burst on it (the anchor first).
+#[allow(clippy::too_many_arguments)]
+fn walk(bursts: &[Burst], group_of: &[u8; MAX_BURSTS], lo: u64, hi: u64, anchor: usize, d: u64, time_tol: u32, on_hit: impl FnMut(usize)) -> Walk {
+    follow(bursts, group_of, lo, hi, anchor, d, time_tol, false, on_hit)
+}
+
+/// Follow a lattice from burst `anchor`: forward in time, or with `back` towards the
+/// start of the list, where `last_us` is then the earliest burst on it.
 ///
 /// `d` comes from one pair of bursts, so it carries their timing error. Once the lattice
 /// spans four intervals the walk uses the interval measured over the lattice so far
@@ -376,7 +411,7 @@ struct Walk {
 /// interval: a lattice that tolerates a fixed share of its interval accepts random
 /// traffic.
 #[allow(clippy::too_many_arguments)]
-fn walk(
+fn follow(
     bursts: &[Burst],
     group_of: &[u8; MAX_BURSTS],
     lo: u64,
@@ -384,6 +419,7 @@ fn walk(
     anchor: usize,
     d: u64,
     time_tol: u32,
+    back: bool,
     mut on_hit: impl FnMut(usize),
 ) -> Walk {
     let tol = time_tol as u64;
@@ -392,13 +428,16 @@ fn walk(
     let mut elapsed = 0u64; // intervals from the anchor to `last`
     let mut hits = 1u32;
     on_hit(anchor);
-    for (i, b) in bursts.iter().enumerate().skip(anchor + 1) {
+    let steps = if back { anchor } else { bursts.len() - anchor - 1 };
+    for step in 1..=steps {
+        let i = if back { anchor - step } else { anchor + step };
+        let b = &bursts[i];
         if group_of[i] != UNASSIGNED || b.freq_hz < lo || b.freq_hz > hi {
             continue;
         }
-        let gap = b.t_us.saturating_sub(last);
+        let gap = if back { last.saturating_sub(b.t_us) } else { b.t_us.saturating_sub(last) };
         // the interval as a fraction: the pair's own gap at first, then the lattice's mean
-        let (num, den) = if elapsed >= 4 { (last - t0, elapsed) } else { (d, 1) };
+        let (num, den) = if elapsed >= 4 { (last.abs_diff(t0), elapsed) } else { (d, 1) };
         let k = (gap * den + num / 2) / num;
         if k == 0 {
             continue; // before the next slot
@@ -415,7 +454,7 @@ fn walk(
             on_hit(i);
         }
     }
-    let interval_us = (last - t0 + elapsed / 2).checked_div(elapsed).unwrap_or(d);
+    let interval_us = (last.abs_diff(t0) + elapsed / 2).checked_div(elapsed).unwrap_or(d);
     Walk { hits, slots: elapsed + 1, interval_us, last_us: last }
 }
 
@@ -728,7 +767,8 @@ mod tests {
         let (all, owner) = mix(&[fixed, &link]);
         let s = sort(&all, cfg);
         assert_eq!((s.groups().len(), s.unassigned()), (2, 0));
-        let (l, t) = if s.groups()[0].interval_us == 4_000 { (0, 1) } else { (1, 0) };
+        // the link's group is the one that is not all on the train's frequency
+        let (l, t) = if s.groups()[0].low_hz < FIXED { (0, 1) } else { (1, 0) };
         (purity(&s, &owner, l, 0), purity(&s, &owner, t, 0), recognised(&all, cfg))
     }
 
@@ -751,27 +791,153 @@ mod tests {
         let fixed = train(FIXED, 10_000, 20, 0);
         assert_eq!(beside_the_link(&fixed, &Config::default()), ((100, 0), (20, 20), (1, 0)));
         assert_eq!(beside_the_link(&fixed, &by_timing_alone()), ((100, 10), (20, 10), (1, 1)));
+
+        // The same two trains at the end of the list, where the link's bursts that fall
+        // on their lattices come before them.
+        for fixed in [train(FIXED, 2_500, 24, 340_000), train(FIXED, 10_000, 20, 200_000)] {
+            let n = fixed.len();
+            assert_eq!(beside_the_link(&fixed, &Config::default()), ((100, 0), (n, n), (1, 0)));
+            assert_eq!(beside_the_link(&fixed, &by_timing_alone()).2, (1, 1));
+        }
+    }
+
+    #[test]
+    fn a_train_in_step_with_a_link_is_told_from_it_by_the_link_s_bursts_beside_its_own() {
+        // A train of twice the link's interval, in step with it, over the first part of
+        // the list: every slot after the train's last burst holds one of the link's, as
+        // if the train were a channel the link had been on. But each of the train's
+        // bursts has one of the link's beside it, and one emitter does not send on two
+        // frequencies at once.
+        let fixed = train(FIXED, 8_000, 20, 0);
+        assert_eq!(beside_the_link(&fixed, &Config::default()), ((100, 0), (20, 20), (1, 0)));
+        assert_eq!(beside_the_link(&fixed, &by_timing_alone()), ((100, 20), (20, 0), (0, 2)), "by timing alone every one of them changes sides, and the link loses its rule");
+        // the same in step to within the tolerance, the train a little early or late
+        for early in [0u64, 200] {
+            let fixed = train(FIXED, 8_000, 20, 100_100 - early);
+            assert_eq!(beside_the_link(&fixed, &Config::default()), ((100, 0), (20, 20), (1, 0)), "{early} µs early");
+        }
+        // of the link's own interval and in step: the whole list through, and over a part of it
+        for fixed in [train(FIXED, 4_000, 100, 0), train(FIXED, 4_000, 30, 120_000)] {
+            let n = fixed.len();
+            assert_eq!(beside_the_link(&fixed, &Config::default()), ((100, 0), (n, n), (1, 0)));
+        }
+
+        // Half of the train's bursts must have one beside them. The first case again,
+        // with the link's packet beside each of the train's first `lost` bursts lost.
+        let beside_a_link_that_lost = |lost: u64| {
+            let fixed = train(FIXED, 8_000, 20, 0);
+            let link: Vec<Burst> = elrs("ISM2G4", 0xABCD, 4_000, 4, 100, 0).into_iter().enumerate().filter(|(n, _)| n % 2 == 1 || *n as u64 / 2 >= lost).map(|(_, b)| b).collect();
+            let (all, _) = mix(&[&fixed, &link]);
+            let s = sort(&all, &Config::default());
+            let on_its_own = s.groups().iter().filter(|g| g.low_hz == FIXED && g.high_hz == FIXED).map(|g| g.bursts).collect::<Vec<_>>();
+            (on_its_own, recognised(&all, &Config::default()))
+        };
+        assert_eq!(beside_a_link_that_lost(10), (vec![20], (1, 0)), "ten of twenty have one");
+        // With nine of twenty it is not decided this way, and the slots after the train
+        // are full of the link's: left in, where the link's lattice takes eleven of its
+        // bursts into the slots the link lost.
+        assert_eq!(beside_a_link_that_lost(11), (vec![], (0, 1)));
+
+        // A train beside a hopper of twice its interval, which it meets at every second
+        // burst, and beside one that lost a third of its packets as well: nothing carries
+        // the train's lattice on, and it is taken out without this.
+        let beside_a_slower = |lost: u64| {
+            let slow: Vec<Burst> = (0..50u64).filter(|n| lost == 0 || n % lost != 1).map(|n| Burst { t_us: n * 8_000, freq_hz: 2_402_000_000 + (n * 7 % 12) * 2_000_000 }).collect();
+            let fixed = train(FIXED, 4_000, 100, 0);
+            let (all, owner) = mix(&[&fixed, &slow]);
+            let s = sort(&all, &Config::default());
+            (0..s.groups().len() as u8).map(|g| purity(&s, &owner, g, 0)).collect::<Vec<_>>()
+        };
+        assert_eq!(beside_a_slower(0), [(100, 100), (50, 0)]);
+        assert_eq!(beside_a_slower(3), [(100, 100), (32, 0)]);
+    }
+
+    #[test]
+    fn what_counts_as_a_burst_beside_a_train() {
+        // A hopper's stay of twenty on one channel and ten packets after it on others:
+        // one group of thirty, as long as nothing else sends while the stay does.
+        let stay = || {
+            let mut all = train(FIXED, 8_000, 20, 0);
+            all.extend((0..10u64).map(|n| Burst { t_us: (20 + n) * 8_000, freq_hz: 2_402_000_000 + n * 3_000_000 }));
+            all
+        };
+        let groups = |mut all: Vec<Burst>| {
+            all.sort_by_key(|b| b.t_us);
+            let s = sort(&all, &Config::default());
+            s.groups().iter().map(|g| (g.bursts, g.low_hz == g.high_hz)).collect::<Vec<_>>()
+        };
+        assert_eq!(groups(stay()), [(30, false)]);
+
+        // Not a second burst on the stay's own frequency, 50 µs after each of its bursts
+        // (those twenty are a train of their own once the thirty are out).
+        let mut all = stay();
+        all.extend(train(FIXED, 8_000, 20, 50));
+        assert_eq!(groups(all), [(30, false), (20, true)]);
+
+        // Not bursts in another band, too few to be a group there.
+        let mut all = stay();
+        all.extend(train(868_300_000, 8_000, 11, 0));
+        assert_eq!(groups(all), [(30, false)]);
+
+        // Not the bursts of a train already taken out: one on a lower frequency, in step
+        // with the stay and with what follows it, is a group of its own and the stay is
+        // still the hopper's.
+        let mut all = stay();
+        all.extend(train(2_401_000_000, 8_000, 30, 0));
+        assert_eq!(groups(all), [(30, true), (30, false)]);
+
+        // And a burst beside may come a little before the train's or a little after it:
+        // here two in three of the link's packets come 30 µs before the train's burst
+        // and one in three 30 µs after it.
+        let fixed: Vec<Burst> = (0..20u64).map(|n| Burst { t_us: 1_030 + n * 8_000 - if n % 3 == 0 { 60 } else { 0 }, freq_hz: FIXED }).collect();
+        let link = elrs("ISM2G4", 0xABCD, 4_000, 4, 100, 1_000);
+        let (all, owner) = mix(&[&fixed, &link]);
+        let s = sort(&all, &Config::default());
+        assert_eq!((purity(&s, &owner, 0, 0), purity(&s, &owner, 1, 0)), ((20, 20), (100, 0)));
+        let s = sort(&all, &by_timing_alone());
+        assert_eq!((purity(&s, &owner, 0, 0), purity(&s, &owner, 1, 0)), ((100, 7), (20, 13)), "by timing alone the seven that come first change sides");
     }
 
     #[test]
     fn what_a_train_cannot_be_told_from() {
-        // A train of twice the link's interval, in step with it: every slot after the
-        // train's last burst holds one of the link's. Left in, and sorted by timing as before.
-        let fixed = train(FIXED, 8_000, 20, 0);
-        assert_eq!(beside_the_link(&fixed, &Config::default()), beside_the_link(&fixed, &by_timing_alone()));
-        assert_eq!(beside_the_link(&fixed, &Config::default()).0, (100, 20), "the link's group took every one of the train's bursts");
+        // A train of the link's own interval that falls exactly between its packets:
+        // while the train is on air the two together are a lattice of half the interval
+        // with every slot full. Left in, and the band's own pass makes one group of both.
+        let fixed = train(FIXED, 4_000, 50, 2_000);
+        let link = elrs("ISM2G4", 0xABCD, 4_000, 4, 100, 0);
+        let (all, _) = mix(&[&link, &fixed]);
+        for cfg in [Config::default(), by_timing_alone()] {
+            let s = sort(&all, &cfg);
+            assert_eq!(s.groups().iter().map(|g| (g.bursts, g.interval_us, g.fill_pct)).collect::<Vec<_>>(), [(150, 2_000, 75)]);
+            assert_eq!(recognised(&all, &cfg), (0, 1));
+        }
+    }
 
-        // A hopper's last stay, on a channel it was not on before: nothing follows it,
-        // so it is split off. The hopper is found all the same.
-        let mut all: Vec<Burst> = (0..120u64).map(|n| Burst { t_us: n * 2_000, freq_hz: 2_402_000_000 + (n * 7 % 12) * 2_000_000 }).collect();
-        all.extend(train(FIXED, 2_000, 16, 240_000));
-        let s = sort(&all, &Config::default());
-        assert_eq!(s.groups().iter().map(|g| (g.bursts, g.interval_us, g.low_hz == FIXED)).collect::<Vec<_>>(), [(16, 2_000, true), (120, 2_000, false)]);
-        assert_eq!(recognised(&all, &Config::default()), (0, 1));
-        // the same stay at the start of the list is carried on by what follows, and stays in
-        let mut all = train(FIXED, 2_000, 16, 0);
-        all.extend((16..136u64).map(|n| Burst { t_us: n * 2_000, freq_hz: 2_402_000_000 + (n * 7 % 12) * 2_000_000 }));
-        assert_eq!(sort(&all, &Config::default()).groups().iter().map(|g| g.bursts).collect::<Vec<_>>(), [136]);
+    #[test]
+    fn a_hopper_s_stay_on_one_channel_is_kept_wherever_in_the_list_it_falls() {
+        // 120 packets over twelve channels, and a stay of sixteen on a channel of its
+        // own: after them, before them, and between them.
+        let hop = |n: u64| Burst { t_us: n * 2_000, freq_hz: 2_402_000_000 + (n * 7 % 12) * 2_000_000 };
+        let stay = |from: u64| (from..from + 16).map(|n| Burst { t_us: n * 2_000, freq_hz: FIXED });
+        for at in [0u64, 60, 120] {
+            let all: Vec<Burst> = (0..at).map(hop).chain(stay(at)).chain((at + 16..136).map(hop)).collect();
+            let s = sort(&all, &Config::default());
+            assert_eq!(s.groups().iter().map(|g| (g.bursts, g.interval_us)).collect::<Vec<_>>(), [(136, 2_000)], "the stay from packet {at}");
+            assert_eq!(recognised(&all, &Config::default()), (0, 1));
+        }
+        // Half as many again, counted on both sides together: a train of twenty with
+        // five before it and five after, and then with four after.
+        let around = |before: u64, after: u64| {
+            let mut all: Vec<Burst> = (0..before).map(|n| Burst { t_us: n * 8_000, freq_hz: 2_402_000_000 + n * 3_000_000 }).collect();
+            all.extend(train(FIXED, 8_000, 20, before * 8_000));
+            all.extend((0..after).map(|n| Burst { t_us: (before + 20 + n) * 8_000, freq_hz: 2_440_000_000 + n * 3_000_000 }));
+            let s = sort(&all, &Config::default());
+            (s.groups().iter().map(|g| g.bursts).collect::<Vec<_>>(), s.unassigned())
+        };
+        assert_eq!(around(5, 5), (vec![30], 0));
+        assert_eq!(around(5, 4), (vec![20], 9));
+        assert_eq!(around(10, 0), (vec![30], 0));
+        assert_eq!(around(9, 0), (vec![20], 9));
     }
 
     #[test]
