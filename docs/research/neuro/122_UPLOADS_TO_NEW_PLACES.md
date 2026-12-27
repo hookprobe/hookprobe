@@ -109,3 +109,21 @@ choice of the kinds is not blind to it. The set-aside part is.
 4. The kernel forgets, the count does not. Said in §5, and the 30-day line is reported.
 5. The patient thief is named in §5.
 6. Destinations first met just before the cut are reported.
+
+## 8. Second development count and the numbers for the test
+
+Read on 2026-12-27, 19:39 UTC, with the plan and tool at `ab5d768dd` (tool SHA-256
+`4f2a3eeda8714d1a9ff51b5c53d7309ebac7d5ef1c8920a1ff2cc64d722107b4`). 27 devices, 959 device-days after learning.
+
+| Destination by | Met after learning | 1 MB or more | 2 MB | 5 MB | 10 MB | 20 MB | 50 MB |
+|---|---|---|---|---|---|---|---|
+| address | 2,122 | 24 | 12 | 8 | 7 | 1 | 0 |
+| /24 network | 1,775 | 19 | 11 | 8 | 7 | 1 | 0 |
+| **full name** | **105** | **2** | 2 | 1 | 1 | 0 | 0 |
+| registered domain | 76 | 2 | 2 | 1 | 1 | 0 | 0 |
+
+- By full name at 1 MB: 0.0021 alerts per device-day, worst device 0.100 (Ring door bell, 1 alert in 10 days). Both bars are met.
+- **By the rule of §4 the pair for the test is `host`, 1 MB.** Committed here before the set-aside part is read.
+- Destinations by full name: 277 in all, median 6 per device, most 38. By address: 2,963.
+- **If a destination unused for 30 days is forgotten: 5 alerts, 0.0052 per device-day, and the Canary camera at 2.000** (it has one
+  day after learning). The bar per device would then be missed.
