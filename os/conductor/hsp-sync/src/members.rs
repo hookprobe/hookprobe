@@ -33,7 +33,7 @@
 //! key store.
 
 use super::{again, ask, hex, index_why, keys, newest_key, open_index, refresh, replace, save_index, save_keys, unhex32, Config, EPOCHS_MAX, ROOM};
-use hsp_client::keys::{checkpoint, link, recovery_from_text, CHECKPOINT, LINK};
+use hsp_client::keys::{binding, checkpoint, link, recovery_from_text, BINDING, CHECKPOINT, LINK};
 use hsp_client::seal::Key;
 use std::collections::BTreeMap;
 use hsp_client::index::Index;
@@ -54,6 +54,9 @@ pub const KEYRING: u32 = u32::MAX - 2;
 pub const LINKS: u32 = u32::MAX - 3;
 /// What each member last signed that it saw, one checkpoint a member.
 pub const CHECKPOINTS: u32 = u32::MAX - 4;
+/// The object that holds every device's own statement of the number the node knows it by (`BINDING` bytes
+/// each): what `REMOVE_DEVICE` names when a member revokes it.
+pub const BINDINGS: u32 = u32::MAX - 5;
 
 struct Raw<'a>(&'a [u8]);
 
@@ -265,6 +268,7 @@ pub(crate) fn doubt(state: &Path) -> Option<(u32, String)> {
 /// made one. A state that never saw a roster (one device, a copied key) does nothing here.
 pub(crate) fn keep_up(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(), String> {
     let Some(mine) = known(cfg.state) else { return Ok(()) };
+    note_bindings(shell, cfg, client, index)?;
     if read_at(cfg.state) == Some((index.floor(ROSTER), index.floor(KEYRING))) {
         // Nothing new is served. That is no proof there is nothing new: see `held_back`.
         return match kept_roster(cfg) {
@@ -565,6 +569,7 @@ pub fn enrol(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn Entr
     put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
     put(shell, cfg, &mut client, &mut index, ROSTER, &chain)?;
     save_known(cfg.state, &roster, &chain, &index)?;
+    bind_with(shell, cfg, &mut client, &mut index, &me)?;
     Ok(Enrolled { recovery: text, fingerprint: print(&fingerprint(&me.public())) })
 }
 
@@ -641,7 +646,8 @@ pub fn list(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Vec<Listed>, 
 /// devices left and the new epoch.
 ///
 /// What it does not do: the revoked device keeps every key and file it had, and the node still serves it
-/// until its session is revoked there too (Mission Control). Files stored from now on it cannot read.
+/// until its access is ended there too: [`remove_at_node`] first, or Mission Control. Files stored from now
+/// on it cannot read.
 pub fn revoke(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str, entropy: &mut dyn EntropySource) -> Result<(usize, u32), String> {
     let me = device(cfg.state)?;
     let mut room = vec![(0u32, 0u64); ROOM];
@@ -661,6 +667,137 @@ pub fn revoke(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str, entropy:
     }
     let next = begin_epoch(shell, cfg, &mut client, &mut index, &roster, &me, &chain, entropy)?;
     Ok((roster.members().filter(|m| !m.1).count(), next))
+}
+
+/// What the node did when a member asked it to end a device's access ([`remove_at_node`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtNode {
+    /// Its sessions are closed and the node has forgotten its key: the number the node knew it by.
+    Removed(u64),
+    /// The node knows no such device: it was removed before (here, or in Mission Control).
+    Gone(u64),
+    /// The device never said which number the node knows it by (it joined before `bind`), or what it said
+    /// is this device's own number or one another member names too. The node was not asked.
+    NoLink,
+    /// This node does not take the request from a device.
+    Unsupported,
+    /// The node does not give this device the owner's right.
+    Denied,
+}
+
+/// The number the node knows this device by. `None`: a node from before it said.
+fn my_number(shell: &mut Shell<'_, '_>, client: &mut Client) -> Result<Option<u64>, String> {
+    Ok(super::one(shell, "the node's status is not read", &mut |msg| client.storage_status(msg), &hsp_client::status)?.device)
+}
+
+/// The bindings this state has read (its `bindings` file) joined with `more`: every one that is whole and
+/// signed, once. A record written over at the node takes nothing from what a device read before.
+fn bindings(cfg: &Config<'_>, more: &[u8]) -> Vec<u8> {
+    let mut all = vec![];
+    let kept = std::fs::read(cfg.state.join("bindings")).unwrap_or_default();
+    for b in kept.chunks(BINDING).chain(more.chunks(BINDING)) {
+        if binding::read(&cfg.node, cfg.namespace, b).is_ok() && !all.chunks(BINDING).any(|a| a == b) && all.len() < 64 * BINDING {
+            all.extend_from_slice(b);
+        }
+    }
+    all
+}
+
+/// Keep what the bindings record holds whenever it has changed since this state last read it: a device
+/// that takes its own statement away later (one about to be revoked) is still known by it here.
+fn note_bindings(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>) -> Result<(), String> {
+    let at = index.floor(BINDINGS);
+    let seen = std::fs::read_to_string(cfg.state.join("bindings-at")).ok().and_then(|t| t.trim().parse::<u64>().ok());
+    if at == 0 || seen == Some(at) {
+        return Ok(());
+    }
+    let served = get(shell, cfg, client, index, BINDINGS)?.unwrap_or_default();
+    std::fs::write(cfg.state.join("bindings"), bindings(cfg, &served)).map_err(|e| format!("the state's bindings: {e}"))?;
+    std::fs::write(cfg.state.join("bindings-at"), at.to_string()).map_err(|e| format!("the state's bindings: {e}"))
+}
+
+/// This device says which number the node knows it by, signed with the key the roster names, in the
+/// record every member reads. Returns the number; `None`: the node does not say (an older node), and
+/// nothing is stored. Done by `enrol`, `join` and `recover`; a device enrolled before runs it once.
+pub fn bind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Option<u64>, String> {
+    let me = device(cfg.state)?;
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    keep_up(shell, cfg, &mut client, &mut index)?;
+    bind_with(shell, cfg, &mut client, &mut index, &me)
+}
+
+fn bind_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>, me: &Keys) -> Result<Option<u64>, String> {
+    let Some(number) = my_number(shell, client)? else { return Ok(None) };
+    let mine = binding::sign(&cfg.node, cfg.namespace, me, number);
+    let served = get(shell, cfg, client, index, BINDINGS)?.unwrap_or_default();
+    let mut all = bindings(cfg, &served);
+    if !all.chunks(BINDING).any(|b| b == mine) {
+        all.extend_from_slice(&mine);
+    }
+    // Stored again whenever the node holds less than this device knows: the record written over, or new.
+    if all != served {
+        put(shell, cfg, client, index, BINDINGS, &all)?;
+    }
+    std::fs::write(cfg.state.join("bindings"), &all).map_err(|e| format!("the state's bindings: {e}"))?;
+    Ok(Some(number))
+}
+
+/// A member asks the node to end the access of the device with the fingerprint `shown`: every session of
+/// it closed, its key forgotten, as when the owner removes it in Mission Control. **Run before [`revoke`]**:
+/// a revoked device that still has a session can write over the key records (`key-management.md`, section
+/// 5a). Nothing on the roster changes here.
+///
+/// - The node takes it only from a device with the owner's right, and never for the asking device.
+/// - The number it names is the device's own claim ([`bind`]). A device that named another's number has
+///   that one removed instead; it pairs again and loses nothing.
+pub fn remove_at_node(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str) -> Result<AtNode, String> {
+    let me = device(cfg.state)?;
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    keep_up(shell, cfg, &mut client, &mut index)?;
+    let roster = current(shell, cfg, &mut client, &index)?;
+    let gone = roster.members().find(|(m, recovery)| !recovery && print(&fingerprint(m)).eq_ignore_ascii_case(shown.trim())).ok_or("no device on the roster has that fingerprint (`hsp-sync members` lists them)")?.0;
+    if gone.sign == me.public().sign {
+        return Err("a device does not remove itself: do it from another device".into());
+    }
+    let served = get(shell, cfg, &mut client, &index, BINDINGS)?.unwrap_or_default();
+    let all = bindings(cfg, &served);
+    std::fs::write(cfg.state.join("bindings"), &all).map_err(|e| format!("the state's bindings: {e}"))?;
+    let own = my_number(shell, &mut client)?;
+    let read: Vec<([u8; 32], u64)> = all.chunks(BINDING).filter_map(|b| binding::read(&cfg.node, cfg.namespace, b).ok()).collect();
+    // Not this device's own number, and not one that another member names too: one of the two is not
+    // telling the truth, and removing the wrong device would leave the right one in.
+    let shared = |n: u64| read.iter().any(|(signer, m)| *m == n && *signer != gone.sign && roster.member(signer));
+    let numbers: Vec<u64> = read.iter().filter(|(signer, n)| *signer == gone.sign && Some(*n) != own && !shared(*n)).map(|b| b.1).collect();
+    let mut done = AtNode::NoLink;
+    // Every number it ever named: a device paired again has a new one, and the old one is gone already.
+    for number in numbers {
+        let mut msg = vec![0u8; MSG_MAX];
+        let (len, request) = client.remove_device(&mut msg, number).map_err(|e| why("the device is not removed", e))?;
+        let mut tries = 0;
+        let at = loop {
+            let (message, _) = ask(shell, &msg[..len], &[])?;
+            match hsp_client::device_removed(&shell.answer[..message], request) {
+                Ok(_) => break AtNode::Removed(number),
+                Err(e) if again(&e, &mut tries) => {}
+                Err(hsp_client::Error::Refused(hsp_client::code::NOT_FOUND, _)) => break AtNode::Gone(number),
+                Err(hsp_client::Error::Refused(hsp_client::code::UNKNOWN_COMMAND, _)) => return Ok(AtNode::Unsupported),
+                Err(hsp_client::Error::Refused(super::DENIED, _)) => return Ok(AtNode::Denied),
+                Err(e) => return Err(why("the device is not removed", e)),
+            }
+        };
+        if matches!(at, AtNode::Removed(_)) || done == AtNode::NoLink {
+            done = at;
+        }
+    }
+    Ok(done)
 }
 
 /// Store `chain`, the roster with a new entry that took a member's place away, and begin the next epoch: a
@@ -836,6 +973,7 @@ fn recover_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, shown:
     put(shell, cfg, &mut client, &mut index, ROSTER, &chain)?;
     put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
     save_known(cfg.state, &roster, &chain, &index)?;
+    bind_with(shell, cfg, &mut client, &mut index, &me)?;
     Ok((roster.members().filter(|m| !m.1).count(), held.len()))
 }
 
@@ -889,5 +1027,6 @@ fn join_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: Option<(u32, [u
     save_keys(cfg.state, &held)?;
     save_index(cfg, &index)?;
     save_known(cfg.state, &roster, &chain, &index)?;
+    bind_with(shell, cfg, &mut client, &mut index, &me)?;
     Ok(roster.members().filter(|m| !m.1).count())
 }

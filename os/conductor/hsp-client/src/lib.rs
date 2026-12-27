@@ -51,6 +51,7 @@ pub mod msg {
     pub const GET_STORAGE_STATUS: u64 = 0x40;
     pub const SET_QUOTA: u64 = 0x41;
     pub const SET_SCHEDULE: u64 = 0x42;
+    pub const REMOVE_DEVICE: u64 = 0x43;
     pub const CREATE_SNAPSHOT: u64 = 0x50;
     pub const RESTORE_SNAPSHOT: u64 = 0x51;
     pub const LIST_SNAPSHOTS: u64 = 0x52;
@@ -62,6 +63,8 @@ pub mod code {
     /// Too large. For a snapshot's lock: the detail is the latest time the node takes now.
     pub const TOO_LARGE: u64 = 12;
     pub const FULL: u64 = 13;
+    pub const UNKNOWN_COMMAND: u64 = 3;
+    pub const NOT_FOUND: u64 = 6;
     pub const UNAVAILABLE: u64 = 15;
     pub const BUSY: u64 = 16;
     /// A snapshot of that number exists, and it is not the one asked for.
@@ -231,6 +234,20 @@ impl Client {
     pub fn storage_status(&mut self, out: &mut [u8]) -> Result<(usize, u64), Error> {
         let request = self.number();
         Ok((self.write(out, msg::GET_STORAGE_STATUS, request, &mut |w| w.map(0))?, request))
+    }
+
+    /// Write `REMOVE_DEVICE`: the node closes every session of the device it knows by `device` and forgets its
+    /// key. The node takes it from the owner only and never for the asking device itself. `NOT_FOUND`: it
+    /// knows no such device (one removed before answers so too). The length, and the request's number for
+    /// [`device_removed`].
+    pub fn remove_device(&mut self, out: &mut [u8], device: u64) -> Result<(usize, u64), Error> {
+        let request = self.number();
+        let n = self.write(out, msg::REMOVE_DEVICE, request, &mut |w| {
+            w.map(1);
+            w.uint(0);
+            w.uint(device);
+        })?;
+        Ok((n, request))
     }
 
     /// Write `SET_SCHEDULE`: the node takes a snapshot of the volume every `every` seconds, keeps `keep` of them
@@ -476,6 +493,11 @@ pub fn quota_set(answer: &[u8], request: u64) -> Result<u64, Error> {
     accepted(answer, request)?.uint(0).ok_or(Error::Answer)
 }
 
+/// Read the answer to [`Client::remove_device`]: the device is out. Its number, as the node gives it back.
+pub fn device_removed(answer: &[u8], request: u64) -> Result<u64, Error> {
+    accepted(answer, request)?.uint(0).ok_or(Error::Answer)
+}
+
 /// The answer to `SET_SCHEDULE`: the root generation that holds the schedule.
 pub fn schedule_set(answer: &[u8], request: u64) -> Result<u64, Error> {
     accepted(answer, request)?.uint(0).ok_or(Error::Answer)
@@ -650,6 +672,9 @@ pub struct Status {
     pub limit: u64,
     /// The node's own snapshots; `None`: it takes none, or it is a node from before it said.
     pub schedule: Option<Schedule>,
+    /// The number the node knows this device by (what [`Client::remove_device`] names). `None`: a node from
+    /// before it said.
+    pub device: Option<u64>,
 }
 
 /// Read the answer to [`Client::storage_status`].
@@ -662,7 +687,7 @@ pub fn status(answer: &[u8], request: u64) -> Result<Status, Error> {
         (Some(every), Some(keep), Some(lock)) => Some(Schedule { every, keep, lock, set: a.uint(10).zip(a.uint(11)), skipped: a.uint(12) == Some(1) }),
         _ => None,
     };
-    Ok(Status { root_generation, blocks, used, secondary, mine, limit: a.uint(6).unwrap_or(0), schedule })
+    Ok(Status { root_generation, blocks, used, secondary, mine, limit: a.uint(6).unwrap_or(0), schedule, device: a.uint(13) })
 }
 
 /// One object of a list page.

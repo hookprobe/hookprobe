@@ -60,6 +60,9 @@ pub mod msg {
     pub const SET_QUOTA: u64 = 0x41;
     /// Set the node's snapshot schedule, within [`Schedule::allowed`]. The owner's.
     pub const SET_SCHEDULE: u64 = 0x42;
+    /// End a device's access at the node: its sessions are closed and its key is forgotten. The owner's, and
+    /// never on the device that asks (`docs/storage/revoked-device-access.md`).
+    pub const REMOVE_DEVICE: u64 = 0x43;
     pub const CREATE_SNAPSHOT: u64 = 0x50;
     pub const RESTORE_SNAPSHOT: u64 = 0x51;
     pub const LIST_SNAPSHOTS: u64 = 0x52;
@@ -133,6 +136,17 @@ pub struct Volume {
     pub owner: bool,
 }
 
+/// What the session layer did when asked to remove a device ([`Authority::remove_device`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// This node's session layer does not take the request from a device.
+    Unsupported,
+    /// It knows no such device (or no longer: one removed before).
+    Unknown,
+    /// Its sessions are closed and its key is forgotten; it pairs again to come back.
+    Removed,
+}
+
 /// The authenticated device behind a message, from the session layer.
 pub trait Authority {
     /// The device's identifier (its enrolment, ADR 0078).
@@ -143,6 +157,14 @@ pub trait Authority {
     fn volume(&self, capability: Option<&[u8]>) -> Volume {
         let _ = capability;
         Volume::default()
+    }
+    /// The owner asks, through this device, that `device` (a number as [`Authority::device`] gives it) loses
+    /// its access to the node: every session closed, the key forgotten, as when the owner removes it at the
+    /// node itself. Called once per request, only for a device with the owner's right, never with the
+    /// asking device's own number. Default: [`Removal::Unsupported`].
+    fn remove_device(&self, device: u64) -> Removal {
+        let _ = device;
+        Removal::Unsupported
     }
 }
 
@@ -949,7 +971,7 @@ impl<'c> Core<'c> {
                     Err(e) => break Err(e),
                 }
             }
-            match self.command(fs, &env, rights, volume, device, now, msg, data, out, data_out, &mut work) {
+            match self.command(fs, &env, who, rights, volume, device, now, msg, data, out, data_out, &mut work) {
                 Err(Stop::Refuse(Refuse(code::FULL, _))) if !work.reclaimed => (work.reclaiming, work.reclaimed) = (true, true),
                 // What snapshots hold of a namespace is right or too high between walks: a namespace is refused
                 // only on a count a walk has made, and a device cannot make the node walk more often than this.
@@ -971,7 +993,7 @@ impl<'c> Core<'c> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn command<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, env: &Env<'_>, rights: Rights, volume: Volume, device: u64, now: u64, msg: &[u8], data: &[u8], out: &mut [u8], data_out: &mut [u8], work: &mut Work) -> Result<Reply, Stop> {
+    fn command<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, env: &Env<'_>, who: &dyn Authority, rights: Rights, volume: Volume, device: u64, now: u64, msg: &[u8], data: &[u8], out: &mut [u8], data_out: &mut [u8], work: &mut Work) -> Result<Reply, Stop> {
         let need = |ok: bool| if ok { Ok(()) } else { Err(refuse(code::DENIED)) };
         let ns = env.namespace;
         let mut r = payload(msg)?;
@@ -1731,7 +1753,7 @@ impl<'c> Core<'c> {
                 let (sch, set) = (own.or(self.schedule), stored.filter(|_| own.is_some()));
                 let skipped = self.skipped;
                 Ok(answer(out, head, 0, &mut |w| {
-                    w.map(5 + 2 * u64::from(mine.is_some()) + 3 * u64::from(sch.is_some()) + 2 * u64::from(set.is_some()) + u64::from(skipped));
+                    w.map(6 + 2 * u64::from(mine.is_some()) + 3 * u64::from(sch.is_some()) + 2 * u64::from(set.is_some()) + u64::from(skipped));
                     w.uint(0);
                     w.uint(root);
                     w.uint(1);
@@ -1766,6 +1788,39 @@ impl<'c> Core<'c> {
                         w.uint(12);
                         w.uint(1);
                     }
+                    // The number this node knows the asking device by: what another device names to have
+                    // it removed (`REMOVE_DEVICE`). Nothing secret; the device's own.
+                    w.uint(13);
+                    w.uint(device);
+                }))
+            }
+            msg::REMOVE_DEVICE => {
+                need(volume.owner)?;
+                let mut gone = None;
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => gone = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let gone = gone.ok_or(refuse(code::BAD_MESSAGE))?;
+                // Not on itself: a device does not lock its owner out by a slip, and the answer would have
+                // no session to travel in.
+                need(gone != device)?;
+                // Nothing of the volume is read or written here, so this arm never waits and the session
+                // layer is asked once.
+                match who.remove_device(gone) {
+                    Removal::Unsupported => return Err(refuse(code::UNKNOWN_COMMAND)),
+                    Removal::Unknown => return Err(refuse(code::NOT_FOUND)),
+                    Removal::Removed => {}
+                }
+                // Nothing of the volume to wait for: whether the removal outlives a restart is the session
+                // layer's to keep (the node's journal).
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(1);
+                    w.uint(0);
+                    w.uint(gone);
                 }))
             }
             msg::SET_SCHEDULE => {

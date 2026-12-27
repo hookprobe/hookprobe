@@ -53,6 +53,8 @@ impl Served {
             let mut node = common::node();
             node.ahead = a;
             node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
+            // Three more devices the owner paired: a test opens a session as one with `run_as`.
+            node.others = (2..=4).map(|d| *KeyPair::from_seed(Seed::new([d; 32])).pk).collect();
             node.volume = volume;
             if let Some(wall) = wall {
                 node.set_wall(wall);
@@ -105,14 +107,20 @@ impl Served {
 
     /// The same, with commands that give up after `command_ms`.
     fn run_for<T>(&self, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> T {
-        let id = KeyPair::from_seed(Seed::new([1; 32]));
+        self.run_as(1, command_ms, f).expect("the node answers its first device")
+    }
+
+    /// The same as the device the owner paired with this number (1 to 4). `None`: the node answers none of
+    /// its handshakes (it was removed).
+    fn run_as<T>(&self, paired: u8, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> Option<T> {
+        let id = KeyPair::from_seed(Seed::new([paired; 32]));
         let keys = common::node().keys.public();
         let mut device = Device::new(&id, &keys);
         let mut link = Udp::open(self.addr).unwrap();
         let mut entropy = OsEntropy::open().unwrap();
         let mut shell = Shell::new(&mut device, &mut link, &mut entropy, command_ms);
-        shell.connect(10_000).unwrap();
-        f(&mut shell)
+        shell.connect(if paired == 1 { 10_000 } else { 1500 }).ok()?;
+        Some(f(&mut shell))
     }
 }
 
@@ -1779,4 +1787,78 @@ fn a_roster_cut_before_a_revocation_is_refused_by_a_device_that_holds_a_members_
     node.run(|s| repair(s, &cfg(&a.0), &mut entropy())).unwrap();
     let p = node.run(|s| push(s, &cfg(&told.0), &mine.0, &mut entropy())).unwrap();
     assert_eq!((p.stored.len(), epoch_of(&told)), (1, 2), "{p:?}");
+}
+
+/// Revoking a device ends its access at the node first (`docs/storage/revoked-device-access.md`): the node
+/// answers none of its handshakes afterwards, so it writes over nothing. A device that takes its own link
+/// away, or names another's number, is not removed by mistake and no other device is.
+#[test]
+fn a_revoked_device_is_removed_at_the_node_first_and_opens_no_session_again() {
+    use hsp_sync::members::{remove_at_node, AtNode, BINDINGS};
+    let owner = Volume { snapshot: true, owner: true };
+    let node = Served::start_with(owner, None);
+    let (a, b, c, d) = (Dir::new("rm-a"), Dir::new("rm-b"), Dir::new("rm-c"), Dir::new("rm-d"));
+    init(&a.0, &mut entropy()).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    let mut prints = vec![];
+    for (paired, state) in [(2, &b), (3, &c), (4, &d)] {
+        let (keys, fingerprint) = request(&state.0, &mut entropy()).unwrap();
+        node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+        // Each joins in a session of its own, so the node knows each by a number of its own.
+        node.run_as(paired, 60_000, |s| join(s, &cfg(&state.0))).unwrap().unwrap();
+        prints.push(fingerprint);
+    }
+    let folder = Dir::new("rm-folder");
+    folder.write("one.txt", b"before");
+    node.run_as(3, 60_000, |s| push(s, &cfg(&c.0), &folder.0, &mut entropy())).unwrap().unwrap();
+
+    // The device about to be revoked takes its own link away, and names the second device's number instead.
+    let number_of = |d: u8| common::number(Some(*KeyPair::from_seed(Seed::new([1; 32])).pk), &KeyPair::from_seed(Seed::new([d; 32])).pk);
+    let lie = hsp_client::keys::binding::sign(&NODE, 1, &device_of(&c), number_of(2));
+    node.run_as(3, 60_000, |s| overwrite(s, &cfg(&c.0), BINDINGS, &lie)).unwrap().unwrap();
+
+    // The first device read the links on an earlier run (the admits), so it still knows the true one. The
+    // number two members name is left alone: the second device is not removed.
+    assert!(node.run(|s| remove_at_node(s, &cfg(&a.0), "AAAA-AAAA-AAAA-AAAA")).unwrap_err().contains("no device"));
+    let mine = node.run(|s| hsp_sync::members::list(s, &cfg(&a.0))).unwrap().into_iter().find(|m| m.this_device).unwrap().fingerprint;
+    assert!(node.run(|s| remove_at_node(s, &cfg(&a.0), &mine)).unwrap_err().contains("does not remove itself"));
+    assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[1])), Ok(AtNode::Removed(number_of(3))));
+    assert_eq!(node.run(|s| revoke(s, &cfg(&a.0), &prints[1], &mut entropy())), Ok((3, 2)));
+
+    // The revoked device has no session and gets none: it cannot put the roster back or write over a record.
+    assert!(node.run_as(3, 60_000, |s| overwrite(s, &cfg(&c.0), ROSTER, &[])).is_none());
+    // Asked again, the node knows no such device: the same as done.
+    // (The revoked device is off the roster now, so it is named by nothing: there is no fingerprint to ask by.)
+    assert!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[1])).unwrap_err().contains("no device"));
+    // The others go on, the second under the new epoch.
+    folder.write("two.txt", b"after");
+    let p = node.run_as(2, 60_000, |s| push(s, &cfg(&b.0), &folder.0, &mut entropy())).unwrap().unwrap();
+    assert!(p.stored.iter().any(|f| f.0 == "two.txt"), "{p:?}");
+    assert_eq!(std::fs::read_to_string(b.0.join("key")).unwrap().lines().count(), 2);
+
+    // A device whose link nobody ever read: the node is not asked, and the shell says so.
+    for state in [&a, &b] {
+        std::fs::remove_file(state.0.join("bindings")).unwrap();
+    }
+    node.run(|s| overwrite(s, &cfg(&a.0), BINDINGS, &[])).unwrap();
+    assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[2])), Ok(AtNode::NoLink));
+    // It says its number again, and a device without the owner's right is told so by the node.
+    assert_eq!(node.run_as(4, 60_000, |s| hsp_sync::members::bind(s, &cfg(&d.0))).unwrap(), Ok(Some(number_of(4))));
+    assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[2])), Ok(AtNode::Removed(number_of(4))));
+    assert!(node.run_as(4, 60_000, |_| ()).is_none());
+}
+
+/// A node that gives the device no owner's right refuses the removal and nothing else changes.
+#[test]
+fn a_device_without_the_owners_right_removes_no_device_at_the_node() {
+    use hsp_sync::members::{remove_at_node, AtNode};
+    let node = Served::start();
+    let (a, b) = (Dir::new("rd-a"), Dir::new("rd-b"));
+    init(&a.0, &mut entropy()).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    let (keys, fingerprint) = request(&b.0, &mut entropy()).unwrap();
+    node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+    node.run_as(2, 60_000, |s| join(s, &cfg(&b.0))).unwrap().unwrap();
+    assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &fingerprint)), Ok(AtNode::Denied));
+    assert!(node.run_as(2, 60_000, |s| check(s, &cfg(&b.0), false)).unwrap().is_ok());
 }
