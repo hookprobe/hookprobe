@@ -41,6 +41,24 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 | B-3 | Bitstream and firmware signing with recovery image | Key decision | Tampered image refused; recovery image boots; rollback refused | Verifier tests | Simulation | Evaluation board | after B-2 |
 | H-1 | Rev A schematic edits U1 to U5 | Operator; hardware lead | `validate.py` and `allocation_check.py` still pass | Design checks | — | Gate H4 | after approval |
 
+### 2.1 Use cases beyond drones (added 2026-12-27, proposal)
+
+From [`PERIMETER_USE_CASE_MATRIX.md`](PERIMETER_USE_CASE_MATRIX.md), whose row numbers (V, H, B, A) are given
+under "Serves". None is started. Each obeys that document's section 1: receive-only, broadcasts of position
+only, no identifier of somebody else's device kept, and the fixed wording for a raised noise floor.
+
+| ID | Item | Depends on | Acceptance (measurable) | V1 | V2 | V3 | Start |
+|---|---|---|---|---|---|---|---|
+| U-1 | Band table: the matrix's band list as data, each entry with its source, so a span or a floor is labelled with the band it lies in | — | Every tier 1 band present with its edges and source; a frequency outside every band is labelled as none | Unit tests | — | — | now |
+| U-2 | Narrow-band operating point below 1 GHz: spans narrower than 1 MHz, and time on air against a slice's duty-cycle limit (V-1, H-3) | Recordings from a receiver | Thresholds chosen on recordings with their false-alarm count stated; no "jamming" wording anywhere | Host tests on made-up spectra (shows the arithmetic only) | Simulated unit | Bench record | made-up spectra now; thresholds after B-1 |
+| U-3 | Ship position broadcast decoder with track plausibility (B-1, B-2) | Message layout from a fetched source; licence of any reference looked up | Parses valid messages; rejects truncated and malformed without panic; "implausible track", never "spoofing" | Unit tests + fuzz | Injection | Receiver on a coast | now (parse only) |
+| U-4 | Aircraft position broadcast decoder, 1090 MHz (A-1) | Same | Same | Unit tests + fuzz | Injection | Receiver | now (parse only) |
+| U-5 | Navigation-module health reader: gain control and carrier-to-noise from the module's own reports, raising OP-11 and the OP-12 wording (V-5, V-6, B-3, A-4) | Module chosen; its message layout from the maker; a serial driver (kernel owner) | Both figures read; a fall of both together and a fall of one with a rise of the other told apart | Unit tests on recorded messages | Injection | Module on CM5 | after a module is chosen |
+| U-6 | Our network name on an address outside our own set (H-1) | R0-3 | Reported after it holds for several scan passes; no foreign address stored | Unit test | QEMU | CM5 with a test access point | after R0-3 |
+| U-7 | A separated-mode tag advertisement present across a stated time (V-7) | R0-1; counsel | Counted without an address kept; nothing reported for a tag near its owner | Unit test on recorded advertising reports | QEMU injection | CM5 with a test tag | after counsel |
+| U-8 | Per-channel occupancy from the board's own 802.15.4 radio (H-4) | Step R1 | Occupancy for channels 11 to 26; no device address stored | Unit test | — | HookProbe board | after H4 |
+| U-9 | Position of an emitter from several receivers' times and levels, with its bound | T-1; M-1 for more than one node | The stated bound contains the true position in a simulated scene; no position is given when the bound cannot be | Host tests | Simulated receivers | Surveyed receivers and a lawful test emitter | now (host arithmetic) |
+
 ## 3. Fault and abuse cases to cover
 
 | Case | Where it is exercised | Status today |
