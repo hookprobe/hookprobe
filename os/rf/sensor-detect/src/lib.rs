@@ -342,6 +342,9 @@ pub struct KeepsAPeriod {
     pub detection: PeriodicDetection,
     /// The start of the window it fired on, in common time.
     pub stamp: Stamp,
+    /// As [`StaysOnAir::first_seen`] and [`StaysOnAir::whole_since`].
+    pub first_seen: Stamp,
+    pub whole_since: Stamp,
 }
 
 /// What the path reports.
@@ -707,7 +710,9 @@ impl<const M: usize> Path<M> {
                     Some(steady_detector::Event::Periodic(found)) => {
                         self.stats.periodic += 1;
                         let detection = PeriodicDetection { found, evidence: rf_evidence::from_periodic(&found, provenance) };
-                        sink(Event::Periodic(KeepsAPeriod { boot, detection, stamp }));
+                        let first_seen = self.stamp(known_of(header.time), found.first_seen_us);
+                        let whole_since = self.stamp(known_of(header.time), self.whole_from_us);
+                        sink(Event::Periodic(KeepsAPeriod { boot, detection, stamp, first_seen, whole_since }));
                     }
                     _ => {}
                 }

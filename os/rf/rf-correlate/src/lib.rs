@@ -15,6 +15,7 @@
 //! | [`Candidate::BroadcastWithControlLink`] | A location broadcast and an ExpressLRS control link that overlap in time belong to one flight | The link's firings and the broadcast's sightings |
 //! | [`Candidate::ControlLinkWithoutBroadcast`] | An ExpressLRS control link has been on air for some time and no location broadcast was received | The link's firings, and the absence of any broadcast |
 //! | [`Candidate::ControlLinkWithSteadyEmitter`] | An ExpressLRS control link and a steady emitter that was seen to come on air have been on air together for some time, and are two links of one system | The link's firings and the steady emitter's |
+//! | [`Candidate::ControlLinkWithPeriodicEmitter`] | The same, for an emitter that switches on and off at a fixed period | The link's firings and the periodic emitter's |
 //!
 //! ## What a hypothesis is not
 //!
@@ -40,11 +41,18 @@
 //!   are, most of the time, unrelated. Two things keep the fourth hypothesis from pairing
 //!   a link with the band's permanent background: the steady emitter must have been seen
 //!   to come on air (an emitter that was there when watching began never qualifies), and
-//!   the two must overlap for some time. Its confidence is the lowest of the four, and
+//!   the two must overlap for some time. Its confidence is low, and
 //!   lower still when the two did not come on air close together or when there is more
 //!   than one candidate. Nothing is read from either signal: the pairing rests on times.
+//! - **Nor is an emitter that keeps a period.** The periodic rule matches every
+//!   transmitter with a fixed frame timing, and there are more of those than of
+//!   transmitters that never pause. It is paired on the same two conditions, with the
+//!   lowest confidence of the five. No frame timing is compared with anything: the
+//!   period only tells one such emitter from another where two receivers measured it.
+//!   A steady emitter and a periodic one that both came on air beside a link are two
+//!   candidates for one place, and each pairing says so by its confidence.
 //!
-//! Only an ExpressLRS detection counts as a control link for the last three hypotheses.
+//! Only an ExpressLRS detection counts as a control link for the last four hypotheses.
 //! An unknown frequency hopper does not: that rule also matches Bluetooth.
 //!
 //! The correlator learns when watching began from the first thing it is told, so the
@@ -82,15 +90,19 @@
 //!   statement the emitter is followed and never paired. One steady emitter heard by
 //!   two receivers is two activities and may give two pairings, each on its own
 //!   receiver's times; it is counted once where a pairing asks how many there are.
+//!   The same holds for a periodic emitter and
+//!   [`periodic_placed`](Correlator::periodic_placed); there, two receivers measured
+//!   one emitter only if their periods agree within [`Config::interval_tol_us`].
 //!
 //! **Tested on synthetic detections only.** `no_std`, no heap, integer arithmetic only.
 
 use rf_evidence::{RuleRef, Source};
-use spectrum_ingest::{Detection, SteadyDetection};
+use rf_evidence::RfEvidence;
+use spectrum_ingest::{Detection, PeriodicDetection, SteadyDetection};
 
 /// The method every hypothesis names, as the schema requires.
 pub const METHOD_NAME: &str = "rf-correlate";
-pub const METHOD_VERSION: u16 = 4;
+pub const METHOD_VERSION: u16 = 5;
 /// The class of every record this crate could give rise to (ADR 0089 D2).
 pub const EVIDENCE_CLASS: &str = "Inferred";
 
@@ -99,6 +111,7 @@ pub const MAX_CONTINUING: u8 = 60;
 pub const MAX_WITH_BROADCAST: u8 = 30;
 pub const MAX_WITHOUT_BROADCAST: u8 = 25;
 pub const MAX_WITH_STEADY: u8 = 20;
+pub const MAX_WITH_PERIODIC: u8 = 16;
 
 /// Thresholds. All are heuristics.
 #[derive(Debug, Clone, Copy)]
@@ -155,7 +168,8 @@ pub struct Placed {
     pub bound_us: u64,
 }
 
-/// Where a steady emitter that another receiver measured lies on the shared timeline.
+/// Where a span that another receiver measured lies on the shared timeline: a steady
+/// emitter, or one that keeps a period.
 ///
 /// The detection's own times are on its receiver's clock and are used only to tell one
 /// span from the next.
@@ -188,6 +202,7 @@ pub enum Candidate {
     BroadcastWithControlLink,
     ControlLinkWithoutBroadcast,
     ControlLinkWithSteadyEmitter,
+    ControlLinkWithPeriodicEmitter,
 }
 
 /// An explanation the hypothesis could not rule out.
@@ -214,7 +229,9 @@ impl Candidate {
             Candidate::ControlLinkWithoutBroadcast => {
                 &[Alternative::BroadcastNotReceivedHere, Alternative::NoBroadcastToReceive, Alternative::AnotherSignalThatMatchesTheRule]
             }
-            Candidate::ControlLinkWithSteadyEmitter => &[Alternative::UnrelatedTransmitters, Alternative::AnotherSignalThatMatchesTheRule],
+            Candidate::ControlLinkWithSteadyEmitter | Candidate::ControlLinkWithPeriodicEmitter => {
+                &[Alternative::UnrelatedTransmitters, Alternative::AnotherSignalThatMatchesTheRule]
+            }
         }
     }
 
@@ -225,6 +242,7 @@ impl Candidate {
             Candidate::BroadcastWithControlLink => MAX_WITH_BROADCAST,
             Candidate::ControlLinkWithoutBroadcast => MAX_WITHOUT_BROADCAST,
             Candidate::ControlLinkWithSteadyEmitter => MAX_WITH_STEADY,
+            Candidate::ControlLinkWithPeriodicEmitter => MAX_WITH_PERIODIC,
         }
     }
 }
@@ -248,7 +266,7 @@ pub struct Support {
     /// Windows the rule fired in, or broadcast frames heard.
     pub sightings: u32,
     /// The first and last window the rule fired in (both 0 for a broadcast and for a
-    /// steady emitter, whose windows are its detector's own).
+    /// steady or periodic emitter, whose windows are its detector's own).
     pub first_window: u32,
     pub last_window: u32,
 }
@@ -265,6 +283,9 @@ pub struct Hypothesis {
     /// The steady emitter it rests on, for [`Candidate::ControlLinkWithSteadyEmitter`].
     /// Its `first_seen_us` is when its span was first measured, not when its rule fired.
     pub steady: Option<Support>,
+    /// The periodic emitter it rests on, for
+    /// [`Candidate::ControlLinkWithPeriodicEmitter`], with the same meaning of its times.
+    pub periodic: Option<Support>,
     /// The most firings with these settings seen in a single window. Above 1, the
     /// "several emitters" alternative has direct support.
     pub concurrent: u8,
@@ -295,11 +316,13 @@ impl Hypothesis {
 enum Kind {
     Emitter { rule: RuleRef, interval_us: u32, hop_interval: u8, low_hz: u64, high_hz: u64 },
     Broadcast { handle: u16 },
+    /// A span a steady or a periodic rule fired on; the activity's source says which.
     /// `own_first_us` and `clock_run` tell one span from the next on its receiver's own
     /// clock. `came_on_air` is the answer for a span another receiver measured, fixed
     /// when it was first told; `None` for the node's own, which is judged against when
-    /// the node's watching began.
-    Steady { rule: RuleRef, low_hz: u64, high_hz: u64, own_first_us: u64, clock_run: u32, came_on_air: Option<bool> },
+    /// the node's watching began. `period_us` is the period last measured, `None` for a
+    /// steady emitter.
+    Span { rule: RuleRef, low_hz: u64, high_hz: u64, own_first_us: u64, clock_run: u32, came_on_air: Option<bool>, period_us: Option<u32> },
 }
 
 #[derive(Clone, Copy)]
@@ -328,7 +351,7 @@ struct Activity {
 impl Activity {
     fn support(&self) -> Support {
         let (rule, handle) = match self.kind {
-            Kind::Emitter { rule, .. } | Kind::Steady { rule, .. } => (Some(rule), None),
+            Kind::Emitter { rule, .. } | Kind::Span { rule, .. } => (Some(rule), None),
             Kind::Broadcast { handle } => (None, Some(handle)),
         };
         Support {
@@ -350,8 +373,8 @@ impl Activity {
         matches!(self.kind, Kind::Broadcast { .. })
     }
 
-    fn is_steady(&self) -> bool {
-        matches!(self.kind, Kind::Steady { .. })
+    fn is_span(&self) -> bool {
+        matches!(self.kind, Kind::Span { .. })
     }
 
     /// The latest it can have begun and the earliest it can have been seen last.
@@ -400,8 +423,13 @@ impl Activity {
             (Kind::Emitter { rule, interval_us, hop_interval, low_hz, high_hz }, Kind::Emitter { rule: r, interval_us: i, hop_interval: h, low_hz: l, high_hz: u }) => {
                 self.receiver != o.receiver && self.source == o.source && rule == r && interval_us.abs_diff(i) <= tol_us && hop_interval == h && low_hz <= u && l <= high_hz && self.may_overlap(o)
             }
-            (Kind::Steady { rule, low_hz, high_hz, .. }, Kind::Steady { rule: r, low_hz: l, high_hz: u, .. }) => {
-                self.receiver != o.receiver && rule == r && low_hz <= u && l <= high_hz && self.may_overlap(o)
+            (Kind::Span { rule, low_hz, high_hz, period_us, .. }, Kind::Span { rule: r, low_hz: l, high_hz: u, period_us: p, .. }) => {
+                // two periods that differ are two emitters; a steady emitter has none
+                let periods_agree = match (period_us, p) {
+                    (Some(mine), Some(theirs)) => mine.abs_diff(theirs) <= tol_us,
+                    (mine, theirs) => mine == theirs,
+                };
+                self.receiver != o.receiver && self.source == o.source && rule == r && periods_agree && low_hz <= u && l <= high_hz && self.may_overlap(o)
             }
             _ => false,
         }
@@ -427,6 +455,16 @@ impl Activity {
             paired: 0,
         }
     }
+}
+
+/// What an entry for a span says of it, whichever rule fired.
+struct Told {
+    receiver: u8,
+    clock_run: u32,
+    /// When the span was first seen and when the rule fired, each with its bound.
+    first: (u64, u64),
+    now: (u64, u64),
+    came_on_air: Option<bool>,
 }
 
 /// The correlator, following at most `A` activities at once (`A` up to 32).
@@ -481,7 +519,25 @@ impl<const A: usize> Correlator<A> {
     /// first sighting. Its times are taken as they stand, as receiver 0's.
     pub fn steady(&mut self, s: &SteadyDetection, sink: impl FnMut(Hypothesis)) {
         let (first_us, now_us) = (s.found.first_seen_us, s.found.window_start_us);
-        self.steady_at(s, 0, 0, (first_us, 0), (now_us, 0), None, sink)
+        let told = Told { receiver: 0, clock_run: 0, first: (first_us, 0), now: (now_us, 0), came_on_air: None };
+        self.span_at(&s.evidence, Source::SteadyEmitter, first_us, None, told, sink)
+    }
+
+    /// The periodic-emitter rule fired on a span of spectra the node reads itself. As
+    /// [`steady`](Correlator::steady) in every respect; the period measured is kept
+    /// with it.
+    pub fn periodic(&mut self, p: &PeriodicDetection, sink: impl FnMut(Hypothesis)) {
+        let (first_us, now_us) = (p.found.first_seen_us, p.found.window_start_us);
+        let told = Told { receiver: 0, clock_run: 0, first: (first_us, 0), now: (now_us, 0), came_on_air: None };
+        self.span_at(&p.evidence, Source::PeriodicEmitter, first_us, Some(p.found.period_us), told, sink)
+    }
+
+    /// The periodic-emitter rule fired on a span another receiver measured. As
+    /// [`steady_placed`](Correlator::steady_placed) in every respect.
+    pub fn periodic_placed(&mut self, p: &PeriodicDetection, placed: SteadyPlaced, sink: impl FnMut(Hypothesis)) {
+        if let Some(told) = self.told(&placed) {
+            self.span_at(&p.evidence, Source::PeriodicEmitter, p.found.first_seen_us, Some(p.found.period_us), told, sink)
+        }
     }
 
     /// The steady-emitter rule fired on a span another receiver measured, which `placed`
@@ -492,27 +548,41 @@ impl<const A: usize> Correlator<A> {
     /// Whether the span was seen to come on air is settled when it is first told, from
     /// [`SteadyPlaced::whole_since_us`]; a later statement does not change it.
     pub fn steady_placed(&mut self, s: &SteadyDetection, placed: SteadyPlaced, sink: impl FnMut(Hypothesis)) {
+        if let Some(told) = self.told(&placed) {
+            self.span_at(&s.evidence, Source::SteadyEmitter, s.found.first_seen_us, None, told, sink)
+        }
+    }
+
+    /// What `placed` says, with whether the span was seen to come on air. `None` for
+    /// receiver 0, whose spans do not come in placed.
+    fn told(&self, placed: &SteadyPlaced) -> Option<Told> {
         if placed.receiver == 0 {
-            return;
+            return None;
         }
         let guard = self.cfg.onset_guard_us;
         let came_on_air = placed.whole_since_us.is_some_and(|whole| placed.first_seen_us.saturating_sub(placed.first_bound_us) >= whole.saturating_add(guard));
-        self.steady_at(s, placed.receiver, placed.clock_run, (placed.first_seen_us, placed.first_bound_us), (placed.at_us, placed.bound_us), Some(came_on_air), sink)
+        Some(Told {
+            receiver: placed.receiver,
+            clock_run: placed.clock_run,
+            first: (placed.first_seen_us, placed.first_bound_us),
+            now: (placed.at_us, placed.bound_us),
+            came_on_air: Some(came_on_air),
+        })
     }
 
-    #[allow(clippy::too_many_arguments)] // one private step behind two entries
-    fn steady_at(&mut self, s: &SteadyDetection, receiver: u8, clock_run: u32, first: (u64, u64), now: (u64, u64), came_on_air: Option<bool>, mut sink: impl FnMut(Hypothesis)) {
-        let Some(em) = s.evidence.emitter else { return };
-        if s.evidence.source != Source::SteadyEmitter {
+    /// One rule for what stays on air fired on a span. `source` is the rule's source:
+    /// evidence of another source, or that describes no emitter, is ignored.
+    fn span_at(&mut self, evidence: &RfEvidence, source: Source, own_first_us: u64, period_us: Option<u32>, told: Told, mut sink: impl FnMut(Hypothesis)) {
+        let Some(em) = evidence.emitter else { return };
+        if evidence.source != source {
             return;
         }
-        let ((first_us, first_bound_us), (now_us, bound_us)) = (first, now);
-        let own_first_us = s.found.first_seen_us;
+        let Told { receiver, clock_run, first: (first_us, first_bound_us), now: (now_us, bound_us), came_on_air } = told;
         self.told_of(receiver, first_us, first_bound_us);
         self.expire(now_us, bound_us);
         let same = |a: &Activity| match a.kind {
-            Kind::Steady { rule, low_hz, high_hz, own_first_us: f, clock_run: run, .. } => {
-                a.receiver == receiver && rule == em.rule && f == own_first_us && run == clock_run && low_hz <= em.band_high_hz && em.band_low_hz <= high_hz
+            Kind::Span { rule, low_hz, high_hz, own_first_us: f, clock_run: run, .. } => {
+                a.source == source && a.receiver == receiver && rule == em.rule && f == own_first_us && run == clock_run && low_hz <= em.band_high_hz && em.band_low_hz <= high_hz
             }
             _ => false,
         };
@@ -520,13 +590,13 @@ impl<const A: usize> Correlator<A> {
             Some(a) => {
                 a.sightings += 1;
                 a.seen_until(now_us, bound_us);
-                if let Kind::Steady { low_hz, high_hz, .. } = &mut a.kind {
-                    (*low_hz, *high_hz) = (em.band_low_hz, em.band_high_hz);
+                if let Kind::Span { low_hz, high_hz, period_us: held, .. } = &mut a.kind {
+                    (*low_hz, *high_hz, *held) = (em.band_low_hz, em.band_high_hz, period_us);
                 }
             }
             None => {
-                let kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz, own_first_us, clock_run, came_on_air };
-                let mut fresh = Activity::fresh(Source::SteadyEmitter, kind, receiver, first_us, first_us, first_bound_us);
+                let kind = Kind::Span { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz, own_first_us, clock_run, came_on_air, period_us };
+                let mut fresh = Activity::fresh(source, kind, receiver, first_us, first_us, first_bound_us);
                 fresh.seen_until(now_us, bound_us);
                 if self.insert(fresh).is_none() {
                     return;
@@ -564,7 +634,7 @@ impl<const A: usize> Correlator<A> {
                     && low_hz <= em.band_high_hz
                     && em.band_low_hz <= high_hz
             }
-            Kind::Broadcast { .. } | Kind::Steady { .. } => false,
+            Kind::Broadcast { .. } | Kind::Span { .. } => false,
         };
         let slot = match self.acts.iter().position(|a| a.as_ref().is_some_and(same)) {
             Some(i) => {
@@ -692,8 +762,9 @@ impl<const A: usize> Correlator<A> {
     /// Form whatever hypotheses the emitter in slot `i` now supports.
     fn judge(&mut self, i: usize, now_us: u64, sink: &mut impl FnMut(Hypothesis)) {
         let Some(mut a) = self.acts[i] else { return };
-        // a steady emitter is followed by its own detector and judged from the link's side
-        if a.is_broadcast() || a.is_steady() || a.sightings < self.cfg.min_firings {
+        // a steady or periodic emitter is followed by its own detector and judged from
+        // the link's side
+        if a.is_broadcast() || a.is_span() || a.sightings < self.cfg.min_firings {
             return;
         }
         let method = RuleRef { name: METHOD_NAME, version: METHOD_VERSION };
@@ -706,6 +777,7 @@ impl<const A: usize> Correlator<A> {
             emitter: a.support(),
             broadcast: other.filter(|_| candidate == Candidate::BroadcastWithControlLink),
             steady: other.filter(|_| candidate == Candidate::ControlLinkWithSteadyEmitter),
+            periodic: other.filter(|_| candidate == Candidate::ControlLinkWithPeriodicEmitter),
             concurrent: a.concurrent_max,
             receivers,
             confidence_pct: core::cmp::min(confidence, candidate.max_confidence()),
@@ -721,7 +793,7 @@ impl<const A: usize> Correlator<A> {
             sink(hypothesis(Candidate::ContinuingEmitter, &a, None, confidence));
         }
 
-        // the remaining three concern a control link, which only ExpressLRS is known to be
+        // the remaining four concern a control link, which only ExpressLRS is known to be
         if a.source == Source::ElrsSignature {
             // one link heard by two receivers is counted once: by the first of its activities
             let is_link = |x: &Activity| x.source == Source::ElrsSignature && x.sightings >= min_firings;
@@ -745,15 +817,16 @@ impl<const A: usize> Correlator<A> {
                     sink(hypothesis(Candidate::BroadcastWithControlLink, &a, Some(b.support()), confidence));
                 }
             }
-            // a steady emitter that was seen to come on air, on air together with the link:
-            // the node's own against when its watching began, another receiver's as it
-            // was stated; one heard by two receivers is counted once
+            // a steady or periodic emitter that was seen to come on air, on air together
+            // with the link: the node's own against when its watching began, another
+            // receiver's as it was stated; one heard by two receivers is counted once,
+            // and the two kinds are counted together, as candidates for one place
             let came_on_air = |x: &Activity| match x.kind {
-                Kind::Steady { came_on_air: Some(stated), .. } => stated,
-                Kind::Steady { came_on_air: None, .. } => self.since_us.is_some_and(|s| x.first_us >= s.saturating_add(self.cfg.onset_guard_us)),
+                Kind::Span { came_on_air: Some(stated), .. } => stated,
+                Kind::Span { came_on_air: None, .. } => self.since_us.is_some_and(|s| x.first_us >= s.saturating_add(self.cfg.onset_guard_us)),
                 _ => false,
             };
-            let steadies = (0..A)
+            let beside = (0..A)
                 .filter(|&n| self.acts[n].is_some_and(|x| came_on_air(&x) && !self.acts[..n].iter().flatten().any(|y| came_on_air(y) && x.heard_also_as(y, tol))))
                 .count();
             for (j, b) in self.acts.iter().enumerate() {
@@ -764,9 +837,10 @@ impl<const A: usize> Correlator<A> {
                     // together is more than merely overlapping; more than one candidate and it is a guess
                     let apart = a.first_us.abs_diff(b.first_us).saturating_add(a.first_bound_us).saturating_add(b.first_bound_us);
                     let together = apart <= self.cfg.onset_tol_us;
-                    let base = if together { 20 } else { 10 };
-                    let confidence = if links == 1 && steadies == 1 { base } else { base / 2 };
-                    sink(hypothesis(Candidate::ControlLinkWithSteadyEmitter, &a, Some(b.support()), confidence));
+                    let candidate = if b.source == Source::PeriodicEmitter { Candidate::ControlLinkWithPeriodicEmitter } else { Candidate::ControlLinkWithSteadyEmitter };
+                    let base = if together { candidate.max_confidence() } else { candidate.max_confidence() / 2 };
+                    let confidence = if links == 1 && beside == 1 { base } else { base / 2 };
+                    sink(hypothesis(candidate, &a, Some(b.support()), confidence));
                 }
             }
             if !a.without_broadcast_reported && !a.heard_a_broadcast && a.sure_length_us() >= self.cfg.no_broadcast_after_us {
@@ -842,7 +916,7 @@ mod tests {
         assert_eq!(got.len(), 1);
         let h = got[0];
         assert_eq!((h.candidate, h.confidence_pct, h.concurrent), (Candidate::ContinuingEmitter, 30, 1));
-        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 4 });
+        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 5 });
         assert!(h.alternatives.contains(&Alternative::SeveralEmittersWithTheSameSettings));
         assert_eq!(
             h.emitter,
@@ -1196,11 +1270,12 @@ mod tests {
             }
             if seq >= 13 {
                 c.steady(&steady_at(4_000_000, seq as u64 * WINDOW_US, 5_800_000_000), |h| got.push(h));
+                c.periodic(&periodic_at(4_000_000, seq as u64 * WINDOW_US, 5_840_000_000, 3_200), |h| got.push(h));
             }
         }
         let has = |k| got.iter().any(|h| h.candidate == k);
         assert!(has(Candidate::ContinuingEmitter) && has(Candidate::BroadcastWithControlLink) && has(Candidate::ControlLinkWithoutBroadcast));
-        assert!(has(Candidate::ControlLinkWithSteadyEmitter));
+        assert!(has(Candidate::ControlLinkWithSteadyEmitter) && has(Candidate::ControlLinkWithPeriodicEmitter));
         for h in &got {
             assert!(!h.may_open_alert() && !h.establishes_identity());
             assert!(h.confidence_pct <= h.candidate.max_confidence() && h.confidence_pct <= 60);
@@ -1624,5 +1699,374 @@ mod tests {
         assert_eq!(run(false), (None, Some(10_000_000)));
         // had the node watched from 0, it would have seen it come on air, ten seconds after the link
         assert_eq!(run(true), (Some((10, 12_000_000)), Some(0)));
+    }
+
+    // ---- an emitter that keeps a period ----
+
+    const PERIODIC_RULE: RuleRef = RuleRef { name: "periodic-emitter", version: 1 };
+
+    /// The periodic rule firing on a span 6 MHz wide that was first seen at `first_seen_us`.
+    fn periodic_at(first_seen_us: u64, window_start_us: u64, centre_hz: u64, period_us: u32) -> PeriodicDetection {
+        let found = steady_detector::Periodic {
+            window_start_us,
+            first_seen_us,
+            centre_hz,
+            width_hz: 6_000_000,
+            level_db10: 150,
+            duty_pct: 30,
+            period_us,
+            starts: (WINDOW_US / period_us as u64) as u16,
+            periodic_windows: 3,
+            confidence: steady_detector::Confidence::Low,
+            plan: None,
+        };
+        let provenance = Provenance { sensor_id: 7, rx_time_us: window_start_us, time_uncertainty_us: 84 };
+        PeriodicDetection { found, evidence: rf_evidence::from_periodic(&found, provenance) }
+    }
+
+    /// Watching from 0. A link fires from 2.0 s on. Each of `spans` is a span of the
+    /// node's own, first measured at the time given on the centre given, whose rule
+    /// fires in every window from 1.2 s after that: the periodic rule with the period
+    /// given, or the steady rule with none. `windows` windows in all.
+    fn spans_beside_a_link(c: &mut Correlator<8>, spans: &[(Option<u32>, u64, u64)], windows: u32) -> Vec<Hypothesis> {
+        let mut got = Vec::new();
+        c.tick(0, |h| got.push(h));
+        for seq in 0..windows {
+            let start = seq as u64 * WINDOW_US;
+            if seq >= 5 {
+                got.extend(run(c, &elrs(seq, "ISM2G4", 4_000)));
+            }
+            for &(period, first, centre) in spans {
+                if start >= first + 3 * WINDOW_US {
+                    match period {
+                        Some(period) => c.periodic(&periodic_at(first, start, centre, period), |h| got.push(h)),
+                        None => c.steady(&steady_at(first, start, centre), |h| got.push(h)),
+                    }
+                }
+            }
+        }
+        got
+    }
+
+    /// The pairings of a link with a span, in the order they were made.
+    fn span_pairings(got: &[Hypothesis]) -> Vec<(Candidate, u8, u64)> {
+        let with_a_span = |h: &&Hypothesis| matches!(h.candidate, Candidate::ControlLinkWithSteadyEmitter | Candidate::ControlLinkWithPeriodicEmitter);
+        got.iter().filter(with_a_span).map(|h| (h.candidate, h.confidence_pct, h.at_us)).collect()
+    }
+
+    const WITH_STEADY: Candidate = Candidate::ControlLinkWithSteadyEmitter;
+    const WITH_PERIODIC: Candidate = Candidate::ControlLinkWithPeriodicEmitter;
+
+    #[test]
+    fn a_link_and_a_periodic_emitter_that_come_on_air_together_are_proposed_as_one_system() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        // the link from 2.0 s, the periodic emitter first measured at 2.4 s
+        let got = spans_beside_a_link(&mut c, &[(Some(3_200), 2_400_000, BAND_5G8)], 20);
+        assert_eq!(kinds(&got), [Candidate::ContinuingEmitter, WITH_PERIODIC]);
+        let h = got[1];
+        assert_eq!((h.confidence_pct, h.broadcast, h.steady, h.concurrent), (16, None, None, 1));
+        assert_eq!((h.emitter.source, h.method), (Source::ElrsSignature, RuleRef { name: "rf-correlate", version: 5 }));
+        let p = h.periodic.unwrap();
+        assert_eq!((p.source, p.rule, p.handle, p.receiver), (Source::PeriodicEmitter, Some(PERIODIC_RULE), None, 0));
+        // it rests on when the span was first measured, and is said once the two had
+        // been on air together for two seconds
+        assert_eq!((p.first_seen_us, p.last_seen_us, p.sightings, h.at_us), (2_400_000, 4_400_000, 3, 4_400_000));
+        assert_eq!(h.alternatives, [Alternative::UnrelatedTransmitters, Alternative::AnotherSignalThatMatchesTheRule]);
+        assert!(!h.may_open_alert() && !h.establishes_identity());
+        // the lowest ceiling of the five
+        assert_eq!((WITH_PERIODIC.max_confidence(), MAX_WITH_PERIODIC), (16, 16));
+        assert!([Candidate::ContinuingEmitter, Candidate::BroadcastWithControlLink, Candidate::ControlLinkWithoutBroadcast, WITH_STEADY].iter().all(|k| k.max_confidence() > 16));
+        // a steady emitter in its place is the other hypothesis, and names no periodic one
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let got = spans_beside_a_link(&mut c, &[(None, 2_400_000, BAND_5G8)], 20);
+        assert_eq!((kinds(&got), got[1].periodic, got[1].steady.map(|s| s.source)), (vec![Candidate::ContinuingEmitter, WITH_STEADY], None, Some(Source::SteadyEmitter)));
+    }
+
+    #[test]
+    fn a_periodic_emitter_is_paired_on_the_conditions_a_steady_one_is() {
+        let pairs = |first: u64, windows: u32| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let got = spans_beside_a_link(&mut c, &[(Some(3_200), first, BAND_5G8)], windows);
+            (span_pairings(&got), c.live())
+        };
+        // there when watching began, or within the guard of it: followed and never paired
+        assert_eq!(pairs(0, 20), (vec![], 2));
+        assert_eq!(pairs(800_000, 20), (vec![], 2));
+        assert_eq!(pairs(1_200_000, 20), (vec![(WITH_PERIODIC, 16, 4_000_000)], 2));
+        // six seconds after the link: half the confidence
+        assert_eq!(pairs(8_000_000, 30), (vec![(WITH_PERIODIC, 8, 10_000_000)], 2));
+        // three seconds after it, to the window, is still together
+        assert_eq!(pairs(4_800_000, 30).0, [(WITH_PERIODIC, 16, 6_800_000)]);
+        assert_eq!(pairs(5_200_000, 30).0, [(WITH_PERIODIC, 8, 7_200_000)]);
+
+        // alone, or beside a hopper of unknown protocol, it forms no hypothesis
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        c.tick(0, |_| {});
+        for seq in 5..40u32 {
+            got.extend(run(&mut c, &unknown(seq)));
+            if seq >= 9 {
+                c.periodic(&periodic_at(2_400_000, seq as u64 * WINDOW_US, BAND_5G8, 3_200), |h| got.push(h));
+            }
+        }
+        assert_eq!(kinds(&got), [Candidate::ContinuingEmitter]);
+        assert_eq!(c.activities().find(|a| a.source == Source::PeriodicEmitter).unwrap().sightings, 31);
+
+        // one that stops and returns is a new activity and may be paired again
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        c.tick(0, |_| {});
+        for seq in 5..60u32 {
+            let start = seq as u64 * WINDOW_US;
+            got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+            if (9..20).contains(&seq) {
+                c.periodic(&periodic_at(2_400_000, start, BAND_5G8, 3_200), |h| got.push(h));
+            }
+            if seq >= 38 {
+                c.periodic(&periodic_at(14_000_000, start, BAND_5G8, 3_200), |h| got.push(h));
+            }
+            if seq == 30 {
+                assert_eq!(c.live(), 1, "the first run has been dropped");
+            }
+        }
+        let firsts: Vec<_> = got.iter().filter(|h| h.candidate == WITH_PERIODIC).map(|h| (h.periodic.unwrap().first_seen_us, h.confidence_pct)).collect();
+        assert_eq!(firsts, [(2_400_000, 16), (14_000_000, 8)]);
+    }
+
+    #[test]
+    fn a_steady_and_a_periodic_emitter_beside_one_link_are_two_candidates_for_one_place() {
+        let run = |spans: &[(Option<u32>, u64, u64)]| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let got = spans_beside_a_link(&mut c, spans, 20);
+            (span_pairings(&got), c.live())
+        };
+        let (steady, periodic) = ((None, 2_400_000, BAND_5G8), (Some(3_200), 2_400_000, BAND_5G8 + 40_000_000));
+        // each alone is the one candidate there is
+        assert_eq!(run(&[steady]).0, [(WITH_STEADY, 20, 4_400_000)]);
+        assert_eq!(run(&[periodic]).0, [(WITH_PERIODIC, 16, 4_400_000)]);
+        // together, each pairing is a guess and says so
+        assert_eq!(run(&[steady, periodic]), (vec![(WITH_STEADY, 10, 4_400_000), (WITH_PERIODIC, 8, 4_400_000)], 3));
+        // two periodic emitters likewise
+        assert_eq!(run(&[periodic, (Some(3_200), 2_400_000, BAND_5G8)]).0, [(WITH_PERIODIC, 8, 4_400_000), (WITH_PERIODIC, 8, 4_400_000)]);
+        // The two rules on one stretch of the band, first seen in one window, are two
+        // activities: a span is one rule's or the other's.
+        assert_eq!(run(&[steady, (Some(3_200), 2_400_000, BAND_5G8)]), (vec![(WITH_STEADY, 10, 4_400_000), (WITH_PERIODIC, 8, 4_400_000)], 3));
+        // one that was there when watching began is no candidate, and takes nothing from the other
+        assert_eq!(run(&[steady, (Some(3_200), 0, BAND_5G8 + 40_000_000)]), (vec![(WITH_STEADY, 20, 4_400_000)], 3));
+        assert_eq!(run(&[(None, 0, BAND_5G8), periodic]), (vec![(WITH_PERIODIC, 16, 4_400_000)], 3));
+    }
+
+    #[test]
+    fn evidence_of_one_rule_is_not_taken_for_the_other_s() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let nothing = |_: Hypothesis| panic!("nothing to say");
+        // a periodic firing that carries a steady emitter's evidence, and the other way round
+        let (p, s) = (periodic_at(2_400_000, 3_600_000, BAND_5G8, 3_200), steady_at(2_400_000, 3_600_000, BAND_5G8));
+        c.periodic(&PeriodicDetection { evidence: s.evidence, ..p }, nothing);
+        c.steady(&SteadyDetection { evidence: p.evidence, ..s }, nothing);
+        let mut none = p;
+        none.evidence.emitter = None;
+        c.periodic(&none, nothing);
+        let at = SteadyPlaced { receiver: 2, clock_run: 1, first_seen_us: 2_400_000, first_bound_us: 0, at_us: 3_600_000, bound_us: 0, whole_since_us: Some(0) };
+        c.periodic_placed(&PeriodicDetection { evidence: s.evidence, ..p }, at, nothing);
+        c.steady_placed(&SteadyDetection { evidence: p.evidence, ..s }, at, nothing);
+        c.periodic_placed(&none, at, nothing);
+        // receiver 0 is the node's own and is not taken placed
+        c.periodic_placed(&p, SteadyPlaced { receiver: 0, ..at }, nothing);
+        assert_eq!((c.live(), c.watching_since()), (0, None));
+        // as it stands it is taken, and a placed one says nothing of when the node began to watch
+        c.periodic_placed(&p, at, nothing);
+        assert_eq!((c.live(), c.watching_since()), (1, None));
+        c.periodic(&p, nothing);
+        assert_eq!((c.live(), c.watching_since()), (2, Some(2_400_000)));
+        // a span is told from the next by when its receiver first saw it, on that
+        // receiver's own clock: another first sighting is another span, the same one is not
+        let later = periodic_at(2_800_000, 3_600_000, BAND_5G8, 3_200);
+        c.periodic_placed(&later, at, nothing);
+        assert_eq!(c.live(), 3);
+        c.periodic_placed(&later, SteadyPlaced { at_us: 4_000_000, ..at }, nothing);
+        c.periodic(&periodic_at(2_400_000, 4_000_000, BAND_5G8, 3_200), nothing);
+        assert_eq!(c.live(), 3);
+        let seen: Vec<_> = c.activities().map(|a| (a.receiver, a.sightings, a.last_seen_us)).collect();
+        assert_eq!(seen, [(2, 1, 3_600_000), (0, 2, 4_000_000), (2, 2, 4_000_000)]);
+        // and so for the node's own
+        c.periodic(&periodic_at(2_800_000, 4_000_000, BAND_5G8, 3_200), nothing);
+        assert_eq!(c.live(), 4);
+    }
+
+    #[test]
+    fn with_two_links_a_pairing_with_a_span_is_a_guess_and_says_so() {
+        // two links from 2.0 s, on different bands with different rates, and one span
+        let run = |period: Option<u32>| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.tick(0, |_| {});
+            for seq in 5..20u32 {
+                got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+                got.extend(run(&mut c, &elrs(seq, "EU868", 20_000)));
+                if seq >= 9 {
+                    match period {
+                        Some(period) => c.periodic(&periodic_at(2_400_000, seq as u64 * WINDOW_US, BAND_5G8, period), |h| got.push(h)),
+                        None => c.steady(&steady_at(2_400_000, seq as u64 * WINDOW_US, BAND_5G8), |h| got.push(h)),
+                    }
+                }
+            }
+            span_pairings(&got)
+        };
+        assert_eq!(run(Some(3_200)), [(WITH_PERIODIC, 8, 4_400_000); 2], "one for each link");
+        assert_eq!(run(None), [(WITH_STEADY, 10, 4_400_000); 2]);
+    }
+
+    #[test]
+    fn a_periodic_span_told_once_already_has_its_period() {
+        // The node hears a link from 2.0 s. Receiver 2's rule fires on a periodic span
+        // in every window from 3.6 s; receiver 3's fires once, at 4.4 s, on a span there
+        // with the period given. When receiver 2's is paired at 4.8 s, receiver 3's one
+        // firing is the same emitter or another candidate, by its period.
+        let run = |their_period: u32| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.tick(0, |_| {});
+            for seq in 5..14u32 {
+                got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+                let start = seq as u64 * WINDOW_US;
+                if seq >= 9 {
+                    let (p, at) = periodic_placed_at(2, (2_400_000, 500), start, 500, Some(0), BAND_5G8, 3_200);
+                    c.periodic_placed(&p, at, |h| got.push(h));
+                }
+                if seq == 11 {
+                    let (p, at) = periodic_placed_at(3, (2_400_000, 500), start, 500, Some(0), BAND_5G8, their_period);
+                    c.periodic_placed(&p, at, |h| got.push(h));
+                }
+            }
+            span_pairings(&got)
+        };
+        assert_eq!(run(3_200), [(WITH_PERIODIC, 16, 4_800_000)]);
+        assert_eq!(run(3_400), [(WITH_PERIODIC, 8, 4_800_000)]);
+    }
+
+    #[test]
+    fn the_node_s_own_periodic_span_and_another_receiver_s_are_one_emitter_if_the_periods_agree() {
+        // The node hears a link from 2.0 s and measures a periodic span itself, first
+        // seen at 2.4 s with a period of 3.2 ms. Receiver 2 measures one there too.
+        let run = |their_period: u32| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.tick(0, |_| {});
+            for seq in 5..20u32 {
+                got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+                let start = seq as u64 * WINDOW_US;
+                if seq >= 9 {
+                    c.periodic(&periodic_at(2_400_000, start, BAND_5G8, 3_200), |h| got.push(h));
+                    let (p, at) = periodic_placed_at(2, (2_400_000, 500), start, 500, Some(0), BAND_5G8, their_period);
+                    c.periodic_placed(&p, at, |h| got.push(h));
+                }
+            }
+            got.iter().filter(|h| h.candidate == WITH_PERIODIC).map(|h| (h.periodic.unwrap().receiver, h.confidence_pct, h.at_us)).collect::<Vec<_>>()
+        };
+        // the node's own is paired a window sooner: its times have no bound against them
+        assert_eq!(run(3_200), [(0, 16, 4_400_000), (2, 16, 4_800_000)]);
+        assert_eq!(run(3_400), [(0, 8, 4_400_000), (2, 8, 4_800_000)]);
+    }
+
+    fn periodic_placed_at(receiver: u8, first: (u64, u64), at_us: u64, bound_us: u64, whole_since_us: Option<u64>, centre_hz: u64, period_us: u32) -> (PeriodicDetection, SteadyPlaced) {
+        let own = periodic_at(1_000_000, 1_000_000 + (at_us - first.0), centre_hz, period_us);
+        (own, SteadyPlaced { receiver, clock_run: 1, first_seen_us: first.0, first_bound_us: first.1, at_us, bound_us, whole_since_us })
+    }
+
+    #[test]
+    fn a_periodic_emitter_another_receiver_measured_is_paired_only_if_it_was_seen_to_come_on_air() {
+        // The node hears a link from 2.0 s. Receiver 2 measures a span first seen at
+        // 2.4 s give or take 500 µs; its rule fires in every window from 3.6 s.
+        let run = |whole: &dyn Fn(u32) -> Option<u64>, clock_run: &dyn Fn(u32) -> u32| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.tick(0, |_| {});
+            for seq in 5..24u32 {
+                got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+                if seq >= 9 {
+                    let (p, at) = periodic_placed_at(2, (2_400_000, 500), seq as u64 * WINDOW_US, 500, whole(seq), BAND_5G8, 3_200);
+                    c.periodic_placed(&p, SteadyPlaced { clock_run: clock_run(seq), ..at }, |h| got.push(h));
+                }
+            }
+            got
+        };
+        let got = run(&|_| Some(0), &|_| 1);
+        assert_eq!(kinds(&got), [Candidate::ContinuingEmitter, WITH_PERIODIC]);
+        let h = got[1];
+        assert_eq!((h.confidence_pct, h.at_us, h.emitter.receiver, h.steady), (16, 4_800_000, 0, None));
+        let p = h.periodic.unwrap();
+        assert_eq!((p.source, p.rule, p.receiver), (Source::PeriodicEmitter, Some(PERIODIC_RULE), 2));
+        assert_eq!((p.first_seen_us, p.first_bound_us, p.last_seen_us, p.last_bound_us, p.sightings), (2_400_000, 500, 4_800_000, 500, 4));
+        // nothing said of the unit's reports: followed, never paired
+        assert_eq!(span_pairings(&run(&|_| None, &|_| 1)), []);
+        // whole since a second before the span was first seen, to the microsecond
+        assert_eq!(span_pairings(&run(&|_| Some(1_399_500), &|_| 1)), [(WITH_PERIODIC, 16, 4_800_000)]);
+        assert_eq!(span_pairings(&run(&|_| Some(1_399_501), &|_| 1)), []);
+        // settled when the span is first told
+        assert_eq!(span_pairings(&run(&|seq| (seq == 9).then_some(0), &|_| 1)), [(WITH_PERIODIC, 16, 4_800_000)]);
+        assert_eq!(span_pairings(&run(&|seq| (seq != 9).then_some(0), &|_| 1)), []);
+        // the same figures on another run of the unit's clock are another span: from
+        // 4.4 s on a second one, which is paired when it has overlapped for two seconds
+        // itself, and is then one of two candidates
+        assert_eq!(span_pairings(&run(&|_| Some(0), &|seq| if seq < 11 { 1 } else { 2 })), [(WITH_PERIODIC, 8, 4_800_000)]);
+    }
+
+    #[test]
+    fn one_periodic_emitter_heard_by_two_receivers_is_counted_once_if_the_periods_agree() {
+        // The node hears a link from 2.0 s. Receiver 2 measures a periodic span on
+        // 5.8 GHz first seen at 2.4 s, with the period `first_period` gives for each
+        // window. `second` measures a span first seen then too, on the centre given:
+        // periodic with the period given, or steady with none.
+        let run = |first_period: &dyn Fn(u32) -> u32, second: (u8, u64, Option<u32>)| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.tick(0, |_| {});
+            for seq in 5..20u32 {
+                got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+                let start = seq as u64 * WINDOW_US;
+                if seq >= 9 {
+                    let (p, at) = periodic_placed_at(2, (2_400_000, 500), start, 500, Some(0), BAND_5G8, first_period(seq));
+                    c.periodic_placed(&p, at, |h| got.push(h));
+                    let (receiver, centre, period) = second;
+                    match period {
+                        Some(period) => {
+                            let (p, at) = periodic_placed_at(receiver, (2_400_000, 500), start, 500, Some(0), centre, period);
+                            c.periodic_placed(&p, at, |h| got.push(h));
+                        }
+                        None => {
+                            let (_, at) = placed(receiver, (2_400_000, 500), start, 500, Some(0));
+                            c.steady_placed(&steady_at(1_000_000, 1_000_000 + (start - 2_400_000), centre), at, |h| got.push(h));
+                        }
+                    }
+                }
+            }
+            got.iter()
+                .filter_map(|h| match h.candidate {
+                    Candidate::ControlLinkWithPeriodicEmitter => Some(('p', h.periodic.unwrap().receiver, h.confidence_pct, h.at_us)),
+                    Candidate::ControlLinkWithSteadyEmitter => Some(('s', h.steady.unwrap().receiver, h.confidence_pct, h.at_us)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let both = |confidence: u8| vec![('p', 2, confidence, 4_800_000), ('p', 3, confidence, 4_800_000)];
+        // one stretch of the band, one period: as far as anything here can tell, one emitter
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8, Some(3_200))), both(16));
+        // periods that differ by the tolerance, either way, and by a microsecond more
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8, Some(3_250))), both(16));
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8, Some(3_150))), both(16));
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8, Some(3_251))), both(8));
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8, Some(3_149))), both(8));
+        // 40 MHz apart they are two; spans that meet by one hertz are one
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8 + 40_000_000, Some(3_200))), both(8));
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8 + 6_000_000, Some(3_200))), both(16));
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8 + 6_000_001, Some(3_200))), both(8));
+        // two spans one receiver tells apart are two
+        assert_eq!(run(&|_| 3_200, (2, BAND_5G8 + 40_000_000, Some(3_200))), [('p', 2, 8, 4_800_000), ('p', 2, 8, 4_800_000)]);
+        // a steady emitter there at the other receiver is another rule's: two candidates
+        assert_eq!(run(&|_| 3_200, (3, BAND_5G8, None)), [('p', 2, 8, 4_800_000), ('s', 3, 10, 4_800_000)]);
+        // the period held is the one last measured: 3.3 ms in its first window, then 3.2 ms
+        assert_eq!(run(&|seq| if seq == 9 { 3_300 } else { 3_200 }, (3, BAND_5G8, Some(3_200))), both(16));
+        assert_eq!(run(&|seq| if seq == 9 { 3_200 } else { 3_300 }, (3, BAND_5G8, Some(3_200))), both(8));
     }
 }
