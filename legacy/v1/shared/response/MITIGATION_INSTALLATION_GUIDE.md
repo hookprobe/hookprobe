@@ -7,7 +7,7 @@ The HookProbe Attack Mitigation System provides **automated threat detection and
 - ✅ **Multi-Source Intelligence**: Qsecbit AI, VictoriaMetrics, VictoriaLogs, NAPSE, ModSecurity
 - ✅ **Honeypot Redirection**: SNAT rules redirect attackers to honeypots for analysis
 - ✅ **Automated Blocking**: Critical threats blocked immediately
-- ✅ **Email Alerts**: Security team notified at qsecbit@hookprobe.com
+- ✅ **Email Alerts**: Security team notified at security@example.com
 - ✅ **Clean Traffic**: Normal users unaffected by mitigation
 
 ---
@@ -67,7 +67,7 @@ sudo nano mitigation-config.conf
 
 ```bash
 # Email notification
-NOTIFICATION_EMAIL="qsecbit@hookprobe.com"
+NOTIFICATION_EMAIL="security@example.com"
 
 # API endpoints (verify these match your setup)
 QSECBIT_API="http://10.200.6.12:8888"
@@ -193,7 +193,7 @@ sudo crontab -e
 
 **Test email configuration:**
 ```bash
-echo "Test email from HookProbe" | mail -s "Test" qsecbit@hookprobe.com
+echo "Test email from HookProbe" | mail -s "Test" security@example.com
 ```
 
 **Configure postfix (if not already configured):**
@@ -416,7 +416,7 @@ sudo /usr/local/bin/attack-mitigation-orchestrator.sh
 
 ```bash
 # Test mail command
-echo "Test" | mail -s "Test" qsecbit@hookprobe.com
+echo "Test" | mail -s "Test" security@example.com
 
 # Check mail logs
 sudo journalctl -u postfix -f
@@ -597,7 +597,7 @@ BLOCKED_COUNTRIES=("CN" "RU" "KP")  # ISO country codes
 
 ## 📞 Support
 
-**Email**: qsecbit@hookprobe.com  
+**Contact**: https://github.com/hookprobe  
 **GitHub Issues**: https://github.com/hookprobe/hookprobe/issues  
 **Documentation**: https://docs.hookprobe.com
 

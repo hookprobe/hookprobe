@@ -330,7 +330,7 @@ For security-related changes:
 **DO NOT** create public issues for security vulnerabilities.
 
 Instead:
-1. Email: qsecbit@hookprobe.com
+1. Report privately: https://github.com/hookprobe/hookprobe/security/advisories/new
 2. Include detailed report (see SECURITY.md)
 3. Allow time for fix before disclosure
 
@@ -527,7 +527,7 @@ We pledge to make participation in HookProbe a harassment-free experience for ev
 
 ### Enforcement
 
-Violations can be reported to: qsecbit@hookprobe.com
+Violations can be reported to: https://github.com/hookprobe
 
 Maintainers may:
 - Remove inappropriate content
@@ -541,7 +541,7 @@ Maintainers may:
 **Questions?**
 - Open a [Discussion](https://github.com/hookprobe/hookprobe-v5/discussions)
 - Join our community chat (link TBD)
-- Email: qsecbit@hookprobe.com
+- Contact: https://github.com/hookprobe
 
 **Stuck?**
 - Check [README.md](README.md) first
@@ -584,7 +584,7 @@ the Contributor License Agreement (CLA), so HookProbe can also offer them under 
 
 For full licensing details, see [LICENSING.md](../LICENSING.md).
 
-**CLA Contact**: qsecbit@hookprobe.com
+**CLA Contact**: https://github.com/hookprobe
 
 ---
 
@@ -594,7 +594,7 @@ Every contribution, no matter how small, makes HookProbe better. We appreciate y
 
 ---
 
-**Questions?** Open a discussion or email qsecbit@hookprobe.com
+**Questions?** Open a discussion or contact us through https://github.com/hookprobe
 
 **Ready to contribute?** Fork the repo and submit your first PR!
 

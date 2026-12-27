@@ -31,7 +31,7 @@ If you discover a **critical security vulnerability** that could compromise Hook
 
 Instead, please report it privately:
 
-📧 **Email**: qsecbit@hookprobe.com  
+📧 **Report privately**: https://github.com/hookprobe/hookprobe/security/advisories/new  
 🔐 **PGP Key**: Available at upon request 
 ⏱️ **Response Time**: Within 24 hours for critical issues
 
@@ -172,7 +172,7 @@ HookProbe includes multiple layers of security:
 - Automatic cooldown and shutdown after mitigation
 
 #### 3. Email Notifications
-**Design**: Security alerts sent via email to qsecbit@hookprobe.com.
+**Design**: Security alerts sent via email to security@example.com.
 
 **Security Notes**:
 - Emails may contain sensitive attack data
@@ -369,7 +369,7 @@ ALLOWED_HOSTS = ['your-domain.com', 'www.your-domain.com']
    - Document lessons learned
 
 5. **Reporting**
-   - Email incident details to qsecbit@hookprobe.com
+   - Report incident details privately at https://github.com/hookprobe/hookprobe/security/advisories/new
    - Document timeline and impact
    - Share findings with community (after remediation)
 
@@ -446,7 +446,7 @@ RETENTION_NETWORK_FLOWS_DAYS=30      # Default: 30 days (minimal)
 # Automated breach detection and notification
 BREACH_DETECTION_ENABLED=true
 BREACH_NOTIFICATION_DEADLINE_HOURS=72  # GDPR requirement
-BREACH_NOTIFICATION_EMAIL="qsecbit@hookprobe.com"
+BREACH_NOTIFICATION_EMAIL="security@example.com"
 
 # Response timeline:
 # T+0: Breach detected (automated)
@@ -539,8 +539,8 @@ cat /var/log/hookprobe/compliance-reports/compliance-report-$(date +%Y-%m-%d).tx
 #### Contact
 
 - **GDPR Documentation**: [GDPR.md](GDPR.md)
-- **Data Protection Officer**: qsecbit@hookprobe.com
-- **Security Contact**: qsecbit@hookprobe.com
+- **Data Protection Officer**: https://github.com/hookprobe
+- **Security Contact**: https://github.com/hookprobe/hookprobe/security/advisories/new
 
 **Note**: HookProbe provides GDPR-compliant tools and defaults. Final compliance is the operator's responsibility and may require legal review specific to your jurisdiction and use case.
 
@@ -571,10 +571,10 @@ cat /var/log/hookprobe/compliance-reports/compliance-report-$(date +%Y-%m-%d).tx
 
 | Purpose | Contact | Response Time |
 |---------|---------|---------------|
-| **Security Vulnerabilities** | qsecbit@hookprobe.com | < 24 hours |
-| **Security Questions** | qsecbit@hookprobe.com | < 48 hours |
-| **Incident Response** | qsecbit@hookprobe.com | < 1 hour |
-| **General Inquiries** | qsecbit@hookprobe.com | < 72 hours |
+| **Security Vulnerabilities** | https://github.com/hookprobe/hookprobe/security/advisories/new | < 24 hours |
+| **Security Questions** | https://github.com/hookprobe/hookprobe/security/advisories/new | < 48 hours |
+| **Incident Response** | https://github.com/hookprobe/hookprobe/security/advisories/new | < 1 hour |
+| **General Inquiries** | https://github.com/hookprobe | < 72 hours |
 
 ### PGP Keys
 

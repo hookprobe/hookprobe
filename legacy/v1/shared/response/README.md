@@ -95,7 +95,7 @@
                       ↓
 ┌─────────────────────────────────────────────────┐
 │  6. NOTIFICATION & REPORTING                    │
-│     ├─ Email to qsecbit@hookprobe.com           │
+│     ├─ Email to security@example.com           │
 │     ├─ JSON attack reports generated            │
 │     └─ Update Qsecbit with mitigation status    │
 └─────────────────────────────────────────────────┘
@@ -159,7 +159,7 @@ sudo journalctl -u hookprobe-mitigation.service -f
 - **Behavior analysis** reveals attacker techniques
 
 ### 📧 Security Team Integration
-- **Email alerts** to qsecbit@hookprobe.com
+- **Email alerts** to security@example.com
 - **Detailed JSON reports** for forensics
 - **Actionable recommendations** in each alert
 
@@ -217,7 +217,7 @@ Log directory disk usage: 120M
 
 ```bash
 # Email notifications
-NOTIFICATION_EMAIL="qsecbit@hookprobe.com"
+NOTIFICATION_EMAIL="security@example.com"
 ENABLE_EMAIL_NOTIFICATIONS=true
 
 # Qsecbit integration
@@ -294,7 +294,7 @@ ATTACK BREAKDOWN:
 
 ### Issue: Email not sending
 **Cause**: MTA not configured  
-**Solution**: Test email: `echo "test" | mail -s "test" qsecbit@hookprobe.com`
+**Solution**: Test email: `echo "test" | mail -s "test" security@example.com`
 
 ### Issue: Too many false positives
 **Cause**: Thresholds too sensitive  
@@ -390,7 +390,7 @@ Then modify orchestrator to query these patterns.
 
 1. **Whitelist Management**: Always maintain accurate whitelist to avoid blocking legitimate traffic
 2. **Honeypot Isolation**: Honeypots should be network-isolated from production
-3. **Email Security**: Ensure qsecbit@hookprobe.com is monitored 24/7
+3. **Email Security**: Ensure security@example.com is monitored 24/7
 4. **False Positives**: Review blocked IPs weekly - adjust thresholds if needed
 5. **Log Retention**: Attack reports contain sensitive data - secure appropriately
 
@@ -408,7 +408,7 @@ Then modify orchestrator to query these patterns.
 
 | Issue Type | Contact |
 |------------|---------|
-| **Security Incidents** | qsecbit@hookprobe.com |
+| **Security Incidents** | https://github.com/hookprobe/hookprobe/security/advisories/new |
 | **Bug Reports** | GitHub Issues |
 | **Feature Requests** | GitHub Issues |
 | **Documentation** | This README |
@@ -451,4 +451,4 @@ MIT License - Copyright (c) 2025 HookProbe Team
 
 ---
 
-**Need help? Email qsecbit@hookprobe.com**
+**Need help? Contact https://github.com/hookprobe**

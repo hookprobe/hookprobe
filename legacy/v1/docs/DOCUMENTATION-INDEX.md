@@ -166,7 +166,7 @@ repository with its own terms.
 **Free for:** Personal use, internal business protection
 **Commercial license for:** MSSPs, SaaS providers, OEM integrations
 
-📖 **[Full Licensing Details](../LICENSING.md)** | Contact: qsecbit@hookprobe.com
+📖 **[Full Licensing Details](../LICENSING.md)** | Contact: https://github.com/hookprobe
 
 ---
 
@@ -204,8 +204,8 @@ repository with its own terms.
 | 📖 Main README | [README.md](../README.md) |
 | 🐛 Issues | [GitHub Issues](https://github.com/hookprobe/hookprobe/issues) |
 | 💬 Discussions | [GitHub Discussions](https://github.com/hookprobe/hookprobe/discussions) |
-| 📧 Security | qsecbit@hookprobe.com |
-| 📧 Commercial | qsecbit@hookprobe.com |
+| 📧 Security | https://github.com/hookprobe/hookprobe/security/advisories/new |
+| 📧 Commercial | https://github.com/hookprobe |
 
 ---
 

@@ -455,7 +455,7 @@ All third-party components undergo manual license review:
 
 If you have questions about licensing:
 
-**Email**: qsecbit@hookprobe.com
+**Contact**: https://github.com/hookprobe
 
 **Subject**: "Licensing Question - [Component Name]"
 

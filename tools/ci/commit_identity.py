@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Commit identities must not expose a personal or contact email — only GitHub noreply addresses.
 
-Why (2026-11-21): qsecbit@hookprobe.com — the project's public CONTACT address — leaked into commit metadata.
+Why (2026-11-21): the project's then public CONTACT address leaked into commit metadata.
 GitHub web merges by an account whose commit email is that address made main's tip carry it; a session then
 copied the tip's email into its own commits (`-c user.email=$(git log -1 --format=%ae origin/main)`), so it spread
 into #1409/#1410. History was rewritten to noreply addresses; this check keeps it that way. It runs on every PR

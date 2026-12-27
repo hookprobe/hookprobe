@@ -797,7 +797,7 @@ for ep in pending:
     # Admin reviews and approves/rejects
 
 # Approve a tunnel registration
-registry.approve("fortress-01", approver="admin@hookprobe.com")
+registry.approve("fortress-01", approver="admin@example.com")
 
 # Get approved relay endpoints
 relays = registry.get_approved_endpoints(region="us-west")
