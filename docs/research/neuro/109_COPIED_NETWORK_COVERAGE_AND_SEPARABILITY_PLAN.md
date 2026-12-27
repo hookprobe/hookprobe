@@ -186,7 +186,7 @@ last 7 days?". intel-data had checked the script before.
 
 | Counted | |
 |---|---|
-| Files read; gone meanwhile | 1,507; 0 |
+| Files read; gone meanwhile | 1,507, of which only about 400 held anything; 0 |
 | Beacons; of these without a name; unreadable lines | 749,370; 27,253; 0 |
 | Days with a counted name; hours with beacons | 6; 13 |
 | **Names** | **7** (20 needed) |
@@ -201,7 +201,8 @@ last 7 days?". intel-data had checked the script before.
 - **Correction to the limits above:** 2 December does not dominate. All its 1,057 files, and the 50 of 3 December, are
   empty (0 bytes; sizes looked at after the run). Two days expected from the file names, 15 and 18 November, were no longer
   in the folder.
-- **More days would not help.** The same 6 or 7 names a day are what this sensor hears on its one channel. The bar of 20
+- **More days are unlikely to help.** On each of the six days this sensor heard the same number of names, 6 or 7, on its one
+  channel. The bar of 20
   names stays, and the count is not repeated here.
 - **Still a limit:** our own bench networks may be among the 7.
 
