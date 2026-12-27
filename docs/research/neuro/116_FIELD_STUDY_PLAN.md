@@ -1,7 +1,7 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: draft plan, version 3, after two reviews by intel-data. Nothing is approved, built or running, and no household traffic has been read
-for it.** The operator's decisions are in §9.
+**Status: plan passed by intel-data; the tools are written and tested on made-up traffic only (§10). Nothing runs, and no household traffic has been read
+for it.** On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
 
 ## 1. Why
 
@@ -135,7 +135,8 @@ Rule 118 is the one most likely to fail (about 50%), through photo backups and c
 
 ## 9. Decisions for the operator
 
-1. **Whose home, and who agrees.** The plan assumes the household of DET-01, where a mirror exists.
+1. **Whose home, and who agrees.** Decided 2026-12-27: the operator's own ("My home"). **Open:** the consent of every other adult who lives there. The plan assumes that this
+   is the household of DET-01, where a mirror exists.
 2. **Where it runs.** The mirror is on fortress001, HomePods' box and the home's router. A program there needs the operator's yes and HomePods'
    agreement on load and time; two sets of counters need about twice the computing time. **The fixed addresses are a change on that router,** so they need both as well.
    Without it: a second small computer on a mirror port.
@@ -145,3 +146,45 @@ Rule 118 is the one most likely to fail (about 50%), through photo backups and c
 
 Each of these is asked for separately: the identity check, the study, and the optional step. Before a start the tools are written and tested on made-up traffic, intel-data
 passes the plan, and the hashes are recorded here.
+
+## 10. The tools (2026-12-27)
+
+`tools/neuro-research/bench/homestudy/`. The runner starts the capture command, applies the device list, and **replaces every home address by a number
+before any counter sees the frame**. The four counters of docs 110, 111, 113 and 115 are used unchanged, and their output stays in memory.
+
+| Point of §3 | How it is done |
+|---|---|
+| "Inside" for public IPv6 addresses | a listed device has the same private number in both, so every counter takes it as inside |
+| Rule 117 over IPv6 | the attempt is given to `bulk` as IPv4 between the same two numbers, as the kernel names both ends by their IPv4 address |
+| Shadow meter for 118 | a second `bulk` also gets IPv6 traffic to and from outside, as IPv4 packets of the same length |
+| No address in a file | the files hold numbers only; core dumps are off; a fault prints a line number, never its message |
+| Carrier addresses, 100.64.0.0/10 | not given to `slowscan`, which takes them for the internet; the kernel's rule 150 does not (found by intel-data) |
+| Second counters, filter check | two optional programs, compared per rule and per day |
+
+**Tested on made-up traffic (`test_homestudy.py`, `test_score.py`):** each rule alerts on the right device, over IPv4, over IPv6 and behind the router's hardware address;
+guests and taken-over addresses do not; on 40 random homes the runner gives the alerts that the counters give without it; no address, name or payload is in any file or
+message, also after a crash, a damaged capture or a wrong list. Of 32 mistakes planted in the runner and the scorer, 31 are noticed; the other one changes no result.
+
+**The second counter** is one program by intel-data for all five rules, written from the kernel and from docs 110 and 113. On 100 random homes with IPv6 it differed once: it counted a
+neighbour seen over IPv4 and IPv6 twice, because the runner's address scheme had not been explained. With one line added in a trial copy, 260 of 260 homes were equal (602 alerts). The final
+version and the filter check are intel-data's and are not recorded here yet.
+
+**Load, on the Mac (M5 Pro):** 1,000,000 full-size frames in 1.2 s, 2,000,000 small ones in 1.1 s; with the second counter beside it 1.4 s and 1.3 s. A line of 1 Gbit/s carries about 81,000 full-size frames a
+second. The machine that would run it is not tested.
+
+**Limits found while building:**
+- **Memory can be swapped to disk.** The runner cannot prevent that for the counters. The machine must have swap off or encrypted; this is checked before a start.
+- The device list itself holds addresses, in one file on the capture host (§4).
+- If the capture program gives no figure for lost frames, the day counts as one with lost frames.
+- An alert question can name only what the counters know: port, size, and a 10-minute slot.
+
+| File | SHA-256 |
+|---|---|
+| `homestudy/homestudy.rs` | `969a8644f169e762012e9ddd152add673a39171c7b0476c116161f411d55410f` |
+| `homestudy/score.py` | `408f01650de180e9d39374de57b9d0e358b514bcf46b9eb2b971c0ff35de5098` |
+| `homestudy/test_homestudy.py` | `245bd7940b1ed5f1eee84883936c2d4124bb1fa96abcc829a28a5dac5ddbf681` |
+| `homestudy/test_score.py` | `e46c98fc1b572ebe05964907882583e81127285da231079d24f0c4c80dd86cf0` |
+| `bulk/bulk.rs` | `e5bc96f9b19bc73fe54f09edc22ccd664a31d89203f06aee913e5c1726b4500e` |
+| `slowscan/slowscan.rs` | `37563a0e382a35910e0609acd29117d6a6524116ca8838055460678bdde5683f` |
+| `dropscan/dropscan.rs` | `a246ea4f892492dab522733b0b964b7de2066392cb73f0df43e3b398e04a684f` |
+| `ctlscan/ctlscan.rs` | `9fb0f3813cdafea7a7ab7cd85f0054150ee7086a94c79173a374b2d7c04dfe9d` |
