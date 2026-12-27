@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Tests of the doc 116 runner on made-up traffic. Usage: python3 -I test_homestudy.py <folder with the five programs> [second counter] [filter check]"""
-import concurrent.futures, ipaddress, os, random, re, signal, struct, subprocess, sys, tempfile, time
+import concurrent.futures, ipaddress, os, random, re, resource, signal, struct, subprocess, sys, tempfile, time
 
 BIN = os.path.abspath(sys.argv[1])
 ROUTER, GUEST, NAS = "0a:11:22:33:44:01", "0a:11:22:33:44:f0", "0a:11:22:33:44:f1"
@@ -224,7 +224,7 @@ r, w = again(d, [all_five(14, DAY0 + 86400 + 60)])
 o = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "score.py"), d + "/out"], capture_output=True, text=True).stdout
 ok("after a cut line the study goes on, the cut day is failed and its alerts are shown", r.returncode == 0 and ["H", "day=1", "segm"] in w["health.tsv"] and "days 2: counted 0, frames lost 1, failed 1" in o and "on failed days 1 more" in o, (r.stderr, o))
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "homestudy.rs")).read()
-at = [src.index(z) for z in ('format!("C\\t', 'format!("A\\t', 'format!("T\\t', "counts.sync_all()", 'format!("H\\t', "health.sync_all()")]
+at = [src.rindex(z) for z in ('format!("C\\t', 'format!("A\\t', 'format!("T\\t', "counts.sync_all()", 'format!("H\\t', "health.sync_all()")]
 ok("the closing rows are written last, each after the disk has the rest", at == sorted(at), at)
 d = tempfile.mkdtemp(); open(d + "/list", "w").write(LIST); all_five(13).save(d + "/1.pcap"); all_five(13, DAY0 + 7200).save(d + "/2.pcap")
 r = subprocess.run([BIN + "/homestudy", "run", d + "/list", BIN, d + "/out", "--segments", "2", "--", "cat", d + "/{n}.pcap"], capture_output=True, text=True)
@@ -268,11 +268,12 @@ for i, data in enumerate((b"", b"junk" * 30, open(d + "/a", "rb").read()[:5000] 
     open(d + "/j", "wb").write(data)
     d3, r, w = run([x], cmd=["cat", d + "/j"])
     ok(f"damaged capture {i}: no address in any message", not clean(d3, r), clean(d3, r))
+hard = resource.getrlimit(resource.RLIMIT_CORE)[1]; resource.setrlimit(resource.RLIMIT_CORE, (hard, hard))
 d4 = tempfile.mkdtemp(); open(d4 + "/list", "w").write(LIST)
 p = subprocess.Popen([BIN + "/homestudy", "run", d4 + "/list", BIN, d4 + "/out", "--segments", "2", "--without-loss-figure", "--", "sh", "-c", f"cat {d}/a; [ {{n}} = 1 ] || sleep 20"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-time.sleep(4); p.send_signal(signal.SIGSEGV); so, se = p.communicate()
+time.sleep(4); p.send_signal(signal.SIGABRT); so, se = p.communicate()  # a single SIGSEGV from outside does not end a Rust program
 new = [os.path.join(a, f) for a, _, c in os.walk(d4) for f in c]
-ok("after a crash: no address, no core file", not clean(d4, subprocess.CompletedProcess([], 0, so, se)) and len(new) == 5 and alerts({"closed/counts.tsv": [l.split("\t") for l in open(d4 + "/out/closed/counts.tsv").read().splitlines()]}), (new, so, se))
+ok("after a real crash: no address, no core file", p.returncode == -signal.SIGABRT and not os.path.exists(f"/cores/core.{p.pid}") and not clean(d4, subprocess.CompletedProcess([], 0, so, se)) and len(new) == 5 and alerts({"closed/counts.tsv": [l.split("\t") for l in open(d4 + "/out/closed/counts.tsv").read().splitlines()]}), (new, so, se))
 
 x = Net()
 for k in range(20): x.out(13, 23, 2, to=f"100.64.3.{k + 1}", sp=43000 + k)
