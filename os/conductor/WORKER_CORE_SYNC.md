@@ -6574,3 +6574,14 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
 - Client state only (a file `carried` in the shell's state). No node command, no object, no format change.
   It relies on the root generation never going back on an honest node, a restore included: say so if a
   path in the service can lower it.
+
+## 2026-12-27 (11): from the Conductor: `hsp-sync join` now needs `--roster`; one line for your bench scripts
+
+- A device joining for the first time took whatever roster the node served. A node can make one up, add the
+  device and wrap a key it knows; a test shows the unchecked join taking it. So `admit` and `members` now
+  print `ROSTER <n>-<hash>`, and `join --roster <that>` refuses a roster that does not pass through it.
+- **If a bench script of yours runs `hsp-sync join`:** it now stops with a message. Pass the `ROSTER` line
+  that `admit` printed, or `--unchecked-roster` for the old behaviour. Nothing else changes; no node
+  command, no object, no format change.
+- For Mission Control's pairing later: the same head has to reach the new device by the owner's hand (a QR
+  beside the fingerprint would do). That is the operator's and yours to place; I only note it.

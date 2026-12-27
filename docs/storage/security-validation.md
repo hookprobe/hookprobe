@@ -66,6 +66,10 @@ an independent review.
 - **Ending a revoked device's session at the node**, and the owner's signed recovery request for a locked
   snapshot.
 - **A separate owner.** Every member of the roster may add and revoke.
+- **A new device's first contact**: a node could hand a device that had seen no roster one it made up,
+  with a key it knows. Closed in the reference shell 2026-12-27 by a head the person carries
+  (`hsp-sync join --roster`; `key-management.md` section 5a, "A new device's first contact"). Not audited.
+  Not built: the same in the client application and in Mission Control's pairing.
 - **Checkpoints that reach a device by a way the node does not control**: built in the reference shell
   2026-12-27 as text one device writes and another takes (`hsp-sync carry-checkpoints`, `take-checkpoints`;
   `key-management.md` section 5a, "Checkpoints carried by hand"). Not audited. Not built: any way that

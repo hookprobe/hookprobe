@@ -9,6 +9,7 @@
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
 //! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
+//! hsp-sync join --roster HEAD                                         (HEAD: the ROSTER line `admit` showed on the enrolled device)
 //! hsp-sync carry-checkpoints --key-file F --state DIR [--out FILE]     (no node: what this device saw, signed, as text)
 //! hsp-sync take-checkpoints --key-file F --state DIR --file FILE       (no node: take another device's; `check` compares)
 //! hsp-sync put-back --number N --name FILE --folder DIR               (one old file back as the newest version)
@@ -152,6 +153,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut number, mut lock_days, mut accept_restored): (Option<u64>, u64, bool) = (None, 0, false);
     let mut sample: Option<usize> = None;
     let mut file: Option<PathBuf> = None;
+    let (mut roster, mut unchecked_roster): (Option<String>, bool) = (None, false);
     let mut megabytes: Option<u64> = None;
     let (mut every_hours, mut keep, mut lock_hours): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
     let mut mass = hsp_sync::MASS;
@@ -176,6 +178,8 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--len" => len = num(val()?)?,
             "--out" => out = Some(PathBuf::from(val()?)),
             "--file" => file = Some(PathBuf::from(val()?)),
+            "--roster" => roster = Some(val()?),
+            "--unchecked-roster" => unchecked_roster = true,
             "--number" => number = Some(num(val()?)?),
             "--lock-days" => lock_days = num(val()?)?,
             "--mb" => megabytes = Some(num(val()?)?),
@@ -462,13 +466,20 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
         }
         "admit" => {
             let devices = hsp_sync::members::admit(&mut shell, &cfg, &new_device.ok_or("--device KEYS is needed")?, &shown.ok_or("--fingerprint F is needed: read it from the new device")?, &mut entropy)?;
-            println!("ADMITTED: the roster has {devices} devices. Run `join` on the new one");
+            println!("ADMITTED: the roster has {devices} devices");
+            if let Some(head) = hsp_sync::members::roster_head(&state) {
+                println!("ROSTER {head}");
+                println!("On the new device: hsp-sync join --roster <the ROSTER line, carried by you and not by the node>");
+            }
             Ok(true)
         }
         "members" => {
             for m in hsp_sync::members::list(&mut shell, &cfg)? {
                 let saw = m.saw.map_or(String::new(), |root| format!(", signed root generation {root}"));
                 println!("MEMBER {}{}{}{saw}", m.fingerprint, if m.recovery { " (the recovery key)" } else { "" }, if m.this_device { " (this device)" } else { "" });
+            }
+            if let Some(head) = hsp_sync::members::roster_head(&state) {
+                println!("ROSTER {head}   (for `join --roster` on a new device)");
             }
             Ok(true)
         }
@@ -499,8 +510,12 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         "join" => {
-            let devices = hsp_sync::members::join(&mut shell, &cfg)?;
-            println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
+            let devices = match (&roster, unchecked_roster) {
+                (Some(head), _) => hsp_sync::members::join_checked(&mut shell, &cfg, head)?,
+                (None, true) => hsp_sync::members::join(&mut shell, &cfg)?,
+                (None, false) => return Err("--roster HEAD is needed: the ROSTER line the enrolled device showed after `admit` (or `members` shows it). Without it this device would take whatever roster the node serves; --unchecked-roster does that, for a bench".into()),
+            };
+            println!("JOINED: this device holds the namespace key. The roster has {devices} devices{}", if roster.is_some() { ", and it is the one the enrolled device showed" } else { ". NOT CHECKED against an enrolled device: the node chose the roster" });
             Ok(true)
         }
         _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, carry-checkpoints, take-checkpoints, pull-snapshot, put-back, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),

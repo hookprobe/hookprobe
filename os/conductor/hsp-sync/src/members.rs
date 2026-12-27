@@ -786,8 +786,33 @@ pub fn recover(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, entropy
     Ok((roster.members().filter(|m| !m.1).count(), held.len()))
 }
 
+/// The roster this state last read, as the text an enrolled device shows for a new one to check against
+/// ([`join_checked`]): the number of entries, then the hash of the last. Nothing secret.
+pub fn roster_head(state: &Path) -> Option<String> {
+    known(state).map(|(len, head)| format!("{len}-{}", hex(&head)))
+}
+
 /// The new device takes its key: the number of devices on the roster it joined.
+///
+/// **Not checked on first contact:** a device that has seen no roster takes the one the node serves, if its
+/// chain is whole, is for this node and names this device. A node that makes up a roster of its own, adds
+/// the device and wraps a key it knows passes that, and the device would then seal its files under a key the
+/// node holds. [`join_checked`] closes it and is what the shell's `join` does unless told otherwise.
 pub fn join(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<usize, String> {
+    join_with(shell, cfg, None)
+}
+
+/// [`join`], and the node's roster must pass through `head`: what the enrolled device showed after `admit`
+/// ([`roster_head`]), carried to this device by the person and not by the node. A roster the node made up,
+/// or an older or other household's, does not pass, and nothing is taken from it. A roster that has grown
+/// since the head was shown does pass.
+pub fn join_checked(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, head: &str) -> Result<usize, String> {
+    let parsed = head.trim().split_once('-').and_then(|(len, h)| Some((len.parse::<u32>().ok().filter(|l| *l > 0)?, unhex32(h)?)));
+    let head = parsed.ok_or("--roster is the ROSTER line an enrolled device shows after `admit`: a number, a dash, 64 hex digits")?;
+    join_with(shell, cfg, Some(head)).map_err(|e| if e.contains("does not pass through") { "the node's roster is not the one the enrolled device showed: it does not pass through that head. The node serves another household's roster, an older one, or one it made up. Nothing was taken from it".to_string() } else { e })
+}
+
+fn join_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: Option<(u32, [u8; 32])>) -> Result<usize, String> {
     let me = device(cfg.state)?;
     if cfg.state.join("key").exists() {
         return Err("this state holds a namespace key already".into());
@@ -797,7 +822,11 @@ pub fn join(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<usize, String
     let mut client = Client::new(cfg.namespace);
     refresh(shell, &mut client, &mut index)?;
     let chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster for this namespace")?;
-    let roster = roster_of(cfg, &chain, known(cfg.state))?;
+    // What the person carried over goes first; a state that read a roster before is held to that one too.
+    let roster = roster_of(cfg, &chain, shown.or(known(cfg.state)))?;
+    if let (Some(_), Some(k)) = (shown, known(cfg.state)) {
+        roster_of(cfg, &chain, Some(k))?;
+    }
     if !roster.member(&me.public().sign) {
         return Err("this device is not on the roster: run `admit` for it on an enrolled device first".into());
     }
