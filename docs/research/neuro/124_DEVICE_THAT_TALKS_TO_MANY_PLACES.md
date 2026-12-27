@@ -77,3 +77,20 @@ Read on 2026-12-27, 20:17 UTC, with plan and tool at `b128726a5` (tool SHA-256
 **By the rule of §4 the test is: registered domain, 16 in 10 minutes, 28 in 1 hour, 48 in 24 hours.** Committed here before the set-aside
 part is read. The highest readings are the Amazon Echo's and, over 10 minutes, also the Belkin camera's. By address the August door bell and the Canary
 camera talk to most places, because their cloud changes addresses.
+
+## 7. Notes from the review, before the test
+
+The intel-data session repeated §6 with its own program and got the same readings; with sliding windows the registered domain gives
+10 / 15 / 25. It found no mistake in the tool. **No number changes.** Its points:
+
+1. **The paper does give names.** Table A2, "DNS domains observed": Honeygain 139, PacketStream 510. For PacketStream that is, computed, at least
+   12 names in a mean hour and at least 290 in a mean 24 hours. They look like full names, so there are fewer registered domains; how
+   many, the paper does not say. This corrects §4's last point.
+2. **Only the 24-hour window has real room.** The quieter service has 17 addresses and 12 names in a mean hour, below the limit of 28. A
+   relay like that would be seen after some hours, not in ten minutes.
+3. Nine unanswered attempts of 60 bytes to one address pass 500 bytes. So "unanswered attempts stay below that" holds for a few only. A
+   kernel version should count answered connections instead.
+4. **The limits come from one device.** Without the Amazon Echo the 24-hour limit would be 20, and the Echo, with 24, would raise the alert.
+   So a pass speaks for these 27 devices, not for a new kind of device. A smart TV may well be louder.
+5. The rule of §4 picks the quietest kind of place, not the one that shows a relay best: by registered domain all of `amazonaws.com` or
+   `cloudfront.net` is one place.
