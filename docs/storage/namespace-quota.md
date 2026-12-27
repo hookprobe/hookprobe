@@ -220,5 +220,12 @@ Tested: the engine against a model over 3,000 random histories with restarts
 through the event loop (`a_namespace_at_its_limit_is_refused_whatever_it_deletes_and_the_others_are_not`); the
 client (`a_namespace_limit_is_set_read_and_names_itself_in_the_refusal`). Not tested: on a device.
 
-Still open: the kernel's service gives the memory (HomePods); an owner command in `hsp-sync` and Mission
-Control to set a limit and show the numbers; the cap on speed below.
+The owner's command, since 2026-12-27, in the build-host shell: `hsp-sync usage` prints the namespace's two
+numbers, its limit and what is left; `hsp-sync limit --mb M` sets the limit (0: none; a megabyte is 256
+blocks). `limit` first reads the numbers and sets nothing on a node that does not count, so a limit is never
+set where it would not be enforced. A `push` asks for the room left before it sends a file: one whose bytes
+alone do not fit is skipped and nothing of it is sent; one the node then refuses is skipped and its upload
+given up, so it holds no room. What is stored stays readable (`the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised`, loopback).
+
+Still open: the kernel's service gives the memory (HomePods); the same command in Mission Control (waits for
+the operator); the cap on speed below.

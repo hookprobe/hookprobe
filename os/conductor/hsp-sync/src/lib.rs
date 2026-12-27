@@ -391,6 +391,44 @@ pub fn drop_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8) ->
     one(shell, "the snapshot is not deleted", &mut |msg| client.delete_snapshot(msg, number), &hsp_client::snapshot_gone)
 }
 
+/// What the node counts for this namespace, as [`usage`] reads it. Blocks are 4,096 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    /// The volume's size and everything in use on it, other namespaces and snapshots too.
+    pub volume: u64,
+    pub volume_used: u64,
+    /// The blocks this namespace's objects take now, and the blocks only snapshots still hold of what it
+    /// deleted or replaced. `None`: the node does not count (an older node or volume), and enforces no limit.
+    pub counted: Option<(u64, u64)>,
+    /// The namespace's limit (0: none).
+    pub limit: u64,
+}
+
+/// The node's numbers for this namespace. Any device that reads the namespace may ask.
+///
+/// - The numbers are the node's word: nothing here checks them against what this device stored.
+/// - The held number is right or too high. The node brings it down when it next walks the volume.
+/// - An upload not yet committed counts against the limit and is in neither number.
+pub fn usage(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Usage, String> {
+    let mut client = Client::new(cfg.namespace);
+    let s = one(shell, "the namespace's numbers are not read", &mut |msg| client.storage_status(msg), &hsp_client::status)?;
+    Ok(Usage { volume: s.blocks, volume_used: s.used, counted: s.mine, limit: s.limit })
+}
+
+/// The owner sets this namespace's limit to `blocks` (0: no limit). Returns the root generation that holds it.
+///
+/// - The node takes this from the volume's owner only.
+/// - A limit below what the namespace holds now deletes nothing: the node refuses every new write until the
+///   namespace is below it, and what snapshots hold stays counted until they are gone.
+/// - A node that does not count is refused here, so a limit is never set where it would not be enforced.
+pub fn set_limit(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, blocks: u64) -> Result<u64, String> {
+    if usage(shell, cfg)?.counted.is_none() {
+        return Err("the limit is not set: the node does not count this volume's namespaces, so it would enforce nothing".into());
+    }
+    let mut client = Client::new(cfg.namespace);
+    one(shell, "the limit is not set", &mut |msg| client.set_quota(msg, blocks), &hsp_client::quota_set)
+}
+
 /// What [`restore`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Restored {
@@ -747,6 +785,18 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             done.skipped.push((name, "more chunks than an object has: take larger chunks".into()));
             continue;
         };
+        // Under a limit, a file whose bytes alone are more than the room left is not sent: the node would take
+        // it up to the limit and then refuse it. An upload taken up again has its room already. The node's
+        // refusal stays the rule; this only saves the sending, and a node that does not answer it is not asked.
+        if again_from.is_none() {
+            if let Ok(Usage { counted: Some((live, held)), limit, .. }) = usage(shell, cfg) {
+                let (need, room) = (len.div_ceil(BLOCK as u64), limit.saturating_sub(live.saturating_add(held)));
+                if limit > 0 && need > room {
+                    done.skipped.push((name, format!("not sent: the namespace is at its limit. The file needs {need} blocks of 4 KiB and {room} of {limit} are left, counting what snapshots still hold of what was deleted")));
+                    continue;
+                }
+            }
+        }
         let place = Place { namespace: cfg.namespace, object, generation: base + 1 };
         let plain = manifest_of(&name, len);
         let (result, root, resumed) = loop {
