@@ -62,6 +62,17 @@ class ReleaseCheck(unittest.TestCase):
         _, problems = rc.check(d)
         self.assertTrue(any("hboot" in p and "pinned" in p for p in problems))
 
+    def test_brand_sources_name_this_release(self):
+        d = self.tree()
+        write(d, "brand/rules.json", json.dumps({"terms": [{"canonical": 'HookProbe OS v0.0-26 "Zamolxis"'}]}))
+        write(d, "brand/templates/one-pager.html", "<p>HookProbe OS v0.0-26 &quot;Zamolxis&quot;</p>")
+        self.assertEqual(rc.check(d)[1], [])
+        write(d, "brand/rules.json", json.dumps({"terms": [{"canonical": 'HookProbe OS v0.0-25 "Burebista"'}]}))
+        write(d, "brand/templates/sticker-sheet.html", "<p>still running v0.0-25</p>")
+        _, problems = rc.check(d)
+        self.assertEqual(len(problems), 3, problems)
+        self.assertTrue(all("brand/" in p for p in problems))
+
     def test_missing_release_note_fails(self):
         _, problems = rc.check(self.tree(note=False))
         self.assertTrue(any("release note missing" in p for p in problems))
