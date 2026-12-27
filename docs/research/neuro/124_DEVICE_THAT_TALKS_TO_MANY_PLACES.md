@@ -61,3 +61,19 @@ places in a day. Devices of this kind talk to a few." It would not say "proxy" o
 
 **What it cannot see:** a relay for few customers; one that sends everything through one tunnel to its operator (then only one place is seen);
 a relay on a computer or phone. A smart TV with many apps and adverts may be louder than the devices measured here; there is none in the set.
+
+## 6. Development count and the numbers for the test
+
+Read on 2026-12-27, 20:17 UTC, with plan and tool at `b128726a5` (tool SHA-256
+`00cbaac7678c87e5b911bac93b28f24d834e862dcacaefab8394f97b58d964f7`). 27 devices, 798.0 device-days.
+
+| Place counted by | Highest reading: 10 min | 1 hour | 24 hours | Limits (twice, at least 10) |
+|---|---|---|---|---|
+| address | 31 | 56 | 122 | 62 / dropped / dropped |
+| /24 network | 19 | 22 | 57 | 38 / 44 / dropped |
+| full name | 15 | 20 | 29 | 30 / 40 / 58 |
+| **registered domain** | **8** | **14** | **24** | **16 / 28 / 48** |
+
+**By the rule of §4 the test is: registered domain, 16 in 10 minutes, 28 in 1 hour, 48 in 24 hours.** Committed here before the set-aside
+part is read. The highest readings are the Amazon Echo's and, over 10 minutes, also the Belkin camera's. By address the August door bell and the Canary
+camera talk to most places, because their cloud changes addresses.
