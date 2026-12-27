@@ -47,6 +47,10 @@ name = "elrs-detector"
 version = "0.0.26"
 
 [[package]]
+name = "emitter-position"
+version = "0.0.26"
+
+[[package]]
 name = "evidence-time"
 version = "0.0.26"
 dependencies = [
