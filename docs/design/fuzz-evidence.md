@@ -142,5 +142,17 @@ sensor_ingest:  Done 41426035 runs in 301 second(s)   0 crashes
 sensor_detect:  Done 23915657 runs in 301 second(s)   0 crashes
 ```
 
-None of the three versions of 2026-12-27 has run in CI: the fuzz job starts on changes under `tools/fuzz/` and the
+Last on 2026-12-27 the layout gained a sixth kind of observation, a span that stays on air, and the eighth target's
+check what must hold of a span the path passes on and of the two rules for what stays on air: a span passed on is
+the one its record states, a rule fires only on the span just passed on and only past the node's own thresholds,
+and every span record is passed on or counted as late, never both and never neither. The sixth and the eighth
+target got one seed more each. Both were run by hand again on the same development machine, 300 s each, **without
+the address sanitizer**:
+
+```
+sensor_ingest:  Done 37193596 runs in 301 second(s)   0 crashes
+sensor_detect:  Done 37958496 runs in 301 second(s)   0 crashes
+```
+
+None of the four versions of 2026-12-27 has run in CI: the fuzz job starts on changes under `tools/fuzz/` and the
 kernel, and these changes touched neither.

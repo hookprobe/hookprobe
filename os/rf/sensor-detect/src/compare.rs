@@ -388,7 +388,9 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             }
             Event::Window(w) => self.window(sensor, w, &mut sink),
             Event::Dropped(d) => self.dropped(sensor, d),
-            Event::Broadcast(_) | Event::Band(_) | Event::Floor(_) => {}
+            // What stays on air is not compared between sensors here: only the rules
+            // that fire on a window of bursts are.
+            Event::Broadcast(_) | Event::Band(_) | Event::Floor(_) | Event::Span(_) | Event::Steady(_) | Event::Periodic(_) => {}
         }
     }
 

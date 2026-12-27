@@ -73,7 +73,8 @@ without; with four records of rate, thirty waiting bursts all leave where one bu
 record leaves two; what ends a list (another kind of observation, another gain, unit,
 uncertainty or clock state, a width the list cannot state, a burst that began earlier, a
 stretch too long); a reading of a band's noise floor goes out as it was handed over, in a
-record of its own; and the longest list is exactly the size limit. What lists do to
+record of its own, and so does a span that stays on air, with its time on air, its starts
+and its period, while one the layout cannot state is refused when it is handed over; and the longest list is exactly the size limit. What lists do to
 detection is measured in [`sensor-detect`](../sensor-detect/README.md): the link there
 needs 17 records a second instead of 260.
 

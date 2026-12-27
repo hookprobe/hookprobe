@@ -101,7 +101,9 @@ use spectrum_ingest::{classify_window_wide, Rules};
 pub use evidence_time::{Source, Stamp, UNBOUNDED};
 pub use rf_evidence::RfEvidence;
 pub use sensor_ingest::Unit;
-pub use spectrum_ingest::{Burst, Detection, WindowRef};
+pub use spectrum_ingest::{Burst, Detection, PeriodicDetection, SteadyDetection, WindowRef};
+
+pub mod on_air;
 
 pub use sensor_ingest::{PROTOCOL_DJI_DRONEID, PROTOCOL_REMOTE_ID};
 
@@ -126,6 +128,11 @@ pub struct Config {
     /// A burst more than this many times as wide as the middle one of its group is set
     /// aside before the group goes to the rules; 0: none is.
     pub width_outlier: u8,
+    /// The two rules for what stays on air, applied to the spans the unit measured: the
+    /// node's thresholds, whatever the unit's are. Its frame period is the unit's, and
+    /// is how near to the end of one window the next must begin to be the next. The
+    /// geometry of the unit's spectra is not read.
+    pub steady: steady_detector::Config,
     /// Pass on what a broadcast claimed about a person or one aircraft: identifiers, and
     /// the operator's and the take-off positions. Off unless the site has a legal basis
     /// for it; the aircraft's own position is passed on either way.
@@ -146,6 +153,7 @@ impl Config {
             elrs: elrs_detector::Config::default(),
             hopper: hop_detector::Config::default(),
             width_outlier: spectrum_ingest::DEFAULT_WIDTH_OUTLIER,
+            steady: steady_detector::Config::new(0, 1, if measured_within_us == 0 { 1 } else { measured_within_us }),
             keep_identifying: false,
         }
     }
@@ -283,6 +291,48 @@ pub struct Floor {
     pub stamp: Stamp,
 }
 
+/// One occupied span of a band over one window, as the unit measured it, passed on with
+/// its time. Steady or not: a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnAir {
+    pub boot: u32,
+    /// Centre, width, level over the floor, share of the window on air, starts and
+    /// period, on the unit's monotonic clock. Its count of windows is this path's: the
+    /// windows in a row it was handed, which a record that never came cuts short.
+    pub span: steady_detector::Span,
+    /// The window it was measured over, microseconds, from the stamp's moment.
+    pub window_us: u32,
+    /// Its mean level.
+    pub level_cdb: i16,
+    pub unit: Unit,
+    pub gain: u8,
+    pub uncertainty_cdb: u16,
+    /// Whether it is followed from window to window, and so can come to a rule.
+    pub followed: bool,
+    /// The window's start in common time.
+    pub stamp: Stamp,
+}
+
+/// The steady-emitter rule fired on spans the unit measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaysOnAir {
+    pub boot: u32,
+    /// What the rule found and its evidence record, as the pipeline that reads spectra
+    /// reports them. Times are on the unit's monotonic clock of that boot.
+    pub detection: SteadyDetection,
+    /// The start of the window it fired on, in common time.
+    pub stamp: Stamp,
+}
+
+/// The periodic-emitter rule fired on spans the unit measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepsAPeriod {
+    pub boot: u32,
+    pub detection: PeriodicDetection,
+    /// The start of the window it fired on, in common time.
+    pub stamp: Stamp,
+}
+
 /// What the path reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)] // a value handed to a sink once, never stored here
@@ -293,6 +343,13 @@ pub enum Event {
     Broadcast(Broadcast),
     Band(Band),
     Floor(Floor),
+    /// A span of a band that was occupied over a window. Sent before a rule that fires
+    /// on it.
+    Span(OnAir),
+    /// Something has stayed on air, window after window.
+    Steady(StaysOnAir),
+    /// Something has switched on and off at one period, window after window.
+    Periodic(KeepsAPeriod),
     /// The unit dropped observations. Sent before anything else its heartbeat completes.
     Dropped(Dropped),
 }
@@ -316,6 +373,16 @@ pub struct Stats {
     pub aggregates: u64,
     /// Noise-floor readings passed on.
     pub floors: u64,
+    /// Spans passed on.
+    pub spans: u64,
+    /// Spans that arrived for a window before one already taken: counted, not passed on.
+    pub late_spans: u64,
+    /// Spans passed on that could not be followed: every place held a current span.
+    pub unfollowed_spans: u64,
+    /// Times the steady-emitter rule fired.
+    pub steady: u64,
+    /// Times the periodic-emitter rule fired.
+    pub periodic: u64,
     /// Records that named another sensor: the caller's mistake, since the table refuses
     /// them for the slot they came through.
     pub other_sensor: u64,
@@ -373,13 +440,16 @@ pub struct Path<const M: usize> {
     drops_from_us: u64,
     /// The stretch the unit has said it dropped observations in, reports joined.
     short: Option<(u64, u64)>,
+    /// The spans the unit measured, followed from window to window.
+    on_air: steady_detector::Follower<{ spectrum_ingest::STEADY_TRACKS }>,
     stats: Stats,
 }
 
 impl<const M: usize> Path<M> {
     /// `None` if a window would hold no burst or more than the sorter examines
     /// ([`burst_sorter::MAX_BURSTS`]), if the window length is zero, or if the drift is
-    /// above [`evidence_time::MAX_DRIFT_PPM`].
+    /// above [`evidence_time::MAX_DRIFT_PPM`], or if a [`steady_detector::Follower`]
+    /// refuses the settings for what stays on air.
     pub fn new(cfg: Config) -> Option<Self> {
         if M == 0 || M > burst_sorter::MAX_BURSTS || cfg.window_us == 0 || cfg.drift_ppm > evidence_time::MAX_DRIFT_PPM {
             return None;
@@ -400,6 +470,7 @@ impl<const M: usize> Path<M> {
             newest_observation: None,
             drops_from_us: 0,
             short: None,
+            on_air: steady_detector::Follower::new(cfg.steady).ok()?,
             stats: Stats::default(),
         })
     }
@@ -438,6 +509,8 @@ impl<const M: usize> Path<M> {
             self.closed_until_us = 0;
             (self.gap_pending, self.gap_open) = (0, 0);
             (self.stated_dropped, self.newest_observation, self.drops_from_us, self.short) = (0, None, 0, None);
+            // a span of the boot before is on another clock
+            self.on_air.reset();
         }
         self.numbered(header.seq);
         match accepted.record.body {
@@ -554,6 +627,48 @@ impl<const M: usize> Path<M> {
                 let evidence = if self.cfg.keep_identifying { evidence } else { evidence.minimised() };
                 self.stats.broadcasts += 1;
                 sink(Event::Broadcast(Broadcast { boot, evidence, stamp, centre_khz: o.centre_khz }));
+            }
+            Detail::Span { .. } => {
+                let Some(span) = on_air::span_of(header.time.mono_us, o) else { return };
+                let stamp = self.stamp(known_of(header.time), header.time.mono_us);
+                let provenance = self.provenance(&stamp);
+                let (mut seen, mut fired) = (None, None);
+                let taken = self.on_air.span(span, o.window_us, |e| match e {
+                    steady_detector::Event::Span(s) => seen = Some(s),
+                    steady_detector::Event::Window(_) => {}
+                    rule => fired = Some(rule),
+                });
+                let Some(span) = seen else {
+                    self.stats.late_spans += 1;
+                    return;
+                };
+                let followed = taken != steady_detector::Taken::NoRoom;
+                self.stats.spans += 1;
+                self.stats.unfollowed_spans += u64::from(!followed);
+                sink(Event::Span(OnAir {
+                    boot,
+                    span,
+                    window_us: o.window_us,
+                    level_cdb: o.value_cdb,
+                    unit: o.unit,
+                    gain: o.gain,
+                    uncertainty_cdb: o.uncertainty_cdb,
+                    followed,
+                    stamp,
+                }));
+                match fired {
+                    Some(steady_detector::Event::Detection(found)) => {
+                        self.stats.steady += 1;
+                        let detection = SteadyDetection { found, evidence: rf_evidence::from_steady(&found, provenance) };
+                        sink(Event::Steady(StaysOnAir { boot, detection, stamp }));
+                    }
+                    Some(steady_detector::Event::Periodic(found)) => {
+                        self.stats.periodic += 1;
+                        let detection = PeriodicDetection { found, evidence: rf_evidence::from_periodic(&found, provenance) };
+                        sink(Event::Periodic(KeepsAPeriod { boot, detection, stamp }));
+                    }
+                    _ => {}
+                }
             }
             Detail::Floor { covered_pm } => {
                 self.stats.floors += 1;
