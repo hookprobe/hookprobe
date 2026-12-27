@@ -70,6 +70,13 @@ Figures are second-hand (search summaries of maker and distributor pages on 2026
 | Microchip PolarFire SoC (250T) | 250,000 | 4 × 12.7 Gbit/s | Five RISC-V cores | No |
 | AMD Zynq UltraScale+ | Not checked | Yes | 64-bit Arm | No |
 
+Checked on 2026-12-27 at the maker's reference-design pages (datasheets still not opened): AD9361 70 MHz to
+6.0 GHz, 200 kHz to 56 MHz, two receive and two transmit channels; AD9364 the same with one of each; AD9363
+325 MHz to 3.8 GHz and 20 MHz, which would lose the 5.8 GHz band. The ADRV9008-1 row is still second-hand: its
+maker's site could not be reached. The Zynq UltraScale+ family's application cores are 64-bit Cortex-A53; the
+older Zynq-7000 family's are 32-bit Cortex-A9, a different architecture from heqk's. Aligning two chips of the
+AD9361 family aligns their sample clocks, not the phase of their radio oscillators.
+
 Two architectures go to the bench: **A**, an LVDS receiver with an open-toolchain FPGA; **B**, the ADRV9008-1 with
 a larger FPGA that has hard processor cores.
 
@@ -148,7 +155,7 @@ transmit-capable evaluation board.
 
 | Decision | Owner |
 |---|---|
-| Which bands must be covered | Use-case matrix; not yet written |
+| Which bands must be covered | Drafted 2026-12-27 for the owner's review: [`PERIMETER_USE_CASE_MATRIX.md`](../roadmap/PERIMETER_USE_CASE_MATRIX.md) section 4. Nothing in its first tier lies outside 70 MHz to 6 GHz |
 | Whether a transceiver chip with its transmit side unconnected counts as receive-only by design | Counsel |
 | ~~Purpose of slot J2 on the HookProbe board~~ | **Decided 2026-12-24 (DEC-03): AI acceleration; RF uses its own path** |
 | Which processor runs the unit's firmware | Operator; see [`RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md`](RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md) |

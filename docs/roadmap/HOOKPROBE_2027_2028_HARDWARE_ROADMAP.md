@@ -27,6 +27,10 @@ Quarter labels follow the owner's 2028 plan and are targets to be confirmed.
 | 4. Fieldable prototype | Q4 2027 | H3 | RF Scout prototype: enclosure, PoE, signed firmware and bitstream with recovery, tamper and health records | Power-loss and corrupted-update drills pass; no unexplained record loss; emissions scan shows no intentional transmission from the sensing unit |
 | 5. Pilot and compliance | 2028 | H4, H5 | Controlled pilot at consenting sites with lawful test emitters; RED and EMC assessment for the unit; CRA documentation | Detection quality measured on labelled data; conformity route documented; release decision |
 
+The band list and use-case matrix that phase 0 asks for now exist as a draft for review,
+[`PERIMETER_USE_CASE_MATRIX.md`](PERIMETER_USE_CASE_MATRIX.md) (2026-12-27): vehicle, home, boat and airfield,
+with each row screened for privacy. Counsel's sign-off, the other half of the exit criterion, is unchanged.
+
 The Cyber Resilience Act applies generally from 11 December 2027 (per the owner's research baseline, not
 re-checked here); `docs/compliance/cra-matrix.md` currently states that no row is compliant.
 
