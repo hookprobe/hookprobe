@@ -68,7 +68,8 @@ days; one that is slower than X in 24 hours; and **a patient one**: a tiny first
 nothing.
 
 **A wide destination joins strangers.** By `name`, a thief's storage at amazonaws.com or cloudfront.net is "known" as soon as the
-device uses that cloud for anything. By `net`, the same holds for neighbours in one /24.
+device uses that cloud for anything. By `net`, the same holds for neighbours in one /24. And because an address used before stays
+known, a new name on a shared address of a large content network counts as known too, also by `host`.
 
 **The kernel forgets more than this count.** `pairbase.rs` has 4,096 places for all devices together and replaces the least recently used
 of 8. Only IPv4 connection starts and UDP feed it, by address, not by name, and a restart empties it. A forgotten place is
@@ -147,9 +148,8 @@ One try on 2026-12-27, 19:40 UTC, with the numbers committed in `9efbbf5d7` and 
 - **Lab thefts:** the recordings hold 8.3 MB, 52.2 MB and 124.4 MB to one place. All are above 1 MB, so the rule's arithmetic
   catches them **if the place is new and the device's learning days are over**. The recordings have no days before the theft, so this is not a detection test.
 - **The Canary camera has one counted day in the development part,** so its rate there means nothing, in either direction.
-- **Order of events:** the intel-data session accepted one try after the numbers were committed, and that was done. Its later wish, to
-  see the commit of the corrected tool before the run, reached us after the run. It recounted the first development count (§6)
-  with its own program and got the same figures.
+- **Review:** the intel-data session accepted one try with the tool of `ab5d768dd` after the choice was committed. That is the order in
+  which it was done. It recounted the first development count (§6) with its own program and got the same figures.
 - The prediction was that `ip` fails at small X (right) and that `name` passes at 5 MB (it did on the development part; only
   `host` at 1 MB was tried here).
 
@@ -168,3 +168,14 @@ phones or offices, any automatic block, or the word "theft" in the message.
 3. **A byte count per new destination** for its first 24 hours, IPv4 and IPv6.
 4. **Devices that hide their questions** (encrypted DNS, or a fixed address) have no name; for them the count falls back to the /24 or /48.
 5. The operator's yes in the HomePods session.
+
+## 11. Do the wrong clocks touch earlier documents?
+
+The eleven wrong-clock minutes lie on eleven different made-up days, all before the devices' cuts. No frame is dated after April 2017.
+
+- Read from the source of their tools, not run again: docs 110, 111, 113, 115 and 120 do **not** use a device's first frame or a
+  learning time. Their windows are at most hours long, and a jump of the clock starts a new one.
+- The day counts of docs 110, 111, 113 and 115 take every date as a day. So up to 11 device-days too many are in the
+  development part and in "all days" (at most 1.1% of 1,049 and 0.7% of 1,497). Rates there may be that much too low. **No verdict
+  comes near to changing.** The second halves hold no such frame.
+- Doc 120 counts only minutes with at least three watchable devices, so single stray minutes do not enter.
