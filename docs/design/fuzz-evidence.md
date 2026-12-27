@@ -110,4 +110,15 @@ machine, 300 s from its seven seeds, **without the address sanitizer**:
 sensor_detect:  Done 41192179 runs in 301 second(s)   0 crashes
 ```
 
-It has not run in CI yet.
+CI then ran it as `tools/fuzz/run.sh` does, 60 s with the address sanitizer (Actions run 52002285996, 2026-12-26,
+`FUZZ: PASS`): 1610361 runs, no crash.
+
+On 2026-12-27 the target's check gained what must hold for records that did not arrive (record numbers passed
+over, and a unit's count of dropped observations) and an eighth seed. Run by hand again on the same development
+machine, 300 s, **without the address sanitizer**:
+
+```
+sensor_detect:  Done 53485479 runs in 301 second(s)   0 crashes
+```
+
+That version of the check has not run in CI yet.

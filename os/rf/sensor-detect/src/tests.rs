@@ -504,3 +504,215 @@ fn whatever_arrives_every_burst_is_in_one_window_or_late_and_windows_never_overl
     // the run is fixed by its seed: these are what it holds
     assert_eq!((offered, s.bursts, s.windows, s.late, s.restarts, s.detections), (187_939, 160_807, 8_827, 27_132, 1_925, 4_747));
 }
+
+// ---- what did not arrive
+
+/// The same record under another number.
+fn number<'a>(seq: u64, mut a: Accepted<'a>) -> Accepted<'a> {
+    a.record.header.seq = seq;
+    a
+}
+
+fn beat(boot: u32, seq: u64, mono_us: u64, dropped: u32, buffered: u16) -> Accepted<'static> {
+    number(seq, taken(boot, set(mono_us), Body::Heartbeat(Heartbeat { dropped, buffered })))
+}
+
+fn drops(events: &[Event]) -> Vec<Dropped> {
+    events.iter().filter_map(|e| if let Event::Dropped(d) = e { Some(*d) } else { None }).collect()
+}
+
+#[test]
+fn a_record_number_passed_over_is_set_against_the_windows_either_side() {
+    // 198 packets over two windows; three numbers are passed over inside the first
+    // window, and two between the last burst of the first and the first of the second
+    let link = hopper(3, 198, 8_000);
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    for (i, &(t, khz)) in link.iter().enumerate() {
+        let seq = i as u64 + if i >= 50 { 3 } else { 0 } + if t >= WINDOW { 2 } else { 0 };
+        p.on_accepted(&number(seq, burst(1, set(t), khz)), |e| out.push(e));
+    }
+    p.finish(|e| out.push(e));
+    let wins = summaries(&out);
+    assert_eq!(wins.iter().map(|w| (w.bursts, w.gaps)).collect::<Vec<_>>(), [
+        (98, Gaps { records_missing: 5, unit_dropped: false }),
+        (100, Gaps { records_missing: 2, unit_dropped: false }),
+    ]);
+    // every firing says what its window says, and the rule's own account is what it
+    // would be with nothing missing: the count stands beside it
+    let fires = fired(&out);
+    assert_eq!(fires.len(), 2);
+    assert!(fires.iter().zip(&wins).all(|(f, w)| f.gaps == w.gaps && f.gaps.any() && f.detection.group.interval_us == 4_000));
+    assert_eq!((p.stats().missing, p.stats().short_windows), (5, 2));
+
+    // with every number there, nothing is said to be missing
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    for (i, &(t, khz)) in link.iter().enumerate() {
+        p.on_accepted(&number(i as u64, burst(1, set(t), khz)), |e| out.push(e));
+    }
+    p.finish(|e| out.push(e));
+    assert!(summaries(&out).iter().all(|w| !w.gaps.any()) && fired(&out).iter().all(|f| !f.gaps.any()));
+    assert_eq!((p.stats().missing, p.stats().short_windows), (0, 0));
+}
+
+#[test]
+fn a_late_record_takes_its_number_back() {
+    let link = hopper(4, 120, 8_000);
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    // numbers 10, 11 and 12 are passed over
+    for (i, &(t, khz)) in link.iter().enumerate().take(40) {
+        let seq = i as u64 + if i >= 10 { 3 } else { 0 };
+        p.on_accepted(&number(seq, burst(1, set(t), khz)), |e| out.push(e));
+    }
+    assert_eq!(p.stats().missing, 3);
+    // 11 arrives late, a heartbeat: it was no burst, and it is no longer missing
+    p.on_accepted(&beat(1, 11, 100_000, 0, 5), |e| out.push(e));
+    assert_eq!(p.stats().missing, 2);
+    p.finish(|e| out.push(e));
+    assert_eq!(summaries(&out)[0].gaps.records_missing, 2);
+
+    // 12 arrives after its window ended: the window's account stands, the count goes down
+    p.on_accepted(&beat(1, 12, 100_000, 0, 5), |e| out.push(e));
+    assert_eq!((p.stats().missing, summaries(&out).len()), (1, 1));
+    // Number 10 is still missing, and was the ended window's: it is not set against the
+    // next one. (Numbers 43 to 99 were never given to this path, so that one misses 57.)
+    for (i, &(t, khz)) in link.iter().enumerate().skip(100) {
+        p.on_accepted(&number(i as u64, burst(1, set(t), khz)), |e| out.push(e));
+    }
+    p.finish(|e| out.push(e));
+    assert_eq!(summaries(&out)[1].gaps.records_missing, 57);
+    assert_eq!(p.stats().missing, 1 + 57);
+}
+
+#[test]
+fn the_count_of_missing_records_starts_at_the_first_record_seen_and_at_zero_in_a_new_boot() {
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    // the path is set up while the unit is at record 1,000: nothing before it is missing
+    p.on_accepted(&number(1_000, burst(1, set(10_000), 868_000)), |e| out.push(e));
+    assert_eq!(p.stats().missing, 0);
+    p.on_accepted(&number(1_002, burst(1, set(12_000), 869_000)), |e| out.push(e));
+    assert_eq!(p.stats().missing, 1);
+    p.on_accepted(&number(990, burst(1, set(11_000), 868_500)), |e| out.push(e));
+    assert_eq!(p.stats().missing, 1, "a record from before the count began fills nothing");
+    // two more are passed over, found on a heartbeat: no burst follows it in this boot
+    p.on_accepted(&beat(1, 1_005, 20_000, 0, 3), |e| out.push(e));
+    assert_eq!(p.stats().missing, 3);
+
+    // the unit restarts, and the first record of the new boot to arrive is its fifth
+    p.on_accepted(&number(4, burst(2, set(5_000), 868_000)), |e| out.push(e));
+    assert_eq!(p.stats().missing, 3 + 4);
+    p.finish(|e| out.push(e));
+    let wins = summaries(&out);
+    assert_eq!(wins.iter().map(|w| (w.boot, w.gaps.records_missing)).collect::<Vec<_>>(), [(1, 3), (2, 4)], "what the old boot missed is not the new boot's");
+}
+
+#[test]
+fn a_heartbeat_that_counts_dropped_observations_names_the_stretch_they_were_made_in() {
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    let mut seq = 0u64;
+    let mut send = |p: &mut Path<256>, out: &mut Vec<Event>, a: Accepted<'static>| {
+        p.on_accepted(&number(seq, a), |e| out.push(e));
+        seq += 1;
+    };
+    // the unit is behind: at 1.0 s it is sending what it observed at 0.7 s
+    send(&mut p, &mut out, burst(1, set(700_000), 868_000));
+    send(&mut p, &mut out, heartbeat(1, 1_000_000, 40));
+    assert!(drops(&out).is_empty(), "a count of zero is nothing to report");
+    send(&mut p, &mut out, burst(1, set(1_650_000), 868_500));
+    // at 2.0 s its count is 7: what it dropped since 1.0 s it had observed after 0.7 s
+    send(&mut p, &mut out, taken(1, set(2_000_000), Body::Heartbeat(Heartbeat { dropped: 7, buffered: 64 })));
+    let first = drops(&out)[0];
+    assert_eq!((first.boot, first.from_us, first.until_us, first.observations), (1, 700_000, 2_000_000, 7));
+    assert_eq!((first.stamp.wall_us, first.stamp.uncertainty_us), (Some(WALL + 2_000_000), 4_000 + 64));
+
+    // the same count again is nothing new
+    send(&mut p, &mut out, taken(1, set(3_000_000), Body::Heartbeat(Heartbeat { dropped: 7, buffered: 10 })));
+    assert_eq!(drops(&out).len(), 1);
+    send(&mut p, &mut out, burst(1, set(3_400_000), 869_000));
+    // three more by 4.0 s: observed after 1.65 s, the newest sent before the heartbeat at 3.0 s
+    send(&mut p, &mut out, taken(1, set(4_000_000), Body::Heartbeat(Heartbeat { dropped: 10, buffered: 64 })));
+    let second = drops(&out)[1];
+    assert_eq!((second.from_us, second.until_us, second.observations), (1_650_000, 4_000_000, 3));
+    assert_eq!(p.stats().unit_dropped, 10);
+
+    // which windows a report may have cost
+    let window = |start_us: u64| WindowRef { seq: 0, start_us, length_us: WINDOW as u32 };
+    assert!(!first.covers(1, &window(0)) && first.covers(1, &window(400_000)) && first.covers(1, &window(2_000_000)));
+    assert!(!first.covers(1, &window(2_400_000)) && !first.covers(2, &window(800_000)), "after the stretch, and another boot's clock");
+
+    // The link swaps two records: an observation made at 4.9 s arrives before the
+    // heartbeat of 4.5 s that was sent before it. It was not sent before that heartbeat,
+    // so it does not narrow the stretch of what was dropped after it.
+    p.on_accepted(&number(8, burst(1, set(4_900_000), 869_500)), |e| out.push(e));
+    p.on_accepted(&beat(1, 7, 4_500_000, 10, 64), |e| out.push(e));
+    p.on_accepted(&beat(1, 9, 5_500_000, 12, 64), |e| out.push(e));
+    let third = drops(&out)[2];
+    assert_eq!((third.from_us, third.until_us, third.observations), (3_400_000, 5_500_000, 2));
+
+    // an older heartbeat that arrives late says less than is known, and changes nothing
+    p.on_accepted(&beat(1, 1, 1_000_000, 0, 40), |e| out.push(e));
+    assert_eq!((drops(&out).len(), p.stats().unit_dropped), (3, 12));
+}
+
+#[test]
+fn the_first_heartbeat_of_a_boot_counts_from_zero_and_from_the_boots_start() {
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    p.on_accepted(&beat(1, 0, 900_000, 4, 64), |e| out.push(e));
+    p.on_accepted(&beat(1, 1, 1_900_000, 9, 64), |e| out.push(e));
+    // the unit restarts: its count is its own, and lower
+    p.on_accepted(&beat(2, 0, 300_000, 2, 64), |e| out.push(e));
+    let got: Vec<_> = drops(&out).iter().map(|d| (d.boot, d.from_us, d.until_us, d.observations)).collect();
+    assert_eq!(got, [(1, 0, 900_000, 4), (1, 0, 1_900_000, 5), (2, 0, 300_000, 2)], "no observation was sent, so nothing narrows the stretch");
+    assert_eq!(p.stats().unit_dropped, 11);
+}
+
+#[test]
+fn a_window_that_ends_after_the_units_report_says_so_itself() {
+    let link = hopper(5, 398, 1_208_000);
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    let mut seq = 0u64;
+    // the unit is a second behind: while the node is still taking the bursts of 1.2 s,
+    // a heartbeat made at 2.0 s says five observations were dropped
+    for &(t, khz) in &link[..50] {
+        p.on_accepted(&number(seq, burst(1, set(t), khz)), |e| out.push(e));
+        seq += 1;
+    }
+    p.on_accepted(&beat(1, seq, 2_000_000, 5, 64), |e| out.push(e));
+    seq += 1;
+    for &(t, khz) in &link[50..] {
+        p.on_accepted(&number(seq, burst(1, set(t), khz)), |e| out.push(e));
+        seq += 1;
+    }
+    p.finish(|e| out.push(e));
+    let report = drops(&out)[0];
+    assert_eq!((report.from_us, report.until_us), (0, 2_000_000));
+    let wins = summaries(&out);
+    // windows from 1.2 s to 2.8 s; those that begin by 2.0 s overlap the stretch
+    assert_eq!(
+        wins.iter().map(|w| (w.window.start_us, w.gaps.unit_dropped)).collect::<Vec<_>>(),
+        [(1_200_000, true), (1_600_000, true), (2_000_000, true), (2_400_000, false)]
+    );
+    assert!(wins.iter().all(|w| w.gaps.unit_dropped == report.covers(1, &w.window) && w.gaps.records_missing == 0));
+    assert!(fired(&out).iter().zip(&wins).all(|(f, w)| f.gaps == w.gaps));
+    assert_eq!(p.stats().short_windows, 3);
+
+    // a window that had ended before the report came does not say so: the report does
+    let mut p = path::<256>();
+    let mut out = Vec::new();
+    for (i, &(t, khz)) in link.iter().enumerate() {
+        p.on_accepted(&number(i as u64, burst(1, set(t), khz)), |e| out.push(e));
+    }
+    p.on_accepted(&beat(1, 398, 3_300_000, 5, 0), |e| out.push(e));
+    let report = drops(&out)[0];
+    let wins = summaries(&out);
+    assert!(wins.iter().all(|w| report.covers(1, &w.window)));
+    // (the heartbeat also ended the last window, which therefore knew)
+    assert_eq!(wins.iter().map(|w| w.gaps.any()).collect::<Vec<_>>(), [false, false, false, true]);
+}
+
