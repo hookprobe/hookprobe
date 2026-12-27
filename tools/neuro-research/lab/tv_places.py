@@ -6,6 +6,7 @@ Usage: tv_places.py peek <file.parquet>                     how sizes and DNS an
        tv_places.py read HEADER <file.parquet>... <out dir> packets -> small counts per TV; HEADER bytes are taken off each packet
        tv_places.py dev <out dir>                           questions A and B on the development files, and B's limit
        tv_places.py test <out dir> host=N|ip=N|none         one run on the set-aside files, A and B together
+       tv_places.py missing HEADER <file.parquet>...        only the missing-names rule; prints no count of places, stores nothing
        tv_places.py --selftest"""
 import collections, glob, ipaddress, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,8 +51,9 @@ def once(path):
         yield u.select(COLS)
 
 
-def read(path, header):
-    """The TV is the hardware address that sends most bytes from a home IPv4 address to outside. Nothing else is counted."""
+def read(path, header, join=False):
+    """The TV is the hardware address that sends most bytes from a home IPv4 address to outside. Nothing else is counted, except with
+    `join`: another sender with 5% of the bytes or more that never sends in the same hour is the same TV on its other network port."""
     import pyarrow as pa, pyarrow.compute as pc
     parts, dns = [], []; rows = 0
     for t in once(path):
@@ -67,19 +69,36 @@ def read(path, header):
     for mac, s, d, m, n in L:
         if s in home and ips.get(d): sent[mac] += n
     mac, top = sent.most_common(1)[0]; total = sum(sent.values()); vol, mins, ans, nx, c = collections.Counter(), set(), set(), [], collections.Counter()
+    same = {mac}; hrs = collections.defaultdict(set)
+    for x, s, d, m, n in L: hrs[x].add(m // 60)
+    if join: same |= {x for x, n in sent.items() if n >= 0.05 * total and not hrs[x] & hrs[mac]}
     for x, s, d, m, n in L:
-        if x != mac: continue
+        if x not in same: continue
         mins.add(m)
         if ips.get(d): vol[ips[d], m] += n
     for D in dns:
         for t, x, rc, q, a in zip(*(D[k].to_pylist() for k in D.column_names)):
-            if x != mac or not q: continue
+            if x not in same or not q: continue
             q = re.split(r"[,;|]", q)[0].lower().rstrip("."); rc = str(rc).split(".")[0].strip(); c["answers"] += 1
             if rc in ("3", "NXDOMAIN"): nx.append([t, q]); c["code 3"] += 1
             k = addresses(a); c["with an address"] += bool(k)
             for y in k: ans.add((int(t // 60), y, q))
     return dict(vol=[[a, m, n] for (a, m), n in sorted(vol.items())], dns=sorted(ans), mins=sorted(mins), nx=sorted(nx),
-                rows=rows, repeats=once.repeats, answers=dict(c), others=sorted((round(n / total, 4) for x, n in sent.items() if x != mac), reverse=True))
+                rows=rows, repeats=once.repeats, answers=dict(c), others=sorted((round(n / total, 4) for x, n in sent.items() if x not in same), reverse=True), joined=len(same) - 1)
+
+
+def missing(paths, header, blind=0.20):
+    """doc 123's rule alone; a file whose names are not visible is listed and not judged"""
+    tot = dd = 0
+    for p in paths:
+        d = read(p, header, True); first = {}; un = b = 0
+        for m, a, _ in d["dns"]: first[a] = min(m, first.get(a, m))
+        for a, m, n in d["vol"]: b += n; un += n * (a not in first or m < first[a])
+        h = {m // 60 for m in d["mins"]}; fails = [(t, F.domain(q)) for t, q in d["nx"] if F.domain(q)]; al = {int(t // 3600) for t, _ in F.alerts(fails, MISSING)}
+        see = un <= blind * b and d["answers"].get("code 3", 0) > 0; tot += len(al) * see; dd += len(h) / 24 * see
+        print("%s: hours %d of %d; same TV on another port %d, other senders %s; DNS %s; without a name %.0f%% of bytes; highest %s, alerts %d; %s" % (os.path.basename(p)[:-8], len(h), max(h) - min(h) + 1,
+              d["joined"], [x for x in d["others"] if x >= 0.05], d["answers"], 100 * un / max(b, 1), [max([len(x) for _, x in F.windows(fails, w)] or [0]) for w in MISSING], len(al), "judged" if see else "RULE BLIND HERE, not judged"), flush=True)
+    print("missing names:", verdict(tot, dd)); return tot, dd
 
 
 def peek(path):
@@ -180,9 +199,21 @@ def selftest():
         R += [dict(q) for q in R[40:440]] + [dict(R[50], packet_size=R[50]["packet_size"] + 1)]     # 400 repeats, one near repeat
         pq.write_table(pa.Table.from_pylist(R), td + "/x.parquet"); x = read(td + "/x.parquet", 0); y = read(td + "/x.parquet", 14)
         json.dump(x, open(td + "/x-0.json", "w")); D = load(td)
+        for q in R:                                                               # the TV's last two days on another port; and a third sender in shared hours
+            if q["frame_time_epoch"] >= T + 72 * 3600:
+                for c in ("src_mac", "dst_mac"): q[c] = "tv2" if q[c] == "tv" else q[c]
+        pq.write_table(pa.Table.from_pylist(R), td + "/y.parquet"); z = read(td + "/y.parquet", 0, True); z0 = read(td + "/y.parquet", 0)
+        assert z["joined"] == 1 and z["vol"] == x["vol"] and z["mins"] == x["mins"] and z0["joined"] == 0 and len(z0["mins"]) < len(x["mins"])
+        e = R + [dict(q, src_mac="other", src_ip="192.168.1.8", packet_size=300) for q in R if q["src_mac"] in ("tv", "tv2") and outside(q["dst_ip"])]
+        pq.write_table(pa.Table.from_pylist(e), td + "/z.parquet"); w = read(td + "/z.parquet", 0, True); assert w["joined"] == 1 and w["vol"] == x["vol"] and w["others"][0] > 0.05
+        assert missing([td + "/y.parquet"], 0) == (0, 0)                          # 70% of the bytes have no name: blind
+        n = [dict(q, frame_time_epoch=q["frame_time_epoch"] + 2, qry_name="n.example.com", ans_data="9.9.9.9") for q in R if q["ans_data"]][:1]
+        k = [q for q in R if q["src_mac"] == "gw" or q["frame_time_epoch"] < T + 72 * 3600 or q["dst_ip"] == "9.9.9.9"]
+        k = [dict(q, dst_ip="9.9.9.9", packet_size=600) if q["src_mac"] in ("tv", "tv2") and outside(q["dst_ip"]) else q for q in k] + n
+        pq.write_table(pa.Table.from_pylist(k), td + "/k.parquet"); a, g = missing([td + "/k.parquet"], 0); assert a == 1 and g > 2, (a, g)
     d = D["x-0"]; assert hours(d) == 112 and len(d["nx"]) == 20 and len(d["others"]) == 1 and d["repeats"] == 400 and d["rows"] == len(R) - 400
     assert d["answers"] == {"answers": 50, "with an address": 30, "code 3": 20} and upper(1500) > 1500
-    b = lambda z: sum(v[2] for v in z["vol"]); sent = {tuple(q.items()): q["packet_size"] for q in R if q["src_mac"] == "tv" and outside(q["dst_ip"])}
+    b = lambda z: sum(v[2] for v in z["vol"]); sent = {tuple(q.items()): q["packet_size"] for q in R if q["src_mac"] in ("tv", "tv2") and outside(q["dst_ip"])}
     assert b(x) == sum(sent.values()) and b(x) - b(y) == 14 * len(sent)
     f, w = full(d, "host"); assert w == 5 and [len(p) for p, _ in f] == [30, 30, 3, 4], (w, [len(p) for p, _ in f])   # the last window has 16 hours
     best, tot = report(D); assert best == {"host": 30, "ip": 30} and tot == {"new place": 1, "missing names": 1, "many places": 0}, (best, tot)
@@ -196,6 +227,7 @@ if __name__ == "__main__":
     A = sys.argv[1:]
     if A[0] == "--selftest": selftest()
     elif A[0] == "peek": peek(A[1])
+    elif A[0] == "missing": missing(A[2:], int(A[1]))
     elif A[0] == "read":
         os.makedirs(A[-1], exist_ok=True)
         for p in A[2:-1]: json.dump(read(p, int(A[1])), open("%s/%s.json" % (A[-1], os.path.basename(p)[:-8]), "w")); print(os.path.basename(p), "read", flush=True)

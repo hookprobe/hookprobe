@@ -122,4 +122,25 @@ by the rule of §4. A normal TV in this laboratory talks to about as many places
 - Exact repeats left out: 13.0 million rows in the Fire file, 5.7 million in the Sony file, under 63,000 in the others.
 - A second hardware address sends 36% of the outside bytes in the Fire file and 42% in the Sony file. By the plan it is not counted; the readings of these two TVs may be too low.
 
-**For the single run on the six files:** question A unchanged, question B none.
+**For the single run on the six files:** see §8, which replaces what §3 and §4 say about it.
+
+## 8. Recount, and a smaller run on the six files
+
+The intel-data session counted the five files with its own program, written from this plan, and got the same figures. It also found:
+
+- **Encrypted DNS is confirmed.** Sony, Sony non ACR and Hisense send 57,000 to 103,000 packets to port 853 against 2,000 to 3,700 to port 53. TCL non ACR and Fire send none to 853. There the
+  missing-names rule sees almost nothing, so their 0 alerts mean little. The development evidence is TCL non ACR and Fire only, about 14.5 days.
+- **The second hardware address is probably the same TV** on its other network port: in the Sony and Fire files the two never send in the same hour. Question B's outcome stands, because more hours
+  can only raise a maximum.
+
+**The run, fixed before the six files are opened:**
+
+1. **Only the missing-names rule**, numbers unchanged (20 / 20 / 26), bar 0.14 alerts per device-day, at least 21.4 days.
+2. New place and many places have **failed for TVs on the development files** (0.53 and 12.3 alerts a day). They are not run on the six, and nothing about places is printed or stored, so the
+   six stay unread for these questions.
+3. A file is judged only if at most **20%** of its outside bytes have no name and it holds an answer with code 3. Otherwise it is listed as "rule blind here".
+4. Another sender with at least 5% of the outside bytes that shares no hour with the first is the same TV and is counted with it. One that shares an hour is left out and printed.
+5. **"Not settled" is quite possible:** after the gaps and the blind files fewer than 21.4 days may remain.
+6. A pass covers only TVs that use plain DNS.
+
+New command `tv_places.py missing`; the repeated count on the five files with it is a check of the program, not new evidence.
