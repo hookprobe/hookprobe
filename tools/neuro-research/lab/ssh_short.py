@@ -4,7 +4,7 @@
 
 Reads the few Parquet forms the export uses (required flat columns, zstd, data page v1, PLAIN and RLE_DICTIONARY) with
 the standard library and the system's libzstd. Anything else stops the program: it never skips.
-Usage: python3 -I - <napse_flows.parquet> <btmp_failures.tsv>   |   python3 -I ssh_short.py --selftest
+Usage: python3 -I - <napse_flows.parquet> <btmp_failures.tsv> [--rule dev|aside]   |   python3 -I ssh_short.py --selftest
 """
 import array, bisect, collections, ctypes, ctypes.util, datetime as dt, ipaddress, os, struct, sys
 DAY = 86400
@@ -12,6 +12,7 @@ BORDER = int(dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc).timestamp())   # 
 FIRST = int(dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc).timestamp())
 NEAR, MIN_FAIL = 300, 5
 PCT = (5, 50, 95, 99)
+SHORT, PER_DAY = (11, 16), 10      # fixed 2026-12-27 from the lab and the development part (doc 121, section 6)
 
 
 def need(ok, what):
@@ -125,25 +126,25 @@ def most(v, w):
 COLS = ("timestamp", "src_ip", "src_port", "dst_port", "duration", "bytes_orig", "bytes_resp", "pkts_orig", "pkts_resp")
 
 
-def collect(path):
+def collect(path, lo=0, hi=BORDER):
     con, tot, aside, back = collections.defaultdict(list), 0, 0, 0; span = [1 << 62, 0]
     for g in table(path, COLS):
         T, P, S = g["timestamp"], g["dst_port"], g["src_port"]; tot += len(T)
         for i, t in enumerate(T):
             t /= 1000
-            if t >= BORDER: aside += 1; continue
+            if not lo <= t < hi: aside += 1; continue
             span = [min(span[0], t), max(span[1], t)]
             if S[i] == 22: back += 1
             if P[i] == 22: con[g["src_ip"][i] & 0xffffffff].append((t,) + tuple(g[c][i] for c in COLS[4:]))
     return con, tot, aside, back, span
 
 
-def failures(path):
+def failures(path, lo=FIRST, hi=BORDER):
     f = collections.defaultdict(list)
     for l in open(path):
         a, t = l.rstrip("\n").split("\t"); x = ipaddress.ip_address(a)
         s = dt.datetime.strptime("2026 " + t, "%Y %d %b %H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp()
-        if x.version == 4 and FIRST <= s < BORDER: f[int(x)].append(s)
+        if x.version == 4 and lo <= s < hi: f[int(x)].append(s)
     return f
 
 
@@ -172,6 +173,21 @@ def report(con, tot, aside, back, span, fail):
     print("connections in the busiest day, per guessing source:", sorted((x[2] for x in b.values()), reverse=True))
     print("reach rule 124 by connections (20/min or 30/30 min): %d of %d" % (sum(x[0] >= 20 or x[1] >= 30 for x in b.values()), len(b)))
     for q in (20, 10, 5): print("  or %d connections in a day: %d" % (q, sum(x[0] >= 20 or x[1] >= 30 or x[2] >= q for x in b.values())))
+
+
+def rule(con, fail):
+    """The fixed rule on one part: are guesses short, and which addresses reach PER_DAY short connections in 24 hours?"""
+    sh = lambda x: SHORT[0] <= x[4] <= SHORT[1]
+    G = {a: con[a] for a, v in fail.items() if len(v) >= MIN_FAIL and a in con}; k = [x for v in G.values() for x in v]
+    if len(G) < 5 or len(k) < 100: print("TOO FEW: %d sources, %d connections" % (len(G), len(k))); return
+    a = sum(map(sh, k)) / len(k); b = sum(sh((0, 0, 0, 0, sorted(x[4] for x in v)[len(v) // 2])) for v in G.values())
+    print("guessing: %d sources, %d connections; short: %.1f%% of connections, %d of %d sources by median (%.1f%%)" % (len(G), len(k), 100 * a, b, len(G), 100 * b / len(G)))
+    print("bars 90%% and 90%%: %s" % ("PASS" if a >= .9 and b / len(G) >= .9 else "FAIL"))
+    hot = {a for a, v in con.items() if most([x[0] for x in v if sh(x)], DAY) >= PER_DAY}
+    old = {a for a, v in con.items() if most([x[0] for x in v], 60) >= 20 or most([x[0] for x in v], 1800) >= 30}
+    print("reach %d short connections in a day: %d of %d guessing sources; rule 124 alone %d; either %d" % (PER_DAY, len(hot & set(G)), len(G), len(old & set(G)), len((hot | old) & set(G))))
+    few = {a for a, v in fail.items() if a not in G}
+    print("other addresses that reach it: %d with 1 to %d failures, %d with no failure on record (of %d)" % (len(hot & few), MIN_FAIL - 1, len(hot - set(fail)), len(set(con) - set(fail))))
 
 
 def selftest():
@@ -238,9 +254,16 @@ def selftest():
         except SystemExit as e: assert "STOP" in str(e)
         else: raise AssertionError(kw)
     os.remove(p); os.rmdir(d); assert most([0, 10, 59, 60, 61], 60) == 4
+    import contextlib, io
+    con = {a: [(FIRST + i * 3000, 1, 1, 1, 12, 9) for i in range(25)] for a in range(6)}; con[9] = [(FIRST + i * 3000, 1, 1, 1, 20, 9) for i in range(25)]
+    o = io.StringIO()
+    with contextlib.redirect_stdout(o): rule(con, {a: [FIRST] * 5 for a in range(6)})
+    assert "PASS" in o.getvalue() and "6 of 6 guessing sources; rule 124 alone 0; either 6" in o.getvalue() and "0 with no failure on record (of 1)" in o.getvalue(), o.getvalue()
     print("PASS")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]: selftest()
-    else: report(*collect(sys.argv[1]), failures(sys.argv[2]))
+    elif sys.argv[3:] == ["--rule", "dev"]: rule(collect(sys.argv[1])[0], failures(sys.argv[2]))
+    elif sys.argv[3:] == ["--rule", "aside"]: rule(collect(sys.argv[1], BORDER, 1 << 62)[0], failures(sys.argv[2], BORDER, 1 << 62))
+    else: need(len(sys.argv) == 3, "arguments"); report(*collect(sys.argv[1]), failures(sys.argv[2]))

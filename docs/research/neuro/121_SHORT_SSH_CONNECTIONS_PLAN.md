@@ -62,3 +62,16 @@ A limit on short connections per source and day is proposed only if the lab's re
 outside "short" while at least 90% of the guessing connections **and** at least 90% of the guessing sources (by their
 median) fall inside. Report only, never block. Otherwise we write that heqk cannot tell them apart, and rule 124 stays as
 it is.
+
+## 6. The numbers for "short", fixed before they were tried
+
+Written after the first read of the development part (§4) and the lab, and before the rule was tried on either part of
+the server's data.
+
+- **Short:** a connection to port 22 in which the client sent **11 to 16 packets**.
+- **The rule on trial:** 10 or more short connections from one address in 24 hours.
+- **Pass on a part:** at least 90% of the guessing connections and at least 90% of the guessing sources (by median) are
+  short. First the development part; the set-aside part is read once, only if the development part passes, and with the
+  same numbers.
+- Why packets and not bytes: the size of the key exchange depends on the programs' age. A failed login with a new key
+  exchange (3.7 kB) is larger than a real sign-in with an old one (2.9 kB). The number of packets hardly changes.
