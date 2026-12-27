@@ -644,7 +644,7 @@ After installation:
 
 - **Documentation**: https://github.com/hookprobe/hookprobe
 - **Issues**: https://github.com/hookprobe/hookprobe/issues
-- **Security**: qsecbit@hookprobe.com
+- **Security**: https://github.com/hookprobe/hookprobe/security/advisories/new
 
 ---
 

@@ -1759,7 +1759,7 @@ HRL-1.0 - see the `LICENSE` file in this directory.
 
 **Andrei Toma**
 HookProbe Project
-qsecbit@hookprobe.com
+https://github.com/hookprobe
 
 ---
 

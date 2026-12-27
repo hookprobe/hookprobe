@@ -42,7 +42,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # ============================================================
 FROM python:3.11-slim-bookworm AS production
 
-LABEL maintainer="HookProbe Team <qsecbit@hookprobe.com>"
+LABEL maintainer="HookProbe"
 LABEL description="DFS Intelligence Service - ML-powered channel selection"
 LABEL version="1.1.0"
 

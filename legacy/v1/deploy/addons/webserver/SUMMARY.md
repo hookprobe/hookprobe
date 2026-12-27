@@ -452,7 +452,7 @@ podman logs hookprobe-pod-003-db-persistent-postgres
 
 - **Documentation:** See README.md files
 - **GitHub Issues:** https://github.com/hookprobe/hookprobe/issues
-- **Email:** qsecbit@hookprobe.com
+- **Contact:** https://github.com/hookprobe
 
 ## 📜 License
 

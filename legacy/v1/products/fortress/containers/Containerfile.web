@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # ============================================================
 FROM python:3.11-slim-bookworm
 
-LABEL maintainer="HookProbe Security <qsecbit@hookprobe.com>"
+LABEL maintainer="HookProbe"
 LABEL version="5.5.0"
 LABEL description="HookProbe Fortress Admin Portal - Self-contained Flask application"
 

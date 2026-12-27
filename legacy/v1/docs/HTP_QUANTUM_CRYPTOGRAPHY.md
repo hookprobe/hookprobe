@@ -699,10 +699,10 @@ Conclusion:
 
 ## Business Contact
 
-- **Partnerships**: qsecbit@hookprobe.com
-- **Enterprise Sales**: qsecbit@hookprobe.com
-- **Technical Support**: qsecbit@hookprobe.com
-- **Security Research**: qsecbit@hookprobe.com
+- **Partnerships**: https://github.com/hookprobe
+- **Enterprise Sales**: https://github.com/hookprobe
+- **Technical Support**: https://github.com/hookprobe
+- **Security Research**: https://github.com/hookprobe/hookprobe/security/advisories/new
 
 ---
 

@@ -390,7 +390,7 @@ The database stores all events for compliance reporting:
 
 - **Documentation**: `shared/slaai/ARCHITECTURE.md`
 - **Issues**: [GitHub Issues](https://github.com/hookprobe/hookprobe/issues)
-- **Commercial Support**: qsecbit@hookprobe.com
+- **Commercial Support**: https://github.com/hookprobe
 
 ---
 

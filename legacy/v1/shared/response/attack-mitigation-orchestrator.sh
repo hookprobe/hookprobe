@@ -412,7 +412,7 @@ $(cat "$attack_report")
 
 =============================================
 This is an automated message from HookProbe Security System.
-For questions, contact: qsecbit@hookprobe.com
+For questions, contact: https://github.com/hookprobe
 EOF
 }
 

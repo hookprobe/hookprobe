@@ -210,7 +210,7 @@ podman logs hookprobe-pod-003-db-persistent-postgres
 ## ❓ Need Help?
 
 - **GitHub Issues**: https://github.com/hookprobe/hookprobe/issues
-- **Email**: qsecbit@hookprobe.com
+- **Contact**: https://github.com/hookprobe
 - **Documentation**: See README.md in this directory
 
 ---

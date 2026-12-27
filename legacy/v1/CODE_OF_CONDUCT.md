@@ -86,7 +86,7 @@ It also applies when an individual is **officially representing the community** 
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement:
 
-**Email:** qsecbit@hookprobe.com
+**Contact:** https://github.com/hookprobe
 **Subject:** [CODE OF CONDUCT] Brief description
 
 All complaints will be reviewed and investigated **promptly and fairly**.
@@ -199,7 +199,7 @@ For answers to common questions about this code of conduct, see the FAQ at [http
 
 If you have questions about this Code of Conduct, please reach out:
 
-- **Email:** qsecbit@hookprobe.com
+- **Contact:** https://github.com/hookprobe
 - **GitHub Discussions:** [Community Discussions](https://github.com/hookprobe/hookprobe/discussions)
 
 ---

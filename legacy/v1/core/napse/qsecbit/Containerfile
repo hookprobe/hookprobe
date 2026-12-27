@@ -3,7 +3,7 @@
 
 FROM docker.io/python:3.11-slim
 
-LABEL maintainer="qsecbit@hookprobe.com"
+LABEL maintainer="HookProbe"
 LABEL description="QSecBit security scoring engine"
 LABEL version="1.0.0"
 

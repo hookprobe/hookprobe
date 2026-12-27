@@ -499,7 +499,7 @@ Help us improve POD-009!
 ## 📞 Support
 
 - **GitHub Issues**: https://github.com/hookprobe/hookprobe/issues
-- **Email Security Contact**: qsecbit@hookprobe.com
+- **Email Security Contact**: https://github.com/hookprobe/hookprobe/security/advisories/new
 - **Community**: [CONTRIBUTING.md](../docs/CONTRIBUTING.md)
 
 ---

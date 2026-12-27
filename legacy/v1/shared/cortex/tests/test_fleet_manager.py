@@ -82,7 +82,7 @@ class TestFleetManager:
         # Register users
         fleet_manager.register_user(
             "global-admin-001",
-            "admin@hookprobe.com",
+            "admin@example.com",
             name="Global Admin",
             access_level=AccessLevel.GLOBAL_ADMIN
         )

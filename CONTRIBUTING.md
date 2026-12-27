@@ -60,7 +60,7 @@ commercial licence or any other licence. You also confirm that you have the righ
 employer has rights in your work, you confirm that you have its permission. You keep your copyright.
 
 Until counsel approves the full Contributor Licence Agreement, contributions from outside FORENSICS SRL are merged
-only after the contributor confirms this grant in writing (qsecbit@hookprobe.com).
+only after the contributor confirms this grant in writing, in the pull request.
 
 ## Security
 

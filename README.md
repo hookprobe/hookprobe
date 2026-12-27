@@ -243,8 +243,7 @@ buy. Performance figures will come from prototype measurements.
 
 Sponsor through [GitHub Sponsors](https://github.com/sponsors/hookprobe) or
 [Open Collective](https://opencollective.com/hookprobe). To work on the board, fund it or partner with us,
-start a thread in [GitHub Discussions](https://github.com/hookprobe/hookprobe/discussions) or email
-**qsecbit@hookprobe.com**.
+start a thread in [GitHub Discussions](https://github.com/hookprobe/hookprobe/discussions).
 
 ## After the kernel: a software factory in a box
 
