@@ -4922,14 +4922,14 @@
   },
   {
    "id": "hookprobe-household-alarms",
-   "name": "Household network alarm export (looked at on one day, no further use)",
+   "name": "Household network alarm export (looked at on one day, then deleted)",
    "organisation": "HookProbe",
    "country": "RO",
    "geographic_coverage": "one household network",
    "source_url": "https://github.com/hookprobe/hookprobe",
    "download_url": null,
    "api_endpoint": null,
-   "description": "Three alarm and event files (one from the Suricata intrusion detection program) about the operator's own household network, shared by the operator with the Neuro session on 2026-12-27. Household data, not a public dataset. Registered so that the look is on record. No figure from it is given here, because this repository is public. The file stays on the operator's machine; intel-data has not opened it and holds no copy.",
+   "description": "Three alarm and event files (one from the Suricata intrusion detection program) about the operator's own household network, shared by the operator with the Neuro session on 2026-12-27. Household data, not a public dataset. Registered so that the look is on record. No figure from it is given here, because this repository is public. The files were deleted on 2026-12-27; intel-data never opened them and holds no copy.",
    "category": "network_intrusion",
    "subcategories": [
     "alerts",
@@ -4957,7 +4957,7 @@
    "sensitivity": "high",
    "access": "eligibility_restricted",
    "collaboration_route": null,
-   "recommended_use": "None. Looked at on one day; no further use without the operator's yes. Never training, never a prompt, nothing from it in the tree.",
+   "recommended_use": "None: deleted. The details left in Neuro's session are not used either. Never training, never a prompt, nothing from it in the tree.",
    "collections": [
     "none"
    ],
@@ -4968,7 +4968,7 @@
    "evidence": [
     "https://github.com/hookprobe/hookprobe/blob/main/docs/research/intel-data/HEQK-DATA-GOVERNANCE.md"
    ],
-   "notes": "READ several times on 2026-12-27, 17:28 to 17:39 UTC, by Neuro: all three files, by scripts in memory on the machine that holds them, to see whether it held real attacks to learn from; it did not show a clear one. No rule, threshold, label or model came from it, and no document uses it (Neuro's statement, not checked by intel-data). Totals and a few row-level details without addresses were brought back into Neuro's session on the Mac, not into the repository. Contacted addresses were also compared with addresses flagged by the server files of the same folder. No pre-registration. training_use and redistribution are no by policy, not by licence. No legal review. At 18:31 UTC only names, sizes, line counts, column headings and the README of the folder were read. The folder's five server files are not part of this entry (see hookprobe-web-server-logs). Retention: undecided; the operator decides."
+   "notes": "READ several times on 2026-12-27, 17:28 to 17:39 UTC, by Neuro: all three files, by scripts in memory on the machine that holds them, to see whether it held real attacks to learn from; it did not show a clear one. No rule, threshold, label or model came from it, and no document uses it (Neuro's statement, not checked by intel-data). Totals and a few row-level details without addresses were brought back into Neuro's session on the Mac, not into the repository. Contacted addresses were also compared with addresses flagged by the server files of the same folder. No pre-registration. training_use and redistribution are no by policy, not by licence. No legal review. At 18:31 UTC only names, sizes, line counts, column headings and the README of the folder were read. The folder's five server files are not part of this entry (see hookprobe-web-server-logs). DELETED 2026-12-27 19:01:41 UTC by Neuro, all three files, by literal path. Asked \"Permanently delete the three home alarm files (host-*.csv) on fortress001?\", the operator answered \"Yes, delete all three\". A normal delete, not an overwrite of the disk; backups of that machine were not checked. The five server files and the README stay. Neuro's report; intel-data did not look at the machine."
   },
   {
    "id": "hookprobe-pi4-beacons",
