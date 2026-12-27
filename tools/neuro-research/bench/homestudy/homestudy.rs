@@ -5,7 +5,7 @@
 //!
 //! Build: rustc --edition 2021 -O homestudy.rs
 //! Usage: homestudy check <list> <seconds> -- <capture command>       identity check: numbers on the screen, no file
-//!        homestudy run <list> <counter folder> <new output folder> [--days 14] [--segments N] [--offset <hours from UTC>] [--resume] [--swap-is-encrypted] [--patience <seconds>]
+//!        homestudy run <list> <counter folder> <new output folder> [--days 14] [--segments N] [--offset <hours from UTC>] [--resume] [--without-loss-figure] [--swap-is-encrypted] [--patience <seconds>]
 //!                  [--second <program>] [--filter-check <program>] -- <capture command>
 //! The capture command writes a classic pcap (Ethernet) to its output; `{n}` in it becomes the segment number (for tests).
 //! A segment ends at 04:00 local time, or when the capture ends; the next one starts at once.
@@ -446,6 +446,7 @@ fn check(list: List, secs: f64, cmd: &[String]) {
         let v = if d.wrong > 0 { "NOT ITS OWN HARDWARE ADDRESS" } else if d.own + d.routed == 0 { "NOT SEEN" } else if d.own == 0 { "placed, behind the router: IPv6 not measured" } else { "placed" };
         println!("device {n} {kind}: own {} router {} wrong {} ipv6 {}: {v}", d.own, d.routed, d.wrong, d.v6);
     }
+    if lost.is_none() { println!("loss figure: NOT READABLE, do not start"); }
     println!("ipv6 bytes that cannot be placed: {}", f.v6_unplaced);
     for ((a, b), n) in &f.pairs { println!("connection seen on a port of rule 117: device {a} to device {b}, {n}"); }
 }
@@ -474,7 +475,12 @@ fn main() {
     let list = List::read(&a[1]);
     if resume { if !std::path::Path::new(&format!("{out}/closed")).is_dir() { stop("there is nothing to resume") } }
     else if std::fs::create_dir(out).is_err() || std::fs::create_dir(format!("{out}/closed")).is_err() { stop("the output folder must be new, or say --resume") }
-    let file = |n: &str| std::fs::OpenOptions::new().append(true).create(true).open(format!("{out}/{n}")).unwrap_or_else(|_| stop("a file cannot be written"));
+    let file = |n: &str| {
+        let torn = std::fs::read(format!("{out}/{n}")).is_ok_and(|b| b.last().is_some_and(|c| *c != b'\n')); // a line that a power cut left unfinished
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(format!("{out}/{n}")).unwrap_or_else(|_| stop("a file cannot be written"));
+        if torn && f.write_all(b"\n").is_err() { stop("a file cannot be written") }
+        f
+    };
     let (mut health, mut counts, mut asks) = (file("health.tsv"), file("closed/counts.tsv"), file("closed/questions.tsv"));
     let (mut first, mut slots, mut empty): (Option<i64>, HashSet<(u8, u64)>, u32) = (None, HashSet::new(), 0);
     // what a resumed run must know: the first day, the days agreed, the time zone, and which device numbers there were
@@ -487,7 +493,7 @@ fn main() {
             (first, days, offset) = (Some(a), b, z);
             let had: Vec<&str> = t.lines().skip(1).collect();
             if list.dev.iter().any(|(n, d)| !had.contains(&format!("{n}\t{}", d.0).as_str())) { stop("the list has a new device; devices may only be taken out") }
-        } else if !t.is_empty() { stop("the start file is damaged") }
+        } else if !t.is_empty() || !host(&format!("{out}/health.tsv")).trim().is_empty() { stop("the start file is damaged or gone, so the agreed end is not known; this study cannot go on") }
         from = 1 + host(&format!("{out}/health.tsv")).lines().filter_map(|l| l.split('\t').find_map(|x| x.strip_prefix("segment=")?.parse::<u32>().ok())).max().unwrap_or(0);
         asked = host(&format!("{out}/closed/questions.tsv")).lines().filter_map(|l| Some(l.split("\tfirst=").next()?.to_string())).collect();
     }
@@ -517,12 +523,21 @@ fn main() {
                 (day, t0) = (Some(d), t);
                 if first.is_none() {
                     first = Some(d);
-                    let mut s = file("start.tsv");
-                    w(&mut s, format!("{d}\t{days}\t{offset}"));
-                    for (n, x) in &list.dev { w(&mut s, format!("{n}\t{}", x.0)); }
+                    // whole or not at all, and on disk before anything is counted
+                    let s: String = std::iter::once(format!("{d}\t{days}\t{offset}\n")).chain(list.dev.iter().map(|(n, x)| format!("{n}\t{}\n", x.0))).collect();
+                    let (new, name) = (format!("{out}/start.new"), format!("{out}/start.tsv"));
+                    let done = || -> std::io::Result<()> {
+                        let mut f = std::fs::File::create(&new)?;
+                        f.write_all(s.as_bytes())?;
+                        f.sync_all()?;
+                        std::fs::rename(&new, &name)?;
+                        std::fs::File::open(out)?.sync_all()
+                    };
+                    if done().is_err() { stop("a file cannot be written") }
                 }
                 if resume && skip.is_none() { skip = Some((t / 600.0) as u64); }
                 w(&mut health, format!("B\tday={}\tsegment={seg}", d - first.unwrap() + 1)); // without its H row this segment was lost
+                if health.sync_all().is_err() { stop("a file cannot be written") }
             }
             if Some(d) != day { break; }
             t1 = t;
@@ -544,13 +559,10 @@ fn main() {
         empty = 0;
         let n = day - *first.get_or_insert(day) + 1;
         let yes = |b: Option<bool>| b.map_or("-", |b| if b { "yes" } else { "NO" });
-        w(&mut health, format!("H\tday={n}\tsegment={seg}\thours={:.2}\ttest={test}/5\ttest_second={}\tfilter_agrees={}\tframes={}\tkept={}\tdropped={}\twrong_address={}\tlost={}\tdead={}",
-            (t1 - t0) / 3600.0, test2.map_or("-".into(), |x| format!("{x}/5")), yes(filter), f.seen, f.kept, f.seen - f.kept, f.wrong, lost.map_or("unknown".into(), |x| x.to_string()), g.dead.join(",")));
         for (d, (kind, ..)) in &list.dev {
             let (p, t) = (f.dev.get(d).cloned().unwrap_or_default(), g.top.get(d).copied().unwrap_or_default());
             w(&mut counts, format!("C\t{n}\t{seg}\t{d}\t{kind}\tslots={}\tm60={}\tm900={}\tpeers={}\tadmin={}\tslow={}\tsyn_out={}\tv6_up={}\tv6={}", new.get(d).unwrap_or(&0), t[0], t[1], t[2], t[3], t[4], p.syn_out, p.v6_up, if p.own > 0 { "placed" } else { "not_measured" }));
         }
-        w(&mut counts, format!("T\t{n}\t{seg}\thttp_responses={}\telf_lan={}\tv6_unplaced={}\tv6_unnamed={}\tv6_foreign={}", g.http, g.elf_lan, f.v6_unplaced, f.v6_unnamed, f.v6_foreign));
         for ((rule, d), v) in &g.alerts {
             if !list.dev.contains_key(d) { continue; }
             w(&mut counts, format!("A\t{n}\t{seg}\t{rule}\t{d}\t{}", v.len()));
@@ -565,7 +577,14 @@ fn main() {
             let mine: HashSet<(String, u8)> = g.alerts.keys().map(|(r, d)| (r.to_string(), *d)).collect();
             for r in RULES { w(&mut counts, format!("X\t{n}\t{seg}\t{r}\tdiffer={}", mine.symmetric_difference(s).filter(|x| x.0 == r).count())); }
         }
+        // T closes the counts of a segment and H the segment, each on disk before the next: a power cut leaves no H without its counts
+        w(&mut counts, format!("T\t{n}\t{seg}\thttp_responses={}\telf_lan={}\tv6_unplaced={}\tv6_unnamed={}\tv6_foreign={}\tend=1", g.http, g.elf_lan, f.v6_unplaced, f.v6_unnamed, f.v6_foreign));
+        if counts.sync_all().is_err() || asks.sync_all().is_err() { stop("a file cannot be written") }
+        w(&mut health, format!("H\tday={n}\tsegment={seg}\thours={:.2}\ttest={test}/5\ttest_second={}\tfilter_agrees={}\tframes={}\tkept={}\tdropped={}\twrong_address={}\tlost={}\tdead={}\tend=1",
+            (t1 - t0) / 3600.0, test2.map_or("-".into(), |x| format!("{x}/5")), yes(filter), f.seen, f.kept, f.seen - f.kept, f.wrong, lost.map_or("unknown".into(), |x| x.to_string()), g.dead.join(",")));
+        if health.sync_all().is_err() { stop("a file cannot be written") }
         if last { break; }
         if !ended { stop("the capture does not end; the day so far is written, use --resume when it is gone") }
+        if seg == from && lost.is_none() && !a.iter().any(|x| x == "--without-loss-figure") { stop("the capture gives no figure for lost frames, so rule 118 can get no verdict; the day so far is written") }
     }
 }

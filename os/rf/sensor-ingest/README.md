@@ -76,11 +76,25 @@ layout in the crate documentation makes that concrete enough to test. `encode` w
 `decode` reads it, and what one writes the other reads back as the same record.
 
 The unit does not label its own data: whether an observation is identifying is decided here
-from its kind (a broadcast message is; a band aggregate, a burst, a list of bursts and a
-noise floor are not). Raw samples are not a record type.
+from its kind (a broadcast message is; a band aggregate, a burst, a list of bursts, a
+noise floor and a span are not). Raw samples are not a record type.
 
-An observation is one of five kinds: a band aggregate, one burst, one broadcast message, a
-list of bursts, or a **noise floor**. A noise floor is the level of a band when nothing
+An observation is one of six kinds: a band aggregate, one burst, one broadcast message, a
+list of bursts, a noise floor, or a span that stays on air.
+
+A **span** (kind 6) is a stretch of the band that was occupied over the observation's
+window, as `steady-detector` measures one: centre and width are the observation's, its
+value is the span's mean level, and the detail is 12 bytes: the level over the floor in
+hundredths of a decibel; the share of the window it was on air, 0 to 1,000 per mille, or
+65,535 for "not measured" (a span seen for the first time has no measurement yet); one
+byte of flags, of which bit 0 says the receiver was at full scale; a reserved byte; how
+many times it came on; and its period in microseconds, 0 for none. The reader refuses a
+share above 1,000, a flag it does not know, a period as long as the window or stated
+from fewer than two starts, and starts or a period beside an unmeasured share. The
+table raises no condition from a span; the rules for what stays on air are applied in
+[`sensor-detect`](../sensor-detect/README.md).
+
+A **noise floor**. A noise floor is the level of a band when nothing
 transmits, as the unit estimates it over the observation's window: the floor is the
 observation's value, and the detail is the share of the window the band was measured in,
 1 to 1,000 per mille (a receiver that scans is not on one band all the time). The reader
@@ -117,7 +131,7 @@ Against a simulated unit (`tests/simulated_unit.rs`), with made-up limits of 320
 | 1,000 records over the size limit | Refused unread; the rate is not spent |
 | 60,000 records, about half of them damaged or repeated | 30,046 taken, none twice; a refused one never changed the table |
 
-`rf-fuzz` holds the same properties as a check for any input, with eleven seeds;
+`rf-fuzz` holds the same properties as a check for any input, with twelve seeds;
 `tools/fuzz/heqk-rf` has its libFuzzer target.
 
 ## Limits

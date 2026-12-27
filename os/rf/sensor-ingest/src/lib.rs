@@ -70,7 +70,7 @@
 //!
 //! Bodies are on [`BootReport`], [`Heartbeat`], [`Health`], [`Observation`] and
 //! [`UpdateStatus`]. An observation is a band aggregate, one burst, one broadcast message,
-//! a list of bursts or a band's noise floor ([`Detail`]). With a minor version above [`MINOR`], reserved bytes are not checked
+//! a list of bursts, a band's noise floor or a span that stays on air ([`Detail`]). With a minor version above [`MINOR`], reserved bytes are not checked
 //! and a fixed-size body may be longer than this version knows; the rest is ignored.
 //!
 //! `no_std`, no dependency, no heap, no floating point, no `unsafe`.
@@ -108,6 +108,9 @@ const HEALTH_LEN: usize = 8;
 const OBS_LEN: usize = 20;
 const AGGREGATE_LEN: usize = 4;
 const FLOOR_LEN: usize = 4;
+const SPAN_LEN: usize = 12;
+/// In a span: its share of the window on air was not measured.
+const NOT_MEASURED: u16 = u16::MAX;
 const BURST_LEN: usize = 8;
 const UPDATE_LEN: usize = 8;
 const NO_BOUND: u32 = u32::MAX;
@@ -380,6 +383,17 @@ pub enum Detail<'a> {
     /// 1 to 1,000), reserved (2). The value is the band's noise floor over the window:
     /// the level that is there when nothing transmits, as the unit estimates it.
     Floor { covered_pm: u16 },
+    /// Kind 6, 12 bytes: one occupied span of the band over one window, for what stays
+    /// on air and so is no burst. How far its mean level is above the band's floor,
+    /// hundredths of a dB (2); the share of the window it was on air, per mille (2: at
+    /// most 1,000, or 65,535 for not measured); flags (1: bit 0 says the span touches
+    /// the edge of what the unit watches, so its real width is not known; the other bits
+    /// zero); reserved (1); the times it came on air in the window (2); the median time
+    /// from one start to the next, microseconds (4: 0 for none, otherwise shorter than
+    /// the window and with at least two starts). A span whose time on air was not
+    /// measured states no starts and no period. The common fields are the span's: its
+    /// centre and width, the window it was measured over, and its mean level.
+    Span { above_floor_cdb: u16, on_air_pm: Option<u16>, clipped: bool, starts: u16, period_us: Option<u32> },
 }
 
 /// One burst of a burst list, 16 bytes: start within the window (4) and duration (4,
@@ -788,6 +802,25 @@ fn observation(body: &[u8], strict: bool) -> Result<Observation<'_>, Refusal> {
             }
             Detail::Floor { covered_pm }
         }
+        6 => {
+            sized(tail, SPAN_LEN, strict)?;
+            zero(&tail[5..6], strict)?;
+            let (flags, starts, period) = (tail[4], u16_at(tail, 6), u32_at(tail, 8));
+            if strict && flags > 1 {
+                return Err(Refusal::Malformed(Field::Reserved));
+            }
+            let on_air_pm = match u16_at(tail, 2) {
+                NOT_MEASURED => None,
+                pm if pm <= 1000 => Some(pm),
+                _ => return Err(BAD),
+            };
+            // (a period beside no starts is refused by the last test, measured or not)
+            let unmeasured_but_counted = on_air_pm.is_none() && starts != 0;
+            if unmeasured_but_counted || period >= window_us || (period != 0 && starts < 2) {
+                return Err(BAD);
+            }
+            Detail::Span { above_floor_cdb: u16_at(tail, 0), on_air_pm, clipped: flags & 1 == 1, starts, period_us: (period != 0).then_some(period) }
+        }
         4 => {
             if tail.is_empty() || !tail.len().is_multiple_of(LISTED_BURST_LEN) || tail.len() > MAX_LISTED_BURSTS * LISTED_BURST_LEN {
                 return Err(Refusal::Malformed(Field::Length));
@@ -895,6 +928,7 @@ pub fn encode(record: &Record<'_>, out: &mut [u8]) -> Option<usize> {
                     Detail::Message { .. } => 3,
                     Detail::Bursts(_) => 4,
                     Detail::Floor { .. } => 5,
+                    Detail::Span { .. } => 6,
                 };
                 let unit: u8 = match b.unit {
                     Unit::CentiDbm => 1,
@@ -924,6 +958,13 @@ pub fn encode(record: &Record<'_>, out: &mut [u8]) -> Option<usize> {
                     Detail::Floor { covered_pm } => {
                         w.put(&covered_pm.to_le_bytes())?;
                         w.put(&[0, 0])?;
+                    }
+                    Detail::Span { above_floor_cdb, on_air_pm, clipped, starts, period_us } => {
+                        w.put(&above_floor_cdb.to_le_bytes())?;
+                        w.put(&on_air_pm.unwrap_or(NOT_MEASURED).to_le_bytes())?;
+                        w.put(&[clipped as u8, 0])?;
+                        w.put(&starts.to_le_bytes())?;
+                        w.put(&period_us.unwrap_or(0).to_le_bytes())?;
                     }
                 }
             }

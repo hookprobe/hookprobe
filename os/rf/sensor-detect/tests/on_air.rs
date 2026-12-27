@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! What stays on air, measured on a unit and ruled on at the node.
+//!
+//! A simulated unit reads made-up spectra with a `steady_detector::Detector`, sends each
+//! span it measures as a record through `sensor_unit::Unit`, and the node's table and
+//! path read them back. The unit's own detector rules on the same spans, so the test
+//! can ask the one question that matters: does the node come to what the unit came to?
+//!
+//! The spectra are written here: a noise floor with a little made-up ripple, a carrier
+//! and something that keeps a period. There is no receiver and no link. This shows that
+//! the record carries what the rules need and that the two ends count alike, and
+//! nothing about a signal on air.
+
+use sensor_detect::{on_air, Config, Event, Path};
+use sensor_ingest::{Ingest, Limits, Reason, TimeSource, UnitTime, Verdict, MAX_RECORD};
+use sensor_unit::{Firmware, Kind, Observed, Poll, Unit};
+use steady_detector::{Detector, Event as Measured, Periodic, Steady};
+
+const KEY: u32 = 0x005E_0A01;
+const MEASUREMENT: [u8; 32] = [0x3C; 32];
+const FIRMWARE: Firmware = Firmware { version: 0x0001_0000, version_counter: 3, measurement: MEASUREMENT };
+const SECOND: u64 = 1_000_000;
+const UNIT: sensor_unit::Config =
+    sensor_unit::Config { key_ref: KEY, max_record: 320, rate_per_s: 50, burst: 20, heartbeat_period_us: SECOND, health_period_us: 10 * SECOND, bursts_per_record: 8 };
+const NODE: Limits = Limits { max_record: 320, rate_per_s: 50, burst: 20, heartbeat_limit_us: 3 * SECOND, max_time_uncertainty_us: 50_000 };
+
+/// 64 bins of 250 kHz from 5.790 GHz, a spectrum every 400 µs: windows of 400 ms.
+const BINS: usize = 64;
+const FIRST_HZ: u64 = 5_790_000_000;
+const BIN_HZ: u32 = 250_000;
+const FRAME_US: u32 = 400;
+const WINDOW_US: u64 = 400_000;
+const MEASURING: steady_detector::Config = steady_detector::Config::new(FIRST_HZ, BIN_HZ, FRAME_US);
+
+fn at(mono_us: u64) -> UnitTime {
+    UnitTime { mono_us, wall_us: Some(1_800_000_000_000_000 + mono_us), uncertainty_us: Some(4_000), source: TimeSource::Sntp }
+}
+
+/// What is on air in a frame of the scene: the bins it fills, and whether it is on.
+type Emitter = (usize, usize, fn(u64) -> bool);
+
+/// A carrier 6 MHz wide, always on.
+const CARRIER: Emitter = (8, 31, |_| true);
+/// Something 2 MHz wide that is on for two frames of every eight: a period of 3.2 ms.
+const KEEPS_A_PERIOD: Emitter = (44, 51, |n| n % 8 < 2);
+
+/// The `n`th spectrum, in tenths of a decibel: a floor at -90 dB with a ripple of
+/// ±1.5 dB from a counter, and 20 dB more where an emitter is on.
+fn spectrum(n: u64, emitters: &[Emitter]) -> [i16; BINS] {
+    let mut out = [0i16; BINS];
+    for (bin, o) in out.iter_mut().enumerate() {
+        let x = (n * BINS as u64 + bin as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33;
+        let on = emitters.iter().any(|(first, last, lit)| bin >= *first && bin <= *last && lit(n));
+        *o = -900 + (x % 31) as i16 - 15 + if on { 200 } else { 0 };
+    }
+    out
+}
+
+/// One firing, as either end states it: (rule, window start, windows in a row, share of
+/// the window on air, period, first seen, centre, width, level over the floor).
+type Fired = (&'static str, u64, u16, u8, u32, u64, u64, u32, i16);
+
+fn steady(s: &Steady) -> Fired {
+    ("steady", s.window_start_us, s.steady_windows, s.duty_pct, 0, s.first_seen_us, s.centre_hz, s.width_hz, s.level_db10)
+}
+
+fn periodic(p: &Periodic) -> Fired {
+    ("periodic", p.window_start_us, p.periodic_windows, p.duty_pct, p.period_us, p.first_seen_us, p.centre_hz, p.width_hz, p.level_db10)
+}
+
+/// What the layout does to a frequency: cut to a whole kilohertz.
+fn as_the_record_holds_it(f: Fired) -> Fired {
+    (f.0, f.1, f.2, f.3, f.4, f.5, f.6 / 1_000 * 1_000, f.7 / 1_000 * 1_000, f.8)
+}
+
+struct Scene<'a> {
+    windows: u64,
+    emitters: &'a dyn Fn(u64) -> Vec<Emitter>,
+    /// A record of this window for a span whose centre is in this megahertz never arrives.
+    lost: &'a dyn Fn(u64, u64) -> bool,
+    /// The unit restarts before this window: a new boot, its clock at zero again.
+    restart_before: Option<u64>,
+    /// The records of this window arrive after those of the next.
+    held_back: Option<u64>,
+    node: Config,
+}
+
+impl Scene<'_> {
+    fn usual() -> Scene<'static> {
+        Scene {
+            windows: 12,
+            emitters: &|_| vec![CARRIER, KEEPS_A_PERIOD],
+            lost: &|_, _| false,
+            restart_before: None,
+            held_back: None,
+            node: Config { steady: steady_detector::Config::new(0, 1, FRAME_US), ..Config::new(KEY, 64, 100) },
+        }
+    }
+}
+
+#[derive(Default)]
+struct Outcome {
+    /// What the unit's own detector fired, and what the node fired.
+    unit: Vec<Fired>,
+    node: Vec<Fired>,
+    events: Vec<Event>,
+    stats: sensor_detect::Stats,
+}
+
+fn play(scene: &Scene<'_>) -> Outcome {
+    let mut out = Outcome::default();
+    let mut table = Ingest::<1>::new(NODE).unwrap();
+    assert!(table.enroll(0, KEY, Some(MEASUREMENT), 0));
+    let mut path: Path<64> = Path::new(scene.node).expect("a set-up the path takes");
+
+    let boot = |n: u32, table: &mut Ingest<1>, path: &mut Path<64>, wall_us: u64, events: &mut Vec<Event>| {
+        let mut unit: Unit<16> = Unit::new(UNIT, FIRMWARE, n, Reason::PowerOn, 0).unwrap();
+        unit.link_up();
+        let mut buf = [0u8; MAX_RECORD];
+        for kind in [Kind::Boot, Kind::Heartbeat] {
+            let Poll::Record { len, kind: sent, .. } = unit.poll(at(1_000), &mut buf) else { panic!("a unit that says nothing") };
+            assert_eq!(sent, kind);
+            let Verdict::Accepted(a) = table.on_record(0, &buf[..len], wall_us) else { panic!("the node refused the unit's {kind:?}") };
+            path.on_accepted(&a, |e| events.push(e));
+        }
+        (unit, Detector::<BINS, 8>::new(MEASURING).unwrap())
+    };
+    let (mut unit, mut detector) = boot(1, &mut table, &mut path, 0, &mut out.events);
+
+    // the scene's time when this boot's clock read zero, and the first window of this boot
+    let (mut started_us, mut first_window) = (0u64, 0u64);
+    let mut waiting: Vec<Vec<u8>> = Vec::new();
+    let frames = WINDOW_US / FRAME_US as u64;
+    for window in 0..scene.windows {
+        if scene.restart_before == Some(window) {
+            started_us = window * WINDOW_US;
+            first_window = window;
+            (unit, detector) = boot(2, &mut table, &mut path, started_us, &mut out.events);
+        }
+        let emitters = (scene.emitters)(window);
+        let mut spans = Vec::new();
+        for f in 0..frames {
+            let n = (window - first_window) * frames + f;
+            detector
+                .push_frame(n * FRAME_US as u64, &spectrum(window * frames + f, &emitters), |e| match e {
+                    Measured::Span(s) => spans.push(s),
+                    Measured::Detection(d) => out.unit.push(steady(&d)),
+                    Measured::Periodic(p) => out.unit.push(periodic(&p)),
+                    Measured::Window(_) => {}
+                })
+                .unwrap();
+        }
+        // the window has ended: the unit hands over what it measured and sends it
+        let now = (window + 1 - first_window) * WINDOW_US;
+        let mut sent = Vec::new();
+        for span in &spans {
+            let o = on_air::observation_of(span, WINDOW_US as u32, -6_000, sensor_ingest::Unit::CentiDbfs, 1, 200).expect("a span the layout holds");
+            assert_eq!(unit.observe(at(span.window_start_us), &o), Observed::Held);
+            let mut buf = [0u8; MAX_RECORD];
+            loop {
+                match unit.poll(at(now), &mut buf) {
+                    Poll::Record { len, kind: Kind::Observation, .. } => {
+                        if !(scene.lost)(window, span.centre_hz / 1_000_000) {
+                            sent.push(buf[..len].to_vec());
+                        }
+                        break;
+                    }
+                    Poll::Record { len, .. } => sent.push(buf[..len].to_vec()),
+                    _ => panic!("the unit kept a span back"),
+                }
+            }
+        }
+        // records reach the node in the order they were sent, unless the scene holds a window's back
+        let arriving = if scene.held_back == Some(window) {
+            waiting = sent;
+            Vec::new()
+        } else {
+            let mut arriving = sent;
+            arriving.append(&mut waiting);
+            arriving
+        };
+        for bytes in arriving {
+            let Verdict::Accepted(a) = table.on_record(0, &bytes, started_us + now) else { panic!("the node refused a record of the unit's") };
+            path.on_accepted(&a, |e| {
+                match &e {
+                    Event::Steady(s) => out.node.push(steady(&s.detection.found)),
+                    Event::Periodic(p) => out.node.push(periodic(&p.detection.found)),
+                    _ => {}
+                }
+                out.events.push(e);
+            });
+        }
+    }
+    out.stats = path.stats();
+    out
+}
+
+#[test]
+fn the_node_fires_what_the_unit_would_have_fired() {
+    let o = play(&Scene::usual());
+    // the scene is one that fires both rules, several times
+    let of = |rule: &str, fired: &[Fired]| fired.iter().filter(|f| f.0 == rule).count();
+    assert!(of("steady", &o.unit) >= 8 && of("periodic", &o.unit) >= 8, "{:?}", o.unit);
+    // every firing, in the same window, after as many windows, with the same time on air
+    // and the same period: only the frequencies differ, by what a kilohertz cuts off
+    let expected: Vec<Fired> = o.unit.iter().copied().map(as_the_record_holds_it).collect();
+    assert_eq!(o.node, expected);
+    assert_eq!(o.stats.steady as usize + o.stats.periodic as usize, o.node.len());
+    assert_eq!((o.stats.late_spans, o.stats.unfollowed_spans), (0, 0));
+    // one span of each emitter in each window, each passed on
+    assert_eq!(o.stats.spans, 24);
+}
+
+#[test]
+fn what_the_node_fires_is_a_detection_that_names_no_one_and_alerts_nothing() {
+    let o = play(&Scene::usual());
+    let mut seen = 0;
+    for (at, e) in o.events.iter().enumerate() {
+        let (evidence, stamp, most) = match e {
+            Event::Steady(s) => (s.detection.evidence, s.stamp, steady_detector::MAX_CONFIDENCE),
+            Event::Periodic(p) => (p.detection.evidence, p.stamp, steady_detector::PERIODIC_MAX_CONFIDENCE),
+            _ => continue,
+        };
+        seen += 1;
+        assert!(!evidence.raises_threat_alert_alone() && !evidence.establishes_identity() && !evidence.contains_personal_data());
+        assert!(evidence.emitter.expect("a firing names its rule").confidence_pct <= most);
+        // the sensor and the time are the record's: the unit's key, its clock, its bound
+        assert_eq!((evidence.provenance.sensor_id, evidence.provenance.rx_time_us), (KEY, stamp.mono_us));
+        assert_eq!(stamp.wall_us, Some(1_800_000_000_000_000 + stamp.mono_us));
+        // and it follows the span it fired on
+        let Event::Span(span) = o.events[at - 1] else { panic!("a rule with no span before it") };
+        assert_eq!((span.stamp, span.window_us, span.level_cdb, span.followed), (stamp, WINDOW_US as u32, -6_000, true));
+    }
+    assert!(seen >= 16);
+}
+
+#[test]
+fn a_record_that_never_arrives_starts_the_node_count_again_and_only_for_that_span() {
+    // the carrier's record of the sixth window is lost; the other emitter's is not
+    let lost = |window: u64, mhz: u64| window == 5 && mhz < 5_797;
+    let o = play(&Scene { lost: &lost, ..Scene::usual() });
+    let whole = play(&Scene::usual());
+    assert_eq!(o.unit, whole.unit, "the unit measured the same scene");
+
+    let carrier = |fired: &[Fired]| fired.iter().filter(|f| f.0 == "steady").map(|f| (f.1 / WINDOW_US, f.2)).collect::<Vec<_>>();
+    let before = carrier(&whole.node);
+    let after = carrier(&o.node);
+    // up to the lost window the node fires as before; then nothing until it has counted
+    // as many windows in a row as the rule asks, from one again
+    let rule = MEASURING.min_windows;
+    let resumed = 6 + rule as u64 - 1;
+    assert_eq!(after.iter().filter(|(w, _)| *w < 5).collect::<Vec<_>>(), before.iter().filter(|(w, _)| *w < 5).collect::<Vec<_>>());
+    assert!(after.iter().all(|(w, _)| *w < 5 || *w >= resumed), "{after:?}");
+    assert_eq!(after.iter().find(|(w, _)| *w >= 5), Some(&(resumed, rule)));
+    // the unit, which missed nothing, counted on
+    assert!(before.iter().any(|(w, n)| *w == resumed && *n > rule));
+    // what keeps a period was not touched
+    let other = |fired: &[Fired]| fired.iter().filter(|f| f.0 == "periodic").copied().collect::<Vec<_>>();
+    assert_eq!(other(&o.node), other(&whole.node));
+    assert_eq!((o.stats.spans, o.stats.late_spans), (23, 0));
+}
+
+#[test]
+fn a_unit_that_restarts_is_followed_from_one_again() {
+    let o = play(&Scene { restart_before: Some(6), ..Scene::usual() });
+    // The second boot's clock starts at zero: its windows are not "late", though their
+    // times are far below the first boot's.
+    assert_eq!((o.stats.late_spans, o.stats.spans), (0, 24));
+    // both ends began again, and agree on both boots
+    let expected: Vec<Fired> = o.unit.iter().copied().map(as_the_record_holds_it).collect();
+    assert_eq!(o.node, expected);
+    let boots: Vec<(u32, u16)> = o.events.iter().filter_map(|e| if let Event::Span(s) = e { Some((s.boot, s.span.windows)) } else { None }).collect();
+    assert_eq!(boots.iter().filter(|(boot, _)| *boot == 2).map(|(_, n)| *n).min(), Some(1));
+    assert_eq!(boots.iter().map(|(boot, _)| *boot).max(), Some(2));
+    // nothing was first seen before its own boot began
+    for e in &o.events {
+        if let Event::Steady(s) = e {
+            assert!(s.detection.found.first_seen_us <= s.stamp.mono_us && s.stamp.mono_us < 6 * WINDOW_US);
+        }
+    }
+}
+
+#[test]
+fn records_of_a_window_that_arrive_after_the_next_are_counted_and_not_ruled_on() {
+    let o = play(&Scene { held_back: Some(4), ..Scene::usual() });
+    // the fifth window's two spans came after the sixth's
+    assert_eq!((o.stats.late_spans, o.stats.spans), (2, 22));
+    // To the node the fifth window is one nothing is known of: both counts began again
+    // at the sixth.
+    let rule = MEASURING.min_windows as u64;
+    for name in ["steady", "periodic"] {
+        let windows: Vec<u64> = o.node.iter().filter(|f| f.0 == name).map(|f| f.1 / WINDOW_US).collect();
+        assert!(windows.iter().all(|w| *w < 4 || *w >= 5 + rule - 1), "{name}: {windows:?}");
+        assert!(windows.contains(&(5 + rule - 1)), "{name}: {windows:?}");
+    }
+}
+
+#[test]
+fn the_node_rules_with_its_own_thresholds_not_the_units() {
+    // a node that asks for six windows in a row where the unit's detector asks for three
+    let mut scene = Scene::usual();
+    scene.node.steady.min_windows = 6;
+    let o = play(&scene);
+    let first = |fired: &[Fired]| fired.iter().find(|f| f.0 == "steady").map(|f| f.2);
+    assert_eq!((first(&o.unit), first(&o.node)), (Some(3), Some(6)));
+}
+
+#[test]
+fn a_span_the_layout_cannot_state_is_not_sent() {
+    let span = |centre_hz: u64, width_hz: u32| steady_detector::Span {
+        window_start_us: 0,
+        centre_hz,
+        width_hz,
+        level_db10: 150,
+        duty_pct: Some(100),
+        clipped: false,
+        windows: 1,
+        starts: 0,
+        period_us: None,
+    };
+    let of = |s: &steady_detector::Span| on_air::observation_of(s, 400_000, -6_000, sensor_ingest::Unit::CentiDbfs, 1, 200);
+    assert!(of(&span(5_801_000_000, 6_000_000)).is_some());
+    // under a kilohertz, or past what the layout's kilohertz hold
+    assert!(of(&span(999, 6_000_000)).is_none() && of(&span(5_801_000_000, 999)).is_none());
+    assert!(of(&span((u32::MAX as u64 + 1) * 1_000, 6_000_000)).is_none());
+    // a span whose time on air was not measured states no starts and no period
+    let unmeasured = steady_detector::Span { duty_pct: None, starts: 7, period_us: Some(3_200), ..span(5_801_000_000, 6_000_000) };
+    let o = of(&unmeasured).unwrap();
+    let back = on_air::span_of(0, &o).unwrap();
+    assert_eq!((back.duty_pct, back.starts, back.period_us), (None, 0, None));
+    // and what is sent is what the reader takes
+    let mut buf = [0u8; MAX_RECORD];
+    let header = sensor_ingest::Header { minor: 0, key_ref: KEY, boot: 1, seq: 0, time: at(0) };
+    assert!(sensor_ingest::encode(&sensor_ingest::Record { header, body: sensor_ingest::Body::Observation(o) }, &mut buf).is_some());
+    // a level below the floor reads as none over it
+    let below = steady_detector::Span { level_db10: -40, ..span(5_801_000_000, 6_000_000) };
+    assert_eq!(on_air::span_of(0, &of(&below).unwrap()).unwrap().level_db10, 0);
+    // everything else comes back as it went, at the time the record states, with no count of windows
+    let full = steady_detector::Span { duty_pct: Some(37), clipped: true, starts: 125, period_us: Some(3_200), windows: 9, ..span(5_801_234_567, 6_000_999) };
+    let back = on_air::span_of(77, &of(&full).unwrap()).unwrap();
+    assert_eq!(back, steady_detector::Span { window_start_us: 77, centre_hz: 5_801_234_000, width_hz: 6_000_000, windows: 0, ..full });
+}
+
+/// A unit, a table and a path, with the unit's boot report and first heartbeat taken.
+fn ends() -> (Unit<16>, Ingest<1>, Path<64>) {
+    let mut table = Ingest::<1>::new(NODE).unwrap();
+    assert!(table.enroll(0, KEY, Some(MEASUREMENT), 0));
+    let mut path: Path<64> = Path::new(Scene::usual().node).unwrap();
+    let mut unit: Unit<16> = Unit::new(UNIT, FIRMWARE, 1, Reason::PowerOn, 0).unwrap();
+    unit.link_up();
+    let mut buf = [0u8; MAX_RECORD];
+    for _ in 0..2 {
+        let Poll::Record { len, .. } = unit.poll(at(1_000), &mut buf) else { panic!("a unit that says nothing") };
+        let Verdict::Accepted(a) = table.on_record(0, &buf[..len], 0) else { panic!("refused") };
+        path.on_accepted(&a, |_| {});
+    }
+    (unit, table, path)
+}
+
+/// Everything the unit has to send at `now`, up to and with the span it holds, through
+/// the table and the path.
+fn hand_over(unit: &mut Unit<16>, table: &mut Ingest<1>, path: &mut Path<64>, now: u64, events: &mut Vec<Event>) {
+    let mut buf = [0u8; MAX_RECORD];
+    loop {
+        let Poll::Record { len, kind, .. } = unit.poll(at(now), &mut buf) else { panic!("the unit kept a span back") };
+        let Verdict::Accepted(a) = table.on_record(0, &buf[..len], now) else { panic!("the node refused a record of the unit's") };
+        path.on_accepted(&a, |e| events.push(e));
+        if kind == Kind::Observation {
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_span_the_node_has_no_place_for_is_passed_on_unfollowed_and_never_ruled_on() {
+    let (mut unit, mut table, mut path) = ends();
+    let mut events = Vec::new();
+    // nine carriers 10 MHz apart, each on air all of three windows; the node follows eight
+    for window in 0..3u64 {
+        for k in 0..9u64 {
+            let span = steady_detector::Span {
+                window_start_us: window * WINDOW_US,
+                centre_hz: 5_700_000_000 + k * 10_000_000,
+                width_hz: 6_000_000,
+                level_db10: 150,
+                duty_pct: Some(100),
+                clipped: false,
+                windows: 0,
+                starts: 0,
+                period_us: None,
+            };
+            let o = on_air::observation_of(&span, WINDOW_US as u32, -6_000, sensor_ingest::Unit::CentiDbfs, 1, 200).unwrap();
+            assert_eq!(unit.observe(at(span.window_start_us), &o), Observed::Held);
+            hand_over(&mut unit, &mut table, &mut path, (window + 1) * WINDOW_US, &mut events);
+        }
+    }
+    let spans: Vec<(u64, u16, bool)> = events.iter().filter_map(|e| if let Event::Span(s) = e { Some((s.span.centre_hz / 1_000_000, s.span.windows, s.followed)) } else { None }).collect();
+    assert_eq!(spans.len(), 27);
+    // the ninth is passed on each time, as a span seen once, and is not followed
+    assert_eq!(spans.iter().filter(|s| s.0 == 5_780).collect::<Vec<_>>(), [&(5_780, 1, false); 3]);
+    assert!(spans.iter().filter(|s| s.0 != 5_780).all(|s| s.2));
+    // the eight fire in their third window; the ninth never does
+    let fired: Vec<u64> = events.iter().filter_map(|e| if let Event::Steady(s) = e { Some(s.detection.found.centre_hz / 1_000_000) } else { None }).collect();
+    assert_eq!(fired, (0..8).map(|k| 5_700 + k * 10).collect::<Vec<u64>>());
+    let stats = path.stats();
+    assert_eq!((stats.spans, stats.unfollowed_spans, stats.steady, stats.periodic, stats.late_spans), (27, 3, 8, 0, 0));
+}
+
+#[test]
+fn a_span_at_full_scale_is_passed_on_and_fires_nothing() {
+    let (mut unit, mut table, mut path) = ends();
+    let mut events = Vec::new();
+    for window in 0..5u64 {
+        let span = steady_detector::Span {
+            window_start_us: window * WINDOW_US,
+            centre_hz: 5_801_000_000,
+            width_hz: 6_000_000,
+            level_db10: 400,
+            duty_pct: Some(100),
+            clipped: true,
+            windows: 0,
+            starts: 0,
+            period_us: None,
+        };
+        let o = on_air::observation_of(&span, WINDOW_US as u32, -100, sensor_ingest::Unit::CentiDbfs, 1, 200).unwrap();
+        assert_eq!(unit.observe(at(span.window_start_us), &o), Observed::Held);
+        hand_over(&mut unit, &mut table, &mut path, (window + 1) * WINDOW_US, &mut events);
+    }
+    // followed for five windows, said to be at full scale each time, and no rule on it
+    let spans: Vec<(u16, bool)> = events.iter().filter_map(|e| if let Event::Span(s) = e { Some((s.span.windows, s.span.clipped)) } else { None }).collect();
+    assert_eq!(spans, [(1, true), (2, true), (3, true), (4, true), (5, true)]);
+    assert_eq!(events.len(), 5);
+}

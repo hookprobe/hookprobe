@@ -1,0 +1,3754 @@
+[
+ {
+  "command": "variable.createCollection",
+  "params": {
+   "name": "HookProbe colour",
+   "modes": [
+    "dark",
+    "light"
+   ]
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/sunken",
+   "type": "color",
+   "values": {
+    "dark": "#050508",
+    "light": "#F7F8FA"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/canvas",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/raised",
+   "type": "color",
+   "values": {
+    "dark": "#12121A",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/overlay",
+   "type": "color",
+   "values": {
+    "dark": "#16161F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/inverse",
+   "type": "color",
+   "values": {
+    "dark": "#EBEEF1",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/scrim",
+   "type": "color",
+   "values": {
+    "dark": "#050508B8",
+    "light": "#0A0A0F7A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/glass",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0FB2",
+    "light": "#FFFFFFCC"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "state/hover",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF0F",
+    "light": "#0A0A0F0D"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "state/pressed",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF1A",
+    "light": "#0A0A0F17"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "state/selected",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF24",
+    "light": "#007DB31A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/strong",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/primary",
+   "type": "color",
+   "values": {
+    "dark": "#DCDDE2",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/secondary",
+   "type": "color",
+   "values": {
+    "dark": "#A3A3B0",
+    "light": "#4C4C5B"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/muted",
+   "type": "color",
+   "values": {
+    "dark": "#888B9B",
+    "light": "#615F70"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/disabled",
+   "type": "color",
+   "values": {
+    "dark": "#615F70",
+    "light": "#888B9B"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/inverse",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/link",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/link-hover",
+   "type": "color",
+   "values": {
+    "dark": "#5CC3FF",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/subtle",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF12",
+    "light": "#0A0A0F14"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/default",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF1F",
+    "light": "#0A0A0F24"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/control",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#757483"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/strong",
+   "type": "color",
+   "values": {
+    "dark": "#888B9B",
+    "light": "#615F70"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/focus",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/accent",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF2E",
+    "light": "#007DB34C"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/primary",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/primary-hover",
+   "type": "color",
+   "values": {
+    "dark": "#5CC3FF",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/primary-pressed",
+   "type": "color",
+   "values": {
+    "dark": "#0095D1",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/on-primary",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/accent",
+   "type": "color",
+   "values": {
+    "dark": "#00FF9D",
+    "light": "#018750"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/on-accent",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok",
+   "type": "color",
+   "values": {
+    "dark": "#00FF9D",
+    "light": "#02A063"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok-fg",
+   "type": "color",
+   "values": {
+    "dark": "#00FF9D",
+    "light": "#096F45"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#11291A",
+    "light": "#E1F2E5"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok-border",
+   "type": "color",
+   "values": {
+    "dark": "#0E5934",
+    "light": "#56D691"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-ok",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info-fg",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#132635",
+    "light": "#EAEEF4"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info-border",
+   "type": "color",
+   "values": {
+    "dark": "#115276",
+    "light": "#84C7F1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-info",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention",
+   "type": "color",
+   "values": {
+    "dark": "#FFAA00",
+    "light": "#B98102"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention-fg",
+   "type": "color",
+   "values": {
+    "dark": "#FFAA00",
+    "light": "#825904"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#2C2311",
+    "light": "#F3EDE3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention-border",
+   "type": "color",
+   "values": {
+    "dark": "#68470C",
+    "light": "#F2B451"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-attention",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical",
+   "type": "color",
+   "values": {
+    "dark": "#D4003A",
+    "light": "#D4003A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical-fg",
+   "type": "color",
+   "values": {
+    "dark": "#FB7F7B",
+    "light": "#C20D26"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#3E1917",
+    "light": "#F4ECEA"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical-border",
+   "type": "color",
+   "values": {
+    "dark": "#991622",
+    "light": "#F3AEA7"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-critical",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai",
+   "type": "color",
+   "values": {
+    "dark": "#A855F7",
+    "light": "#892DD3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai-fg",
+   "type": "color",
+   "values": {
+    "dark": "#BE8EF9",
+    "light": "#892DD3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#301947",
+    "light": "#EDEDF5"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai-border",
+   "type": "color",
+   "values": {
+    "dark": "#711AB2",
+    "light": "#CEB4F1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-ai",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#757483"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive-fg",
+   "type": "color",
+   "values": {
+    "dark": "#888B9B",
+    "light": "#615F70"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#25232C",
+    "light": "#EBEEF1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive-border",
+   "type": "color",
+   "values": {
+    "dark": "#4C4C5B",
+    "light": "#C0BEC6"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-inactive",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/critical",
+   "type": "color",
+   "values": {
+    "dark": "#D4003A",
+    "light": "#D4003A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/high",
+   "type": "color",
+   "values": {
+    "dark": "#EE6E3F",
+    "light": "#E26800"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/medium",
+   "type": "color",
+   "values": {
+    "dark": "#FFAA00",
+    "light": "#825904"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/low",
+   "type": "color",
+   "values": {
+    "dark": "#A3A3B0",
+    "light": "#373947"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/info",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#888B9B"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-critical",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-high",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-medium",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-low",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-info",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-1",
+   "type": "color",
+   "values": {
+    "dark": "#0095D1",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-2",
+   "type": "color",
+   "values": {
+    "dark": "#B98102",
+    "light": "#B98102"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-3",
+   "type": "color",
+   "values": {
+    "dark": "#9D48ED",
+    "light": "#9D48ED"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-4",
+   "type": "color",
+   "values": {
+    "dark": "#02A063",
+    "light": "#02A063"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-5",
+   "type": "color",
+   "values": {
+    "dark": "#ED4DA6",
+    "light": "#ED4DA6"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-6",
+   "type": "color",
+   "values": {
+    "dark": "#4888FD",
+    "light": "#0B44B3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-7",
+   "type": "color",
+   "values": {
+    "dark": "#9E4804",
+    "light": "#7B3C0C"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-8",
+   "type": "color",
+   "values": {
+    "dark": "#029C96",
+    "light": "#029C96"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-1",
+   "type": "color",
+   "values": {
+    "dark": "#096794",
+    "light": "#2DAEF0"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-2",
+   "type": "color",
+   "values": {
+    "dark": "#007DB3",
+    "light": "#0095D1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-3",
+   "type": "color",
+   "values": {
+    "dark": "#0095D1",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-4",
+   "type": "color",
+   "values": {
+    "dark": "#2DAEF0",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-5",
+   "type": "color",
+   "values": {
+    "dark": "#84C7F1",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-1",
+   "type": "color",
+   "values": {
+    "dark": "#2DAEF0",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-2",
+   "type": "color",
+   "values": {
+    "dark": "#096794",
+    "light": "#0095D1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-3",
+   "type": "color",
+   "values": {
+    "dark": "#4C4C5B",
+    "light": "#C0BEC6"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-4",
+   "type": "color",
+   "values": {
+    "dark": "#9E4804",
+    "light": "#E26800"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-5",
+   "type": "color",
+   "values": {
+    "dark": "#FA8439",
+    "light": "#7B3C0C"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/grid",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF14",
+    "light": "#0A0A0F14"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/axis",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#757483"
+   }
+  }
+ },
+ {
+  "command": "variable.createCollection",
+  "params": {
+   "name": "HookProbe size",
+   "modes": [
+    "base"
+   ]
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/0",
+   "type": "number",
+   "value": 0
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/2",
+   "type": "number",
+   "value": 2
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/4",
+   "type": "number",
+   "value": 4
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/8",
+   "type": "number",
+   "value": 8
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/12",
+   "type": "number",
+   "value": 12
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/16",
+   "type": "number",
+   "value": 16
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/20",
+   "type": "number",
+   "value": 20
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/24",
+   "type": "number",
+   "value": 24
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/32",
+   "type": "number",
+   "value": 32
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/40",
+   "type": "number",
+   "value": 40
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/48",
+   "type": "number",
+   "value": 48
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/64",
+   "type": "number",
+   "value": 64
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/80",
+   "type": "number",
+   "value": 80
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/96",
+   "type": "number",
+   "value": 96
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/128",
+   "type": "number",
+   "value": 128
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/icon-sm",
+   "type": "number",
+   "value": 16
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/icon-md",
+   "type": "number",
+   "value": 20
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/icon-lg",
+   "type": "number",
+   "value": 24
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/control-sm",
+   "type": "number",
+   "value": 28
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/control-md",
+   "type": "number",
+   "value": 36
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/control-lg",
+   "type": "number",
+   "value": 44
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/target-min",
+   "type": "number",
+   "value": 44
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/none",
+   "type": "number",
+   "value": 0
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/sm",
+   "type": "number",
+   "value": 4
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/md",
+   "type": "number",
+   "value": 8
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/lg",
+   "type": "number",
+   "value": 12
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/xl",
+   "type": "number",
+   "value": 16
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/full",
+   "type": "number",
+   "value": 9999
+  }
+ },
+ {
+  "command": "page.rename",
+  "params": {
+   "name": "HookProbe library"
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/display",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 24,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 32,
+    "letterSpacing": -0.24
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/h1",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 20,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 28,
+    "letterSpacing": -0.2
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/h2",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 16,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 24
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/h3",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 20
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/h4",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 13,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 20
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/h5",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 12,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 16
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/h6",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 11,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 16,
+    "letterSpacing": 0.88
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/body",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/body-lg",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 16,
+    "fontStyle": "Regular",
+    "lineHeight": 24
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/body-sm",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 13,
+    "fontStyle": "Regular",
+    "lineHeight": 20
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/caption",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 12,
+    "fontStyle": "Regular",
+    "lineHeight": 16
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/label",
+   "value": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 11,
+    "fontStyle": "Medium",
+    "lineHeight": 16,
+    "letterSpacing": 0.88
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/code",
+   "value": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 13,
+    "fontStyle": "Regular",
+    "lineHeight": 20
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/data",
+   "value": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 13,
+    "fontStyle": "Medium",
+    "lineHeight": 20
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "product/kpi",
+   "value": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 32,
+    "fontStyle": "Bold",
+    "lineHeight": 40,
+    "letterSpacing": -0.64
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/display",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 72,
+    "fontStyle": "Bold",
+    "lineHeight": 76,
+    "letterSpacing": -2.16
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/h1",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 56,
+    "fontStyle": "Bold",
+    "lineHeight": 62,
+    "letterSpacing": -1.4
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/h2",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 40,
+    "fontStyle": "Bold",
+    "lineHeight": 46,
+    "letterSpacing": -0.8
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/h3",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 30,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 36,
+    "letterSpacing": -0.45
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/h4",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 24,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 31,
+    "letterSpacing": -0.24
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/h5",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 20,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 28
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/h6",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 16,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 24
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/lead",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 22,
+    "fontStyle": "Regular",
+    "lineHeight": 33
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/body",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 18,
+    "fontStyle": "Regular",
+    "lineHeight": 29
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/body-sm",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 22
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/caption",
+   "value": {
+    "fontFamily": "Inter",
+    "fontSize": 13,
+    "fontStyle": "Regular",
+    "lineHeight": 18
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/eyebrow",
+   "value": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 13,
+    "fontStyle": "Medium",
+    "lineHeight": 18,
+    "letterSpacing": 1.56
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/code",
+   "value": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 15,
+    "fontStyle": "Regular",
+    "lineHeight": 24
+   }
+  }
+ },
+ {
+  "command": "style.create",
+  "params": {
+   "type": "text",
+   "name": "expressive/stat",
+   "value": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 64,
+    "fontStyle": "Bold",
+    "lineHeight": 64,
+    "letterSpacing": -1.28
+   }
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 0,
+   "name": "button-primary",
+   "props": {
+    "fill": {
+     "$var": "brand/primary"
+    },
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     16,
+     8.0,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Apply plan",
+   "parent": 2,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "brand/on-primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    3
+   ],
+   "style": "product/h3"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    2
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 84,
+   "name": "button-primary-hover",
+   "props": {
+    "fill": {
+     "$var": "brand/primary-hover"
+    },
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     16,
+     8.0,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Apply plan",
+   "parent": 4,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "brand/on-primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    5
+   ],
+   "style": "product/h3"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    4
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 168,
+   "name": "button-primary-pressed",
+   "props": {
+    "fill": {
+     "$var": "brand/primary-pressed"
+    },
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     16,
+     8.0,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Apply plan",
+   "parent": 6,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "brand/on-primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    7
+   ],
+   "style": "product/h3"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    6
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 252,
+   "name": "button-secondary",
+   "props": {
+    "fill": "none",
+    "stroke": {
+     "$var": "border/control"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     16,
+     8.0,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Review plan",
+   "parent": 8,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    9
+   ],
+   "style": "product/h3"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    8
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 336,
+   "name": "button-danger",
+   "props": {
+    "fill": {
+     "$var": "status/critical"
+    },
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     16,
+     8.0,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Quarantine device",
+   "parent": 10,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Semi Bold",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "status/on-critical"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    11
+   ],
+   "style": "product/h3"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    10
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 420,
+   "name": "input",
+   "props": {
+    "fill": {
+     "$var": "surface/sunken"
+    },
+    "stroke": {
+     "$var": "border/control"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     12,
+     8.0,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "printer-2",
+   "parent": 12,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    13
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    12
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 504,
+   "name": "input-focus",
+   "props": {
+    "fill": {
+     "$var": "surface/sunken"
+    },
+    "stroke": {
+     "$var": "border/focus"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     12,
+     8.0,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "printer-2",
+   "parent": 14,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    15
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    14
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 588,
+   "name": "input-error",
+   "props": {
+    "fill": {
+     "$var": "surface/sunken"
+    },
+    "stroke": {
+     "$var": "status/critical"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     12,
+     8.0,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "printer-2",
+   "parent": 16,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    17
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    16
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 672,
+   "name": "card",
+   "props": {
+    "fill": {
+     "$var": "surface/raised"
+    },
+    "stroke": {
+     "$var": "border/default"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "padding": [
+     16,
+     16,
+     16,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Card",
+   "parent": 18,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    19
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    18
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/md"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 772,
+   "name": "kpi-tile",
+   "props": {
+    "fill": {
+     "$var": "surface/raised"
+    },
+    "stroke": {
+     "$var": "border/default"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "padding": [
+     16,
+     16,
+     16,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "1,284",
+   "parent": 20,
+   "name": "label",
+   "props": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 32,
+    "fontStyle": "Bold",
+    "lineHeight": 40,
+    "letterSpacing": -0.64,
+    "fill": {
+     "$var": "text/strong"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    21
+   ],
+   "style": "product/kpi"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    20
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/md"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 892,
+   "name": "kpi-label",
+   "props": {
+    "fill": "none",
+    "layout": "horizontal",
+    "padding": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Flows",
+   "parent": 22,
+   "name": "label",
+   "props": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 11,
+    "fontStyle": "Medium",
+    "lineHeight": 16,
+    "letterSpacing": 0.88,
+    "fill": {
+     "$var": "text/muted"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    23
+   ],
+   "style": "product/label"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 956,
+   "name": "severity-badge",
+   "props": {
+    "fill": {
+     "$var": "severity/critical"
+    },
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     2.0,
+     8,
+     2.0,
+     8
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Critical",
+   "parent": 24,
+   "name": "label",
+   "props": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 11,
+    "fontStyle": "Medium",
+    "lineHeight": 16,
+    "letterSpacing": 0.88,
+    "fill": {
+     "$var": "severity/on-critical"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    25
+   ],
+   "style": "product/label"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    24
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1024,
+   "name": "status-banner",
+   "props": {
+    "fill": {
+     "$var": "status/info-subtle"
+    },
+    "stroke": {
+     "$var": "status/info-border"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "padding": [
+     12,
+     12,
+     12,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Senzorium is capturing on 2 interfaces",
+   "parent": 26,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    27
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    26
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/md"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1116,
+   "name": "chip",
+   "props": {
+    "fill": {
+     "$var": "surface/overlay"
+    },
+    "stroke": {
+     "$var": "border/default"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 9999,
+    "layout": "horizontal",
+    "padding": [
+     4.0,
+     8,
+     4.0,
+     8
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Detect",
+   "parent": 28,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 12,
+    "fontStyle": "Regular",
+    "lineHeight": 16,
+    "fill": {
+     "$var": "text/secondary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    29
+   ],
+   "style": "product/caption"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    28
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/full"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1188,
+   "name": "table-row",
+   "props": {
+    "fill": "none",
+    "stroke": {
+     "$var": "border/subtle"
+    },
+    "strokeWeight": 1,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     12,
+     8.0,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "printer-2",
+   "parent": 30,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 13,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    31
+   ],
+   "style": "product/body-sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1272,
+   "name": "nav-item",
+   "props": {
+    "fill": "none",
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     12,
+     8.0,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Observe",
+   "parent": 32,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/secondary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    33
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    32
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1356,
+   "name": "nav-item-active",
+   "props": {
+    "fill": {
+     "$var": "state/selected"
+    },
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8.0,
+     12,
+     8.0,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Observe",
+   "parent": 34,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    35
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    34
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1440,
+   "name": "tooltip",
+   "props": {
+    "fill": {
+     "$var": "surface/inverse"
+    },
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     8,
+     8,
+     8,
+     8
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Opens the evidence graph",
+   "parent": 36,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 12,
+    "fontStyle": "Regular",
+    "lineHeight": 16,
+    "fill": {
+     "$var": "text/inverse"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    37
+   ],
+   "style": "product/caption"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    36
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1520,
+   "name": "dialog",
+   "props": {
+    "fill": {
+     "$var": "surface/overlay"
+    },
+    "stroke": {
+     "$var": "border/default"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 12,
+    "layout": "horizontal",
+    "padding": [
+     24,
+     24,
+     24,
+     24
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Quarantine printer-2?",
+   "parent": 38,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    39
+   ],
+   "style": "product/body"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    38
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/lg"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1636,
+   "name": "code-block",
+   "props": {
+    "fill": {
+     "$var": "surface/sunken"
+    },
+    "stroke": {
+     "$var": "border/subtle"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "padding": [
+     16,
+     16,
+     16,
+     16
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "tools/brand/lint.py",
+   "parent": 40,
+   "name": "label",
+   "props": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 13,
+    "fontStyle": "Regular",
+    "lineHeight": 20,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    41
+   ],
+   "style": "product/code"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    40
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/md"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 1736,
+   "name": "hero",
+   "props": {
+    "fill": {
+     "$var": "surface/canvas"
+    },
+    "layout": "horizontal",
+    "padding": [
+     96,
+     96,
+     96,
+     96
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "One node's detection. Everyone's protection.",
+   "parent": 42,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 72,
+    "fontStyle": "Bold",
+    "lineHeight": 76,
+    "letterSpacing": -2.16,
+    "fill": {
+     "$var": "text/strong"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    43
+   ],
+   "style": "expressive/display"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 2052,
+   "name": "diagram-node",
+   "props": {
+    "fill": {
+     "$var": "surface/raised"
+    },
+    "stroke": {
+     "$var": "border/control"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     12,
+     12,
+     12,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "NAPSE",
+   "parent": 44,
+   "name": "label",
+   "props": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 11,
+    "fontStyle": "Medium",
+    "lineHeight": 16,
+    "letterSpacing": 0.88,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    45
+   ],
+   "style": "product/label"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    44
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 2140,
+   "name": "diagram-node-focus",
+   "props": {
+    "fill": {
+     "$var": "surface/raised"
+    },
+    "stroke": {
+     "$var": "brand/primary"
+    },
+    "strokeWeight": 1,
+    "cornerRadius": 4,
+    "layout": "horizontal",
+    "padding": [
+     12,
+     12,
+     12,
+     12
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "NAPSE",
+   "parent": 46,
+   "name": "label",
+   "props": {
+    "fontFamily": "JetBrains Mono",
+    "fontSize": 11,
+    "fontStyle": "Medium",
+    "lineHeight": 16,
+    "letterSpacing": 0.88,
+    "fill": {
+     "$var": "text/strong"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    47
+   ],
+   "style": "product/label"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    46
+   ],
+   "field": "cornerRadius",
+   "variable": "radius/sm"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 0,
+   "y": 2228,
+   "name": "section",
+   "props": {
+    "fill": {
+     "$var": "surface/canvas"
+    },
+    "layout": "horizontal",
+    "padding": [
+     96,
+     96,
+     96,
+     96
+    ],
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "text.create",
+  "params": {
+   "text": "Section",
+   "parent": 48,
+   "name": "label",
+   "props": {
+    "fontFamily": "Inter",
+    "fontSize": 18,
+    "fontStyle": "Regular",
+    "lineHeight": 29,
+    "fill": {
+     "$var": "text/primary"
+    }
+   }
+  }
+ },
+ {
+  "command": "style.apply",
+  "params": {
+   "ids": [
+    49
+   ],
+   "style": "expressive/body"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 1200,
+   "y": 0,
+   "name": "Every component, dark",
+   "props": {
+    "fill": {
+     "$var": "surface/canvas"
+    },
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 48,
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "x": 2400,
+   "y": 0,
+   "name": "Every component, light",
+   "props": {
+    "fill": {
+     "$var": "surface/canvas"
+    },
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 48,
+    "sizingH": "hug",
+    "sizingV": "hug"
+   }
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    2
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    4
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    6
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    8
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    10
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    12
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    14
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    16
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    18
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    20
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    22
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    24
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    26
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    28
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    30
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    32
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    34
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    36
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    38
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    40
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    42
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    44
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    46
+   ]
+  }
+ },
+ {
+  "command": "component.create",
+  "params": {
+   "ids": [
+    48
+   ]
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 2,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 4,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 6,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 8,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 10,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 12,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 14,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 16,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 18,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 20,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 22,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 24,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 26,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 28,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 30,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 32,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 34,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 36,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 38,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 40,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 42,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 44,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 46,
+   "parent": 50
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 48,
+   "parent": 50
+  }
+ },
+ {
+  "command": "variable.setMode",
+  "params": {
+   "ids": [
+    50
+   ],
+   "collection": "HookProbe colour",
+   "mode": "dark"
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 2,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 4,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 6,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 8,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 10,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 12,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 14,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 16,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 18,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 20,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 22,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 24,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 26,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 28,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 30,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 32,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 34,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 36,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 38,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 40,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 42,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 44,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 46,
+   "parent": 51
+  }
+ },
+ {
+  "command": "instance.create",
+  "params": {
+   "component": 48,
+   "parent": 51
+  }
+ },
+ {
+  "command": "variable.setMode",
+  "params": {
+   "ids": [
+    51
+   ],
+   "collection": "HookProbe colour",
+   "mode": "light"
+  }
+ }
+]

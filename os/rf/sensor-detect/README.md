@@ -13,9 +13,10 @@ the step between them, for one enrolled sensor.
 record taken ─┬ burst or list → window of bursts → burst-sorter → detectors → Detection
               ├ broadcast ────→ Remote ID or DroneID decoder ─────────────→ Broadcast
               ├ band aggregate ──────────────────────────────────────────→ Band
-              └ noise floor ─────────────────────────────────────────────→ Floor
-                                                                             │
-                             reception::Watch: outside its range for longer than a set time?
+              ├ noise floor ─────────────────────────────────────────────→ Floor
+              │                                                              │
+              │              reception::Watch: outside its range for longer than a set time?
+              └ span on air → followed across windows → the two rules ────→ Span, Steady, Periodic
 
 one path and one watch a sensor ──→ compare::Compare: what did each other sensor have for
                                     the stretch of time in which this one's rule fired?
@@ -51,6 +52,15 @@ the chain be run end to end on one machine.
   and when it has been inside again for longer than a second set time. That is the fact
   behind OP-12 of the evidence schema, "reception degraded in band X", the one condition
   of its list that is about the radio environment.
+- **What stays on air.** A unit that has spectra runs `steady_detector::Detector` and
+  sends each occupied span it measures, once a window, as an observation of kind 6
+  (`on_air::observation_of`). The path reads the span back (`on_air::span_of`), follows it
+  across windows with `steady_detector::Follower` and applies the two rules there, with
+  the node's thresholds: the unit measures, the node rules. Every span is passed on as
+  `Event::Span`, with how many windows in a row the node has seen it; a rule that fires
+  on it follows at once as `Event::Steady` or `Event::Periodic`, a detection with the
+  record's time and bound. A span of a window already passed is counted and not passed
+  on. A new boot starts every count again: its clock is another clock.
 - **Time.** Every event carries an `evidence_time::Stamp`: the unit's monotonic time, its
   estimate of common time, and a bound. A window takes its time from the record in it whose
   bound is smallest, and widens the bound by what the unit's oscillator can have mismeasured
@@ -211,7 +221,25 @@ through the whole chain and into `rf-correlate`: 15 firings and 6 broadcasts gav
 continuing emitter" and then, at 2 s, "a broadcast with a control link", confidence 20 of
 100. A hypothesis never opens an alert.
 
-`rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with eleven
+**What stays on air** (`tests/on_air.rs`). A unit-side detector reads made-up spectra, 64
+bins of 250 kHz every 400 µs: a carrier 6 MHz wide and, beside it, something 2 MHz wide
+that is on for two frames of every eight. Each span goes through `sensor-unit`, the table
+and the path. The unit's own detector rules on the same spans, so the two ends can be
+compared.
+
+| Scene, 12 windows of 400 ms | What the node fired |
+|---|---|
+| Every record arrives | Exactly what the unit's detector fired: the same rule in the same window after the same count, with the same time on air, period and level. Frequencies differ by what a kilohertz cuts off |
+| The carrier's record of the sixth window is lost | Nothing on the carrier until it has been seen three windows in a row again; the unit, which missed nothing, counted on. The other emitter's firings are untouched |
+| The unit restarts before the seventh window | Both ends start again and agree on both boots; no span of the second boot is taken as late |
+| The fifth window's records arrive after the sixth's | Two spans counted as late and not ruled on; both counts start again at the sixth window |
+| The node asks for six windows in a row, the unit's detector for three | The node fires at six |
+| Nine carriers where the node follows eight | The ninth is passed on each window as a span seen once, marked not followed, and never ruled on |
+| A span with the receiver at full scale, five windows | Followed and passed on five times; no rule |
+
+Every firing is a detection that names no one and cannot raise an alert alone.
+
+`rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with twelve
 seeds; `tools/fuzz/heqk-rf` has its libFuzzer target.
 
 ## Reception
@@ -395,6 +423,19 @@ window kept a sensor, the same scene gives `NotKept` instead.
 - **Every part is this workspace's code** and the spectra are a model. The figures say how
   the parts behave together. They say nothing about a receiver, a unit or a real link:
   there is none. Limits, buffer size and clock figures are made up.
+- **What stays on air was run on spectra written by hand**: a flat floor with a small
+  ripple from a counter, and two emitters 20 dB over it. It shows that the record carries
+  what the rules need and that the two ends count alike. It says nothing about a video
+  link, a held channel or any other signal on air.
+- **A lost span record costs the rule its count.** One record a span a window, and no
+  acknowledgement: a link that loses one record in three never lets the node count three
+  windows in a row, while the unit sees the emitter all the time. The unit's own count is
+  not in the record, by choice: the node rules on what it was handed.
+- **Frequencies of a span are good to a kilohertz**, and the node follows at most eight
+  spans a sensor; a ninth is passed on unfollowed.
+- **A steady or periodic firing from a unit is not yet given to `rf-correlate`**, whose
+  steady input still takes one receiver with exact times. `compare::Compare` does not
+  compare these firings between sensors either.
 - **One transmitter, clean spectra.** No noise, no second emitter, one packet rate. The
   rate table is for a link of 250 packets a second and would move with the link.
 - **It follows no transmitter.** A broadcast record names no sender, so two messages cannot
@@ -487,6 +528,13 @@ Found while building; nothing is changed in them.
 - **How long to wait for the other sensors' records** before saying what they had is a
   set-up figure here. It belongs with the link's limits, which the telemetry contract
   leaves to bench measurement.
+- **The layout (a proposal) now has an observation for a span that stays on air**, kind
+  6, so that a unit with spectra can report what `burst-extract` drops as too long. The
+  unit sends measurements and the node applies the rules; whether the unit should send
+  every occupied span every window, as here, or only spans that have lasted, is a matter
+  of the link's rate and is for whoever fixes the layout. Nothing in the telemetry
+  contract says which thresholds a unit's detector uses to call a stretch occupied; here
+  they are the unit's, and the node cannot see them.
 - **Readings of the floor are dropped like bursts.** The contract's back-pressure row has
   one buffer for observations and drops the oldest. A unit that is behind because a band
   is busy then stops saying how the band's floor stands, as the third table shows.

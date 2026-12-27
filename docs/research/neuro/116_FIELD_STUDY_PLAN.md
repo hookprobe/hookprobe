@@ -1,7 +1,7 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: plan passed by intel-data; tools not yet passed for a start.** They are written and tested on made-up traffic only (§10), and the faults of the first review are mended,
-but intel-data's second review is open. Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
+**Status: plan passed by intel-data; tools not yet passed for a start.** They are written and tested on made-up traffic only (§10), and the faults of its reviews are mended,
+and intel-data has passed the version of 79e73b6e8 on the Mac; its last rerun, on the repaired crash test and for Linux, is open. Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
 
 ## 1. Why
 
@@ -117,7 +117,7 @@ DET-01 already met this: a bench script's SSH polls set off a rule.
   shown, and **a gate passes only if it also passes with those days and alerts put back.** With more than 2 such days there is no verdict for rule 118.
 - **Failed days** (the live test missed a rule, a counter died, or a segment was cut off by a crash or a reboot) give no device-days, but their alerts are shown, and
   **a gate passes only if it also passes with those alerts put back,** without time for them. More than 2 lost-frame and failed days together: no verdict for rule 118.
-- **Our own checks must agree.** If the second counters or the filter check differ on any day, no gate passes until the difference is explained; it is reported as open.
+- **Our own checks must agree.** If the second counters differ on any counted day, or the filter check on any day, no gate passes until the difference is explained; it is reported as open.
 - Alerts cluster on one device or one evening, so these limits are the best case.
 - **Rule 117 is tested** only if listed devices connect to each other on its six ports and the mirror shows it. Traffic between two Wi-Fi devices may stay inside the access
   point, unseen. Before the start the operator makes one harmless connection for each pair of paths (cable to cable, cable to Wi-Fi, Wi-Fi to Wi-Fi), and the runner says
@@ -143,6 +143,8 @@ Rule 118 is the one most likely to fail (about 50%), through photo backups and c
 2. **Where it runs.** The mirror is on fortress001, HomePods' box and the home's router. A program there needs the operator's yes and HomePods'
    agreement on load and time; two sets of counters need about twice the computing time. **The fixed addresses are a change on that router,** so they need both as well.
    Without it: a second small computer on a mirror port.
+   **Memory:** the machine needs about 1.5 GB free for the study. The counters together used about 1.1 GB on a deliberately extreme made-up day (§10.1); a home should need far less, but that is not measured.
+   **Linux settings:** no program that receives crash dumps, and no swap on disk unless it is encrypted.
 3. **An optional first step without new capture:** one count of uploads on the stored DET-01 day. It would show how many devices that home has, whether they can be told
    apart, and whether the two uploads came from one device. It is household data, so it needs its own yes, and the runner's filter first. Output: numbers only.
 4. **When.** After HomePods' 24-hour run, and not while the network is being rebuilt.
@@ -192,10 +194,19 @@ intel-data compared the address replacement with its own on 150 random homes: no
 | A joined group could be one device | §4 |
 
 Also: the live test covers IPv6 for rule 117 and Mirai; frames from outside the listed IPv6 prefixes are counted; one question per alert and day.
+**A second round, same day:** without its start file a study cannot be resumed (before, it began again at day 1, past the agreed end); the file is written whole or not at all.
+The closing row of a segment is written last, after the disk has its counts; a segment without whole counts makes a failed day, and a line cut by a power loss does not stop the scorer.
+If the capture gives no figure for lost frames, `check` says "do not start" and a study stops after its first segment, because rule 118 could get no verdict.
+
 What a crash loses: the counts and alerts since the last 04:00 are in memory only, and are gone. The day is marked as failed.
 
 **On Linux** (a throwaway virtual machine): `test_linux.py` and `test_homestudy.py` pass, and the identity check works with the real `tcpdump` on an isolated made-up network.
-Of 19 mistakes planted in the new code, 18 are noticed; the other one changes no result.
+**`test_linux.py` must never run on the machine of the study:** it changes how that machine handles crashes and swap. It asks for `--throwaway`.
+**The first version of the crash test proved nothing.** It sent one SIGSEGV, which does not end a Rust program, and the shell allowed no core file anyway, so it passed without a crash. intel-data
+found this when it repeated the Linux tests on 79e73b6e8, repaired the test, and ran it with the protection (no core file) and without (a core file from all seven programs).
+The version recorded here allows core files first, shows that an unprotected program leaves one, checks that each program really ended, and judges each by its own file. Neuro ran it both ways with
+the same result; intel-data's rerun of this version is open.
+Of 29 mistakes planted in the new code of both rounds, 28 are noticed; the other one changes no result.
 
 **A full made-up day, on the Mac:** 40,000,000 frames (about 40 GB) with the second counter and the filter check in 58 s; all agree. Memory: runner 13 MB, `side` 102 MB, **`bulk` up to 491 MB,
 and two of them run.** That day had 1,000,000 pairs of device and outside address, far more than a home should have; the need grows with the pairs. intel-data's smaller day (4,000,000 frames,
@@ -211,19 +222,18 @@ second. The machine that would run it is not tested.
 - If the capture program gives no figure for lost frames, the day counts as one with lost frames.
 - An alert question can name only what the counters know: port, size, and a 10-minute slot.
 
-`second/` holds intel-data's two programs and their test, copied unchanged. `cases.py` runs in a folder with the built `side`, `keepcheck` and `side1` (an older `side`, or a copy).
+`second/` holds intel-data's two programs, copied unchanged.
 
 | File | SHA-256 |
 |---|---|
-| `homestudy/homestudy.rs` | `9a43dccf5e1cc8e5fc7650be71f8298fc7b556aab6ac9efffe6211a58a4a710f` |
-| `homestudy/score.py` | `ba107775e1ab46af17fa1c7d485f83d7abbc937c2803a4e30c941d2ea11ae32e` |
-| `homestudy/test_homestudy.py` | `a2a22d680043c44e51d62a8e89a66860ca9f05ca1d3322bdacd4b864acaeaf5c` |
-| `homestudy/test_score.py` | `43e1ad37cd366ffe0f4c8bf9bbeca0dd660937c5039993d1146c21a8d1d93d5c` |
-| `homestudy/test_linux.py` | `d1c289182794a2831fc8c1edaa4b74af088a96298fd70eaea6049fc65bc70645` |
+| `homestudy/homestudy.rs` | `98072e613d3035e820284f9dea9e0a0b1ca656c3707f384531ccfbf7d293e2bc` |
+| `homestudy/score.py` | `a39e6767caaa0fefdd2db9d27a679ebe7da39a64b8edd770fd7704a4b514c049` |
+| `homestudy/test_homestudy.py` | `70936b32b4b00cb7bee030b0fea7b5143e4fa0685422d863d730d2e7a7c3daea` |
+| `homestudy/test_score.py` | `8c22e00169fb44d30b0c156af75433831945c64fefe586558c196af190efca51` |
+| `homestudy/test_linux.py` | `d287d00114f2d1512f5a02723c055c8551c516744012bb801aab171a08ab5295` |
 | `homestudy/genday.rs` | `d2f11da9a37f1926ff1d3166461b4eeb706278041aac0063a09ab640707560a1` |
 | `homestudy/second/side.rs` | `06ffbc72e786f982baded4435fe2ab43b65d96c255b377dd217a6ed55a61a55e` |
 | `homestudy/second/keepcheck.rs` | `a8d8ef8b8315c3f948e77cf9412f3ab56ce048579e00df35860f24ff37583501` |
-| `homestudy/second/cases.py` | `4b6a476eab18896e7d29774d6bb7225145455e89bc6e34856c9a5b09558b325b` |
 | `bulk/bulk.rs` | `e5bc96f9b19bc73fe54f09edc22ccd664a31d89203f06aee913e5c1726b4500e` |
 | `slowscan/slowscan.rs` | `37563a0e382a35910e0609acd29117d6a6524116ca8838055460678bdde5683f` |
 | `dropscan/dropscan.rs` | `a246ea4f892492dab522733b0b964b7de2066392cb73f0df43e3b398e04a684f` |
