@@ -703,7 +703,7 @@ CLOSING_RX = re.compile(r"(?i)\b(clos(?:e|es|ed)|fix(?:es|ed)?|resolv(?:e|es|ed)
 def no_closing(text: str) -> str:
     """Agent-written text for a pull request body, with GitHub's closing keywords broken: `Fixes #12` in the
     body of a merged pull request closes issue 12, and the notes are the agent's words (which may repeat an
-    issue's). The harness's own line is `Refs #N`; nothing else in the body may close an issue."""
+    issue's). The harness's own line is `Refs #N` (`Closes #N` only on a proposal that merges by itself); nothing else in the body may close an issue."""
     return CLOSING_RX.sub(lambda m: m.group(1) + " (ref)", text)
 
 
@@ -2563,7 +2563,9 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
                 "and nothing of the author's session. It can refuse a change; it cannot approve one. \"No "
                 "objection\" is not an approval, whatever the notes above say: a person still reviews this pull "
                 "request, and a person merges it."]
-    out += ["", f"Refs #{int(issue)}", ""]
+    # A proposal a person merges says Refs: the person closes the issue. One that merges by itself has no person at
+    # the merge, so the harness's own line closes the issue then (seen live 2026-12-27: #3051 merged, #3047 stayed open).
+    out += ["", f"{'Closes' if auto_merge else 'Refs'} #{int(issue)}", ""]
     return "\n".join(out) + lesson_stub(paths, issue=issue) + (f"\n{AUTO_MERGE_MARK}\n" if auto_merge else "")
 
 

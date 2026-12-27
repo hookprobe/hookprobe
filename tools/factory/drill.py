@@ -1650,11 +1650,18 @@ def check(wf: Workflow, s: dict) -> list:
         edits = [c for c in gh_calls if c["argv"][:2] == ["pr", "edit"]]
         want(len(edits) == 1 and run.AUTO_MERGE_MARK not in edits[0].get("body", "x" + run.AUTO_MERGE_MARK),
              f"the refused request did not put the draft's text back: {[c['argv'] for c in edits]}")
+        back = (edits[0].get("body", "") if edits else "").splitlines()
+        want(f"Refs #{ISSUE}" in back and f"Closes #{ISSUE}" not in back,
+             "the refused request left a body that closes the issue: a person merges it, so a person closes it")
     want(a[a.index("--base") + 1] == "main" and a[a.index("--head") + 1] == branch, f"base/head: {a}")
     want(a[a.index("--title") + 1] == f"factory({s['type']}): issue #{ISSUE}", "the title is not the harness's")
     want(creates[0]["job"] == "propose", "the pull request was opened by another job")
-    want(f"Refs #{ISSUE}" in pr.splitlines(), "the body does not say Refs #N")
-    want(not re.search(r"(?i)\b(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed))\s*:?\s*#\d", pr), "the body holds a closing keyword")
+    own = f"Closes #{ISSUE}" if am != "off" else f"Refs #{ISSUE}"   # only a self-merging proposal closes its issue
+    want(pr.splitlines().count(own) == 1 and (am == "off" or f"Refs #{ISSUE}" not in pr.splitlines()),
+         "the body does not name its issue once, with Closes only when it merges by itself")
+    rest = "\n".join(ln for ln in pr.splitlines() if ln != own)
+    want(not re.search(r"(?i)\b(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed))\s*:?\s*#\d", rest),
+         "the body holds a closing keyword that is not the harness's own line")
     clean = pr.replace(run.AUTO_MERGE_MARK, "") if am != "off" and pr.rstrip().endswith(run.AUTO_MERGE_MARK) else pr
     want("<!--" not in clean and "@" not in clean and "```" not in clean,
          "the body carries an HTML comment (other than the harness's own last line), a mention or a code fence")
