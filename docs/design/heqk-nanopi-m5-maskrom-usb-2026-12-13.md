@@ -83,6 +83,12 @@ A-to-A cable to the M5's upper USB-A socket, MASK held at power-on.
   0x350e: match the vendor id only.)
 - In the same U-Boot: SD ok, PCIe + NVMe (`nvme scan`) ok, GMAC0 ok, UFS "link startup failed" (socket empty).
 
+**Running it from the bench host when the USB cable is on another machine:** `m5-usb-flash.sh --remote USER@HOST …`
+copies the loader, the manifest, the script and the image to `HOST:m5/` and runs the USB part there over ssh (that
+host needs its own `rkdeveloptool` build and the vendor-2207 udev rule). Relay maskrom entry, when the relay rig
+exists, still happens on the bench host. Checked 2026-12-27 as a dry run against the Pi 4; the first real write is
+still to come (UFS module).
+
 **Debugging without a serial console** (both used above, both need only the Ethernet cable):
 - *TFTP markers:* a boot script line `tftpboot ${loadaddr} mark/<name>` leaves "file …/mark/<name> not found" in the
   bench TFTP log, so `if cmd; then …ok; else …FAIL; fi` reports each step.
