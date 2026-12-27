@@ -2,7 +2,11 @@
 //! The distance bound is held against the distance on a sphere worked out in floating
 //! point, which a test on a host may use and the library may not.
 
-use crate::track::*;
+use crate::{metres_at_least, verdict, Limits, Verdict, RADIUS_LOW_M};
+
+/// Ten-thousandths of a minute of arc, as ships' reports carry a place.
+const UNITS_PER_DEGREE: i64 = 600_000;
+type Place = crate::Place<UNITS_PER_DEGREE>;
 
 struct Lcg(u64);
 impl Lcg {
@@ -140,4 +144,29 @@ fn no_time_or_no_place_is_no_verdict() {
     // the farthest apart in the shortest time overflows nothing
     assert!(matches!(verdict(place(0.0, 0.0), place(0.0, 180.0), 1, &LIMITS), Verdict::ImplausibleTrack { at_least_knots10: u32::MAX }));
     assert!(matches!(verdict(place(0.0, 0.0), place(0.0, 180.0), u64::MAX, &LIMITS), Verdict::Possible { at_least_knots10: 0 }));
+}
+
+#[test]
+fn a_place_in_another_unit_gives_the_same_distance() {
+    // degrees × 10⁷, as aircraft reports are handed on here
+    type Fine = crate::Place<10_000_000>;
+    let mut rng = Lcg(11);
+    for round in 0..5_000 {
+        // whole ten-thousandths of a minute, so that both units hold the place exactly
+        let (lat_a, lon_a) = (rng.between(-90 * 600_000, 90 * 600_000), rng.between(-180 * 600_000, 180 * 600_000));
+        let (lat_b, lon_b) = (rng.between(-90 * 600_000, 90 * 600_000), rng.between(-180 * 600_000, 180 * 600_000));
+        // 1 / 600 000 of a degree is 50 / 3 of 10⁻⁷ degree: places on a grid of three units are exact in both
+        let (lat_a, lon_a, lat_b, lon_b) = (lat_a / 3 * 3, lon_a / 3 * 3, lat_b / 3 * 3, lon_b / 3 * 3);
+        let coarse = metres_at_least(Place { lat: lat_a as i32, lon: lon_a as i32 }, Place { lat: lat_b as i32, lon: lon_b as i32 }).unwrap();
+        let fine = metres_at_least(Fine { lat: (lat_a / 3 * 50) as i32, lon: (lon_a / 3 * 50) as i32 }, Fine { lat: (lat_b / 3 * 50) as i32, lon: (lon_b / 3 * 50) as i32 }).unwrap();
+        assert!(coarse.abs_diff(fine) <= 1, "round {round}: {coarse} and {fine}");
+    }
+    let edge = Fine { lat: 900_000_000, lon: -1_800_000_000 };
+    assert!(edge.is_on_globe() && !Fine { lat: 900_000_001, lon: 0 }.is_on_globe() && !Fine { lat: 0, lon: 1_800_000_001 }.is_on_globe());
+    // an aircraft: 250 m/s for 10 s is 2.5 km, about 486 knots; a limit of 700 knots lets it pass
+    let a = Fine { lat: 445_000_000, lon: 260_000_000 };
+    let b = Fine { lat: 445_000_000 + 225_000, lon: 260_000_000 };
+    let limits = Limits { max_knots10: 7_000, place_error_m: 0 };
+    assert!(matches!(verdict(a, b, 10_000, &limits), Verdict::Possible { at_least_knots10: 4_700..=4_900 }));
+    assert!(matches!(verdict(a, b, 1_000, &limits), Verdict::ImplausibleTrack { at_least_knots10: 47_000..=49_000 }));
 }

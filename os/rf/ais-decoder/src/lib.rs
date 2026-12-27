@@ -39,12 +39,20 @@
 //!
 //! `no_std`, no heap, no floating point.
 
-pub mod track;
+/// The check on two reports of one sender, from [`track_check`], with a place in the
+/// unit these reports carry.
+pub mod track {
+    pub use track_check::{metres_at_least, verdict, Limits, Verdict, RADIUS_LOW_M};
+
+    /// Latitude and longitude come in this many units to the degree: ten-thousandths of
+    /// a minute of arc.
+    pub const UNITS_PER_DEGREE: i64 = 600_000;
+    /// A reported place in that unit.
+    pub type Place = track_check::Place<UNITS_PER_DEGREE>;
+}
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod track_tests;
 
 use track::{Place, UNITS_PER_DEGREE};
 

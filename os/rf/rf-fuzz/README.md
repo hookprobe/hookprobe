@@ -25,6 +25,7 @@ same way. This crate and
 | `sensor_detect` | `sensor-detect` behind `sensor-ingest`'s table: one sensor's records into windows of bursts and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, on whatever times, offsets, frequencies and message bytes a unit sends | An estimate of common time exactly when there is a bound and a source; windows numbered in order, on the grid, never overlapping within a boot and never longer than one grid step; every firing inside its window and counted in it, an Observation of low confidence whose bound is the window's; a broadcast is a claim with no personal data unless the set-up keeps it; an aggregate passed on as stated; every burst taken, in a record of its own or in a list, is in a window or counted late; the reports of observations a unit dropped add up to its heartbeat's count, and the count of record numbers passed over is exact; a noise floor is passed on as stated, and a watch fed those floors (under two set-ups of ranges and times) says reception is degraded only on a reading shown outside its range that ends a stretch longer than the set time, says it is restored only after it said degraded and on a reading shown inside, says neither twice in a row, and states a length only within one boot (run with a list of 256 and windows of 400 ms, and with a list of 4, windows of 50 ms and the widest clock figures) |
 | `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
 | `ais_line` | `ais-decoder`: lines of text from a receiver of ships' position broadcasts, the two position reports in them, and the check on two places in a row | A line is read or refused and nothing else; a line read has the checksum it states, and one character changed is refused for it; a report comes only from one line of the stated length with every field inside its width; any other message is named and not read; a place is given exactly when it is on the globe; the distance between two places is the same both ways |
+| `adsb_frame` | `adsb-decoder`: frames of 14 bytes as aircraft broadcast them, the position and velocity reports in them, the place from two reports or from one beside a place, and the check on two places in a row | A frame is read or refused and nothing else, and only at 14 bytes, in format 17 or 18, with a parity that holds; each frame is also read with the right parity put in, and then one bit changed is refused; every field of a report is inside its range, and "no information" and a full field are never a measurement; any other message is named and not read; a pair gives a place on the globe or none, and the later report beside that place gives it again |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -46,7 +47,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-122 inputs, written by `examples/seeds.rs` and never stored in the repository:
+138 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -66,7 +67,13 @@ an emitter with a period reported as spans with one window missing and one late,
 both protocols, and times at the end of the clock's range); and nine inputs of lines from a
 receiver of ships' position broadcasts (a large vessel's report and a small craft's, one
 that says it has no position, one past the pole, another message type, a report split over
-two lines, one too short, a wrong checksum, and three lines of one sender with a jump).
+two lines, one too short, a wrong checksum, and three lines of one sender with a jump);
+and sixteen inputs of frames as aircraft broadcast them (an even and an odd position report
+of one place, north, south and beyond 87°; a pair and then another three kilometres on, and
+another far off; a pair across a change in the number of longitude zones; a height from a
+navigation receiver; velocity over the ground, with full fields, and through the air;
+another message; format 18 read and not read; another format; a wrong parity; half a
+frame).
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip, aircraft, receiver or vessel.
@@ -194,6 +201,16 @@ ais_line:  Done 28382950 runs in 301 second(s)   cov 96 -> 190   0 crashes
 
 It has not run in CI.
 
+`adsb_frame` was added later on 2026-12-27 with sixteen seeds (frames built here from the
+layout, no recording) and run the same way, 300 s, without the sanitizer, under a memory
+limit of 2048 MB:
+
+```
+adsb_frame:  Done 18359419 runs in 301 second(s)   cov 118 -> 163   0 crashes
+```
+
+It has not run in CI either.
+
 Limits:
 
 - A pass means no input tried broke a stated property. It is not a proof.
@@ -202,13 +219,18 @@ Limits:
 - A property not stated is not checked. The checks do not model what a track should hold
   after a given sequence; the unit tests of `rid-ingest` do that for the cases they cover.
 - Only the code that reads bytes from the air, from the wired link to a sensor unit or
-  from a ship receiver's line is covered, with the count made from the first and the node's path from a sensor's record to
+  from a ship or aircraft receiver is covered, with the count made from the first and the node's path from a sensor's record to
   an event. The
   Layer-3 crates take numbers a local front end measured, not bytes a sender chose, and are
   not fuzzed here.
 - `ais_line` checks the reader of a line and of a report. It does not check that a field
   sits where the layout puts it: the unit tests of `ais-decoder` do that, against four
   published lines and against lines built from the layout.
+- `adsb_frame` likewise checks ranges and refusals, not where a field sits or whether a
+  place is the right one: the unit tests of `adsb-decoder` do that against an encoder of
+  their own. A fuzzer cannot find a 24-bit parity, so the check puts the right one in;
+  the reading of a frame as received is checked too, but nearly every such frame is
+  refused for its parity.
 - The CI job that runs `tools/fuzz/run.sh` starts on changes under `tools/fuzz/` and the
   kernel; a change to `os/rf` alone does not start it. The fixed-seed tests above run on
   every `os/rf` change.

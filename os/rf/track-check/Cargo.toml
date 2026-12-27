@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "track-check"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Whether two position reports of one sender can both be true: the least distance between them, the least speed that joins them, and \"implausible track\" over a limit"
+
+[lib]
+path = "src/lib.rs"

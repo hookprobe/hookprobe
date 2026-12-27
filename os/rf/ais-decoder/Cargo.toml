@@ -9,3 +9,6 @@ description = "Receive-only decoder for the position reports ships broadcast, an
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+track-check = { path = "../track-check" }

@@ -3,8 +3,18 @@
 version = 4
 
 [[package]]
+name = "adsb-decoder"
+version = "0.0.26"
+dependencies = [
+ "track-check",
+]
+
+[[package]]
 name = "ais-decoder"
 version = "0.0.26"
+dependencies = [
+ "track-check",
+]
 
 [[package]]
 name = "band-plan"
@@ -121,6 +131,7 @@ dependencies = [
 name = "rf-fuzz"
 version = "0.0.26"
 dependencies = [
+ "adsb-decoder",
  "ais-decoder",
  "dji-droneid-decoder",
  "radio-environment",
@@ -208,3 +219,7 @@ version = "0.0.26"
 dependencies = [
  "band-plan",
 ]
+
+[[package]]
+name = "track-check"
+version = "0.0.26"

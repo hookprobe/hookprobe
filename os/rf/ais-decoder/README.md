@@ -6,7 +6,7 @@ and a check for two reports of one sender that cannot both be true. See the work
 [README](../README.md) for scope, verification status and boundaries.
 
 ```
-cargo test -p ais-decoder                 # 21 tests
+cargo test -p ais-decoder                 # 13 tests
 ```
 
 Receive-only, `no_std`, no heap, no floating point. It is backlog item U-3 of
@@ -57,17 +57,9 @@ small craft's number can lead to a person.
 
 ## "Implausible track" and nothing more
 
-`track` gives a distance two places are **at least** apart, and from it a speed. Every
-rounding goes toward the smaller distance:
-
-- the earth is taken as a sphere of radius 6300 km, about half a per cent under the
-  smallest radius of curvature it has. That figure is chosen low by hand and is not a
-  geodesy result;
-- sines and cosines are replaced by sums never above them;
-- the caller's allowance for each position's own error comes off twice.
-
-Over 20 000 pairs of places the bound was never above the distance on that sphere, and
-for places 100 m to about 50 km apart below 70° of latitude it lost under 2 % and 2 m.
+The check itself is [`track-check`](../track-check/), which gives a distance two places
+are **at least** apart, every rounding toward the smaller, and from it a speed. This
+crate hands it places in the unit the reports carry.
 
 The verdict is worded as it is on purpose. A jump can come from a receiver's error, two
 transmitters set up with one number, a wrong position source on board, or reports paired

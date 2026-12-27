@@ -77,3 +77,10 @@ path = "fuzz_targets/ais_line.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "adsb_frame"
+path = "fuzz_targets/adsb_frame.rs"
+test = false
+doc = false
+bench = false

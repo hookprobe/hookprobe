@@ -339,6 +339,28 @@ pub fn seeds() -> Vec<Seed> {
     wrong_sum[20] ^= 1;
     add(&mut out, "ais_line", "wrong-checksum".into(), &wrong_sum);
 
+    // ---- frames aircraft broadcast: built here from the layout, no recording, a made-up address ----
+    let pair = |lat: f64, lon: f64| [adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, lat, lon, false)), adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, lat, lon, true))].concat();
+    add(&mut out, "adsb_frame", "position-pair".into(), &pair(52.2572, 3.9194));
+    add(&mut out, "adsb_frame", "pair-then-three-kilometres-on".into(), &[pair(52.2572, 3.9194), pair(52.2842, 3.9194)].concat());
+    add(&mut out, "adsb_frame", "pair-then-a-jump".into(), &[pair(52.2572, 3.9194), pair(48.1, 11.5)].concat());
+    add(&mut out, "adsb_frame", "pair-in-the-south".into(), &pair(-33.9, -151.2));
+    add(&mut out, "adsb_frame", "pair-beyond-87-north".into(), &pair(89.5, 100.0));
+    let straddle = [adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, 86.9999, 10.0, false)), adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, 87.0001, 10.0, true))].concat();
+    add(&mut out, "adsb_frame", "pair-across-a-zone-change".into(), &straddle);
+    add(&mut out, "adsb_frame", "height-from-navigation".into(), &adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(20, 3_500, 10.0, 20.0, false)));
+    add(&mut out, "adsb_frame", "velocity-over-ground".into(), &adsb_frame(ADSB_DF17, 0x00_0101, adsb_velocity(1, (1, 9), (1, 160), (1, 14), (0, 23))));
+    add(&mut out, "adsb_frame", "velocity-supersonic-full-fields".into(), &adsb_frame(ADSB_DF17, 0x00_0101, adsb_velocity(2, (0, 1023), (1, 0), (0, 511), (1, 127))));
+    add(&mut out, "adsb_frame", "velocity-through-air".into(), &adsb_frame(ADSB_DF17, 0x00_0101, adsb_velocity(3, (1, 694), (1, 376), (1, 37), (0, 0))));
+    add(&mut out, "adsb_frame", "another-message".into(), &adsb_frame(ADSB_DF17, 0x00_0101, 28 << 51 | 1 << 48));
+    add(&mut out, "adsb_frame", "format-18-own-address".into(), &adsb_frame(18 << 3, 0x00_0102, adsb_position(12, 0x010, 1.0, 2.0, true)));
+    add(&mut out, "adsb_frame", "format-18-not-read".into(), &adsb_frame(18 << 3 | 2, 0x00_0102, adsb_position(12, 0x010, 1.0, 2.0, true)));
+    add(&mut out, "adsb_frame", "another-format".into(), &adsb_frame(20 << 3, 0x00_0101, 0));
+    let mut wrong_parity = adsb_frame(ADSB_DF17, 0x00_0101, adsb_position(11, 0xC38, 52.2572, 3.9194, false));
+    wrong_parity[8] ^= 0x04;
+    add(&mut out, "adsb_frame", "wrong-parity".into(), &wrong_parity);
+    add(&mut out, "adsb_frame", "half-a-frame".into(), &wrong_parity[..7]);
+
     out
 }
 
@@ -894,4 +916,50 @@ pub fn ais_class_a(mmsi: i64, lon: i64, lat: i64, speed: i64) -> Vec<(i64, u32)>
 /// A small craft's position report: type 18 from a carrier-sense unit.
 pub fn ais_class_b(mmsi: i64, lon: i64, lat: i64) -> Vec<(i64, u32)> {
     vec![(18, 6), (0, 2), (mmsi, 30), (0, 8), (51, 10), (1, 1), (lon, 28), (lat, 27), (3_490, 12), (511, 9), (17, 6), (0, 2), (0b1011101, 7), (1, 1), (0b110_0000_0000_0000_0110, 19)]
+}
+
+/// The first byte of a frame of downlink format 17 from a transponder that says it is airborne.
+pub const ADSB_DF17: u8 = 17 << 3 | 5;
+
+/// A frame aircraft broadcast: the first byte, a 24-bit address, the 56-bit message, and
+/// the parity that is right, worked out here by long division on the bits.
+pub fn adsb_frame(first: u8, address: u32, me: u64) -> Vec<u8> {
+    let mut frame = vec![first];
+    frame.extend_from_slice(&address.to_be_bytes()[1..]);
+    frame.extend_from_slice(&me.to_be_bytes()[1..]);
+    let mut bits: Vec<bool> = frame.iter().flat_map(|byte| (0..8).rev().map(move |at| byte >> at & 1 == 1)).collect();
+    bits.extend([false; 24]);
+    // x²⁴ + x²³ + … + x¹² + x¹⁰ + x³ + 1, the highest power first
+    let generator: Vec<bool> = (0..=24).rev().map(|power| power >= 12 || matches!(power, 10 | 3 | 0)).collect();
+    for at in 0..bits.len() - 24 {
+        if bits[at] {
+            for (k, g) in generator.iter().enumerate() {
+                bits[at + k] ^= g;
+            }
+        }
+    }
+    let rest = bits[bits.len() - 24..].iter().fold(0u32, |rest, bit| rest << 1 | *bit as u32);
+    frame.extend_from_slice(&rest.to_be_bytes()[1..]);
+    frame
+}
+
+/// The message of an airborne position report for a place in degrees, with the position
+/// coded as the sources write it, in floating point.
+pub fn adsb_position(type_code: u64, altitude: u64, lat: f64, lon: f64, odd: bool) -> u64 {
+    let modulo = |x: f64, y: f64| x - y * (x / y).floor();
+    let i = odd as u8 as f64;
+    let zone = 360.0 / (60.0 - i);
+    let yz = (131_072.0 * modulo(lat, zone) / zone + 0.5).floor();
+    let recovered = zone * (yz / 131_072.0 + (lat / zone).floor());
+    let zones = adsb_decoder::cpr::longitude_zones((recovered * 1e9).round() as i64) as f64;
+    let wide = 360.0 / (zones - i).max(1.0);
+    let xz = (131_072.0 * modulo(lon, wide) / wide + 0.5).floor();
+    type_code << 51 | altitude << 36 | (odd as u64) << 34 | (yz as u64 % 131_072) << 17 | (xz as u64 % 131_072)
+}
+
+/// The message of an airborne velocity report: the subtype, two pairs of a direction or
+/// status bit with ten bits, the rate of climb as sign and nine bits, the height
+/// difference as sign and seven bits.
+pub fn adsb_velocity(subtype: u64, first: (u64, u64), second: (u64, u64), rate: (u64, u64), difference: (u64, u64)) -> u64 {
+    19 << 51 | subtype << 48 | first.0 << 42 | first.1 << 32 | second.0 << 31 | second.1 << 21 | rate.0 << 19 | rate.1 << 10 | difference.0 << 7 | difference.1
 }

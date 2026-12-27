@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+//! # track-check
+//!
 //! Whether two position reports of one sender can both be true.
 //!
-//! Between two reports a vessel covers some distance in some time. This module gives a
-//! distance it covered **at least** and, from the longest the time between them can have
-//! been, a speed it made **at least**. A speed no vessel makes is an *implausible track*.
+//! Between two reports a vessel or an aircraft covers some distance in some time. This
+//! crate gives a distance it covered **at least** and, from the longest the time between
+//! them can have been, a speed it made **at least**. A speed no such sender makes is an
+//! *implausible track*.
 //!
 //! That is all it says. The published work on such tracks does not let one infer
 //! falsification from a jump: a receiver error, two transmitters configured with one
@@ -17,11 +23,19 @@
 //!   smallest radius of curvature it has anywhere. The figure is chosen low by hand and is
 //!   not a geodesy result;
 //! - sines and cosines are replaced by sums that are never above them;
-//! - the caller's allowance for each position's own error is taken off.
+//! - the caller's allowance for each position's own error is taken off;
+//! - height is left out: two places are at least as far apart as the ground between them.
+//!
+//! A place is in whatever unit its decoder carries, stated as units to the degree in the
+//! type: `Place<600_000>` for ten-thousandths of a minute of arc, `Place<10_000_000>` for
+//! degrees × 10⁷. Two places of different units do not meet.
+//!
+//! `no_std`, no heap, no floating point. Nothing here keeps a track, pairs reports, or
+//! fires a rule: it gives a verdict on one pair, and the rest is the caller's.
 
-/// Latitude and longitude come in this many units to the degree: ten-thousandths of a
-/// minute of arc, as the position reports carry them.
-pub const UNITS_PER_DEGREE: i64 = 600_000;
+#[cfg(test)]
+mod tests;
+
 /// The radius used, metres. Low on purpose: see the top of this file.
 pub const RADIUS_LOW_M: u64 = 6_300_000;
 
@@ -30,25 +44,30 @@ const ONE: i128 = 1 << 30;
 /// π with 30 fractional bits, rounded down.
 const PI_Q30: i128 = 3_373_259_426;
 
-/// A reported place.
+/// A reported place, `PER_DEGREE` units to the degree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place {
-    /// North positive, [`UNITS_PER_DEGREE`] to the degree, at most 90° either way.
+pub struct Place<const PER_DEGREE: i64> {
+    /// North positive, at most 90° either way.
     pub lat: i32,
     /// East positive, at most 180° either way.
     pub lon: i32,
 }
 
-impl Place {
+impl<const PER_DEGREE: i64> Place<PER_DEGREE> {
+    /// A unit must be a positive number to the degree, and 180° must fit the field.
+    /// Checked when a function below is built for a unit, not when it runs.
+    const UNIT_IS_SOUND: () = assert!(PER_DEGREE > 0 && 180 * PER_DEGREE <= i32::MAX as i64);
+
     /// Whether it is on the globe.
     pub fn is_on_globe(&self) -> bool {
-        (self.lat as i64).abs() <= 90 * UNITS_PER_DEGREE && (self.lon as i64).abs() <= 180 * UNITS_PER_DEGREE
+        let () = Self::UNIT_IS_SOUND;
+        (self.lat as i64).abs() <= 90 * PER_DEGREE && (self.lon as i64).abs() <= 180 * PER_DEGREE
     }
 }
 
 /// An angle in units as radians with 30 fractional bits, rounded down.
-fn radians(units: i64) -> i128 {
-    units as i128 * PI_Q30 / (180 * UNITS_PER_DEGREE as i128)
+fn radians(units: i64, per_degree: i64) -> i128 {
+    units as i128 * PI_Q30 / (180 * per_degree as i128)
 }
 
 /// A value never above the sine, for an angle from 0 to π/2: x − x³/6.
@@ -68,19 +87,19 @@ fn cosine_low(x: i128) -> i128 {
 
 /// A distance, in metres, that two places on the globe are at least apart. `None` when
 /// either is off the globe.
-pub fn metres_at_least(a: Place, b: Place) -> Option<u64> {
+pub fn metres_at_least<const PER_DEGREE: i64>(a: Place<PER_DEGREE>, b: Place<PER_DEGREE>) -> Option<u64> {
     if !a.is_on_globe() || !b.is_on_globe() {
         return None;
     }
     let north = (a.lat as i64).abs_diff(b.lat as i64) as i64;
     let around = (a.lon as i64).abs_diff(b.lon as i64) as i64;
     // the short way round
-    let east = around.min(360 * UNITS_PER_DEGREE - around);
+    let east = around.min(360 * PER_DEGREE - around);
     let higher = (a.lat as i64).abs().max((b.lat as i64).abs());
     // the chord: sin²(σ/2) = sin²(Δφ/2) + cos φ₁ cos φ₂ sin²(Δλ/2), and both cosines are
     // at least the cosine of the latitude farther from the equator
-    let up = sine_low(radians(north) / 2);
-    let along = cosine_low(radians(higher)) * sine_low(radians(east) / 2) / ONE;
+    let up = sine_low(radians(north, PER_DEGREE) / 2);
+    let along = cosine_low(radians(higher, PER_DEGREE)) * sine_low(radians(east, PER_DEGREE) / 2) / ONE;
     let half = ((up * up + along * along) as u128).isqrt() as i128;
     // the angle is at least twice the sine of its half
     Some((2 * half * RADIUS_LOW_M as i128 / ONE) as u64)
@@ -102,7 +121,7 @@ pub enum Verdict {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// A speed above this, tenths of a knot, is one no sender of interest makes. The
-    /// caller's choice; nothing here knows what kind of vessel it is.
+    /// caller's choice; nothing here knows what kind of sender it is.
     pub max_knots10: u32,
     /// How far each reported place may be from the true one, metres. Taken off the
     /// distance twice, once for each report.
@@ -111,7 +130,7 @@ pub struct Limits {
 
 /// The verdict on two reports of one sender, `at_most_ms` being the longest the time
 /// between them can have been by the receiver's own clock with its bound added.
-pub fn verdict(a: Place, b: Place, at_most_ms: u64, limits: &Limits) -> Verdict {
+pub fn verdict<const PER_DEGREE: i64>(a: Place<PER_DEGREE>, b: Place<PER_DEGREE>, at_most_ms: u64, limits: &Limits) -> Verdict {
     let Some(apart) = metres_at_least(a, b) else {
         return Verdict::Unknown;
     };

@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a ninth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a tenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -166,6 +166,20 @@ no recording), under a memory limit of 2048 MB, **without the address sanitizer*
 
 ```
 ais_line:  Done 28382950 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A tenth target, `adsb_frame`, was added later on 2026-12-27 (backlog U-4: the reader of the 14-byte frames aircraft
+broadcast on 1090 MHz, the position and velocity reports in them, and the place from two reports or from one beside
+a known place, `os/rf/adsb-decoder`). A fuzzer cannot find a 24-bit parity, so the check reads each frame as
+received and again with the right parity put in: read that way, one bit changed is refused, every field is inside
+its range, and a pair of reports gives a place on the globe or none. Run by hand on the same development machine,
+300 s from its sixteen seeds (built from the layout, no recording), under a memory limit of 2048 MB, **without the
+address sanitizer**:
+
+```
+adsb_frame:  Done 18359419 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.
