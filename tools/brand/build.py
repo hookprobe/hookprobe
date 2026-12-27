@@ -260,8 +260,8 @@ def gen_themes_svg(t: tk.Tokens) -> str:
             edge = f' stroke="{c("severity.medium-border")}"' if s == "medium" else ""  # the one severity fill that needs its border
             o.append(f'<rect x="{x}" y="318" width="97" height="26" rx="4" fill="{c("severity." + s)}"{edge}/>')
             o.append(f'<text x="{x + 48}" y="335" text-anchor="middle" fill="{c("severity.on-" + s)}">{s}</text>')
-        o.append(f'<text x="24" y="368" fill="{c("text.muted")}" letter-spacing="1">CHART SERIES 1 TO 8</text>')
-        for i in range(8):
+        o.append(f'<text x="24" y="368" fill="{c("text.muted")}" letter-spacing="1">CHART SERIES 1 TO {data_steps(t, "series")}</text>')
+        for i in range(data_steps(t, "series")):
             o.append(f'<rect x="{24 + i * 64}" y="378" width="58" height="22" rx="4" fill="{c("data.series-" + str(i + 1))}"/>')
         o.append("</g>")
     o.append("</svg>")
@@ -347,7 +347,7 @@ def gen_front_matter(t: tk.Tokens) -> str:
     L = ["---", "# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0", "# " + BANNER, "version: alpha", "name: HookProbe",
          "description: " + yq("Security operating system brand. Five fixed colours on a light grey page; colour is signal, never decoration."),
          "colors:"]
-    d = lambda rel: t.hex(t.themed("dark", rel))  # noqa: E731
+    d = lambda rel: t.hex(t.themed(t.ext.get("defaultTheme", "dark"), rel))  # noqa: E731
     for name, hx in (("primary", d("brand.primary")), ("on-primary", d("brand.on-primary")), ("secondary", d("brand.accent")),
                      ("tertiary", t.hex("color.signal.emerald-depths")), ("neutral", d("surface.canvas")), ("error", d("status.critical"))):
         L.append(f"  {name}: {yq(hx)}")
@@ -414,7 +414,7 @@ def cmyk_s(hx): return "{} {} {} {}".format(*colorlab.cmyk(hx))
 
 
 def source_name(t: tk.Tokens, path: str) -> str:
-    """'ink 98' or 'signal cyan' for an aliased colour; 'ink 98 at 70%' for a translucent one."""
+    """'ink 98' or 'signal emerald' for an aliased colour; 'ink 98 at 70%' for a translucent one."""
     target = t.alias_of(path)
     v = t.resolve(path)
     if target is None:
@@ -565,15 +565,20 @@ def r_grid(t, ctx):
     return table(["Breakpoint", "Width", "Columns", "Gutter", "Margin"], rows)
 
 
+def data_steps(t, kind: str) -> int:
+    """How many steps of one kind of chart colour the tokens hold: the count is a brand decision, so it is read, not assumed."""
+    return sum(1 for p in t.index if p.startswith(f"color.{tk.THEMES[0]}.data.{kind}-"))
+
+
 def r_charts(t, ctx):
     rows = []
-    for i in range(1, 9):
+    for i in range(1, data_steps(t, "series") + 1):
         dp, lp = t.themed("dark", f"data.series-{i}"), t.themed("light", f"data.series-{i}")
         rows.append([str(i), t.alias_of(dp).split(".")[2], f"`{t.hex(dp)}` ({source_name(t, dp)})", f"`{t.hex(lp)}` ({source_name(t, lp)})"])
     out = table(["Slot", "Hue", "Dark", "Light"], rows) + "\n"
     rows = []
-    for kind, n in (("sequential", 5), ("diverging", 5)):
-        for i in range(1, n + 1):
+    for kind in ("sequential", "diverging"):
+        for i in range(1, data_steps(t, kind) + 1):
             dp, lp = t.themed("dark", f"data.{kind}-{i}"), t.themed("light", f"data.{kind}-{i}")
             rows.append([f"{kind} {i}", f"`{t.hex(dp)}`", f"`{t.hex(lp)}`", t.description(dp)])
     return out + table(["Step", "Dark", "Light", "Meaning"], rows)

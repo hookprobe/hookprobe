@@ -31,7 +31,7 @@ One source, checked on every change.
 .panel { background: var(--hp-color-surface-raised); border: 1px solid var(--hp-color-border-default); }
 ```
 
-Dark is the default. Add `data-theme="light"` to any element for the light theme.
+Light is the default. Add `data-theme="dark"` to any element for the dark theme.
 
 ## Change it
 
