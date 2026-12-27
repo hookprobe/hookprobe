@@ -34,7 +34,8 @@ SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gate
          "mc-ui-success", "cleanup-success", "cleanup-files-one")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "eval-fails": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
-            "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-readiness": "blocked", "blocked-spend": "blocked",
+            "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-readiness": "blocked", "cleanup-auto-merge": "success",
+            "cleanup-auto-merge-refused": "success", "auto-merge-not-this-type": "success", "blocked-spend": "blocked",
             "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-exhausted": "blocked",
             "exhausted-override": "success", "kill-switch-in-flight": "blocked", "kill-switch-before-review": "blocked",
             "kill-switch-before-propose": "blocked", "blocked-probe-spend": "blocked",
@@ -115,7 +116,7 @@ class Scenarios(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             other = os.path.join(d, "w.yml")
             with open(other, "w", encoding="utf-8") as f:
-                f.write(WORKFLOW_TEXT.replace("gh pr create --draft", "gh pr create  --draft"))
+                f.write(WORKFLOW_TEXT.replace("DRAFT=(--draft); if", "DRAFT=(--draft);  if"))
             with self.assertRaises(drill.DrillError):
                 drill.mutated_workflows(d, other)
 

@@ -56,6 +56,7 @@ class StandIn:
         self.prs = prs or {}              # number -> gh pr view JSON
         self.closes = closes or {}        # number -> [{"created_at", "login", "type"}]
         self.reviews = {}                 # number -> [APPROVED review as REVIEWS_JQ gives it], or an exception
+        self.auto_merge = {}              # number -> how many auto-merge-enabled timeline events, or an exception
         self.head_runs = {}               # head sha -> [ci.yml run {id, head_sha, created_at, jobs: [...]}], or an
         #                                   exception (ADR 0085 A4); a head not named has no run
         self.calls = []
@@ -94,6 +95,12 @@ class StandIn:
             if isinstance(got, Exception):
                 raise got
             return "".join(json.dumps(r) + "\n" for r in got).encode()
+        if a[0] == "api" and a[1].endswith("/timeline"):
+            assert a[1].startswith(f"repos/{REPO}/issues/") and "-X" not in a and archive.AUTO_MERGE_EVENTS_JQ in a, a
+            got = self.auto_merge.get(int(a[1].split("/")[-2]), 0)
+            if isinstance(got, Exception):
+                raise got
+            return f"{got}\n".encode()
         if a[0] == "api" and a[1].endswith("/events"):
             n = int(a[1].split("/")[-2])
             return "".join(json.dumps(c) + "\n" for c in self.closes.get(n, [])).encode()
@@ -459,6 +466,29 @@ class Decisions(Base):
         ap = os.path.join(self.out, "2026-12", tid, "append.jsonl")
         evs = [json.loads(x) for x in tr.read_lines(ap)] if os.path.exists(ap) else []
         return got, evs, gh, tid
+
+    # ADR 0084 A1: a proposal the factory opened with auto-merge is not recorded as a person's merge decision
+    def test_a_factory_auto_merge_says_so(self):
+        got, evs, gh, tid = self.checked(831, 2931, [ci_run(911, HEAD, [job("ci-ok")])])
+        self.assertNotIn("merge_mode", evs[-1]["attrs"])                    # no marker: the timeline is not even read
+        self.assertFalse([c for c in gh.calls if c[1] == "api" and c[2].endswith("/timeline")])
+        self.out = os.path.join(self.t, "out-832")
+        gh, tid = self.collected(832, 2932, {2932: dict(merged(2932), body="text\n" + archive.AUTO_MERGE_MARK + "\n")})
+        gh.head_runs.setdefault(HEAD, []).append(ci_run(912, HEAD, [job("ci-ok")]))
+        gh.auto_merge[2932] = subprocess.CalledProcessError(1, ["gh"])
+        self.assertEqual(self.decide(gh), [])                               # unreadable: nothing written, tried again
+        gh.auto_merge[2932] = 0                                              # the marker alone proves nothing
+        self.assertNotIn("merge_mode", self.decide(gh)[0])
+        self.out = os.path.join(self.t, "out-833")
+        gh, tid = self.collected(833, 2933, {2933: dict(merged(2933), body=archive.AUTO_MERGE_MARK)})
+        gh.head_runs.setdefault(HEAD, []).append(ci_run(913, HEAD, [job("ci-ok")]))
+        gh.auto_merge[2933] = 1
+        self.decide(gh)
+        ap = os.path.join(self.out, "2026-12", tid, "append.jsonl")
+        m = [json.loads(x) for x in tr.read_lines(ap)][-1]["attrs"]
+        self.assertEqual((m["merge_mode"], m["merged_head_verified"]), ("factory_auto_merge", True))
+        self.assertIn("the person's act is the label", m["note"])
+        self.assertEqual(tr.validate(tr.read_lines(ap)), [])
 
     def test_a_verified_head_binds_the_merge(self):
         got, evs, gh, tid = self.checked(821, 2921, [ci_run(901, HEAD, [job("ci-ok")])])
