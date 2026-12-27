@@ -20,7 +20,7 @@
 use hal::storabi::BLOCK;
 use hpsf::sansio::CacheDev;
 use hpsf::Fs;
-use hsp_core::{Activity, Authority, Core, Reply, Rights, Schedule, Wait, ACTIVITY_WINDOW, MASS_CHANGE};
+use hsp_core::{Activity, Authority, Core, Reply, Rights, Schedule, Volume, Wait, ACTIVITY_WINDOW, MASS_CHANGE};
 
 /// The largest control message and the largest answer: what one datagram carries after this module's header.
 pub const MSG_MAX: usize = 1400;
@@ -57,6 +57,10 @@ static mut OUT: [u8; MSG_MAX] = [0; MSG_MAX];
 /// Devices already told as a mass change, and the window they were told in (operator 2026-12-15).
 static mut MASS_TOLD: [(u64, u64); 8] = [(0, u64::MAX); 8];
 
+/// TEST ONLY: the bench datagrams' test device is the volume's owner (bench command `u`). Off at every open, so a
+/// gate that wants the owner's commands (`SET_QUOTA`) says so, and a device of a session is never the owner here.
+static mut OWNER: bool = false;
+
 /// TEST ONLY: the one device every datagram is taken to come from.
 struct TestDevice;
 impl Authority for TestDevice {
@@ -70,10 +74,15 @@ impl Authority for TestDevice {
             Rights::default()
         }
     }
+    fn volume(&self, _capability: Option<&[u8]>) -> Volume {
+        // SAFETY: one thread, one call at a time.
+        Volume { snapshot: false, owner: unsafe { *core::ptr::addr_of!(OWNER) } }
+    }
 }
 
 /// A device of an HTP v2 session (bench policy): the device the session's handshake proved, with the rights the
-/// bench test device has (every right in namespace 1, none elsewhere). Real rights come with pairing's grants.
+/// bench test device has (every right in namespace 1, none elsewhere) and none over the volume (`Authority::volume`
+/// is the default: never the owner). Real rights come with pairing's grants.
 struct Paired(u64);
 impl Authority for Paired {
     fn device(&self) -> u64 {
@@ -115,6 +124,7 @@ pub fn open() {
     // SAFETY: one thread, one call at a time. The previous core is dropped before its hash memory is lent again.
     unsafe {
         *core::ptr::addr_of_mut!(READY) = false;
+        *core::ptr::addr_of_mut!(OWNER) = false;
         *core::ptr::addr_of_mut!(DATA_OUT_LEN) = 0;
         if let Some(secret) = *core::ptr::addr_of!(SECRET) {
             // `start` forgets what the core held; the hash memory is lent to this one core only
@@ -137,6 +147,30 @@ pub fn close() {
 pub fn ready() -> bool {
     // SAFETY: as for `open`.
     unsafe { *core::ptr::addr_of!(READY) }
+}
+
+/// TEST ONLY: make the bench datagrams' test device the volume's owner, or not (until the next open).
+pub fn set_owner(on: bool) {
+    // SAFETY: as for `open`.
+    unsafe { *core::ptr::addr_of_mut!(OWNER) = on };
+}
+
+pub fn owner() -> bool {
+    // SAFETY: as for `open`.
+    unsafe { *core::ptr::addr_of!(OWNER) }
+}
+
+/// The time (the kernel's clock, seconds) before which the core does not walk again to count a namespace at its
+/// limit (`Core::recount_wait`; 0: no wait, or no core).
+pub fn recount_wait() -> u64 {
+    // SAFETY: as for `open`.
+    unsafe {
+        if *core::ptr::addr_of!(READY) {
+            (*core::ptr::addr_of!(CORE)).recount_wait()
+        } else {
+            0
+        }
+    }
 }
 
 /// Copy `bytes` into the bulk buffer at `off`. The offset after them, or None if they do not fit.

@@ -8720,7 +8720,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::seed_selftest(); // storage K9: [P-stor-seed]
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
-        let _ = storsvc::hsp_selftest(); #[cfg(all(feature = "storsvc", not(feature = "cm5")))] let _ = storsvc::session_selftest(); #[cfg(all(feature = "htpstor", not(feature = "cm5")))] let _ = storsvc::journey_selftest(); #[cfg(all(feature = "htplive", not(feature = "cm5")))] let _ = htplive::selftest(); // the HSP command core behind the datagrams: [P-stor-hsp]; inside HTP v2 sessions: [P-stor-session]
+        let _ = storsvc::hsp_selftest(); #[cfg(all(feature = "storsvc", not(feature = "cm5")))] let _ = storsvc::session_selftest(); #[cfg(all(feature = "storsvc", not(feature = "cm5")))] let _ = storsvc::quota_selftest(); #[cfg(all(feature = "htpstor", not(feature = "cm5")))] let _ = storsvc::journey_selftest(); #[cfg(all(feature = "htplive", not(feature = "cm5")))] let _ = htplive::selftest(); // the HSP command core behind the datagrams: [P-stor-hsp]; inside HTP v2 sessions: [P-stor-session]
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::disk_selftest(); // storage step 3: [P-stor-disk], only with a labelled storage disk attached
         #[cfg(all(feature = "storsvc", feature = "smpboot", not(feature = "cm5")))]
