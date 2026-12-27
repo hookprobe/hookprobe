@@ -1462,3 +1462,9 @@ pub fn vflood_reset() {
         k.store(0, Ordering::Relaxed);
     }
 }
+
+/// Self-test helper: local address slot `i` (to put a slot back after a test registered an address in it).
+#[cfg(feature = "securechannel-selftest")]
+pub fn local_ip_at(i: usize) -> u32 {
+    LOCAL_IPS.get(i).map_or(0, |a| a.load(Ordering::Relaxed) as u32)
+}
