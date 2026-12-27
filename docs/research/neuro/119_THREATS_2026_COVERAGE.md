@@ -115,7 +115,7 @@ Order by use for the owner and by effort. All are "see and tell", none blocks un
 | 4 | IPv6 in rule 118 | uploads over IPv6 are invisible | doc 115 | before the operator, from HomePods |
 | 5 | Report when many Wi-Fi devices vanish at once | the only trace of jamming or forced disconnection without a second radio | doc 120: 1 case with others still working in 68.7 days, probably a missing day in the recording; a leave counter comes first | Neuro counts, HomePods builds |
 | 6 | Report a network that copies our name | doc 109 | P1 not started | HomePods, with the operator's yes |
-| 7 | Small thefts: a device that sends unusually much to a place it never used | a fixed limit cannot separate this from a photo backup | to be studied on our own test (doc 118) | Neuro |
+| 7 | Small thefts: a device that sends unusually much to a place it never used | a fixed limit cannot separate this from a photo backup | measured in [doc 122](122_UPLOADS_TO_NEW_PLACES.md): 1 MB or more to a new name is rare on smart-home devices (2 alerts in 1,053 device-days); no rule yet, computers and phones open | Neuro, then HomePods |
 | 8 | Check that a station claiming the router's **own** address raises rule 127 on the real device | the rule compares with an earlier claim, and we did not find where the router's own address is entered | open question | HomePods |
 
 For the owner today: use WPA3, not the mixed mode, where all devices allow it (`security=wpa3` exists). Update every OpenSSH on
