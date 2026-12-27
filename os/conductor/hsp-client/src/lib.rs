@@ -30,6 +30,11 @@ use sha2::{Digest, Sha256};
 
 /// The storage block: chunks and their parts are whole blocks.
 pub const BLOCK: usize = 4096;
+/// The objects that hold a device's own link (`keys::binding`), one device each: the node lets a device
+/// write only the one whose low 16 bits are its own number's, and only a link that names it.
+pub const LINK_FIRST: u32 = 0xFFFE_0000;
+pub const LINK_LAST: u32 = 0xFFFE_FFFF;
+
 /// The protocol version this client speaks.
 pub const VERSION: u64 = 1;
 /// The largest chunk, in blocks (4 MiB).

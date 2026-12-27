@@ -43,6 +43,22 @@ use sha2::{Digest, Sha256};
 /// The protocol version this core speaks.
 pub const VERSION: u64 = 1;
 
+/// The objects that hold a device's own statement of the number this node knows it by, one device each
+/// (`docs/storage/revoked-device-access.md`): in every namespace, the object numbers from here to
+/// [`LINK_LAST`]. **The one place where the node reads what a client stores:** such an object is written and
+/// deleted only by the device whose number ends in the object's low 16 bits, and only as one block whose
+/// bytes 40 to 47 are that device's number (big endian). So no device can state another's number. Reading
+/// is as for any object.
+pub const LINK_FIRST: u32 = 0xFFFE_0000;
+pub const LINK_LAST: u32 = 0xFFFE_FFFF;
+/// Where a link holds the number, and how long a link is: the node reads these bytes and no others.
+const LINK_NUMBER: core::ops::Range<usize> = 40..48;
+
+/// Whether `device` may write or delete the link object `object`. `None`: not a link object.
+fn link_of(object: u32, device: u64) -> Option<bool> {
+    (LINK_FIRST..=LINK_LAST).contains(&object).then(|| object & 0xFFFF == (device & 0xFFFF) as u32)
+}
+
 /// Message types (the envelope's key 1).
 pub mod msg {
     pub const LIST_OBJECTS: u64 = 0x10;
@@ -1016,6 +1032,10 @@ impl<'c> Core<'c> {
                 if chunks == 0 || chunks > MAX_CHUNKS as u64 || chunks > self.hashes.len() as u64 {
                     return Err(refuse(code::TOO_LARGE));
                 }
+                // A link is its device's own, and one chunk.
+                if let Some(own) = link_of(object, device) {
+                    need(own && chunks == 1)?;
+                }
                 let current = step(fs, |fs| Ok(fs.object(oid(ns, object))?.map_or(0, |i| i.generation)))?;
                 if current != base {
                     return Err(Stop::Refuse(Refuse(code::CONFLICT, Some(current))));
@@ -1066,6 +1086,11 @@ impl<'c> Core<'c> {
                 let blocks = data.len() / BLOCK;
                 if data.is_empty() || !data.len().is_multiple_of(BLOCK) || blocks > MAX_CHUNK_BLOCKS as usize {
                     return Err(refuse(code::TOO_LARGE));
+                }
+                // A link: one block, sent whole, that names the device that sends it. (The transfer is this
+                // device's own: `transfer` above found it by the device.)
+                if link_of(t.object, device).is_some() {
+                    need(blocks == 1 && part_at == 0 && of.is_none_or(|of| of == 1) && data.get(LINK_NUMBER) == Some(&device.to_be_bytes()[..]))?;
                 }
                 let index = index as u16;
                 // A chunk in parts (field 3, its whole length in blocks): the bulk data is the part at block
@@ -1426,7 +1451,10 @@ impl<'c> Core<'c> {
                     Ok(())
                 })?;
                 let (Some(object), Some(base)) = (object, base) else { return Err(refuse(code::BAD_MESSAGE)) };
-                let id = oid(ns, u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?);
+                let object = u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?;
+                // A link is deleted by its own device only: no other takes it away.
+                need(link_of(object, device) != Some(false))?;
+                let id = oid(ns, object);
                 if !matches!(work.stage, Stage::Deleted) {
                     let current = step(fs, |fs| Ok(fs.object(id)?.map_or(0, |i| i.generation)))?;
                     if current != 0 {
@@ -1443,7 +1471,7 @@ impl<'c> Core<'c> {
                 step(fs, |fs| fs.commit())?;
                 if matches!(work.stage, Stage::Deleted) {
                     // Counted once: a delete sent again finds nothing and does not come here.
-                    self.count(device, now, Some((ns, object)), |a| a.deleted = a.deleted.saturating_add(1));
+                    self.count(device, now, Some((ns, u64::from(object))), |a| a.deleted = a.deleted.saturating_add(1));
                 }
                 let root = fs.generation();
                 Ok(answer(out, head, root, &mut |w| {

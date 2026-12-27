@@ -1793,11 +1793,11 @@ fn a_roster_cut_before_a_revocation_is_refused_by_a_device_that_holds_a_members_
 }
 
 /// Revoking a device ends its access at the node first (`docs/storage/revoked-device-access.md`): the node
-/// answers none of its handshakes afterwards, so it writes over nothing. A device that takes its own link
-/// away, or names another's number, is not removed by mistake and no other device is.
+/// answers none of its handshakes afterwards, so it writes over nothing. The node lets a device state only
+/// its own number, so the one about to be revoked cannot have another removed in its place.
 #[test]
 fn a_revoked_device_is_removed_at_the_node_first_and_opens_no_session_again() {
-    use hsp_sync::members::{remove_at_node, AtNode, BINDINGS};
+    use hsp_sync::members::{link_object, remove_at_node, AtNode};
     let owner = Volume { snapshot: true, owner: true };
     let node = Served::start_with(owner, None);
     let (a, b, c, d) = (Dir::new("rm-a"), Dir::new("rm-b"), Dir::new("rm-c"), Dir::new("rm-d"));
@@ -1814,14 +1814,19 @@ fn a_revoked_device_is_removed_at_the_node_first_and_opens_no_session_again() {
     let folder = Dir::new("rm-folder");
     folder.write("one.txt", b"before");
     node.run_as(3, 60_000, |s| push(s, &cfg(&c.0), &folder.0, &mut entropy())).unwrap().unwrap();
+    // A link is no file: nothing of it comes back with the files.
+    let out = Dir::new("rm-out");
+    let got = node.run(|s| pull(s, &cfg(&a.0), &out.0)).unwrap();
+    assert_eq!((got.files.len(), got.refused.len()), (1, 0), "{got:?}");
 
-    // The device about to be revoked takes its own link away, and names the second device's number instead.
+    // The device about to be revoked states the second device's number: in that device's object, and in
+    // its own. The node takes neither.
     let number_of = |d: u8| common::number(Some(*KeyPair::from_seed(Seed::new([1; 32])).pk), &KeyPair::from_seed(Seed::new([d; 32])).pk);
     let lie = hsp_client::keys::binding::sign(&NODE, 1, &device_of(&c), number_of(2));
-    node.run_as(3, 60_000, |s| overwrite(s, &cfg(&c.0), BINDINGS, &lie)).unwrap().unwrap();
+    for object in [link_object(number_of(2)), link_object(number_of(3))] {
+        assert!(node.run_as(3, 60_000, |s| overwrite(s, &cfg(&c.0), object, &lie)).unwrap().is_err());
+    }
 
-    // The first device read the links on an earlier run (the admits), so it still knows the true one. The
-    // number two members name is left alone: the second device is not removed.
     assert!(node.run(|s| remove_at_node(s, &cfg(&a.0), "AAAA-AAAA-AAAA-AAAA")).unwrap_err().contains("no device"));
     let mine = node.run(|s| hsp_sync::members::list(s, &cfg(&a.0))).unwrap().into_iter().find(|m| m.this_device).unwrap().fingerprint;
     assert!(node.run(|s| remove_at_node(s, &cfg(&a.0), &mine)).unwrap_err().contains("does not remove itself"));
@@ -1830,25 +1835,21 @@ fn a_revoked_device_is_removed_at_the_node_first_and_opens_no_session_again() {
 
     // The revoked device has no session and gets none: it cannot put the roster back or write over a record.
     assert!(node.run_as(3, 60_000, |s| overwrite(s, &cfg(&c.0), ROSTER, &[])).is_none());
-    // Asked again, the node knows no such device: the same as done.
-    // (The revoked device is off the roster now, so it is named by nothing: there is no fingerprint to ask by.)
-    assert!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[1])).unwrap_err().contains("no device"));
     // The others go on, the second under the new epoch.
     folder.write("two.txt", b"after");
     let p = node.run_as(2, 60_000, |s| push(s, &cfg(&b.0), &folder.0, &mut entropy())).unwrap().unwrap();
     assert!(p.stored.iter().any(|f| f.0 == "two.txt"), "{p:?}");
     assert_eq!(std::fs::read_to_string(b.0.join("key")).unwrap().lines().count(), 2);
 
-    // A device whose link nobody ever read: the node is not asked, and the shell says so.
-    for state in [&a, &b] {
-        std::fs::remove_file(state.0.join("bindings")).unwrap();
-    }
-    node.run(|s| overwrite(s, &cfg(&a.0), BINDINGS, &[])).unwrap();
+    // A state that knows no link for a device (it read none, and thinks it has read them all): the node is
+    // not asked, and the shell says so. Once it reads the links again, the device is removed.
+    std::fs::remove_file(a.0.join("bindings")).unwrap();
     assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[2])), Ok(AtNode::NoLink));
-    // It says its number again, and a device without the owner's right is told so by the node.
-    assert_eq!(node.run_as(4, 60_000, |s| hsp_sync::members::bind(s, &cfg(&d.0))).unwrap(), Ok(Some(number_of(4))));
+    std::fs::remove_file(a.0.join("bindings-at")).unwrap();
     assert_eq!(node.run(|s| remove_at_node(s, &cfg(&a.0), &prints[2])), Ok(AtNode::Removed(number_of(4))));
     assert!(node.run_as(4, 60_000, |_| ()).is_none());
+    // A device says its number again with `bind`, and the node holds it as before.
+    assert_eq!(node.run_as(2, 60_000, |s| hsp_sync::members::bind(s, &cfg(&b.0))).unwrap(), Ok(Some(number_of(2))));
 }
 
 /// A node that gives the device no owner's right refuses the removal and nothing else changes.
