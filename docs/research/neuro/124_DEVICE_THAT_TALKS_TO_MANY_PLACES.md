@@ -2,7 +2,8 @@
 # 124: A smart device that talks to very many places. A sign that it rents out the line? (2026-12-27)
 
 - **Status:** done. **Quiet enough on 27 smart-home devices (PASS, §8)**, on data already used for other rules. That it shows a real relay is
-  computed from one published measurement, not tested. No rule exists yet. §1 to §5 were written before any count of this kind.
+  computed from one published measurement, not tested. No rule exists yet. **Smart TVs must be left out at this limit (§10):** published
+  measurements show that they pass it. §1 to §5 were written before any count of this kind.
 - **Why:** cheap TV boxes and "earn money" apps turn a home into a relay for strangers' traffic (a residential proxy). The Kimwolf botnet,
   over two million devices, entered homes through such devices (doc 119 §2). To the world, the household is the sender.
 - **The gap:** rules 133 and 150 count addresses that do **not** answer, and drop each one that does. A relay's contacts are
@@ -121,3 +122,24 @@ One run on 2026-12-27, 20:18:45 UTC, with the numbers of `dbbf53332` and the not
 5. **First a TV.** Before the limit is used outside the bench, at least one smart TV or streaming box should be counted in the 14-day test (doc 118):
    the highest daily count per device, as a total without names.
 6. The operator's yes in the HomePods session.
+
+## 10. Smart TVs: the limit of 48 does not hold (added after the result, 2026-12-27)
+
+The operator asked for the published answer instead of a home measurement. Read on 2026-12-27:
+
+| Source | What it measured | What it says here |
+|---|---|---|
+| [Varmarken and others, 2020](https://ar5iv.labs.arxiv.org/html/1911.03447), table 1 | 57 smart TVs in 41 homes, about 3 weeks in 2018 | registered domains per TV over the whole time, average: Roku 543, Apple 536, Samsung 369, Chromecast 354, Vizio 278, LG 189, Sony 186 |
+| [Moghaddam and others, 2019](https://par.nsf.gov/servlets/purl/10180381), §5.2.2 and table 4 | 1,000 Fire TV apps, each opened by a robot | trackers contacted by **one** app: 64, 61 and 58 for the three highest, all local news |
+
+- Computed: 543 in 21 days is **at least 26 different domains in a mean day**, for the average Roku. The true figure is higher, since most
+  domains come back on many days. No source gives a count per day.
+- One news app alone can pass 48. (The paper calls them "hosts and domains", so some may share a registered domain.)
+- **So the rule must not run on smart TVs and streaming boxes with these limits.** This matters, because a TV box is the device that Kimwolf uses.
+  They need their own limit, or none: a relay of the size of Honeygain (at least 2,400 addresses a day, §1) may still stand out, one like PacketStream may not.
+- This replaces point 5 of §9: a TV need not be counted first to know that 48 is too low for it.
+
+**Data that could give the TV limit.** "Watching the Watchers", I. Mammadov, 2026, on [Zenodo](https://zenodo.org/records/22698120) (CC BY 4.0) with copies
+on Hugging Face: eleven files by TV maker, 6.9 GB there. Each row is a packet with time, size, addresses and DNS answers with their
+result code, enough for docs 122, 123 and 124. First to last packet: 7 to 20 days a file. **Not downloaded.** Seen so far: the description pages, the column
+names, the row counts, and the first and last time in each file. Not known: whether people watched as they do at home, or a script did.
