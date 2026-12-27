@@ -35,6 +35,14 @@ Both only alert, they never drop. The limits are the kernel's. Neuro did not set
 - **None is unseen, all are unused for this question.** Neuro has not looked at upload volumes or at inside connections on
   admin ports in any of them. Other results of those docs are known, among them which devices send much traffic: the
   frame counts per home device are known, and two cameras have the most.
+- **What has been seen that touches the question**, on Neuro's side and intel-data's:
+  - Homes: Neuro's behaviour models (docs 17 to 19, 37, 58) used windows with byte counts per flow. Nobody looked at them by
+    60 s or 900 s, but this set is the least new of the three.
+  - Office: the attack schedule on the publisher's page, which says that the Windows machine taken over on Thursday then
+    scanned the others. No volume and no inside connection was looked at.
+  - Phones: the size of each daily capture, which is an upper limit for that day's upload. The publisher's totals per device were
+    read by intel-data. Doc 114 shows that another device scanned the iPhone on one day; on which ports was not looked at.
+- **Conditions of intel-data's registry:** none is closed. Office: evaluation only. Each entry is changed before the run.
 - After this run all three are spent for rules 117 and 118.
 - The phones belonged to volunteers: counts only, no address, name or destination. The MacBook of that set stays sealed.
 
@@ -55,13 +63,15 @@ Both only alert, they never drop. The limits are the kernel's. Neuro did not set
 |---|---|
 | **U1** | rule 118: at most 0.14 alerts per device and 24 h in **each** of the three sets |
 | **U2** | rule 117: the same |
-| U3 (reported) | highest readings, ports, device types, uploads over IPv6 |
-| U4 (reported) | alerts on the machines an attacker controlled |
+| U3 (reported) | device-days by their highest reading (under 10%, 10 to 25, 25 to 50, 50 to 100% of what alerts, and more); ports; home device types; uploads over IPv6; device-days with any inside connection to the six ports |
+| U4 (reported) | alerts on the machines an attacker controlled: seen or not seen |
 
 - Fewer than 3 full days in a set: not tested. For 117, a set without a single inside connection to an admin port is not
   tested either: there the rule had nothing to be wrong about. One FAIL fails the rule; a set not tested leaves it open.
 - **U4 is no detection test.** The infiltration of Thursday is one attack. An alert there shows the rule can fire, and
-  none shows little.
+  none shows little. No detection rate comes from it.
+- **A 0 for rule 117 can be empty.** A home or phone capture may show only its own device's traffic, and those devices hardly
+  use the six ports. The office is the useful set for it.
 
 **Prediction.** U1 fails (about 75% sure): on the phones (60%), and in the homes through a camera (50%); the office passes
 (75%). U2 stays open, since smart devices and phones hardly touch these ports; the office passes (85%).
@@ -73,7 +83,8 @@ Both only alert, they never drop. The limits are the kernel's. Neuro did not set
 - **118 passes:** it stays as it is, with a measured figure beside it.
 - **Either way** the IPv6 gap goes to HomePods as a finding. A fix there needs the operator's approval in their session.
 - **Not shown:** whether the rules catch real theft or real movement; computers after 2017; two or more people's photo
-  backups at once; a true rate for phones, with about 9 days from two of them.
+  backups at once; a true rate for
+  phones: about 9 days from two of them cannot show one near 0.14.
 
 ## 6. The run
 
@@ -85,9 +96,9 @@ have no hash each: unzip checks their CRC-32, and the packet counts are known.
 |---|---|
 | `bulk/bulk.rs` | `9f209ba7478575a9427cce7dbe74d853799bbc0d82b8b2a91eae28d31991f758` |
 | `bulk/run.sh` | `bdb73145c33bf08dcfe5f97e21f14d14d86f2b158f6eb74a104781923e5ea3da` |
-| `bulk/score.py` | `bdea781ca73e3513fe79aae2ee5df5949cbc25e912161a814ff8b07b193f4275` |
+| `bulk/score.py` | `f5aba4b79627cbdeb5e1f99a85a06bd5552a3a4ec75ab9ca0399577f3d3cfd28` |
 | `bulk/test_bulk.py` | `efd98915eef62b381988e70e396b10c3a25cc7b0384c81214eb916e0d162c4f7` |
-| `bulk/test_score.py` | `c1fffdfd073c9e840e62751038616b2108bb574a84aaab563f1a909cdfe0bf40` |
+| `bulk/test_score.py` | `e2a3f187b696d7a0359d4d438d83196a273c09c150a38f903c076fa6b2e2acb4` |
 | binary, built with `nightly-2026-07-20`, `-O` | `17c910bf45e97dabce2f7aee852cc97ba1e4eb1d9967b4f41c27c81b09edc243` |
 
 - **Checked on made-up captures only:** each limit just below and just above, both capture formats, copies, and 150 random

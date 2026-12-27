@@ -34,6 +34,8 @@ f = dict(base); f["iphone-01"] = [D("iphone-01", DAY + i, P, admin=0) for i in r
 check("nothing to see", go(f), "117 phone  0 alerts (device and day) in 4.00 full days, 0.000 per 24 h: NOT TESTED (no inside", "117 overall: NOT SETTLED")
 f = dict(base); f["iphone-01"] = [D("iphone-01", DAY, P)]
 check("little time", go(f), "118 phone  0 alerts (device and day) in 1.00 full days, 0.000 per 24 h: NOT TESTED;", "118 overall: NOT SETTLED")
+f = dict(base); f["office-Thursday"] = [D("office-Thursday", DAY, O + str(i), up=u, admin=0) for i, u in ((5, 4 * 10**6), (9, 20 * 10**6), (12, 49 * 10**6))]
+check("margins", go(f), "118 office  [1, 0, 1, 1, 0]", "117 office  [0, 3, 0, 0, 0]", "118 home    [10, 0, 0, 0, 0]", "'office device_days_with_admin_syns': 0", "'home device_days_with_admin_syns': 10", "'office device_days': 3")
 check("packet count", go(base, {"iphone-01": 8}), "STOP, packet count: iphone-01")
 check("unfinished", go(base, done=False), "STOP, the run did not complete")
 print("score self-test", "FAIL" if bad else "PASS"); sys.exit(bool(bad))
