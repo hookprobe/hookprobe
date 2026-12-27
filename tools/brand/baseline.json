@@ -79,6 +79,10 @@
     },
     "S7": {
       "os/mission-control/src/styles/global.css": 2
+    },
+    "W1": {
+      "os/mission-control/src/components/ShellApp.tsx": 1,
+      "os/mission-control/src/store/dnsMock.ts": 2
     }
   }
 }
