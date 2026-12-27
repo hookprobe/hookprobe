@@ -27,7 +27,7 @@
   --hp-font-mono: var(--hp-font-family-mono);
   --hp-radius: var(--hp-radius-md);
   --hp-gap: var(--hp-space-16);
-  --hp-gradient: var(--hp-gradient-signature);
+  --hp-gradient: var(--hp-color-status-ok);
   --hp-glass: var(--hp-color-surface-glass);
   --hp-glow-cyan: var(--hp-shadow-glow);
 }
