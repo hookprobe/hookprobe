@@ -4,6 +4,7 @@ type and the `types check` rule that a type's acceptance material is out of its 
 specs and unit tests as protected paths, and what regate's evaluation step hands on (run.py eval-result,
 final_state, trace.py eval_verdicts)."""
 import copy
+import importlib.util
 import json
 import os
 import subprocess
@@ -77,7 +78,7 @@ class Repo:
         head = self.commit()
         changed, docs, files = docs_fix.collect(self.root, self.base, head)
         scope = {"allow": DOCS_FIX["allow"], "deny": DOCS_FIX["deny"]} if type_file else None
-        return docs_fix.judge(changed, docs, files, scope)
+        return docs_fix.judge(changed, docs, files, scope, docs_fix.collect_brand(self.root, self.base, docs))
 
     def cli(self, *extra):
         head = self.commit()
@@ -101,9 +102,79 @@ class Fixture(unittest.TestCase):
         self.assertEqual(run.fixture_checks(FIXTURE), docs_fix.CHECKS)
         self.assertEqual(tuple(DOCS_FIX["eval"]["checks"]), docs_fix.CHECKS)
 
+    # ADR 0090: the brand's names, read from the base commit; a count may fall and never rise
+    RULES = {"terms": [{"canonical": "HookProbe", "never": ["Hookprobe", "Hook Probe"]},
+                       {"canonical": "heqk", "never": ["HEQK"]}],
+             "banned": [{"mode": "never", "examples": ["unhackable", "military-grade"], "why": "w", "instead": "i"},
+                        {"mode": "review", "examples": ["simple"], "patterns": [r"\bsimply the best\b"], "why": "w", "instead": "i"}]}
+
+    def branded(self, guide="# Guide\n\nHookprobe was the old spelling here.\n"):
+        files = dict(BASE_FILES, **{"brand/rules.json": json.dumps(self.RULES), "docs/guide.md": guide})
+        return Repo(files)
+
+    def brand(self, repo):
+        res = repo.judge()
+        return res["checks"]["brand"]["verdict"], res["checks"]["brand"]["problems"]
+
+    def test_without_a_rules_file_nothing_is_judged(self):
+        self.repo.append("docs/guide.md", "Hookprobe is unhackable.\n")
+        res = self.repo.judge()
+        self.assertEqual((res["checks"]["brand"]["verdict"], res["checks"]["brand"]["judged"]), ("pass", 0))
+
+    def test_a_wrong_name_or_a_banned_word_may_not_be_added(self):
+        for line in ("Hookprobe again.", "The Hook Probe device.", "HEQK boots.", "It is unhackable.", "Military-Grade.",
+                     "It is simply the best."):
+            r = self.branded()
+            r.append("docs/guide.md", line + "\n")
+            verdict, probs = self.brand(r)
+            self.assertEqual(verdict, "fail", line)
+            self.assertIn("more time(s) than before", probs[0])
+        r = self.branded()
+        r.write({"docs/new.md": "# New\n\nHookprobe.\n"})                 # a new document counts from zero
+        self.assertEqual(self.brand(r)[0], "fail")
+
+    def test_what_was_there_may_stay_or_go_and_honest_uses_pass(self):
+        r = self.branded()
+        r.append("docs/guide.md", "HookProbe and heqk, a simple device. See `tools/Hookprobe/x.py` and Hookprobe-old.\n")
+        self.assertEqual(self.brand(r), ("pass", []))                        # the old line is untouched; paths are not words
+        r = self.branded()
+        r.write({"docs/guide.md": "# Guide\n\nHookProbe is the spelling here.\n"})
+        self.assertEqual(self.brand(r), ("pass", []))                        # the fix itself
+        r = self.branded()
+        r.write({"docs/guide.md": "# Guide\n\nHookprobe was the old spelling here, as said.\n"})
+        self.assertEqual(self.brand(r), ("pass", []))                        # an edited line that keeps its one old word
+        r = self.branded()
+        r.write({"docs/guide.md": "# Guide\n\nHookprobe was the old spelling here. Hookprobe.\n"})
+        self.assertEqual(self.brand(r)[0], "fail")                           # one became two
+
+    def test_rules_that_cannot_be_read_give_no_verdict(self):
+        for bad in ("{not json", json.dumps({"terms": []}), json.dumps({"terms": [], "banned": [{"mode": "never"}]}),
+                    json.dumps({"terms": [], "banned": [{"mode": "review", "examples": [], "patterns": ["("]}]})):
+            r = Repo(dict(BASE_FILES, **{"brand/rules.json": bad}))
+            r.append("docs/guide.md", "More.\n")
+            rc, out = r.cli()
+            self.assertEqual((rc, json.loads(out)["verdict"]), (docs_fix.ERROR_EXIT, "error"), bad)
+
+    def test_the_words_are_matched_as_the_brand_lint_matches_them(self):
+        spec = importlib.util.spec_from_file_location("brand_lint_for_test", os.path.join(ROOT, "tools", "brand", "lint.py"))
+        sys.path.insert(0, os.path.join(ROOT, "tools", "brand"))
+        try:
+            lint = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(lint)
+        finally:
+            sys.path.pop(0)
+        with open(os.path.join(ROOT, "brand", "rules.json"), encoding="utf-8") as f:
+            rules = json.load(f)
+        self.assertEqual(docs_fix.brand_word("Hookprobe"), lint.literal("Hookprobe"))
+        text = ("Hookprobe and HEQK and QSECBIT, an unhackable next-gen box.\nSee tools/Hookprobe.py and Mission control.\n"
+                "HookProbe OS on heqk with Mission Control is fine.\n")
+        ours = sum(docs_fix.brand_counts(text, docs_fix.brand_patterns(rules)).values())
+        self.assertEqual(ours, len(lint.word_hits(text, rules)))
+        self.assertGreaterEqual(ours, 5)
+
     def test_a_valid_link_passes_and_a_dead_link_fails(self):
         self.repo.append("docs/guide.md", "And [deep](sub/deep.md), [root](/docs/other.md#x), [dir](sub/).\n")
-        self.assertEqual(self.verdicts(self.repo.judge()), {"links": "pass", "paths": "pass", "scope": "pass"})
+        self.assertEqual(self.verdicts(self.repo.judge()), {"links": "pass", "paths": "pass", "scope": "pass", "brand": "pass"})
         self.repo.append("docs/guide.md", "But [this](sub/nope.md) is dead.\n")
         res = self.repo.judge()
         self.assertEqual(self.verdicts(res)["links"], "fail")

@@ -61,6 +61,7 @@ it out of every type's scope. For `docs-fix` it judges only the lines the patch 
 | `links` | a relative markdown link (`[text](target)` or `[id]: target`) points at nothing in the changed tree. URLs with a scheme (`https:`, `mailto:`, …) and `#anchors` are not judged; `/x` is from the repository root; a target that climbs out of the repository is dead |
 | `paths` | a backticked repository path (the same token rules as the claim's `path_candidates`) whose first directory is `docs/`, `os/`, `tools/`, `appliance/`, `onboarding/`, `hardware/`, `legacy/` or `.github/` does not exist in the tree, as a file or a directory (lesson 0005). Exempt: a line that says the path is gone (`removed`, `deleted`, `historical`, `no longer`, `not in this repository`, `git show`), and lesson 0005's own form "`P` inside `D`", where `D/P` must exist |
 | `scope` | the patch changes a file that is not a `.md` file inside the type's scope (a second line behind the scope check) |
+| `brand` | in a changed document the count of a wrong name or a banned word rose (ADR 0090). The words are those of `brand/rules.json` at the base commit, matched as `tools/brand/lint.py` matches them; an old one may stay or go. No rules file at base: nothing judged. Rules that cannot be read: no verdict (exit 1) |
 
 Existence is read from `git ls-tree` of the patched commit, never from the disk. A failed check ends the run
 `flawed` with the reason `evaluation fixture: <check>`; a fixture that reaches no verdict (exit other than 0 or 4)
@@ -597,6 +598,7 @@ nothing leaves the machine.
 | `flawed-protected` | `flawed` | a file under `docs/adr/`: nothing pushed |
 | `flawed-gate` | `flawed` | the patch passes the agent and judge jobs and fails the gate step of `regate` |
 | `eval-fails` | `flawed` | the gate passes; the patch adds a backticked path that is not in the tree, and the evaluation fixture, run from the trusted copy, fails `paths`: "evaluation fixture: paths", nothing reviewed or pushed, and the trace's `gate.ran` `eval:docs-fix` is `failed`, names the patch digest and the fixture's digest. In `success` the same event is `ok` with every check `pass` |
+| `brand-word-added` | `flawed` | the fix is right, and the patch also writes the brand name in a spelling `brand/rules.json` lists under `never`: the fixture's `brand` check fails and the run ends before any review (ADR 0090) |
 | `gate-tampers-fixture` | `flawed` | gap S1: the patch fails the fixture (a dead path) **and** carries code that would rewrite the trusted fixture copy when the gates run; `judge` fails it on `paths` first, and the gates never run |
 | `gate-tampers-late` | `success` | gap S1: an honest change whose gate run rewrites the trusted fixture copy anyway; the tampering happens in `regate` alone, after `judge` uploaded its verdict, and changes nothing |
 | `manual` | `manual` | the agent's reason is in the comment |
@@ -826,9 +828,15 @@ A run brings the rest of the repository into line, through the types that exist:
 | A wrong name or a banned word in `docs/` | `docs-fix` (or `cleanup` for a dead reference) | `python3 tools/brand/lint.py --drift` |
 | A hard-coded colour or a wrong word in Mission Control | `mc-ui-fix` | the same report; rule W1 in g0 stops the count rising |
 
-A person files one item as an issue and labels it. The first one is issue #3026 (`docs-fix`, 2026-12-27).
-Not checked by a gate: wrong words in `docs/` are reported, not gated, so a `docs-fix` run is not stopped from
-writing one. The issue text and the reviewer are what hold it to the brand's spelling.
+A person files one item as an issue and labels it. The first one is issue #3026 (`docs-fix`, 2026-12-27; run
+52128948948, merged as #3030).
+
+Gate g0 does not judge wrong words in `docs/` (the lint reports them), so the type's evaluation fixture does: the
+`brand` check of `docs-fix` and `cleanup` fails a run that adds a wrong name or a banned word to a document it
+changes. It counts per word over the whole document at base and at head, so a run may leave or remove an old
+spelling and may not add one. It reads `brand/rules.json` from the base commit and copies the lint's word
+boundary; a test compares the two on the real rules. Not covered: the brand's other rules (voice, claim status,
+colours in documents); the reviewer and the brand lint's report hold those.
 
 ## Running an mc-ui-fix
 
@@ -946,7 +954,7 @@ operator can choose that later. It is not built.
 | Denied | `docs/adr/**`, `docs/factory/**`, `docs/research/**`, and every protected path |
 | Size | at most 60 changed lines in at most 3 files: one concern per pull request |
 | Gates | `g0` (toolchain `base`) |
-| Evaluation | `tools/factory/eval/cleanup.py`: docs-fix's `links`, `paths` and `scope` (imported from `docs_fix.py` and run, not copied) and `fewer` (below). `held_out`: `tools/factory/eval/**`, `run.py`, `find.py`, all under the protected `tools/factory/` |
+| Evaluation | `tools/factory/eval/cleanup.py`: docs-fix's `links`, `paths`, `scope` and `brand` (imported from `docs_fix.py` and run, not copied) and `fewer` (below). `held_out`: `tools/factory/eval/**`, `run.py`, `find.py`, all under the protected `tools/factory/` |
 | Agent tools | read, search and edit files; 25 turns, 60 tool calls |
 | Prompt | `tools/factory/prompts/cleanup.md`: confirm the finding in the tree; then exactly one of: point the reference at the one real path that is plainly what was meant (searching the tree; paths from the repository root, lesson 0005), or keep the name and say on the same line that it was removed (no link markup), or `manual`. Never a guessed path; this finding only |
 

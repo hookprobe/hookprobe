@@ -15,7 +15,7 @@
   "max_tool_calls": 60,
   "eval": {
     "fixture": "tools/factory/eval/cleanup.py",
-    "checks": ["links", "paths", "scope", "fewer"],
+    "checks": ["links", "paths", "scope", "brand", "fewer"],
     "held_out": ["tools/factory/eval/**", "tools/factory/run.py", "tools/factory/find.py"]
   }
 }
