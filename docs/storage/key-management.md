@@ -229,7 +229,9 @@ signed, so since 2026-12-27 every run refuses a roster shorter than a member's c
 checkpoints the state keeps. The ones read from the node do not help here (the same hand removes them); the
 ones carried by hand do. So after a `revoke` the shell says: `carry-checkpoints` on this device,
 `take-checkpoints` on the others. A device that was handed nothing is not protected, and that is the limit:
-closing it without a person needs a way to the other devices that the node does not control.
+closing it without a person needs a way to the other devices that the node does not control. Ending the
+revoked device's access at the node in the same action is proposed in `revoked-device-access.md` (not
+approved, not built).
 
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its
