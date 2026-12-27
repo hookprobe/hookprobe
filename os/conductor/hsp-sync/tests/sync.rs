@@ -1718,6 +1718,94 @@ fn a_roster_the_node_made_up_around_the_recovery_key_is_refused_when_the_owner_k
     assert!(!other.0.join("key").exists());
 }
 
+/// The same made-up roster, and the owner has the recovery key and nothing else on paper. The key signed
+/// where the roster stood when it was made, and the node keeps that record: a roster that does not pass
+/// through the point is refused, a node without the record is refused, and nobody but the key makes one.
+#[test]
+fn the_recovery_key_alone_refuses_a_roster_the_node_made_up_around_it() {
+    use hsp_client::keys::{anchor, ANCHOR};
+    use hsp_sync::members::{record, recover_checked, recover_signed, roster_head, ANCHORS};
+    let (honest, forging) = (Served::start(), Served::start());
+    let (owner, intruder) = (Dir::new("k-owner"), Dir::new("k-intruder"));
+    init(&owner.0, &mut entropy()).unwrap();
+    let recovery = honest.run(|s| enrol(s, &cfg(&owner.0), &mut entropy())).ok().unwrap().recovery;
+    let head = roster_head(&owner.0).unwrap();
+    let theirs = honest.run(|s| record(s, &cfg(&owner.0), ANCHORS)).unwrap().unwrap();
+    assert_eq!(theirs.len(), ANCHOR, "one record, written by `enrol`");
+    // The roster grows after the key was made.
+    let second = Dir::new("k-second");
+    let (keys, fingerprint) = request(&second.0, &mut entropy()).unwrap();
+    honest.run(|s| admit(s, &cfg(&owner.0), &keys, &fingerprint, &mut entropy())).unwrap();
+
+    // The intruder's household on another disk, with the owner's recovery key added and a key of its own
+    // wrapped to it.
+    init(&intruder.0, &mut entropy()).unwrap();
+    forging.run(|s| enrol(s, &cfg(&intruder.0), &mut entropy())).ok().unwrap();
+    let key_of = |d: &Dir| std::fs::read_to_string(d.0.join("key")).unwrap().split_whitespace().last().unwrap().to_string();
+    let target = Keys::recovery(&hsp_client::keys::recovery_from_text(recovery.as_bytes()).unwrap()).public();
+    let mut made_up = roster_in(&intruder);
+    let entry = Entry::sign(&made_up, Kind::Recovery, &target, &device_of(&intruder));
+    made_up.take(&entry).unwrap();
+    let mut chain = std::fs::read(intruder.0.join("chain")).unwrap();
+    chain.extend_from_slice(&entry);
+    let its_key: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&key_of(&intruder)[2 * i..2 * i + 2], 16).unwrap()).collect();
+    let wrapped = envelope::seal(&made_up, &device_of(&intruder), &target, 1, &Key::new(its_key.try_into().unwrap()), &[9; 32]).unwrap();
+    forging.run(|s| overwrite(s, &cfg(&intruder.0), ROSTER, &chain)).unwrap();
+    forging.run(|s| overwrite(s, &cfg(&intruder.0), KEYRING, &wrapped)).unwrap();
+
+    let fresh = |name: &str| {
+        let d = Dir::new(name);
+        request(&d.0, &mut entropy()).unwrap();
+        d
+    };
+    let untouched = |d: &Dir| !d.0.join("key").exists() && !d.0.join("chain").exists();
+    let careful = fresh("k-careful");
+    // The forging node holds the intruder's own record, signed by the intruder's recovery key: not this key's.
+    let e = forging.run(|s| recover_signed(s, &cfg(&careful.0), &recovery, &mut entropy())).unwrap_err();
+    assert!(e.contains("holds no record signed by this recovery key"), "{e}");
+    // A record for the made-up roster signed by the intruder's device, with or without the owner's beside it.
+    let forged = anchor::sign(&made_up, &device_of(&intruder));
+    forging.run(|s| overwrite(s, &cfg(&intruder.0), ANCHORS, &forged)).unwrap();
+    let e = forging.run(|s| recover_signed(s, &cfg(&careful.0), &recovery, &mut entropy())).unwrap_err();
+    assert!(e.contains("holds no record signed by this recovery key"), "{e}");
+    // The owner's real record, copied from the household's node (it is not secret): the made-up roster does
+    // not pass through the point it names.
+    forging.run(|s| overwrite(s, &cfg(&intruder.0), ANCHORS, &[forged.as_slice(), theirs.as_slice()].concat())).unwrap();
+    let e = forging.run(|s| recover_signed(s, &cfg(&careful.0), &recovery, &mut entropy())).unwrap_err();
+    assert!(e.contains("does not pass through the point the recovery key signed"), "{e}");
+    assert!(untouched(&careful));
+    // With a ROSTER line as well, the record is still asked: the same refusal, by its own name.
+    let made_up_head = format!("{}-{}", made_up.head().0, made_up.head().1.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let e = forging.run(|s| recover_checked(s, &cfg(&careful.0), &recovery, &made_up_head, &mut entropy())).unwrap_err();
+    assert!(e.contains("does not pass through the point the recovery key signed"), "{e}");
+    assert!(untouched(&careful));
+
+    // The household's node, the key alone: the roster has grown since and still passes.
+    assert_eq!(honest.run(|s| recover_signed(s, &cfg(&careful.0), &recovery, &mut entropy())), Ok((3, 1)));
+    assert_eq!(key_of(&careful), key_of(&owner));
+
+    // A device with a session damages the record: the key alone stops and says so, and does not fall back.
+    // The ROSTER line is the second way.
+    let mut damaged = theirs.clone();
+    damaged[50] ^= 1;
+    honest.run(|s| overwrite(s, &cfg(&owner.0), ANCHORS, &damaged)).unwrap();
+    let late = fresh("k-late");
+    let e = honest.run(|s| recover_signed(s, &cfg(&late.0), &recovery, &mut entropy())).unwrap_err();
+    assert!(e.contains("holds no record signed by this recovery key") && e.contains("recover --roster"), "{e}");
+    assert!(untouched(&late));
+    assert_eq!(honest.run(|s| recover_checked(s, &cfg(&late.0), &recovery, &head, &mut entropy())), Ok((4, 1)));
+
+    // The repair for a lost record is a new recovery key: it signs a record of its own, and the old key's
+    // is gone with it.
+    let (newer, _) = honest.run(|s| new_recovery(s, &cfg(&owner.0), &mut entropy())).unwrap();
+    let records = honest.run(|s| record(s, &cfg(&owner.0), ANCHORS)).unwrap().unwrap();
+    assert_eq!(records.len(), ANCHOR);
+    let last = fresh("k-last");
+    assert!(honest.run(|s| recover_signed(s, &cfg(&last.0), &recovery, &mut entropy())).is_err());
+    assert!(untouched(&last));
+    assert_eq!(honest.run(|s| recover_signed(s, &cfg(&last.0), &newer, &mut entropy())), Ok((5, 2)));
+}
+
 /// Tests run side by side and share the temporary folder: two that name a folder alike write into each
 /// other's state. (`j-third` was used by two tests from #3020 to #3025 and failed one of them in CI.)
 #[test]

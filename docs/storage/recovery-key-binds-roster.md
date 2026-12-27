@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # One thing on paper: the recovery key vouches for the member list (proposed 2026-12-27)
 
-Status: **a proposal. Nothing in it is built.** It asks the operator for three decisions. It needs no work
-in the kernel and no change to the format on the disk; it is the Conductor's to build in `hsp-client` and
-the reference shell `hsp-sync`.
+Status: **approved by the operator on 2026-12-27, all three decisions, and built the same day** in
+`hsp-client` and the reference shell `hsp-sync` ("As built", at the end). Tested on the build host in
+loopback only; not audited. It needed no work in the kernel and no change to the format on the disk.
 
 ## The decisions asked for
 
@@ -94,3 +94,23 @@ In that moment it also signs, with the recovery key, one record:
   the made-up roster of 2026-12-27 as the first case.
 - `key-management.md` section 5a and `security-validation.md` section 3.
 - No kernel work, no change to the format on the disk, no new command in the storage protocol.
+
+## As built (2026-12-27)
+
+- **The record:** `hsp_client::keys::anchor`, 172 bytes: `HPSA`, suite, format, namespace, 0, the node (32),
+  the roster's length (4), the hash of its last entry (32), the recovery key's signing half (32), then the
+  signature of all that. The table above says "the number of the entry"; as built it is the roster's length
+  after that entry, the form `Roster::passes` reads.
+- **Where it is kept:** one object of the shell's own (`hsp_sync::members::ANCHORS`), the newest recovery
+  key's record only. `new-recovery` replaces it, since the key before is a member no longer.
+- **`recover`** with no option is the key alone. It stops when the node holds no record this key signed and
+  names `recover --roster` as the second way. `recover --roster` uses the record too when there is one.
+  `--unchecked-roster` is unchanged, for a bench.
+- **`enrol` and `new-recovery`** show the key and say that `recover` asks for nothing else.
+- **Tests:** `hsp-client/tests/keys.rs` (`the_recovery_key_says_where_the_roster_stood`: every bit of the
+  record changed, another node, namespace, key and signer) and `hsp-sync/tests/sync.rs`
+  (`the_recovery_key_alone_refuses_a_roster_the_node_made_up_around_it`: the made-up roster with no record,
+  with a record the intruder signed, and with the owner's real record copied beside it; a damaged record;
+  the `ROSTER` line as the second way; a new recovery key).
+- **Not done:** a byte-level vector from the independent script (`hsp-vectors.py`); a review; a device.
+  A run of `enrol` that stops between the roster and the record leaves a key with no record.

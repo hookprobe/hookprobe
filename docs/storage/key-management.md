@@ -214,11 +214,31 @@ takes the made-up roster and the intruder's key. The owner's old files would not
 an owner may or may not read as an attack; what the device stores afterwards is sealed under a key the node
 holds. Since 2026-12-27 `enrol` shows the roster's head beside the recovery key, to be kept with it, and
 `recover --roster` takes the node's roster only if it passes through a head the owner kept. Any head ever
-shown does, however old: the chain only grows, also across `new-recovery`. `recover` without it stops;
-`--unchecked-roster` is the old behaviour. What is left: the owner now keeps two things, 55 and 66
-characters. One code that holds both, or a recovery key that signs the roster's first entry so that the key
-alone suffices, is a change to what the operator decided for the recovery key and to the roster's rules; it
-is listed for the review and not built.
+shown does, however old: the chain only grows, also across `new-recovery`. `--unchecked-roster` is the old
+behaviour.
+
+**The recovery key vouches for the roster itself (operator, 2026-12-27; `recovery-key-binds-roster.md`,
+all three decisions).** When a recovery key is made (`enrol`, `new-recovery`), the device signs with it,
+once, where the roster stands: the number of entries and the hash of the last, for this node and namespace
+(`hsp_client::keys::anchor`, the mark `HPSA`, 172 bytes). The record is stored at the node as an object of
+its own, which the node does not read. `recover` with the key alone reads the record the typed key signed
+and takes the node's roster only if it passes through that point; a roster made up around the key's public
+half does not, and a record the node or an intruder writes is not signed by the key. The owner keeps one
+thing, 55 characters. `enrol` no longer asks for the `ROSTER` line; `members` and `admit` still show it for
+`join`.
+- A node that holds no record this key signed, or a damaged one, is refused: `recover` says so and does
+  not fall back. `recover --roster` is the second way, for a household enrolled before this and for a lost
+  record; when the node holds a record as well, both must pass.
+- A lost record cannot be made again, because no device holds the recovery key's secret. `new-recovery`
+  makes a new key with a record of its own and removes the old record.
+- **Not covered:** a node that serves the roster as it was when the key was made and hides what came
+  after. The new device then misses later members and later revocations, and a device revoked since then
+  can sign new entries after the old point. A `ROSTER` line kept from a later day covers up to that day.
+- A run of `enrol` that stops between storing the roster and storing the record leaves a key without a
+  record; `new-recovery` is the repair.
+- Tested in loopback (`hsp-sync/tests/sync.rs`,
+  `the_recovery_key_alone_refuses_a_roster_the_node_made_up_around_it`) and bit by bit
+  (`hsp-client/tests/keys.rs`). No byte-level vector from the independent script yet. Not audited.
 
 **A revocation hidden from a device that was away (`hsp-sync`, 2026-12-27).** A device keeps the roster's
 length and head and refuses a chain that does not pass through them. A device that has not run since a

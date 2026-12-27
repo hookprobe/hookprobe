@@ -23,6 +23,8 @@ everyday devices are the control.
 | a machine on the WAN side of the CM5 | plays the internet: control server, upload target, malicious web site, all ours |
 
 - On each Apple device the private Wi-Fi address for this network is set to "Fixed". A rotating address would look like a new device.
+- **Added on the operator's offer (2026-12-27): a Withings smart scale.** It sends a little data after each weighing and is silent otherwise. Counted are its connections,
+  never a weight; the content is encrypted.
 - Other household devices stay on the existing network. The test network is a second one, so a fault does not take the home offline.
 - The M5, the Zero 2 and the Pi 4 share a segment of their own. While attacks run it reaches only the stand-in internet: not the everyday devices, not the household's other
   network, not the real internet. Weak applications run nowhere else.

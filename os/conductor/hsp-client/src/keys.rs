@@ -664,3 +664,52 @@ pub mod binding {
         Ok((signer, u64::from_be_bytes(core::array::from_fn(|i| b[40 + i]))))
     }
 }
+
+/// A recovery record's length.
+pub const ANCHOR: usize = 108 + 64;
+
+/// The recovery key says where the roster stood when the key was made, so that a device signed in later by
+/// the recovery key alone can tell the owner's roster from one a node made up around the key's public half
+/// (`docs/storage/recovery-key-binds-roster.md`). It is the one thing a recovery key signs besides the entry
+/// that adds a device: its secret is on no device once it has been shown, so a record cannot be made again.
+///
+/// **What it does not say:** anything that happened after that point. A node that serves the roster as it
+/// was then, and hides what came after, passes.
+pub mod anchor {
+    use super::*;
+
+    /// Sign where `roster` stands now. `recovery` is the key the roster's newest entry has just named.
+    ///
+    /// As bytes: `HPSA`, suite, format, namespace, 0, the node (32), the roster's length (4), the hash of its
+    /// last entry (32), the signer (32); then the signature of all that.
+    pub fn sign(roster: &Roster, recovery: &Keys) -> [u8; ANCHOR] {
+        let mut a = [0u8; ANCHOR];
+        a[..4].copy_from_slice(b"HPSA");
+        (a[4], a[5], a[6]) = (SUITE, FORMAT, roster.namespace);
+        a[8..40].copy_from_slice(&roster.node);
+        a[40..44].copy_from_slice(&roster.len.to_be_bytes());
+        a[44..76].copy_from_slice(&roster.head);
+        a[76..108].copy_from_slice(&recovery.public().sign);
+        let signature = recovery.sign(&a[..108]);
+        a[108..].copy_from_slice(&signature);
+        a
+    }
+
+    /// Read a record for this node and namespace that `recovery` signed: the roster's length and head it
+    /// names, for [`Roster::passes`]. One signed by another key is `Error::Signer`, whoever that key is.
+    pub fn read(node: &[u8; 32], namespace: u8, recovery: &[u8; 32], anchor: &[u8]) -> Result<(u32, [u8; 32]), Error> {
+        let a: &[u8; ANCHOR] = anchor.try_into().map_err(|_| Error::Unknown)?;
+        if &a[..4] != b"HPSA" || a[4] != SUITE || a[5] != FORMAT {
+            return Err(Error::Unknown);
+        }
+        if a[6] != namespace || a[7] != 0 || a[8..40] != node[..] {
+            return Err(Error::Chain);
+        }
+        let len = u32::from_be_bytes(core::array::from_fn(|i| a[40 + i]));
+        // An empty roster names no recovery key, so no record is about one.
+        if a[76..108] != recovery[..] || len == 0 || !signed(recovery, &a[..108], &a[108..]) {
+            return Err(Error::Signer);
+        }
+        Ok((len, core::array::from_fn(|i| a[44 + i])))
+    }
+}

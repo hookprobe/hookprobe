@@ -243,7 +243,8 @@ struct Transfer {
     base: u64,
     last: u64,
     /// Blocks its staged chunks hold, with a chunk whose upload is under way counted whole ([`Core::staged`]).
-    staged: u64,
+    /// 32 bits hold every object: at most 65,535 chunks of 1,024 blocks.
+    staged: u32,
     /// The commit's answer, kept for a client that sends it again: (object generation, root generation).
     done: Option<(u64, u64)>,
 }
@@ -423,9 +424,10 @@ const SEEN_WORDS: usize = SEEN_BITS / 64;
 pub struct Core<'c> {
     secret: [u8; 32],
     transfers: [Option<Transfer>; TRANSFERS],
-    /// The chunk each transfer is sending in parts, if it is (the transfer's id, the chunk's index, the upload).
-    /// It lives here only: a restart, or the transfer's place given to another, and the chunk begins again.
-    open: [Option<(u32, u16, Upload)>; TRANSFERS],
+    /// The chunk each transfer is sending in parts, if it is; the upload names its transfer and its chunk
+    /// ([`Upload::of`]). It lives here only: a restart, or the transfer's place given to another, and the
+    /// chunk begins again.
+    open: [Option<Upload>; TRANSFERS],
     /// How long a transfer may be idle ([`Core::set_idle`]).
     idle_after: u64,
     next: u32,
@@ -878,7 +880,7 @@ impl<'c> Core<'c> {
     /// blocks of a transfer that was dropped, which are free at the next reclaim, and a transfer whose commit
     /// is under way counts what it staged until the commit answers.
     pub fn staged(&self) -> (usize, u64) {
-        self.transfers.iter().flatten().filter(|t| t.done.is_none()).fold((0, 0), |(n, b), t| (n + 1, b + t.staged))
+        self.transfers.iter().flatten().filter(|t| t.done.is_none()).fold((0, 0), |(n, b), t| (n + 1, b + u64::from(t.staged)))
     }
 
     /// Transfers under way.
@@ -1102,7 +1104,7 @@ impl<'c> Core<'c> {
                     }
                     let end = part_at + blocks as u32;
                     if !matches!(work.stage, Stage::Upload(..)) {
-                        let held = self.open.get(i).and_then(|o| o.as_ref()).filter(|(id, x, up)| *id == t.id && *x == index && up.progress().1 == of).map(|(_, _, up)| up.clone());
+                        let held = self.open.get(i).and_then(|o| o.as_ref()).filter(|up| up.of() == (t.id, index) && up.progress().1 == of).cloned();
                         let done = held.as_ref().map_or(0, |up| up.progress().0);
                         let up = match held {
                             // The next part.
@@ -1162,7 +1164,7 @@ impl<'c> Core<'c> {
                     };
                     let Stage::Upload(up, _) = core::mem::replace(&mut work.stage, Stage::Start) else { return Err(refuse(code::BAD_MESSAGE)) };
                     if let Some(slot) = self.open.get_mut(i) {
-                        *slot = hash.is_none().then_some((t.id, index, up));
+                        *slot = hash.is_none().then_some(up);
                     }
                     self.touch(i, now);
                     return Ok(answer(out, head, 0, &mut |w| {
@@ -1435,7 +1437,7 @@ impl<'c> Core<'c> {
                     } else {
                         a.replaced = a.replaced.saturating_add(1);
                     }
-                    a.blocks = a.blocks.saturating_add(t.staged);
+                    a.blocks = a.blocks.saturating_add(u64::from(t.staged));
                 });
                 commit_answer(out, generation, root)
             }
@@ -2122,7 +2124,7 @@ impl<'c> Core<'c> {
             Ok((fs.used(ns)?, limit, was))
         })?;
         let Some(u) = used else { return Ok(()) };
-        let staged: u64 = self.transfers.iter().flatten().filter(|t| t.namespace == ns && t.done.is_none()).map(|t| t.staged).sum();
+        let staged: u64 = self.transfers.iter().flatten().filter(|t| t.namespace == ns && t.done.is_none()).map(|t| u64::from(t.staged)).sum();
         let after = u.live.saturating_add(u.held).saturating_add(staged).saturating_sub(u64::from(was)).saturating_add(add);
         if after > limit {
             return Err(Stop::Refuse(Refuse(code::QUOTA, Some(limit))));
@@ -2133,7 +2135,7 @@ impl<'c> Core<'c> {
     /// Chunk of transfer `i` staged, or begun: `was` blocks under its key before, `now` blocks after.
     fn restaged(&mut self, i: usize, was: u32, now: u32) {
         if let Some(Some(t)) = self.transfers.get_mut(i) {
-            t.staged = t.staged.saturating_sub(u64::from(was)).saturating_add(u64::from(now));
+            t.staged = t.staged.saturating_sub(was).saturating_add(now);
         }
     }
 

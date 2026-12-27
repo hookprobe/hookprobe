@@ -33,7 +33,7 @@
 //! key store.
 
 use super::{again, ask, hex, index_why, keys, newest_key, open_index, refresh, replace, save_index, save_keys, unhex32, Config, EPOCHS_MAX, ROOM};
-use hsp_client::keys::{binding, checkpoint, link, recovery_from_text, BINDING, CHECKPOINT, LINK};
+use hsp_client::keys::{anchor, binding, checkpoint, link, recovery_from_text, ANCHOR, BINDING, CHECKPOINT, LINK};
 use hsp_client::seal::Key;
 use std::collections::BTreeMap;
 use hsp_client::index::Index;
@@ -54,6 +54,9 @@ pub const KEYRING: u32 = u32::MAX - 2;
 pub const LINKS: u32 = u32::MAX - 3;
 /// What each member last signed that it saw, one checkpoint a member.
 pub const CHECKPOINTS: u32 = u32::MAX - 4;
+/// The recovery key's own record of where the roster stood when the key was made (`ANCHOR` bytes each;
+/// `docs/storage/recovery-key-binds-roster.md`). `recover` with the key alone reads it.
+pub const ANCHORS: u32 = u32::MAX - 5;
 /// The object that holds a device's own statement of the number the node knows it by (`BINDING` bytes):
 /// what `REMOVE_DEVICE` names when a member revokes it. One object a device, and the node lets a device
 /// write only its own, naming itself (`hsp_core::LINK_FIRST`).
@@ -572,6 +575,9 @@ pub fn enrol(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn Entr
     put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
     put(shell, cfg, &mut client, &mut index, ROSTER, &chain)?;
     save_known(cfg.state, &roster, &chain, &index)?;
+    // The recovery key's one signature, made while this device still holds it: where the roster stands.
+    // A run that stops before this leaves a key with no record; `new-recovery` makes a key that has one.
+    put(shell, cfg, &mut client, &mut index, ANCHORS, &anchor::sign(&roster, &recovery))?;
     bind_with(shell, cfg, &mut client, &mut index, &me)?;
     Ok(Enrolled { recovery: text, fingerprint: print(&fingerprint(&me.public())) })
 }
@@ -871,7 +877,11 @@ pub fn new_recovery(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut d
     let entry = Entry::sign(&roster, Kind::Recovery, &recovery.public(), &me);
     roster.take(&entry).map_err(|e| format!("the roster refuses it ({e:?}): this device is a member no longer"))?;
     chain.extend_from_slice(&entry);
+    // Signed before anything is stored, while the key is held; stored last. The record of the key before
+    // goes: that key is a member no longer.
+    let record = anchor::sign(&roster, &recovery);
     let next = begin_epoch(shell, cfg, &mut client, &mut index, &roster, &me, &chain, entropy)?;
+    put(shell, cfg, &mut client, &mut index, ANCHORS, &record)?;
     Ok((text, next))
 }
 
@@ -933,6 +943,16 @@ pub fn overwrite(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, object: u32, bytes
     put(shell, cfg, &mut client, &mut index, object, bytes)
 }
 
+/// For tests: the record `object` as the node holds it.
+#[doc(hidden)]
+pub fn record(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, object: u32) -> Result<Option<Vec<u8>>, String> {
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    refresh(shell, &mut client, &mut index)?;
+    get(shell, cfg, &mut client, &index, object)
+}
+
 /// Every device is lost: a new device (after `request`) is signed in by the recovery key the owner typed, and
 /// takes every epoch's key. Returns the devices on the roster and the epochs it holds.
 ///
@@ -941,15 +961,57 @@ pub fn overwrite(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, object: u32, bytes
 /// that names it, and wrap a key it knows to it. The new device would take that key and seal its files under
 /// it. [`recover_checked`] closes it and is what the shell's `recover` does unless told otherwise.
 pub fn recover(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
-    recover_with(shell, cfg, typed, None, entropy)
+    recover_with(shell, cfg, typed, None, Record::Unread, entropy)
+}
+
+/// [`recover`] with the recovery key and nothing else on paper: the node's roster must pass through the
+/// point the recovery key itself signed when it was made (`hsp_client::keys::anchor`). A roster the node
+/// made up around the key's public half does not pass, and nothing is taken or written. A node that holds
+/// no such record, or a damaged one, is refused too: the owner then uses [`recover_checked`] with a
+/// `ROSTER` line, and nothing falls back by itself.
+///
+/// **What it does not cover:** a node that serves the roster as it was when the key was made and hides
+/// what came after. A `ROSTER` line kept from a later day covers up to that day.
+pub fn recover_signed(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
+    recover_with(shell, cfg, typed, None, Record::Needed, entropy).map_err(not_signed)
 }
 
 /// [`recover`], and the node's roster must pass through `head`: a `ROSTER` line the owner kept with the
 /// recovery key (`enrol` shows the first; any later one from `admit` or `members` does as well, since the
-/// chain only grows). A roster the node made up does not pass, and nothing is taken or written.
+/// chain only grows). A roster the node made up does not pass, and nothing is taken or written. If the node
+/// also holds the recovery key's own record, the roster must pass through that point as well.
 pub fn recover_checked(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, head: &str, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
     let head = head_of(head)?;
-    recover_with(shell, cfg, typed, Some(head), entropy).map_err(not_shown)
+    recover_with(shell, cfg, typed, Some(head), Record::IfThere, entropy).map_err(not_shown)
+}
+
+/// What a recovery does with the recovery key's own record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Record {
+    /// Not read: the bench's way.
+    Unread,
+    /// Used if the node holds one this key signed: a household enrolled before the record has none.
+    IfThere,
+    /// Nothing is taken without it.
+    Needed,
+}
+
+const NOT_SIGNED: &str = "does not pass through the point the recovery key signed";
+
+fn not_signed(e: String) -> String {
+    if e.contains("does not pass through") {
+        format!("the node's roster {NOT_SIGNED}: the node serves another household's roster or one it made up. Nothing was taken from it")
+    } else {
+        e
+    }
+}
+
+/// The point the typed recovery key signed, from the records the node holds. `None`: the node holds no
+/// record this key signed, or none that is whole.
+fn signed_point(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, recovery: &Keys) -> Result<Option<(u32, [u8; 32])>, String> {
+    let records = get(shell, cfg, client, index, ANCHORS)?.unwrap_or_default();
+    let key = recovery.public().sign;
+    Ok(records.chunks(ANCHOR).find_map(|r| anchor::read(&cfg.node, cfg.namespace, &key, r).ok()))
 }
 
 /// A `ROSTER` line as the person carried it: the number of entries, a dash, the hash of the last.
@@ -960,14 +1022,14 @@ fn head_of(text: &str) -> Result<(u32, [u8; 32]), String> {
 
 /// What a roster that does not pass through the carried head is called.
 fn not_shown(e: String) -> String {
-    if e.contains("does not pass through") {
+    if e.contains("does not pass through") && !e.contains(NOT_SIGNED) {
         "the node's roster is not the one the enrolled device showed: it does not pass through that head. The node serves another household's roster, an older one, or one it made up. Nothing was taken from it".to_string()
     } else {
         e
     }
 }
 
-fn recover_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, shown: Option<(u32, [u8; 32])>, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
+fn recover_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, shown: Option<(u32, [u8; 32])>, record: Record, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
     let me = device(cfg.state)?;
     if cfg.state.join("key").exists() {
         return Err("this state holds a namespace key already".into());
@@ -980,6 +1042,16 @@ fn recover_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, shown:
     let mut client = Client::new(cfg.namespace);
     refresh(shell, &mut client, &mut index)?;
     let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster for this namespace")?;
+    let signed = match record {
+        Record::Unread => None,
+        Record::IfThere | Record::Needed => signed_point(shell, cfg, &mut client, &index, &recovery)?,
+    };
+    if record == Record::Needed && signed.is_none() {
+        return Err("the node holds no record signed by this recovery key: the household was enrolled before such records, or the record was removed or damaged. Run `recover --roster` with a ROSTER line kept with the key. Nothing was taken".into());
+    }
+    if let Some(point) = signed {
+        roster_of(cfg, &chain, Some(point)).map_err(not_signed)?;
+    }
     let mut roster = roster_of(cfg, &chain, shown.or(known(cfg.state)))?;
     if !roster.member(&recovery.public().sign) {
         return Err("the roster does not name this recovery key: it was replaced, or it is another namespace's".into());
