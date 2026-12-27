@@ -51,6 +51,7 @@ Read from the source on `origin/main`.
 | SSHole | none | cannot be told from a sign-in; the remedy is the update |
 | Program download over plain HTTP | rule requested (doc 110) | waiting |
 | Mirai-like control | rule approved (doc 113) | being built by HomePods |
+| A device that relays strangers' traffic | none: rules 133 and 150 count only places that do not answer | **gap** (§5, 10) |
 | Regular call-home | rule 116, spacing within 15% | irregular ones are missed by design |
 | Upload | rule 118: 50 MB a minute, or 100 MB in 15 minutes; IPv4 only | small thefts and IPv6 are missed |
 | Known bad names, addresses and programs | signed lists, rules 125 and 302 | as good as the lists |
@@ -118,6 +119,7 @@ Order by use for the owner and by effort. All are "see and tell", none blocks un
 | 7 | Small thefts: a device that sends unusually much to a place it never used | a fixed limit cannot separate this from a photo backup | measured in [doc 122](122_UPLOADS_TO_NEW_PLACES.md): 1 MB or more to a new name is rare on smart-home devices (2 alerts in 1,053 device-days); no rule yet, computers and phones open | Neuro, then HomePods |
 | 8 | Check that a station claiming the router's **own** address raises rule 127 on the real device | the rule compares with an earlier claim, and we did not find where the router's own address is entered | open question | HomePods |
 | 9 | Report a smart-home device that asks for 20 different names that do not exist | malware that invents names; missed in our lab | [doc 123](123_MANY_NAMES_THAT_DO_NOT_EXIST.md): 0 alerts in 584 device-days; computers and phones open | HomePods, with the operator's yes |
+| 10 | Report a smart-home device that talks to 48 different places in a day | a TV box or app that rents out the line (Kimwolf); rules 133 and 150 skip places that answer | [doc 124](124_DEVICE_THAT_TALKS_TO_MANY_PLACES.md): 0 alerts in 770 device-days; no smart TV and no real relay measured | HomePods, with the operator's yes |
 
 For the owner today: use WPA3, not the mixed mode, where all devices allow it (`security=wpa3` exists). Update every OpenSSH on
 Alpine, OpenWrt or Buildroot to a fixed package.
