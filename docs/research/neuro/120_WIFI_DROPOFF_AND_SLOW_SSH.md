@@ -7,8 +7,9 @@
 
 ## 1. Answer
 
-1. In 68.7 watched days of a home full of smart devices, we found **no** case where three or more devices went silent
-   while others clearly kept working. A report for that case looks quiet enough to build and try.
+1. In 68.7 watched days of a home full of smart devices, we found **one** case where three or more devices went silent
+   while others clearly kept working. It looks like a missing day in the recording; there was no other. A report for that
+   case looks quiet enough to try, after the counter in point 3.
 2. **All** devices going silent together did happen: five times, four of them for 6 to 15 minutes. This is what jamming
    would look like too, so heqk must first rule out its own restart and must state only the fact.
 3. A recording cannot show a forced disconnection, because the devices are back within seconds. heqk sees every leave, but
@@ -42,8 +43,10 @@ There were 948 drops in all, nearly all of a single device. Up to 14 devices cou
 | 1 | 9.5 hours, every device | network or recorder off |
 | 4 | one day or whole days, almost to the minute, starting at the same time of day | days missing from the recording, not devices leaving |
 
-Two of the nine did not include every watched device. Both are in the last row. In one, 4 of the other devices were
-still sending; in the other, no device was.
+Two of the nine did not include every watched device. Both are in the last row. In one (13 November 2016, 12:59 UTC), 5
+of 10 devices were silent for a day while 4 of the other 5 kept sending; in the other, 9 of 10 were silent and the tenth
+was not sending either. That these are missing days is our reading, not a fact in the data. **Both would have set off the
+report proposed in §3**, and so would the other seven, unless the router knew that it had restarted its own radio.
 
 **Limits:**
 - Silence is only a stand-in for leaving. Some of these devices were on a cable.
