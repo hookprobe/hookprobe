@@ -36,6 +36,17 @@ the time. It demodulates nothing and never looks at what a transmission carries.
   first rule measures and says nothing about.
 - **Plans.** The caller may supply lists of channel centres. A steady emitter on one is
   labelled with the plan and channel. A label raises no confidence.
+- **Spans measured somewhere else.** `Follower` takes spans one at a time, each with the
+  start and length of the window it was measured over, and applies the same two rules. It
+  is for a node whose sensor unit has the spectra: the unit runs the `Detector` and sends
+  each span it reports, with its time on air, its count of starts and its period; the
+  node follows the spans and rules on them with its own thresholds. Detector and follower
+  call one implementation of the rules, so they cannot come to differ. A span continues
+  the one nearest in centre, within the tolerances, whose window ended where this one's
+  began, to within a frame. A window nothing was handed over for is a window nothing is
+  known of: the count of windows in a row starts again. A span of a window more than a
+  frame before the newest is reported as late and changes nothing. `sensor-detect` is the
+  caller.
 
 **It says "an emitter stays on air here", nothing more.** Declared false positives: every
 transmitter that sends continuously or nearly so in the band watched (a broadcast, a
@@ -55,6 +66,31 @@ here.
 only in GPL-3.0 projects (looked up 2026-12-24). Frequencies are facts, not code, but
 whether to copy such a table into this repository is the owner's decision, so none is
 here; a deployment can supply one as a `Plan`.
+
+**The narrow set-up.** `Config::new` states its widths in megahertz: a span under 1 MHz
+is ignored. Below 1 GHz the emitters of interest are tens of kilohertz wide, so
+`Config::narrow` states the same things in bins: a span from one bin wide up to 1 MHz, a
+gap of two bins bridged, a span followed while its centre moves by at most two bins and
+its width by at most four. `tests/narrow_band.rs` runs it on made-up spectra of the
+863 to 870 MHz band, 560 bins of 12.5 kHz (backlog U-2, the part a host can do):
+
+| Made-up emitter | Result |
+|---|---|
+| A carrier 25 kHz wide held on 868.65 MHz | One span a window; `steady-emitter` fires from the third measured window. `band-plan` names the place: the alarm slice 868.6 to 868.7 MHz |
+| The same carrier, wide set-up | No span, nothing fires |
+| A sensor sending 20 ms every 2 s | No span: its mean over a window is under the threshold |
+| A device on air about two fifths of the time, at no fixed period | A span each window, 20 to 65 % on air; neither rule fires |
+| Two carriers three bins apart; two bins apart | Two spans; one span |
+| A carrier moving two bins a window; three | Followed; a new span each window |
+| A span 1.25 MHz wide; 987.5 kHz wide | Reported and not ruled on; ruled on |
+
+These are the set-up's arithmetic and nothing else. The thresholds were chosen on these
+spectra by hand. Whether a held channel stands out from a band's ordinary traffic on a
+real receiver, and at what false-alarm rate, is what the first recordings are for. The
+band's name is a label: a carrier in an alarm slice is not an alarm and not an attack on
+one, and a firing there is worded as every other firing is. Not built: the time on air of
+a slice over a long stretch, set beside the plan's duty-cycle limit. A span's time on air
+is kept in whole per cent of a window, and a limit of 0.1 % is under that.
 
 **Limits.**
 
@@ -76,6 +112,10 @@ here; a deployment can supply one as a `Plan`.
   than two frames, an on time shorter than two frames, or a period so long that fewer than
   eight starts fall in a window (50 ms with the default window). Of more than 49 starts in
   a window, the first 48 intervals are judged. A period is good to one frame.
+- The follower believes what it is handed. It cannot tell a span that was not there from
+  one whose record was lost, and it has no floor of its own: a gain step on the unit,
+  which restarts the detector's count, is seen by the follower only as whatever the
+  unit's spans then say.
 - `first_bin_hz` is the centre of bin 0, as in `burst-extract` and `iq-spectrum`.
 - Not called by the kernel.
 

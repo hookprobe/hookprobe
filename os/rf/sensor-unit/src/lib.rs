@@ -253,6 +253,7 @@ enum HeldDetail {
     Burst { offset_us: u32, duration_us: u32 },
     Message { protocol: u8, len: u8, bytes: [u8; MAX_MESSAGE] },
     Floor { covered_pm: u16 },
+    Span { above_floor_cdb: u16, on_air_pm: Option<u16>, clipped: bool, starts: u16, period_us: Option<u32> },
 }
 
 /// An observation with its own copy of what it carries, and the time it was made.
@@ -294,6 +295,7 @@ impl Held {
             // The unit makes the lists. It is given one burst at a time.
             Detail::Bursts(_) => return None,
             Detail::Floor { covered_pm } => HeldDetail::Floor { covered_pm },
+            Detail::Span { above_floor_cdb, on_air_pm, clipped, starts, period_us } => HeldDetail::Span { above_floor_cdb, on_air_pm, clipped, starts, period_us },
         };
         Some(Held {
             time,
@@ -322,6 +324,9 @@ impl Held {
                 HeldDetail::Burst { offset_us, duration_us } => Detail::Burst { offset_us: *offset_us, duration_us: *duration_us },
                 HeldDetail::Message { protocol, len, bytes } => Detail::Message { protocol: *protocol, bytes: &bytes[..*len as usize] },
                 HeldDetail::Floor { covered_pm } => Detail::Floor { covered_pm: *covered_pm },
+                HeldDetail::Span { above_floor_cdb, on_air_pm, clipped, starts, period_us } => {
+                    Detail::Span { above_floor_cdb: *above_floor_cdb, on_air_pm: *on_air_pm, clipped: *clipped, starts: *starts, period_us: *period_us }
+                }
             },
         }
     }

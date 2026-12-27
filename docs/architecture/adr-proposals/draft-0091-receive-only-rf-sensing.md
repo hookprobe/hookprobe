@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0091 (draft) — Receive-only RF sensing, network-attached first
 
-**Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decisions DEC-03 and DEC-04).**
+**Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decisions DEC-03 and DEC-04;
+D4a added 2026-12-27 on the operator's decision of that day).**
 In force only when the operator merges an ADR carrying it.
 **Deciders:** operator; os-architect; security; counsel for D1 and D6.
 **Relates to:** ADR 0042 (retired: the CM5 radio cannot monitor), ADR 0064 (hardware program), ADR 0073 (ARI),
@@ -41,6 +42,41 @@ recovery behaviour and physical hardware validation:
 [`../../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md`](../../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md).
 The last of these does not exist yet.
 
+### D4a · heqk itself is to be tried on the unit's processor **[operator's decision 2026-12-27]**
+D4 permits bare-metal firmware; it does not require it. The operator decided on 2026-12-27 that running heqk
+natively on the unit's own application processor is not in conflict with D4 and is to be tried, on a receiver
+board that has processor cores beside its programmable logic, in the same effort as the kernel's port to a
+second Arm processor family. If the trial succeeds the unit is one more heqk platform and not a second firmware
+base, and ADR 0047 D1 needs no exception for it.
+
+What the trial does not change: D1 (receive-only), D3 (an Ethernet unit; the appliance's heqk gains an EL0
+ingest service and no bus or DMA driver), D5 (the unit emits observations only), D6 and D7. The telemetry and
+command layouts, the admission rules and the update rules of `os/rf` are the same whichever software the unit
+runs.
+
+What the trial has to settle, stated as facts and not decided here:
+
+- **Architecture.** heqk has two architecture crates, 64-bit Arm and x86-64. The low-cost boards of this kind
+  carry two 32-bit Arm cores, which would be a third architecture in `os/kernel`: boot, exception entry, the
+  memory-management unit and the interrupt controller. The larger family of the same maker carries 64-bit Arm
+  cores, which the existing architecture crate targets. Which board is tried is the operator's choice.
+- **A driver on the unit.** On the unit, the samples reach the processor from the programmable logic by a
+  bus and a memory-transfer device. D3's "no bus or DMA driver" is about the appliance. Under heqk on the unit
+  that device needs a driver and a capability, and it is the part of the unit that touches sender-controlled
+  input first.
+- **The limits of D4.** Whether the eight functions and "not a policy authority, not an application runtime"
+  bind a unit that runs heqk as they bind bare-metal firmware. This draft assumes they do until the operator
+  says otherwise: a unit is still a sensor, whatever it runs.
+- **Boot trust.** The board's boot ROM and first-stage loader, the loading of the bitstream, and how heqk's
+  signed boot chain meets them. No fuse is programmed and no key is chosen in a trial.
+- **What exists.** Every `os/rf` crate a unit would carry (`sensor-unit`, `sensor-command`, `sensor-update`,
+  `iq-spectrum`, `burst-extract`, `steady-detector` and what they depend on) builds for the bare 32-bit Arm
+  target `armv7a-none-eabi`. That is a build check on a development machine and nothing more. No part of the
+  kernel has been built for that target.
+
+Until the trial reports, bare-metal firmware under D4 stays the other path, and backlog items B-2 and B-3 are
+written so that their results hold for either.
+
 ### D5 · The unit emits observations only **[vision]**
 Detections, hypotheses, assessments and alerts are made on the heqk node, under the rules of amendment A3. The FPGA does fixed-rate work; policy, identity,
 correlation and signing authority stay in software.
@@ -63,3 +99,5 @@ measured on hardware (extends ADR 0064 D7).
 2. Does a transceiver chip with its transmit side unconnected satisfy D1? (Counsel.)
 3. Which key signs unit firmware and bitstreams?
 4. Which processor runs the firmware, and whether it can verify SLH-DSA signatures in acceptable time.
+5. For D4a: which board is tried (32-bit or 64-bit cores); who writes the architecture work in `os/kernel`;
+   whether D4's limits bind a unit that runs heqk; and what result ends the trial either way.

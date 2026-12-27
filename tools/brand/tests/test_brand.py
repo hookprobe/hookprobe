@@ -272,6 +272,42 @@ class Briefs(unittest.TestCase):
         self.assertEqual(len(colours), len([p for p in build.themed_paths(t, "dark") if t.type_of(p) == "color"]))
         self.assertTrue(all(set(c["values"]) == {"dark", "light"} and re.fullmatch(r"#[0-9A-F]{6}([0-9A-F]{2})?", c["values"]["dark"]) for c in colours))
 
+    def test_design_library_has_a_component_for_every_recipe_and_only_names_what_it_makes(self):
+        t = tk.Tokens(TREE)
+        steps = json.loads(build.gen_figcraft_library(t))
+        by = lambda command: [s["params"] for s in steps if s["command"] == command]      # noqa: E731
+        variables, styles = {p["name"] for p in by("variable.create")}, {p["name"] for p in by("style.create")}
+        frames = [p for p in by("frame.create")]
+        self.assertEqual([p["name"] for p in frames][:len(build.recipes(t))], list(build.recipes(t)))
+        used = set(re.findall(r'"\$var": "([^"]+)"', json.dumps(steps))) | {p["variable"] for p in by("variable.bind")}
+        self.assertEqual(used - variables, set())
+        self.assertEqual({p["style"] for p in by("style.apply")} - styles, set())
+        self.assertNotIn("#", json.dumps([s for s in steps if s["command"] != "variable.create"]))      # no colour outside a variable
+        self.assertEqual(len(by("instance.create")), len(build.recipes(t)) * len(build.THEMES))
+
+    def test_design_library_numbers_layers_the_way_the_tool_does(self):
+        """Layers are numbered from 2 in the order they are made. Instances come last, so nothing counts on their numbers."""
+        steps, made, kinds = json.loads(build.gen_figcraft_library(tk.Tokens(TREE))), 2, {}
+        for s in steps:
+            c, p = s["command"], s["params"]
+            for ref in [p.get("parent"), p.get("component")] + list(p.get("ids", [])):
+                self.assertIn(ref, list(kinds) + [None], (c, p))
+            if c == "text.create":
+                self.assertEqual(kinds[p["parent"]], "frame.create")
+            self.assertFalse(c in ("frame.create", "text.create") and "instance.create" in kinds.values())
+            if c in ("frame.create", "text.create"):
+                kinds[made] = c
+                made += 1
+            elif c == "instance.create":
+                kinds[-len(kinds)] = c
+
+    def test_a_state_recipe_takes_the_values_of_the_recipe_it_is_a_state_of(self):
+        r = build.recipes(tk.Tokens(TREE))
+        self.assertEqual(r["button-primary-hover"][1], "button-primary")
+        self.assertEqual(r["button-primary-hover"][0]["rounded"], r["button-primary"][0]["rounded"])
+        self.assertNotEqual(r["button-primary-hover"][0]["backgroundColor"], r["button-primary"][0]["backgroundColor"])
+        self.assertIsNone(r["button-primary"][1])
+
 
 class Themes(unittest.TestCase):
     def test_a_role_missing_from_one_theme_is_reported(self):

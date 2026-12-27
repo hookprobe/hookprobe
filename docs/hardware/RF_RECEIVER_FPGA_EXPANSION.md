@@ -35,6 +35,12 @@ R0 is detailed in the assessment (section 5). The rest of this document is about
 The owner chose the Ethernet unit on 2026-12-24, and chose bare-metal firmware (not heqk) for the unit's own
 processor in the first prototype. Both are recorded in ADR draft 0091 for ratification.
 
+On 2026-12-27 the owner decided that heqk itself is also to be tried on the unit's processor, on a board with
+processor cores beside its logic (ADR draft 0091 D4a, backlog B-4). The Ethernet boundary, the receive-only
+rule and everything in section 3 below hold either way; what changes if the trial succeeds is that the unit is
+one more heqk platform and not a second firmware base. Section 5.1's figures were measured for the bare-metal
+path and say nothing about heqk on such a board.
+
 ## 3. Definition of the Ethernet-attached unit
 
 | Topic | Definition | Status |

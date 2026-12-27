@@ -41,7 +41,7 @@ and Canva connectors, neither connected and neither used.
 | Read design variables | FigCraft `info` | Yes: counts tested (118) | Values not read back in this test | Compare with `tokens.json` |
 | Read components | FigCraft | Not tested | No component file exists yet | Later |
 | Export assets | FigCraft `convert` to SVG and PNG | Yes: tested | Not on CI runners | Preview pictures; not a gate |
-| Create or update design files | FigCraft `run` with a script | Yes: tested | One direction | `brand/dist/figcraft-variables.json` |
+| Create or update design files | FigCraft `run` with a script | Yes: tested | One direction | `brand/dist/figcraft-variables.json`, `brand/dist/figcraft-library.json` |
 | Read design documentation | `DESIGN.md`, `brand/` | Yes | None | The agent's first read |
 | Access GitHub | `gh`, the factory workflows | Yes | Protected paths need a person | Unchanged |
 | Inspect the website | A browser | Read only | No source access | Findings 17 to 19 in `brand/06-audit-and-benchmark.md` |
