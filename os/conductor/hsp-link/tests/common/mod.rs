@@ -92,6 +92,8 @@ pub struct Node {
     pub closes: usize,
     /// What the enrolled device may do to the whole volume: nothing unless a test sets it.
     pub volume: Volume,
+    /// Seconds the storage core's clock is ahead of the link's: a test lets time pass for the core alone.
+    pub ahead: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub fn node() -> Node {
@@ -120,6 +122,7 @@ pub fn node() -> Node {
         closes: 0,
         pending: false,
         volume: Volume::default(),
+        ahead: Default::default(),
     }
 }
 
@@ -320,7 +323,7 @@ impl Node {
             let (answer, data_out) = s.answer.split_at_mut(MSG_MAX);
             let (msg, data) = s.request[..total].split_at(message);
             s.commands += 1;
-            let r = self.core.handle(&mut self.fs, &Who(1, self.volume), now as u64 / 1000, msg, data, answer, data_out).expect("a direct engine never waits");
+            let r = self.core.handle(&mut self.fs, &Who(1, self.volume), now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed), msg, data, answer, data_out).expect("a direct engine never waits");
             s.answer.copy_within(MSG_MAX..MSG_MAX + r.data, r.len);
             s.server.answer(r.len, r.len + r.data).unwrap();
         }

@@ -99,10 +99,15 @@ an independent review.
 - **The quota is built and is not yet in force on a device.** Each namespace's blocks are counted on disk,
   with what snapshots hold of it, and a namespace past the limit its owner set is refused
   (`namespace-quota.md`, "As built"; ADR 0079 amendment 2). Three things are still true:
-  - there is no limit until the owner sets one, and no owner command sets one yet outside the tests;
+  - there is no limit until the owner sets one (`hsp-sync limit`, 2026-12-27);
   - the kernel's storage service does not yet give the engine the memory for the numbers, and without it a
     volume is not counted and nothing is refused;
   - a limit bounds one namespace. The limits of all namespaces can add up to more than the volume.
+- **The owner can change the node's snapshot schedule** (2026-12-27; `snapshot-schedule.md`, "As built").
+  - A stolen device with the owner's right can weaken it to the floor: one snapshot a week, two kept, each
+    locked 14 days. It cannot turn it off or shorten a lock that exists. Every other device's `check` says
+    once that the schedule was set.
+  - What the node answers as its schedule is its word; `snapshots` lists what is there.
 - No physical power-cut qualification of any drive.
 - No reproducible build or independent review yet.
 

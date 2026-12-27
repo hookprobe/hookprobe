@@ -50,6 +50,7 @@ pub mod msg {
     pub const VERIFY_OBJECT: u64 = 0x32;
     pub const GET_STORAGE_STATUS: u64 = 0x40;
     pub const SET_QUOTA: u64 = 0x41;
+    pub const SET_SCHEDULE: u64 = 0x42;
     pub const CREATE_SNAPSHOT: u64 = 0x50;
     pub const RESTORE_SNAPSHOT: u64 = 0x51;
     pub const LIST_SNAPSHOTS: u64 = 0x52;
@@ -74,6 +75,8 @@ pub mod code {
     /// deleted or replaced. The detail is the limit, in blocks. Deleting frees room only once no snapshot holds
     /// what was deleted.
     pub const QUOTA: u64 = 21;
+    /// A snapshot schedule the node does not take; the detail is the least lock, in seconds, for that period.
+    pub const BAD_SCHEDULE: u64 = 22;
 }
 
 /// What went wrong.
@@ -209,6 +212,22 @@ impl Client {
     pub fn storage_status(&mut self, out: &mut [u8]) -> Result<(usize, u64), Error> {
         let request = self.number();
         Ok((self.write(out, msg::GET_STORAGE_STATUS, request, &mut |w| w.map(0))?, request))
+    }
+
+    /// Write `SET_SCHEDULE`: the node takes a snapshot of the volume every `every` seconds, keeps `keep` of them
+    /// and locks each for `lock` seconds. The node takes it from the owner only, and only within its ranges and
+    /// above its floor (a lock of at least one period and seven days; never off). Locks that exist are not
+    /// changed. The length, and the request's number for [`schedule_set`].
+    pub fn set_schedule(&mut self, out: &mut [u8], every: u64, keep: u64, lock: u64) -> Result<(usize, u64), Error> {
+        let request = self.number();
+        let n = self.write(out, msg::SET_SCHEDULE, request, &mut |w| {
+            w.map(3);
+            for (k, v) in [(0, every), (1, keep), (2, lock)] {
+                w.uint(k);
+                w.uint(v);
+            }
+        })?;
+        Ok((n, request))
     }
 
     /// Write `SET_QUOTA`: this client's namespace may hold `blocks` blocks of [`BLOCK`] bytes (0: no limit),
@@ -420,6 +439,25 @@ pub fn quota_set(answer: &[u8], request: u64) -> Result<u64, Error> {
     accepted(answer, request)?.uint(0).ok_or(Error::Answer)
 }
 
+/// The answer to `SET_SCHEDULE`: the root generation that holds the schedule.
+pub fn schedule_set(answer: &[u8], request: u64) -> Result<u64, Error> {
+    accepted(answer, request)?.uint(0).ok_or(Error::Answer)
+}
+
+/// The node's snapshot schedule, as its status answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Schedule {
+    /// A snapshot every `every` seconds, `keep` kept, each locked for `lock` seconds.
+    pub every: u64,
+    pub keep: u64,
+    pub lock: u64,
+    /// When the owner set it (wall-clock seconds) and how many times it has been set; `None`: the owner never
+    /// set one, and this is the node's own. A count that has grown is a change, from whichever device.
+    pub set: Option<(u64, u64)>,
+    /// The last period went without a snapshot: every number of the node's was held by a locked one.
+    pub skipped: bool,
+}
+
 /// A page of the volume's snapshots, in the order of their numbers. Iterate it for the snapshots.
 pub struct SnapshotPage<'a> {
     entries: Reader<'a>,
@@ -568,6 +606,8 @@ pub struct Status {
     pub mine: Option<(u64, u64)>,
     /// The namespace's limit in blocks (0: none), for the two numbers of `mine` and its unfinished uploads together.
     pub limit: u64,
+    /// The node's own snapshots; `None`: it takes none, or it is a node from before it said.
+    pub schedule: Option<Schedule>,
 }
 
 /// Read the answer to [`Client::storage_status`].
@@ -576,7 +616,11 @@ pub fn status(answer: &[u8], request: u64) -> Result<Status, Error> {
     let (Some(root_generation), Some(blocks), Some(used), Some(secondary)) = (a.uint(0), a.uint(1), a.uint(2), a.uint(3)) else { return Err(Error::Answer) };
     // A node from before the quota answers none of these three.
     let mine = a.uint(4).zip(a.uint(5));
-    Ok(Status { root_generation, blocks, used, secondary, mine, limit: a.uint(6).unwrap_or(0) })
+    let schedule = match (a.uint(7), a.uint(8), a.uint(9)) {
+        (Some(every), Some(keep), Some(lock)) => Some(Schedule { every, keep, lock, set: a.uint(10).zip(a.uint(11)), skipped: a.uint(12) == Some(1) }),
+        _ => None,
+    };
+    Ok(Status { root_generation, blocks, used, secondary, mine, limit: a.uint(6).unwrap_or(0), schedule })
 }
 
 /// One object of a list page.

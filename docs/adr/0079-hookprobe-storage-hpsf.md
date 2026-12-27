@@ -80,3 +80,16 @@ As built, the numbers are in the root block and the limits in one record; the re
 not counted are in that document, section "As built". Enforcement on a device needs the storage service to
 give the engine the memory for the numbers.
 
+## Amendment 3: the owner sets the snapshot schedule (operator, 2026-12-27)
+
+Approved from `docs/storage/snapshot-schedule.md` (#2979), all four questions:
+
+- **The schedule is one stored record** (`HPSFSCH1`) under a reserved raw key. No new root version: a volume
+  without the record runs the node's own schedule, and an older engine does not see the record.
+- **Ranges:** a period of 6 hours to 7 days, 2 to 31 snapshots kept, each locked for at most 30 days.
+- **A floor the command cannot go below:** the schedule cannot be turned off, and a lock is at least one
+  period and 7 days.
+- **Only a device with the owner's right sets it; every device reads it.**
+
+Not approved, and not built: going below the floor or turning the schedule off, an hourly tier, and the page
+in Mission Control. As built: that document, section "As built".

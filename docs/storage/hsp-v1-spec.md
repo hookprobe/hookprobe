@@ -295,8 +295,9 @@ detail is a generation or an index, never a secret.
 | 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional). A part: also 2 the block it starts at, 3 blocks at most (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data. A part: also 3 the chunk's length in blocks, 4 the block the part starts at, and the part as bulk data |
 | 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
 | 0x32 | `VERIFY_OBJECT` | 0 object, 1 first chunk (default 0) | 0 generation, 1 next chunk or null (done), 2 damaged chunk or null |
-| 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent); of the envelope's namespace: 4 blocks live, 5 blocks only snapshots hold (both absent when the volume is not counted), 6 limit in blocks (0: none) |
+| 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent); of the envelope's namespace: 4 blocks live, 5 blocks only snapshots hold (both absent when the volume is not counted), 6 limit in blocks (0: none); the node's own snapshots, absent when it takes none: 7 period in seconds, 8 kept, 9 locked for (seconds), 10 when the owner set it and 11 how many times (both absent if the owner set none), 12 = 1 when the last period went without a snapshot |
 | 0x41 | `SET_QUOTA` | 0 limit in blocks (0: none) | 0 root generation, 1 limit. The owner only; the limit of the envelope's namespace (`namespace-quota.md`) |
+| 0x42 | `SET_SCHEDULE` | 0 period in seconds, 1 kept, 2 locked for (seconds) | 0 root generation. The owner only; the node's own snapshots (`snapshot-schedule.md`, "As built"). `BAD_SCHEDULE` (22) outside the ranges or below the floor, with the least lock for that period as detail |
 | 0x50 | `CREATE_SNAPSHOT` | 0 number (0 to 63), 1 locked until (seconds; 0 none), 2 label (encrypted) | 0 number, 1 generation it names, 2 root generation |
 | 0x51 | `RESTORE_SNAPSHOT` | 0 number | 0 root generation |
 | 0x52 | `LIST_SNAPSHOTS` | 0 cursor | 0 `[[number, generation, locked until, label]…]` (at most 8), 1 next cursor or null |
@@ -369,7 +370,12 @@ detail is a generation or an index, never a secret.
     and reclaims once. That reclaim is the day's walk (`snapshot-aware-reclaim.md`, option 0).
   - Scheduled snapshots use numbers 32 to 63. A device cannot create a snapshot there (`DENIED`), so it cannot
     stand in the schedule's way; devices use 0 to 31.
-  - A scheduled snapshot's label is `hp-sched` and the period number. It is not encrypted: the node wrote it.
+  - A scheduled snapshot's label is `hp-schd2` and the time it was taken (`hp-sched` and the day number
+    before 2026-12-27, still read). It is not encrypted: the node wrote it.
+  - **The owner may set another schedule** (`SET_SCHEDULE`, 2026-12-27): a period of 6 hours to 7 days, 2 to
+    31 kept, each locked for at least the period and 7 days and at most 30 days. It cannot be turned off.
+    It is a record on the volume, read at the node's start, and goes before the service's schedule.
+    Snapshots already taken keep their locks. The reclaim walk stays at once in 24 hours.
   - **Two clocks.** A lock is a date, so locks and the schedule run on the wall clock (seconds since 1970), which
     the service gives the core only once the node's time is set from the network (`Core::set_wall_clock`). Idle
     transfers run on the other clock, seconds since the node started.

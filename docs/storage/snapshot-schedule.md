@@ -1,8 +1,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# An owner command for the snapshot schedule: proposal for decision (2026-12-27)
+# An owner command for the snapshot schedule (proposed and approved 2026-12-27, built)
 
-Status: **proposed, not built.** Nothing in this document is in the code. It asks the operator for four
-decisions, because it adds a stored record to the volume (ADR 0079 gives new stored fields to the operator) and
+Status: **approved by the operator on 2026-12-27, all four decisions, and built** (ADR 0079 amendment 3). What
+was built, and where it differs from the proposal, is in the last section, "As built". It is tested on the
+Mac only; nothing has run on a device. The text from here to "As built" is the proposal as it was decided.
+
+It asked the operator for four decisions, because it adds a stored record to the volume (ADR 0079 gives new stored fields to the operator) and
 because the schedule is the product's protection against ransomware (threat model E3).
 
 ## The decisions asked for
@@ -176,3 +179,61 @@ These are faults a change of period would expose. They are not visible today bec
 One change to `hsp-core`, `hsp-client` and `hsp-sync`, with an amendment to ADR 0079 and the two
 specifications, built and tested on the Mac. Nothing runs on a device until HomePods take the engine and the
 bench disk is free.
+
+## As built (2026-12-27)
+
+Approved as proposed: stored as one record with no new root version; a period of 6 hours to 7 days, 2 to 31
+kept, a lock of at most 30 days; the floor (never off, a lock of at least one period and 7 days); the owner's
+right only, read by every device.
+
+- **The record** is `HPSFSCH1` under the reserved raw key `2^40 - 2`: period, kept, lock, when it was set
+  (wall clock), the device that set it, and how many times it has been set. A restore of a snapshot does not
+  bring an older schedule back, as with the limits.
+- **`SET_SCHEDULE` (0x42)**, from a device with the owner's right: fields 0 period, 1 kept, 2 lock, all in
+  seconds or a count. Stored and committed in one step, so it is in force when it is answered.
+  - Refused with `BAD_SCHEDULE` (22) outside the ranges or below the floor; the detail is the least lock for
+    that period. Also refused when the lock is longer than the snapshots are kept (period times kept).
+  - Refused with `NO_CLOCK` while the node does not know the time.
+  - Locks that exist are not changed. Nothing in the command turns the schedule off.
+- **The core reads the record** at its first tick after a start. A record that is not within the ranges is
+  ignored and the service's schedule stays (`Core::set_schedule`), as HomePods preferred. The owner's record
+  goes before the service's, a service that set none included.
+- **`GET_STORAGE_STATUS`** answers the schedule in force (keys 7, 8, 9), when the owner set it and how many
+  times (10, 11; absent if never), and 12 = 1 when the last period went without a snapshot.
+- **`hsp-sync schedule`** prints it; with `--every-hours H --keep K --lock-hours L` the owner sets it.
+  `check` says once when the schedule was set since this device last looked, and exits 1 that time.
+
+The three faults the proposal listed are fixed:
+
+1. A scheduled snapshot's label is now `hp-schd2` and the time it was taken; one expires by its age (kept
+   times the period) once its lock has run out. Labels of the old form (`hp-sched` and a day number) are
+   still read. So a change of period neither removes snapshots early nor keeps them for ever.
+2. A new snapshot takes a free number of the 32, the one its period points at if that is free. If every number
+   holds a locked snapshot the period is skipped and the status says so (key 12); it is taken again when the
+   oldest lock runs out. No schedule within the ranges can reach that by itself: it happens only after the
+   owner shortened the period while long locks were standing.
+3. The reclaim walk runs once in 24 hours whatever the period (`WALK_EVERY`, `Core::set_walk_every`).
+
+Two faults found while building it, both in the engine and both only through an event loop (on a device),
+with the node's thirty snapshots on the volume:
+
+- **Removing the newest snapshot never finished.** The engine then looks for the next newest and reads every
+  snapshot's record; an operation that has to wait is run again from its start, and those reads are more
+  blocks than the event loop's cache keeps. What a look at every snapshot learnt is now kept across the wait.
+- **Restoring a snapshot never finished** when the snapshot table had changed much since: the restore wrote
+  one path of the tree for every snapshot that differed, hundreds of blocks in one operation. It now writes
+  them as one path.
+
+Neither was reachable before the schedule existed in practice: the tests had at most a few snapshots. The
+test `every_snapshot_is_looked_at_through_the_event_loop_with_thirty_on_the_volume` holds both.
+
+Not built, as decided: going below the floor or turning the schedule off (that belongs with the recovery key),
+an hourly tier, and the Mission Control page.
+
+Limits that stay:
+
+- The schedule is what the node says. A node that lies about it is found by `hsp-sync snapshots`, which
+  lists what is there, not by `schedule`.
+- A device with the owner's right can set the weakest schedule the floor allows: one snapshot a week, two
+  kept, locked 14 days. Every device's `check` reports the change once.
+- The kernel's storage service still has to start the schedule on the device (HomePods).
