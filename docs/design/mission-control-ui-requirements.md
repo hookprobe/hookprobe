@@ -1,4 +1,4 @@
-# Hookprobe UI Layouts & Technical Requirements
+# HookProbe UI Layouts & Technical Requirements
 
 > Imported from the team's shared doc "Hookprobe UI Layouts & Technical Requirements" (revision 12, 10 Nov 2026), together with the "Hookprobe Wireframes" design canvas (incl. the "Advanced · signed configuration" page). `docs/architecture/MissionControl.md` stays canonical; this doc adds breakpoints, phone rules, the numbered requirements (TR, FR, DR, NFR) and the configuration journey. Repo-side decisions and verification notes are in the appendix at the end.
 
