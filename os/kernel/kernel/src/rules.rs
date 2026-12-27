@@ -2406,7 +2406,7 @@ pub fn rm4_selftest() -> bool {
         && port_block_scope(302, true, Verdict::FrameDrop) == Verdict::FrameDrop // other rules untouched
         && !crate::packet::ingress_is_lan(); // false outside verdict_lan
     let observe = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(dev)) == Verdict::Observe;
-    let slow = slow_sweep_selftest();
+    let slow = slow_sweep_selftest(); #[cfg(feature = "securechannel-selftest")] let slow = slow_gate::selftest() && slow; // [P-slowgate]
     let pass = flood && !conv && !burst && streak_ok && enforce && rm6 && mcast && sweep && !browse && windowed && ports && observe && slow;
     arch_aarch64::_print(format_args!(
         " [P-rm4] {} — Neuro doc 62: rule 132 UDP flood from one LAN source fires after 3 sustained seconds (at second {}, want 4) a conversation never {} bursty / not sustained never {} consecutive-only + no wipe by a colliding source {} | ENFORCE tier: capped from second {} to {} frames/s, re-alert after {} s, cap lifts after one quiet second, alert-tier flood never capped {} | R-M6 LAN-to-LAN alert-only (trips, never capped, two-way never, internet meter untouched, subnet broadcast not metered) {} | multicast ignored {} | rule 133 one-port sweep fires at {} unanswered destinations (want ~{}) a client of 200 answering servers never {} windowed {} | rules 1/2/3 drop inbound only, scoped by ingress port (from a LAN port observed, from the WAN dropped whatever the source address, other rules untouched) {} | observe-only {}\n",
@@ -2578,4 +2578,252 @@ pub fn r119_v6_selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, parsed, normal, a_named, b_named, a_cooled, v4_named, observe
     ));
     pass
+}
+
+/// `[P-slowgate]`: Neuro's 18 synthetic SYN / SYN-ACK sequences for rule 150 (the reference model
+/// `tools/neuro-research/bench/slowscan/gate_cases.rs`, doc 111 sections 2 and 9) run through the kernel's own
+/// functions. The sequences are a line-by-line port of the model's; every figure in `WANT` is the one written by hand
+/// in the model file, none is computed here. Addresses are the model's made-up ones. QEMU self-test builds only.
+///
+/// What runs where: a SYN goes through `slow_sweep_observe` (rule 150: the direction filter, the table, the refire
+/// cooldown, `fire`) and `ratelimit::sweep_syn_at` (rule 133's table); a SYN-ACK through `ratelimit::sweep_answer`.
+/// A rule 150 event is a hit that reached `fire` (counted by `events::mute`, so nothing enters the event ring or
+/// the score). "The box itself" (case 13) is decided in `sweep_observe`, which reads the real clock: that case runs
+/// through `sweep_observe` with the box's address registered, all 200 SYNs inside the real second it runs in.
+#[cfg(feature = "securechannel-selftest")]
+mod slow_gate {
+    use super::*;
+    use crate::packet::{with_ingress, ING_LAN, ING_UNSCOPED, ING_WAN};
+    use crate::ratelimit as rl;
+    use core::sync::atomic::Ordering::Relaxed;
+
+    const BOX: u32 = 0x0A63_0001; // the device's own address in the model, 10.99.0.1
+    const DEV: u32 = 0x0A63_0042; // a LAN device, 10.99.0.66
+    const SHARER: u32 = 0x0A63_00A3; // the model's `collider(25)`: the first address after DEV in DEV's slot for port 25
+    const T0: u64 = 2_000_000;
+    /// The model's `targets(base, n)` as data: the n-th address from `base` upward, leaving out the offsets in `skip`
+    /// (the addresses that fall on a bit of the 256-bit map an earlier one already has).
+    const D_BASE: u32 = 0x2D00_0000; // from 45.0.0.0: 200 addresses, the last is 45.0.0.212
+    const D_SKIP: [u32; 13] = [148, 153, 157, 162, 167, 171, 176, 180, 185, 190, 194, 199, 208];
+    const LAN_BASE: u32 = 0x0A63_0100; // from 10.99.1.0: 200 addresses
+    const LAN_SKIP: [u32; 13] = [144, 153, 158, 162, 167, 172, 176, 181, 185, 190, 195, 199, 204];
+    const MCAST_BASE: u32 = 0xE000_0001; // from 224.0.0.1: 100 addresses, none left out
+    fn target(base: u32, skip: &[u32], i: u64) -> u32 {
+        let mut a = i as u32;
+        for &s in skip {
+            if s <= a {
+                a += 1;
+            }
+        }
+        base + a
+    }
+    fn d(i: u64) -> u32 {
+        target(D_BASE, &D_SKIP, i)
+    }
+
+    /// The model's figures: rule 150 event times in seconds from the start, rule 133 events, and the slow table's
+    /// skipped SYNs and takeovers.
+    struct Want {
+        name: &'static str,
+        at: &'static [u64],
+        r133: u32,
+        skipped: u64,
+        taken: u64,
+    }
+    const fn w(name: &'static str, at: &'static [u64], r133: u32, skipped: u64, taken: u64) -> Want {
+        Want { name, at, r133, skipped, taken }
+    }
+    const WANT: [Want; 18] = [
+        w("1 31 addresses, 10 s apart", &[], 0, 0, 0),
+        w("2 50 addresses, 10 s apart: the 32nd alerts, once", &[310], 0, 0, 0),
+        w("3 200 addresses, one a second, all answered", &[], 0, 0, 0),
+        w("4 32 addresses, one answered: silent until the 33rd", &[320], 0, 0, 0),
+        w("5 32nd address in the window's last second", &[599], 0, 0, 0),
+        w("6 32nd address one second later: a new window", &[], 0, 0, 0),
+        w("7 100 addresses, 10 s apart: one alert in each window", &[310, 910], 0, 0, 0),
+        w("8 one address, 200 SYNs", &[], 0, 0, 0),
+        w("9 20 addresses on each of two ports", &[], 0, 0, 0),
+        w("10 70 addresses in 35 s: both rules", &[15], 1, 0, 0),
+        w("11 LAN device to 200 LAN addresses, 2 s apart", &[], 0, 0, 0),
+        w("12 internet source to 200 public addresses, 2 s apart", &[], 0, 0, 0),
+        w("13 the box itself to 200 public addresses, 2 s apart", &[], 0, 0, 0),
+        w("14 LAN device to 100 multicast addresses, 2 s apart", &[], 0, 0, 0),
+        w("15 slot held with 3 unanswered: the newcomer takes it", &[310], 0, 0, 1),
+        w("16 slot held with 4 unanswered: the newcomer is skipped", &[], 0, 32, 0),
+        w("17 a sweep being counted survives a newcomer", &[310], 0, 10, 0),
+        w("18 slot held with 10 answered: the newcomer takes it", &[310], 0, 0, 1),
+    ];
+
+    /// One case's run. `side` is the ingress side the SYNs are seen on; `real` sends them through `sweep_observe`
+    /// (the real clock, case 13) instead of the two functions under a synthetic clock.
+    struct Run {
+        side: u8,
+        real: bool,
+        at: [u64; 4],
+        n: usize,
+        held: u64,
+        r133: u32,
+    }
+    impl Run {
+        fn syn(&mut self, now: u64, src: u32, dst: u32, port: u16) {
+            let (m0, c0) = (crate::events::mute(true), COOL_SUPPRESSED.load(Relaxed));
+            if self.real {
+                let _ = with_ingress(self.side, || sweep_observe(src, dst, port));
+            } else {
+                with_ingress(self.side, || slow_sweep_observe(src, dst, port, now));
+            }
+            // a hit that reached `fire`: rule 150's event (through `sweep_observe`, rule 133's would count here too)
+            for _ in 0..crate::events::mute(true).wrapping_sub(m0) {
+                if self.n < self.at.len() {
+                    self.at[self.n] = now - T0;
+                }
+                self.n += 1;
+            }
+            self.held += COOL_SUPPRESSED.load(Relaxed) - c0;
+            if !self.real {
+                self.r133 += rl::sweep_syn_at(src, dst, port, now) as u32;
+            }
+        }
+        fn ack(&mut self, server: u32, port: u16, client: u32) {
+            rl::sweep_answer(server, port, client);
+        }
+        fn events(&self) -> &[u64] {
+            &self.at[..self.n.min(self.at.len())]
+        }
+        /// The model's `assert_eq!`, plus: no event was held back by the refire cooldown.
+        fn matches(&self, want: &Want) -> bool {
+            self.n <= self.at.len() && self.events() == want.at && self.r133 == want.r133 && self.held == 0
+                && rl::SLOW_SKIPPED.load(Relaxed) == want.skipped && rl::SLOW_TAKEN.load(Relaxed) == want.taken
+        }
+    }
+
+    /// The sequences, in the model's order and wording (`s.syn(now, src, dst, port)`, `s.ack(server, port, client)`).
+    fn sequence(case: usize, s: &mut Run) {
+        match case {
+            1 => (0..31).for_each(|i| s.syn(T0 + i * 10, DEV, d(i), 25)),
+            2 => (0..50).for_each(|i| s.syn(T0 + i * 10, DEV, d(i), 25)),
+            3 => (0..200).for_each(|i| {
+                s.syn(T0 + i, DEV, d(i), 443);
+                s.ack(d(i), 443, DEV);
+            }),
+            4 => {
+                (0..31).for_each(|i| s.syn(T0 + i * 10, DEV, d(i), 25));
+                s.ack(d(0), 25, DEV);
+                s.syn(T0 + 310, DEV, d(31), 25);
+                s.syn(T0 + 320, DEV, d(32), 25);
+            }
+            5 => {
+                (0..31).for_each(|i| s.syn(T0 + i, DEV, d(i), 25));
+                s.syn(T0 + 599, DEV, d(31), 25);
+            }
+            6 => {
+                (0..31).for_each(|i| s.syn(T0 + i, DEV, d(i), 25));
+                s.syn(T0 + 600, DEV, d(31), 25);
+            }
+            7 => (0..100).for_each(|i| s.syn(T0 + i * 10, DEV, d(i), 25)),
+            8 => (0..200).for_each(|i| s.syn(T0 + i, DEV, d(0), 25)),
+            9 => (0..40).for_each(|i| s.syn(T0 + i, DEV, d(i / 2), [23, 2323][i as usize % 2])),
+            10 => (0..70).for_each(|i| s.syn(T0 + i / 2, DEV, d(i), 22)),
+            11 => (0..200).for_each(|i| s.syn(T0 + i * 2, DEV, target(LAN_BASE, &LAN_SKIP, i), 445)),
+            12 => (0..200).for_each(|i| s.syn(T0 + i * 2, 0x5000_0007, d(i), 23)),
+            13 => (0..200).for_each(|i| s.syn(T0 + i * 2, BOX, d(i), 443)),
+            14 => (0..100).for_each(|i| s.syn(T0 + i * 2, DEV, target(MCAST_BASE, &[], i), 80)),
+            15 => {
+                (0..3).for_each(|i| s.syn(T0, SHARER, d(100 + i), 25));
+                (0..32).for_each(|i| s.syn(T0 + i * 10, DEV, d(i), 25));
+            }
+            16 => {
+                (0..4).for_each(|i| s.syn(T0, SHARER, d(100 + i), 25));
+                (0..32).for_each(|i| s.syn(T0 + i * 10, DEV, d(i), 25));
+            }
+            17 => (0..32).for_each(|i| {
+                s.syn(T0 + i * 10, DEV, d(i), 25);
+                if (10..20).contains(&i) {
+                    s.syn(T0 + i * 10, SHARER, d(100 + i), 25);
+                }
+            }),
+            18 => {
+                (0..10).for_each(|i| {
+                    s.syn(T0, SHARER, d(100 + i), 25);
+                    s.ack(d(100 + i), 25, SHARER);
+                });
+                (0..32).for_each(|i| s.syn(T0 + i * 10, DEV, d(i), 25));
+            }
+            _ => {}
+        }
+    }
+
+    /// Forget rule 150's refire cooldowns: every case starts at the same second `T0`, as in the model, where each
+    /// case has new tables. (Rule 150 has no cooldown entry of real traffic at this point of a self-test boot.)
+    fn forget_cooldowns() {
+        for (k, at) in COOL_KEY.iter().zip(COOL_AT.iter()) {
+            if k.load(Relaxed) >> 32 == (1 << 31) | RULE_SLOW_SWEEP as u64 {
+                k.store(0, Relaxed);
+                at.store(0, Relaxed);
+            }
+        }
+    }
+
+    /// Run `case` (1-based) on new tables. The tables are left as the run ended, for `Run::matches`.
+    fn run(case: usize, side: u8, real: bool) -> Run {
+        rl::sweep_reset();
+        forget_cooldowns();
+        let mut s = Run { side, real, at: [0; 4], n: 0, held: 0, r133: 0 };
+        sequence(case, &mut s);
+        s
+    }
+
+    fn show(level: &str, want: &Want, s: &Run, ok: bool) {
+        arch_aarch64::_print(format_args!(
+            "   [slowgate] {} | {} | model: rule 150 at {:?} s, rule 133 events {}, skipped {}, takeovers {} | kernel: rule 150 at {:?} s ({} events), rule 133 events {}, skipped {}, takeovers {}, held by the cooldown {} | {}\n",
+            want.name, level, want.at, want.r133, want.skipped, want.taken, s.events(), s.n, s.r133, rl::SLOW_SKIPPED.load(Relaxed), rl::SLOW_TAKEN.load(Relaxed), s.held, if ok { "match" } else { "MISMATCH" }
+        ));
+    }
+
+    pub fn selftest() -> bool {
+        let muted0 = crate::events::mute(true);
+        // the data is the model's: its slot sharer is the first address after DEV in DEV's slot
+        let sharer = (DEV + 1..=SHARER).find(|&a| rl::slow_slot(a, 25) == rl::slow_slot(DEV, 25)) == Some(SHARER);
+        // every case but 13 on an unscoped path, then as frames from a LAN port (where a LAN device's SYN arrives)
+        let (mut unscoped, mut lan_port) = (0u32, 0u32);
+        for (i, want) in WANT.iter().enumerate().filter(|(i, _)| i + 1 != 13) {
+            let s = run(i + 1, ING_UNSCOPED, false);
+            let ok = s.matches(want);
+            show("slow_sweep_observe + sweep_syn_at, synthetic clock", want, &s, ok);
+            unscoped += ok as u32;
+            let s = run(i + 1, ING_LAN, false);
+            let ok = s.matches(want);
+            if !ok {
+                show("the same from a LAN port", want, &s, ok);
+            }
+            lan_port += ok as u32;
+        }
+        // case 13: the box's own address is known to `sweep_observe` only. Register it (a free slot, or the last
+        // one, put back after) and send the sequence through `sweep_observe`: no hit of either rule reaches `fire`.
+        let slot = (0..4).find(|&i| rl::local_ip_at(i) == 0).unwrap_or(3);
+        let before = rl::local_ip_at(slot);
+        rl::set_local_ip(slot, BOX);
+        let s = run(13, ING_LAN, true);
+        rl::set_local_ip(slot, before);
+        let own = s.matches(&WANT[12]);
+        show("sweep_observe with the box's address registered, real clock (200 SYNs in one second)", &WANT[12], &s, own);
+        // controls (figures from the kernel's own code, not from the model): the same SYNs under the tables alone
+        // do raise the event, at the 32nd address (62 s), so it is `sweep_observe`'s test that keeps case 13 silent;
+        // and a LAN source address seen on the WAN port is not counted (case 2's sequence, silent).
+        let s = run(13, ING_UNSCOPED, false);
+        let own_control = s.matches(&w("13 control", &[62], 0, 0, 0));
+        let s = run(12, ING_WAN, false);
+        let wan12 = s.matches(&WANT[11]);
+        let s = run(2, ING_WAN, false);
+        let wan_control = s.matches(&w("2 control", &[], 0, 0, 0));
+        rl::sweep_reset();
+        forget_cooldowns();
+        let muted = crate::events::mute(false).wrapping_sub(muted0);
+        let pass = sharer && unscoped == 17 && lan_port == 17 && own && own_control && wan12 && wan_control;
+        arch_aarch64::_print(format_args!(
+            " [P-slowgate] {} — Neuro doc 111 gate cases (the model's 18 sequences and its hand-written figures) through the kernel's functions: cases 1-12 and 14-18 through slow_sweep_observe + sweep_syn_at + sweep_answer on a synthetic clock match the model {}/17, the same as frames from a LAN port {}/17 | case 13 (the box itself) through sweep_observe on the real clock is silent {} (control: without that test the tables alert at 62 s {}) | case 12 on the WAN port is silent {} (control: a LAN source address on the WAN port is not counted {}) | the model's slot sharer shares the slot {} | hits muted, none in the event ring: {}\n",
+            if pass { "PASS" } else { "FAIL" }, unscoped, lan_port, own, own_control, wan12, wan_control, sharer, muted
+        ));
+        pass
+    }
 }
