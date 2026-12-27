@@ -3,7 +3,7 @@
 //! checkpoints as a household would meet them, with every record changed a bit at a time.
 #![cfg(feature = "keys")]
 
-use hsp_client::keys::{checkpoint, envelope, fingerprint, hpke, link, recovery_from_text, recovery_text, Entry, Error, Keys, Kind, Public, Roster, CHECKPOINT, ENTRY, ENVELOPE, LINK, MEMBERS};
+use hsp_client::keys::{anchor, checkpoint, envelope, fingerprint, hpke, link, recovery_from_text, recovery_text, Entry, Error, Keys, Kind, Public, Roster, ANCHOR, CHECKPOINT, ENTRY, ENVELOPE, LINK, MEMBERS};
 use hsp_client::seal::{seal_manifest, Content, Key, Opening, Place, Wrap, MANIFEST_OVERHEAD};
 
 fn hex<const N: usize>(s: &str) -> [u8; N] {
@@ -326,4 +326,48 @@ fn a_fingerprint_is_of_both_keys() {
     assert_ne!(f, fingerprint(&b));
     assert_ne!(f, fingerprint(&Public { sign: a.sign, kex: b.kex }));
     assert_ne!(f, fingerprint(&Public { sign: b.sign, kex: a.kex }));
+}
+
+/// The recovery key signs where the roster stood when it was named. A roster made up around its public half
+/// does not pass through that point, and nobody without the key makes a record that says otherwise.
+#[test]
+fn the_recovery_key_says_where_the_roster_stood() {
+    let recovery = Keys::recovery(&[77; 32]);
+    let mut roster = Roster::new([7; 32], 1);
+    roster.take(&Entry::sign(&roster, Kind::Add, &device(1).public(), &device(1))).unwrap();
+    roster.take(&Entry::sign(&roster, Kind::Recovery, &recovery.public(), &device(1))).unwrap();
+    let a = anchor::sign(&roster, &recovery);
+    let key = recovery.public().sign;
+    let point = anchor::read(&[7; 32], 1, &key, &a).unwrap();
+    assert_eq!(point, roster.head());
+    assert_eq!(point.0, 2);
+    // The roster grows; it still passed through the point.
+    let mut later = Roster::new([7; 32], 1);
+    later.take(&Entry::sign(&later, Kind::Add, &device(1).public(), &device(1))).unwrap();
+    later.take(&Entry::sign(&later, Kind::Recovery, &recovery.public(), &device(1))).unwrap();
+    assert!(later.passes(&point));
+    later.take(&Entry::sign(&later, Kind::Add, &device(2).public(), &device(1))).unwrap();
+    assert!(!later.passes(&point), "asked after each entry, as a reader does: true once, at entry 2");
+
+    // Another household's roster that names the same recovery key never passes through it.
+    let mut made_up = Roster::new([7; 32], 1);
+    made_up.take(&Entry::sign(&made_up, Kind::Add, &device(9).public(), &device(9))).unwrap();
+    assert!(!made_up.passes(&point));
+    made_up.take(&Entry::sign(&made_up, Kind::Recovery, &recovery.public(), &device(9))).unwrap();
+    assert!(made_up.member(&key) && !made_up.passes(&point));
+
+    for bit in 0..ANCHOR * 8 {
+        let mut changed = a;
+        changed[bit / 8] ^= 1 << (bit % 8);
+        assert!(anchor::read(&[7; 32], 1, &key, &changed).is_err(), "bit {bit}");
+    }
+    // Not another node's or namespace's, not for another key, and not signed by a device for the key.
+    assert_eq!(anchor::read(&[8; 32], 1, &key, &a).err(), Some(Error::Chain));
+    assert_eq!(anchor::read(&[7; 32], 2, &key, &a).err(), Some(Error::Chain));
+    assert_eq!(anchor::read(&[7; 32], 1, &device(1).public().sign, &a).err(), Some(Error::Signer));
+    let by_device = anchor::sign(&made_up, &device(9));
+    assert_eq!(anchor::read(&[7; 32], 1, &key, &by_device).err(), Some(Error::Signer));
+    assert_eq!(anchor::read(&[7; 32], 1, &key, &a[..ANCHOR - 1]).err(), Some(Error::Unknown));
+    // An empty roster names no recovery key.
+    assert_eq!(anchor::read(&[7; 32], 1, &key, &anchor::sign(&Roster::new([7; 32], 1), &recovery)).err(), Some(Error::Signer));
 }

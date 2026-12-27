@@ -11,7 +11,8 @@
 //! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
 //! hsp-sync revoke --fingerprint F [--removed-at-node]                  (the node is asked to remove the device first)
 //! hsp-sync bind                                                       (a device enrolled before 2026-12-27 says its number at the node)
-//! hsp-sync recover --roster HEAD                                      (HEAD: a ROSTER line kept with the recovery key)
+//! hsp-sync recover                                                    (the recovery key alone: the node's roster must pass through the point the key signed)
+//! hsp-sync recover --roster HEAD                                      (HEAD: a ROSTER line kept with the recovery key; for a household enrolled before the key signed anything)
 //! hsp-sync join --roster HEAD                                         (HEAD: the ROSTER line `admit` showed on the enrolled device)
 //! hsp-sync carry-checkpoints --key-file F --state DIR [--out FILE]     (no node: what this device saw, signed, as text)
 //! hsp-sync take-checkpoints --key-file F --state DIR --file FILE       (no node: take another device's; `check` compares)
@@ -467,10 +468,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("ENROLLED this device: {}", e.fingerprint);
             println!("RECOVERY KEY, shown this once. Write it down and keep it away from this device:");
             println!("{}", e.recovery);
-            if let Some(head) = hsp_sync::members::roster_head(&state) {
-                println!("ROSTER {head}");
-                println!("Keep the ROSTER line with the recovery key. `recover` on a new device asks for both: the key alone does not tell it which household the node is serving");
-            }
+            println!("`recover` on a new device asks for this key and nothing else: the key has signed where this household's list of devices stands, and the node keeps that record");
             Ok(true)
         }
         "admit" => {
@@ -548,6 +546,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             let (text, epoch) = hsp_sync::members::new_recovery(&mut shell, &cfg, &mut entropy)?;
             println!("NEW RECOVERY KEY, shown this once. The old one reads nothing stored from epoch {epoch} on:");
             println!("{text}");
+            println!("`recover` on a new device asks for this key and nothing else: the key has signed where this household's list of devices stands, and the node keeps that record");
             Ok(true)
         }
         "repair" => {
@@ -563,9 +562,13 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             let (devices, epochs) = match (&roster, unchecked_roster) {
                 (Some(head), _) => hsp_sync::members::recover_checked(&mut shell, &cfg, typed.trim(), head, &mut entropy)?,
                 (None, true) => hsp_sync::members::recover(&mut shell, &cfg, typed.trim(), &mut entropy)?,
-                (None, false) => return Err("--roster HEAD is needed: a ROSTER line kept with the recovery key (`enrol`, `admit` and `members` show one). Without it this device would take whatever roster the node serves that names the recovery key; --unchecked-roster does that, for a bench".into()),
+                (None, false) => hsp_sync::members::recover_signed(&mut shell, &cfg, typed.trim(), &mut entropy)?,
             };
-            println!("RECOVERED: this device holds the keys of {epochs} epochs. The roster has {devices} devices{}", if roster.is_some() { ", and it is the one the ROSTER line names" } else { ". NOT CHECKED: the node chose the roster" });
+            println!("RECOVERED: this device holds the keys of {epochs} epochs. The roster has {devices} devices{}", match (&roster, unchecked_roster) {
+                (Some(_), _) => ", and it is the one the ROSTER line names",
+                (None, false) => ", and it passes through the point the recovery key signed when it was made. What was added or revoked after that day is the node's word: `members` shows the list",
+                (None, true) => ". NOT CHECKED: the node chose the roster",
+            });
             Ok(true)
         }
         "join" => {

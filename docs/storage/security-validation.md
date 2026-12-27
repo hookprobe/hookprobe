@@ -73,8 +73,9 @@ an independent review.
 - **Recovery's first contact**: the recovery key alone did not tell a new device which household the node
   serves (its public half is in the roster; a node could build a roster around it). Closed in the reference
   shell 2026-12-27 by a roster head kept with the key (`hsp-sync recover --roster`; `key-management.md`
-  section 5a). Not audited. **For the review and the operator:** whether the recovery key should itself
-  bind the roster (sign its first entry, or carry its hash), so that the owner keeps one thing.
+  section 5a). Since the operator's decision of 2026-12-27 the recovery key signs, once, where the roster
+  stood when the key was made, and `hsp-sync recover` needs the key alone (`recovery-key-binds-roster.md`).
+  Not audited; it does not cover entries added after that day (section 3, question 9).
 - **A revocation hidden from a device that was away**: the roster put back as it was before a revocation
   is accepted by a device that had not run since, which then seals under the old key (shown in a test).
   Since 2026-12-27 a device that holds a member's checkpoint naming a longer roster refuses it; carried by
@@ -160,7 +161,7 @@ What a reviewer is asked to look at, in the order of what would hurt most if it 
 | 6 | **Two keys from one device secret** by HKDF with two labels (an Ed25519 seed, an X25519 secret), and the same for the recovery key. | `keys.rs`, `Keys` |
 | 7 | **Epoch links.** The new epoch's key seals the old one, so a member given the newest key reads every older epoch. A device revoked at epoch N keeps keys 1 to N. Is the chain the right trade against wrapping every object key again? | `keys.rs`, `link`; `key-management.md` section 5a |
 | 8 | **The roster's rules.** The first entry is self-signed and bound to the node; any member may add or revoke; the last device cannot be revoked; one key is one member. What a fork looks like to a device with and without a kept head. | `keys.rs`, `Roster::take` |
-| 9 | **The recovery key as a member** that signs and receives, written as base32 with a 16-bit check. | `keys.rs`, `recovery_text` |
+| 9 | **The recovery key as a member** that signs and receives, written as base32 with a 16-bit check. Since 2026-12-27 it also signs one record of where the roster stood when it was made (`HPSA`: node, namespace, the roster's length and head), and a device signed in by the key alone takes the node's roster only if it passes through that point. Is one signed point enough, given that it says nothing of later entries, and is anything missing from what is signed? | `keys.rs`, `recovery_text`, `anchor`; `recovery-key-binds-roster.md` |
 | 10 | **Two envelopes for one epoch with different keys.** A member can make them; a device keeps the first it opens, so two devices can hold different keys for one epoch. No epoch above the roster's length is taken, and nothing else binds an epoch's key to the roster. Since 2026-12-25 a device handed both stores nothing while that epoch is the newest, and after a revocation keeps the key the new epoch links back to; a device handed only the wrong key notices nothing. Should the entry that begins an epoch commit to its key? | `hsp-sync`, `take_keys`; `keys.rs`, `envelope` |
 | 11 | **The chunk length is little-endian** where the rest of the format is big-endian. Harmless, but it is in the vectors. | `hsp-vectors.md` section 3 |
 
