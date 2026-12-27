@@ -118,12 +118,16 @@ a backoff (`rtwdog::self_heal_allowed_after`).
    broken state. The crash path stays exactly as it is.
 2. **The counter** is a small checksummed record of its own next to the crash record, with its own magic, like the
    Wi-Fi recovery record. The crash record's format does not change, so both slots keep reading it.
-3. **At boot,** after `take_crash_at_boot`: crash kind 1 or 2 adds one; a planned reset (owner reboot, update, factory
-   reset) clears it; kind 3 leaves it alone, because it has its own rule.
+3. **At boot,** after `take_crash_at_boot`: crash kind 1 or 2 adds one; a planned reset (written by
+   `crashrec::write_planned`) clears it; kind 3 leaves it alone, because it has its own rule.
 4. **Fifteen stable minutes** clear it. "In a row" therefore needs no uptime in the crash record: a crash after 15 good
    minutes finds the counter at 0.
-5. **Never delay an update's fallback.** No wait before the trial boot is confirmed. A trial kernel that crashes must
-   fall back to the committed slot as fast as today, and its crash must not count against that slot.
+5. **Never delay an update's fallback.** A trial boot never waits: the trial is committed only after Wi-Fi and the WAN
+   have worked for a while, so a wait there would fail every update. The kernel knows at start whether it runs the
+   trial slot (`otaimg::Boot`). In a committed boot the wait sits before Wi-Fi and the network start.
+   A crash of the trial kernel must not count against the committed slot, and the crash record does not say which slot
+   wrote it. So every boot writes its own slot letter into the counter record at the start. The next boot counts a
+   crash only if that letter is its own.
 6. **Pet the watchdog during the wait,** and do nothing else that could crash: no network, no Wi-Fi.
 7. **A power cycle skips the wait.** The record is in DRAM and is lost, which gives the owner a way to retry at once.
 8. **Say so.** The console prints the count and the wait; `/api/health` and one alert report them once the unit is up.
@@ -131,8 +135,13 @@ a backoff (`rtwdog::self_heal_allowed_after`).
 **Not covered.** A hang that the watchdog ends leaves no crash record and is not counted. The agreed rule is about
 crashes; counting hangs too would be a separate decision.
 
-**Tests.** A pure function over (count, crash kind, planned, stable time) that returns the new count and the wait; rows
-for 1 to 7 crashes, kind 3 in between, a planned reset, a damaged record (reads as 0) and an unconfirmed trial boot. A
+**To check on metal first.** The record must survive the reset after a real panic and a real kernel fault. The crash
+record beside it is built for this, but it was not re-checked here. If the counter is lost, it reads as 0 and the unit
+restarts at once, as today.
+
+**Tests.** A pure function over (count, slot, crash kind, planned, stable time) that returns the new count and the wait; rows
+for 1 to 7 crashes, kind 3 in between, a planned reset, a damaged record (reads as 0), a trial boot
+that crashes (no wait, not counted by the committed slot) and a crash of the slot's own kernel. A
 metal row needs a bench image with the `crashtest` feature and the operator's approval.
 
 ## F-08: predictable connection numbers (accepted for now)
