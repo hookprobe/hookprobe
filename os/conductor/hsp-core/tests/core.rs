@@ -1944,3 +1944,124 @@ fn every_snapshot_is_looked_at_through_the_event_loop_with_thirty_on_the_volume(
     let b = many_snapshots(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
 }
+
+/// A volume with every snapshot it can have (32 of devices, the node's 30), each of another tree, and then
+/// every kind of command that looks at snapshots: a listing, a write at the limit (the node counts again, over
+/// every snapshot), deletes of objects, the removal of every device snapshot from the newest down, two
+/// restores, and forty more days of the schedule (expiry, a new snapshot and the reclaim walk each day).
+fn full_of_snapshots(n: &mut dyn Node) -> Vec<Ans> {
+    const D: u64 = 86_400;
+    let me = dev(1);
+    let owner = Who { device: 9, rights: ALL, volume: Volume { snapshot: true, owner: true } };
+    let mut log = vec![];
+    let day0 = 20_000 * D;
+    AT.with(|a| a.set(day0));
+    // Each device snapshot names a tree with one object more and one less than the one before.
+    assert_eq!(upload(n, &me, 1, 100, 0, &[chunk(2, 100)], b"m").error, 0);
+    for i in 0..32u64 {
+        assert_eq!(upload(n, &me, 1, 101 + i, 0, &[chunk(2, i as u8)], b"m").error, 0, "object {i}");
+        let (x, _) = n.call(&me, day0, &req(msg::DELETE_OBJECT, 1, 1, &[(0, V::U(100 + i)), (1, V::U(1))]), &[]);
+        assert_eq!(x.error, 0, "{x:?}");
+        let (c, _) = n.call(&me, day0, &req(msg::CREATE_SNAPSHOT, 2, 1, &[(0, V::U(i)), (1, V::U(0)), (2, V::B(b"d".to_vec()))]), &[]);
+        assert_eq!(c.error, 0, "snapshot {i}: {c:?}");
+    }
+    n.schedule(Some(Schedule::DEFAULT));
+    for day in 0..31 {
+        n.tick(day0 + day * D);
+    }
+    let now = day0 + 30 * D + 60;
+    AT.with(|a| a.set(now));
+    let (mut snaps, mut cursor) = (0, 0u64);
+    loop {
+        let (l, _) = n.call(&me, now, &req(msg::LIST_SNAPSHOTS, 600 + snaps, 1, &[(0, V::U(cursor))]), &[]);
+        assert_eq!(l.error, 0, "{l:?}");
+        snaps += l.raw(0).matches("],[").count() as u64 + u64::from(l.raw(0) != "[]");
+        match l.raw(1).as_str() {
+            "null" => break,
+            c => cursor = c.parse().unwrap(),
+        }
+    }
+    assert_eq!(snaps, 62, "32 of the device and the node's 30");
+
+    // A limit just above what the namespace holds: the next object is refused, after the node counted again.
+    let s = n.call(&me, now, &req(msg::GET_STORAGE_STATUS, 3, 1, &[]), &[]).0;
+    let (live, held) = (s.u(4), s.u(5));
+    assert!(live > 0 && held > 0, "{s:?}");
+    let (q, _) = n.call(&owner, now, &req(msg::SET_QUOTA, 4, 1, &[(0, V::U(live + held + 2))]), &[]);
+    assert_eq!(q.error, 0, "{q:?}");
+    let full = upload_or_abort_at(n, &me, 1, 200, &[chunk(8, 200)], now);
+    assert_eq!(full.error, code::QUOTA, "{full:?}");
+    log.push(full);
+    let (q, _) = n.call(&owner, now, &req(msg::SET_QUOTA, 5, 1, &[(0, V::U(0))]), &[]);
+    assert_eq!(q.error, 0, "{q:?}");
+
+    // Every device snapshot removed, the newest first: each time the engine looks for the next newest.
+    for i in (0..32u64).rev() {
+        let (d, _) = n.call(&me, now, &req(msg::DELETE_SNAPSHOT, 10 + i, 1, &[(0, V::U(i))]), &[]);
+        assert_eq!(d.error, 0, "snapshot {i}: {d:?}");
+    }
+    // Two restores of the node's snapshots, an object deleted after each, and a device snapshot between.
+    for (k, day) in [(0u64, 3u64), (1, 17)] {
+        let (r, _) = n.call(&owner, now, &req(msg::RESTORE_SNAPSHOT, 50 + k, 1, &[(0, V::U(SCHEDULED + (20_000 + day) % 32))]), &[]);
+        assert_eq!(r.error, 0, "{r:?}");
+        let (x, _) = n.call(&me, now, &req(msg::DELETE_OBJECT, 52 + k, 1, &[(0, V::U(132)), (1, V::U(1))]), &[]);
+        assert_eq!(x.error, 0, "{x:?}");
+        let (c, _) = n.call(&me, now, &req(msg::CREATE_SNAPSHOT, 54 + k, 1, &[(0, V::U(k)), (1, V::U(0)), (2, V::B(b"r".to_vec()))]), &[]);
+        assert_eq!(c.error, 0, "{c:?}");
+        assert_eq!(upload(n, &me, 1, 300 + k, 0, &[chunk(2, 77)], b"m").error, 0);
+    }
+    // Forty more days: every one of the first thirty expires, a new one is taken each day, the walk runs.
+    for day in 31..71 {
+        n.tick(day0 + day * D);
+        assert!(!n.snapshot_skipped(), "day {day}");
+    }
+    let end = day0 + 70 * D + 60;
+    let (l, _) = n.call(&me, end, &req(msg::LIST_SNAPSHOTS, 700, 1, &[(0, V::U(SCHEDULED))]), &[]);
+    assert_eq!(l.error, 0, "{l:?}");
+    let s = n.call(&me, end, &req(msg::GET_STORAGE_STATUS, 701, 1, &[]), &[]).0;
+    assert_eq!(s.error, 0);
+    let (v, _) = n.call(&me, end, &req(msg::VERIFY_OBJECT, 702, 1, &[(0, V::U(301))]), &[]);
+    assert_eq!(v.error, 0, "{v:?}");
+    log.extend([l, s, v]);
+    AT.with(|a| a.set(0));
+    log
+}
+
+#[test]
+fn a_volume_full_of_snapshots_answers_every_command_through_the_event_loop() {
+    let a = full_of_snapshots(&mut direct());
+    let b = full_of_snapshots(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+    // With the allocation map and the ledger, as the device runs it: the same but for the blocks in use
+    // (status key 2), where the map's own blocks count.
+    let mut c = full_of_snapshots(&mut looped_with_a_map());
+    let (mut plain, map_used) = (a.clone(), c[2].u(2));
+    for l in [&mut plain, &mut c] {
+        l[2].fields.retain(|(k, _)| *k != 2);
+    }
+    assert_eq!(plain, c, "and with the allocation map and the ledger");
+    assert!((a[2].u(2)..a[2].u(2) + 64).contains(&map_used), "the map's own blocks: {map_used}");
+}
+
+/// The schedule on a volume nobody writes to: after the first thirty days every day removes a snapshot and
+/// takes one, and the space in use stays where it is. With the allocation map and the ledger too, as the
+/// device runs it.
+#[test]
+fn half_a_year_of_the_schedule_on_an_idle_volume_takes_no_more_space() {
+    const D: u64 = 86_400;
+    for (name, mut n) in [("plain", looped()), ("with a map", looped_with_a_map())] {
+        let used = |n: &mut Looped, at: u64| n.call(&dev(1), at, &req(msg::GET_STORAGE_STATUS, 3, 1, &[]), &[]).0.u(2);
+        full_of_snapshots(&mut n);
+        // The script ends on day 70 with thirty of the node's snapshots and two of a device.
+        let day0 = 20_000 * D;
+        let before = used(&mut n, day0 + 70 * D + 120);
+        for day in 71..250u64 {
+            n.tick(day0 + day * D);
+            assert!(!n.snapshot_skipped(), "{name}: day {day}");
+        }
+        let after = used(&mut n, day0 + 249 * D + 120);
+        assert_eq!(after, before, "{name}: blocks in use after 179 more days");
+        // About ten blocks a snapshot: its record and the path of the tree that day's commit wrote.
+        assert!(after < 400, "{name}: {after}");
+    }
+}
