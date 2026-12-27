@@ -112,12 +112,12 @@ in intel-data's records.
 
 | File | SHA-256 |
 |---|---|
-| `bulk/bulk.rs` | `b3ec846c03d6befbee0c892ec6bdb8e3e1aa7e0ca18aa5a105b7b63fd80980e3` |
+| `bulk/bulk.rs` | `e5bc96f9b19bc73fe54f09edc22ccd664a31d89203f06aee913e5c1726b4500e` |
 | `bulk/run.sh` | `d6ab41a03fbcd38a37f9d3523d71832ad31e6f2f3b1a8d3dec14d87e0e5b523c` |
 | `bulk/score.py` | `3e39a710d355da7834645bc384520fc36c2756b500904c171a4cf660b339122c` |
-| `bulk/test_bulk.py` | `722e6e11c809836457025f45db9bd603219e981de3ba4e68727427ab926985e0` |
+| `bulk/test_bulk.py` | `792c5569a177f14fd61913f355f57087039c9f702b4e8a7b2ecfc2bd53230897` |
 | `bulk/test_score.py` | `60007028fa239ffaff70c20cbf0995905488e328baf9638ba4e4551de7349dfe` |
-| binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `ce99b170bd6ff8ab9f922f6bd9adea839626b21de5df1c13f79bbeb63386b0b3` |
+| binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `d73252e306398d625981aaddc01d334f35028db516ae911b1944dfe6e99f87d1` |
 
 - **Checked on made-up captures only:** each limit just below and just above, both capture formats, copies, and 150 random
   captures with 470 alerts where a second counter written apart gives the same alerts. 42 of 42 mistakes
@@ -128,6 +128,14 @@ in intel-data's records.
 - **Order:** intel-data's review and registry entries; the go; the run; the hash of the outputs to intel-data; the score, once;
   intel-data's recount, from the phone captures with its own counter and from the output files for homes and office.
 - A crash or a drive drop before the score: repeated from the start and disclosed. After the score there is no second run.
+- **The first run stopped** on 2026-12-27, started 12:33:12Z, at the 8th of 46 files. The recording of the Canary camera ends
+  inside its last packet, in the publisher's own file (intel-data checked: 6,131,096 whole packets, as expected, and one
+  cut). `bulk.rs` crashed on such an end in pcapng files; in the older format it was handled. Seven files had been read.
+  **No figure had been seen**, only the log and the crash message. The seven outputs stay unread.
+- **The fix is one line:** the reader stops at an unfinished packet and counts it as cut (not counted if fewer than 8 bytes
+  of it are left). intel-data checked it on 520 made-up cut files. All 46 files are read again from the start.
+- **Agreed before the first run:** if the score stops because a home file lacks its device, that file is left out, named as
+  not tested, and the score is made once. Any other stop goes to intel-data before anything is touched.
 - **Time:** the office files took 21 minutes to read in doc 112. The home files are on the same drive; their time is not known.
 - **The phone captures** were unpacked for doc 114 and deleted on 2026-12-27. The go must cover unpacking them again, by
   intel-data: only the 14 captures, by exact name, and deleted again after the recount.

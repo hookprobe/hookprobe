@@ -115,6 +115,15 @@ check("117, one device over both", [a[0] for a in run([four(0, 5)] + [four(0, 10
 check("117, both together", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(6)])[0]], ["117u"])
 check("ipv6 without hardware addresses", (lambda x: (x["v6_admin"], x["v6_admin_lost"]))({k: int(v) for k, v in run([(t, f[14:]) for t, f in sweep6(9)], link=101)[2].items()}), (9, 9))
 check("hardware addresses", sorted(tuple(l.split("\t")[2:]) for l in subprocess.run([B, "x"], input=pcap([four(0, 5), four(1, 5), four(2, 6)]), capture_output=True).stdout.decode().splitlines() if l[0] == "H"), [("020000000005", H, "2"), ("020000000006", "192.168.1.6", "1")])
+# a file that ends inside its last packet: like the file without that packet, one more counted as cut (doc 115 section 6)
+for ng in (False, True):
+    raw, short = pcap(up(0, 1001), ng=ng), pcap(up(0, 1000), ng=ng)
+    out = lambda b: (lambda p: (p.returncode, sorted(p.stdout.decode().splitlines())))(subprocess.run([B, "x"], input=b, capture_output=True))
+    want = (0, sorted(l.replace(" cut=1000 ", " cut=1001 ") for l in out(short)[1]))
+    check(f"cut={ng}", [out(raw[:n])[0] for n in (len(raw) - 1, len(raw) - 30, len(short) + 17)], [0, 0, 0])
+    check(f"cut file, pcapng {ng}", [[l for l in out(raw[:n])[1] if l[0] != "S"] == [l for l in want[1] if l[0] != "S"] for n in (len(raw) - 1, len(raw) - 30, len(short) + 17)], [True] * 3)
+    cuts = lambda b: next(int(l.split(" cut=")[1].split()[0]) for l in out(b)[1] if l[0] == "S")
+    check(f"cut counted, pcapng {ng}", cuts(raw[:-30]) - cuts(short), 1)
 check("length 0", run(up(0, 2, length=0))[2]["len0"], "2")
 
 
