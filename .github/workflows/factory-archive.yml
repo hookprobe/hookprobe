@@ -75,8 +75,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SINCE_INPUT: ${{ inputs.since }}
           UNTIL_INPUT: ${{ inputs.until }}
+          DENYLIST: ${{ secrets.FACTORY_DENYLIST }}   # the operator's confidential-topics list, one keyword a line; unset = decision records are not emitted
         run: |
           set -euo pipefail
+          # ADR 0088 A1.1: the list is written outside the workspace, readable by this user only, and named to
+          # archive.py by path. Without the secret nothing is exported and emit is skipped, as before.
+          if [ -n "${DENYLIST:-}" ]; then (umask 077; printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/deny.txt"); export FACTORY_DENYLIST_FILE="$RUNNER_TEMP/deny.txt"; fi
           W=$(python3 -I tools/factory/archive.py window --since "${SINCE_INPUT:-}" --until "${UNTIL_INPUT:-}")
           SINCE="${W% *}"; UNTIL="${W#* }"
           O="$RUNNER_TEMP/archive"
