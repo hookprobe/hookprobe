@@ -16,8 +16,8 @@
    "name": "surface/sunken",
    "type": "color",
    "values": {
-    "dark": "#050508",
-    "light": "#F7F8FA"
+    "dark": "#1A1A1A",
+    "light": "#EBEBEB"
    }
   }
  },
@@ -28,8 +28,8 @@
    "name": "surface/canvas",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
-    "light": "#FFFFFF"
+    "dark": "#202020",
+    "light": "#F3F3F3"
    }
   }
  },
@@ -40,7 +40,7 @@
    "name": "surface/raised",
    "type": "color",
    "values": {
-    "dark": "#12121A",
+    "dark": "#2C2C2C",
     "light": "#FFFFFF"
    }
   }
@@ -52,8 +52,20 @@
    "name": "surface/overlay",
    "type": "color",
    "values": {
-    "dark": "#16161F",
+    "dark": "#2C2C2C",
     "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/brand",
+   "type": "color",
+   "values": {
+    "dark": "#1B2B36",
+    "light": "#1B2B36"
    }
   }
  },
@@ -64,8 +76,8 @@
    "name": "surface/inverse",
    "type": "color",
    "values": {
-    "dark": "#EBEEF1",
-    "light": "#0A0A0F"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -76,8 +88,8 @@
    "name": "surface/scrim",
    "type": "color",
    "values": {
-    "dark": "#050508B8",
-    "light": "#0A0A0F7A"
+    "dark": "#0D0D0DB8",
+    "light": "#1B2B367A"
    }
   }
  },
@@ -88,7 +100,7 @@
    "name": "surface/glass",
    "type": "color",
    "values": {
-    "dark": "#0A0A0FB2",
+    "dark": "#202020B2",
     "light": "#FFFFFFCC"
    }
   }
@@ -101,7 +113,7 @@
    "type": "color",
    "values": {
     "dark": "#FFFFFF0F",
-    "light": "#0A0A0F0D"
+    "light": "#1B2B360D"
    }
   }
  },
@@ -113,7 +125,7 @@
    "type": "color",
    "values": {
     "dark": "#FFFFFF1A",
-    "light": "#0A0A0F17"
+    "light": "#1B2B3617"
    }
   }
  },
@@ -124,8 +136,8 @@
    "name": "state/selected",
    "type": "color",
    "values": {
-    "dark": "#00B4FF24",
-    "light": "#007DB31A"
+    "dark": "#CAD2D824",
+    "light": "#1B2B361A"
    }
   }
  },
@@ -137,7 +149,7 @@
    "type": "color",
    "values": {
     "dark": "#FFFFFF",
-    "light": "#0A0A0F"
+    "light": "#1B2B36"
    }
   }
  },
@@ -148,8 +160,8 @@
    "name": "text/primary",
    "type": "color",
    "values": {
-    "dark": "#DCDDE2",
-    "light": "#0A0A0F"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -160,8 +172,8 @@
    "name": "text/secondary",
    "type": "color",
    "values": {
-    "dark": "#A3A3B0",
-    "light": "#4C4C5B"
+    "dark": "#CAD2D8",
+    "light": "#444A4F"
    }
   }
  },
@@ -172,8 +184,8 @@
    "name": "text/muted",
    "type": "color",
    "values": {
-    "dark": "#888B9B",
-    "light": "#615F70"
+    "dark": "#9EA6AB",
+    "light": "#5B6267"
    }
   }
  },
@@ -184,8 +196,8 @@
    "name": "text/disabled",
    "type": "color",
    "values": {
-    "dark": "#615F70",
-    "light": "#888B9B"
+    "dark": "#787F85",
+    "light": "#787F85"
    }
   }
  },
@@ -196,8 +208,32 @@
    "name": "text/inverse",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
+    "dark": "#1B2B36",
     "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/on-brand",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/on-brand-secondary",
+   "type": "color",
+   "values": {
+    "dark": "#CAD2D8",
+    "light": "#CAD2D8"
    }
   }
  },
@@ -208,8 +244,8 @@
    "name": "text/link",
    "type": "color",
    "values": {
-    "dark": "#00B4FF",
-    "light": "#096794"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -220,8 +256,8 @@
    "name": "text/link-hover",
    "type": "color",
    "values": {
-    "dark": "#5CC3FF",
-    "light": "#115276"
+    "dark": "#FFFFFF",
+    "light": "#1B2B36"
    }
   }
  },
@@ -233,7 +269,7 @@
    "type": "color",
    "values": {
     "dark": "#FFFFFF12",
-    "light": "#0A0A0F14"
+    "light": "#DDE5EB"
    }
   }
  },
@@ -244,8 +280,8 @@
    "name": "border/default",
    "type": "color",
    "values": {
-    "dark": "#FFFFFF1F",
-    "light": "#0A0A0F24"
+    "dark": "#444A4F",
+    "light": "#CAD2D8"
    }
   }
  },
@@ -256,8 +292,8 @@
    "name": "border/control",
    "type": "color",
    "values": {
-    "dark": "#757483",
-    "light": "#757483"
+    "dark": "#787F85",
+    "light": "#787F85"
    }
   }
  },
@@ -268,8 +304,8 @@
    "name": "border/strong",
    "type": "color",
    "values": {
-    "dark": "#888B9B",
-    "light": "#615F70"
+    "dark": "#CAD2D8",
+    "light": "#5B6267"
    }
   }
  },
@@ -280,8 +316,8 @@
    "name": "border/focus",
    "type": "color",
    "values": {
-    "dark": "#00B4FF",
-    "light": "#007DB3"
+    "dark": "#EEB868",
+    "light": "#1B2B36"
    }
   }
  },
@@ -292,8 +328,8 @@
    "name": "border/accent",
    "type": "color",
    "values": {
-    "dark": "#00B4FF2E",
-    "light": "#007DB34C"
+    "dark": "#EEB8682E",
+    "light": "#1B2B364C"
    }
   }
  },
@@ -304,8 +340,8 @@
    "name": "brand/primary",
    "type": "color",
    "values": {
-    "dark": "#00B4FF",
-    "light": "#007DB3"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -316,8 +352,8 @@
    "name": "brand/primary-hover",
    "type": "color",
    "values": {
-    "dark": "#5CC3FF",
-    "light": "#096794"
+    "dark": "#FFFFFF",
+    "light": "#444A4F"
    }
   }
  },
@@ -328,8 +364,8 @@
    "name": "brand/primary-pressed",
    "type": "color",
    "values": {
-    "dark": "#0095D1",
-    "light": "#115276"
+    "dark": "#CAD2D8",
+    "light": "#5B6267"
    }
   }
  },
@@ -340,7 +376,7 @@
    "name": "brand/on-primary",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
+    "dark": "#1B2B36",
     "light": "#FFFFFF"
    }
   }
@@ -352,8 +388,8 @@
    "name": "brand/accent",
    "type": "color",
    "values": {
-    "dark": "#00FF9D",
-    "light": "#018750"
+    "dark": "#EEB868",
+    "light": "#EEB868"
    }
   }
  },
@@ -364,8 +400,8 @@
    "name": "brand/on-accent",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
-    "light": "#FFFFFF"
+    "dark": "#1B2B36",
+    "light": "#1B2B36"
    }
   }
  },
@@ -376,8 +412,8 @@
    "name": "status/ok",
    "type": "color",
    "values": {
-    "dark": "#00FF9D",
-    "light": "#02A063"
+    "dark": "#7EBC89",
+    "light": "#7EBC89"
    }
   }
  },
@@ -388,8 +424,8 @@
    "name": "status/ok-fg",
    "type": "color",
    "values": {
-    "dark": "#00FF9D",
-    "light": "#096F45"
+    "dark": "#7EBC89",
+    "light": "#04624E"
    }
   }
  },
@@ -400,8 +436,8 @@
    "name": "status/ok-subtle",
    "type": "color",
    "values": {
-    "dark": "#11291A",
-    "light": "#E1F2E5"
+    "dark": "#2C2C2C",
+    "light": "#DDE5EB"
    }
   }
  },
@@ -412,8 +448,8 @@
    "name": "status/ok-border",
    "type": "color",
    "values": {
-    "dark": "#0E5934",
-    "light": "#56D691"
+    "dark": "#7EBC89",
+    "light": "#04624E"
    }
   }
  },
@@ -424,8 +460,8 @@
    "name": "status/on-ok",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
-    "light": "#0A0A0F"
+    "dark": "#1B2B36",
+    "light": "#1B2B36"
    }
   }
  },
@@ -436,8 +472,8 @@
    "name": "status/info",
    "type": "color",
    "values": {
-    "dark": "#00B4FF",
-    "light": "#115276"
+    "dark": "#5C9BC5",
+    "light": "#005781"
    }
   }
  },
@@ -448,8 +484,8 @@
    "name": "status/info-fg",
    "type": "color",
    "values": {
-    "dark": "#00B4FF",
-    "light": "#096794"
+    "dark": "#5C9BC5",
+    "light": "#005781"
    }
   }
  },
@@ -460,8 +496,8 @@
    "name": "status/info-subtle",
    "type": "color",
    "values": {
-    "dark": "#132635",
-    "light": "#EAEEF4"
+    "dark": "#2C2C2C",
+    "light": "#DDE5EB"
    }
   }
  },
@@ -472,8 +508,8 @@
    "name": "status/info-border",
    "type": "color",
    "values": {
-    "dark": "#115276",
-    "light": "#84C7F1"
+    "dark": "#5C9BC5",
+    "light": "#005781"
    }
   }
  },
@@ -484,7 +520,7 @@
    "name": "status/on-info",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
+    "dark": "#1B2B36",
     "light": "#FFFFFF"
    }
   }
@@ -496,8 +532,8 @@
    "name": "status/attention",
    "type": "color",
    "values": {
-    "dark": "#FFAA00",
-    "light": "#B98102"
+    "dark": "#EEB868",
+    "light": "#EEB868"
    }
   }
  },
@@ -508,8 +544,8 @@
    "name": "status/attention-fg",
    "type": "color",
    "values": {
-    "dark": "#FFAA00",
-    "light": "#825904"
+    "dark": "#EEB868",
+    "light": "#1B2B36"
    }
   }
  },
@@ -520,8 +556,8 @@
    "name": "status/attention-subtle",
    "type": "color",
    "values": {
-    "dark": "#2C2311",
-    "light": "#F3EDE3"
+    "dark": "#2C2C2C",
+    "light": "#DDE5EB"
    }
   }
  },
@@ -532,8 +568,8 @@
    "name": "status/attention-border",
    "type": "color",
    "values": {
-    "dark": "#68470C",
-    "light": "#F2B451"
+    "dark": "#EEB868",
+    "light": "#787F85"
    }
   }
  },
@@ -544,8 +580,8 @@
    "name": "status/on-attention",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
-    "light": "#0A0A0F"
+    "dark": "#1B2B36",
+    "light": "#1B2B36"
    }
   }
  },
@@ -556,8 +592,8 @@
    "name": "status/critical",
    "type": "color",
    "values": {
-    "dark": "#D4003A",
-    "light": "#D4003A"
+    "dark": "#D33F49",
+    "light": "#D33F49"
    }
   }
  },
@@ -568,8 +604,8 @@
    "name": "status/critical-fg",
    "type": "color",
    "values": {
-    "dark": "#FB7F7B",
-    "light": "#C20D26"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -580,8 +616,8 @@
    "name": "status/critical-subtle",
    "type": "color",
    "values": {
-    "dark": "#3E1917",
-    "light": "#F4ECEA"
+    "dark": "#2C2C2C",
+    "light": "#FFFFFF"
    }
   }
  },
@@ -592,8 +628,8 @@
    "name": "status/critical-border",
    "type": "color",
    "values": {
-    "dark": "#991622",
-    "light": "#F3AEA7"
+    "dark": "#D33F49",
+    "light": "#D33F49"
    }
   }
  },
@@ -616,8 +652,8 @@
    "name": "status/ai",
    "type": "color",
    "values": {
-    "dark": "#A855F7",
-    "light": "#892DD3"
+    "dark": "#C9AAEE",
+    "light": "#472268"
    }
   }
  },
@@ -628,8 +664,8 @@
    "name": "status/ai-fg",
    "type": "color",
    "values": {
-    "dark": "#BE8EF9",
-    "light": "#892DD3"
+    "dark": "#C9AAEE",
+    "light": "#472268"
    }
   }
  },
@@ -640,8 +676,8 @@
    "name": "status/ai-subtle",
    "type": "color",
    "values": {
-    "dark": "#301947",
-    "light": "#EDEDF5"
+    "dark": "#2C2C2C",
+    "light": "#DDE5EB"
    }
   }
  },
@@ -652,8 +688,8 @@
    "name": "status/ai-border",
    "type": "color",
    "values": {
-    "dark": "#711AB2",
-    "light": "#CEB4F1"
+    "dark": "#C9AAEE",
+    "light": "#472268"
    }
   }
  },
@@ -664,7 +700,7 @@
    "name": "status/on-ai",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
+    "dark": "#1B2B36",
     "light": "#FFFFFF"
    }
   }
@@ -676,8 +712,8 @@
    "name": "status/inactive",
    "type": "color",
    "values": {
-    "dark": "#757483",
-    "light": "#757483"
+    "dark": "#DDE5EB",
+    "light": "#6F767C"
    }
   }
  },
@@ -688,8 +724,8 @@
    "name": "status/inactive-fg",
    "type": "color",
    "values": {
-    "dark": "#888B9B",
-    "light": "#615F70"
+    "dark": "#CAD2D8",
+    "light": "#5B6267"
    }
   }
  },
@@ -700,8 +736,8 @@
    "name": "status/inactive-subtle",
    "type": "color",
    "values": {
-    "dark": "#25232C",
-    "light": "#EBEEF1"
+    "dark": "#2C2C2C",
+    "light": "#DDE5EB"
    }
   }
  },
@@ -712,8 +748,8 @@
    "name": "status/inactive-border",
    "type": "color",
    "values": {
-    "dark": "#4C4C5B",
-    "light": "#C0BEC6"
+    "dark": "#444A4F",
+    "light": "#CAD2D8"
    }
   }
  },
@@ -724,7 +760,7 @@
    "name": "status/on-inactive",
    "type": "color",
    "values": {
-    "dark": "#FFFFFF",
+    "dark": "#1B2B36",
     "light": "#FFFFFF"
    }
   }
@@ -736,8 +772,8 @@
    "name": "severity/critical",
    "type": "color",
    "values": {
-    "dark": "#D4003A",
-    "light": "#D4003A"
+    "dark": "#D33F49",
+    "light": "#D33F49"
    }
   }
  },
@@ -748,8 +784,8 @@
    "name": "severity/high",
    "type": "color",
    "values": {
-    "dark": "#EE6E3F",
-    "light": "#E26800"
+    "dark": "#D37E00",
+    "light": "#873D00"
    }
   }
  },
@@ -760,8 +796,20 @@
    "name": "severity/medium",
    "type": "color",
    "values": {
-    "dark": "#FFAA00",
-    "light": "#825904"
+    "dark": "#EEB868",
+    "light": "#EEB868"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/medium-border",
+   "type": "color",
+   "values": {
+    "dark": "#EEB868",
+    "light": "#787F85"
    }
   }
  },
@@ -772,8 +820,8 @@
    "name": "severity/low",
    "type": "color",
    "values": {
-    "dark": "#A3A3B0",
-    "light": "#373947"
+    "dark": "#9EA6AB",
+    "light": "#1B2B36"
    }
   }
  },
@@ -784,8 +832,8 @@
    "name": "severity/info",
    "type": "color",
    "values": {
-    "dark": "#757483",
-    "light": "#888B9B"
+    "dark": "#6F767C",
+    "light": "#6F767C"
    }
   }
  },
@@ -808,8 +856,8 @@
    "name": "severity/on-high",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
-    "light": "#0A0A0F"
+    "dark": "#1B2B36",
+    "light": "#FFFFFF"
    }
   }
  },
@@ -820,8 +868,8 @@
    "name": "severity/on-medium",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
-    "light": "#FFFFFF"
+    "dark": "#1B2B36",
+    "light": "#1B2B36"
    }
   }
  },
@@ -832,7 +880,7 @@
    "name": "severity/on-low",
    "type": "color",
    "values": {
-    "dark": "#0A0A0F",
+    "dark": "#1B2B36",
     "light": "#FFFFFF"
    }
   }
@@ -845,7 +893,7 @@
    "type": "color",
    "values": {
     "dark": "#FFFFFF",
-    "light": "#0A0A0F"
+    "light": "#FFFFFF"
    }
   }
  },
@@ -856,8 +904,8 @@
    "name": "data/series-1",
    "type": "color",
    "values": {
-    "dark": "#0095D1",
-    "light": "#007DB3"
+    "dark": "#5C9BC5",
+    "light": "#005781"
    }
   }
  },
@@ -868,8 +916,8 @@
    "name": "data/series-2",
    "type": "color",
    "values": {
-    "dark": "#B98102",
-    "light": "#B98102"
+    "dark": "#EEB868",
+    "light": "#AC7C2E"
    }
   }
  },
@@ -880,8 +928,8 @@
    "name": "data/series-3",
    "type": "color",
    "values": {
-    "dark": "#9D48ED",
-    "light": "#9D48ED"
+    "dark": "#D37E00",
+    "light": "#873D00"
    }
   }
  },
@@ -892,8 +940,8 @@
    "name": "data/series-4",
    "type": "color",
    "values": {
-    "dark": "#02A063",
-    "light": "#02A063"
+    "dark": "#C9AAEE",
+    "light": "#472268"
    }
   }
  },
@@ -904,8 +952,8 @@
    "name": "data/series-5",
    "type": "color",
    "values": {
-    "dark": "#ED4DA6",
-    "light": "#ED4DA6"
+    "dark": "#2B9095",
+    "light": "#006569"
    }
   }
  },
@@ -916,8 +964,8 @@
    "name": "data/series-6",
    "type": "color",
    "values": {
-    "dark": "#4888FD",
-    "light": "#0B44B3"
+    "dark": "#CAD2D8",
+    "light": "#1B2B36"
    }
   }
  },
@@ -928,8 +976,8 @@
    "name": "data/series-7",
    "type": "color",
    "values": {
-    "dark": "#9E4804",
-    "light": "#7B3C0C"
+    "dark": "#7EBC89",
+    "light": "#04624E"
    }
   }
  },
@@ -940,8 +988,8 @@
    "name": "data/series-8",
    "type": "color",
    "values": {
-    "dark": "#029C96",
-    "light": "#029C96"
+    "dark": "#FFFFFF",
+    "light": "#787F85"
    }
   }
  },
@@ -952,8 +1000,8 @@
    "name": "data/sequential-1",
    "type": "color",
    "values": {
-    "dark": "#096794",
-    "light": "#2DAEF0"
+    "dark": "#444A4F",
+    "light": "#CAD2D8"
    }
   }
  },
@@ -964,8 +1012,8 @@
    "name": "data/sequential-2",
    "type": "color",
    "values": {
-    "dark": "#007DB3",
-    "light": "#0095D1"
+    "dark": "#5B6267",
+    "light": "#9EA6AB"
    }
   }
  },
@@ -976,8 +1024,8 @@
    "name": "data/sequential-3",
    "type": "color",
    "values": {
-    "dark": "#0095D1",
-    "light": "#007DB3"
+    "dark": "#787F85",
+    "light": "#787F85"
    }
   }
  },
@@ -988,8 +1036,8 @@
    "name": "data/sequential-4",
    "type": "color",
    "values": {
-    "dark": "#2DAEF0",
-    "light": "#096794"
+    "dark": "#9EA6AB",
+    "light": "#5B6267"
    }
   }
  },
@@ -1000,8 +1048,8 @@
    "name": "data/sequential-5",
    "type": "color",
    "values": {
-    "dark": "#84C7F1",
-    "light": "#115276"
+    "dark": "#CAD2D8",
+    "light": "#1B2B36"
    }
   }
  },
@@ -1012,8 +1060,8 @@
    "name": "data/diverging-1",
    "type": "color",
    "values": {
-    "dark": "#2DAEF0",
-    "light": "#115276"
+    "dark": "#5C9BC5",
+    "light": "#005781"
    }
   }
  },
@@ -1024,8 +1072,8 @@
    "name": "data/diverging-2",
    "type": "color",
    "values": {
-    "dark": "#096794",
-    "light": "#0095D1"
+    "dark": "#005781",
+    "light": "#5C9BC5"
    }
   }
  },
@@ -1036,8 +1084,8 @@
    "name": "data/diverging-3",
    "type": "color",
    "values": {
-    "dark": "#4C4C5B",
-    "light": "#C0BEC6"
+    "dark": "#5B6267",
+    "light": "#CAD2D8"
    }
   }
  },
@@ -1048,8 +1096,8 @@
    "name": "data/diverging-4",
    "type": "color",
    "values": {
-    "dark": "#9E4804",
-    "light": "#E26800"
+    "dark": "#873D00",
+    "light": "#D37E00"
    }
   }
  },
@@ -1060,8 +1108,8 @@
    "name": "data/diverging-5",
    "type": "color",
    "values": {
-    "dark": "#FA8439",
-    "light": "#7B3C0C"
+    "dark": "#D37E00",
+    "light": "#873D00"
    }
   }
  },
@@ -1073,7 +1121,7 @@
    "type": "color",
    "values": {
     "dark": "#FFFFFF14",
-    "light": "#0A0A0F14"
+    "light": "#1B2B3614"
    }
   }
  },
@@ -1084,8 +1132,8 @@
    "name": "data/axis",
    "type": "color",
    "values": {
-    "dark": "#757483",
-    "light": "#757483"
+    "dark": "#787F85",
+    "light": "#5B6267"
    }
   }
  },
@@ -1564,7 +1612,7 @@
    "value": {
     "fontFamily": "Inter",
     "fontSize": 72,
-    "fontStyle": "Bold",
+    "fontStyle": "Semi Bold",
     "lineHeight": 76,
     "letterSpacing": -2.16
    }
@@ -1578,7 +1626,7 @@
    "value": {
     "fontFamily": "Inter",
     "fontSize": 56,
-    "fontStyle": "Bold",
+    "fontStyle": "Semi Bold",
     "lineHeight": 62,
     "letterSpacing": -1.4
    }
@@ -1592,7 +1640,7 @@
    "value": {
     "fontFamily": "Inter",
     "fontSize": 40,
-    "fontStyle": "Bold",
+    "fontStyle": "Semi Bold",
     "lineHeight": 46,
     "letterSpacing": -0.8
    }
@@ -2973,7 +3021,7 @@
    "props": {
     "fontFamily": "Inter",
     "fontSize": 72,
-    "fontStyle": "Bold",
+    "fontStyle": "Semi Bold",
     "lineHeight": 76,
     "letterSpacing": -2.16,
     "fill": {
