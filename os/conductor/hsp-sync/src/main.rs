@@ -48,6 +48,9 @@
 //! newest is older than a period (and a little: an eighth of it, at least two hours), when there is none, or
 //! when it is locked for less than the schedule says. That is a node that was off, has lost the time or has
 //! stopped; `check` then exits 1 every time. The times are the ones the node wrote and this computer's clock.
+//! They also hold each of the node's snapshots to what this device has seen: one dated two hours or more
+//! after this device saw a root generation must hold that generation or a newer one. The device keeps the
+//! roots it saw, with the time, in the state's `roots` file.
 //!
 //! Under a limit `push` sends no file whose bytes are more than the room left, and says so.
 //!
@@ -94,6 +97,9 @@ fn kept_said(s: &hsp_sync::Sched, k: &hsp_sync::Kept) {
         None => println!("FOUND no snapshot: the node says it takes one every {} and lists none of its own. Its clock may not be set (it takes none without the time), or it has only just started", span(s.every)),
         Some(age) if k.late => println!("FOUND late snapshot: the node says it takes one every {}, and its newest is {} old by this computer's clock. The node was off, has lost the time, or is not taking them", span(s.every), span(age)),
         Some(age) => println!("KEPT {} of the node's own snapshots, the newest {} old", k.listed, span(age)),
+    }
+    if let Some(st) = k.stale {
+        println!("FOUND stale snapshot: the node's snapshot {} is dated after this device saw root generation {}, and holds generation {}: an old state under a new date", st.number, st.seen, st.holds);
     }
     if k.lock_short > 0 {
         println!("FOUND short lock: the node's newest snapshot is locked for {} less than the {} its schedule says", span(k.lock_short), span(s.lock));
@@ -280,7 +286,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
                 println!("SKIPPED: the last period went without a snapshot, because locked snapshots hold every number. It takes one again when the oldest lock runs out");
             }
             // What the listing shows of it: the schedule above is the node's word.
-            let kept = hsp_sync::kept(&s, &hsp_sync::snapshots(&mut shell, &cfg)?, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "this computer's clock is before 1970")?.as_secs());
+            let Some((_, kept)) = hsp_sync::schedule_kept(&mut shell, &cfg)? else { return Ok(false) };
             kept_said(&s, &kept);
             Ok(!s.skipped && !kept.open())
         }

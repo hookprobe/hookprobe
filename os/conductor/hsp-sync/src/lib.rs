@@ -190,6 +190,8 @@ fn open_index<'r>(cfg: &Config<'_>, room: &'r mut [(u32, u64)]) -> Result<Index<
 }
 
 fn save_index(cfg: &Config<'_>, index: &Index<'_>) -> Result<(), String> {
+    // The newest root this device has seen, with the time it first saw it ([`stale`] holds snapshots to it).
+    note_root(cfg.state, index.newest());
     let mut out = vec![0u8; index::stored_len(index.len())];
     let n = index.store(&mut out).map_err(index_why)?;
     replace(&cfg.state.join("index"), &out[..n])
@@ -358,13 +360,64 @@ pub struct Kept {
     /// The newest is locked for this many seconds less than the schedule says (0: as it says, or it was
     /// taken before the schedule was last set).
     pub lock_short: u64,
+    /// One of the node's snapshots is dated after this device saw a root and holds an older one ([`stale`]).
+    pub stale: Option<Stale>,
 }
 
 impl Kept {
     /// The owner has something to look at.
     pub fn open(&self) -> bool {
-        self.late || self.lock_short > 0
+        self.late || self.lock_short > 0 || self.stale.is_some()
     }
+}
+
+/// A snapshot of the node's own that is older than its date says ([`stale`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stale {
+    pub number: u8,
+    /// The root generation the snapshot holds.
+    pub holds: u64,
+    /// The root generation this device had seen, two hours or more before the snapshot's date.
+    pub seen: u64,
+}
+
+/// What separates this computer's clock from the node's at most, for [`stale`].
+pub const CLOCKS_APART: u64 = 7200;
+
+/// Roots kept in the state's `roots` file: the newest, each with the time this device first saw it.
+const ROOTS_KEPT: usize = 64;
+
+fn seen_roots(state: &Path) -> Vec<(u64, u64)> {
+    let Ok(text) = std::fs::read_to_string(state.join("roots")) else { return vec![] };
+    text.lines().filter_map(|l| l.split_once(' ').and_then(|(t, r)| Some((t.parse().ok()?, r.parse().ok()?)))).collect()
+}
+
+/// Keep `root` with the time now, if it is newer than the newest kept. A failure to write loses a check, not data.
+fn note_root(state: &Path, root: u64) {
+    let mut seen = seen_roots(state);
+    if root == 0 || seen.last().is_some_and(|(_, r)| *r >= root) {
+        return;
+    }
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else { return };
+    seen.push((now.as_secs(), root));
+    let from = seen.len().saturating_sub(ROOTS_KEPT);
+    let text: String = seen.iter().skip(from).map(|(t, r)| format!("{t} {r}\n")).collect();
+    let _ = std::fs::write(state.join("roots"), text);
+}
+
+/// A snapshot of the node's own that is dated after this device saw a root generation and holds an older
+/// one: the node wrote a new date on an old state. `seen` is (time, root generation) as this device saw them,
+/// by this computer's clock; a snapshot is held to the roots seen [`CLOCKS_APART`] or more before its date.
+///
+/// What it rests on: a snapshot holds the root generation of the commit it was taken at, and root generations
+/// only grow. **Not found:** a node that also writes a false generation on the snapshot; that is found by
+/// restoring from it. And nothing is known of the time before this device first looked.
+pub fn stale(shots: &[Shot], seen: &[(u64, u64)]) -> Option<Stale> {
+    shots.iter().filter_map(|s| {
+        let taken = s.taken?;
+        let bound = seen.iter().filter(|(t, _)| t.saturating_add(CLOCKS_APART) <= taken).map(|(_, r)| *r).max()?;
+        (s.generation < bound).then_some(Stale { number: s.number, holds: s.generation, seen: bound })
+    }).next()
 }
 
 /// How old the newest of the node's snapshots may be before it is late: a period, and an eighth of one but at
@@ -382,13 +435,13 @@ pub fn late_after(every: u64) -> u64 {
 pub fn kept(sched: &Sched, shots: &[Shot], now: u64) -> Kept {
     let own = || shots.iter().filter_map(|s| s.taken.map(|t| (t, s.lock_until)));
     let Some((taken, lock_until)) = own().max() else {
-        return Kept { listed: 0, newest_age: None, late: true, lock_short: 0 };
+        return Kept { listed: 0, newest_age: None, late: true, lock_short: 0, stale: None };
     };
     let age = now.saturating_sub(taken);
     // A snapshot from before the schedule was last set has the lock of the schedule of its day.
     let since_set = sched.set.is_none_or(|(at, _)| taken >= at);
     let lock_short = if since_set { sched.lock.saturating_sub(lock_until.saturating_sub(taken)) } else { 0 };
-    Kept { listed: own().count(), newest_age: Some(age), late: age > late_after(sched.every), lock_short }
+    Kept { listed: own().count(), newest_age: Some(age), late: age > late_after(sched.every), lock_short, stale: None }
 }
 
 /// [`kept`] for the node as it answers now: its schedule and its listing. `None`: it has no schedule, or
@@ -397,7 +450,7 @@ pub fn schedule_kept(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Opti
     let Some(sched) = schedule(shell, cfg)? else { return Ok(None) };
     let shots = snapshots(shell, cfg)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "this computer's clock is before 1970")?.as_secs();
-    Ok(Some((sched, kept(&sched, &shots, now))))
+    Ok(Some((sched, Kept { stale: stale(&shots, &seen_roots(cfg.state)), ..kept(&sched, &shots, now) })))
 }
 
 /// The node's refusal of a device without the right (`hsp_core::code::DENIED`).
