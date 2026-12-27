@@ -1,7 +1,7 @@
 # 114: Do the new rules stay quiet on phones? (pre-registration, 2026-12-26)
 
 **Status: run and scored once, 2026-12-27 (§6). All seven rules PASS on the counted days, but the Android counted only 2
-of its 7 days, and `slow` passes by one alert. With no day left out it would have failed.** §1 to §5 are the plan as
+of its 7 days, and `slow` passes by one alert. With no day left out it would have failed.** §7 describes the hours of the false alerts. §1 to §5 are the plan as
 merged before the data was opened.
 
 ## 1. Question
@@ -172,7 +172,7 @@ equal, no error. The output hash went to intel-data before it opened the lists o
 **The cause of the two alerts is not known.** They fall on the same morning (08:55 and 09:28 UTC) and the same port, on two
 different phones. That day the scanner counted 3,715 failed calls on the Android and 1,132 on the iPhone, against at most
 173 on any other day. An outage of the lab's internet line would look like that. **This is a guess after the fact, not
-checked,** and the captures were not opened again for it.
+checked,** and the captures were not opened again for it. **Added later:** they were, for §7. The line was not silent.
 
 **What it means**
 
@@ -200,7 +200,7 @@ Both phones are now **spent for these seven rules**, and for an outage guard bui
 of output hashes, made before scoring: `5d39983aa4ae04fa7f4a7761ad5e15a1ae65c5680b64ecd697c8f98b2b50d5db`; of the scorer's
 output: `a03f3ff2b4a3298a3642d4fba800315f16eac35652b650111c76c9bff849fec3`.
 
-## 7. What still answered when `slow` alerted? (a description, fixed 2026-12-27 before this look; not run)
+## 7. What still answered when `slow` alerted? (a description, fixed before the look; run 2026-12-27)
 
 **What this is.** `slow` counts addresses that do not answer. This look prints, for the two phones, how many connections were
 tried and answered around its alerts. **It has no reading, no limit and no verdict,** and changes nothing in §6.
@@ -259,3 +259,48 @@ intel-data before anything is printed. intel-data records the look and recounts 
 | `test_answered.py` | `9116ec01c8a88899ef7901e2c3fabb1fa0421d5ab7d9776c33be1bac943e545b` |
 
 Checked on made-up captures only (`test_answered.py`): 42 mistakes planted in the two tools were all noticed by the test.
+
+### 7.1 What was seen (one run, 2026-12-27, 09:52:31 to 09:52:48 UTC)
+
+The operator's go: "Yes, counts only". The plan was pushed before the run (`59c0dd428`), and the output hash went to
+intel-data before anything was printed. All 14 hashes and frame counts equal. The 11 alerts are the 9 and 2 known from §6.
+
+**The line was not dead.** On 23 February, from about 08:40 to 15:50 UTC, most new TCP connections of both phones got no
+answer at all, while DNS and most UDP flows were answered and open connections still received data.
+
+| By hour table, 23 February (UTC) | TCP attempts answered | Refused | UDP flows replied | DNS answered |
+|---|---|---|---|---|
+| Android, 00 to 08 | 851 of 852 | 0 | 227 of 227 | 11 of 11 |
+| **Android, 09 to 16** | **605 of 4,176 (14%)** | 0 | 177 of 181 | 303 of 303 |
+| Android, 16 to 24 | 969 of 1,011 (96%) | 0 | 190 of 190 | 20 of 20 |
+| iPhone, 00 to 08 | 2,292 of 2,384 (96%) | 0 | 1,102 of 3,135 (35%) | 128 of 129 |
+| **iPhone, 09 to 16** | **649 of 1,804 (36%)** | 0 | 396 of 581 (68%) | 163 of 164 |
+| iPhone, 16 to 24 | 290 of 353 (82%) | 0 | 172 of 173 | 149 of 150 |
+
+- **All 11 alerts fall between 08:55 and 15:13,** inside that period. On the other days 501 of 507 ten-minute slots with 20
+  or more attempts had over 80% answered.
+- **In the window of the Android's first alert** 23 of 165 attempts were answered and all 7 UDP flows replied. The iPhone
+  got 6 of its 7 attempts answered in the same two minutes.
+- **In the window of the iPhone's first alert** 26 of 111 attempts were answered. 71 of the 111 came in one 10 s step. The
+  Android got 6 of 14.
+- **Signs of life:** in the 400 minutes from 08:50 to 15:30 (limits chosen by intel-data after seeing the table) the
+  Android had one in every minute, the iPhone in 308.
+- The iPhone's low UDP share is not special to those hours; it was lower in the night before.
+
+**In words:** for about seven hours most new TCP connections of both phones got no answer, while other traffic went on, and
+`slow` alerted again and again. The line was not down, as §6 had guessed. The counts do not name a cause.
+
+**What follows.** By the rule set above, this counts neither for nor against an outage guard, and `slow` stays as it is,
+observe-only. It does say what a lab test would have to imitate: a long partial failure, not only a cable pull. The
+Android made up to 99 attempts in 10 seconds.
+
+**Recount.** intel-data counted the captures again with its own program (`steps.py`, SHA-256 `16735369…`), written from the
+text of §7 after reading the code. 54,140 steps compared: no difference in any of the nine counts, and the same 11 alerts.
+- **Without the flows labelled malicious:** the same 11 alerts. The iPhone's counts do not change. The Android's 23 February
+  goes from 6,358 attempts, 2,545 answered, to 6,233 and 2,446.
+- **Order of events:** this recount ran at 09:52:51 UTC, before the operator had agreed to it; messages between the sessions
+  had crossed, and "Yes, counts only" was given for Neuro's run. Nobody opened its figures until the operator was told and
+  answered "Yes, use it", in both sessions.
+
+SHA-256 of the list of output hashes: `259f0b5d038c5100e93896be68fb5510fb4e6281bd9fe2dbd93619f1a3e70a3f`; of the printed
+tables: `4a071216e7b2d0d3c7c90dc97c118d6da50bc4ed9f574b6a8025f1e1a74b213d`.
