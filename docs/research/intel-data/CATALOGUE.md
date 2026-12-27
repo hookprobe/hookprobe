@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 17, OPEN 97, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 220.
+Sources: COMMERCIAL 18, OPEN 97, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 221.
 
 ## attack_simulation
 
@@ -169,6 +169,7 @@ Sources: COMMERCIAL 17, OPEN 97, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `uq-netflow-nids` | [UQ NetFlow NIDS datasets (NF-UNSW-NB15, NF-ToN-IoT, NF-BoT-IoT, NF-CSE-CIC-IDS2018, NF-UQ-NIDS; v1/v2/v3)](https://staff.itee.uq.edu.au/marius/NIDS_datasets/) | University of Queensland (Portmann, Sarh / AU | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `bccc-cic-ids2017` | [BCCC-CIC-IDS2017](https://www.yorku.ca/research/bccc/ucs-technical/cybersecurity-datasets-cds/intrusion-detection-dataset-bccc-cic-ids2017/) | Behaviour-Centric Cybersecurity Center ( / CA | UNKNOWN | — | — | — | request_form | 2 | partially_verified |
 | `hookprobe-household-alarms` | [Household network alarm export (looked at on one day, no further use)](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
+| `hookprobe-server-exports-2026-12` | [HookProbe public server, investigation report and detection tables (December 2026)](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | — | ✅ | — | eligibility_restricted | 2 | partially_verified |
 | `unsw-nb15` | [UNSW-NB15](https://research.unsw.edu.au/projects/unsw-nb15-dataset) | UNSW Canberra (Cyber Range Lab, ACCS) / AU | RESEARCH | — | — | — | public_download | 2 | verified |
 | `darpa-transparent-computing` | [DARPA Transparent Computing (E3/E5)](https://github.com/darpa-i2o/Transparent-Computing) | DARPA I2O / US | OPEN | ✅ | ✅ | ✅ | public_download | 1 | verified |
 | `mawilab` | [MAWILab](http://www.fukuda-lab.org/mawilab/) | Fukuda Lab, National Institute of Inform / JP | RESEARCH | — | — | — | public_download | 1 | verified |
