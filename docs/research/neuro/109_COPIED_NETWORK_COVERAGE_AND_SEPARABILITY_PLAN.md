@@ -1,7 +1,7 @@
 # 109. Can the device notice a copy of its own Wi-Fi network? (plan)
 
-Status: **plan, 2026-12-25; the harmless count (P2) is pre-registered in §9 and not run; the fixed rules exist as a tested
-module that nothing calls (§10). Nothing is measured, and nothing here authorises a kernel change, a capture or a
+Status: **plan, 2026-12-25; the harmless count (P2) ran once on 2026-12-27 and gives no verdict: 7 names where 20
+are needed (§9.1); the fixed rules exist as a tested module that nothing calls (§10). Nothing here authorises a kernel change, a capture or a
 transmission.** The operator held the RF thread "until doc 108 is scored" (2026-12-24). Doc 108 is scored and G1 is
 closed. The operator then wrote "continue with the next step after and enhance" (2026-12-25).
 
@@ -178,6 +178,40 @@ HomePods fixed that on the sensor today (#2983) and gave the slot for the count.
     like a neighbour's. The script cannot tell and prints no name; HomePods are asked whether test networks ran on
     those days.
 - **HomePods keep an archive** of the older results on the sensor. It is not used.
+
+### 9.1 Result (one run, 2026-12-27, 11:34:20 to 11:35:02 UTC): no verdict
+
+The operator's go: "Yes, all days", to "Run the Pi count once on all stored Wi-Fi results back to 14 November, not just the
+last 7 days?". intel-data had checked the script before.
+
+| Counted | |
+|---|---|
+| Files read; gone meanwhile | 1,507; 0 |
+| Beacons; of these without a name; unreadable lines | 749,370; 27,253; 0 |
+| Days with a counted name; hours with beacons | 6; 13 |
+| **Names** | **7** (20 needed) |
+| Names on a day (name-days) | 38 |
+| Names with a second address (R3) | 0 of 7; 0 of 38 name-days |
+| Names with a weaker second address (R2) | 0 of 7; 0 of 38 name-days |
+| Addresses with two names, or with a changed security, on a day | 0 |
+
+- **No verdict, by the rule fixed before.** The zeros are not a pass: with 7 names, even a true share of a third could give
+  zero by chance about one time in twenty.
+- **The days:** 14 November; 19, 20, 21, 23 and 27 December; 6 or 7 names on each.
+- **Correction to the limits above:** 2 December does not dominate. All its 1,057 files, and the 50 of 3 December, are
+  empty (0 bytes; sizes looked at after the run). Two days expected from the file names, 15 and 18 November, were no longer
+  in the folder.
+- **More days would not help.** The same 6 or 7 names a day are what this sensor hears on its one channel. The bar of 20
+  names stays, and the count is not repeated here.
+- **Still a limit:** our own bench networks may be among the 7.
+
+**What follows.** P2 cannot be answered from this sensor as it stands. R2 and R3 therefore have no harmless rate, and
+neither may be more than a note to the owner. It would take scans over all channels, from the device itself (P1) or from
+another place. R1 does not depend on this count: it asks for our own address on a channel we do not use. It waits for the
+check of the scan's own-address counter (P0).
+
+SHA-256 of the output: `6db699c0be33a36f1d34f3dd20a1f52101e09dd0e067dd1474d723e9a34b34c2`. Nothing but the counts left the
+sensor, and the script was removed from it.
 
 ## 10. The fixed rules as code
 
