@@ -3,7 +3,7 @@
 
 - **Status:** plan, written before any count.
 - **Why:** gap 7 of doc 119. Rule 118 reports 50 MB in a minute or 100 MB in 15 minutes. In our lab it missed thefts of
-  8, 48 and 50 MB. A lower limit for every upload would report cameras and photo backups all day.
+  8 and 50 MB. A lower limit for every upload would report cameras and photo backups all day.
 - **Idea:** judge only uploads to a **new** destination. The kernel already remembers which destinations a device used
   (`pairbase.rs`), but only as background for the model. Nothing is reported from it.
 
@@ -18,7 +18,7 @@ that rare?
 |---|---|---|
 | Development | UNSW-IoTraffic, 27 smart-home devices, each device's days before its cut | choose the numbers |
 | Set aside | the same devices from the cut on | tried once, with the numbers committed before |
-| Our lab (doc 118) | thefts of 8 MB, 48 MB in six pieces, 50 MB in fifty pieces, 120 MB | check of the arithmetic only: every place is new there |
+| Our lab (doc 118) | thefts of 8 MB, 50 MB in fifty pieces, 120 MB. The 48 MB theft is left out: its recording holds 11.5 MB, the rest was lost | check of the arithmetic only: every place is new there |
 
 - The set-aside part is not unseen. Doc 115 read both halves for uploads per minute and per 15 minutes, among other work.
   Nobody looked at new destinations. The set stays "spent, new question".
