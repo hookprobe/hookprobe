@@ -219,6 +219,20 @@ characters. One code that holds both, or a recovery key that signs the roster's 
 alone suffices, is a change to what the operator decided for the recovery key and to the roster's rules; it
 is listed for the review and not built.
 
+**A revocation hidden from a device that was away (`hsp-sync`, 2026-12-27).** A device keeps the roster's
+length and head and refuses a chain that does not pass through them. A device that has not run since a
+revocation keeps the shorter head, and a chain cut before the revocation passes through it. Whoever can
+write the records (the node, or the revoked device while its session lasts) can put the roster back as it
+was and take away the new epoch's envelopes; the device that was away then goes on sealing under the old
+key, which the revoked device holds. Shown in a test. A checkpoint names the roster's length when it was
+signed, so since 2026-12-27 every run refuses a roster shorter than a member's checkpoint says, of the
+checkpoints the state keeps. The ones read from the node do not help here (the same hand removes them); the
+ones carried by hand do. So after a `revoke` the shell says: `carry-checkpoints` on this device,
+`take-checkpoints` on the others. A device that was handed nothing is not protected, and that is the limit:
+closing it without a person needs a way to the other devices that the node does not control. Ending the
+revoked device's access at the node in the same action is proposed in `revoked-device-access.md` (not
+approved, not built).
+
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its
 writes; the other devices would read a file it stores under an old epoch's key.
