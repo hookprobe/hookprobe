@@ -75,6 +75,10 @@ an independent review.
   shell 2026-12-27 by a roster head kept with the key (`hsp-sync recover --roster`; `key-management.md`
   section 5a). Not audited. **For the review and the operator:** whether the recovery key should itself
   bind the roster (sign its first entry, or carry its hash), so that the owner keeps one thing.
+- **A revocation hidden from a device that was away**: the roster put back as it was before a revocation
+  is accepted by a device that had not run since, which then seals under the old key (shown in a test).
+  Since 2026-12-27 a device that holds a member's checkpoint naming a longer roster refuses it; carried by
+  hand after a `revoke`, that closes it for the devices that were handed one, and for no others.
 - **Checkpoints that reach a device by a way the node does not control**: built in the reference shell
   2026-12-27 as text one device writes and another takes (`hsp-sync carry-checkpoints`, `take-checkpoints`;
   `key-management.md` section 5a, "Checkpoints carried by hand"). Not audited. Not built: any way that

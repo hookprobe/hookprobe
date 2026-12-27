@@ -1721,3 +1721,62 @@ fn no_two_tests_name_a_folder_alike() {
     }
     assert!(seen.len() > 50);
 }
+
+/// A device that was away when another was revoked keeps the shorter roster. Served the chain cut before the
+/// revocation, it goes on sealing under the old key, which the revoked device holds. A checkpoint names the
+/// roster's length when it was signed: a device that holds one from a member, carried by hand, refuses a
+/// chain shorter than that.
+#[test]
+fn a_roster_cut_before_a_revocation_is_refused_by_a_device_that_holds_a_members_checkpoint() {
+    use hsp_sync::members::{carry, take_carried};
+    let node = Served::start();
+    let (a, away, told, gone) = (Dir::new("cut-a"), Dir::new("cut-away"), Dir::new("cut-told"), Dir::new("cut-gone"));
+    init(&a.0, &mut entropy()).unwrap();
+    node.run(|s| enrol(s, &cfg(&a.0), &mut entropy())).ok().unwrap();
+    let mut prints = vec![];
+    for state in [&away, &told, &gone] {
+        let (keys, fingerprint) = request(&state.0, &mut entropy()).unwrap();
+        node.run(|s| admit(s, &cfg(&a.0), &keys, &fingerprint, &mut entropy())).unwrap();
+        node.run(|s| join(s, &cfg(&state.0))).unwrap();
+        prints.push(fingerprint);
+    }
+    let folder = Dir::new("cut-folder");
+    folder.write("one.txt", b"before the revocation");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    for state in [&away, &told, &gone] {
+        node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+    }
+    let before = std::fs::read(gone.0.join("chain")).unwrap();
+    let epoch_of = |d: &Dir| std::fs::read_to_string(d.0.join("key")).unwrap().lines().count();
+
+    // The last device is revoked; the first stores under the new epoch and signs what it saw.
+    node.run(|s| revoke(s, &cfg(&a.0), &prints[2], &mut entropy())).unwrap();
+    folder.write("two.txt", b"after the revocation");
+    node.run(|s| push(s, &cfg(&a.0), &folder.0, &mut entropy())).unwrap();
+    let carried = carry(&cfg(&a.0)).unwrap();
+    // One device is handed that by its owner; the other is not.
+    assert_eq!(take_carried(&cfg(&told.0), &carried.text).unwrap().refused, 0);
+
+    // The revoked device still has a session: it writes the roster back as it was, and takes away the
+    // envelopes of the new epoch and the checkpoints.
+    node.run(|s| overwrite(s, &cfg(&gone.0), ROSTER, &before)).unwrap();
+    node.run(|s| overwrite(s, &cfg(&gone.0), KEYRING, &[])).unwrap();
+    node.run(|s| overwrite(s, &cfg(&gone.0), CHECKPOINTS, &[])).unwrap();
+
+    // The device that holds a member's checkpoint stops: the chain is shorter than that member signed.
+    let mine = Dir::new("cut-mine");
+    mine.write("told.txt", b"not to be read by the revoked device");
+    let e = node.run(|s| push(s, &cfg(&told.0), &mine.0, &mut entropy())).unwrap_err();
+    assert!(e.contains("holds back"), "{e}");
+    assert_eq!(epoch_of(&told), 1, "and it took nothing");
+    // The device that holds none goes on under the old key: what a checkpoint by hand is for.
+    let theirs = Dir::new("cut-theirs");
+    theirs.write("away.txt", b"sealed under the key the revoked device holds");
+    let p = node.run(|s| push(s, &cfg(&away.0), &theirs.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), epoch_of(&away)), (1, 1));
+
+    // A member with the whole roster repairs; both then take the new epoch and store under it.
+    node.run(|s| repair(s, &cfg(&a.0), &mut entropy())).unwrap();
+    let p = node.run(|s| push(s, &cfg(&told.0), &mine.0, &mut entropy())).unwrap();
+    assert_eq!((p.stored.len(), epoch_of(&told)), (1, 2), "{p:?}");
+}

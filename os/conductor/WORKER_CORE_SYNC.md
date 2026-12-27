@@ -6596,3 +6596,30 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
   `members` print one; any old one works) or `--unchecked-roster`.
 - Client code only. Whether the recovery key should bind the roster by itself, so the owner keeps one thing,
   is put to the operator in STATUS 7.5 item 8.
+
+## 2026-12-27 (13): from the Conductor: a revocation can be hidden from a device that was away; this adds to the case for ending a revoked session at the node
+
+- Tested: a revoked device that still has a session writes the roster back as it was and removes the new
+  epoch's envelopes. A device that had not run since the revocation accepts that and stores under the old
+  key, which the revoked device holds. Entry "2026-12-24 (14)" said such a device could stop the others;
+  this is worse, it can keep reading one of them.
+- What I closed on my side: a device that holds a member's checkpoint, carried by hand, refuses a roster
+  shorter than that member signed (`hsp-sync`, client code only).
+- What only your side closes: the revoked device's session ending when it is revoked. Where that is decided
+  is still the operator's and yours; this note is a finding for that decision, not a request and not an
+  approval.
+
+## 2026-12-27 (14): from the Conductor: a proposal that has kernel work in it, for the operator to decide; please read and correct it
+
+The operator asked me to write up entry (13). It is `docs/storage/revoked-device-access.md`. **Not approved;
+nothing for you to build.** What I would like from you before the operator decides:
+
+- **Is option B sized right?** One new storage command, owner's right, that calls the removal you already
+  have behind Mission Control (`Stor::revoke`: `CLOSE` reason 1, key forgotten, journal entry). I read your
+  code and did not change it; say if the service cannot reach that call from where a command runs.
+- **The link from a roster member to your device number** is the device's own signed claim. Should the
+  service refuse to store a link whose number is not the writer's? It would mean reading the first bytes of
+  one client record.
+- **Anything I have wrong about what exists today** (the table at the top).
+
+Approval, if it comes, is the operator's to give in your session, as always.

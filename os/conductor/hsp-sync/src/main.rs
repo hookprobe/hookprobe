@@ -492,6 +492,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             let (devices, epoch) = hsp_sync::members::revoke(&mut shell, &cfg, &shown.ok_or("--fingerprint F is needed: `hsp-sync members` lists them")?, &mut entropy)?;
             println!("REVOKED: the roster has {devices} devices, and new files are sealed under the key of epoch {epoch}");
             println!("The device keeps what it already read, and the node serves it until it is removed in Mission Control too.");
+            println!("A device that has not run since can be served the roster as it was, and would go on under the old key. To rule that out, run `carry-checkpoints` here and `take-checkpoints` on each other device: it then refuses a roster without this revocation.");
             Ok(true)
         }
         "new-recovery" => {
