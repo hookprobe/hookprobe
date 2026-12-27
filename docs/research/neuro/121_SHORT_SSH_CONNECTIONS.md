@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# 121: Can heqk tell a failed SSH login from a real one? Plan, before any read (2026-12-27)
+# 121: Can heqk tell a failed SSH login from a real one? Not well enough (2026-12-27)
 
-- **Status:** plan. Nothing in §2 has been opened except the column list and the time spans.
+- **Result:** the rule on trial **failed** its own bar on the development part: 11 of 13 guessing sources looked "short"
+  (84.6%), 90% was required. No rule is proposed and rule 124 stays as it is. The set-aside part was not read. §1 to §6
+  are the plan as it stood before each step; the result is in §7.
 - **Why:** doc 120 §4. Rule 124 misses slow password guessing, and a lower limit on all SSH connections would report
   backup jobs. heqk sees a connection's length and size, never whether the login failed.
 - **Permission (operator, 2026-12-27):** use for security rules only, never training; only totals leave the machine; all
@@ -75,3 +77,51 @@ the server's data.
   same numbers.
 - Why packets and not bytes: the size of the key exchange depends on the programs' age. A failed login with a new key
   exchange (3.7 kB) is larger than a real sign-in with an old one (2.9 kB). The number of packets hardly changes.
+
+## 7. Result
+
+**Reads, all on 2026-12-27:** column list and time spans 19:03 UTC; file format 19:06; development part 19:07, 19:17 (the
+rule) and 19:17 (each guessing source, without its address, after the failure). Programs: `ssh_short.py`, SHA-256
+`72ef2a62...` for the first read and `28c60aaf...` for the rule.
+
+**The file has 2,752,731 rows, 7,304 fewer than the listing.** The database drops records after 30 days, which would explain
+it: the export starts four hours later than the listing did. We did not confirm that.
+
+**Lost records:** all 465 failures from 1 to 14 December have a port 22 connection of the same address within 300 seconds.
+
+**The 13 guessing sources (824 connections):**
+
+| Measure | Per connection, 5 / 50 / 95 / 99% | Per source, 5 / 50 / 95 / 99% |
+|---|---|---|
+| Seconds | 0.36 / 1.9 / 6.1 / 10.2 | 0.18 / 1.7 / 8.7 / 8.7 |
+| Bytes from the client | 1,672 / 1,736 / 2,024 / 3,276 | 1,672 / 1,912 / 3,260 / 3,260 |
+| Packets from the client | 11 / 11 / 15 / 21 | 11 / 11 / 21 / 21 |
+
+**Our lab** (OpenSSH 9.2, 10 connections per case, hydra 5; direct and with 80 ms of delay), packets from the client:
+
+| Case | Direct | With delay |
+|---|---|---|
+| Port check, reads the greeting only | 5 | 5 |
+| Key scan | 8 | 9 to 10 |
+| Wrong password, wrong key, hydra | 12 to 15 | 12 to 16 |
+| Real sign-in that does almost nothing | 18 to 23 | 18 to 26 |
+| Terminal, copy, small backup | 24 and more | 26 and more |
+
+**The rule on the development part:**
+
+| Question | Result | Bar |
+|---|---|---|
+| Guessing connections that are short | 92.0% | 90%, met |
+| Guessing sources that are short by their median | 11 of 13, 84.6% | 90%, **missed** |
+| Guessing sources with 10 short connections in a day | 8 of 13 | none |
+| Guessing sources caught by rule 124 today, by connections | 3 of 13 | none |
+| Other addresses with 10 short connections in a day | 2 with 1 to 4 failures, 8 with none | none |
+
+**Why it fails:** the two sources that do not fit have medians of 17 and 21 packets. That is what several passwords in one
+connection would look like. A real sign-in starts at 18 packets, so a wider "short" would include real ones.
+
+**What we do not do:** we do not move the limit until it passes, and we do not open the set-aside part. The rule would find
+more than rule 124 does (8 against 3), but the 8 addresses without any recorded failure show that its false alarms are
+not understood.
+
+**What stays true for the owner:** keys instead of passwords, and no open SSH port. Then slow guessing cannot succeed.
