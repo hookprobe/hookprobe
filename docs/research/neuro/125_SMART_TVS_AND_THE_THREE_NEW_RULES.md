@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 125: Smart TVs and the three new rules (2026-12-27)
 
-- **Status:** plan, written before any row of the data was read.
+- **Status:** done. On smart TVs of 2026, used by a script in a laboratory:
+  **missing names passes** (0 alerts in 32.9 days on three unseen TVs with plain DNS, §9); **new place and many places fail**, and **no limit on the number of
+  places tells a TV from a relay** (§7). §1 to §5 were written before any row was read.
 - **Why:** docs 122, 123 and 124 passed on 27 smart-home devices from 2016 and 2017, with no TV among them. TV boxes are what Kimwolf uses. Published
   counts say that a TV passes doc 124's limit of 48 places a day (doc 124 §10).
 - **Questions:** (A) do the three rules, unchanged, stay quiet on TVs of 2026? (B) if the count of places does not, is there a limit for
@@ -144,3 +146,33 @@ The intel-data session counted the five files with its own program, written from
 6. A pass covers only TVs that use plain DNS.
 
 New command `tv_places.py missing`; the repeated count on the five files with it is a check of the program, not new evidence.
+
+## 9. The run on the six files: PASS for missing names
+
+One run on 2026-12-27, 20:56:05 to 20:57:53 UTC, with plan and tool at `5e9cd65f1`, pushed before the folder was opened. Tool SHA-256
+`b5c2d2add6dc8c7610de9dfb2f3a8e461f8b857f70a00370f2bceaa1db5e3d47`.
+
+| TV | Hours with a frame, of the span | Answers | With code 3 | Bytes without a name | Highest reading 10 min / 1 h / 24 h | Alerts |
+|---|---|---|---|---|---|---|
+| Samsung (Tizen) | 284 of 412 | 220,841 | 3 | 2% | 1 / 1 / 1 | 0 |
+| LG (webOS) | 308 of 428 | 593,265 | 153,858 | 1% | 1 / 1 / 2 | 0 |
+| Vizio (SmartCast) | 197 of 250 | 251,756 | 5,167 | 1% | 2 / 2 / 3 | 0 |
+| Roku | 195 of 251 | 58,023 | none | 4% | not judged | – |
+| TCL (Roku OS) | 316 of 413 | 76,611 | none | 3% | not judged | – |
+| Xumo | 145 of 166 | 92,413 | none | 1% | not judged | – |
+
+**0 alerts in 32.9 device-days, upper end 0.091 (bar 0.14). Limits 20 / 20 / 26, highest reading 3.**
+
+- **It covers** three TVs, one for each of three systems, that use plain DNS. Nothing is said about homes, or about finding an attack on a TV.
+- **LG shows why different domains are counted,** not failed lookups: 153,858 failures, but at most two domains in a day.
+- Three files hold no failed lookup at all. Whether these TVs never had one, or the files lost them, is not known. By the rule of §6 they do not count. With them, the days would be 60.2, also without
+  an alert; that is not the result.
+
+## 10. What follows for heqk
+
+1. **Missing names (doc 123):** may include smart TVs, report only.
+2. **New place (doc 122) and many places (doc 124):** leave TVs and streaming boxes out.
+3. **Say when names are not visible.** Three of the five development TVs encrypt their lookups (port 853, §8). There every rule that needs names sees almost nothing. The device's page should say "names not visible for this device"
+   and not suggest that all is well.
+4. **A hijacked TV box is still not found by any of the three.** An idea for a next study: a TV mostly receives, while a relay also sends on much of what it receives. Not measured here; these files
+   show normal TVs only, and the six are now read once for missing names and unread for anything else.
