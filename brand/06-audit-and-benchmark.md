@@ -107,6 +107,7 @@ Three choices were measured rather than borrowed:
 
 | Fact | Value | Prov. |
 |---|---|---|
+| Licence and coverage of Space Grotesk | SIL Open Font License 1.1; no reserved font name on its copyright line. Has a Latin Extended subset. Weights 300 to 700. | P |
 | Licence of Inter and JetBrains Mono | SIL Open Font License 1.1. Neither declares a reserved font name in its packaged licence file. | P |
 | Bundling in a device image | Allowed by the licence's own FAQ; the copyright notice and licence text must ship with the font. | P |
 | Size, Latin plus Latin Extended, variable weight | Inter 130,852 bytes; JetBrains Mono 53,400 bytes. | P |
@@ -132,3 +133,9 @@ stack, so a machine that has it shows it.
 | 7 | Delete the three stale concept pictures. | Not deleted. |
 | 8 | Approve the mission, vision, taglines and descriptions. | Proposed in `brand/rules.json`. The existing README line stays the brand line. |
 | 9 | Decide what the website sells. | Nothing changed. |
+| 10 | The brand base is five fixed colours: Jet Black `#1B2B36`, Emerald Depths `#04624E`, Emerald `#7EBC89`, Sunlit Clay `#EEB868`, Raspberry `#D33F49`. Only greys may be added. Marketing headlines are set in Space Grotesk. Still open: the roles the base does not fill (information, AI, severity high, chart series), the signature gradient, the logo colours and the default theme. | Chosen by the operator on 2026-12-27. No font file is added; that is still decision 2. |
+| 11 | A healthy or attention status is drawn as its fill plus its border, and the border carries the 3:1. Emerald and Sunlit Clay are recorded as a near miss for colour-blind readers (14.9 and 5.6 against 15 and 6); the pair may not get closer. | Chosen by the operator on 2026-12-27. |
+| 12 | Raspberry and the orange of severity high are recorded as a near miss for normal vision (11.5 in dark, 11.1 in light, against 15); the pair may not get closer. The colour-blind floor of 6 still applies to it. | Chosen by the operator on 2026-12-27. The level glyph and the label carry the difference. |
+| 13 | The open roles are filled. Information is a blue on Jet Black's hue (`#5C9BC5` dark, `#005781` light), AI a violet (`#C9AAEE`, `#472268`), severity high a rust (`#D37E00`, `#873D00`). Severity medium is Sunlit Clay, drawn with its border on a light page. Charts use the brand colours first, never Raspberry, with a teal and one ochre of their own. The severity ladder now passes at the full distance, so the near miss of decision 12 is withdrawn. | Chosen by the operator on 2026-12-27. Still open: the sequential and diverging ramps, the signature gradient, the logo colours and the default theme. |
+| 14 | A link is the text colour with an underline, so green means healthy and nothing else; eyebrows use the muted text colour. The primary button on a dark page is a light fill with Jet Black text, the mirror of the light page, so it no longer matches the attention colour. | Chosen by the operator on 2026-12-27. Sunlit Clay stays the accent on brand blocks and the focus ring on dark. |
+| 15 | Less is more. The light theme is the default. The gradient is retired: the QSecBit score takes its status colour. Sequential charts use the greys, diverging charts the existing blue and rust. The old cyan-era ramps are removed from the palette; one logo ink remains until the logo colours are decided. No colour was added. | Chosen by the operator on 2026-12-27. |
