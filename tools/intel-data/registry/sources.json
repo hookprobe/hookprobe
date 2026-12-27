@@ -2395,7 +2395,7 @@
     "https://zenodo.org/records/7958259/files/README.md",
     "https://zenodo.org/records/7958259/files/CTU-SME-11_summary_table.csv"
    ],
-   "notes": "Licence field cc-by-4.0. Real people used the MacBook and phones. The README states consent from all participants and that they were forbidden to use personal accounts. Privacy terms: counts only, no content, address, name or destination in the tree or in a message, no attempt to identify anyone. Same lab as CTU-13 and IoT-23, so it is not second-lab malware data. intel-data read the README and the per-device totals; no capture and no flow file has been opened. The totals are not given here on purpose. Acquired 2026-12-26, see sealed.json; sealed before acquisition. Do not send details of the held-out part to Neuro."
+   "notes": "Licence field cc-by-4.0. Real people used the MacBook and phones. The README states consent from all participants and that they were forbidden to use personal accounts. Privacy terms: counts only, no content, address, name or destination in the tree or in a message, no attempt to identify anyone. Same lab as CTU-13 and IoT-23, so it is not second-lab malware data. intel-data read the README and the per-device totals; the totals are not given here on purpose. Acquired 2026-12-26, sealed before acquisition. The two phones were opened on 2026-12-27 for one pre-registered count (doc 114) and are spent for its seven rules; the MacBook archive has not been listed or opened. See sealed.json. Do not send details of the held-out part to Neuro."
   },
   {
    "id": "cve-list-v5",
