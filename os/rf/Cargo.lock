@@ -202,6 +202,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "slice-airtime"
+version = "0.0.26"
+dependencies = [
+ "band-plan",
+ "steady-detector",
+]
+
+[[package]]
 name = "spectrum-ingest"
 version = "0.0.26"
 dependencies = [
