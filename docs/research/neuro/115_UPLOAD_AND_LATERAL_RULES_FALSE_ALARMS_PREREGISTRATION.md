@@ -1,7 +1,8 @@
 # 115: Do rules 117 and 118 stay quiet on ordinary traffic? (pre-registration, 2026-12-27)
 
-**Status: plan, not run. Nothing has been read for it.** It needs intel-data's review, the THINKPAD drive and the
-operator's go.
+**Status: run and scored once on 2026-12-27 (§7). No false alert from either rule. Rule 118 (bulk upload): PASS. Rule 117
+(lateral movement): not settled; it passes on office computers, and homes and phones had nothing to test it on.** §1 to §6 are
+the plan as it stood before the run.
 
 ## 1. Question
 
@@ -139,3 +140,68 @@ in intel-data's records.
 - **Time:** the office files took 21 minutes to read in doc 112. The home files are on the same drive; their time is not known.
 - **The phone captures** were unpacked for doc 114 and deleted on 2026-12-27. The go must cover unpacking them again, by
   intel-data: only the 14 captures, by exact name, and deleted again after the recount.
+
+## 7. Result (2026-12-27)
+
+The operator's go: "Yes, run it", and after the crash of §6 "Yes, restart it". The run went from 13:47:01 to 14:14:10 UTC; all 46
+hashes and packet counts equal. The hash of the outputs went to intel-data before the score, which was made once.
+
+| Rule | Homes, 27 devices | Office, 13 computers | Phones, 2 | Gate |
+|---|---|---|---|---|
+| 118, bulk upload | 0 alerts in 1,497.03 full days | 0 in 19.94 | 0 in 9.01 | **U1 PASS** |
+| 117, lateral movement | 0, **not tested** | 0 in 19.94, pass | 0, **not tested** | **U2 not settled** |
+
+- **With no day left out** the phones have 0 alerts too, in 14.01 full days. An owner would have got no event.
+- **117 in homes and phones:** the counted devices opened no connection to another inside device on the six ports, so by §4 the 0
+  says nothing. Other addresses did, and the counter saw them: 60 attempts towards the phones in six files, 37 in three home files, never
+  more than one neighbour in a window. They cannot be judged, since a file shows only part of what those senders did.
+  In the office there were 5,315 attempts, on 44 of 58 device-days, and never more than 2 neighbours in a window
+  (the rule alerts above 5).
+- **The prediction for 118 was wrong.** §4 expected it to fail, with about 75% certainty.
+
+**U3: how close it came.** Device-days by their highest reading for rule 118, as a share of what alerts:
+
+| Set | under 10% | 10 to 25% | 25 to 50% | 50 to 100% | Highest in 60 s (limit 50 MB) | In 900 s to one address (limit 100 MB) |
+|---|---|---|---|---|---|---|
+| Homes | 2,073 | 11 | 3 | 2 | 11.9 MB | 64.4 MB |
+| Office | 51 | 3 | 4 | 0 | 5.6 MB | 34.2 MB |
+| Phones | 9 | 3 | 2 | 2 | 34.4 MB | 30.6 MB |
+
+- **The closest** are an iPhone day at 69% and two days of the Canary camera at 64%. The next home devices are the Nest Drop
+  Cam at 24% and the August door bell at 22%.
+
+**U4: machines an attacker controlled.** Rule 117 alerted on the computer taken over on Thursday, in 6 windows between 18:13 and
+18:40 UTC. Rule 118 gave no alert on such a machine. As said in §4, this is one attack: the rule can fire, and no detection rate follows.
+
+**Limits**
+- **The 0 for the phones and the office cannot show a rate as low as the bar.** With 0 alerts, the usual 95% upper limit is 3 divided
+  by the days: 0.33 a day for the phones, 0.15 for the office, 0.002 for the homes.
+- **It depends on removing copies.** 8,938,941 of 29,925,187 phone packets (30%) were second sightings of the same packet by the
+  capture point. The iPhone's 69% is after their removal; without it, that day could have come near the limit or over it. The
+  kernel sees a packet once.
+- **IPv6 uploads are untested, not shown harmless.** Rule 118 does not measure IPv6 at all, and no set holds an IPv6 upload or an
+  IPv6 attempt on the six ports. **The phone files hold no IPv6 packet of any kind**, and every packet in them carries the phone's own IPv4
+  address (intel-data, with tcpdump): the files were cut to that address, so IPv6 was left out, not shown absent. An upload over
+  IPv6 could have happened unseen, which also limits the PASS on phones. In the homes and the office the zero comes from Neuro's counter alone.
+- **The home devices are an older generation.** The Canary camera's peak is 0.57 Mbit/s; the rule alerts above 0.89. Nothing is shown for
+  today's cameras with higher rates. That a phone made a photo backup is not shown either.
+- **Shortened or unfinished packets:** 8, all in the homes, in five files. A file can add one by ending inside a packet; any other is a packet stored
+  shorter than it was sent. Canary's one is the end of the file. Of the 3 of the Nest Drop Cam at least 2 are short packets, of the
+  2 of the Netatmo weather station at least 1. For the August door bell and SmartThings (1 each) the counter does not tell. Eight packets
+  cannot change a verdict: the closest home reading is 35.6 MB below the limit.
+
+**Recount.** intel-data counted the 14 phone captures with its own counter, finished before it saw a score: alerts, events, day tables and
+totals equal in all 14. tcpdump, which shares no code with either counter, confirms the IPv6 zero and the attempts on the six ports there. It then scored the output files of all three sets with a scorer written from §4: the same alerts and verdicts.
+For homes and office the captures themselves were read by Neuro's counter only; there the two counters were compared on made-up
+captures.
+- **One difference, a fault in `score.py`:** it printed 9.04 full days for the phones. Most daily phone files run a few minutes past
+  midnight into the next file's day; five ten-minute slots were counted twice. 9.01, with days joined, is given above. The phone row
+  of the U3 table counts 16 file-days, which are 11 days. The 14.06 days it printed with no
+  day left out have the same fault (14.01 joined). No verdict changes, and the script was not changed after the score.
+
+**What follows.** Rule 118 stays as it is, now with a measured figure beside it. The IPv6 gap goes to HomePods as a finding. Rule 117
+needs a home where devices do use these ports among themselves, such as computers with file sharing: the field study (M6). Homes,
+office and phones are now spent for both rules.
+
+SHA-256 of the list of output hashes: `5eadf78717d97b12d6f28d64ece68ad3cef434dc81f58061ccdd457bd61f6286`; of the printed score:
+`fd0cf0bdfa7e28000c635a3aa23a03004fdbf11a9220860c1386461d26949c25`.

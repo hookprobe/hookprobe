@@ -28,8 +28,8 @@ unit tests.
 | Botnet C&C (low-rate: IRC/HTTP, P2P) | 116 beaconing, 125 TLS IOC, 302 IOC blocklist, 119 DGA | CTU-13 dev: 77 alert events on 400 k botnet frames (doc 62 §8.2) | **gap** | §3 P4: IOC packs from licence-cleared feeds (values used at runtime only, doc 30 licence rule), plus beaconing measured on CTU-13 test. L1 behaviour model is still open (doc 58). |
 | Spam bots, DGA malware | 119 DGA (lexical) | D1-fix confirmed on unseen data (doc 61 §11): 0 false alerts (918 home device-days, 291 desktop hours); spamming hours caught (Neris ×10: 33/36; Virut's spam hours 3/3) | **precise but narrow** (pre-registered breadth gate failed) | Operator: send R2-MX (spam-bot MX burst) to HomePods as a narrow observe-only rule, or not. Non-spam bots → P4. |
 | Malware download / dropper | none specific | IoT-23 42-1 (`filedl`): 0 alerts (doc 62). **Dev (doc 110):** a program header at the start of an HTTP reply marks 53 of 53 labelled HTTP downloads, 0 alerts on 1,049 home device-days | **held-out PASS for plain HTTP (doc 110 §8: 25 of 25, 0 alerts in 1,053 home device-days); not in heqk yet.** Downloads over other protocols: still a gap | Rule-pack signatures on known dropper patterns (`wget`/`curl \| sh` in HTTP, ELF magic over plain HTTP to IoT), in P3's lab. |
-| Lateral movement | 117 lateral | not measured | **unknown** | Measure on CIC-IDS2017 infiltration (evaluation only). |
-| Exfiltration | 118 exfil | not measured | **unknown** | Same. |
+| Lateral movement | 117 lateral | office: 0 false alerts in 19.94 full days; homes and phones not tested (doc 115) | **unknown** (fired on one real takeover) | An evaluation set for detection; homes with computers (M6). |
+| Exfiltration | 118 exfil | 0 false alerts in homes, office and phones (doc 115, PASS) | **unknown** | An evaluation set for detection. IPv6 uploads are not measured by the rule. |
 
 ## 2. What "working" will mean
 
@@ -226,5 +226,5 @@ by 132.
 | Malware download over other protocols | open | HTTPS cannot be read; FTP and TFTP need a capture that has them |
 | Quiet botnet control traffic | doc 113: held-out PASS for Mirai-like protocols (11 of 13, 0 home alerts); text commands (3 of 3) and IRC (2 of 2) too few to judge. HTTP, TLS, UDP and own protocols: open | 0 alerts on two phones in 14 days (doc 114); observe-only rule requested from HomePods 2026-12-27; for the rest, IOC lists at runtime |
 | Careful AI-driven web probing | open, bounded by doc 64 §9 | a new signal, not a rule on headers |
-| Lateral movement, exfiltration | rules 117 and 118: false alerts never measured, detection neither. 118 does not see IPv6 uploads (read in the code) | doc 115: false alerts on homes, office computers and phones (planned); detection needs an evaluation set |
+| Lateral movement, exfiltration | doc 115: no false alert. 118 PASS on homes, office computers and phones; 117 passes on office computers, the home devices and phones opened no inside connection that could test it. Detection not measured. 118 does not see IPv6 uploads | IPv6 fix: the operator's approval in the kernel session; 117 in homes: the field study (M6); detection: an evaluation set |
 | Home false alerts with computers | office computers: 0 alerts from `slow` and `elf_http` in 19.94 full days (doc 112, PASS). Two phones, 9.01 counted days (doc 114): `slow` 1, `elf_http` 0. File sharing and games: not measured | the field study (M6), two weeks or more |
