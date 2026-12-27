@@ -20,6 +20,11 @@ rules ran in memory on the machine that holds the logs; only totals left it. Not
 **Labels.** A source counts as attacking if one of its requests matches a fixed list of attack patterns that I wrote for this look. That is rough: it is not a person's judgement, and
 R-W6 below shares ideas with it. The firewall's own verdicts are not labels.
 
+**Visitors' data.** The logs hold addresses and requests of visitors, which is personal data. They are for development only and never for training. They stay on the machine where the
+operator put them; no copy was made. This text, the rules and the tests contain no address, no user agent and no full request line from them. One exception, stated openly: names of
+attack targets that also occur in the logs are used in the rules, the tests and the lab scripts (the two `alfa` back-door names and WordPress API paths). They are attack tools' own
+strings and say nothing about a visitor. All other requests in the tests are made up. **Deletion:** no date is set for the shared copies; the operator decides who deletes them and when.
+
 ## 3. What v5 missed, and why
 
 | Log | Attacking sources caught by v5 | Other sources alerted |
