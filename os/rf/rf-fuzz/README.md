@@ -45,21 +45,23 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-111 inputs, written by `examples/seeds.rs` and never stored in the repository:
+113 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
 set, alone and in each transport's wrapping; five DJI DroneID frames, two of them at
 and one unit past the edge of the globe; ten sequences of scan passes (senders that
 stay, arrive, leave, are replaced or change address every pass, a pass given up, senders
-with no address to count, a pass that ends before it began); eleven sequences of a sensor
+with no address to count, a pass that ends before it began); twelve sequences of a sensor
 unit's records (one of them lists of bursts a table takes and lists it refuses, one
-readings of a noise floor it takes and refuses) and ten of
-a node's commands; and eleven sequences of records for the path to the detectors (a hopping
+readings of a noise floor it takes and refuses, one spans that stay on air it takes and
+refuses) and ten of
+a node's commands; and twelve sequences of records for the path to the detectors (a hopping
 link, the same link in another arrival order, the same link sent as three lists with one
 late, a list that reaches over three windows, bursts that arrive late, a restart, a unit
 whose clock was never set, a link whose records do not all arrive and whose unit counts
-what it dropped, a band's noise floor that leaves its range and returns, broadcasts of
+what it dropped, a band's noise floor that leaves its range and returns, a carrier and
+an emitter with a period reported as spans with one window missing and one late, broadcasts of
 both protocols, and times at the end of the clock's range).
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
@@ -166,7 +168,16 @@ sensor_ingest:  Done 41426035 runs in 301 second(s)   cov 181 -> 270   0 crashes
 sensor_detect:  Done 23915657 runs in 301 second(s)   cov 479 -> 881   0 crashes
 ```
 
-None of the three versions of 2026-12-27 has run in CI: the fuzz job starts on changes
+Last that day the layout gained an observation for a span that stays on air, and the
+`sensor_detect` check what must hold of a span the path passes on and of the two rules
+for what stays on air. Each target got one seed more. Both were run again the same way:
+
+```
+sensor_ingest:  Done 37193596 runs in 301 second(s)   cov 197 -> 296   0 crashes
+sensor_detect:  Done 37958496 runs in 301 second(s)   cov 600 -> 1129   0 crashes
+```
+
+None of the four versions of 2026-12-27 has run in CI: the fuzz job starts on changes
 under `tools/fuzz/` and the kernel, and these touched neither.
 
 Limits:

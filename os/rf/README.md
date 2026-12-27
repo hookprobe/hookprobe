@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: twenty-two
+Drone detection in three layers, joined by one evidence record. Written for heqk: twenty-three
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -14,11 +14,12 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`dji-droneid-decoder/`](dji-droneid-decoder/) | 2 | Parses the DJI DroneID v2 payload | Reverse-engineered by others; no official specification |
 | [`elrs-detector/`](elrs-detector/) | 3 | Decides whether a list of observed bursts is an ExpressLRS link: channel plan, packet interval, hop cadence | Channel plans and packet timing read from the firmware's source (GPL-3.0); no code from it |
 | [`hop-detector/`](hop-detector/) | 3 | Decides whether a list of observed bursts is one emitter hopping in frequency on a steady clock, with no protocol knowledge; tries the ExpressLRS detector first | None needed |
-| [`steady-detector/`](steady-detector/) | 3 | Finds emitters that stay on one frequency, such as a video downlink: occupied spans per window, each one's share of time on air, a rule for the ones that never pause and a rule for the ones that switch on and off at a fixed period | None needed; channel plans are supplied by the caller |
+| [`steady-detector/`](steady-detector/) | 3 | Finds emitters that stay on one frequency, such as a video downlink: occupied spans per window, each one's share of time on air, a rule for the ones that never pause and a rule for the ones that switch on and off at a fixed period; a follower that applies the same rules to spans measured elsewhere | None needed; channel plans are supplied by the caller |
 | [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band and by packet timing, so the two detectors above each see one emitter | None needed |
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`iq-spectrum/`](iq-spectrum/) | 3 | Turns complex baseband samples into power spectra with an integer FFT: a software model of the step that feeds `burst-extract` | None needed |
 | [`capture-replay/`](capture-replay/) | 3 | A recording of complex baseband samples through `iq-spectrum` and `spectrum-ingest` on a host: raw I/Q bytes in four stated formats in, the pipeline's events out, with what the samples show (offset, level, clipping, I against Q) and a score against what was said to be on air. No recording from a receiver has been through it | None needed |
+| [`band-plan/`](band-plan/) | — | The bands of the use-case matrix as data: edges, what each is for, where the figure was read; says which published band a span or a noise floor lies in. A label, never evidence. The reference page [`RF_FREQUENCY_COVERAGE.md`](../../docs/hardware/RF_FREQUENCY_COVERAGE.md) is printed from it | Band plans read at their publishers; gaps named |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
@@ -30,18 +31,18 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`sensor-unit/`](sensor-unit/) | — | The telemetry side of a sensor unit's firmware, the part with no hardware in it: a fixed buffer that drops its oldest observation and counts it, record numbering, heartbeat and health cadence, the unit's own rate limit, bursts that wait sent together as one record with a list, and the checks before a command from the node is handed to the firmware, the node's time among them; tested end to end against `sensor-ingest` (backlog B-2, the part before the handshake and sealing; not firmware) | An Ethernet sensor unit, which does not exist |
 | [`sensor-command/`](sensor-command/) | — | The six commands a node may send a sensor unit, as bytes: the unit's strict reader, the node's writer and its numbering (the layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-update/`](sensor-update/) | — | Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, a recovery image when neither slot can run (backlog B-3, the part with no cryptography in it; the signature check is the caller's) | An Ethernet sensor unit, which does not exist |
-| [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts, one to a record or in lists, into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, each result with the time the unit stated and its bound, and with what is known not to have arrived (record numbers passed over, observations the unit says it dropped); a watch that says when a band's noise floor, as the unit reports it, has been outside its calibrated range for longer than a set time (the fact behind OP-12, with no cause named); a comparison that lays the firings of several sensors of a site side by side in common time and says, for each, which other sensors fired the same and which listened and did not, with every reason a sensor's silence says nothing told apart; with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
+| [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts, one to a record or in lists, into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, spans that stay on air followed across windows and through the two rules for them, each result with the time the unit stated and its bound, and with what is known not to have arrived (record numbers passed over, observations the unit says it dropped); a watch that says when a band's noise floor, as the unit reports it, has been outside its calibrated range for longer than a set time (the fact behind OP-12, with no cause named); a comparison that lays the firings of several sensors of a site side by side in common time and says, for each, which other sensors fired the same and which listened and did not, with every reason a sensor's silence says nothing told apart; with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 503 tests, on the host
+cargo test --workspace --release --locked      # 547 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 503 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 547 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; all eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed. [`capture-replay`](capture-replay/) is the way a recording gets in, and has read only recordings its own tests made |
@@ -181,6 +182,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   starting values. Its second rule matches every transmitter with a fixed frame timing;
   no real video link's timing has been measured or used; it cannot resolve a period under
   four frames or over an eighth of a window, and `rf-correlate` does not take its firings.
+  Spans a sensor unit measured are ruled on at the node (`sensor-detect`): a lost record
+  costs the rule its count, and those firings reach neither `rf-correlate` nor the
+  comparison of several sensors.
 - `hop-detector`: Bluetooth and every other legitimate frequency hopper match (declared
   false positives); one emitter per burst list is assumed; closely spaced channels merge;
   thresholds are heuristics. Closed links such as TBS Crossfire or ImmersionRC Ghost would

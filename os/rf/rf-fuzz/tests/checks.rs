@@ -423,6 +423,44 @@ fn the_seeds_for_the_sensor_table_hold_the_scenes_they_are_named_for() {
     // The table raises nothing for a floor, whatever it reads: whether reception is
     // degraded is a matter of a range and a time the table does not have.
     assert_eq!((conditions, happened), (OpSet::EMPTY, OpSet::EMPTY));
+
+    // a span that stays on air is taken, measured or not; one the layout cannot hold is not
+    let (verdicts, conditions, happened) = of("span");
+    assert_eq!(verdicts, [Ok(0), content, reserved, content, length, length, Ok(6)]);
+    assert_eq!((conditions, happened), (OpSet::EMPTY, OpSet::EMPTY));
+}
+
+#[test]
+fn the_seed_with_spans_fires_both_rules_for_what_stays_on_air() {
+    use sensor_detect::Event;
+    let seeds = support::seeds();
+    let bytes = &seeds.iter().find(|s| s.target == "sensor_detect" && s.name == "stays-on-air").unwrap().bytes;
+    for setup in 0..2 {
+        let events = path_events(bytes, setup);
+        let ms = |us: u64| us / 1_000;
+        let spans: Vec<_> = events.iter().filter_map(|e| if let Event::Span(s) = e { Some((ms(s.stamp.mono_us), s.span.centre_hz / 1_000_000, s.span.windows, s.followed)) } else { None }).collect();
+        // every span is passed on but the one of a window long passed
+        assert_eq!(spans.len(), 12);
+        assert_eq!(spans[..4], [(0, 5_801, 1, true), (400, 5_801, 2, true), (400, 5_820, 1, true), (800, 5_801, 3, true)]);
+        // the carrier's seventh window never came: its eighth is the first of a new row
+        assert_eq!(spans[11], (2_800, 5_801, 1, true));
+        let steady: Vec<_> = events
+            .iter()
+            .filter_map(|e| if let Event::Steady(s) = e { Some((ms(s.stamp.mono_us), s.detection.found.steady_windows, s.detection.found.first_seen_us, s.detection.found.centre_hz)) } else { None })
+            .collect();
+        assert_eq!(steady, [(1_200, 3, 0, 5_801_000_000), (1_600, 4, 0, 5_801_000_000), (2_000, 5, 0, 5_801_000_000)]);
+        let periodic: Vec<_> = events
+            .iter()
+            .filter_map(|e| if let Event::Periodic(p) = e { Some((ms(p.stamp.mono_us), p.detection.found.periodic_windows, p.detection.found.period_us, p.detection.found.first_seen_us)) } else { None })
+            .collect();
+        assert_eq!(periodic, [(1_600, 3, 800, 400_000), (2_000, 4, 800, 400_000)]);
+        // a rule comes straight after the span it fired on
+        for (at, e) in events.iter().enumerate() {
+            if matches!(e, Event::Steady(_) | Event::Periodic(_)) {
+                assert!(matches!(events[at - 1], Event::Span(_)));
+            }
+        }
+    }
 }
 
 #[test]

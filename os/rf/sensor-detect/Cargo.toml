@@ -19,6 +19,8 @@ burst-extract = { path = "../burst-extract" }
 burst-sorter = { path = "../burst-sorter" }
 hop-detector = { path = "../hop-detector" }
 elrs-detector = { path = "../elrs-detector" }
+# the two rules for what stays on air, applied to the spans a unit measured
+steady-detector = { path = "../steady-detector" }
 rf-evidence = { path = "../rf-evidence" }
 dji-droneid-decoder = { path = "../dji-droneid-decoder" }
 # a moment with its bound

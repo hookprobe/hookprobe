@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "band-plan"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "The bands of the use-case matrix as data: edges, what each is for and where the figure was read, so a span or a noise floor can be labelled with the band it lies in"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

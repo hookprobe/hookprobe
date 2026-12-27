@@ -62,7 +62,7 @@ the part, and falls under the same open counsel question as any transceiver.
 | V-5 | A transmitter near the vehicle that degrades satellite navigation | L1 1575.42 MHz: all 18 devices tested emitted at or near it, most as a linear sweep of about 9 µs [M] | From a navigation module: its gain control and its carrier-to-noise figures falling together. From a wideband unit: reception degraded at 1575.42 MHz, or a wide span that stays on air there | C3, or C2 | Observation (OP-11, OP-12) | Noise-floor watch; `steady-detector` | None for the band. The vehicle's own position is the owner's data |
 | V-6 | Navigation signals that are false | L1, E1, B1C at 1575.42 MHz [N] | From a navigation module only: gain control falling while carrier-to-noise rises, and its time departing from another clock's [A] | C3 | Observation | `evidence-time` carries a time's bound and source | Needs a module that reports both figures. A wideband unit alone cannot tell |
 | V-7 | A tag that travels with the vehicle and is not the owner's | Bluetooth advertising channels 2402, 2426, 2480 MHz [B]; the draft's advertisement with service 0xFCB2 and its "near owner" bit [D] | The same advertisement, in separated mode, present across a journey. The address changes every 24 hours when separated | C0 after R0-1 | Detection, Low | `radio-environment` counts by class and stores no address | The work is an Internet-Draft, not a standard, and its section on what a detector must do is unwritten [D]. Following one tag over a day is following a device: counsel before any storage |
-| V-8 | Vehicle-to-vehicle messages | 5855 to 5875 MHz non-safety [E5]; 5875 to 5935 MHz safety (the EU designation, as the research reported it; its text was not kept); awareness messages every 100 to 1000 ms [C] | Occupancy. They are broadcasts of position, but of other people's vehicles | C2 | Observation | Aggregates | Not decoded: no use case here needs another driver's track |
+| V-8 | Vehicle-to-vehicle messages | 5855 to 5875 MHz non-safety [E5]; 5875 to 5935 MHz safety, urban rail only in its top 10 MHz [C2]; awareness messages every 100 to 1000 ms [C] | Occupancy. They are broadcasts of position, but of other people's vehicles | C2 | Observation | Aggregates | Not decoded: no use case here needs another driver's track |
 | V-9 | Digital key by ultra-wideband | Channel 9, 7.7 to 8.3 GHz, with Bluetooth; channel 5 a former alternate [U] | Nothing | out | — | — | Above the unit's 6 GHz |
 | V-10 | Radar | 24.05 to 24.25, 76 to 77, 77 to 81 GHz [E5] | Nothing | out | — | — | — |
 
@@ -104,6 +104,8 @@ the part, and falls under the same open counsel question as any transceiver.
 
 Tier 1 is what the ideas above need first and what a single 70 MHz to 6 GHz receiver, or a small sub-GHz radio,
 reaches. Tier 2 is useful and waits. This is the proposed answer to "which bands must be covered".
+The same list with exact edges, and what code and which receiver exist for each band today, is the reference
+page [`RF_FREQUENCY_COVERAGE.md`](../hardware/RF_FREQUENCY_COVERAGE.md).
 
 | Tier | Band | Width to cover | Serves | Class |
 |---|---|---|---|---|
@@ -147,7 +149,7 @@ Two consequences for the receiver:
 
 | The notes said | The source says |
 |---|---|
-| Vehicle-to-vehicle band 5855 to 5925 MHz | 5855 to 5875 MHz non-safety and 5875 to 5935 MHz safety [C] |
+| Vehicle-to-vehicle band 5855 to 5925 MHz | 5855 to 5875 MHz non-safety [E5] and 5875 to 5935 MHz safety [C2] |
 | Keyless entry also at 134.2 kHz | 120 to 135 kHz with a 125 kHz wake-up receiver [F]; no source for 134.2 kHz was found |
 | Digital key on ultra-wideband "6 to 8.5 GHz, channels 5 and 9" | Channel 9 in use, channel 5 a former alternate [U] |
 | 868.0 to 868.6 MHz is an alarm band | It is general-purpose. Alarms have five narrow slices between 868.6 and 869.7 MHz [E7] |
@@ -163,11 +165,11 @@ frequencies of the ultra-wideband channels; the wide-band receive-only chip's fi
 
 ## 7. Conflicts with decisions already made
 
-Flagged for the owner. None is resolved here.
+Flagged for the owner. The first row was decided by the owner on 2026-12-27; the others are open.
 
 | Idea in the notes | Decision it meets | What follows |
 |---|---|---|
-| Port heqk to the processor of a low-cost receiver board (two 32-bit Arm cores beside the logic [H2]) | ADR draft 0091 D4, the owner's decision of 2026-12-24: the unit runs small, signed, fixed-function bare-metal firmware and is "not a second operating system". heqk is a 64-bit Arm kernel; a 32-bit port is a new architecture in `os/kernel`, which is the kernel owner's | Under D4 no port is needed. The crates the unit's firmware would use already build for that core: `sensor-unit`, `sensor-command`, `sensor-update`, `sensor-ingest`, `iq-spectrum`, `burst-extract`, `steady-detector` and `evidence-time` were checked for `armv7a-none-eabi` on 2026-12-27 (a build check; no hardware). If heqk itself must one day run beside the logic, the family with 64-bit cores [H3] is the one that matches its architecture |
+| Port heqk to the processor of a low-cost receiver board (two 32-bit Arm cores beside the logic [H2]) | **Not a conflict: decided by the owner on 2026-12-27, to be tried** (ADR draft 0091 D4a). D4 permits bare-metal firmware on the unit and does not require it. heqk is a 64-bit Arm and x86-64 kernel; 32-bit Arm cores are a third architecture in `os/kernel`, which is the kernel owner's work; the same maker's larger family has 64-bit cores | A trial, backlog B-4. The `os/rf` crates a unit carries build for that core whichever software runs them: `sensor-unit`, `sensor-command`, `sensor-update`, `sensor-ingest`, `iq-spectrum`, `burst-extract`, `steady-detector`, `evidence-time` and the rest of the workspace's libraries were checked for `armv7a-none-eabi` on 2026-12-27 (a build check; no hardware, and no part of the kernel). The family with 64-bit cores [H3] matches the architecture heqk already has. Bare-metal firmware under D4 stays the other path until the trial reports |
 | Run the board under its maker's Linux image with the usual sample-streaming libraries | ADR 0047: no Linux in the product | Acceptable only as a bench instrument that writes recordings to a file, like a signal generator. `os/rf/capture-replay` reads such a file. Never part of a product image |
 | A board built round a transceiver chip | The open counsel question in the receiver document, section 7: whether a transceiver with its transmit side unconnected is receive-only by design | For the bench, the existing rule holds: conducted work, transmit ports terminated, no antenna on a transmit-capable board. For a product, counsel decides |
 | New crates for geolocation, direction and tracking, and a "mesh" set | Backlog M-1 (two-node exchange) depends on E-1, sealed export, which waits on ratification and kernel hooks. `rf-correlate` already holds several receivers and times with bounds | Position estimation is arithmetic that can be written and tested on a host now (row U-9). Exchange between nodes is not `os/rf` work |
@@ -204,6 +206,7 @@ Opened on 2026-12-27 unless marked. A paper is named by its authors and venue.
 | AS | ScioSense, AS3933 low-frequency receiver product page |
 | B | Nordic Semiconductor, "Bluetooth 5's advertising extensions" (a maker's page; the core specification was not opened) |
 | C | ETSI EN 302 637-2 (cooperative awareness messages) |
+| C2 | Commission Implementing Decision (EU) 2020/1426, Article 3 (the Publications Office copy of the Official Journal text) |
 | D | IETF Internet-Drafts `draft-ietf-dult-accessory-protocol-01` and `draft-ietf-dult-threat-model-04` |
 | E1, E3, E5, E7 | CEPT ERC Recommendation 70-03, Annexes 1, 3, 5 and 7, <https://docdb.cept.org/download/4635> and the EFIS annex pages |
 | F | Francillon, Danev and Capkun, "Relay attacks on passive keyless entry and start systems in modern cars", NDSS 2011 |
