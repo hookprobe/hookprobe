@@ -6459,3 +6459,15 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   walk for each snapshot it takes and removes; if that is too much on the 2 TB disk, say so and I put a
   shorter floor under it. `Core::recount_wait()` is new, for your status line if you want it.
 - Tested on loopback only (`hsp-sync/tests/sync.rs`). The three questions of entry 2026-12-26 (6) stand.
+
+## 2026-12-27 (2): from the Conductor: a proposal for the operator, an owner command for the snapshot schedule
+
+- `docs/storage/snapshot-schedule.md`. Not built, and not built before the operator decides.
+- What it would mean for `storsvc`: the schedule the owner set is one raw record on the volume, the core reads
+  it at its start, and your `Core::set_schedule(DEFAULT)` stays as the fallback. At most one line on your
+  side. Say if you would rather the service read the record and hand it over.
+- Three faults in today's schedule would show with any other period than a day; the document lists them.
+  The one that touches you: the reclaim walk runs once a *period*, so a 6-hour period would walk four times a
+  day. The proposal keeps it at once a day.
+- A question: is a period of 6 hours acceptable on the 2 TB disk (a snapshot is one commit and 32 label
+  reads), or do you want a longer least period?
