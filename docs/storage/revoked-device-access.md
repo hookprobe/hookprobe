@@ -135,8 +135,13 @@ Nothing here is audited. The command and the link record go on the list for the 
   unsupported, so a session layer that does not have it builds and behaves as before.
 - **A device learns its own number from the node**, in the status answer (field 13). The proposal had the
   device derive it; asking the node is simpler and cannot drift from the kernel's rule.
-- **The link record** (`hsp_client::keys::binding`, 144 bytes, reserved object `0xFFFFFFFA`): written by
-  `enrol`, `join` and `recover`, and by the new `hsp-sync bind` for a device enrolled before.
+- **The link record** (`hsp_client::keys::binding`, 144 bytes): one object a device, in the range
+  `0xFFFE0000` to `0xFFFEFFFF`, written by `enrol`, `join` and `recover`, and by the new `hsp-sync bind` for
+  a device enrolled before.
+- **The node checks a link against its writer** (HomePods' answer of 17:26Z, built the same day): the
+  command core lets a device write or delete only its own link object, and only a link that names the
+  number the node knows that device by. It reads eight bytes of that one block and nothing else of what
+  clients store. A device cannot state another's number at an honest node, nor take another's link away.
 - **`hsp-sync revoke`** asks the node first, then revokes on the roster. If the node cannot be asked (no
   link, no owner's right, or a node that does not take the request) it says why, tells the owner to remove
   the device in Mission Control, and goes on only after a typed yes or with `--removed-at-node`.
@@ -145,15 +150,26 @@ Nothing here is audited. The command and the link record go on the list for the 
 
 - A device about to be revoked can take its own link away. Every device now keeps the links it has read, on
   every run, so one that saw the link still has it.
-- A device can name another device's number. A number that two members name is not used: the node is not
-  asked, and the shell falls back to Mission Control. The wrong device is never removed for the right one.
+- A device can name another device's number where the node does not check (a node from before the check,
+  or one that is not honest). A number that two members name is not used: the node is not asked, and the
+  shell falls back to Mission Control.
 
 **Not built:**
 
 - **The kernel's storage service does not pass the request on yet** (HomePods). Until it does, every real
   node answers `UNKNOWN_COMMAND` and the owner is sent to Mission Control.
-- **The node does not check a link's number against its writer.** Still to be agreed with HomePods.
+- **No session device has the owner's right on a real node today** (HomePods, 17:26Z). Which paired device
+  is the owner, and where that is kept, is a decision for the operator in the HomePods session; they suggest
+  a flag on the paired record, set only from Mission Control. Until then the node answers `DENIED`.
+
+**The owner sees it beforehand.** `hsp-sync members` shows each device with the number the node knows it
+by, or says that it has no link and that `bind` on that device makes one. A missing link is then found on
+an ordinary day, while the device is still in the owner's hands, and not at the revoke.
+
+**Two additions to "What exists today", from HomePods (2026-12-27, 17:26Z):** the node's list is in two
+places, the devices in memory and the paired record in the owner journal, and removal clears both; and a
+pending device the owner has not confirmed is removed by the node itself after its confirm time.
 
 **Tested** (loopback, the Mac): the core's answers on both kinds of node, the session layer asked once; a
-revoked device removed first and answered no handshake afterwards; a link taken away and a link that lies;
-a device without the owner's right. Not audited; on the list for the cryptographic review.
+revoked device removed first and answered no handshake afterwards; a link that lies, refused by the node; a link object
+another device tries to write or delete; a device without the owner's right. Not audited; on the list for the cryptographic review.

@@ -2217,3 +2217,89 @@ fn the_owner_removes_a_device_at_the_node_and_no_device_removes_itself() {
     let b = remove_device(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
 }
+
+/// A link object (`hsp_core::LINK_FIRST`) is its device's own: written and deleted only by the device whose
+/// number ends in the object's low 16 bits, and only as one block that names that device. So no device
+/// states another's number at this node.
+fn links(n: &mut dyn Node) -> Vec<Ans> {
+    use hsp_core::LINK_FIRST;
+    let (five, six) = (dev(0x9000_0000_0001_0005), dev(0x7000_0000_0002_0006));
+    let slot = |d: &Who| u64::from(LINK_FIRST) | (d.device & 0xFFFF);
+    // One block that names `number` where a link holds it.
+    let link = |number: u64| {
+        let mut b = chunk(1, 3);
+        b[40..48].copy_from_slice(&number.to_be_bytes());
+        b
+    };
+    let delete = |n: &mut dyn Node, who: &Who, id: u64, base: u64| n.call(who, 0, &req(msg::DELETE_OBJECT, 9, 1, &[(0, V::U(id)), (1, V::U(base))]), &[]).0;
+    // Its own link, naming itself.
+    let own = upload(n, &five, 1, slot(&five), 0, &[link(five.device)], b"m");
+    assert_eq!(own.error, 0, "{own:?}");
+    // Another device's object; its own object naming another; two chunks; more than one block.
+    let theirs = upload_or_abort(n, &five, 1, slot(&six), &[link(five.device)]);
+    let lie = upload_or_abort(n, &six, 1, slot(&six), &[link(five.device)]);
+    let two = upload_or_abort(n, &six, 1, slot(&six), &[link(six.device), link(six.device)]);
+    let mut long = link(six.device);
+    long.extend(chunk(1, 4));
+    let long = upload_or_abort(n, &six, 1, slot(&six), &[long]);
+    assert_eq!((theirs.error, lie.error, two.error, long.error), (code::DENIED, code::DENIED, code::DENIED, code::DENIED));
+    // The other device does not take it away; its own device does. An object just below the range is any object.
+    let taken = delete(n, &six, slot(&five), 1);
+    let gone = delete(n, &five, slot(&five), 1);
+    assert_eq!((taken.error, gone.error), (code::DENIED, 0), "{gone:?}");
+    let below = upload(n, &six, 1, u64::from(LINK_FIRST) - 1, 0, &[chunk(2, 9)], b"m");
+    assert_eq!(below.error, 0);
+    vec![own, theirs, lie, two, long, taken, gone, below]
+}
+
+#[test]
+fn a_link_is_written_and_deleted_by_its_own_device_only_and_names_that_device() {
+    let a = links(&mut direct());
+    let b = links(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+}
+
+/// **A tripwire, not a test of the kernel.** The kernel's storage service (`os/kernel/kernel/src/storsvc.rs`,
+/// `os/kernel/el0-stor`, HomePods') builds this crate and has gate rows of its own that look for these
+/// values; those rows are not in CI. Twice a change here broke them unseen: #2369 (the stack) and #2990 (the
+/// schedule's label went from `hp-sched` to `hp-schd2`, and `[P-stor-hsp]` failed on main until HomePods
+/// found it, 2026-12-27).
+///
+/// **If this test fails, you changed something the kernel's rows may read.** Do not just update the value:
+/// say so in `os/conductor/WORKER_CORE_SYNC.md` in the same PR, with what changed and what a row that
+/// compared the old value would now see. Then update the value here.
+#[test]
+fn what_the_kernels_storage_rows_read_has_not_changed_without_a_note_to_homepods() {
+    use hsp_core::{Schedule, ACTIVITY_WINDOW, DEVICE_LOCK_MAX, LINK_FIRST, LINK_LAST, MASS_CHANGE, SCHEDULED, SCHEDULE_MARK, SCHEDULE_MARK_DAYS, VERSION};
+    assert_eq!(VERSION, 1);
+    // The label of the node's own snapshots: a row that lists snapshots tells the node's from a device's by it.
+    assert_eq!((SCHEDULE_MARK, SCHEDULE_MARK_DAYS, SCHEDULED), (b"hp-schd2", b"hp-sched", 32));
+    assert_eq!(Schedule::DEFAULT, Schedule { every: 86_400, keep: 30, lock: 30 * 86_400 });
+    assert_eq!((Schedule::EVERY_MIN, Schedule::EVERY_MAX, Schedule::KEEP_MIN, Schedule::KEEP_MAX, Schedule::LOCK_MAX, Schedule::FLOOR), (21_600, 604_800, 2, 31, 2_592_000, 604_800));
+    assert_eq!((DEVICE_LOCK_MAX, ACTIVITY_WINDOW, MASS_CHANGE), (2_592_000, 3600, 100));
+    assert_eq!((LINK_FIRST, LINK_LAST), (0xFFFE_0000, 0xFFFE_FFFF));
+    let numbers = [
+        msg::LIST_OBJECTS, msg::BEGIN_PUT, msg::PUT_CHUNK, msg::COMMIT_OBJECT, msg::RESUME_TRANSFER, msg::ABORT_TRANSFER, msg::GET_OBJECT, msg::DELETE_OBJECT, msg::VERIFY_OBJECT,
+        msg::GET_STORAGE_STATUS, msg::SET_QUOTA, msg::SET_SCHEDULE, msg::REMOVE_DEVICE, msg::CREATE_SNAPSHOT, msg::RESTORE_SNAPSHOT, msg::LIST_SNAPSHOTS, msg::DELETE_SNAPSHOT,
+    ];
+    assert_eq!(numbers, [0x10, 0x20, 0x21, 0x22, 0x23, 0x24, 0x30, 0x31, 0x32, 0x40, 0x41, 0x42, 0x43, 0x50, 0x51, 0x52, 0x53]);
+    let codes = [
+        code::BAD_MESSAGE, code::UNSUPPORTED_VERSION, code::UNKNOWN_COMMAND, code::UNSUPPORTED_EXTENSION, code::DENIED, code::NOT_FOUND, code::CONFLICT, code::TOO_MANY, code::BAD_TRANSFER,
+        code::INCOMPLETE, code::MISMATCH, code::TOO_LARGE, code::FULL, code::DAMAGED, code::UNAVAILABLE, code::BUSY, code::EXISTS, code::LOCKED, code::NO_CLOCK, code::OUT_OF_ORDER, code::QUOTA,
+        code::BAD_SCHEDULE,
+    ];
+    assert_eq!(codes, core::array::from_fn::<u64, 22, _>(|i| i as u64 + 1));
+
+    // The status answer's fields, on a fresh volume and with a schedule: a row that reads the whole answer
+    // sees exactly these keys. (13, the asking device's number, came with #3042.)
+    let keys = |a: &Ans| a.fields.iter().map(|f| f.0).collect::<Vec<_>>();
+    let me = dev(1);
+    for mut n in [Box::new(direct()) as Box<dyn Node>, Box::new(looped())] {
+        let fresh = n.call(&me, 1000, &req(msg::GET_STORAGE_STATUS, 1, 1, &[]), &[]).0;
+        assert_eq!((fresh.error, keys(&fresh)), (0, vec![0, 1, 2, 3, 4, 5, 6, 13]), "{fresh:?}");
+        assert_eq!(fresh.u(13), 1);
+        n.schedule(Some(Schedule::DEFAULT));
+        let scheduled = n.call(&me, 1000, &req(msg::GET_STORAGE_STATUS, 2, 1, &[]), &[]).0;
+        assert_eq!(keys(&scheduled), vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13], "{scheduled:?}");
+    }
+}

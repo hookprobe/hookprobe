@@ -90,6 +90,7 @@
   --hp-opacity-disabled: 0.4;
   --hp-opacity-backdrop-blur: 12;
   --hp-logo-clear-space: 1;
+  --hp-logo-ink: #0a0a0f;
   --hp-logo-min-width-lockup: 120px;
   --hp-logo-min-width-emblem: 20px;
   --hp-type-product-display: 600 24px/32px var(--hp-font-family-ui);
@@ -341,7 +342,8 @@
 }
 
 @media print {
-  :root {
+  :root,
+  [data-theme] {
     --hp-color-surface-sunken: #ebebeb;
     --hp-color-surface-canvas: #f3f3f3;
     --hp-color-surface-raised: #ffffff;

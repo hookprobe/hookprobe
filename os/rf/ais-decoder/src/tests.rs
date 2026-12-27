@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! Lines built here from the layout, and four lines that were published with their
+//! values.
+
+use super::*;
+use crate::track::{verdict, Limits, Verdict};
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self, below: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % below
+    }
+}
+
+/// Bits in the order they are sent, to be turned into payload characters.
+#[derive(Default)]
+struct Bits(Vec<bool>);
+impl Bits {
+    /// The low `count` bits of `value`, the most significant first.
+    fn put(&mut self, value: i64, count: usize) -> &mut Self {
+        assert!(count < 64, "a field of {count} bits");
+        for at in (0..count).rev() {
+            self.0.push((value >> at) & 1 == 1);
+        }
+        self
+    }
+
+    /// The payload characters and the fill that makes them whole.
+    fn armour(&self) -> (String, usize) {
+        let fill = (6 - self.0.len() % 6) % 6;
+        let mut chars = String::new();
+        for six in self.0.chunks(6) {
+            let mut v = six.iter().fold(0u8, |v, bit| v << 1 | *bit as u8);
+            v <<= 6 - six.len();
+            chars.push(if v < 40 { v + 48 } else { v + 56 } as char);
+        }
+        (chars, fill)
+    }
+}
+
+/// A whole line round a body, with the checksum worked out.
+fn with_checksum(body: &str) -> String {
+    format!("!{body}*{:02X}", body.bytes().fold(0u8, |sum, c| sum ^ c))
+}
+
+fn one_line(bits: &Bits) -> String {
+    let (chars, fill) = bits.armour();
+    with_checksum(&format!("AIVDM,1,1,,A,{chars},{fill}"))
+}
+
+/// The fields of a large vessel's report, in the order and widths of the layout.
+#[derive(Clone, Copy, Debug)]
+struct A {
+    message_type: i64,
+    repeat: i64,
+    mmsi: i64,
+    status: i64,
+    turn: i64,
+    speed: i64,
+    accuracy: i64,
+    lon: i64,
+    lat: i64,
+    course: i64,
+    heading: i64,
+    second: i64,
+    maneuver: i64,
+    spare: i64,
+    raim: i64,
+    communication: i64,
+}
+
+impl A {
+    fn bits(&self) -> Bits {
+        let mut b = Bits::default();
+        b.put(self.message_type, 6).put(self.repeat, 2).put(self.mmsi, 30).put(self.status, 4).put(self.turn, 8).put(self.speed, 10).put(self.accuracy, 1);
+        b.put(self.lon, 28).put(self.lat, 27).put(self.course, 12).put(self.heading, 9).put(self.second, 6).put(self.maneuver, 2).put(self.spare, 3).put(self.raim, 1).put(self.communication, 19);
+        assert_eq!(b.0.len(), REPORT_BITS);
+        b
+    }
+}
+
+const UNDER_WAY: A = A { message_type: 1, repeat: 0, mmsi: 219_000_001, status: 0, turn: 12, speed: 87, accuracy: 1, lon: 28 * 600_000 + 39_000, lat: 44 * 600_000 + 10_500, course: 1_234, heading: 121, second: 17, maneuver: 1, spare: 0, raim: 1, communication: 0x2_4f31 };
+
+fn class_a(line: &str) -> ClassA {
+    match decode(&parse(line.as_bytes()).unwrap()) {
+        Ok(Report::ClassA(a)) => a,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn class_b(line: &str) -> ClassB {
+    match decode(&parse(line.as_bytes()).unwrap()) {
+        Ok(Report::ClassB(b)) => b,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_character_carries_six_bits_as_the_table_says() {
+    // "0" is 0, "W" is 39, "`" is 40, "w" is 63; "X" to "_" carry nothing
+    assert_eq!((six_bits(b'0'), six_bits(b'9'), six_bits(b':'), six_bits(b'W')), (Some(0), Some(9), Some(10), Some(39)));
+    assert_eq!((six_bits(b'`'), six_bits(b'a'), six_bits(b'w')), (Some(40), Some(41), Some(63)));
+    for c in [b'/', b'X', b'Y', b'_', b'x', b' ', b',', b'*', 0, 255] {
+        assert_eq!(six_bits(c), None, "{c}");
+    }
+    // 64 characters carry the 64 values, each once
+    let mut seen = [false; 64];
+    for c in 0..=255u8 {
+        if let Some(v) = six_bits(c) {
+            assert!(!seen[v as usize]);
+            seen[v as usize] = true;
+        }
+    }
+    assert!(seen.iter().all(|s| *s));
+}
+
+/// Four lines from the gpsd project's test file `test/sample.aivdm` ("Copyright 2010 by
+/// the GPSD project", BSD terms), with the values that file and its companion `.chk`
+/// file give for them. They are large vessels' reports, recorded by that project's
+/// contributors. The file's small-craft lines were checked on a development machine and
+/// are not copied here.
+#[test]
+fn four_published_lines_decode_to_their_published_values() {
+    let a = class_a("!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*4A");
+    assert_eq!((a.message_type, a.repeat, a.mmsi, a.status, a.turn), (1, 0, 371_798_000, 0, Turn::LeftNoIndicator));
+    assert_eq!(a.fix, Fix { speed: Speed::Knots10(123), accuracy_high: true, lon: -74_037_230, lat: 29_028_980, course: Course::Tenths(2_240), heading: Heading::Degrees(215), stamp: Stamp::Second(33), raim: false });
+    assert_eq!((a.maneuver, a.communication), (0, 0x84e1));
+
+    let a = class_a("!AIVDM,1,1,,A,16SteH0P00Jt63hHaa6SagvJ087r,0*42");
+    assert_eq!((a.message_type, a.repeat, a.mmsi, a.status, a.turn), (1, 0, 440_348_000, 0, Turn::NotAvailable));
+    assert_eq!(a.fix, Fix { speed: Speed::Knots10(0), accuracy_high: false, lon: -42_454_920, lat: 25_848_090, course: Course::Tenths(934), heading: Heading::NotAvailable, stamp: Stamp::Second(13), raim: false });
+    assert_eq!((a.maneuver, a.communication), (0, 0x81fa));
+
+    let a = class_a("!AIVDM,1,1,,B,25Cjtd0Oj;Jp7ilG7=UkKBoB0<06,0*60");
+    assert_eq!((a.message_type, a.repeat, a.mmsi, a.status, a.turn), (2, 0, 356_302_000, 0, Turn::RightNoIndicator));
+    assert_eq!(a.fix, Fix { speed: Speed::Knots10(139), accuracy_high: false, lon: -42_975_686, lat: 24_235_415, course: Course::Tenths(877), heading: Heading::Degrees(91), stamp: Stamp::Second(41), raim: false });
+    assert_eq!((a.maneuver, a.communication), (0, 0xc006));
+    assert_eq!(parse(b"!AIVDM,1,1,,B,25Cjtd0Oj;Jp7ilG7=UkKBoB0<06,0*60").unwrap().channel, Channel::B);
+
+    let a = class_a("!AIVDM,1,1,,A,38Id705000rRVJhE7cl9n;160000,0*40");
+    assert_eq!((a.message_type, a.repeat, a.mmsi, a.status, a.turn), (3, 0, 563_808_000, 5, Turn::Coded(0)));
+    assert_eq!(a.fix, Fix { speed: Speed::Knots10(0), accuracy_high: true, lon: -45_796_520, lat: 22_146_000, course: Course::Tenths(2_520), heading: Heading::Degrees(352), stamp: Stamp::Second(35), raim: false });
+    assert_eq!((a.maneuver, a.communication), (0, 0));
+    // the published degrees: −76.3275333 east, 36.91 north
+    let place = a.fix.place().unwrap();
+    assert_eq!((place.lon, place.lat), (-45_796_520, 36 * 600_000 + 546_000));
+}
+
+#[test]
+fn a_large_vessels_report_built_from_the_layout_reads_back_field_by_field() {
+    let a = class_a(&one_line(&UNDER_WAY.bits()));
+    assert_eq!(a, ClassA {
+        message_type: 1,
+        repeat: 0,
+        mmsi: 219_000_001,
+        status: 0,
+        turn: Turn::Coded(12),
+        fix: Fix { speed: Speed::Knots10(87), accuracy_high: true, lon: 16_839_000, lat: 26_410_500, course: Course::Tenths(1_234), heading: Heading::Degrees(121), stamp: Stamp::Second(17), raim: true },
+        maneuver: 1,
+        communication: 0x2_4f31,
+    });
+    // each field at its widest, so that no field reads a neighbour's bit
+    let wide = A { message_type: 3, repeat: 3, mmsi: (1 << 30) - 1, status: 15, turn: -126, speed: 1_021, accuracy: 0, lon: -180 * 600_000, lat: -90 * 600_000, course: 3_599, heading: 359, second: 59, maneuver: 2, spare: 7, raim: 0, communication: (1 << 19) - 1 };
+    let a = class_a(&one_line(&wide.bits()));
+    assert_eq!((a.message_type, a.repeat, a.mmsi, a.status, a.turn, a.maneuver, a.communication), (3, 3, (1 << 30) - 1, 15, Turn::Coded(-126), 2, (1 << 19) - 1));
+    assert_eq!(a.fix, Fix { speed: Speed::Knots10(1_021), accuracy_high: false, lon: -108_000_000, lat: -54_000_000, course: Course::Tenths(3_599), heading: Heading::Degrees(359), stamp: Stamp::Second(59), raim: false });
+    // one field set and every other clear, in turn: the field alone changes
+    let clear = A { message_type: 1, repeat: 0, mmsi: 0, status: 0, turn: 0, speed: 0, accuracy: 0, lon: 0, lat: 0, course: 0, heading: 0, second: 0, maneuver: 0, spare: 0, raim: 0, communication: 0 };
+    let base = class_a(&one_line(&clear.bits()));
+    assert_eq!(class_a(&one_line(&A { spare: 7, ..clear }.bits())), base);
+    assert_eq!(class_a(&one_line(&A { raim: 1, ..clear }.bits())), ClassA { fix: Fix { raim: true, ..base.fix }, ..base });
+    assert_eq!(class_a(&one_line(&A { accuracy: 1, ..clear }.bits())), ClassA { fix: Fix { accuracy_high: true, ..base.fix }, ..base });
+    assert_eq!(class_a(&one_line(&A { lat: 1, ..clear }.bits())), ClassA { fix: Fix { lat: 1, ..base.fix }, ..base });
+    assert_eq!(class_a(&one_line(&A { lon: -1, ..clear }.bits())), ClassA { fix: Fix { lon: -1, ..base.fix }, ..base });
+    assert_eq!(class_a(&one_line(&A { maneuver: 3, ..clear }.bits())), ClassA { maneuver: 3, ..base });
+    assert_eq!(class_a(&one_line(&A { status: 8, ..clear }.bits())), ClassA { status: 8, ..base });
+}
+
+#[test]
+fn the_special_values_are_named_and_not_taken_for_measurements() {
+    let read = |a: A| class_a(&one_line(&a.bits()));
+    let speeds = [(0, Speed::Knots10(0)), (1_021, Speed::Knots10(1_021)), (1_022, Speed::AtLeast102), (1_023, Speed::NotAvailable)];
+    for (raw, want) in speeds {
+        assert_eq!(read(A { speed: raw, ..UNDER_WAY }).fix.speed, want);
+    }
+    let courses = [(3_599, Course::Tenths(3_599)), (3_600, Course::NotAvailable), (3_601, Course::NotToBeUsed(3_601)), (4_095, Course::NotToBeUsed(4_095))];
+    for (raw, want) in courses {
+        assert_eq!(read(A { course: raw, ..UNDER_WAY }).fix.course, want);
+    }
+    let headings = [(359, Heading::Degrees(359)), (360, Heading::NoMeaning(360)), (510, Heading::NoMeaning(510)), (511, Heading::NotAvailable)];
+    for (raw, want) in headings {
+        assert_eq!(read(A { heading: raw, ..UNDER_WAY }).fix.heading, want);
+    }
+    let stamps = [(0, Stamp::Second(0)), (59, Stamp::Second(59)), (60, Stamp::NotAvailable), (61, Stamp::ManualInput), (62, Stamp::Estimated), (63, Stamp::Inoperative)];
+    for (raw, want) in stamps {
+        assert_eq!(read(A { second: raw, ..UNDER_WAY }).fix.stamp, want);
+    }
+    let turns = [(0, Turn::Coded(0)), (126, Turn::Coded(126)), (-126, Turn::Coded(-126)), (127, Turn::RightNoIndicator), (-127, Turn::LeftNoIndicator), (-128, Turn::NotAvailable)];
+    for (raw, want) in turns {
+        assert_eq!(read(A { turn: raw, ..UNDER_WAY }).turn, want);
+    }
+}
+
+#[test]
+fn a_position_that_is_not_available_or_off_the_globe_is_no_place() {
+    let read = |lon: i64, lat: i64| class_a(&one_line(&A { lon, lat, ..UNDER_WAY }.bits())).fix;
+    // 181° east and 91° north, 6791AC0 and 3412140 in hexadecimal: no position
+    let none = read(0x679_1AC0, 0x341_2140);
+    assert_eq!((none.lon, none.lat, none.place(), none.says_no_position()), (108_600_000, 54_600_000, None, true));
+    // one of the two alone is not the sender saying so, and is still no place
+    for half in [read(0x679_1AC0, 0), read(0, 0x341_2140)] {
+        assert_eq!((half.place(), half.says_no_position()), (None, false));
+    }
+    // the corners of the globe are places; a unit past them is not
+    for (lon, lat) in [(108_000_000, 54_000_000), (-108_000_000, -54_000_000)] {
+        assert_eq!(read(lon, lat).place(), Some(Place { lat: lat as i32, lon: lon as i32 }));
+    }
+    for (lon, lat) in [(108_000_001, 0), (-108_000_001, 0), (0, 54_000_001), (0, -54_000_001)] {
+        assert_eq!(read(lon, lat).place(), None);
+    }
+}
+
+/// A small craft's report in the order and widths of the layout.
+fn small_craft(mmsi: i64, lon: i64, lat: i64, flags: [i64; 7], selector: i64) -> Bits {
+    let mut b = Bits::default();
+    b.put(18, 6).put(1, 2).put(mmsi, 30).put(0xff, 8).put(51, 10).put(1, 1).put(lon, 28).put(lat, 27).put(3_490, 12).put(511, 9).put(17, 6).put(3, 2);
+    for flag in flags {
+        b.put(flag, 1);
+    }
+    b.put(selector, 1).put(0b110_0000_0000_0000_0110, 19);
+    assert_eq!(b.0.len(), REPORT_BITS);
+    b
+}
+
+#[test]
+fn a_small_crafts_report_built_from_the_layout_reads_back_field_by_field() {
+    // unit, display, calling, band, message 22, mode, integrity: every other one set
+    let b = class_b(&one_line(&small_craft(219_000_002, -3_120_000, 31_000_000, [1, 0, 1, 0, 1, 0, 1], 1)));
+    assert_eq!(b, ClassB {
+        repeat: 1,
+        mmsi: 219_000_002,
+        fix: Fix { speed: Speed::Knots10(51), accuracy_high: true, lon: -3_120_000, lat: 31_000_000, course: Course::Tenths(3_490), heading: Heading::NotAvailable, stamp: Stamp::Second(17), raim: true },
+        carrier_sense: true,
+        display: false,
+        dsc: true,
+        whole_band: false,
+        message_22: true,
+        assigned: false,
+        itdma: true,
+        // the value a carrier-sense unit fills in: 1100000000000000110
+        communication: 393_222,
+    });
+    // the other ones set; the integrity flag clear beside a selector that is set
+    let b = class_b(&one_line(&small_craft(1, 5, -7, [0, 1, 0, 1, 0, 1, 0], 1)));
+    assert_eq!((b.carrier_sense, b.display, b.dsc, b.whole_band, b.message_22, b.assigned, b.fix.raim, b.itdma), (false, true, false, true, false, true, false, true));
+    let b = class_b(&one_line(&small_craft(1, 5, -7, [0, 0, 0, 0, 0, 0, 1], 0)));
+    assert_eq!((b.fix.raim, b.itdma), (true, false));
+    assert_eq!((b.mmsi, b.fix.lon, b.fix.lat), (1, 5, -7));
+}
+
+#[test]
+fn many_reports_built_at_random_read_back_as_built() {
+    let mut rng = Lcg(18);
+    let mut pick = |bits: u32| rng.next(1 << bits) as i64;
+    for _ in 0..2_000 {
+        let a = A { message_type: 1 + pick(2).min(2), repeat: pick(2), mmsi: pick(30), status: pick(4), turn: pick(8) - 128, speed: pick(10), accuracy: pick(1), lon: pick(28) - (1 << 27), lat: pick(27) - (1 << 26), course: pick(12), heading: pick(9), second: pick(6), maneuver: pick(2), spare: pick(3), raim: pick(1), communication: pick(19) };
+        let got = class_a(&one_line(&a.bits()));
+        assert_eq!((got.message_type as i64, got.repeat as i64, got.mmsi as i64, got.status as i64, got.maneuver as i64, got.communication as i64), (a.message_type, a.repeat, a.mmsi, a.status, a.maneuver, a.communication));
+        assert_eq!((got.fix.lon as i64, got.fix.lat as i64, got.fix.accuracy_high as i64, got.fix.raim as i64), (a.lon, a.lat, a.accuracy, a.raim));
+        let turn = match got.turn {
+            Turn::Coded(t) => t as i64,
+            Turn::RightNoIndicator => 127,
+            Turn::LeftNoIndicator => -127,
+            Turn::NotAvailable => -128,
+        };
+        let speed = match got.fix.speed {
+            Speed::Knots10(s) => s as i64,
+            Speed::AtLeast102 => 1_022,
+            Speed::NotAvailable => 1_023,
+        };
+        let course = match got.fix.course {
+            Course::Tenths(c) | Course::NotToBeUsed(c) => c as i64,
+            Course::NotAvailable => 3_600,
+        };
+        let heading = match got.fix.heading {
+            Heading::Degrees(h) | Heading::NoMeaning(h) => h as i64,
+            Heading::NotAvailable => 511,
+        };
+        let second = match got.fix.stamp {
+            Stamp::Second(s) => s as i64,
+            Stamp::NotAvailable => 60,
+            Stamp::ManualInput => 61,
+            Stamp::Estimated => 62,
+            Stamp::Inoperative => 63,
+        };
+        assert_eq!((turn, speed, course, heading, second), (a.turn, a.speed, a.course, a.heading, a.second));
+    }
+}
+
+#[test]
+fn bits_are_read_from_the_first_character_down_and_never_past_the_end() {
+    // "5" carries 000101, "`" carries 101000, "w" carries 111111
+    let line = with_checksum("AIVDM,1,1,,A,5`w,2");
+    let p = parse(line.as_bytes()).unwrap().payload;
+    assert_eq!(p.bit_len(), 16);
+    assert_eq!((p.bits(0, 6), p.bits(3, 3), p.bits(4, 4), p.bits(6, 6), p.bits(0, 16)), (Some(5), Some(5), Some(0b0110), Some(40), Some(0b0001_0110_1000_1111)));
+    assert_eq!((p.bits(12, 4), p.bits(12, 5), p.bits(16, 1), p.bits(0, 17), p.bits(0, 0), p.bits(usize::MAX, 2)), (Some(15), None, None, None, None, None));
+    assert_eq!((p.signed(12, 4), p.signed(11, 5), p.signed(0, 6), p.signed(6, 3), p.signed(0, 17)), (Some(-1), Some(15), Some(5), Some(-3), None));
+    assert_eq!(p.message_type(), Some(5));
+    // 32 bits at once, and no more
+    let line = with_checksum("AIVDM,1,1,,A,wwwwww,0");
+    let p = parse(line.as_bytes()).unwrap().payload;
+    assert_eq!((p.bits(0, 32), p.bits(4, 32), p.bits(0, 33), p.signed(0, 32)), (Some(u32::MAX), Some(u32::MAX), None, Some(-1)));
+}
+
+#[test]
+fn a_line_is_read_field_by_field() {
+    // the first of two lines of a longer message, built here: 56 characters
+    let first_of_two = with_checksum(&format!("AIVDM,2,1,3,B,5{},0", "0".repeat(55)));
+    let line = parse(first_of_two.as_bytes()).unwrap();
+    assert_eq!((line.talker, line.own, line.fragments, line.fragment, line.sequence, line.channel), (*b"AI", false, 2, 1, Some(3), Channel::B));
+    assert_eq!(line.payload.bit_len(), 56 * 6);
+    // its own report, a base station as the talker, no channel, with and without the line's end
+    let own = with_checksum(&format!("BSVDO,1,1,,,{},0", UNDER_WAY.bits().armour().0));
+    for text in [own.clone(), format!("{own}\r\n"), format!("{own}\n")] {
+        let line = parse(text.as_bytes()).unwrap();
+        assert_eq!((line.talker, line.own, line.fragments, line.fragment, line.sequence, line.channel), (*b"BS", true, 1, 1, None, Channel::NotStated), "{text:?}");
+    }
+    // some receivers write the checksum's letters small
+    assert!(parse(b"!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*4a").is_ok());
+    // only the line's own end is taken off
+    assert_eq!(parse(format!("{own}\n\n").as_bytes()), Err(LineError::NoChecksum));
+    let channel = |c: &str| parse(with_checksum(&format!("AIVDM,1,1,,{c},0,0")).as_bytes()).map(|l| l.channel);
+    assert_eq!((channel("A"), channel("1"), channel("B"), channel("2"), channel("C"), channel("")), (Ok(Channel::A), Ok(Channel::A), Ok(Channel::B), Ok(Channel::B), Ok(Channel::Other(b'C')), Ok(Channel::NotStated)));
+    assert_eq!(channel("AB"), Err(LineError::Channel));
+}
+
+#[test]
+fn a_line_that_is_not_one_is_refused_by_name() {
+    let refused = |body: &str| parse(with_checksum(body).as_bytes()).unwrap_err();
+    let good = "AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0";
+    assert!(parse(with_checksum(good).as_bytes()).is_ok());
+    assert_eq!(parse(b"$AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*4A"), Err(LineError::NoStart));
+    assert_eq!(parse(b""), Err(LineError::NoStart));
+    for no_sum in ["!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0", "!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*4", "!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*4G", "!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*G4", "!", "!*", "!4A"] {
+        assert_eq!(parse(no_sum.as_bytes()), Err(LineError::NoChecksum), "{no_sum}");
+    }
+    // one character changed, or the checksum: the sum no longer holds
+    assert_eq!(parse(b"!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*4B"), Err(LineError::BadChecksum));
+    assert_eq!(parse(b"!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CR,0*4A"), Err(LineError::BadChecksum));
+    // fields after the checksum, as one logging format adds them
+    assert_eq!(parse(b"!AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0*4A,r003669958,1085889680"), Err(LineError::NoChecksum));
+    assert_eq!(refused("AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ"), LineError::Fields);
+    assert_eq!(refused("AIVDM,1,1,,A,15RTgt0PAso;90TKcjM8h6g208CQ,0,"), LineError::Fields);
+    assert_eq!(refused(""), LineError::Fields);
+    for tag in ["AIVDX", "AIVDm", "aiVDM", "AVDM", "AIIVDM", "A1VDM", ""] {
+        assert_eq!(refused(&good.replacen("AIVDM", tag, 1)), LineError::Tag, "{tag}");
+    }
+    for (count, number) in [("0", "1"), ("1", "0"), ("1", "2"), ("", "1"), ("1", ""), ("10", "1"), ("a", "1"), ("2", "3")] {
+        assert_eq!(refused(&format!("AIVDM,{count},{number},,A,15,0")), LineError::Fragment, "{count} {number}");
+    }
+    assert!(parse(with_checksum("AIVDM,9,9,,A,15,0").as_bytes()).is_ok());
+    assert_eq!(parse(with_checksum("AIVDM,2,1,0,A,15,0").as_bytes()).unwrap().sequence, Some(0));
+    assert_eq!(parse(with_checksum("AIVDM,2,1,9,A,15,0").as_bytes()).unwrap().sequence, Some(9));
+    for sequence in ["a", "10", " "] {
+        assert_eq!(refused(&format!("AIVDM,1,1,{sequence},A,15,0")), LineError::Sequence);
+    }
+    for payload in ["", "15X", "15 ", "x", &"0".repeat(MAX_PAYLOAD_CHARS + 1)] {
+        assert_eq!(refused(&format!("AIVDM,1,1,,A,{payload},0")), LineError::Payload, "{payload}");
+    }
+    assert!(parse(with_checksum(&format!("AIVDM,1,1,,A,{},0", "0".repeat(MAX_PAYLOAD_CHARS))).as_bytes()).is_ok());
+    for fill in ["6", "", "00", "a"] {
+        assert_eq!(refused(&format!("AIVDM,1,1,,A,15,{fill}")), LineError::Fill, "{fill}");
+    }
+    assert!(parse(with_checksum("AIVDM,1,1,,A,15,5").as_bytes()).is_ok());
+}
+
+#[test]
+fn a_report_of_the_wrong_length_or_in_parts_is_not_read() {
+    let bits = UNDER_WAY.bits();
+    let (chars, _) = bits.armour();
+    let line = |chars: &str, fill: usize, parts: &str| with_checksum(&format!("AIVDM,{parts},,A,{chars},{fill}"));
+    let read = |text: String| decode(&parse(text.as_bytes()).unwrap());
+    assert!(matches!(read(line(&chars, 0, "1,1")), Ok(Report::ClassA(_))));
+    // a bit short, by the fill or by a character
+    assert_eq!(read(line(&chars, 1, "1,1")), Err(Error::Length { bits: 167 }));
+    assert_eq!(read(line(&chars[..27], 0, "1,1")), Err(Error::Length { bits: 162 }));
+    // up to five bits over is read, six is not
+    let longer = format!("{chars}0");
+    assert!(matches!(read(line(&longer, 1, "1,1")), Ok(Report::ClassA(_))));
+    assert_eq!(read(line(&longer, 0, "1,1")), Err(Error::Length { bits: 174 }));
+    // one of two lines
+    assert_eq!(read(line(&chars, 0, "2,1")), Err(Error::Fragmented));
+    assert_eq!(read(line(&chars, 0, "2,2")), Err(Error::Fragmented));
+    // one character and five bits of fill has no type at all
+    assert_eq!(read(line("1", 5, "1,1")), Err(Error::Length { bits: 1 }));
+}
+
+#[test]
+fn any_other_message_is_named_and_not_read() {
+    let read = |text: &str| decode(&parse(text.as_bytes()).unwrap());
+    // the first of two lines of a type 5 message, built here. That type carries a name,
+    // a call sign and a destination, and none of it is read
+    assert_eq!(read(&with_checksum(&format!("AIVDM,2,1,3,B,5{},0", "0".repeat(55)))), Ok(Report::Other { message_type: 5 }));
+    for message_type in (0..64).filter(|t| !matches!(t, 1..=3 | 18)) {
+        let mut b = Bits::default();
+        b.put(message_type, 6).put(0, 54).put(0, 54).put(0, 54);
+        assert_eq!(read(&one_line(&b)), Ok(Report::Other { message_type: message_type as u8 }));
+        // of any length
+        let mut short = Bits::default();
+        short.put(message_type, 6);
+        assert_eq!(read(&one_line(&short)), Ok(Report::Other { message_type: message_type as u8 }));
+    }
+}
+
+#[test]
+fn two_reports_of_one_sender_go_to_the_track_check() {
+    let limits = Limits { max_knots10: 600, place_error_m: 10 };
+    let at = |lon: i64, lat: i64| class_a(&one_line(&A { lon, lat, ..UNDER_WAY }.bits())).fix.place().unwrap();
+    // 0.2 minutes north in a minute is 12 knots; with 10 m off each place and the low
+    // sphere, at least 11
+    let (first, later) = (at(16_839_000, 26_410_500), at(16_839_000, 26_412_500));
+    assert!(matches!(verdict(first, later, 60_000, &limits), Verdict::Possible { at_least_knots10: 110..=120 }));
+    // half a degree east in the same minute is not a ship
+    let far = at(16_839_000 + 300_000, 26_410_500);
+    assert!(matches!(verdict(first, far, 60_000, &limits), Verdict::ImplausibleTrack { .. }));
+}

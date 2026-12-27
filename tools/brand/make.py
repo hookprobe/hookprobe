@@ -30,6 +30,12 @@ HEADLINE_WORDS, LEAD_WORDS = 8, 30      # brand/rules.json, context "Marketing s
 CARD_W, CARD_H, CARD_MARGIN, CARD_SCALE = 1200, 630, 80, 1.5    # the card is read at a third of its size in a feed
 CELL_W, CELL_H, GAP_X, GAP_Y, PAD = 208, 72, 88, 56, 32
 LABEL_CHARS, NOTE_CHARS, EDGE_CHARS = 22, 30, 16
+TITLE_CHARS, TITLE_CHARS_COLUMN = 18, 26        # the title has the picture's width: one column, and each further one
+TEXT_FIELDS = ("request", "headline", "eyebrow", "lead", "status", "title")
+
+
+def _cell(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x >= 0
 
 
 def words(s: str) -> int:
@@ -76,6 +82,8 @@ def problems(brief, name: str) -> list:
     spec, out = FIELDS[brief["kind"]], []
     out += [f"{name}: '{k}' is missing" for k in spec["need"] if not brief.get(k)]
     out += [f"{name}: '{k}' is not a field of a {brief['kind']}" for k in brief if k not in spec["need"] + spec["may"] + ("kind",)]
+    out += [f"{name}: '{k}' must be text" for k in TEXT_FIELDS if k in brief and not isinstance(brief[k], str)]
+    out += [f"{name}: '{k}' must be a list" for k in ("nodes", "edges") if k in brief and not isinstance(brief[k], list)]
     if out:
         return out
     if brief["kind"] == "social-card":
@@ -90,6 +98,8 @@ def problems(brief, name: str) -> list:
     for n in nodes:
         if not isinstance(n, dict) or not all(k in n for k in ("id", "label", "col", "row")):
             return [f"{name}: every node needs id, label, col and row"]
+        if not (isinstance(n["id"], str) and isinstance(n["label"], str) and isinstance(n.get("note", ""), str) and _cell(n["col"]) and _cell(n["row"])):
+            return [f"{name}: in a node, id, label and note are text; col and row are whole numbers from 0: {json.dumps(n)}"]
         if n["id"] in ids:
             out.append(f"{name}: node id '{n['id']}' is used twice")
         if (n["col"], n["row"]) in cells:
@@ -98,11 +108,16 @@ def problems(brief, name: str) -> list:
         cells.add((n["col"], n["row"]))
         if len(n["label"]) > LABEL_CHARS or len(n.get("note", "")) > NOTE_CHARS:
             out.append(f"{name}: node '{n['id']}' does not fit: label {LABEL_CHARS} characters at most, note {NOTE_CHARS}")
+    limit = TITLE_CHARS + TITLE_CHARS_COLUMN * max(n["col"] for n in nodes)
+    if len(brief["title"]) > limit:
+        out.append(f"{name}: the title has {len(brief['title'])} characters; a diagram this wide has room for {limit}")
     if sum(1 for n in nodes if n.get("focus")) > 1:
         out.append(f"{name}: at most one focus node (tokens.json, recipe diagram-node-focus)")
     for e in brief["edges"]:
         if not isinstance(e, dict) or e.get("from") not in ids or e.get("to") not in ids or e.get("from") == e.get("to"):
             out.append(f"{name}: an edge needs 'from' and 'to', two different node ids: {json.dumps(e)}")
+        elif not isinstance(e.get("label", ""), str):
+            out.append(f"{name}: an edge label must be text: {json.dumps(e)}")
         elif len(e.get("label", "")) > EDGE_CHARS:
             out.append(f"{name}: edge label '{e['label']}' is longer than {EDGE_CHARS} characters")
     return out

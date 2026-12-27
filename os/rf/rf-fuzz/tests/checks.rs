@@ -54,6 +54,8 @@ fn depth(target: &str, b: &[u8]) -> u32 {
         "sensor_ingest" => sensor_verdicts(b, SENSOR_LIMITS[1]).iter().filter(|v| v.is_ok()).count() as u32,
         "sensor_command" => command_answers(b, 1).iter().filter(|a| a.is_ok()).count() as u32,
         "sensor_detect" => path_events(b, 0).len() as u32 + path_events(b, 1).len() as u32,
+        "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
+        "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
     }
 }
@@ -736,4 +738,101 @@ fn the_seeds_for_the_units_commands_hold_the_scenes_they_are_named_for() {
     assert_eq!(wide("time-late"), [Err(CommandRefusal::NoBound)], "200 ms measured on an oscillator that may be almost stopped bounds nothing");
     // A datagram that is no command at all.
     assert_eq!(command_answers(&support::event(0, 1, &[0u8; 5]), 0), [Err(CommandRefusal::Unreadable(Unreadable::Truncated))]);
+}
+
+#[test]
+fn the_seeds_for_ships_lines_hold_the_scenes_they_are_named_for() {
+    use ais_decoder::track::{verdict, Limits, Verdict};
+    use ais_decoder::{decode, parse, Error, LineError, Report, Speed};
+    let seeds = support::seeds();
+    let seed = |name: &str| seeds.iter().find(|s| s.target == "ais_line" && s.name == name).unwrap_or_else(|| panic!("{name}")).bytes.clone();
+    let read = |name: &str| decode(&parse(&seed(name)).unwrap_or_else(|e| panic!("{name}: {e:?}")));
+
+    let Ok(Report::ClassA(large)) = read("large-vessel") else { panic!("not a large vessel's report") };
+    assert_eq!((large.mmsi, large.fix.speed, large.fix.place().map(|p| (p.lon, p.lat))), (219_000_001, Speed::Knots10(87), Some((16_839_000, 26_410_500))));
+    let Ok(Report::ClassB(small)) = read("small-craft") else { panic!("not a small craft's report") };
+    assert_eq!((small.mmsi, small.carrier_sense, small.fix.place().map(|p| (p.lon, p.lat))), (219_000_002, true, Some((-3_120_000, 31_000_000))));
+    let Ok(Report::ClassA(none)) = read("no-position") else { panic!() };
+    assert_eq!((none.fix.says_no_position(), none.fix.place(), none.fix.speed), (true, None, Speed::NotAvailable));
+    let Ok(Report::ClassA(past)) = read("past-the-pole") else { panic!() };
+    assert_eq!((past.fix.says_no_position(), past.fix.place()), (false, None));
+    assert_eq!(read("another-message"), Ok(Report::Other { message_type: 5 }));
+    assert_eq!(read("report-in-two-lines"), Err(Error::Fragmented));
+    // its last field, 19 bits, is missing
+    assert_eq!(read("report-too-short"), Err(Error::Length { bits: 149 }));
+    assert_eq!(parse(&seed("wrong-checksum")).map(|_| ()), Err(LineError::BadChecksum));
+
+    // three lines of one sender: 0.2 minutes north, then half a degree east
+    let places: Vec<_> = seed("track-with-a-jump")
+        .split_inclusive(|c| *c == b'\n')
+        .map(|line| match decode(&parse(line).unwrap()) {
+            Ok(Report::ClassA(a)) => a.fix.place().unwrap(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(places.len(), 3);
+    let limits = Limits { max_knots10: 600, place_error_m: 10 };
+    assert!(matches!(verdict(places[0], places[1], 60_000, &limits), Verdict::Possible { .. }));
+    assert!(matches!(verdict(places[1], places[2], 60_000, &limits), Verdict::ImplausibleTrack { .. }));
+}
+
+#[test]
+fn the_seeds_for_aircraft_frames_hold_the_scenes_they_are_named_for() {
+    use adsb_decoder::track::{verdict, Limits, Verdict};
+    use adsb_decoder::{cpr, read, Airspeed, Altitude, Component, Difference, FrameError, Message, Motion, Sender, VerticalRate};
+    let seeds = support::seeds();
+    let seed = |name: &str| seeds.iter().find(|s| s.target == "adsb_frame" && s.name == name).unwrap_or_else(|| panic!("{name}")).bytes.clone();
+    // the places the pairs in a seed give, each from its even and its odd report with the odd one last
+    let places = |name: &str| -> Vec<Option<adsb_decoder::track::Place>> {
+        seed(name)
+            .chunks(28)
+            .map(|pair| {
+                let reports: Vec<_> = pair
+                    .chunks(14)
+                    .map(|frame| match read(frame) {
+                        Ok(adsb_decoder::Squitter { message: Message::AirbornePosition(p), address: 0x00_0101, .. }) => p,
+                        other => panic!("{name}: {other:?}"),
+                    })
+                    .collect();
+                assert_eq!((reports[0].altitude, reports[0].coded.odd, reports[1].coded.odd), (Altitude::Feet(38_000), false, true));
+                cpr::global(reports[0].coded, reports[1].coded, true)
+            })
+            .collect()
+    };
+    let near = |place: Option<adsb_decoder::track::Place>, lat: f64, lon: f64| {
+        let place = place.unwrap_or_else(|| panic!("no place for {lat} {lon}"));
+        assert!((place.lat as f64 / 1e7 - lat).abs() < 3e-5 && (place.lon as f64 / 1e7 - lon).abs() < 2e-3, "{place:?} for {lat} {lon}");
+        place
+    };
+    near(places("position-pair")[0], 52.2572, 3.9194);
+    near(places("pair-in-the-south")[0], -33.9, -151.2);
+    near(places("pair-beyond-87-north")[0], 89.5, 100.0);
+    assert_eq!(places("pair-across-a-zone-change"), [None]);
+
+    let limits = Limits { max_knots10: 7_000, place_error_m: 100 };
+    let on = places("pair-then-three-kilometres-on");
+    assert!(matches!(verdict(near(on[0], 52.2572, 3.9194), near(on[1], 52.2842, 3.9194), 10_000, &limits), Verdict::Possible { .. }));
+    let jump = places("pair-then-a-jump");
+    assert!(matches!(verdict(near(jump[0], 52.2572, 3.9194), near(jump[1], 48.1, 11.5), 10_000, &limits), Verdict::ImplausibleTrack { .. }));
+
+    let message = |name: &str| read(&seed(name)).unwrap_or_else(|e| panic!("{name}: {e:?}")).message;
+    let Message::AirbornePosition(height) = message("height-from-navigation") else { panic!() };
+    assert_eq!((height.type_code, height.altitude), (20, Altitude::HeightMetres(3_500)));
+    let Message::AirborneVelocity(v) = message("velocity-over-ground") else { panic!() };
+    assert_eq!(v.motion, Motion::OverGround { east: Component::Knots(-8), north: Component::Knots(-159) });
+    assert_eq!((v.vertical_rate, v.height_difference), (VerticalRate::FeetPerMinute(-832), Difference::Feet(550)));
+    let Message::AirborneVelocity(v) = message("velocity-supersonic-full-fields") else { panic!() };
+    assert_eq!(v.motion, Motion::OverGround { east: Component::MoreThan(4_086), north: Component::NotAvailable });
+    assert_eq!((v.vertical_rate, v.height_difference), (VerticalRate::MoreThan(32_608), Difference::MoreThan(-3_137)));
+    let Message::AirborneVelocity(v) = message("velocity-through-air") else { panic!() };
+    assert_eq!(v.motion, Motion::ThroughAir { heading: Some(694), true_airspeed: true, airspeed: Airspeed::Knots(375) });
+    assert_eq!((v.vertical_rate, v.height_difference), (VerticalRate::FeetPerMinute(-2_304), Difference::NotAvailable));
+    assert_eq!(message("another-message"), Message::Other { type_code: 28 });
+
+    let own = read(&seed("format-18-own-address")).unwrap();
+    assert_eq!((own.sender, own.address), (Sender::Other, 0x00_0102));
+    assert_eq!(read(&seed("format-18-not-read")), Err(FrameError::NotRead { downlink_format: 18, control: 2 }));
+    assert_eq!(read(&seed("another-format")), Err(FrameError::NotRead { downlink_format: 20, control: 0 }));
+    assert_eq!(read(&seed("wrong-parity")), Err(FrameError::Parity));
+    assert_eq!(read(&seed("half-a-frame")), Err(FrameError::Length { bytes: 7 }));
 }

@@ -10,10 +10,12 @@
   min-height: var(--hp-size-control-md);
   padding-inline: var(--hp-space-16);
 }
-.hp-button-primary-hover {
+.hp-button-primary-hover,
+.hp-button-primary:hover {
   background-color: var(--hp-color-brand-primary-hover);
 }
-.hp-button-primary-pressed {
+.hp-button-primary-pressed,
+.hp-button-primary:active {
   background-color: var(--hp-color-brand-primary-pressed);
 }
 .hp-button-secondary {
@@ -45,10 +47,12 @@
   min-height: var(--hp-size-control-md);
   padding-inline: var(--hp-space-12);
 }
-.hp-input-focus {
+.hp-input-focus,
+.hp-input:focus {
   border: var(--hp-border-width-hairline) solid var(--hp-color-border-focus);
 }
-.hp-input-error {
+.hp-input-error,
+.hp-input[aria-invalid="true"] {
   border: var(--hp-border-width-hairline) solid var(--hp-color-status-critical);
 }
 .hp-card {

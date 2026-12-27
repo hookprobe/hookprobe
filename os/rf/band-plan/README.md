@@ -51,9 +51,11 @@ alert. The fixed wording for a raised noise floor stays "reception degraded in b
 this crate only supplies X.
 
 The duty-cycle limits are the plan's figures for one device, over an observation
-period the plan defines; that definition was not read here. So a limit is context for a
-person reading a report, not a threshold: nothing in this crate compares a measured
-share of air time against it, and nothing should without a design of its own.
+period the plan defines: a continuous hour (Appendix 5 of the recommendation). A limit
+is context for a person reading a report: nothing in this crate compares a measured
+share of air time against it. [`slice-airtime`](../slice-airtime/) sets the time on air
+in a slice over an hour beside the limit, and says why that is not a finding against
+any one device.
 
 ## What is left out, and why
 
@@ -81,9 +83,9 @@ time.
 
 ## Limits
 
-- No shipping code calls it yet. A test of `steady-detector` (`tests/narrow_band.rs`)
-  uses it to name where a span lies; `sensor-detect` and `steady-detector` themselves
-  pass frequencies on without a label, and joining them is a later step.
+- `sensor-detect` can name the band an event lies in (its `place` module), and
+  `slice-airtime` takes its slices from here. No rule reads a label, and nothing that
+  runs on a node or a unit calls either: the kernel calls none of this workspace.
 - Not validated against a receiver: a label is only as right as the frequency it is
   given, and no frequency here has come from hardware.
 - It is a snapshot of documents read on 2026-12-27. Plans change; a changed figure is a

@@ -239,6 +239,22 @@ compared.
 
 Every firing is a detection that names no one and cannot raise an alert alone.
 
+**Time on air in a slice** (`tests/airtime.rs`). A unit-side meter
+([`slice-airtime`](../slice-airtime/)) counts, in each window of 400 ms, the share of the
+window anything was on air in each of four alarm slices of made-up spectra, and sends it
+as a band aggregate, a record the link already has. The node hands each one to a tally of
+the last hour. The transmitter is on air for 160 ms every two seconds in a slice that
+allows one device 3.6 s in the hour. A window without a share is not sent: the record
+cannot say so.
+
+| Scene, 120 windows | What the node's tally came to |
+|---|---|
+| Every record arrives | What the unit's own tally came to, in the same window: more than 3.6 s with the 23rd transmission |
+| The record of every second transmission is lost | 1.92 s where the unit counted 3.68 s, and nothing said. A lost record is silence |
+| The unit restarts half way | Both counts start again and agree; neither comes to the limit |
+
+No firmware that runs a meter exists, and the levels in these records are made up.
+
 `rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with twelve
 seeds; `tools/fuzz/heqk-rf` has its libFuzzer target.
 
@@ -339,6 +355,36 @@ early and never of a floor that was inside.
 **A restart.** A unit that restarts while the floor is up learns it again at the raised
 level, which is absolute. The fact said in the first boot stands, is not said twice, and
 is restored in the second with no length stated.
+
+## The band an event lies in (`place`)
+
+The path passes frequencies on as numbers. `place::place(&event)` says where those
+numbers lie in the table of [`band-plan`](../band-plan/): the narrowest published band
+that holds the whole stretch the event states, how many bands hold it, how many it
+meets, and how many of the table's stated frequencies it covers. So a person reading an
+event sees the band's purpose and edges beside 869 275 kHz.
+
+| Event | The stretch it states |
+|---|---|
+| A rule fired on bursts | the band its record says the emitter occupies; for a hopping link, the whole plan it hops over |
+| A broadcast | the one frequency the unit received it on |
+| A band aggregate, a noise floor | its centre and width |
+| A span, and either rule firing on spans | the span's centre and width |
+| A window's summary, dropped observations | none |
+
+- **A label, not evidence.** It raises no confidence and opens nothing, no rule reads
+  it, and nothing hands it back to the path. A test plays one scene twice, asks for
+  every place the first time, and gets the same events.
+- **A band's purpose is what the plan says the band is for, not what was heard.**
+  Something in the alarms band is not thereby an alarm.
+- **No band is not a finding.** The table has gaps. A stretch that reaches over a
+  band's edge is in no band either; `over_an_edge` says when that is why.
+- **A duty-cycle limit in the band found is the plan's figure for one device over an
+  hour**, and is not set beside a window's share here.
+
+Tested against the table as it stands, row by row, and in the two end-to-end tests:
+every span and rule firing of the made-up 5.8 GHz scene, and every slice aggregate that
+crosses the link, gets the row round it.
 
 ## Several sensors
 

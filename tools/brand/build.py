@@ -140,7 +140,7 @@ def gen_tokens_css(t: tk.Tokens) -> str:
            block(":root", base), "\n",
            block(f':root,\n[data-theme="{first}"]', themed[first]), "\n",
            block(f'[data-theme="{other}"]', themed[other]), "\n",
-           "@media print {\n", block(":root", light + [("color-scheme", "light")], "  "), "}\n\n",
+           "@media print {\n", block(":root,\n  [data-theme]", light + [("color-scheme", "light")], "  "), "}\n\n",
            "@media (prefers-reduced-motion: reduce) {\n",
            block(":root", [(t.css_var(p), "0ms") for p in t.index if p.startswith("motion.duration.") and p != "motion.duration.instant"], "  "),
            "}\n"]
@@ -185,8 +185,8 @@ def gen_bridge_css(t: tk.Tokens) -> str:
 # ---------------------------------------------------------------- pictures (SVG, text only, deterministic)
 
 
-def _ink_for(hx: str) -> str:
-    return "#0A0A0F" if colorlab.contrast("#0A0A0F", hx) >= colorlab.contrast("#FFFFFF", hx) else "#FFFFFF"
+def _ink_for(hx: str, dark: str) -> str:
+    return dark if colorlab.contrast(dark, hx) >= colorlab.contrast("#FFFFFF", hx) else "#FFFFFF"
 
 
 def gen_palette_svg(t: tk.Tokens) -> str:
@@ -194,32 +194,33 @@ def gen_palette_svg(t: tk.Tokens) -> str:
     grades = sorted({int(p.split(".")[-1]) for p in t.index if p.startswith("color.palette.") and p.split(".")[-1].isdigit()})
     cw, ch, left, top = 66, 40, 78, 34
     w, h = left + cw * len(grades) + 12, top + ch * len(fams) + 78
+    canvas, quiet, plain = (t.opaque("dark", rel) for rel in ("surface.canvas", "text.secondary", "text.primary"))
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-labelledby="t">',
          f'<!-- {BANNER} -->',
          '<title id="t">HookProbe colour ramps: ten hue families by contrast grade</title>',
-         f'<rect width="{w}" height="{h}" fill="#0A0A0F"/>',
+         f'<rect width="{w}" height="{h}" fill="{canvas}"/>',
          '<g font-family="JetBrains Mono, ui-monospace, Menlo, Consolas, monospace" font-size="10">']
     for i, g in enumerate(grades):
-        o.append(f'<text x="{left + i * cw + cw / 2}" y="22" fill="#A3A3B0" text-anchor="middle">{g}</text>')
+        o.append(f'<text x="{left + i * cw + cw / 2}" y="22" fill="{quiet}" text-anchor="middle">{g}</text>')
     for r, fam in enumerate(fams):
         y = top + r * ch
-        o.append(f'<text x="12" y="{y + 24}" fill="#DCDDE2">{fam}</text>')
+        o.append(f'<text x="12" y="{y + 24}" fill="{plain}">{fam}</text>')
         for i, g in enumerate(grades):
             p = f"color.palette.{fam}.{g}"
             if p not in t.index:
                 continue
             hx = t.hex(p)
             o.append(f'<rect x="{left + i * cw}" y="{y}" width="{cw - 2}" height="{ch - 2}" rx="4" fill="{hx}"/>')
-            o.append(f'<text x="{left + i * cw + (cw - 2) / 2}" y="{y + 23}" fill="{_ink_for(hx)}" text-anchor="middle">{hx}</text>')
+            o.append(f'<text x="{left + i * cw + (cw - 2) / 2}" y="{y + 23}" fill="{_ink_for(hx, canvas)}" text-anchor="middle">{hx}</text>')
     y = top + len(fams) * ch + 16
-    o.append(f'<text x="12" y="{y + 24}" fill="#DCDDE2">signal</text>')
+    o.append(f'<text x="12" y="{y + 24}" fill="{plain}">signal</text>')
     sig = [k for k in t.tree["color"]["signal"] if not k.startswith("$")]
     sw = 96
     for i, name in enumerate(sig):
         hx = t.hex(f"color.signal.{name}")
         o.append(f'<rect x="{left + i * sw}" y="{y}" width="{sw - 2}" height="{ch + 8}" rx="4" fill="{hx}"/>')
-        o.append(f'<text x="{left + i * sw + (sw - 2) / 2}" y="{y + 19}" fill="{_ink_for(hx)}" text-anchor="middle">{name}</text>')
-        o.append(f'<text x="{left + i * sw + (sw - 2) / 2}" y="{y + 35}" fill="{_ink_for(hx)}" text-anchor="middle">{hx}</text>')
+        o.append(f'<text x="{left + i * sw + (sw - 2) / 2}" y="{y + 19}" fill="{_ink_for(hx, canvas)}" text-anchor="middle">{name}</text>')
+        o.append(f'<text x="{left + i * sw + (sw - 2) / 2}" y="{y + 35}" fill="{_ink_for(hx, canvas)}" text-anchor="middle">{hx}</text>')
     o.append("</g></svg>")
     return "\n".join(o) + "\n"
 
@@ -268,6 +269,9 @@ def gen_themes_svg(t: tk.Tokens) -> str:
 
 
 RECIPE_CSS = {"backgroundColor": "background-color", "textColor": "color", "rounded": "border-radius", "height": "min-height"}
+RECIPE_KEYS = tuple(RECIPE_CSS) + ("typography", "borderColor", "padding")      # lint rule R1 refuses any other key
+# A recipe named <base>-<state> is also the real state of <base>. A diagram is a picture: its focus node is not a state.
+STATE_CSS = {"hover": ":hover", "pressed": ":active", "focus": ":focus", "error": '[aria-invalid="true"]', "disabled": ":disabled"}
 
 
 def gen_components_css(t: tk.Tokens) -> str:
@@ -276,9 +280,9 @@ def gen_components_css(t: tk.Tokens) -> str:
     for name, props in t.ext["components"].items():
         decls = []
         for key, ref in props.items():
-            m = tk.ALIAS.match(ref)
-            if key.startswith("$"):
+            if key.startswith("$") or key not in RECIPE_KEYS or not isinstance(ref, str):
                 continue
+            m = tk.ALIAS.match(ref)
             path = m.group(1) if m else None
             var = "--hp-" + path.replace(".", "-") if path else None
             if key == "typography":
@@ -295,7 +299,9 @@ def gen_components_css(t: tk.Tokens) -> str:
                 decls.append(("padding-inline" if "height" in props else "padding-block" if name in ("hero", "section") else "padding", f"var({var})"))
             else:
                 decls.append((RECIPE_CSS[key], f"var({var})" if var else ref))
-        out.append(block(".hp-" + name, decls))
+        base, _, state = name.rpartition("-")
+        real = state in STATE_CSS and base in t.ext["components"] and not name.startswith("diagram-")
+        out.append(block(f".hp-{name},\n.hp-{base}{STATE_CSS[state]}" if real else ".hp-" + name, decls))
     out.append(":where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {\n"
                "  outline: var(--hp-border-width-strong) solid var(--hp-color-border-focus);\n"
                "  outline-offset: var(--hp-border-width-focus-offset);\n}\n")
@@ -421,14 +427,15 @@ def source_name(t: tk.Tokens, path: str) -> str:
 
 
 def r_palette(t, ctx):
-    rows = [["white", "0", "`#FFFFFF`", "255 255 255", "0 0% 100%", "0 0 0 0", "1.00:1", ratio(colorlab.contrast("#FFFFFF", "#0A0A0F"))]]
+    canvas = t.hex("color.dark.surface.canvas")
+    rows = [["white", "0", "`#FFFFFF`", "255 255 255", "0 0% 100%", "0 0 0 0", "1.00:1", ratio(colorlab.contrast("#FFFFFF", canvas))]]
     for fam in (k for k in t.tree["color"]["palette"] if not k.startswith("$") and k != "white"):
         for p in t.index:
             if p.startswith(f"color.palette.{fam}."):
                 hx = t.hex(p)
                 rows.append([fam, p.split(".")[-1], f"`{hx}`", rgb_s(hx), hsl_s(hx), cmyk_s(hx),
-                             ratio(colorlab.contrast(hx, "#FFFFFF")), ratio(colorlab.contrast(hx, "#0A0A0F"))])
-    return table(["Family", "Grade", "HEX", "RGB", "HSL", "CMYK (unproofed)", "On white", "On HookProbe Black"], rows)
+                             ratio(colorlab.contrast(hx, "#FFFFFF")), ratio(colorlab.contrast(hx, canvas))])
+    return table(["Family", "Grade", "HEX", "RGB", "HSL", "CMYK (unproofed)", "On white", "On the dark canvas"], rows)
 
 
 def r_brand_palette(t, ctx):
@@ -446,10 +453,10 @@ def r_signal(t, ctx):
     for name in (k for k in t.tree["color"]["signal"] if not k.startswith("$")):
         p = "color.signal." + name
         hx = t.hex(p)
-        ink, white = colorlab.contrast("#0A0A0F", hx), colorlab.contrast("#FFFFFF", hx)
+        ink, white = colorlab.contrast(t.hex("color.dark.surface.canvas"), hx), colorlab.contrast("#FFFFFF", hx)
         text = f"ink ({ratio(ink)})" if ink >= white else f"white ({ratio(white)})"
         rows.append([f"**{name}**", f"`{hx}`", rgb_s(hx), hsl_s(hx), cmyk_s(hx), ratio(ink), ratio(white), text, t.description(p)])
-    return table(["Signal", "HEX", "RGB", "HSL", "CMYK (unproofed)", "On HookProbe Black", "On white", "Text on it", "Meaning and rule"], rows)
+    return table(["Signal", "HEX", "RGB", "HSL", "CMYK (unproofed)", "On the dark canvas", "On white", "Text on it", "Meaning and rule"], rows)
 
 
 def r_semantic(t, ctx):
@@ -758,7 +765,7 @@ def gen_logos(root: str, t: tk.Tokens) -> dict:
     with open(os.path.join(root, LOGO_SOURCE), encoding="utf-8") as fh:
         paths = re.findall(r'<path [^>]*? d="([^"]+)"', fh.read())
     boxes = [path_bbox(d) for d in paths]
-    ink = t.hex("color.palette.ink.98")              # the logo ink is its own decision: it does not follow the page colour
+    ink = t.hex("logo.ink")
     out = collections.OrderedDict()
     for name, (kind, colour, use) in LOGO_USE.items():
         ds, bs = (paths, boxes) if kind == "lockup" else (paths[:1], boxes[:1])

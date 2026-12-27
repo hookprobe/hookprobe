@@ -154,9 +154,9 @@ Five base brand colours, fixed by the operator. Use each one exactly, never a li
 | **Raspberry** | `#D33F49` | 211 63 73 | 0 70 65 17 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
 <!-- END GENERATED:brand-palette -->
 
-- **HookProbe Cyan `#00B4FF`** is the action and focus colour on dark. On light surfaces the action colour is cyan 50,
-  `#007DB3`, because `#00B4FF` reaches only 2.3:1 on white.
-- **HookProbe Black `#0A0A0F`** is the canvas. Depth comes from tonal steps: sunken, canvas, raised, overlay.
+- **Five base colours, fixed.** Jet Black, Emerald Depths, Emerald, Sunlit Clay and Raspberry are used exactly as
+  given, never lighter or darker. Greys are the only additions.
+- **The page is light grey**; the dark theme uses the system dark grey. Depth comes from tonal steps: sunken, canvas, raised, overlay.
 - **One colour language.** Emerald: healthy. Sunlit Clay: attention. Raspberry: critical. Blue: information. Violet: AI.
   Grey: inactive. Each status has a fill, a text colour (`-fg`), a subtle background, a border and an `on-` colour for
   text placed on the fill. A status colour is never used for anything else.

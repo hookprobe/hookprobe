@@ -27,7 +27,7 @@ there or why, and it is never a reason for an alert.
 Written from the data in [`os/rf/band-plan`](../../os/rf/band-plan/README.md) (`cargo run -p band-plan --example
 table`); a test of that crate fails if a row here and the data differ. Tier 1 is what the use cases need first;
 tier 2 waits. The duty-cycle limit is the plan's figure for one device over an observation period the plan
-defines (that definition was not read here); it is context for a reader, not a threshold the code applies.
+defines, a continuous hour; it is context for a reader. `slice-airtime` sets the time on air in a slice beside it and names no device.
 
 | Band | For | Tier | One device's duty-cycle limit | Read at |
 |---|---|---|---|---|
@@ -209,11 +209,11 @@ and no receiver for these bands is planned.
 
 | What | Frequency | Read at | Reached by | What can be reported |
 |---|---|---|---|---|
-| Ship position broadcasts | 161.975 and 162.025 MHz, 25 kHz each | 47 CFR part 80 (United States) | Receiver unit; a dedicated receiver | Occupancy today. A decoder is backlog U-3, not written |
+| Ship position broadcasts | 161.975 and 162.025 MHz, 25 kHz each | 47 CFR part 80 (United States) | Receiver unit; a dedicated receiver | Occupancy today. `ais-decoder` reads the position reports from a receiver's lines of text (backlog U-3, host tests only); no receiver is chosen |
 | Ship calling and distress, channel 70 | 156.525 MHz | 47 CFR part 80 | Receiver unit | Occupancy; reception degraded. Calls are not decoded |
 | Distress beacons | 406 to 406.1 MHz; homing on 121.5 MHz | 47 CFR part 80 | Receiver unit | Energy on either |
 | Marine radar | 2900 to 3100 MHz; 9300 to 9500 MHz | 47 CFR part 80 | Receiver unit for the first; nothing for the second | The first: a pulse train as bursts |
-| Aircraft position broadcasts | 1090 MHz; 978 MHz in the United States | 14 CFR 91.225 | Receiver unit; a dedicated receiver | Occupancy today. A decoder is backlog U-4, not written |
+| Aircraft position broadcasts | 1090 MHz; 978 MHz in the United States | 14 CFR 91.225 | Receiver unit; a dedicated receiver | Occupancy today. `adsb-decoder` reads the 1090 MHz position and velocity reports from a receiver's frames (backlog U-4, host tests only); 978 MHz is not read; no receiver is chosen |
 | Light aircraft and gliders | 868.2 to 868.4 MHz | The makers' and the agency's published answers | Sub-GHz radio; receiver unit | Occupancy |
 | Aeronautical voice | 118 to 136.975 MHz | 47 CFR 87.173 | Receiver unit | Occupancy only. Voice is never decoded |
 | Satellite navigation | As 4.1 | | | As 4.1 |
@@ -233,17 +233,19 @@ of its own.
 | 903.5 to 926.9 MHz (40); 915.5 to 926.9 MHz (20); 920.5 to 924.7 MHz (8); 433.25 to 438 MHz (8); 423.5 to 438 MHz (20) | The same, plans used outside Europe | `elrs-detector` | Same. Of these, 902 to 928 MHz is in section 2 as a United States band; the 433 MHz plans used outside Europe reach past the European band's edges |
 | Any band | An emitter hopping in frequency on a steady clock, of no known protocol | `hop-detector`, `burst-sorter` | A detection, confidence 40 of 100 at most |
 | Any band; written with 5725 to 5875 MHz in mind | An emitter that stays on one frequency (a video downlink), and one that switches at a fixed period | `steady-detector` | A detection, confidence 50 of 100 at most (40 for a period). It says something stays on air, never what |
+| The five alarm slices of 863 to 870 MHz (868.6, 869.2, 869.25, 869.3 and 869.65 MHz) | What is on air in a slice, added up over one hour | `slice-airtime` | The time on air beside what the plan allows one device, when it is more than a set number of times that. It names no device and no cause; a slice is watched only by the bins that lie wholly in it |
 | Any band | Bursts of energy: start, duration, centre, width | `burst-extract`, `iq-spectrum` | Observations |
 | Any band | The band's noise floor against a calibrated range | `sensor-detect` (`reception`) | "Reception degraded in band X" and "restored" (OP-12). Never a cause |
 | Any band a DJI aircraft uses | The DroneID payload, once demodulated. The demodulator is not built | `dji-droneid-decoder` | The aircraft's position broadcast |
 | 2.4 GHz and 5 GHz scans | How many senders of each kind a scan sees, and when that changes; no address kept | `radio-environment` | Change records |
 | Any band | A file of raw samples through the whole chain | `capture-replay` | The chain's counts and a score against stated stretches |
+| 161.975 and 162.025 MHz | Ships' position reports, once a receiver built for that service has turned them into lines of text. No such receiver is chosen and no demodulator is built | `ais-decoder` | The position a sender claims, and "implausible track" for two reports that cannot both be true. The message with a vessel's name is not read |
+| 1090 MHz | Aircraft position and velocity reports, once a receiver built for that service has turned them into frames of 14 bytes. No such receiver is chosen and no demodulator is built | `adsb-decoder` | The position, altitude and velocity a sender claims, and "implausible track" for two places that cannot both be true. The message with a call sign is not read |
 
-No code exists yet for: ship position broadcasts (161.975 and 162.025 MHz), aircraft position broadcasts
-(1090 MHz), a navigation module's own health figures (1575.42 MHz), a network name of ours on a foreign
-address, or a separated tracker tag. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of
-`steady-detector` exists and is tested on made-up spectra; its thresholds wait for recordings, and the time on
-air of a slice set beside its duty-cycle limit is not built. They are backlog items U-2 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
+No code exists yet for: a navigation module's own health figures (1575.42 MHz), a network name of ours on a foreign
+address, or a separated tracker tag. The aircraft broadcast on 978 MHz used in the United States is another format; it is not read and is not a backlog item. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of
+`steady-detector` exists and is tested on made-up spectra; its thresholds wait for recordings. The time on
+air in an alarm slice over one hour is set beside one device's limit by `slice-airtime`, on made-up spectra only; a meter beside the detector counts each slice's own bins, so short transmissions are counted too. They are backlog items U-2 and U-5 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
 
 ## 6. Which receiver reaches what
 

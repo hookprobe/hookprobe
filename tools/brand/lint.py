@@ -35,7 +35,7 @@ BASELINE = "tools/brand/baseline.json"
 UI_TEXT = (".tsx", ".astro", ".ts")
 RECORDS = ("docs/adr/", "docs/factory/", "docs/research/")      # dated records: they keep the words of their day
 PICTURES = ("assets/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
-SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "audio", "video", "animate", "set")
+SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
 RAW_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])|\b(?:rgb|hsl)a?\(\s*\d")
 COMMENT = re.compile(r"/\*.*?\*/|<!--.*?-->|(?<![:\"'])//[^\n]*", re.S)
 LOGO_REF = re.compile(r"[\w./-]*hookprobe-(?:logo|emblem|app-tile)[\w-]*\.(?:svg|png)")
@@ -99,6 +99,9 @@ def check_recipes(t) -> list:
     for name, props in t.ext["components"].items():
         for key, value in props.items():
             if key.startswith("$"):
+                continue
+            if key not in build.RECIPE_KEYS or not isinstance(value, str):
+                out.append(f"R1 component {name}.{key}: " + (f"not a recipe property. Known: {', '.join(build.RECIPE_KEYS)}" if isinstance(value, str) else "the value must be text"))
                 continue
             m = tk.ALIAS.match(value) if isinstance(value, str) else None
             if not m:
@@ -166,6 +169,8 @@ def check_pictures(root) -> list:
                 tag = el.tag.rsplit("}", 1)[-1]
                 if tag in SVG_ACTIVE:
                     out.append(f"P1 {rel}: <{tag}> is not allowed in a brand picture")
+                if tag == "style" and ("@import" in (el.text or "") or "url(" in (el.text or "").replace("url(#", "")):
+                    out.append(f"P1 {rel}: <style> loads from outside the file")
                 for k, v in el.attrib.items():
                     k = k.rsplit("}", 1)[-1]
                     if k.startswith("on") or (k == "href" and not v.startswith("#")) or "url(" in v.replace("url(#", ""):
