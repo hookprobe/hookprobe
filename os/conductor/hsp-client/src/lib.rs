@@ -164,12 +164,25 @@ impl Newest {
 pub struct Client {
     namespace: u8,
     next: u64,
+    /// Reads and listings are of this snapshot, not of the current state ([`Client::in_snapshot`]).
+    snapshot: Option<u8>,
 }
 
 impl Client {
     /// A client for `namespace` (1 to 255). Request numbers start at 1.
     pub fn new(namespace: u8) -> Self {
-        Self { namespace, next: 1 }
+        Self { namespace, next: 1, snapshot: None }
+    }
+
+    /// The same client reading from snapshot `number` (0 to 63) as it was taken: [`Download`] fetches the
+    /// object the snapshot holds, an older version or one since deleted, and [`Objects`] and [`Listing`] list
+    /// what it holds. Nothing is restored, and nothing else this client writes is changed by it.
+    ///
+    /// An object from a snapshot is older than the device's index says by design: read it with a
+    /// [`Download`] that has no floor ([`Download::at_least`]), into a place of its own.
+    pub fn in_snapshot(mut self, number: u8) -> Self {
+        self.snapshot = Some(number);
+        self
     }
 
     /// A new request number.
@@ -558,10 +571,15 @@ impl Pager {
                 n
             }
         };
+        let snapshot = self.client.snapshot.filter(|_| kind == msg::LIST_OBJECTS);
         let n = self.client.write(msg, kind, request, &mut |w| {
-            w.map(1);
+            w.map(1 + u64::from(snapshot.is_some()));
             w.uint(0);
             w.uint(cursor);
+            if let Some(s) = snapshot {
+                w.uint(2);
+                w.uint(u64::from(s));
+            }
         })?;
         Ok(Some(n))
     }
@@ -1426,19 +1444,27 @@ impl Download {
                 n
             }
         };
-        let (object, window) = (self.object, u64::from(self.window));
+        let (object, window, snapshot) = (self.object, u64::from(self.window), self.client.snapshot);
+        let from = |w: &mut Writer<'_>| {
+            if let Some(s) = snapshot {
+                w.uint(4);
+                w.uint(u64::from(s));
+            }
+        };
         let n = match self.state {
             Down::Chunk(index, at) => self.client.write(msg, msg::GET_OBJECT, request, &mut |w| {
-                w.map(4);
+                w.map(4 + u64::from(snapshot.is_some()));
                 for (k, v) in [(0, object), (1, u64::from(index)), (2, u64::from(at)), (3, window)] {
                     w.uint(k);
                     w.uint(v);
                 }
+                from(w);
             })?,
             _ => self.client.write(msg, msg::GET_OBJECT, request, &mut |w| {
-                w.map(1);
+                w.map(1 + u64::from(snapshot.is_some()));
                 w.uint(0);
                 w.uint(object);
+                from(w);
             })?,
         };
         Ok(Some(Send { msg: n, bulk: 0 }))

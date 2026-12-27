@@ -1468,6 +1468,124 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     Ok(done)
 }
 
+/// What [`pull_snapshot`] wrote.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FromSnapshot {
+    /// Written: name, object, generation, bytes.
+    pub files: Vec<(String, u32, u64, u64)>,
+    /// Objects not written, and why.
+    pub refused: Vec<(u32, String)>,
+}
+
+/// Fetch the files snapshot `number` holds into the folder `to`, which must be new or empty: every file as it
+/// was when the snapshot was taken, the ones since changed or deleted too. With `only`, that one file.
+///
+/// - **Nothing is restored.** The volume, the index and the folder of `push` and `pull` are as they were. To
+///   put an old file back, copy it into that folder and `push`.
+/// - `to` must be new or empty, so that an old version is never written over a current file.
+/// - Every chunk is opened with the namespace key, so a file written here is what a holder of the key
+///   stored. That it is what the *snapshot's date* says rests on the node: a snapshot is not signed.
+/// - A file stored under a key epoch this device does not hold is refused (a device that joined later).
+/// - Any device that may read the namespace can do this, the owner's right is not needed: it reads only what
+///   it could read when the snapshot was taken, or what its key opens.
+pub fn pull_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, to: &Path, only: Option<&str>) -> Result<FromSnapshot, String> {
+    if number > 63 {
+        return Err("a snapshot number is 0 to 63".into());
+    }
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    if std::fs::read_dir(to).map_err(|e| format!("{}: {e}", to.display()))?.next().is_some() {
+        return Err(format!("{} is not empty: a snapshot's files go into a folder of their own, so that an old version is not written over a current file", to.display()));
+    }
+    let epochs = keys(cfg.state)?;
+    let mut client = Client::new(cfg.namespace).in_snapshot(number);
+    let mut msg = vec![0u8; MSG_MAX];
+    // What the snapshot holds. A snapshot does not change, so one listing is one view.
+    let mut objects: Vec<u32> = vec![];
+    let (mut listing, mut tries) = (Listing::new(client, 0), 0);
+    while let Some(len) = listing.next(&mut msg).map_err(|e| why("the snapshot is not listed", e))? {
+        let (message, _) = ask(shell, &msg[..len], &[])?;
+        match listing.answer(&shell.answer[..message]) {
+            Ok(page) => objects.extend(page.map(|e| e.object).filter(|o| *o < members::RESERVED)),
+            Err(e) if again(&e, &mut tries) => {}
+            Err(e) => return Err(why("the snapshot is not listed", e)),
+        }
+    }
+    client = listing.client();
+    let partial = to.join(PARTIAL);
+    let mut done = FromSnapshot::default();
+    let mut chunk: Vec<u8> = vec![];
+    for object in objects {
+        // No floor: an older generation than the index holds is what a snapshot is for.
+        let mut download = Download::new(client, object, cfg.window);
+        let mut state: Option<(Opening, String, u64, u64)> = None;
+        let mut file = None;
+        let (mut written, mut tries, mut skip) = (0u64, 0, false);
+        chunk.clear();
+        let result: Result<(), String> = loop {
+            let s = match download.next(&mut msg) {
+                Ok(Some(s)) => s,
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(why("not fetched", e)),
+            };
+            let (message, total) = ask(shell, &msg[..s.msg], &[])?;
+            let (answer, data) = shell.answer[..total].split_at(message);
+            match download.answer(answer, data) {
+                Ok(Got::Info { generation, manifest, .. }) => {
+                    let mut stored = manifest.to_vec();
+                    let place = Place { namespace: cfg.namespace, object, generation };
+                    let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                    let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed".into()) };
+                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                    if only.is_some_and(|o| o != name) {
+                        skip = true;
+                        break Ok(());
+                    }
+                    file = Some(std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?);
+                    state = Some((opening, name.to_string(), generation, len));
+                }
+                Ok(Got::Part { index: i, last, .. }) => {
+                    chunk.extend_from_slice(data);
+                    if last {
+                        let (Some((opening, ..)), Some(f)) = (state.as_mut(), file.as_mut()) else { break Err("a chunk before the record".into()) };
+                        let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
+                        f.write_all(plain).map_err(|e| format!("{}: {e}", partial.display()))?;
+                        written += plain.len() as u64;
+                        chunk.clear();
+                    }
+                }
+                Err(e) if again(&e, &mut tries) => {}
+                Err(e) => break Err(why("not fetched", e)),
+            }
+        };
+        client = download.client();
+        if skip {
+            continue;
+        }
+        let whole = result.and_then(|()| {
+            let (opening, name, generation, len) = state.ok_or("no record")?;
+            opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
+            if written != len {
+                return Err(format!("{written} bytes, and its manifest says {len}"));
+            }
+            let path = target(to, &name)?;
+            let f = file.take().ok_or("no file")?;
+            f.sync_all().and_then(|()| std::fs::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((name, object, generation, len))
+        });
+        match whole {
+            Ok(f) => done.files.push(f),
+            Err(e) => {
+                let _ = std::fs::remove_file(&partial);
+                done.refused.push((object, e));
+            }
+        }
+    }
+    if let Some(name) = only.filter(|_| done.files.is_empty() && done.refused.is_empty()) {
+        return Err(format!("snapshot {number} holds no file named {name}"));
+    }
+    Ok(done)
+}
+
 /// What [`verify`] found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verified {
