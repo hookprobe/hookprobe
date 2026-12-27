@@ -533,7 +533,10 @@ Load `dist/legacy-bridge.css` after `dist/tokens.css`: today's names keep workin
 | `--hp-gap` | `16px` | `--hp-space-16` | `16px` | same |
 | `--hp-gradient` | `linear-gradient(135deg,#00B4FF,#00FF9D)` | `--hp-color-status-ok` | `#7EBC89` | retired: there is no gradient; the score takes its status colour |
 | `--hp-glass` | `rgba(10,10,15,0.7)` | `--hp-color-surface-glass` | `rgb(32 32 32 / 0.7)` | changed: follows the new dark page grey |
-| `--hp-glow-cyan` | `cyan glow` | `--hp-shadow-glow` | `0 0 24px 0 rgb(238 184 104 / 0.25)` | one glow token replaces three; the cyan becomes Sunlit Clay |
+| `--hp-glow-cyan` | `cyan glow` | `--hp-shadow-glow` | `0 0 24px 0 rgb(238 184 104 / 0.25)` | changed: the one glow that stays; the cyan becomes Sunlit Clay |
+| `--hp-glow-green` | `green glow` | nothing | `none` | removed: a glow says alert, and healthy is not an alert |
+| `--hp-glow-purple` | `purple glow` | nothing | `none` | removed: nothing glows for AI |
+| `--hp-border-strong` | `not defined` | `--hp-color-border-strong` | `#CAD2D8` | new: Mission Control uses the name and never defines it |
 <!-- END GENERATED:bridge -->
 
 ## Icons, pictures and screenshots
