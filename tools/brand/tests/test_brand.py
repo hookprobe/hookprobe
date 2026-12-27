@@ -225,6 +225,15 @@ class Repository(unittest.TestCase):
     def test_clean_copy_passes(self):
         self.assertEqual(lint.check(self.root), [])
 
+    def test_the_bridge_serves_every_name_mission_control_reads(self):
+        unknown, gone = lint.ui_names(self.root)
+        self.assertEqual(unknown, {})                                    # the real stylesheets, as copied
+        self.assertTrue(all(n.startswith("--hp-glow-") for n in gone))   # the only retired names are glows
+        self.append("os/mission-control/src/styles/global.css", ".x { color: var(--hp-no-such-name); box-shadow: var(--hp-glow-purple); }\n")
+        unknown, gone = lint.ui_names(self.root)
+        self.assertEqual(list(unknown), ["--hp-no-such-name"])
+        self.assertIn("--hp-glow-purple", gone)
+
     def test_edited_output_is_stale(self):
         self.append("brand/dist/tokens.css", "/* edit */\n")
         self.assertEqual(rules_hit(lint.check(self.root)), {"G1"})

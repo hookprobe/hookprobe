@@ -366,6 +366,34 @@ def update_baseline(root) -> int:
     return 0
 
 
+NAME_USE = re.compile(r"var\(\s*(--hp-[a-z0-9-]+)")
+NAME_SET = re.compile(r"(--hp-[a-z0-9-]+)\s*:\s*([^;]+);")
+
+
+def ui_names(root) -> tuple:
+    """({name: [file]} no generated file defines, {name: [file]} the bridge retires) for each --hp-* name Mission Control reads.
+
+    Both stop Mission Control loading the tokens: the first has no value there, the second is a use to delete."""
+    known, retired = set(), set()
+    for rel in ("brand/dist/tokens.css", "brand/dist/legacy-bridge.css"):
+        for name, value in NAME_SET.findall(read(root, rel)):
+            known.add(name)
+            if rel.endswith("legacy-bridge.css") and value.strip() == build.RETIRED:
+                retired.add(name)
+    unknown, gone = {}, {}
+    for dirpath, dirs, files in os.walk(os.path.join(root, UI)):
+        dirs.sort()
+        for f in sorted(files):
+            if f.endswith((".css", ".tsx", ".ts", ".astro")):
+                rel = os.path.relpath(os.path.join(dirpath, f), root)
+                for name in sorted(set(NAME_USE.findall(blank(read(root, rel), COMMENT)))):
+                    if name not in known:
+                        unknown.setdefault(name, []).append(rel)
+                    elif name in retired:
+                        gone.setdefault(name, []).append(rel)
+    return dict(sorted(unknown.items())), dict(sorted(gone.items()))
+
+
 def drift(root) -> int:
     """The queue: what the gate tolerates today and a factory run, or a person, can pay down."""
     t, rules = tk.Tokens(tk.load(root)), json.loads(read(root, "brand/rules.json"))
@@ -373,6 +401,12 @@ def drift(root) -> int:
     print("# Brand drift\n\n## Mission Control, per rule (gate g0: a count per file may only fall)")
     for rule, files in debt.items():
         print(f"{rule}: {sum(files.values())} in {len(files)} files; most in {max(files, key=files.get)} ({max(files.values())})")
+    unknown, gone = ui_names(root)
+    print(f"\n## Names Mission Control reads that block it loading the tokens: {len(unknown) + len(gone)} (not gated)")
+    for name, files in unknown.items():
+        print(f"{name}: neither the tokens nor the bridge define it. Add it to the legacy map in tokens.json. Read in {', '.join(files)}")
+    for name, files in gone.items():
+        print(f"{name}: retired, the bridge sets it to none. Delete the use in {', '.join(files)}")
     print(f"\n## Words in Mission Control: {sum(map(len, ui.values()))} in {len(ui)} files (rule W1)")
     for f, hits in ui.items():
         for rule, n, msg in hits:
