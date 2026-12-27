@@ -443,8 +443,10 @@ window kept a sensor, the same scene gives `NotKept` instead.
 - **The comparison was run on hand-written records**, not behind `sensor-unit` and a link
   as the chain test is, on one link of one rate, with made-up clock errors. Its figures
   are the scene's.
-- **It compares firings only.** Broadcasts and band aggregates are not laid side by side,
-  and `rf-correlate` does not use the bounds or the comparison yet.
+- **It compares firings only.** Broadcasts and band aggregates are not laid side by side.
+  `rf-correlate` takes each sensor's firings placed in common time with their bound
+  (`tests/compare.rs` hands it the three-sensor scene: one hypothesis a sensor, the second
+  saying two receivers heard it), and does not take the comparison's answers.
 - Not run under QEMU or on a CM5.
 
 ## For the documents this follows
