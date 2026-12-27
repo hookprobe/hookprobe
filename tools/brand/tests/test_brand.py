@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import build  # noqa: E402
 import colorlab  # noqa: E402
 import lint  # noqa: E402
+import make  # noqa: E402
 import tokens as tk  # noqa: E402
 
 ROOT = tk.repo_root()
@@ -147,7 +148,7 @@ class Repository(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root)
-        for d in ("brand", "tools/brand", "os/mission-control/src/styles"):
+        for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(self.root, "assets"))
         for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg"):
@@ -185,6 +186,99 @@ class Repository(unittest.TestCase):
     def test_colour_in_a_comment_is_not_debt(self):
         self.append("os/mission-control/src/styles/global.css", "\n/* was #123456 */\n")
         self.assertEqual(lint.check(self.root), [])
+
+    def test_new_wrong_word_in_the_interface_and_ratchet(self):
+        self.append("os/mission-control/src/store/mock.ts", "\nexport const note = 'Hookprobe keeps a whitelist';\n")
+        self.assertEqual(rules_hit(lint.check(self.root)), {"W1"})
+        self.assertEqual(lint.update_baseline(self.root), 1)
+
+    def test_a_word_in_an_interface_comment_is_not_debt(self):
+        self.append("os/mission-control/src/store/mock.ts", "\n// the old whitelist name\n")
+        self.assertEqual(lint.check(self.root), [])
+
+    def test_a_picture_that_runs_or_loads_is_refused(self):
+        for bad in ('<script>1</script>', '<rect onload="x()"/>', '<use href="https://example.com/a.svg#b"/>', '<rect style="fill:url(https://example.com/p)"/>'):
+            with open(os.path.join(self.root, "brand/logo/extra.svg"), "w", encoding="utf-8") as fh:
+                fh.write(f'<svg xmlns="http://www.w3.org/2000/svg">{bad}</svg>')
+            self.assertEqual(rules_hit(lint.check_pictures(self.root)), {"P1"}, bad)
+        with open(os.path.join(self.root, "brand/logo/extra.svg"), "w", encoding="utf-8") as fh:
+            fh.write('<svg xmlns="http://www.w3.org/2000/svg"><path marker-end="url(#a)" d="M0 0"/><use href="#b"/></svg>')
+        self.assertEqual(lint.check_pictures(self.root), [])
+
+    def brief(self, name, data):
+        with open(os.path.join(self.root, "brand/briefs", name), "w", encoding="utf-8") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+
+    def test_a_bad_brief_is_reported_and_makes_no_picture(self):
+        self.brief("a.json", {"kind": "social-card", "request": "test", "headline": "A seamless and revolutionary platform for every single network anywhere"})
+        self.brief("b.json", "{not json")
+        self.brief("c.json", {"kind": "poster", "request": "test"})
+        errs = lint.check(self.root)
+        self.assertEqual(rules_hit(errs), {"B1", "V2"})
+        self.assertEqual({re.search(r"briefs/(\w)\.json", e).group(1) for e in errs if e.startswith("B1")}, {"a", "b", "c"})
+        self.assertFalse([rel for rel in build.outputs(self.root) if "/made/a-" in rel or "/made/c-" in rel])
+
+    def test_a_picture_left_behind_by_a_removed_brief_is_reported(self):
+        os.remove(os.path.join(self.root, "brand/briefs/social-brand-line.json"))
+        errs = lint.check(self.root)
+        self.assertEqual(rules_hit(errs), {"B1"})
+        self.assertEqual(len(errs), 2)          # the dark and the light picture
+
+    def test_a_new_brief_needs_its_picture_built(self):
+        self.brief("d.json", {"kind": "social-card", "request": "test", "headline": "Read every line. Verify every boot."})
+        self.assertEqual(rules_hit(lint.check(self.root)), {"G1"})
+        self.assertEqual(build.main(["--root", self.root]), 0)
+        self.assertEqual(lint.check(self.root), [])
+        with open(os.path.join(self.root, "brand/dist/made/d-light.svg"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn('"request": "test"', text)
+        self.assertNotIn("#FFFFFF\" d=", text)         # the ink lockup on the light card
+
+
+class Briefs(unittest.TestCase):
+    NODES = [{"id": "a", "label": "A", "col": 0, "row": 0}, {"id": "b", "label": "B", "col": 1, "row": 1}]
+
+    def diagram(self, **change):
+        d = {"kind": "diagram", "request": "test", "title": "T", "nodes": copy.deepcopy(self.NODES), "edges": [{"from": "a", "to": "b"}]}
+        d.update(change)
+        return make.problems(d, "x")
+
+    def test_a_good_diagram_has_no_problems(self):
+        self.assertEqual(self.diagram(), [])
+
+    def test_diagram_problems(self):
+        self.assertTrue(self.diagram(edges=[{"from": "a", "to": "zz"}]))
+        self.assertTrue(self.diagram(edges=[{"from": "a", "to": "a"}]))
+        self.assertTrue(self.diagram(nodes=self.NODES + [{"id": "c", "label": "C", "col": 0, "row": 0}]))
+        self.assertTrue(self.diagram(nodes=[dict(n, focus=True) for n in self.NODES]))
+        self.assertTrue(self.diagram(nodes=[dict(self.NODES[0], label="x" * 40), self.NODES[1]]))
+        self.assertTrue(self.diagram(colour="#FF0000"))        # a brief says what to show, never how it looks
+
+    def test_card_limits(self):
+        card = {"kind": "social-card", "request": "test", "headline": "one two three four five six seven eight nine"}
+        self.assertTrue(any("9 words" in p for p in make.problems(card, "x")))
+        card = {"kind": "social-card", "request": "test", "headline": "Short", "lead": " ".join(["word"] * 31)}
+        self.assertTrue(any("31 words" in p for p in make.problems(card, "x")))
+        self.assertTrue(make.problems({"kind": "social-card", "headline": "No request"}, "x"))
+
+    def test_an_edge_between_rows_and_columns_bends_once(self):
+        d, _x, _y, _anchor = make._edge({"col": 0, "row": 0}, {"col": 1, "row": 1})
+        self.assertEqual(re.sub(r"[\d. ]", "", d), "MHVH")
+
+    def test_design_tool_script_covers_every_colour_role_in_both_themes(self):
+        t = tk.Tokens(TREE)
+        steps = json.loads(build.gen_figcraft(t))
+        colours = [s["params"] for s in steps if s["params"].get("type") == "color"]
+        self.assertEqual(len(colours), len([p for p in build.themed_paths(t, "dark") if t.type_of(p) == "color"]))
+        self.assertTrue(all(set(c["values"]) == {"dark", "light"} and re.fullmatch(r"#[0-9A-F]{6}([0-9A-F]{2})?", c["values"]["dark"]) for c in colours))
+
+
+class Themes(unittest.TestCase):
+    def test_a_role_missing_from_one_theme_is_reported(self):
+        tree = copy.deepcopy(TREE)
+        del tree["color"]["light"]["text"]["muted"]
+        self.assertEqual(rules_hit(lint.check_themes(tk.Tokens(tree))), {"T5"})
+        self.assertEqual(lint.check_themes(tk.Tokens(TREE)), [])
 
 
 if __name__ == "__main__":

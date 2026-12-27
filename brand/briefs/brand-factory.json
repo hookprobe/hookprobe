@@ -1,0 +1,28 @@
+{
+  "kind": "diagram",
+  "request": "ADR 0090",
+  "title": "How brand work moves through the factory",
+  "nodes": [
+    {"id": "operator", "label": "Operator", "note": "asks, reviews, approves", "col": 0, "row": 0},
+    {"id": "github", "label": "GitHub", "note": "tokens, rules, briefs, issues", "col": 1, "row": 0},
+    {"id": "factory", "label": "Software factory", "note": "claim, run, judge, trace", "col": 2, "row": 0},
+    {"id": "agent", "label": "AI agent", "note": "writes the proposed change", "col": 3, "row": 0},
+    {"id": "design", "label": "Design tool", "note": "FigCraft files and variables", "col": 0, "row": 1},
+    {"id": "brand", "label": "Brand factory", "note": "build, lint, ratchets", "col": 1, "row": 1, "focus": true},
+    {"id": "gate", "label": "Gate g0", "note": "CI: lint, tests, guard", "col": 2, "row": 1},
+    {"id": "pr", "label": "Pull request", "note": "a person reviews it", "col": 3, "row": 1},
+    {"id": "release", "label": "Release", "note": "the existing release gates", "col": 3, "row": 2}
+  ],
+  "edges": [
+    {"from": "operator", "to": "github", "label": "issue or brief"},
+    {"from": "github", "to": "factory", "label": "labelled issue"},
+    {"from": "factory", "to": "agent", "label": "prompt, patch"},
+    {"from": "github", "to": "brand", "label": "source"},
+    {"from": "brand", "to": "design", "label": "variables"},
+    {"from": "design", "to": "operator", "label": "proposal"},
+    {"from": "brand", "to": "gate", "label": "checks"},
+    {"from": "factory", "to": "gate", "label": "patch"},
+    {"from": "gate", "to": "pr", "label": "draft"},
+    {"from": "pr", "to": "release", "label": "merged"}
+  ]
+}
