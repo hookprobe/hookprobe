@@ -531,6 +531,18 @@ fn detect_seeds(out: &mut Vec<Seed>) {
     unit.synchronised = false;
     unset.extend(unit.hopper(6, 800_000));
     add(out, T, "no-clock".into(), &then_end(&unset));
+    // a link whose records do not all arrive: three numbers are passed over in the first
+    // window, and during the second a heartbeat counts nine observations the unit dropped
+    let mut unit = SensorUnit::new(0);
+    let mut thinned = unit.hopper(7, 400_000);
+    thinned.drain(5..8);
+    unit.at_us = Some(600_000);
+    thinned.push(unit.heartbeat(0));
+    thinned.extend(unit.hopper(8, 800_000));
+    unit.at_us = Some(1_000_000);
+    thinned.push(unit.heartbeat(9));
+    thinned.push(unit.burst(1_200_000, 0, 868_250));
+    add(out, T, "thinned".into(), &then_end(&thinned));
     // what a unit received and decoded, and what it could not
     let mut unit = SensorUnit::new(0);
     let frame = dji_frame(b"HP-SEED-DJI-0001", 8_203_047, 4_886_922, (8_203_100, 4_886_900), (8_203_200, 4_887_000));
