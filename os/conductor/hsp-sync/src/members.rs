@@ -266,10 +266,15 @@ pub(crate) fn doubt(state: &Path) -> Option<(u32, String)> {
 pub(crate) fn keep_up(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(), String> {
     let Some(mine) = known(cfg.state) else { return Ok(()) };
     if read_at(cfg.state) == Some((index.floor(ROSTER), index.floor(KEYRING))) {
-        return Ok(());
+        // Nothing new is served. That is no proof there is nothing new: see `held_back`.
+        return match kept_roster(cfg) {
+            Ok(roster) => held_back(cfg, &roster),
+            Err(_) => Ok(()),
+        };
     }
     let chain = get(shell, cfg, client, index, ROSTER)?.ok_or("the node no longer lists the roster this device saw")?;
     let roster = roster_of(cfg, &chain, Some(mine))?;
+    held_back(cfg, &roster)?;
     let me = device(cfg.state)?;
     let mut held = keys(cfg.state)?;
     if !roster.member(&me.public().sign) {
@@ -347,6 +352,22 @@ pub(crate) fn behind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut C
     let carried = std::fs::read(cfg.state.join("carried")).unwrap_or_default();
     let seen = all.chunks(CHECKPOINT).chain(carried.chunks(CHECKPOINT)).filter_map(|c| checkpoint::read(&roster, c).ok()).map(|c| c.root_generation).max().unwrap_or(0);
     Ok(((seen > index.newest()).then_some((seen, index.newest())), withheld))
+}
+
+/// Refuse `roster` if a member signed that it saw a longer one. A checkpoint names the roster's length when
+/// it was signed, and the chain only grows, so a chain shorter than a member signed has had entries taken
+/// off its end or was never served whole: a revocation may be among them, and a device that goes on would
+/// seal under a key the revoked device holds. The checkpoints are the ones this state keeps: read from the
+/// node before (`marks`), or handed over by another device (`carried`), which a node cannot leave out.
+fn held_back(cfg: &Config<'_>, roster: &Roster) -> Result<(), String> {
+    let mut all = std::fs::read(cfg.state.join("marks")).unwrap_or_default();
+    all.extend(std::fs::read(cfg.state.join("carried")).unwrap_or_default());
+    let signed = all.chunks(CHECKPOINT).filter_map(|c| checkpoint::read(roster, c).ok()).map(|c| c.roster).max().unwrap_or(0);
+    let (len, _) = roster.head();
+    if signed > len {
+        return Err(format!("a member signed that the roster has {signed} entries, and the node serves {len}: it holds back {} (a revocation, perhaps), or the roster was written over. Nothing was stored or fetched. A member that has the whole roster runs `repair`", signed - len));
+    }
+    Ok(())
 }
 
 /// The roster this device last read, from its own copy of the chain: no node is asked.

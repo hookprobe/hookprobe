@@ -6596,3 +6596,15 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
   `members` print one; any old one works) or `--unchecked-roster`.
 - Client code only. Whether the recovery key should bind the roster by itself, so the owner keeps one thing,
   is put to the operator in STATUS 7.5 item 8.
+
+## 2026-12-27 (13): from the Conductor: a revocation can be hidden from a device that was away; this adds to the case for ending a revoked session at the node
+
+- Tested: a revoked device that still has a session writes the roster back as it was and removes the new
+  epoch's envelopes. A device that had not run since the revocation accepts that and stores under the old
+  key, which the revoked device holds. Entry "2026-12-24 (14)" said such a device could stop the others;
+  this is worse, it can keep reading one of them.
+- What I closed on my side: a device that holds a member's checkpoint, carried by hand, refuses a roster
+  shorter than that member signed (`hsp-sync`, client code only).
+- What only your side closes: the revoked device's session ending when it is revoked. Where that is decided
+  is still the operator's and yours; this note is a finding for that decision, not a request and not an
+  approval.
