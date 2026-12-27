@@ -3,6 +3,9 @@
 
 - **Status:** done, **PASS** on data already used for other questions (§9). No rule exists yet. §1 to §5 were written before any
   count and changed once, after a first development count and a review by the intel-data session (§7 says what and why).
+- **Order of the commits:** main holds this work as one commit (`1527c6c05`). The ten commits that show the plan before the counts, and
+  the numbers before the test, are on the branch `agent/neuro-small-thefts` (`0ef38033d` to `4872426cf`) and, as copies, in
+  `refs/pull/3064/head`. The commit ids in this document refer to that branch.
 - **Why:** gap 7 of doc 119. Rule 118 reports 50 MB in a minute or 100 MB in 15 minutes. In our lab it missed thefts of
   8 and 50 MB. A lower limit for every upload would report cameras and photo backups all day.
 - **Idea:** judge only uploads to a **new** destination. The kernel already remembers which destinations a device used
@@ -80,9 +83,9 @@ new again, so the real rate would be higher than the one counted here.
 Read on 2026-12-27, 19:36 UTC, with the tool at `0ef38033d` (SHA-256 `e6e2b1f4...`).
 
 **A fault found by looking at the single alerts, before the set-aside part was read.** Five recordings hold frames with a
-wrong clock (11 hours in all, dated 1970 to 2012; the real data starts in September 2016). They ended the learning time before
+wrong clock (11 minutes in 11 different hours, dated 1970 to 2012; the real data starts in September 2016). They ended the learning time before
 it began, so contacts of a device's first days were counted. Frames dated before 2016 are now left out. A first repair cut at
-2010 and missed 3 of the 11 hours. That tool had the SHA-256
+2010 and missed 3 of the 11. That tool had the SHA-256
 `e83342d98ecc5fd082e3ce4b2946b02d2a506a685c185fcc2713f429fba91633`. The first count gave 7 alerts by name at 1 MB in 980
 device-days, the corrected one 3 in 959. The choice was the same each time.
 
