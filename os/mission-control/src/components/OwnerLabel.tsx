@@ -21,13 +21,15 @@ async function sendLabel(target: string, verdict: Verdict, reason: Reason): Prom
   return { label: { verdict, reason, at: Math.floor(Date.now() / 1000) }, kept: typeof a.kept === 'string' ? a.kept : '' };
 }
 
-const OwnerLabel: Component<{ target: string; label: unknown }> = (p) => {
+/** `compact`: for a row in a list (the Detect feed). One small button until it is pressed; no card around it. */
+const OwnerLabel: Component<{ target: string; label: unknown; compact?: boolean }> = (p) => {
+  const [open, setOpen] = createSignal(false);
   const [stored, setStored] = createSignal<Label | null>(null);
   const [verdict, setVerdict] = createSignal<Verdict | null>(null);
   const [editing, setEditing] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [note, setNote] = createSignal('');
-  createEffect(() => { setStored(parseLabel(p.label)); setVerdict(null); setEditing(false); setNote(''); });
+  createEffect(() => { setStored(parseLabel(p.label)); setVerdict(null); setEditing(false); setNote(''); setOpen(false); });
 
   const store = async (v: Verdict, r: Reason) => {
     setBusy(true); setNote('');
@@ -43,10 +45,10 @@ const OwnerLabel: Component<{ target: string; label: unknown }> = (p) => {
 
   return (
     <Show when={cap(LABEL_CAP).state === 'granted'}>
-      <div class="pcard" data-owner-label>
-        <p class="l0-label">Was this right?</p>
+      <div class={p.compact ? undefined : 'pcard'} data-owner-label style={p.compact ? { 'margin-top': '8px' } : undefined}>
+        <Show when={!p.compact}><p class="l0-label">Was this right?</p></Show>
         <Show when={stored() && !editing()} fallback={
-          <>
+          <Show when={!p.compact || open() || editing()} fallback={<button class="hp-btn" onClick={() => setOpen(true)}>Was this right?</button>}>
             <Show when={!verdict()} fallback={
               <>
                 <p class="l0-card-sub">Why?</p>
@@ -58,11 +60,11 @@ const OwnerLabel: Component<{ target: string; label: unknown }> = (p) => {
             }>
               <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '8px' }}>
                 <For each={VERDICTS}>{([v, t]) => <button class="hp-btn" disabled={busy()} onClick={() => pick(v)}>{t}</button>}</For>
-                <Show when={editing()}><button class="hp-btn" onClick={() => setEditing(false)}>Cancel</button></Show>
+                <Show when={editing() || (p.compact && open())}><button class="hp-btn" onClick={() => { setEditing(false); setOpen(false); }}>Cancel</button></Show>
               </div>
             </Show>
-            <p class="pcard-note">Your answer stays on this device. It teaches nothing by itself and changes no rule.</p>
-          </>
+            <Show when={!p.compact}><p class="pcard-note">Your answer stays on this device. It teaches nothing by itself and changes no rule.</p></Show>
+          </Show>
         }>
           <p style={{ margin: 0 }}>{labelText(stored()!)}</p>
           <span class="prow"><span>{stored()!.at ? `Marked at ${formatTime(stored()!.at)}` : 'Marked (the device had no clock)'}</span><span><button class="hp-btn" onClick={() => setEditing(true)}>Change</button></span></span>
