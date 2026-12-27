@@ -142,6 +142,14 @@ Mission Control's stack is **locked: Astro + SolidJS** (ADR 0001, 2026-06-27). T
 
 **Customer-first, less-is-more, fewer steps.** Position as a **"SOC on a budget" that is ahead of FortiSOC / Microsoft Sentinel / Defender XDR** — zero-setup SOC from first boot, intent/natural-language instead of query languages, one unified console instead of many, capability-gated simplicity. `docs/architecture/MissionControl.md` is the guiding spec.
 
+## Brand rules (every UI, page, document, diagram and message)
+
+- Read `DESIGN.md` first. Take values from `tokens.json` through `var(--hp-...)`; never write a raw colour, font or size.
+- Use only the logo files in `brand/assets.json`, and the names and approved text in `brand/rules.json`.
+- Give each capability its true claim status (`brand/02-voice.md`). Planned work is never written in the present tense.
+- If a brand decision is missing, stop, say what is missing and propose an answer. The operator decides.
+- After a change run `python3 tools/brand/build.py`, then `python3 tools/brand/lint.py` (gate g0). Never edit generated files.
+
 ## Working conventions for this repo
 
 - Treat ADR 0047 + `docs/architecture/MissionControl.md` as canonical (the legacy Linux-tier doc was removed; see the canon list above); keep them and this file in sync, and flag (don't silently resolve) any new contradictions.
