@@ -49,6 +49,17 @@
 //! Every error it can make by forgetting, by a record arriving late or by a clock not
 //! set goes towards "its silence says nothing", never towards "it listened and did not
 //! hear".
+//!
+//! # What stays on air
+//!
+//! The rules for what stays on air fire on a span of the band a unit measured, not on
+//! a window of bursts, and the question for the other sensors is a little different:
+//! did they measure anything there? The same events, records and reception changes
+//! answer it ([`OnAirCompared`], [`OtherOnAir`]; [`Compare::tick_on_air`]).
+
+mod on_air;
+
+pub use on_air::{OnAirCompared, OtherOnAir, Seen, SPANS_KEPT};
 
 use crate::reception::Change;
 use crate::{drift_over, Dropped, Event, Gaps, Stamp, WindowRef, WindowSummary};
@@ -146,6 +157,15 @@ pub struct Stats {
     pub unplaced: u64,
     /// Calls that named a sensor this was not made for.
     pub other_sensor: u64,
+    /// Spans taken.
+    pub spans: u64,
+    /// Firings of a rule for what stays on air.
+    pub on_air_firings: u64,
+    /// Such firings whose own span was not held, so that they were not compared.
+    pub on_air_unmatched: u64,
+    pub on_air_compared: u64,
+    /// Such firings whose span had to make room before they were compared.
+    pub on_air_not_compared: u64,
 }
 
 /// A stretch of common time whose ends are each known to within a bound.
@@ -248,8 +268,18 @@ struct Sensor<const W: usize> {
     degraded: [Option<Degraded>; KEPT],
     /// Up to this moment of common time something this sensor said is no longer held.
     forgotten_until: u64,
+    /// The same, for what it said of dropped observations and of its floor alone: the
+    /// windows of bursts that were let go do not count against a span.
+    said_forgotten_until: u64,
     /// A record with a set clock has been seen.
     timed: bool,
+    /// The spans it measured, the newest [`SPANS_KEPT`].
+    spans: [Option<on_air::Measured>; SPANS_KEPT],
+    next_span: usize,
+    /// Up to this moment a span it measured is no longer held.
+    spans_forgotten_until: u64,
+    /// It has sent a span at some time: it measures what stays on air.
+    measures: bool,
 }
 
 /// `S` sensors, the last `W` windows of each.
@@ -279,7 +309,12 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             next_dropped: 0,
             degraded: [None; KEPT],
             forgotten_until: 0,
+            said_forgotten_until: 0,
             timed: false,
+            spans: [None; SPANS_KEPT],
+            next_span: 0,
+            spans_forgotten_until: 0,
+            measures: false,
         });
         Some(Compare { cfg, sensors, stats: Stats::default() })
     }
@@ -348,6 +383,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
                     let over = s.degraded.iter().enumerate().filter_map(|(i, e)| e.and_then(|e| e.until).map(|u| (u, i))).min();
                     over.map(|(until, i)| {
                         s.forgotten_until = s.forgotten_until.max(until);
+                        s.said_forgotten_until = s.said_forgotten_until.max(until);
                         i
                     })
                 });
@@ -355,7 +391,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
                     Some(i) => s.degraded[i] = Some(entry),
                     // every place holds a band still degraded: nothing more can be held,
                     // and from here on this sensor's silence says nothing
-                    None => s.forgotten_until = u64::MAX,
+                    None => (s.forgotten_until, s.said_forgotten_until) = (u64::MAX, u64::MAX),
                 }
             }
             Change::Restored(r) => {
@@ -388,9 +424,9 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             }
             Event::Window(w) => self.window(sensor, w, &mut sink),
             Event::Dropped(d) => self.dropped(sensor, d),
-            // What stays on air is not compared between sensors here: only the rules
-            // that fire on a window of bursts are.
-            Event::Broadcast(_) | Event::Band(_) | Event::Floor(_) | Event::Span(_) | Event::Steady(_) | Event::Periodic(_) => {}
+            // what stays on air is kept here and compared by `tick_on_air`
+            Event::Span(_) | Event::Steady(_) | Event::Periodic(_) => self.on_air_event(sensor, event),
+            Event::Broadcast(_) | Event::Band(_) | Event::Floor(_) => {}
         }
     }
 
@@ -427,6 +463,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
         let from = until.earliest_us.saturating_sub(length).saturating_sub(drift_over(length, self.cfg.drift_ppm));
         if let Some((_, old_until)) = s.dropped[s.next_dropped] {
             s.forgotten_until = s.forgotten_until.max(old_until);
+            s.said_forgotten_until = s.said_forgotten_until.max(old_until);
         }
         s.dropped[s.next_dropped] = Some((from, until.latest_us));
         s.next_dropped = (s.next_dropped + 1) % KEPT;
@@ -506,18 +543,24 @@ impl<const S: usize, const W: usize> Compare<S, W> {
         if let Some(m) = found {
             return Other::Heard(m);
         }
+        self.silence(&p, (said.low_hz, said.high_hz), o, o.forgotten_until, thinned)
+    }
 
-        // no matching firing: is its silence worth anything?
+    /// `o` has nothing for the stretch `p` in `band`: is its silence worth anything?
+    /// [`Other::NothingMatching`] if it is. `forgotten_until` is the moment up to which
+    /// something that could have answered is no longer held; `thinned`, that a window
+    /// of its bursts around the stretch was known to be missing something.
+    fn silence(&self, p: &Stretch, band: (u64, u64), o: &Sensor<W>, forgotten_until: u64, thinned: bool) -> Other {
         if o.runs.iter().all(|r| r.is_none()) {
             return Other::NotReceiving;
         }
         if !o.timed {
             return Other::NoCommonTime;
         }
-        if o.forgotten_until >= p.earliest_start {
+        if forgotten_until >= p.earliest_start {
             return Other::NotKept;
         }
-        let in_band = |d: &&Degraded| d.low_hz <= said.high_hz && said.low_hz <= d.high_hz;
+        let in_band = |d: &&Degraded| d.low_hz <= band.1 && band.0 <= d.high_hz;
         if o.degraded.iter().flatten().filter(in_band).any(|d| p.may_touch(d.from, d.until.unwrap_or(u64::MAX))) {
             return Other::ReceptionDegraded;
         }
