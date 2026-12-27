@@ -260,6 +260,7 @@ impl Schedule {
 
 /// The least time between two walks that count anew because a namespace was at its limit, in seconds. Such a
 /// walk reads every tree: without a bound a device at its limit could keep the node walking.
+/// A device's removal of a snapshot ends the wait: what the snapshot held is counted off by the next such walk.
 pub const RECOUNT_EVERY: u64 = 900;
 
 /// The longest a device may lock a snapshot it takes, in seconds from the node's wall clock (30 days, the lock of
@@ -722,6 +723,12 @@ impl<'c> Core<'c> {
                 }
             }
         }
+    }
+
+    /// The time before which a namespace at its limit is not counted anew by a walk ([`RECOUNT_EVERY`]; 0: no
+    /// wait). For the service to show.
+    pub fn recount_wait(&self) -> u64 {
+        self.recount_after
     }
 
     /// Uploads that have not committed, and the blocks their staged chunks hold: the space an upload that is
@@ -1755,8 +1762,14 @@ impl<'c> Core<'c> {
                         Ok(Ok(false))
                     }
                 })?;
-                if let Err((why, until)) = gone {
-                    return Err(Stop::Refuse(Refuse(why, Some(until))));
+                match gone {
+                    Err((why, until)) => return Err(Stop::Refuse(Refuse(why, Some(until)))),
+                    // A snapshot that is gone holds nothing more, and only a walk shows it: the next namespace
+                    // at its limit is counted anew without waiting. Removing a snapshot is the way to make
+                    // room, and it takes the volume's snapshot right, so a device at its limit alone gains no
+                    // walk by this.
+                    Ok(false) => self.recount_after = 0,
+                    Ok(true) => {}
                 }
                 let root = fs.generation();
                 Ok(answer(out, head, root, &mut |w| {

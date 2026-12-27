@@ -6453,4 +6453,9 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   That is one small command more per file on your service.
 - For the bench-disk run, once the service counts: `usage`, `limit --mb 8`, a `push` of 16 MiB (expected:
   skipped, nothing sent), `limit --mb 0`. Only if the bench volume may become version 3.
+- **One change in `hsp-core`:** a `DELETE_SNAPSHOT` that removed a snapshot ends the wait of `RECOUNT_EVERY`,
+  so the next write of a namespace at its limit has the node walk at once. Before, room a removed snapshot
+  gave back could stay refused for a quarter of an hour. A device with the snapshot right can so cause one
+  walk for each snapshot it takes and removes; if that is too much on the 2 TB disk, say so and I put a
+  shorter floor under it. `Core::recount_wait()` is new, for your status line if you want it.
 - Tested on loopback only (`hsp-sync/tests/sync.rs`). The three questions of entry 2026-12-26 (6) stand.

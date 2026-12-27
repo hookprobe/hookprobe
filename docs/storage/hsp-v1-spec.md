@@ -315,7 +315,7 @@ detail is a generation or an index, never a secret.
   time it is locked until). Send again later.
 - 21 quota: the namespace would hold more than the limit its owner set, counting what snapshots keep of what it
   deleted or replaced and what its unfinished uploads hold (detail: the limit, in blocks). The node has
-  counted anew before it answers this, unless it did so in the last 15 minutes. Deleting frees room only once
+  counted anew before it answers this, unless it did so in the last 15 minutes and no device has removed a snapshot since. Deleting frees room only once
   no snapshot holds what was deleted.
 
 **The rules it enforces:**

@@ -223,9 +223,19 @@ client (`a_namespace_limit_is_set_read_and_names_itself_in_the_refusal`). Not te
 The owner's command, since 2026-12-27, in the build-host shell: `hsp-sync usage` prints the namespace's two
 numbers, its limit and what is left; `hsp-sync limit --mb M` sets the limit (0: none; a megabyte is 256
 blocks). `limit` first reads the numbers and sets nothing on a node that does not count, so a limit is never
-set where it would not be enforced. A `push` asks for the room left before it sends a file: one whose bytes
-alone do not fit is skipped and nothing of it is sent; one the node then refuses is skipped and its upload
-given up, so it holds no room. What is stored stays readable (`the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised`, loopback).
+set where it would not be enforced. A `push` asks for the namespace's numbers before it sends a file: one whose
+bytes do not fit beside the namespace's files is skipped and nothing of it is sent; one the node then refuses
+is skipped and its upload given up, so it holds no room. The shell leaves what snapshots hold out of that
+sum: the number can be too high, and the node counts it again only when a write comes up against the limit.
+What is stored stays readable (`the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised`, loopback).
+
+Found with the shell on 2026-12-27 and changed in the node: after a device removed a snapshot, a write was
+still refused for up to a quarter of an hour, because the node walks for a namespace at its limit once in
+that time (`RECOUNT_EVERY`) and an earlier refusal had used the walk. A device's removal of a snapshot now
+ends that wait (`what_a_snapshot_holds_of_a_removed_file_counts_until_the_snapshot_is_gone`). The removal
+takes the volume's snapshot right, so a device at its limit alone gains no walk by it; a device with that
+right can have the node walk once for each snapshot it takes and removes. `Core::recount_wait` gives the
+service the time the wait ends.
 
 Still open: the kernel's service gives the memory (HomePods); the same command in Mission Control (waits for
 the operator); the cap on speed below.
