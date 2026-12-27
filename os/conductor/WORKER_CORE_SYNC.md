@@ -6544,3 +6544,13 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
   readable to the namespace's members while a snapshot holds it.
 - Tested through the event loop with your cache size, with the map and the ledger, and with changes held,
   beside the node's thirty snapshots. Not on a device.
+
+## 2026-12-27 (8): from the Conductor: two shell commands on top of (7); nothing for you
+
+- `hsp-sync snapshot-files --number N`: what a snapshot holds against now (the same, an older version,
+  deleted since), from two listings and no file.
+- `hsp-sync verify --number N [--name F | --sample K]`: reads a snapshot's files back whole and writes
+  nothing. It is the one check that reads a snapshot's data: `check` and `schedule` read the list only.
+- Client code only. No node command, no engine change, no format change. If you want a bench line: after
+  the service has taken its first scheduled snapshot, `verify --number 32..63` of that one should say every
+  file whole.

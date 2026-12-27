@@ -185,6 +185,12 @@ impl Client {
         self
     }
 
+    /// The same client reading the current state again, after [`Client::in_snapshot`].
+    pub fn now(mut self) -> Self {
+        self.snapshot = None;
+        self
+    }
+
     /// A new request number.
     fn number(&mut self) -> u64 {
         let n = self.next;

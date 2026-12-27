@@ -1468,13 +1468,234 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     Ok(done)
 }
 
-/// What [`pull_snapshot`] wrote.
+/// What a file a snapshot holds is against the node's state now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Since {
+    /// The node holds the same version now.
+    Same,
+    /// Stored again since: the snapshot holds an older version.
+    Changed,
+    /// Not on the node now: deleted since.
+    Deleted,
+}
+
+/// One file a snapshot holds ([`snapshot_files`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub name: String,
+    pub object: u32,
+    pub generation: u64,
+    pub bytes: u64,
+    pub since: Since,
+}
+
+/// What [`snapshot_files`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SnapshotFiles {
+    pub files: Vec<Held>,
+    /// Objects whose record this device cannot open, and why.
+    pub refused: Vec<(u32, String)>,
+    /// Files the node holds now that the snapshot does not: stored after it.
+    pub newer: usize,
+}
+
+/// An object of a snapshot's listing: its number, its generation, and its name and bytes or why its record
+/// does not open.
+type Listed = (u32, u64, Result<(String, u64), String>);
+
+/// What snapshot `number` holds, read from its listing alone: object, generation and the sealed record of each.
+/// A snapshot does not change, so one listing is one view.
+fn snapshot_listing(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, number: u8) -> Result<Vec<Listed>, String> {
+    if number > 63 {
+        return Err("a snapshot number is 0 to 63".into());
+    }
+    let epochs = keys(cfg.state)?;
+    let mut msg = vec![0u8; MSG_MAX];
+    let mut held = vec![];
+    let (mut listing, mut tries) = (Listing::new(client.in_snapshot(number), 0), 0);
+    while let Some(len) = listing.next(&mut msg).map_err(|e| why("the snapshot is not listed", e))? {
+        let (message, _) = ask(shell, &msg[..len], &[])?;
+        match listing.answer(&shell.answer[..message]) {
+            Ok(page) => {
+                for e in page.filter(|e| e.object < members::RESERVED) {
+                    let mut sealed = e.manifest.to_vec();
+                    let place = Place { namespace: cfg.namespace, object: e.object, generation: e.generation };
+                    let record = match hsp_client::seal::epoch_of(&sealed).ok().and_then(|epoch| epochs.get(&epoch)) {
+                        None => Err("it is sealed under a key epoch this device does not hold".to_string()),
+                        Some(key) => match Opening::new(key, &place, &mut sealed) {
+                            Err(_) => Err("its manifest does not open with this key: not stored by a holder of it, or changed".to_string()),
+                            Ok((_, m)) => manifest_read(m).filter(|(_, n)| name_ok(n)).map(|(len, n)| (n.to_string(), len)).ok_or_else(|| "its manifest is not one of this shell's".to_string()),
+                        },
+                    };
+                    held.push((e.object, e.generation, record));
+                }
+            }
+            Err(e) if again(&e, &mut tries) => {}
+            Err(e) => return Err(why("the snapshot is not listed", e)),
+        }
+    }
+    // The request numbers moved on; reads after this are of the current state again unless asked otherwise.
+    *client = listing.client().now();
+    Ok(held)
+}
+
+/// The files snapshot `number` holds and what each is against the node's state now: the same version, an
+/// older one, or a file deleted since. For finding which snapshot has the file that is wanted, before
+/// [`pull_snapshot`]. Reads two listings and no file: names and sizes come from the sealed records.
+///
+/// "Same" compares the object's number and generation. After a `restore` a generation's number can be used
+/// again, so a file stored after a restore can read as the same when it is not; `verify --number` reads it.
+pub fn snapshot_files(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8) -> Result<SnapshotFiles, String> {
+    let mut room = vec![(0u32, 0u64); ROOM];
+    let mut index = open_index(cfg, &mut room)?;
+    let mut client = Client::new(cfg.namespace);
+    refresh(shell, &mut client, &mut index)?;
+    save_index(cfg, &index)?;
+    let now: BTreeMap<u32, u64> = index.known().iter().copied().filter(|k| k.0 < members::RESERVED).collect();
+    let mut found = SnapshotFiles::default();
+    let held = snapshot_listing(shell, cfg, &mut client, number)?;
+    found.newer = now.keys().filter(|o| !held.iter().any(|h| h.0 == **o)).count();
+    for (object, generation, record) in held {
+        match record {
+            Ok((name, bytes)) => {
+                let since = match now.get(&object) {
+                    Some(g) if *g == generation => Since::Same,
+                    Some(_) => Since::Changed,
+                    None => Since::Deleted,
+                };
+                found.files.push(Held { name, object, generation, bytes, since });
+            }
+            Err(e) => found.refused.push((object, e)),
+        }
+    }
+    Ok(found)
+}
+
+/// What [`pull_snapshot`] wrote, or [`verify_snapshot`] read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FromSnapshot {
-    /// Written: name, object, generation, bytes.
+    /// Whole: name, object, generation, bytes. Written, by `pull_snapshot`.
     pub files: Vec<(String, u32, u64, u64)>,
-    /// Objects not written, and why.
+    /// Objects not whole or not opened, and why.
     pub refused: Vec<(u32, String)>,
+    /// Bytes fetched, in the clear.
+    pub bytes: u64,
+    /// Objects the snapshot holds, of which a sample was read (all of them without one).
+    pub of: usize,
+}
+
+/// The first `count` places of a shuffle of `order`, in their first order again.
+fn draw<T: Ord>(order: &mut Vec<T>, count: usize, entropy: &mut dyn EntropySource) -> Result<(), String> {
+    let count = count.min(order.len());
+    for i in 0..count {
+        let mut r = [0u8; 8];
+        entropy.fill(&mut r).map_err(|_| "no random numbers")?;
+        let j = i + (u64::from_le_bytes(r) % (order.len() - i) as u64) as usize;
+        order.swap(i, j);
+    }
+    order.truncate(count);
+    order.sort_unstable();
+    Ok(())
+}
+
+/// Read files of snapshot `number` whole; with `to`, write each into that folder.
+fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: Option<&str>, sample: Option<(usize, &mut dyn EntropySource)>, to: Option<&Path>) -> Result<FromSnapshot, String> {
+    let epochs = keys(cfg.state)?;
+    let mut client = Client::new(cfg.namespace);
+    let held = snapshot_listing(shell, cfg, &mut client, number)?;
+    client = client.in_snapshot(number);
+    let mut done = FromSnapshot::default();
+    let mut order: Vec<u32> = vec![];
+    for (object, _, record) in held {
+        match (record, only) {
+            (Ok((name, _)), Some(o)) if name != o => {}
+            (Ok(_), _) => order.push(object),
+            // With a name asked for, a record that does not open is not that file for this device.
+            (Err(_), Some(_)) => {}
+            (Err(e), None) => done.refused.push((object, e)),
+        }
+    }
+    done.of = order.len() + done.refused.len();
+    if let (Some(name), true) = (only, order.is_empty()) {
+        return Err(format!("snapshot {number} holds no file named {name} that this device can open"));
+    }
+    if let (Some((count, entropy)), None) = (sample, only) {
+        draw(&mut order, count, entropy)?;
+    }
+    let partial = to.map(|t| t.join(PARTIAL));
+    let mut msg = vec![0u8; MSG_MAX];
+    let mut chunk: Vec<u8> = vec![];
+    for object in order {
+        // No floor: an older generation than the index holds is what a snapshot is for.
+        let mut download = Download::new(client, object, cfg.window);
+        let mut state: Option<(Opening, String, u64, u64)> = None;
+        let mut file = None;
+        let (mut read, mut tries) = (0u64, 0);
+        chunk.clear();
+        let result: Result<(), String> = loop {
+            let s = match download.next(&mut msg) {
+                Ok(Some(s)) => s,
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(why("not fetched", e)),
+            };
+            let (message, total) = ask(shell, &msg[..s.msg], &[])?;
+            let (answer, data) = shell.answer[..total].split_at(message);
+            match download.answer(answer, data) {
+                Ok(Got::Info { generation, manifest, .. }) => {
+                    let mut stored = manifest.to_vec();
+                    let place = Place { namespace: cfg.namespace, object, generation };
+                    let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                    let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed".into()) };
+                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                    if let Some(p) = &partial {
+                        file = Some(std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()))?);
+                    }
+                    state = Some((opening, name.to_string(), generation, len));
+                }
+                Ok(Got::Part { index: i, last, .. }) => {
+                    chunk.extend_from_slice(data);
+                    if last {
+                        let Some((opening, ..)) = state.as_mut() else { break Err("a chunk before the record".into()) };
+                        let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
+                        if let (Some(f), Some(p)) = (file.as_mut(), &partial) {
+                            f.write_all(plain).map_err(|e| format!("{}: {e}", p.display()))?;
+                        }
+                        read += plain.len() as u64;
+                        chunk.clear();
+                    }
+                }
+                Err(e) if again(&e, &mut tries) => {}
+                Err(e) => break Err(why("not fetched", e)),
+            }
+        };
+        client = download.client();
+        let whole = result.and_then(|()| {
+            let (opening, name, generation, len) = state.ok_or("no record")?;
+            opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
+            if read != len {
+                return Err(format!("{read} bytes, and its manifest says {len}"));
+            }
+            if let (Some(to), Some(p)) = (to, &partial) {
+                let path = target(to, &name)?;
+                let f = file.take().ok_or("no file")?;
+                f.sync_all().and_then(|()| std::fs::rename(p, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            Ok((name, object, generation, len))
+        });
+        match whole {
+            Ok(f) => {
+                done.bytes += f.3;
+                done.files.push(f);
+            }
+            Err(e) => {
+                if let Some(p) = &partial {
+                    let _ = std::fs::remove_file(p);
+                }
+                done.refused.push((object, e));
+            }
+        }
+    }
+    Ok(done)
 }
 
 /// Fetch the files snapshot `number` holds into the folder `to`, which must be new or empty: every file as it
@@ -1496,94 +1717,18 @@ pub fn pull_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, to
     if std::fs::read_dir(to).map_err(|e| format!("{}: {e}", to.display()))?.next().is_some() {
         return Err(format!("{} is not empty: a snapshot's files go into a folder of their own, so that an old version is not written over a current file", to.display()));
     }
-    let epochs = keys(cfg.state)?;
-    let mut client = Client::new(cfg.namespace).in_snapshot(number);
-    let mut msg = vec![0u8; MSG_MAX];
-    // What the snapshot holds. A snapshot does not change, so one listing is one view.
-    let mut objects: Vec<u32> = vec![];
-    let (mut listing, mut tries) = (Listing::new(client, 0), 0);
-    while let Some(len) = listing.next(&mut msg).map_err(|e| why("the snapshot is not listed", e))? {
-        let (message, _) = ask(shell, &msg[..len], &[])?;
-        match listing.answer(&shell.answer[..message]) {
-            Ok(page) => objects.extend(page.map(|e| e.object).filter(|o| *o < members::RESERVED)),
-            Err(e) if again(&e, &mut tries) => {}
-            Err(e) => return Err(why("the snapshot is not listed", e)),
-        }
-    }
-    client = listing.client();
-    let partial = to.join(PARTIAL);
-    let mut done = FromSnapshot::default();
-    let mut chunk: Vec<u8> = vec![];
-    for object in objects {
-        // No floor: an older generation than the index holds is what a snapshot is for.
-        let mut download = Download::new(client, object, cfg.window);
-        let mut state: Option<(Opening, String, u64, u64)> = None;
-        let mut file = None;
-        let (mut written, mut tries, mut skip) = (0u64, 0, false);
-        chunk.clear();
-        let result: Result<(), String> = loop {
-            let s = match download.next(&mut msg) {
-                Ok(Some(s)) => s,
-                Ok(None) => break Ok(()),
-                Err(e) => break Err(why("not fetched", e)),
-            };
-            let (message, total) = ask(shell, &msg[..s.msg], &[])?;
-            let (answer, data) = shell.answer[..total].split_at(message);
-            match download.answer(answer, data) {
-                Ok(Got::Info { generation, manifest, .. }) => {
-                    let mut stored = manifest.to_vec();
-                    let place = Place { namespace: cfg.namespace, object, generation };
-                    let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
-                    let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed".into()) };
-                    let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
-                    if only.is_some_and(|o| o != name) {
-                        skip = true;
-                        break Ok(());
-                    }
-                    file = Some(std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?);
-                    state = Some((opening, name.to_string(), generation, len));
-                }
-                Ok(Got::Part { index: i, last, .. }) => {
-                    chunk.extend_from_slice(data);
-                    if last {
-                        let (Some((opening, ..)), Some(f)) = (state.as_mut(), file.as_mut()) else { break Err("a chunk before the record".into()) };
-                        let Ok(plain) = opening.chunk(i, &mut chunk) else { break Err(format!("chunk {i} does not open: not the bytes that were stored")) };
-                        f.write_all(plain).map_err(|e| format!("{}: {e}", partial.display()))?;
-                        written += plain.len() as u64;
-                        chunk.clear();
-                    }
-                }
-                Err(e) if again(&e, &mut tries) => {}
-                Err(e) => break Err(why("not fetched", e)),
-            }
-        };
-        client = download.client();
-        if skip {
-            continue;
-        }
-        let whole = result.and_then(|()| {
-            let (opening, name, generation, len) = state.ok_or("no record")?;
-            opening.finish().map_err(|_| "the object is not whole: chunks are missing, or not the ones stored")?;
-            if written != len {
-                return Err(format!("{written} bytes, and its manifest says {len}"));
-            }
-            let path = target(to, &name)?;
-            let f = file.take().ok_or("no file")?;
-            f.sync_all().and_then(|()| std::fs::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok((name, object, generation, len))
-        });
-        match whole {
-            Ok(f) => done.files.push(f),
-            Err(e) => {
-                let _ = std::fs::remove_file(&partial);
-                done.refused.push((object, e));
-            }
-        }
-    }
-    if let Some(name) = only.filter(|_| done.files.is_empty() && done.refused.is_empty()) {
-        return Err(format!("snapshot {number} holds no file named {name}"));
-    }
-    Ok(done)
+    from_snapshot(shell, cfg, number, only, None, Some(to))
+}
+
+/// Read the files snapshot `number` holds and check each as [`verify`] does, writing nothing: every chunk
+/// opens as the chunk it was stored as, and the file is as long as its record says. With `only`, the one
+/// file of that name. With `sample`, that many files drawn at random.
+///
+/// This is the check that a snapshot can bring the files back, made before the day it is needed: a locked
+/// snapshot that lists thirty days of files and can serve none of them reads as kept in every other check.
+/// It costs a download of what is checked. It does not show that the snapshot is as old as it says.
+pub fn verify_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: Option<&str>, sample: Option<(usize, &mut dyn EntropySource)>) -> Result<FromSnapshot, String> {
+    from_snapshot(shell, cfg, number, only, sample, None)
 }
 
 /// What [`verify`] found.
@@ -1629,16 +1774,7 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
     let mut order: Vec<(u32, u64)> = index.known().iter().copied().filter(|k| k.0 < members::RESERVED).collect();
     done.of = order.len();
     if let (Some((count, entropy)), None) = (sample, only) {
-        // The first `count` places of a shuffle, then in the index's order again.
-        let count = count.min(order.len());
-        for i in 0..count {
-            let mut r = [0u8; 8];
-            entropy.fill(&mut r).map_err(|_| "no random numbers")?;
-            let j = i + (u64::from_le_bytes(r) % (order.len() - i) as u64) as usize;
-            order.swap(i, j);
-        }
-        order.truncate(count);
-        order.sort_unstable();
+        draw(&mut order, count, entropy)?;
     }
     let mut seen = false;
     for (object, held) in order {
