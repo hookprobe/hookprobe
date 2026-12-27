@@ -196,3 +196,6 @@ dependencies = [
 [[package]]
 name = "steady-detector"
 version = "0.0.26"
+dependencies = [
+ "band-plan",
+]

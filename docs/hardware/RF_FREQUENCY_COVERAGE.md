@@ -120,7 +120,7 @@ radios exists.
 | Low-frequency access tags | 119 to 135 kHz | CEPT ERC Rec. 70-03 Annex 9 | Nothing | Nothing |
 | UHF tag readers | 865 to 868 MHz; reader channels at 865.7, 866.3, 866.9 and 867.5 MHz, 200 kHz each | CEPT ERC Rec. 70-03 Annex 11 | Sub-GHz radio; receiver unit | Occupancy |
 | Remotes, weather sensors, doorbells | 433.05 to 434.79 MHz | CEPT ERC Rec. 70-03 Annex 1 | Sub-GHz radio; receiver unit | Occupancy; reception degraded |
-| Alarm sensors and panels | 868.6 to 868.7, 869.25 to 869.3, 869.3 to 869.4, 869.65 to 869.7 MHz; social alarms 869.2 to 869.25 MHz | CEPT ERC Rec. 70-03 Annex 7 | Sub-GHz radio; receiver unit | Something staying on air in a slice; reception degraded there. Needs the narrow-band operating point (backlog U-2) |
+| Alarm sensors and panels | 868.6 to 868.7, 869.25 to 869.3, 869.3 to 869.4, 869.65 to 869.7 MHz; social alarms 869.2 to 869.25 MHz | CEPT ERC Rec. 70-03 Annex 7 | Sub-GHz radio; receiver unit | Something staying on air in a slice; reception degraded there. The narrow set-up exists (`Config::narrow`), with thresholds not yet chosen on recordings (backlog U-2) |
 | Long-range sensor networks | 863 to 870 MHz; default channels 868.1, 868.3, 868.5 MHz | CEPT ERC Rec. 70-03 Annex 1; LoRa Alliance RP002-1.0.3 | Sub-GHz radio; receiver unit | Occupancy per channel |
 | Home-automation mesh, sub-GHz (Z-Wave) | Europe 868.4 and 869.85 MHz; United States 908.4 and 916 MHz. A long-range variant in Europe: not read | The chip maker's regional table, which calls itself reference only. The ITU recommendation was not reached | Sub-GHz radio; receiver unit | Occupancy |
 | Energy-harvesting switches (EnOcean) | 868.3 MHz in Europe; 315 MHz in the United States | The maker's knowledge base. The ISO text was not read | Sub-GHz radio; receiver unit | Occupancy |
@@ -240,9 +240,10 @@ of its own.
 | Any band | A file of raw samples through the whole chain | `capture-replay` | The chain's counts and a score against stated stretches |
 
 No code exists yet for: ship position broadcasts (161.975 and 162.025 MHz), aircraft position broadcasts
-(1090 MHz), a navigation module's own health figures (1575.42 MHz), a narrow-band operating point for the
-433 MHz and 863 to 870 MHz bands, a network name of ours on a foreign address, or a separated tracker tag.
-They are backlog items U-2 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
+(1090 MHz), a navigation module's own health figures (1575.42 MHz), a network name of ours on a foreign
+address, or a separated tracker tag. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of
+`steady-detector` exists and is tested on made-up spectra; its thresholds wait for recordings, and the time on
+air of a slice set beside its duty-cycle limit is not built. They are backlog items U-2 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
 
 ## 6. Which receiver reaches what
 

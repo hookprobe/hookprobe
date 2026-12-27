@@ -81,8 +81,9 @@ time.
 
 ## Limits
 
-- Nothing calls it yet. `sensor-detect` and `steady-detector` pass frequencies on
-  without a label; joining them is a later step.
+- No shipping code calls it yet. A test of `steady-detector` (`tests/narrow_band.rs`)
+  uses it to name where a span lies; `sensor-detect` and `steady-detector` themselves
+  pass frequencies on without a label, and joining them is a later step.
 - Not validated against a receiver: a label is only as right as the frequency it is
   given, and no frequency here has come from hardware.
 - It is a snapshot of documents read on 2026-12-27. Plans change; a changed figure is a
