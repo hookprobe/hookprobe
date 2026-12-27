@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, set_limit, snapshot, snapshots, usage, verify, Config, Restored};
+use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, schedule, set_limit, set_schedule, snapshot, snapshots, usage, verify, Config, Restored};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,6 +27,7 @@ struct Served {
     /// Datagrams the node has taken, and the count from which it hears nothing more (a link that went down).
     heard: Arc<AtomicUsize>,
     deaf_from: Arc<AtomicUsize>,
+    ahead: Arc<std::sync::atomic::AtomicU64>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -43,8 +44,11 @@ impl Served {
         let s = stop.clone();
         let (heard, deaf_from) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(usize::MAX)));
         let (h, d) = (heard.clone(), deaf_from.clone());
+        let ahead = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let a = ahead.clone();
         let thread = std::thread::spawn(move || {
             let mut node = common::node();
+            node.ahead = a;
             node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
             node.volume = volume;
             if let Some(wall) = wall {
@@ -70,7 +74,12 @@ impl Served {
                 }
             }
         });
-        Served { addr, stop, heard, deaf_from, thread: Some(thread) }
+        Served { addr, stop, heard, deaf_from, ahead, thread: Some(thread) }
+    }
+
+    /// The node's storage clock goes `seconds` on.
+    fn later(&self, seconds: u64) {
+        self.ahead.fetch_add(seconds, Ordering::Relaxed);
     }
 
     /// One run of the program: a new device object, a new socket, a new session.
@@ -1221,10 +1230,63 @@ fn what_a_snapshot_holds_of_a_removed_file_counts_until_the_snapshot_is_gone() {
     // for that number, because it can be too high.
     assert!(p.skipped.iter().any(|(name, why)| name == "two.bin" && why.contains("the node refused, code 21")), "{:?}", p.skipped);
 
-    // With the snapshot gone the node counts again when the room is next needed, and the file goes in.
+    // With the snapshot gone the node counts again when the room is next needed, but no sooner than a minute
+    // after it last counted (which was for the push it refused): until then the push is refused as before.
     node.run(|s| drop_snapshot(s, &cfg(&state.0), 0)).unwrap();
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.skipped.iter().any(|(name, why)| name == "two.bin" && why.contains("the node refused, code 21")), "{:?}", p.skipped);
+    // A minute on, the file goes in.
+    node.later(hsp_core::RECOUNT_FLOOR);
     let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
     assert!(p.skipped.is_empty() && p.stored.len() == 1, "{:?} {:?}", p.stored, p.skipped);
     let (now, held) = node.run(|s| usage(s, &cfg(&state.0))).unwrap().counted.unwrap();
     assert!(held == 0 && now <= live + 8, "{now} {held}");
+}
+
+#[test]
+fn the_owner_sets_the_snapshot_schedule_and_another_look_finds_the_change_once() {
+    const H: u64 = 3600;
+    let node = Served::start_with(Volume { snapshot: true, owner: true }, Some(1_800_000_000));
+    let state = Dir::new("sch-state");
+    init(&state.0, &mut entropy()).unwrap();
+    // A node whose service set no schedule and whose owner set none says none.
+    assert_eq!(node.run(|s| schedule(s, &cfg(&state.0))).unwrap(), None);
+    assert!(node.run(|s| check(s, &cfg(&state.0), false)).unwrap().schedule_changed.is_none());
+
+    // Below the floor: a lock shorter than the period and seven days. Nothing is set.
+    let low = node.run(|s| set_schedule(s, &cfg(&state.0), 24 * H, 14, 7 * 24 * H)).unwrap_err();
+    assert!(low.contains("a snapshot schedule the node does not take") && low.contains("code 22"), "{low}");
+    // Outside the ranges: too often, too few kept, locked longer than kept.
+    for (every, keep, lock) in [(5 * H, 30, 8 * 24 * H), (24 * H, 1, 8 * 24 * H), (24 * H, 8, 9 * 24 * H), (24 * H, 31, 31 * 24 * H), (0, 0, 0)] {
+        assert!(node.run(|s| set_schedule(s, &cfg(&state.0), every, keep, lock)).is_err(), "{every} {keep} {lock}");
+    }
+    assert_eq!(node.run(|s| schedule(s, &cfg(&state.0))).unwrap(), None);
+
+    // Every twelve hours, 20 kept, each locked for eight days.
+    node.run(|s| set_schedule(s, &cfg(&state.0), 12 * H, 20, 8 * 24 * H)).unwrap();
+    let got = node.run(|s| schedule(s, &cfg(&state.0))).unwrap().unwrap();
+    assert_eq!((got.every, got.keep, got.lock, got.set, got.skipped), (12 * H, 20, 8 * 24 * H, Some((1_800_000_000, 1)), false));
+    // The device that set it has seen it: its own change is not news.
+    assert!(node.run(|s| check(s, &cfg(&state.0), false)).unwrap().schedule_changed.is_none());
+
+    // A second device of the same owner has not: its check says so once, and with what it is now.
+    let other = Dir::new("sch-other");
+    init(&other.0, &mut entropy()).unwrap();
+    let c = node.run(|s| check(s, &cfg(&other.0), false)).unwrap();
+    assert_eq!(c.schedule_changed, Some((got, None)));
+    assert!(node.run(|s| check(s, &cfg(&other.0), false)).unwrap().schedule_changed.is_none());
+    // Set again from the first: the second finds the change, with what it saw before.
+    node.run(|s| set_schedule(s, &cfg(&state.0), 24 * H, 30, 30 * 24 * H)).unwrap();
+    let (now, before) = node.run(|s| check(s, &cfg(&other.0), false)).unwrap().schedule_changed.unwrap();
+    assert_eq!((now.every, now.keep, now.lock, now.set), (24 * H, 30, 30 * 24 * H, Some((1_800_000_000, 2))));
+    assert_eq!(before.map(|b| (b.every, b.set)), Some((12 * H, Some((1_800_000_000, 1)))));
+
+    // A device that is not the owner reads it and sets nothing; a node with no clock sets none either.
+    let plain = Served::start_with(Volume { snapshot: true, owner: false }, Some(1_800_000_000));
+    let d = Dir::new("sch-d");
+    init(&d.0, &mut entropy()).unwrap();
+    assert!(plain.run(|s| set_schedule(s, &cfg(&d.0), 12 * H, 20, 8 * 24 * H)).unwrap_err().contains("does not let this device"));
+    assert_eq!(plain.run(|s| schedule(s, &cfg(&d.0))).unwrap(), None);
+    let blind = Served::start_with(Volume { snapshot: true, owner: true }, None);
+    assert!(blind.run(|s| set_schedule(s, &cfg(&d.0), 12 * H, 20, 8 * 24 * H)).is_err());
 }

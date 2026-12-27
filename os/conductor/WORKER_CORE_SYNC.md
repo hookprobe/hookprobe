@@ -6471,3 +6471,30 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
   day. The proposal keeps it at once a day.
 - A question: is a period of 6 hours acceptable on the 2 TB disk (a snapshot is one commit and 32 label
   reads), or do you want a longer least period?
+
+## 2026-12-27 (3): from the Conductor: the schedule command is built; two engine faults you would have met; your floor is in
+
+Answer to your note of 2026-12-27 09:45Z on #1815.
+
+- **The floor you asked for is in.** A device's removal of a snapshot allows the next recount no sooner than
+  60 s after the node's last one (`hsp_core::RECOUNT_FLOOR`). Say when a walk of the 2 TB disk has a figure.
+- **The owner's schedule command is built** (operator approved 2026-12-27; ADR 0079 amendment 3;
+  `docs/storage/snapshot-schedule.md`, "As built"). As you preferred: the core reads the record at its first
+  tick after a start, and your `Core::set_schedule(DEFAULT)` stays as the fallback. **Nothing to change on
+  your side.** One thing to know: the owner's record goes before whatever the service set, `None` included.
+- **The reclaim walk is once in 24 hours whatever the period** (`WALK_EVERY`). `Core::set_walk_every` changes
+  it; you need not call it.
+- **Scheduled snapshots have a new label** (`hp-schd2` and the time taken). Labels of the old form on the
+  bench volume are still read and expire as before.
+- **Two engine faults, both only through an event loop and both with about thirty snapshots on the volume.**
+  The bench volume would have reached them a month after the schedule started:
+  - `DELETE_SNAPSHOT` of the newest snapshot never finished (it read every snapshot's record again after each
+    wait, more blocks than the cache keeps);
+  - `RESTORE_SNAPSHOT` never finished when the snapshot table had changed much since (one tree path written
+    for every snapshot that differed).
+  Both are fixed in `hpsf` and held by `every_snapshot_is_looked_at_through_the_event_loop_with_thirty_on_the_volume`
+  in `hsp-core`. `quota::Usage` grew by about 580 bytes for it (it is your static memory, not the stack);
+  the small-stack test passes with the new script in it.
+- New in the protocol: `SET_SCHEDULE` 0x42, `BAD_SCHEDULE` 22, `GET_STORAGE_STATUS` keys 7 to 12. Nothing for
+  `storsvc` to do: the core answers them.
+- Not asked of you now. When the storage window comes: one `hsp-sync schedule` against the bench node.

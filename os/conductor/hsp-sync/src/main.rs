@@ -14,6 +14,8 @@
 //! hsp-sync remove --node IP:7654 --key-file F --state DIR --name FILE
 //! hsp-sync usage --node IP:7654 --key-file F --state DIR          (what the node counts for the namespace)
 //! hsp-sync limit --node IP:7654 --key-file F --state DIR --mb M   (the owner only; 0: no limit)
+//! hsp-sync schedule --node IP:7654 --key-file F --state DIR       (the node's own snapshots: how often, how long)
+//! hsp-sync schedule … --every-hours H --keep K --lock-hours L     (the owner only: 6 to 168, 2 to 31, H + 168 to 720)
 //!                [--namespace N] [--window BLOCKS] [--wait SECONDS]
 //! ```
 //!
@@ -35,6 +37,13 @@
 //! deleted or replaced, and its limit. `limit` sets the limit for the two together; the node refuses a write
 //! past it, and deleting frees room only once no snapshot holds what was deleted. A megabyte here is
 //! 1,048,576 bytes, 256 blocks.
+//!
+//! `schedule` prints how often the node takes its own snapshot, how many it keeps and for how long each is
+//! locked. With the three numbers the owner sets it. The node refuses a lock shorter than the period and seven
+//! days, and it cannot be turned off here: whatever is set, the newest snapshot stays locked for a week.
+//! Snapshots already taken keep their locks. `check` says once when the schedule was set since this device
+//! last looked.
+//!
 //! Under a limit `push` sends no file whose bytes are more than the room left, and says so.
 //!
 //! `--chunk-kb` (default 256, a multiple of 4, at most 4,096) is the sealed size of a chunk. A node bounds the
@@ -71,6 +80,20 @@ fn checked(c: &Checked) {
     println!("INDEX {} objects, newest root generation {}", c.objects, c.newest);
 }
 
+/// A length of time in days and hours.
+fn span(seconds: u64) -> String {
+    match (seconds / 86_400, seconds % 86_400 / 3600) {
+        (0, h) => format!("{h} h"),
+        (d, 0) => format!("{d} d"),
+        (d, h) => format!("{d} d {h} h"),
+    }
+}
+
+/// A schedule in words.
+fn said(s: &hsp_sync::Sched) -> String {
+    format!("a snapshot every {}, {} kept, each locked for {}", span(s.every), s.keep, span(s.lock))
+}
+
 /// Blocks of 4,096 bytes as megabytes of 1,048,576, with one decimal.
 fn mib(blocks: u64) -> String {
     format!("{}.{}", blocks / 256, blocks % 256 * 10 / 256)
@@ -86,6 +109,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut number, mut lock_days, mut accept_restored): (Option<u64>, u64, bool) = (None, 0, false);
     let mut sample: Option<usize> = None;
     let mut megabytes: Option<u64> = None;
+    let (mut every_hours, mut keep, mut lock_hours): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
     let mut mass = hsp_sync::MASS;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -110,6 +134,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--number" => number = Some(num(val()?)?),
             "--lock-days" => lock_days = num(val()?)?,
             "--mb" => megabytes = Some(num(val()?)?),
+            "--every-hours" => every_hours = Some(num(val()?)?),
+            "--keep" => keep = Some(num(val()?)?),
+            "--lock-hours" => lock_hours = Some(num(val()?)?),
             "--accept-restored" => accept_restored = true,
             "--mass" => mass = num(val()?)? as usize,
             "--accept-mass-change" => mass = 0,
@@ -150,7 +177,11 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
         "check" => {
             let c = hsp_sync::check_with(&mut shell, &cfg, accept_gone, accept_restored)?;
             checked(&c);
-            Ok(c.open() == 0)
+            if let Some((now, before)) = &c.schedule_changed {
+                println!("FOUND schedule: the node's snapshot schedule was set since this device last looked. Now: {}{}", said(now), before.map_or(String::new(), |b| format!(". Before: {}", said(&b))));
+                println!("If you did not set it, a device with the owner's right did. Snapshots already taken keep their locks");
+            }
+            Ok(c.open() == 0 && c.schedule_changed.is_none())
         }
         "push" => {
             let p = push(&mut shell, &cfg, &folder.ok_or("--folder DIR is needed")?, &mut entropy)?;
@@ -204,6 +235,30 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             }
             println!("SNAPSHOTS {}", all.len());
             Ok(true)
+        }
+        "schedule" => {
+            match (every_hours, keep, lock_hours) {
+                (None, None, None) => {}
+                (Some(e), Some(k), Some(l)) => {
+                    let (every, lock) = (e.checked_mul(3600).ok_or("--every-hours is too large")?, l.checked_mul(3600).ok_or("--lock-hours is too large")?);
+                    let root = hsp_sync::set_schedule(&mut shell, &cfg, every, k, lock)?;
+                    println!("SET from root generation {root}. Snapshots already taken keep their locks");
+                }
+                _ => return Err("to set the schedule give all three: --every-hours H --keep K --lock-hours L".into()),
+            }
+            let Some(s) = hsp_sync::schedule(&mut shell, &cfg)? else {
+                println!("SCHEDULE none: the node takes no snapshots of its own, or does not say");
+                return Ok(false);
+            };
+            println!("SCHEDULE {}", said(&s));
+            match s.set {
+                Some((at, changes)) => println!("SET BY THE OWNER at {at} (seconds since 1970), {changes} time(s) in all"),
+                None => println!("THE NODE'S OWN: the owner has set none"),
+            }
+            if s.skipped {
+                println!("SKIPPED: the last period went without a snapshot, because locked snapshots hold every number. It takes one again when the oldest lock runs out");
+            }
+            Ok(!s.skipped)
         }
         "usage" => {
             let u = hsp_sync::usage(&mut shell, &cfg)?;
@@ -309,7 +364,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage or limit")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
     }
 }
 

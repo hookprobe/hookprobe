@@ -232,9 +232,10 @@ What is stored stays readable (`the_owner_sets_a_limit_and_a_push_past_it_is_ski
 Found with the shell on 2026-12-27 and changed in the node: after a device removed a snapshot, a write was
 still refused for up to a quarter of an hour, because the node walks for a namespace at its limit once in
 that time (`RECOUNT_EVERY`) and an earlier refusal had used the walk. A device's removal of a snapshot now
-ends that wait (`what_a_snapshot_holds_of_a_removed_file_counts_until_the_snapshot_is_gone`). The removal
+shortens that wait to one minute after the node's last such walk (`RECOUNT_FLOOR`; the floor is HomePods'
+request of 2026-12-27, so a push in the first minute after `drop-snapshot` can still be refused) (`what_a_snapshot_holds_of_a_removed_file_counts_until_the_snapshot_is_gone`). The removal
 takes the volume's snapshot right, so a device at its limit alone gains no walk by it; a device with that
-right can have the node walk once for each snapshot it takes and removes. `Core::recount_wait` gives the
+right can have the node walk once a minute at most by taking and removing snapshots. `Core::recount_wait` gives the
 service the time the wait ends.
 
 Still open: the kernel's service gives the memory (HomePods); the same command in Mission Control (waits for
