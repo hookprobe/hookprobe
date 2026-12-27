@@ -85,7 +85,7 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "status": "Merged 2026-12-25; QEMU-verified, PASS on metal",
       "metal_verification": "AC-1 2026-12-25: PASS on metal (isolated device's IPv4 and IPv6 both refused; baseline 204)"
     },
     {
@@ -113,7 +113,7 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "status": "Merged 2026-12-25; QEMU-verified, PASS on metal",
       "metal_verification": "PASS 2026-12-26 on c4d2d1db9 bench image (AC-2 rerun: device-policy counter 0 -> 3, AP DNS still answers)"
     },
     {
@@ -253,7 +253,7 @@
       "regression_test": "tlshello unit test: a 63-char label + blocked suffix gives Blocked; the KAT still passes.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "status": "Merged 2026-12-25; QEMU-verified; on metal only the kept end of a long name was checked, not a block decision",
       "fix_pr": "#2904 (merged as 2d1d6fe57)",
       "metal_verification": "AC-4 2026-12-25: PASS on metal for 'end kept' (75-char name recorded as example.org); no cut mark in /api/tls; block decision not testable (no list)"
     },
@@ -485,7 +485,8 @@
     {
       "id": "HQ-RPI4-O01",
       "title": "No DNS over TCP to the AP resolver",
-      "detail": "Live 2026-12-25: TCP/53 to the AP times out for a non-isolated client (53/tcp filtered), so truncated answers cannot fall back to TCP. Functional, not a security finding."
+      "detail": "Live 2026-12-25: TCP/53 to the AP times out for a non-isolated client (53/tcp filtered), so truncated answers cannot fall back to TCP. Functional, not a security finding.",
+      "status": "Closed: #2955 forwards TCP/53 to the AP; PASS on metal 2026-12-26"
     }
   ]
 }
