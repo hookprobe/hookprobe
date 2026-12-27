@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/hookprobe-logo.svg" alt="HookProbe OS" width="260"/>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo/hookprobe-logo-white.svg"/>
+    <img src="brand/logo/hookprobe-logo-ink.svg" alt="HookProbe OS" width="420"/>
+  </picture>
 </p>
 
 <h1 align="center">One Node's Detection → Everyone's Protection</h1>

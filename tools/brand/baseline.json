@@ -1,0 +1,17 @@
+{
+  "$comment": "Hard-coded colours left in Mission Control. Lower with tools/brand/lint.py --update-baseline; never raise.",
+  "rawColours": {
+    "os/mission-control/src/components/AdministrationApp.tsx": 1,
+    "os/mission-control/src/components/AdvancedConfigApp.tsx": 1,
+    "os/mission-control/src/components/App.tsx": 1,
+    "os/mission-control/src/components/DetectApp.tsx": 1,
+    "os/mission-control/src/components/MissionControlApp.tsx": 1,
+    "os/mission-control/src/components/QrSheet.tsx": 2,
+    "os/mission-control/src/components/SigningKeyPanel.tsx": 1,
+    "os/mission-control/src/layouts/Shell.astro": 1,
+    "os/mission-control/src/styles/global.css": 115,
+    "os/mission-control/src/styles/layer0.css": 12,
+    "os/mission-control/src/styles/pro.css": 16,
+    "os/mission-control/src/styles/shell.css": 42
+  }
+}

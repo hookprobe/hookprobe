@@ -82,6 +82,8 @@ gate_g0() {
   step "factory lessons (ADR 0084)"     python3 -I tools/factory/lessons.py check
   step "factory task types (ADR 0084)"  python3 -I tools/factory/run.py types check
   step "factory tooling self-tests"     python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -q
+  step "brand (tokens, contrast, names, logo)" python3 -I tools/brand/lint.py --root "$ROOT"
+  step "brand tooling self-tests"       python3 -I -m unittest discover -s tools/brand/tests -t tools/brand -q
   if need shellcheck; then
     step "shellcheck tools/ci"          shellcheck -S warning tools/ci/*.sh tools/ci/heal/*.sh
   fi

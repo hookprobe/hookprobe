@@ -36,6 +36,13 @@ os/mission-control/tests/unit/
 docs/factory/
 tools/factory/
 
+# the brand gate (g0) and what it checks against: a run could otherwise pass by loosening a rule or a token. The brand
+# itself is the operator's decision (brand/05-governance.md)
+tools/brand/
+brand/
+tokens.json
+DESIGN.md
+
 # build-time code + configuration that can rewrite what gets tested or how it is linted
 *build.rs
 */.cargo/*

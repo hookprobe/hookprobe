@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Read tokens.json (W3C Design Tokens Format Module 2025.10) and answer questions about it.
 
-One implementation shared by the build (build.py), the gate (lint.py) and the MCP server (mcp_server.py), so the three
-can never disagree about what a token resolves to. Standard library only.
+One implementation shared by the build (build.py) and the gate (lint.py), so the two can never disagree about what a
+token resolves to. Standard library only.
 """
 import collections
 import json
