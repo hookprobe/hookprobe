@@ -32,10 +32,10 @@ Read in source, not run. The operator's aim is that nothing escapes; the last ro
 |---|---|---|---|
 | 1 | DNS over IPv6 (UDP/TCP 53, TCP 853) | Closed by #2961 (F-14) | Done |
 | 2 | TCP/53 query split or pipelined | Closed by #2961, except out-of-order segments and very many questions in one segment, which are counted | Yes: refuse those too; operator decision |
-| 3 | Blocked CNAME in a TCP DNS answer | Not checked | Yes: fix written and reviewed, approved by the operator in the kernel session; long answers cut over segments stay unchecked but counted |
+| 3 | Blocked CNAME in a TCP DNS answer | Closed by #2973 (0f70b6058): the client's connection is reset. An answer padded past one segment is only counted | Follow-up: judge the CNAMEs in the first segment |
 | 4 | DNS over QUIC (UDP 853) | Closed by #2961: refused under `encrypted_dns=block`, like TCP 853 | Done |
 | 5 | HTTP/3 to a blocked name when DNS was bypassed | Rule 126 reads QUIC only in the bench `quictap` build, observe-only | Yes, after the measurements in ADR 0089 D7; operator decision |
 | 6 | Encrypted ClientHello hides the name | Not visible | Partly: the opt-in in ADR 0089 D7.6 (off by default); no such option found in the code |
 | 7 | ClientHello out of order, over 2 KiB, or split over several TLS records | Read without its name | Partly: more buffer; low value |
-| 8 | DNS over HTTPS | Known resolver names are answered NXDOMAIN; refusing TLS to those names is written and reviewed. A resolver with an unknown name or reached by address alone is not seen; rule 126 still judges the later TLS connection | Not in general: blocking addresses breaks real sites (ADR 0052 D3) |
+| 8 | DNS over HTTPS | Known resolver names: NXDOMAIN, and TLS to them refused under `encrypted_dns=block` (#2973). A resolver with an unknown name or reached by address alone is not seen; rule 126 still judges the later TLS connection | Not in general: blocking addresses breaks real sites (ADR 0052 D3) |
 | 9 | VPNs, tunnels, private relays, DNS on another port | Not readable | Not in general; per-device policy can restrict a device instead |
