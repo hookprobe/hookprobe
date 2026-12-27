@@ -124,7 +124,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | HSP, the node's command core: objects up and down in parts, resume, abort, lists, delete, status, verify, snapshots, rights and tokens | `hsp-core`; `docs/storage/hsp-v1-spec.md` |
 | The node's own snapshots on a schedule (daily, 30 kept, locked 30 days) and reclaim as one walk a day | `hsp-core` (#2346, #2347); operator 2026-12-13 |
 | What each device changes, counted per hour; a device that changes many different objects is named | `hsp-core` `Activity`, `mass_change` (#2479, #2486) |
-| The command core on a small stack: `Core` is 16,080 bytes against a bound of 16,384 | `the_core_runs_on_a_small_stack` (aarch64, release) |
+| The command core on a small stack: `Core` is 15,968 bytes against a bound of 16,384. It had grown to 16,992 by 2026-12-26 without the test saying so: the test is built on aarch64 release only, CI's host is x86-64, and the Conductor's own runs on the Mac were debug builds. Trimmed 2026-12-27 (the open-upload table no longer repeats the transfer and chunk; the staged count is 32 bits). The Conductor runs the suite in release on the Mac before a push since then | `the_core_runs_on_a_small_stack` (aarch64, release) |
 | The client's side of HSP: transfers, resume, lists, snapshots, verify | `hsp-client` |
 | The client refuses a node that goes back: the whole volume (`Newest`), one object (`Download::at_least`), a whole listing (`Audit`) | `hsp-client/tests/node.rs` (#2445, #2489, #2493) |
 | HTP v2 wire forms: session layer, control messages, pairing, stream numbers, byte-level vectors | `htp-wire`; ADR 0083 |

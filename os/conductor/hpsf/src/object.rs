@@ -349,6 +349,11 @@ impl Upload {
     pub fn progress(&self) -> (u32, u32) {
         (self.done, self.blocks)
     }
+
+    /// The transfer and the chunk this upload is for.
+    pub fn of(&self) -> (u32, u16) {
+        (self.transfer, self.index)
+    }
 }
 
 /// A large object's record in `b`: its chunk count (its extents are in lists, [`list_ptr`]). `None` for any other
