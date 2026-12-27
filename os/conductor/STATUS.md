@@ -228,7 +228,8 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
     the engine the memory for the numbers (`Fs::keep_use`; without it nothing is counted or refused); the same
     in Mission Control (waits for the operator); a run on the bench disk. The owner's command is in `hsp-sync`
     since 2026-12-27: `usage` prints a namespace's numbers, `limit --mb M` sets its limit (loopback test
-    `the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised`).
+    `the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised`). A snapshot a device
+    removes now ends the node's wait before it counts again (found with the shell the same day).
 11. The decisions the client application waits for (ADR 0083).
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
     (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.
