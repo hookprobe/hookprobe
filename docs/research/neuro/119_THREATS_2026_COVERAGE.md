@@ -47,7 +47,7 @@ Read from the source on `origin/main`.
 | Spreading inside, SSH / Windows / remote desktop | rule 117, more than 5 devices in 5 minutes | seen when fast |
 | Spreading inside, **Android debugging and telnet** | not in the list (`behavioral.rs`, `LATERAL_PORTS`) | **gap** |
 | Outside name, inside address | answers are checked for blocked names, not for their address (`shield.rs`, `reply_blocked`) | **gap** |
-| SSH and telnet guessing | rule 124: 20 a minute, or 30 in half an hour | seen when not very slow |
+| SSH and telnet guessing | rule 124: 20 a minute, or 30 in half an hour | seen when fast; 8 of 24 real persistent guessers at best (doc 120) |
 | SSHole | none | cannot be told from a sign-in; the remedy is the update |
 | Program download over plain HTTP | rule requested (doc 110) | waiting |
 | Mirai-like control | rule approved (doc 113) | being built by HomePods |
@@ -113,7 +113,7 @@ Order by use for the owner and by effort. All are "see and tell", none blocks un
 | 2 | Report an outside name that is answered with an inside, loopback or zero address (report only) | the Kimwolf trick, also used against routers and cameras | 0 of 741,136 answers; media servers still to be checked | HomePods, with the operator's yes |
 | 3 | Program download rule | the step after most break-ins | doc 110, PASS | waiting in HomePods' session |
 | 4 | IPv6 in rule 118 | uploads over IPv6 are invisible | doc 115 | before the operator, from HomePods |
-| 5 | Report when many Wi-Fi devices vanish at once | the only trace of jamming or forced disconnection without a second radio | none yet: count normal restarts first | Neuro counts, HomePods builds |
+| 5 | Report when many Wi-Fi devices vanish at once | the only trace of jamming or forced disconnection without a second radio | doc 120: 0 cases with others still working in 68.7 days; a leave counter comes first | Neuro counts, HomePods builds |
 | 6 | Report a network that copies our name | doc 109 | P1 not started | HomePods, with the operator's yes |
 | 7 | Small thefts: a device that sends unusually much to a place it never used | a fixed limit cannot separate this from a photo backup | to be studied on our own test (doc 118) | Neuro |
 | 8 | Check that a station claiming the router's **own** address raises rule 127 on the real device | the rule compares with an earlier claim, and we did not find where the router's own address is entered | open question | HomePods |
