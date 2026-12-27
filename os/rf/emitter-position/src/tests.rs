@@ -5,36 +5,36 @@
 use super::*;
 
 /// Numbers that look random and are the same on every machine.
-struct Lcg(u64);
+pub(crate) struct Lcg(pub(crate) u64);
 impl Lcg {
-    fn next(&mut self, below: u64) -> u64 {
+    pub(crate) fn next(&mut self, below: u64) -> u64 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (self.0 >> 33) % below
     }
-    fn between(&mut self, low: i64, high: i64) -> i64 {
+    pub(crate) fn between(&mut self, low: i64, high: i64) -> i64 {
         low + self.next((high - low + 1) as u64) as i64
     }
 }
 
-const M: i64 = 1_000;
-const KM: i64 = 1_000_000;
+pub(crate) const M: i64 = 1_000;
+pub(crate) const KM: i64 = 1_000_000;
 
 /// A square of 4 km searched, emitters between the ground and 150 m, air allowed to slow
 /// the signal by one part in a thousand.
-fn scene() -> Scene {
+pub(crate) fn scene() -> Scene {
     Scene { x_min_mm: -2 * KM, x_max_mm: 2 * KM, y_min_mm: -2 * KM, y_max_mm: 2 * KM, z_min_mm: 0, z_max_mm: 150 * M, slower_ppm: 1_000 }
 }
 
-fn limits() -> Limits {
+pub(crate) fn limits() -> Limits {
     Limits { max_depth: 16, min_cell_mm: 500, max_extent_mm: 4 * KM as u64 }
 }
 
 /// Four masts near the corners of a square of 1 km, at different heights.
-const MASTS: [(i64, i64, i64); 4] = [(-500 * M, -500 * M, 3 * M), (520 * M, -480 * M, 12 * M), (490 * M, 510 * M, 6 * M), (-510 * M, 470 * M, 20 * M)];
+pub(crate) const MASTS: [(i64, i64, i64); 4] = [(-500 * M, -500 * M, 3 * M), (520 * M, -480 * M, 12 * M), (490 * M, 510 * M, 6 * M), (-510 * M, 470 * M, 20 * M)];
 
 /// The time a signal takes over a distance at a speed `slower_ppm` under light's, as the
 /// two whole nanoseconds it lies between.
-fn travel_ns(from: (i64, i64, i64), to: (i64, i64, i64), slower_ppm: u64) -> (u64, u64) {
+pub(crate) fn travel_ns(from: (i64, i64, i64), to: (i64, i64, i64), slower_ppm: u64) -> (u64, u64) {
     let d = |a: i64, b: i64| (a.abs_diff(b) as u128).pow(2);
     let squared = d(from.0, to.0) + d(from.1, to.1) + d(from.2, to.2);
     // mm over (m/s × (1 − ppm)) in ns: mm × 1e6 × 1e6 / (c × (1e6 − ppm))
