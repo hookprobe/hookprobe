@@ -812,6 +812,24 @@ copy step changed too.
   `python3` and `cargo` can still read the environment, so for heal the output check below is the barrier.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.
 
+## Brand drift (ADR 0090)
+
+Brand work runs inside this factory (ADR 0090 D1, proposed 2026-12-27); there is no second queue. The brand's own
+files (`brand/`, `tokens.json`, `DESIGN.md`, `tools/brand/`) are protected paths and gate g0 runs the brand lint, so
+no run can change them or pass by loosening a rule. `run.py` lists them as g0's acceptance material, and
+`types check` refuses a type whose scope reaches one that is not protected.
+
+A run brings the rest of the repository into line, through the types that exist:
+
+| Drift | Type | Found by |
+|---|---|---|
+| A wrong name or a banned word in `docs/` | `docs-fix` (or `cleanup` for a dead reference) | `python3 tools/brand/lint.py --drift` |
+| A hard-coded colour or a wrong word in Mission Control | `mc-ui-fix` | the same report; rule W1 in g0 stops the count rising |
+
+A person files one item as an issue and labels it. The first one is issue #3026 (`docs-fix`, 2026-12-27).
+Not checked by a gate: wrong words in `docs/` are reported, not gated, so a `docs-fix` run is not stopped from
+writing one. The issue text and the reviewer are what hold it to the brand's spelling.
+
 ## Running an mc-ui-fix
 
 `mc-ui-fix` is the third task type (ADR 0084 D3, F5, built 2026-12-14): Mission Control honest-state and wireframe
