@@ -1,0 +1,63 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 125: Smart TVs and the three new rules (2026-12-27)
+
+- **Status:** plan, written before any row of the data was read.
+- **Why:** docs 122, 123 and 124 passed on 27 smart-home devices from 2016 and 2017, with no TV among them. TV boxes are what Kimwolf uses. Published
+  counts say that a TV passes doc 124's limit of 48 places a day (doc 124 §10).
+- **Questions:** (A) do the three rules, unchanged, stay quiet on TVs of 2026? (B) if the count of places does not, is there a limit for
+  TVs that would still show a relay?
+
+## 1. Data
+
+"Watching the Watchers: Privacy Analysis of U.S. Smart TV Automatic Content Recognition", I. Mammadov and others, 2026, CC BY 4.0,
+[Zenodo](https://zenodo.org/records/22698120). Eleven files, April and May 2026. One row per packet: time, size, addresses, ports, DNS answers.
+
+- **We use the copies on Hugging Face** (operator: "Yes, download them"), not the originals. The copies are smaller files; that the rows are the same is
+  not checked. Revisions and SHA-256 sums are in `SOURCES.tsv` beside the data.
+- **A script used the TVs, not people** (per the paper, read by the intel-data session): idle, antenna, HDMI, free streaming, Netflix, Tubi, YouTube,
+  mirroring, each many times. Apps start more often than at home, but few different apps are used. One laboratory, about one TV for each model.
+- Seen before this plan: description pages, column names, row counts, first and last time of each file. The files were downloaded before the
+  plan and before the register entry; none was opened as data.
+
+| Part | Systems | Files |
+|---|---|---|
+| Development | Google TV and Fire OS | Sony, Sony non ACR, Hisense, TCL non ACR, Fire |
+| Set aside, folder locked since 20:35:19 UTC | Tizen, webOS, Roku OS, SmartCast, Xumo | Samsung, LG, Roku, TCL, Vizio, Xumo |
+
+The split is by operating system, so the test is on systems the limits never saw.
+
+## 2. The counts
+
+- Rules, names and windows as in docs 122, 123 and 124. **Names come from DNS answers only**, not from TLS. Device-days are hours with a sent frame,
+  divided by 24. Size is the file's `packet_size`; whether it includes the 14 bytes of the Ethernet header is checked on a development file.
+- The TV is the address in the home network that sends most bytes to outside addresses. If a file holds more than one TV, each counts apart.
+- **Gaps first:** hours without a frame are reported for each file before any alert.
+- The first rows of one development file may be printed to learn how DNS answers are written. After that only counts are printed.
+
+## 3. Question A: the three rules unchanged
+
+| Rule | Numbers, unchanged |
+|---|---|
+| New place (doc 122) | 1 MB in 24 hours to a full name never used, after 3 days |
+| Missing names (doc 123) | 20 in 10 minutes or 1 hour, 26 in 24 hours |
+| Many places (doc 124) | 16 in 10 minutes, 28 in 1 hour, 48 in 24 hours, registered domain |
+
+Each is run on the development part, then once on the set-aside part whatever the first run says. **Bar: at most 0.14 alerts per device-day** (one a week
+for each TV, as for phones and computers), on the set-aside part. The bar of 0.01 for small devices cannot be shown with so few TV-days.
+
+## 4. Question B: a limit for TVs
+
+- Only the 24-hour window. Places by registered domain, and by address.
+- **Limit:** twice the highest reading of any development TV.
+- **It is useful only if it stays below half of the quieter relay** of doc 124 §1: 145 by name, 206 by address. Above that the kind is dropped.
+  If both are dropped, the answer is: no limit for TVs, leave them out.
+- If both stay, the one with the larger distance to the relay (relay figure divided by limit) is tested.
+- **Test, once:** at most 0.14 alerts per device-day on the set-aside TVs, and no TV with more than two alerts.
+
+**Predictions:** many places unchanged fails (90%); missing names passes (80%); new place fails (60%), because streaming servers get new names;
+a TV limit by name exists and passes (50%).
+
+## 5. What a result would allow
+
+A pass says "quiet on six scripted laboratory TVs", with no word about homes, about detection, or about a TV that is itself a relay. No training: the
+files are used to set and test limits only.
