@@ -1,59 +1,13 @@
 /*
- * HookProbe OS V2 — Mission Control Design Tokens + Global Styles
+ * HookProbe OS V2 — Mission Control global styles
  *
- * Design language (MissionControl.md §Design language):
- *   Near-black navy canvas · hairline-bordered panels · neon as signal only
- *   Colors: green=healthy/protected · purple=AI · blue=info · amber=attention
- *           red=critical · grey=inactive
- *   Signature: Organism orb is the ONE bold element; everything else is quiet
+ * No value is defined here. Colour, type, space and shape come from the brand tokens
+ * (brand/dist/tokens.css, generated from tokens.json) through the names in
+ * brand/dist/legacy-bridge.css; layouts/Shell.astro loads both before this file.
+ * To change a value, change tokens.json and run tools/brand/build.py.
+ *
  *   Reduced-motion: all motion degrades to static; motion is never load-bearing
  */
-
-/* ---------------------------------------------------------------------------
- * Tokens
- * ---------------------------------------------------------------------------*/
-:root {
-  /* Canvas — Cyber-Industrial (V1 theme: hookprobe-com/global.css + 404 soul) */
-  --hp-void:             #050508;
-  --hp-canvas:           #0a0a0f;
-  --hp-surface:          #12121a;
-  --hp-surface-elevated: #16161f;
-  --hp-border:           rgba(255, 255, 255, 0.07);
-  --hp-border-accent:    rgba(0, 180, 255, 0.18);   /* cyan hairline */
-
-  /* One color language — cyan/green neon brand */
-  --hp-cyan:   #00B4FF;   /* PRIMARY — actions, links */
-  --hp-blue:   #00B4FF;   /* information (alias of cyan) */
-  --hp-green:  #00FF9D;   /* healthy / protected / success */
-  --hp-purple: #A855F7;   /* AI / MITRE accent */
-  --hp-amber:  #ffaa00;   /* needs attention */
-  --hp-red:    #FF6B6B;   /* critical */
-  --hp-orange: #ff6b00;   /* high severity */
-  --hp-grey:   #5a5a6a;   /* inactive */
-
-  /* Text */
-  --hp-text-primary:   #e0e0e0;
-  --hp-text-secondary: #9a9aab;
-  --hp-text-muted:     #8a8a9a; /* 5.5:1 on surface (WCAG AA for small text) */
-  --hp-text-label:     #858596; /* was 2.2:1; now 5.1:1 */
-
-  /* Typography — JetBrains Mono is the brand face */
-  --hp-font:      -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', system-ui, sans-serif;
-  --hp-font-mono: 'JetBrains Mono', 'Fira Code', 'Consolas', ui-monospace, monospace;
-
-  /* Shape */
-  --hp-radius:    8px;
-  --hp-radius-sm: 4px;
-  --hp-radius-lg: 12px;
-  --hp-gap:       16px;
-
-  /* Brand gradient + glows (cyan↔green; neon only on signal) */
-  --hp-gradient:    linear-gradient(135deg, #00B4FF, #00FF9D);
-  --hp-glass:       rgba(10, 10, 15, 0.7);
-  --hp-glow-cyan:   0 0 20px rgba(0, 180, 255, 0.30), 0 0 60px rgba(0, 180, 255, 0.08);
-  --hp-glow-green:  0 0 16px rgba(0, 255, 157, 0.26), 0 0 48px rgba(0, 255, 157, 0.08);
-  --hp-glow-purple: 0 0 16px rgba(168, 85, 247, 0.22), 0 0 48px rgba(168, 85, 247, 0.06);
-}
 
 /* ---------------------------------------------------------------------------
  * Reset + Base
@@ -144,7 +98,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   gap: 12px;
   padding: 0 24px;
   height: 52px;
-  background: rgba(8, 12, 20, 0.90);
+  background: var(--hp-glass);
   border-bottom: 1px solid var(--hp-border);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);

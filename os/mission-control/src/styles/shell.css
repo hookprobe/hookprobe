@@ -43,7 +43,7 @@
 
 /* ── Rail (212 px → 64 px → overlay) ────────────────────────────────────── */
 .shell-rail-wrap { flex: 0 0 auto; position: sticky; top: 56px; height: calc(100dvh - 56px); z-index: 90; }
-.shell-rail { width: 212px; height: 100%; box-sizing: border-box; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 4px; background: rgba(8, 8, 12, 0.92); border-right: 1px solid var(--hp-border); }
+.shell-rail { width: 212px; height: 100%; box-sizing: border-box; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--hp-void); border-right: 1px solid var(--hp-border); }
 .shell-rail-brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 14px; color: var(--hp-text-primary); text-decoration: none; }
 .shell-rail-mark { color: var(--hp-text-primary); flex: 0 0 auto; display: block; }
 .shell-rail-name { font-weight: 800; font-size: 14px; letter-spacing: .4px; }
@@ -66,7 +66,7 @@
 .shell-rail-back { background: none; border: 0; padding: 8px 4px; text-align: left; font: inherit; font-size: 12px; color: var(--hp-text-secondary); cursor: pointer; min-height: 36px; }
 .shell-rail-back:hover { color: var(--hp-text-primary); }
 .shell-rail-device { margin: 0; padding: 0 4px; display: flex; align-items: center; gap: 8px; font: 11px var(--hp-font-mono); color: var(--hp-text-muted); }
-.shell-rail-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hp-green); box-shadow: var(--hp-glow-green); flex: 0 0 auto; }
+.shell-rail-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hp-green); flex: 0 0 auto; }
 .shell-rail-dot.is-degraded { background: var(--hp-amber); box-shadow: none; }
 .shell-scrim { display: none; }
 

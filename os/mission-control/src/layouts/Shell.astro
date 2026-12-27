@@ -7,6 +7,10 @@
  * (top bar, rail, Sample-data banner, Copilot, phone tabs).
  */
 
+// The brand's values (generated from tokens.json; never edited here), then the bridge that gives them the names
+// these stylesheets use. Light is the brand default, so <html> says this page is dark.
+import '../../../../brand/dist/tokens.css';
+import '../../../../brand/dist/legacy-bridge.css';
 import '../styles/global.css';
 import '../styles/shell.css';
 import '../styles/layer0.css';
@@ -24,14 +28,14 @@ const {
 ---
 
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
     <!-- Dark mode only; never flash white -->
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#0a0a0f" />
+    <meta name="theme-color" content="#202020" />
     <title>{title}</title>
     <!-- Favicon: the HookProbe hexagon mark -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
