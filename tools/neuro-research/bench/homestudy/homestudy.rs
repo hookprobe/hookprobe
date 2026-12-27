@@ -537,6 +537,7 @@ fn main() {
                 }
                 if resume && skip.is_none() { skip = Some((t / 600.0) as u64); }
                 w(&mut health, format!("B\tday={}\tsegment={seg}", d - first.unwrap() + 1)); // without its H row this segment was lost
+                if health.sync_all().is_err() { stop("a file cannot be written") }
             }
             if Some(d) != day { break; }
             t1 = t;
