@@ -1,0 +1,63 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 124: A smart device that talks to very many places. A sign that it rents out the line? (2026-12-27)
+
+- **Status:** plan, written before any count of this kind.
+- **Why:** cheap TV boxes and "earn money" apps turn a home into a relay for strangers' traffic (a residential proxy). The Kimwolf botnet,
+  over two million devices, entered homes through such devices (doc 119 §2). To the world, the household is the sender.
+- **The gap:** rules 133 and 150 count addresses that do **not** answer, and drop each one that does. A relay's contacts are
+  answered. No rule sees them.
+- **Idea:** a smart device talks to a handful of places. A relay talks to hundreds a day. Count them.
+
+## 1. What is known about relays
+
+[Barnes and Vezich Tamayo, Stanford](https://www.scs.stanford.edu/26wi-cs244c/proj/residential_proxy.pdf), ran one relay for two paid services on
+their own line and published totals (§4.1 and table A2, read on 2026-12-27):
+
+| Service | Hours | Different addresses | New connections | MB an hour | Names |
+|---|---|---|---|---|---|
+| Honeygain | 26.9 | 2,694 | 24,633 | 112 | asked over encrypted DNS |
+| PacketStream | 42.2 | 725 | 18,180 | 17 | asked in plain DNS |
+
+Computed from this, not stated by them: **at least 100 and 17 different addresses in a mean hour, at least 2,400 and 412 in a mean 24 hours.**
+(An address can count in several hours, so the true means are higher.) It is one node; malware may behave otherwise.
+A larger study ([Huang and others, 2024](https://arxiv.org/pdf/2404.10610)) confirms the kind of traffic; we did not find a figure per device in it.
+
+## 2. Data
+
+| Part | What |
+|---|---|
+| Development | UNSW-IoTraffic, 27 smart-home devices, days before each device's cut |
+| Set aside | the same devices from the cut on, read once with the numbers committed before |
+
+- Input: the counts that doc 122 saved (bytes sent per address and minute, DNS answers). No recording is opened again.
+- The set-aside part is spent for other questions. Known from it: 437 full names and 4,415 addresses over all devices and the whole time.
+  **A pass is a confirmation on used data.**
+- No computers, no phones: they talk to very many places every day, and the rule cannot apply to them.
+
+## 3. The count
+
+- One reading per device: different outside places to which it sent **at least 500 bytes** (IP bytes) within a window. Unanswered connection
+  attempts stay below that. A window starts with the first contact and lasts 10 minutes, 1 hour or 24 hours.
+- A place is counted in four ways side by side: `ip`; `net` (/24, /48); `host` (full DNS name, else `net`); `name` (registered domain, else
+  `net`), names as in doc 122 §3.
+- **Alert:** when a window reaches its limit; one per device and hour at most. Device-days are hours with a sent frame, divided by 24.
+
+## 4. Limits and bar, fixed now
+
+- **Limit for each window:** twice the highest reading of any device in the development part, at least 10. A window with a limit above 100 is
+  dropped: 100 in 24 hours is a quarter of the quieter service of §1.
+- **Choice of the kind of place:** most windows kept, then the smallest sum of limits, then the order of §3.
+- If all are dropped for all kinds, the idea fails and the set-aside part is not read.
+- **Test, once, all kept windows together:** at most **0.01 alerts per device-day** on the set-aside part.
+- **Against §1, no gate:** the limits beside the computed means. By address this compares directly; by name it does not, because the paper
+  gives no count of names per window for the first service.
+
+**Prediction:** `ip` and `net` lose the 24-hour window to the cameras; `name` wins with limits of 10 to 40; the test passes (80%).
+
+## 5. What a pass would mean
+
+A request to HomePods for a report-only rule for smart-home devices, with the operator's yes in their session: "This device talked to N different
+places in a day. Devices of this kind talk to a few." It would not say "proxy" or "malware".
+
+**What it cannot see:** a relay for few customers; one that sends everything through one tunnel to its operator (then only one place is seen);
+a relay on a computer or phone. A smart TV with many apps and adverts may be louder than the devices measured here; there is none in the set.
