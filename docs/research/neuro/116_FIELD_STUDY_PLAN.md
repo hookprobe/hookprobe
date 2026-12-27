@@ -1,7 +1,7 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: plan passed by intel-data; tools not yet passed for a start.** They are written and tested on made-up traffic only (§10), and the faults of the first review are mended,
-but intel-data's second review is open. Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
+**Status: plan passed by intel-data; tools not yet passed for a start.** They are written and tested on made-up traffic only (§10), and the faults of its reviews are mended,
+and intel-data has passed the version of 79e73b6e8 on the Mac; its last rerun, on the repaired crash test and for Linux, is open. Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
 
 ## 1. Why
 
@@ -201,7 +201,11 @@ If the capture gives no figure for lost frames, `check` says "do not start" and 
 What a crash loses: the counts and alerts since the last 04:00 are in memory only, and are gone. The day is marked as failed.
 
 **On Linux** (a throwaway virtual machine): `test_linux.py` and `test_homestudy.py` pass, and the identity check works with the real `tcpdump` on an isolated made-up network.
-**`test_linux.py` must never run on the machine of the study:** it changes how that machine handles crashes and swap. It asks for `--throwaway`. These Linux results are Neuro's alone.
+**`test_linux.py` must never run on the machine of the study:** it changes how that machine handles crashes and swap. It asks for `--throwaway`.
+**The first version of the crash test proved nothing.** It sent one SIGSEGV, which does not end a Rust program, and the shell allowed no core file anyway, so it passed without a crash. intel-data
+found this when it repeated the Linux tests on 79e73b6e8, repaired the test, and ran it with the protection (no core file) and without (a core file from all seven programs).
+The version recorded here allows core files first, shows that an unprotected program leaves one, checks that each program really ended, and judges each by its own file. Neuro ran it both ways with
+the same result; intel-data's rerun of this version is open.
 Of 29 mistakes planted in the new code of both rounds, 28 are noticed; the other one changes no result.
 
 **A full made-up day, on the Mac:** 40,000,000 frames (about 40 GB) with the second counter and the filter check in 58 s; all agree. Memory: runner 13 MB, `side` 102 MB, **`bulk` up to 491 MB,
@@ -222,11 +226,11 @@ second. The machine that would run it is not tested.
 
 | File | SHA-256 |
 |---|---|
-| `homestudy/homestudy.rs` | `6d920d4a56987636aae5c965363b0f15b6e916e274c731466dff0d336b6a7c6e` |
+| `homestudy/homestudy.rs` | `98072e613d3035e820284f9dea9e0a0b1ca656c3707f384531ccfbf7d293e2bc` |
 | `homestudy/score.py` | `a39e6767caaa0fefdd2db9d27a679ebe7da39a64b8edd770fd7704a4b514c049` |
-| `homestudy/test_homestudy.py` | `48d57e840e5cb7e7e5ac94a452a48fe2b200219e2ea40768226b2ae92186b829` |
+| `homestudy/test_homestudy.py` | `70936b32b4b00cb7bee030b0fea7b5143e4fa0685422d863d730d2e7a7c3daea` |
 | `homestudy/test_score.py` | `8c22e00169fb44d30b0c156af75433831945c64fefe586558c196af190efca51` |
-| `homestudy/test_linux.py` | `aa3f2e8040149fbe3ec07b7036fdf7557a1a078379803b7de35afe45dbf3f5df` |
+| `homestudy/test_linux.py` | `d287d00114f2d1512f5a02723c055c8551c516744012bb801aab171a08ab5295` |
 | `homestudy/genday.rs` | `d2f11da9a37f1926ff1d3166461b4eeb706278041aac0063a09ab640707560a1` |
 | `homestudy/second/side.rs` | `06ffbc72e786f982baded4435fe2ab43b65d96c255b377dd217a6ed55a61a55e` |
 | `homestudy/second/keepcheck.rs` | `a8d8ef8b8315c3f948e77cf9412f3ab56ce048579e00df35860f24ff37583501` |
