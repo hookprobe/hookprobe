@@ -53,7 +53,7 @@ def run(nets, *opt, cmd=None, lst=LIST, keep=None):
     d = tempfile.mkdtemp()
     for i, n in enumerate(nets, 1): n.save(f"{d}/{i}.pcap")
     open(d + "/list", "w").write(lst)
-    r = subprocess.run([BIN + "/homestudy", "run", d + "/list", keep or BIN, d + "/out", "--segments", str(len(nets)), *opt, "--"] + (cmd or ["cat", d + "/{n}.pcap"]), capture_output=True, text=True)
+    r = subprocess.run([BIN + "/homestudy", "run", d + "/list", keep or BIN, d + "/out", "--segments", str(len(nets)), "--without-loss-figure", *opt, "--"] + (cmd or ["cat", d + "/{n}.pcap"]), capture_output=True, text=True)
     rows = {f: [l.split("\t") for l in open(f"{d}/out/{f}").read().splitlines()] if os.path.exists(f"{d}/out/{f}") else [] for f in ("health.tsv", "closed/counts.tsv", "closed/questions.tsv")}
     return d, r, rows
 
@@ -197,7 +197,7 @@ def again(d, nets, *opt, lst=LIST, flag=("--resume",)):
     done = len([l for l in open(d + "/out/health.tsv") if l[0] == "B"]) if os.path.exists(d + "/out/health.tsv") else 0
     for i, n in enumerate(nets, done + 1): n.save(f"{d}/{i}.pcap")
     open(d + "/list", "w").write(lst)
-    r = subprocess.run([BIN + "/homestudy", "run", d + "/list", BIN, d + "/out", "--segments", str(len(nets)), *flag, *opt, "--", "cat", d + "/{n}.pcap"], capture_output=True, text=True)
+    r = subprocess.run([BIN + "/homestudy", "run", d + "/list", BIN, d + "/out", "--segments", str(len(nets)), "--without-loss-figure", *flag, *opt, "--", "cat", d + "/{n}.pcap"], capture_output=True, text=True)
     return r, {f: [l.split("\t") for l in open(f"{d}/out/{f}").read().splitlines()] for f in ("health.tsv", "closed/counts.tsv", "closed/questions.tsv")}
 
 
@@ -209,6 +209,27 @@ a = [again(d, [Net()], lst=LIST + "device 60 tv 192.168.77.60 0a:00:00:00:00:60\
 ok("no new device, no changed type, no old folder without the word", all(z.returncode == 1 and z.stderr.startswith("STOP") for z in a), [z.stderr for z in a])
 r, w = again(d, [all_five(14, DAY0 + 86400 + 90000 // 10)], lst="".join(l + "\n" for l in LIST.splitlines() if not l.startswith("device 13")))
 ok("a device may be taken out", r.returncode == 0 and health(w)[-1]["day"] == "2" and not [z for z in w["closed/counts.tsv"] if z[0] == "C" and z[2] == "4" and z[3] == "13"], r.stderr)
+
+d, r, w = run([all_five(13)], "--days", "4")
+keep = open(d + "/out/start.tsv").read(); before = open(d + "/out/health.tsv").read()
+for name, text in (("gone", None), ("empty", ""), ("cut", keep[:4])):
+    os.remove(d + "/out/start.tsv")
+    if text is not None: open(d + "/out/start.tsv", "w").write(text)
+    r, _ = again(d, [all_five(13, DAY0 + 9 * 86400)])
+    ok(f"start file {name}: no second day 1", r.returncode == 1 and "start file" in r.stderr and open(d + "/out/health.tsv").read() == before, r.stderr)
+    open(d + "/out/start.tsv", "w").write(keep)
+# a power cut between the counts and the closing row, and in the middle of a line
+open(d + "/out/health.tsv", "w").write(before[:before.index("H\t")] + "H\tday=1\tsegm")
+r, w = again(d, [all_five(14, DAY0 + 86400 + 60)])
+o = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "score.py"), d + "/out"], capture_output=True, text=True).stdout
+ok("after a cut line the study goes on, the cut day is failed and its alerts are shown", r.returncode == 0 and ["H", "day=1", "segm"] in w["health.tsv"] and "days 2: counted 0, frames lost 1, failed 1" in o and "on failed days 1 more" in o, (r.stderr, o))
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "homestudy.rs")).read()
+at = [src.index(z) for z in ('format!("C\\t', 'format!("A\\t', 'format!("T\\t', "counts.sync_all()", 'format!("H\\t', "health.sync_all()")]
+ok("the closing rows are written last, each after the disk has the rest", at == sorted(at), at)
+d = tempfile.mkdtemp(); open(d + "/list", "w").write(LIST); all_five(13).save(d + "/1.pcap"); all_five(13, DAY0 + 7200).save(d + "/2.pcap")
+r = subprocess.run([BIN + "/homestudy", "run", d + "/list", BIN, d + "/out", "--segments", "2", "--", "cat", d + "/{n}.pcap"], capture_output=True, text=True)
+g = open(d + "/out/health.tsv").read()
+ok("a capture without a loss figure stops the study after its first segment", r.returncode == 1 and "no figure for lost frames" in r.stderr and g.count("\nH\t") == 1 and g.count("B\t") == 1, (r.stderr, g))
 
 # faults
 x, y = all_five(13), Net(DAY0 + 86400 + 60); y.out(13, 443, 2); x.f += y.f
@@ -248,7 +269,7 @@ for i, data in enumerate((b"", b"junk" * 30, open(d + "/a", "rb").read()[:5000] 
     d3, r, w = run([x], cmd=["cat", d + "/j"])
     ok(f"damaged capture {i}: no address in any message", not clean(d3, r), clean(d3, r))
 d4 = tempfile.mkdtemp(); open(d4 + "/list", "w").write(LIST)
-p = subprocess.Popen([BIN + "/homestudy", "run", d4 + "/list", BIN, d4 + "/out", "--segments", "2", "--", "sh", "-c", f"cat {d}/a; [ {{n}} = 1 ] || sleep 20"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+p = subprocess.Popen([BIN + "/homestudy", "run", d4 + "/list", BIN, d4 + "/out", "--segments", "2", "--without-loss-figure", "--", "sh", "-c", f"cat {d}/a; [ {{n}} = 1 ] || sleep 20"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 time.sleep(4); p.send_signal(signal.SIGSEGV); so, se = p.communicate()
 new = [os.path.join(a, f) for a, _, c in os.walk(d4) for f in c]
 ok("after a crash: no address, no core file", not clean(d4, subprocess.CompletedProcess([], 0, so, se)) and len(new) == 5 and alerts({"closed/counts.tsv": [l.split("\t") for l in open(d4 + "/out/closed/counts.tsv").read().splitlines()]}), (new, so, se))
@@ -371,7 +392,7 @@ x.out(11, 443, 2); x.out(12, 443, 2, via=ROUTER); x.tcp(GUEST, ROUTER, DEV[13][1
 d6 = tempfile.mkdtemp(); x.save(d6 + "/1.pcap"); open(d6 + "/list", "w").write(LIST); os.mkdir(d6 + "/out")
 r = subprocess.run([BIN + "/homestudy", "check", d6 + "/list", "60", "--", "cat", d6 + "/1.pcap"], capture_output=True, text=True)
 o = r.stdout
-ok("the identity check names what it cannot place", all(s in o for s in ("device 11 phone: own 1 router 0 wrong 0 ipv6 0: placed\n", "device 12 phone: own 0 router 1 wrong 0 ipv6 0: placed, behind", "device 13 computer: own 0 router 0 wrong 1 ipv6 0: NOT ITS", "device 16 tv: own 0 router 0 wrong 0 ipv6 0: NOT SEEN", "device 14 to device 15, 1")) and not clean(d6, r) and not os.listdir(d6 + "/out"), o)
+ok("the identity check names what it cannot place", all(s in o for s in ("device 11 phone: own 1 router 0 wrong 0 ipv6 0: placed\n", "device 12 phone: own 0 router 1 wrong 0 ipv6 0: placed, behind", "device 13 computer: own 0 router 0 wrong 1 ipv6 0: NOT ITS", "device 16 tv: own 0 router 0 wrong 0 ipv6 0: NOT SEEN", "device 14 to device 15, 1", "loss figure: NOT READABLE, do not start")) and not clean(d6, r) and not os.listdir(d6 + "/out"), o)
 rd, wr = os.pipe(); os.close(rd)
 r = subprocess.run([BIN + "/homestudy", "check", d6 + "/list", "60", "--", "cat", d6 + "/1.pcap"], stdout=wr, stderr=subprocess.PIPE, text=True)
 ok("a fault prints a line number and nothing else", r.returncode != 0 and re.fullmatch(r"STOP, a fault in the runner at line \d+\n", r.stderr), r.stderr)

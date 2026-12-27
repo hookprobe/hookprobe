@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Host checks of the doc 116 runner, on Linux, in a THROWAWAY machine only: changes kernel.core_pattern and adds swap, then puts both back.
-Usage, as a user with sudo: python3 -I test_linux.py <folder with the Linux programs>"""
+NEVER on the machine of the study. Usage, as a user with sudo: python3 -I test_linux.py <folder with the Linux programs> --throwaway"""
 import os, signal, struct, subprocess, sys, tempfile, time
 
+if sys.argv[2:] != ["--throwaway"]: sys.exit("STOP: this changes how the machine handles crashes and swap. Only on a throwaway machine, with --throwaway")
 BIN, D = os.path.abspath(sys.argv[1]), tempfile.mkdtemp()
 fails = 0
 
@@ -34,7 +35,7 @@ out = 0
 def start(*opt, cap=("cat", D + "/day"), **k):
     global out
     out += 1
-    return subprocess.Popen([BIN + "/homestudy", "run", D + "/list", BIN, f"{D}/out{out}", "--segments", "1", *opt, "--", *cap], cwd=D, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **k)
+    return subprocess.Popen([BIN + "/homestudy", "run", D + "/list", BIN, f"{D}/out{out}", "--segments", "1", "--without-loss-figure", *opt, "--", *cap], cwd=D, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **k)
 
 
 def run(*opt, **k):
