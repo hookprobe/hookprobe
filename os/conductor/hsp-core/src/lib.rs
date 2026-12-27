@@ -474,6 +474,14 @@ fn refuse(code: u64) -> Stop {
     Stop::Refuse(Refuse(code, None))
 }
 
+/// One engine step that reads objects: from snapshot `snapshot` as it was taken, or the current ones.
+fn look<D: BlockDev, R>(fs: &mut Fs<'_, D>, snapshot: Option<u64>, mut op: impl FnMut(&mut Fs<'_, D>) -> Result<R, FsError>) -> Result<R, Stop> {
+    match snapshot {
+        Some(n) => step(fs, |fs| fs.read_snapshot(n, &mut op)),
+        None => step(fs, op),
+    }
+}
+
 /// One engine step through [`Fs::run`].
 fn step<D: BlockDev, R>(fs: &mut Fs<'_, D>, op: impl FnMut(&mut Fs<'_, D>) -> Result<R, FsError>) -> Result<R, Stop> {
     match fs.run(op) {
@@ -1424,22 +1432,28 @@ impl<'c> Core<'c> {
             }
             msg::GET_OBJECT => {
                 need(rights.read)?;
-                let (mut object, mut index, mut part_at, mut part_len) = (None, None, None, u64::MAX);
+                let (mut object, mut index, mut part_at, mut part_len, mut snapshot) = (None, None, None, u64::MAX, None);
                 fields(&mut r, &mut |k, r| {
                     match k {
                         0 => object = Some(uint(r)?),
                         1 => index = Some(uint(r)?),
                         2 => part_at = Some(uint(r)?),
                         3 => part_len = uint(r)?,
+                        // The object as snapshot 4 holds it, not as it is now: an older version, or one since
+                        // deleted, read without restoring the volume. The same right as any read.
+                        4 => snapshot = Some(uint(r)?),
                         _ => return Err(refuse(code::BAD_MESSAGE)),
                     }
                     Ok(())
                 })?;
+                if snapshot.is_some_and(|n| n >= hpsf::object::MAX_SNAPSHOTS) {
+                    return Err(refuse(code::BAD_MESSAGE));
+                }
                 let Some(object) = object else { return Err(refuse(code::BAD_MESSAGE)) };
                 let id = oid(ns, u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?);
                 let Some(index) = index else {
                     let mut m = [0u8; MANIFEST_MAX];
-                    let (info, n) = step(fs, |fs| {
+                    let (info, n) = look(fs, snapshot, |fs| {
                         let info = fs.object(id)?.ok_or(FsError::Missing)?;
                         Ok((info, fs.read_manifest(id, &mut m)?))
                     })?;
@@ -1463,7 +1477,7 @@ impl<'c> Core<'c> {
                 // from the answer), and `VERIFY_OBJECT` is the node's own check.
                 if let Some(part_at) = part_at {
                     if !matches!(work.stage, Stage::Read(..)) {
-                        let (x, g) = step(fs, |fs| {
+                        let (x, g) = look(fs, snapshot, |fs| {
                             let info = fs.object(id)?.ok_or(FsError::Missing)?;
                             Ok((fs.chunk(id, index)?, info.generation))
                         })?;
@@ -1505,7 +1519,7 @@ impl<'c> Core<'c> {
                     return Ok(Reply { data: want as usize * BLOCK, ..len_out });
                 }
                 if !matches!(work.stage, Stage::Read(..)) {
-                    let (x, g) = step(fs, |fs| {
+                    let (x, g) = look(fs, snapshot, |fs| {
                         let info = fs.object(id)?.ok_or(FsError::Missing)?;
                         Ok((fs.chunk(id, index)?, info.generation))
                     })?;
@@ -1633,15 +1647,20 @@ impl<'c> Core<'c> {
             }
             msg::LIST_OBJECTS => {
                 need(rights.read)?;
-                let (mut cursor, mut limit) = (0u64, LIST_MAX as u64);
+                let (mut cursor, mut limit, mut snapshot) = (0u64, LIST_MAX as u64, None);
                 fields(&mut r, &mut |k, r| {
                     match k {
                         0 => cursor = uint(r)?,
                         1 => limit = uint(r)?,
+                        // The namespace as snapshot 2 holds it.
+                        2 => snapshot = Some(uint(r)?),
                         _ => return Err(refuse(code::BAD_MESSAGE)),
                     }
                     Ok(())
                 })?;
+                if snapshot.is_some_and(|n| n >= hpsf::object::MAX_SNAPSHOTS) {
+                    return Err(refuse(code::BAD_MESSAGE));
+                }
                 let cursor = u32::try_from(cursor).map_err(|_| refuse(code::BAD_MESSAGE))?;
                 // The manifests of the page are kept in `data_out` while it is built (a list sends no bulk data):
                 // not on the stack, which in the kernel's service is small. As many entries as it holds.
@@ -1653,7 +1672,7 @@ impl<'c> Core<'c> {
                 let mut entries = [(0u32, 0u64, 0usize, 0usize); LIST_MAX];
                 // A page ends where the answer's buffer does: the cursor names the first entry left out.
                 let fit = out.len().saturating_sub(ROOM);
-                let (n, next) = step(fs, |fs| {
+                let (n, next) = look(fs, snapshot, |fs| {
                     let mut from = oid(ns, cursor);
                     let (mut n, mut used) = (0, 0usize);
                     while let Some(id) = fs.next_object(from)? {

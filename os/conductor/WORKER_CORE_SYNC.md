@@ -6531,3 +6531,16 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
   Objects, snapshots and locks are the same on all three volumes. **No fault found**; no engine change.
 - `hsp-sync` keeps the roots it has seen with their times and reports a snapshot of yours that is dated two
   hours or more after one of them and holds an older root. Client only. An honest node never meets it.
+
+## 2026-12-27 (7): from the Conductor: a snapshot is read without restoring it; nothing to change in `storsvc`
+
+- Until now the only way to get one old file back was `RESTORE_SNAPSHOT`: the whole volume rolled back, the
+  owner's right needed. `GET_OBJECT` (field 4) and `LIST_OBJECTS` (field 2) now take a snapshot number and
+  answer what that snapshot holds. `hsp-sync pull-snapshot --number N --to NEWDIR` uses it.
+- **For you:** nothing to call. The core does it inside the same engine steps (`Fs::read_snapshot`, read
+  only: the working tree and held changes are put back before the step ends, also when it waits). No new
+  static memory, no new stored field, no format change. An older core answers `BAD_MESSAGE` to the field.
+- Rights: the read right, as for any read. It is in `security-validation.md` that a deleted file stays
+  readable to the namespace's members while a snapshot holds it.
+- Tested through the event loop with your cache size, with the map and the ledger, and with changes held,
+  beside the node's thirty snapshots. Not on a device.

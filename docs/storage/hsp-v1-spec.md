@@ -286,13 +286,13 @@ detail is a generation or an index, never a secret.
 
 | Type | Command | Payload | Result |
 |---|---|---|---|
-| 0x10 | `LIST_OBJECTS` | 0 cursor, 1 limit (at most 8) | 0 `[[id, generation, chunks, manifest]…]`, 1 next cursor or null, 2 root generation |
+| 0x10 | `LIST_OBJECTS` | 0 cursor, 1 limit (at most 8), 2 snapshot number (optional: the namespace as that snapshot holds it) | 0 `[[id, generation, chunks, manifest]…]`, 1 next cursor or null, 2 root generation |
 | 0x20 | `BEGIN_PUT` | 0 object, 1 chunks, 2 base generation | 0 transfer, 1 token (16 bytes) |
 | 0x21 | `PUT_CHUNK` | 0 transfer, 1 token, 2 index; the chunk as bulk data. In parts: also 3 the chunk's length in blocks, 4 the block this part starts at | 0 index, 1 SHA-256 (the chunk is staged), or 0 index, 2 the block the next part starts at |
 | 0x22 | `COMMIT_OBJECT` | 0 transfer, 1 token, 2 chunk hashes, 3 manifest, 4 object, 5 base generation | 0 object, 1 generation, 2 state (1: primary), 3 root generation |
 | 0x23 | `RESUME_TRANSFER` | 0 transfer, 1 token | 0 missing ranges `[[from, to)…]` (at most 128), 1 more |
 | 0x24 | `ABORT_TRANSFER` | 0 transfer, 1 token | (empty) |
-| 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional). A part: also 2 the block it starts at, 3 blocks at most (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data. A part: also 3 the chunk's length in blocks, 4 the block the part starts at, and the part as bulk data |
+| 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional). A part: also 2 the block it starts at, 3 blocks at most (optional). 4 snapshot number (optional: the object as that snapshot holds it) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data. A part: also 3 the chunk's length in blocks, 4 the block the part starts at, and the part as bulk data |
 | 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
 | 0x32 | `VERIFY_OBJECT` | 0 object, 1 first chunk (default 0) | 0 generation, 1 next chunk or null (done), 2 damaged chunk or null |
 | 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent); of the envelope's namespace: 4 blocks live, 5 blocks only snapshots hold (both absent when the volume is not counted), 6 limit in blocks (0: none); the node's own snapshots, absent when it takes none: 7 period in seconds, 8 kept, 9 locked for (seconds), 10 when the owner set it and 11 how many times (both absent if the owner set none), 12 = 1 when the last period went without a snapshot |
@@ -372,6 +372,11 @@ detail is a generation or an index, never a secret.
     stand in the schedule's way; devices use 0 to 31.
   - A scheduled snapshot's label is `hp-schd2` and the time it was taken (`hp-sched` and the day number
     before 2026-12-27, still read). It is not encrypted: the node wrote it.
+  - **A snapshot is read without restoring it** (2026-12-27): `GET_OBJECT` and `LIST_OBJECTS` take a
+    snapshot number and answer what that snapshot holds, an older version or an object since deleted. The
+    read right is enough, as for any read, and the namespace of the envelope bounds it as always. Nothing on
+    the volume changes. `NOT_FOUND` if there is no such snapshot, or the object is not in it. What only a
+    snapshot holds goes with the snapshot.
   - **The owner may set another schedule** (`SET_SCHEDULE`, 2026-12-27): a period of 6 hours to 7 days, 2 to
     31 kept, each locked for at least the period and 7 days and at most 30 days. It cannot be turned off.
     It is a record on the volume, read at the node's start, and goes before the service's schedule.

@@ -1002,6 +1002,27 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(Some(SnapshotInfo { number: rd64(b, 8), generation: rd64(b, 16), lock_until: rd64(b, 24), label_len: rd32(b, 64) as usize }))
     }
 
+    /// Read from snapshot `number` as it was taken: `f` sees the snapshot's objects where the current ones are
+    /// ([`Fs::object`], [`Fs::read_manifest`], [`Fs::chunk`], [`Fs::next_object`]), and the current state is
+    /// back when this returns, whatever `f` answered. [`FsError::Missing`] if there is no such snapshot.
+    ///
+    /// **`f` must only read.** Nothing it reads is changed by this, and changes held for the working tree are
+    /// out of sight while it runs. A chunk's blocks ([`Fs::read_chunk_blocks`]) need no snapshot: they stay
+    /// where they are for as long as the snapshot exists.
+    pub fn read_snapshot<R>(&mut self, number: u64, f: impl FnOnce(&mut Self) -> Result<R, FsError>) -> Result<R, FsError> {
+        if number >= MAX_SNAPSHOTS {
+            return Err(FsError::Key);
+        }
+        let top = self.snapshot_top(number)?.ok_or(FsError::Missing)?;
+        let (work, nheld, ngroups, dirty) = (self.work, self.nheld, self.ngroups, self.dirty);
+        (self.work, self.nheld, self.ngroups) = (top, 0, 0);
+        let r = f(self);
+        // A writer would have moved the tree: its result is not given out, and nothing of it is kept.
+        let read_only = self.work == top && self.nheld == 0;
+        (self.work, self.nheld, self.ngroups, self.dirty) = (work, nheld, ngroups, dirty);
+        if read_only { r } else { Err(FsError::Key) }
+    }
+
     /// Make the objects of snapshot `number` the current state; the set of snapshots does not change, and no
     /// staged chunk is left (a snapshot holds none). Part of the next commit.
     pub fn restore_snapshot(&mut self, number: u64) -> Result<(), FsError> {

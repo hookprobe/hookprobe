@@ -2065,3 +2065,91 @@ fn half_a_year_of_the_schedule_on_an_idle_volume_takes_no_more_space() {
         assert!(after < 400, "{name}: {after}");
     }
 }
+
+/// An object read as a snapshot holds it: an older version, one since deleted, a listing of that time; nothing
+/// is restored. With the node's thirty snapshots beside the device's.
+fn from_a_snapshot(n: &mut dyn Node) -> Vec<Ans> {
+    const D: u64 = 86_400;
+    let me = dev(1);
+    let day0 = 20_000 * D;
+    AT.with(|a| a.set(day0));
+    let mut log = vec![];
+    assert_eq!(upload(n, &me, 1, 1, 0, &[chunk(3, 10), chunk(2, 11)], b"first").error, 0);
+    assert_eq!(upload(n, &me, 1, 2, 0, &[chunk(2, 20)], b"second").error, 0);
+    assert_eq!(upload(n, &me, 2, 7, 0, &[chunk(1, 70)], b"other namespace").error, 0);
+    let (c, _) = n.call(&me, day0, &req(msg::CREATE_SNAPSHOT, 1, 1, &[(0, V::U(3)), (1, V::U(0)), (2, V::B(b"x".to_vec()))]), &[]);
+    assert_eq!(c.error, 0, "{c:?}");
+    // Since the snapshot: object 1 replaced, object 2 deleted, object 9 new.
+    assert_eq!(upload(n, &me, 1, 1, 1, &[chunk(4, 99)], b"newer").error, 0);
+    let (x, _) = n.call(&me, day0, &req(msg::DELETE_OBJECT, 2, 1, &[(0, V::U(2)), (1, V::U(1))]), &[]);
+    assert_eq!(x.error, 0, "{x:?}");
+    assert_eq!(upload(n, &me, 1, 9, 0, &[chunk(1, 90)], b"ninth").error, 0);
+    n.schedule(Some(Schedule::DEFAULT));
+    for day in 0..31 {
+        n.tick(day0 + day * D);
+    }
+    let now = day0 + 30 * D + 60;
+
+    // Now: the new version, and object 2 is gone.
+    let (g, _) = n.call(&me, now, &req(msg::GET_OBJECT, 10, 1, &[(0, V::U(1))]), &[]);
+    assert_eq!((g.error, g.u(0), g.u(1), g.b(2)), (0, 2, 1, b"newer".to_vec()), "{g:?}");
+    assert_eq!(n.call(&me, now, &req(msg::GET_OBJECT, 11, 1, &[(0, V::U(2))]), &[]).0.error, code::NOT_FOUND);
+    // In the snapshot: the first version, with its two chunks whole and in parts, and object 2 as it was.
+    let (g, _) = n.call(&me, now, &req(msg::GET_OBJECT, 12, 1, &[(0, V::U(1)), (4, V::U(3))]), &[]);
+    assert_eq!((g.error, g.u(0), g.u(1), g.b(2)), (0, 1, 2, b"first".to_vec()), "{g:?}");
+    log.push(g);
+    for (i, want) in [chunk(3, 10), chunk(2, 11)].iter().enumerate() {
+        let (a, d) = n.call(&me, now, &req(msg::GET_OBJECT, 13 + i as u64, 1, &[(0, V::U(1)), (1, V::U(i as u64)), (4, V::U(3))]), &[]);
+        assert_eq!((a.error, &d), (0, want), "chunk {i}: {a:?}");
+        assert_eq!(a.b(2), sha(want).to_vec());
+        log.push(a);
+    }
+    let (a, d) = n.call(&me, now, &req(msg::GET_OBJECT, 16, 1, &[(0, V::U(1)), (1, V::U(0)), (2, V::U(1)), (3, V::U(2)), (4, V::U(3))]), &[]);
+    assert_eq!((a.error, d.as_slice()), (0, &chunk(3, 10)[BLOCK..3 * BLOCK]), "{a:?}");
+    let (g, d) = n.call(&me, now, &req(msg::GET_OBJECT, 17, 1, &[(0, V::U(2)), (1, V::U(0)), (4, V::U(3))]), &[]);
+    assert_eq!((g.error, d), (0, chunk(2, 20)), "{g:?}");
+    // What came after the snapshot is not in it.
+    assert_eq!(n.call(&me, now, &req(msg::GET_OBJECT, 18, 1, &[(0, V::U(9)), (4, V::U(3))]), &[]).0.error, code::NOT_FOUND);
+    // The listing of that time, and the one of now.
+    let (l, _) = n.call(&me, now, &req(msg::LIST_OBJECTS, 19, 1, &[(2, V::U(3))]), &[]);
+    assert!(l.error == 0 && l.raw(0).starts_with("[[1,1,2,") && l.raw(0).contains("],[2,1,1,") && !l.raw(0).contains("[9,"), "{l:?}");
+    assert_eq!(l.raw(1), "null", "namespace 2's object is not listed");
+    let (l2, _) = n.call(&me, now, &req(msg::LIST_OBJECTS, 20, 1, &[]), &[]);
+    assert!(l2.raw(0).starts_with("[[1,2,1,") && l2.raw(0).contains("],[9,1,1,") && !l2.raw(0).contains("[2,"), "{l2:?}");
+    log.extend([l, l2]);
+    // Namespace 2 reads its own object from the snapshot, and not namespace 1's object 1.
+    let (o, d) = n.call(&me, now, &req(msg::GET_OBJECT, 21, 2, &[(0, V::U(7)), (1, V::U(0)), (4, V::U(3))]), &[]);
+    assert_eq!((o.error, d), (0, chunk(1, 70)));
+    assert_eq!(n.call(&me, now, &req(msg::GET_OBJECT, 22, 2, &[(0, V::U(1)), (4, V::U(3))]), &[]).0.error, code::NOT_FOUND);
+    // One of the node's own snapshots reads the same way: the last day's holds the state of now.
+    let newest = SCHEDULED + (20_030 % 32);
+    let (g, _) = n.call(&me, now, &req(msg::GET_OBJECT, 23, 1, &[(0, V::U(9)), (4, V::U(newest))]), &[]);
+    assert_eq!((g.error, g.b(2)), (0, b"ninth".to_vec()), "{g:?}");
+    // No such snapshot, no such number, and a device that may not read.
+    assert_eq!(n.call(&me, now, &req(msg::GET_OBJECT, 24, 1, &[(0, V::U(1)), (4, V::U(5))]), &[]).0.error, code::NOT_FOUND);
+    assert_eq!(n.call(&me, now, &req(msg::LIST_OBJECTS, 25, 1, &[(2, V::U(5))]), &[]).0.error, code::NOT_FOUND);
+    assert_eq!(n.call(&me, now, &req(msg::GET_OBJECT, 26, 1, &[(0, V::U(1)), (4, V::U(64))]), &[]).0.error, code::BAD_MESSAGE);
+    assert_eq!(n.call(&me, now, &req(msg::LIST_OBJECTS, 27, 1, &[(2, V::U(64))]), &[]).0.error, code::BAD_MESSAGE);
+    let blind = Who { device: 4, rights: Rights { write: true, ..Rights::default() }, volume: Volume::default() };
+    assert_eq!(n.call(&blind, now, &req(msg::GET_OBJECT, 28, 1, &[(0, V::U(1)), (4, V::U(3))]), &[]).0.error, code::DENIED);
+    // Nothing was restored or changed by any of it: the state of now is as before, and a write goes on.
+    let (g, _) = n.call(&me, now, &req(msg::GET_OBJECT, 29, 1, &[(0, V::U(1))]), &[]);
+    assert_eq!((g.error, g.u(0), g.b(2)), (0, 2, b"newer".to_vec()));
+    AT.with(|a| a.set(now));
+    assert_eq!(upload(n, &me, 1, 30, 0, &[chunk(1, 30)], b"after").error, 0);
+    // Once the snapshot is gone, so is what only it held.
+    let (d, _) = n.call(&me, now, &req(msg::DELETE_SNAPSHOT, 31, 1, &[(0, V::U(3))]), &[]);
+    assert_eq!(d.error, 0, "{d:?}");
+    assert_eq!(n.call(&me, now, &req(msg::GET_OBJECT, 32, 1, &[(0, V::U(2)), (4, V::U(3))]), &[]).0.error, code::NOT_FOUND);
+    AT.with(|a| a.set(0));
+    log
+}
+
+#[test]
+fn an_object_is_read_as_a_snapshot_holds_it_and_nothing_is_restored() {
+    let a = from_a_snapshot(&mut direct());
+    let b = from_a_snapshot(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+    let c = from_a_snapshot(&mut looped_with_a_map());
+    assert_eq!(a, c, "and with the allocation map and the ledger");
+}
