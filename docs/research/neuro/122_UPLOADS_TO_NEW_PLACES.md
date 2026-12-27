@@ -57,3 +57,18 @@ would say what happened ("The camera sent 12 MB to a place it had never used"), 
 
 **What it could not see, whatever the result:** a theft over a service the device already uses; one that starts in the learning
 days; one that is slower than X in 24 hours. The kernel's memory of destinations is lost at a restart.
+
+## 6. Development result and the numbers for the test
+
+Read on 2026-12-27, 19:36 UTC, with the tool at `0ef38033d` (SHA-256 `e6e2b1f4...`). 27 devices, 980 device-days after learning.
+
+| Destination by | Met after learning | 1 MB or more | 5 MB | 10 MB | 20 MB | 50 MB |
+|---|---|---|---|---|---|---|
+| address | 2,483 | 30 | 8 | 7 | 1 | 0 |
+| /24 network | 2,034 | 26 | 10 | 7 | 1 | 0 |
+| **name** | **92** | **7** | 3 | 3 | 2 | 0 |
+
+- By address and by network the bar per device is broken by the Canary camera at every X up to 20 MB: its cloud service changes
+  addresses all the time. It has very few days, so its rate says little beyond that.
+- By name both bars are met at every X. At 1 MB: 0.0071 alerts per device-day, worst device 0.100 (Ring door bell).
+- **By the rule of §4 the pair for the test is: `name`, 1 MB.** Committed here before the set-aside part is read.
