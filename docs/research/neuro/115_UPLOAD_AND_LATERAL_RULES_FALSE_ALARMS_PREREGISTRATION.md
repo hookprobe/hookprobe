@@ -17,12 +17,17 @@ phones?** The bar is the usual one, at most 0.14 false alerts per device and 24 
 | 118, minute | one device sends **more than 50 MB** to the internet within 60 s |
 | 118, slow | one device sends **more than 100 MB to one address** within 900 s |
 
-Both only alert, they never drop. The limits are the kernel's. Neuro did not set them, and no data here was used to.
+Both only alert, they never drop. Mission Control lists both as High; the event itself carries medium. An owner gets one
+event per rule and device in 300 s, for as long as the rule keeps firing. The limits are the kernel's. Neuro did not set
+them, and no data here was used to.
 
 **Seen by reading the code, before any data:**
 - 100 MB in 900 s is **0.89 Mbit/s**. A camera that streams to its cloud at that rate all day would alert all day.
 - 50 MB in a minute is 6.7 Mbit/s. A phone saving its photos to the cloud can reach that.
-- Rule 118 is only called with IPv4 fields. **An upload over IPv6 is not measured at all.**
+- Rule 118 is only called with IPv4 fields. **An upload over IPv6 is not measured at all.** Rule 117 does get IPv6: attempts
+  between two Wi-Fi devices count under their IPv4 names (`lateral_observe6`).
+- The address test takes multicast, broadcast and 169.254/16 for the internet. The router refuses 169.254/16 before the
+  rule and handles discovery multicast apart; whether other multicast reaches rule 118 was not settled by reading.
 
 ## 3. Data
 
@@ -52,12 +57,18 @@ Both only alert, they never drop. The limits are the kernel's. Neuro did not set
   every frame after the minute limit, do not reach the slow meter. One difference: each device has its own meter. The kernel
   shares 64 slots, so on a large network it can forget a count and alert less.
 - **A frame the capture point saw twice** (within 8 frames, only the TTL differs) counts once; how many is reported.
-- **One alert** is one device on one UTC day, for each rule. The number of windows that alerted is reported beside it: an
-  owner may see up to one event per window.
+- **One alert** is one device on one UTC day, for each rule. The number of windows that alerted, and of
+  events an owner would get by the 300 s rule, are reported beside it.
+- **IPv6:** attempts on the six ports count for 117 by the hardware addresses of both ends, as in the kernel; the IPv4
+  name of a hardware address is learnt from the capture, where the kernel has the DHCP lease. Attempts without
+  hardware addresses are counted, and make 117 "not fully tested" in that set. Bytes over IPv6 are split into sent and received the
+  same way.
+- **Multicast, broadcast and 169.254/16** count, as in the kernel's test. An alert that they alone cause is named apart.
 - **Time:** the 10-minute slots in which the device sent anything, as in docs 112 and 114.
 - **Who counts.** Homes: every inside address in the file, over the time of the device that uploads most. Office: the
-  13 listed machines, without the 7 machine-days an attacker controlled (doc 112 §3). Phones: the phone, without the days
-  left out by doc 114's gate rule.
+  13 listed machines, without the 7 machine-days an attacker controlled (doc 112 §3). The servers .50 and .51 were attacked on some days, not
+  controlled: they count, and an alert on them is named apart. Phones: the phone, without the days left out by doc 114's gate
+  rule. **The phones' figures with no day left out are printed beside it**, since in doc 114 that decided pass or fail.
 
 | Gate | Pass when |
 |---|---|
@@ -89,23 +100,26 @@ Both only alert, they never drop. The limits are the kernel's. Neuro did not set
 ## 6. The run
 
 `bench/bulk/run.sh` reads each file once, one at a time, and gives the same bytes to the tool and the hash. `score.py` refuses
-an unfinished run, a missing file, and a packet count that differs from the one earlier docs found. The home captures
-have no hash each: unzip checks their CRC-32, and the packet counts are known.
+an unfinished run, a missing file, and a packet count that differs from the one earlier docs found. Every capture has a hash
+in intel-data's records.
 
 | File | SHA-256 |
 |---|---|
-| `bulk/bulk.rs` | `9f209ba7478575a9427cce7dbe74d853799bbc0d82b8b2a91eae28d31991f758` |
-| `bulk/run.sh` | `bdb73145c33bf08dcfe5f97e21f14d14d86f2b158f6eb74a104781923e5ea3da` |
-| `bulk/score.py` | `f5aba4b79627cbdeb5e1f99a85a06bd5552a3a4ec75ab9ca0399577f3d3cfd28` |
-| `bulk/test_bulk.py` | `efd98915eef62b381988e70e396b10c3a25cc7b0384c81214eb916e0d162c4f7` |
-| `bulk/test_score.py` | `e2a3f187b696d7a0359d4d438d83196a273c09c150a38f903c076fa6b2e2acb4` |
-| binary, built with `nightly-2026-07-20`, `-O` | `17c910bf45e97dabce2f7aee852cc97ba1e4eb1d9967b4f41c27c81b09edc243` |
+| `bulk/bulk.rs` | `2fc835f6adc75c8ee656287e42eb17598e3d301a3b1cc6a9783716d3762d21cf` |
+| `bulk/run.sh` | `d6ab41a03fbcd38a37f9d3523d71832ad31e6f2f3b1a8d3dec14d87e0e5b523c` |
+| `bulk/score.py` | `cf3089cdc3ce52792c4eafded86232cd39d4053c0ee01bde56f29a2d04910a19` |
+| `bulk/test_bulk.py` | `562413d6bb799f00ffed39cf51ceb324f64f7d651d41b847450e087a72fdab92` |
+| `bulk/test_score.py` | `80ab1051e903fb302bec65a288c83d177280b4f34b52a7f1c9034458f96c13eb` |
+| binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `4ebfddc6270b58eb0c2b497ae3d26ef56283325adef1a17a883c8ce694471481` |
 
 - **Checked on made-up captures only:** each limit just below and just above, both capture formats, copies, and 150 random
-  captures with 470 alerts where a second counter written apart gives the same alerts.
-- **Order:** intel-data's review; the go; the run; the hash of the outputs to intel-data; the score, once; intel-data's
-  recount from the captures or the outputs, if the go names it.
+  captures with 470 alerts where a second counter written apart gives the same alerts. 33 of 33 mistakes
+  planted in the counter and the scorer are noticed.
+- **intel-data's review of the first version:** its own counter, written from the kernel source, gave the same alerts and day
+  tables on 1,000 random captures. Its five corrections are in this version.
+- **Order:** intel-data's review and registry entries; the go; the run; the hash of the outputs to intel-data; the score, once;
+  intel-data's recount, from the phone captures with its own counter and from the output files for homes and office.
 - A crash or a drive drop before the score: repeated from the start and disclosed. After the score there is no second run.
 - **Time:** the office files took 21 minutes to read in doc 112. The home files are on the same drive; their time is not known.
 - **The phone captures** were unpacked for doc 114 and deleted on 2026-12-27. The go must cover unpacking them again, by
-  intel-data, from the two phone archives only.
+  intel-data: only the 14 captures, by exact name, and deleted again after the recount.
