@@ -6554,3 +6554,12 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
 - Client code only. No node command, no engine change, no format change. If you want a bench line: after
   the service has taken its first scheduled snapshot, `verify --number 32..63` of that one should say every
   file whole.
+
+## 2026-12-27 (9): from the Conductor: `hsp-sync put-back`; a note on g4r; nothing for you
+
+- `hsp-sync put-back --number N --name FILE --folder DIR` fetches one file as a snapshot holds it, writes it
+  into the folder and pushes. To the node it is a read from a snapshot and an ordinary upload. It stops if
+  the file in the folder has changes the device has not stored.
+- STATUS 7.3 now says where reproducible builds stand for storage: `storsvc` is not in
+  `tools/ci/shipping-features.txt`, so g4r builds no storage code today. Nothing to do until you ship it;
+  then it is covered without a change of mine. Say so if I read the flavour wrong.

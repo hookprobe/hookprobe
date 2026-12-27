@@ -1720,6 +1720,77 @@ pub fn pull_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, to
     from_snapshot(shell, cfg, number, only, None, Some(to))
 }
 
+/// What [`put_back`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PutBack {
+    /// The file as the snapshot holds it: name, object, generation, bytes.
+    pub from: (String, u32, u64, u64),
+    /// The folder already held those bytes: nothing was written or stored.
+    pub same: bool,
+    /// What the push after it did (empty when `same`).
+    pub pushed: Pushed,
+}
+
+/// Put the file `name` back as snapshot `number` holds it: fetch it, write it into `folder` in place of the
+/// file there (or where it was, if it was deleted), and `push`. The node then holds the old bytes as the
+/// file's newest version; every other file stays as it is, on the node and in the folder.
+///
+/// - Not a restore: the volume is not rolled back, the owner's right is not needed, and other devices take
+///   the file at their next `pull` as any new version.
+/// - **A file in the folder with changes this device has not stored is not written over**: the command
+///   stops and says so. A file the device last stored or fetched with the same bytes is replaced; the node
+///   holds that version until the push, and a later snapshot holds it only if one was taken meanwhile.
+/// - The push is the ordinary one: it stores every other changed file of the folder too, and holds back as
+///   it always does.
+/// - The old bytes are sealed again, under the newest key: a device that joined after the snapshot reads the
+///   file from then on.
+pub fn put_back(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, name: &str, folder: &Path, entropy: &mut dyn EntropySource) -> Result<PutBack, String> {
+    if !name_ok(name) {
+        return Err(format!("{name} is not a name this shell stores"));
+    }
+    if !folder.is_dir() {
+        return Err(format!("{} is not a folder", folder.display()));
+    }
+    let path = target(folder, name)?;
+    // What the folder holds now, before anything is fetched.
+    let here = match std::fs::symlink_metadata(&path) {
+        Ok(_) => Some(digest(&path).map_err(|e| format!("{}: {e}", path.display()))?.0),
+        Err(_) => None,
+    };
+    if let Some(sha) = here {
+        let known = [open_table(cfg.state, "table")?, open_table(cfg.state, "fetched")?].iter().any(|t| t.get(name).is_some_and(|r| r.sha == sha));
+        if !known {
+            return Err(format!("{} has changes this device has not stored: `push` first, or move the file away. Nothing was fetched", path.display()));
+        }
+    }
+    // A place of this state's own, emptied first: what an earlier run left there is not a file of the folder.
+    let side = cfg.state.join("putback");
+    let _ = std::fs::remove_dir_all(&side);
+    let got = pull_snapshot(shell, cfg, number, &side, Some(name));
+    let done = (|| {
+        let got = got?;
+        if let Some((_, why)) = got.refused.first() {
+            return Err(format!("{name} in snapshot {number}: {why}"));
+        }
+        let from = got.files.into_iter().next().ok_or("nothing was fetched")?;
+        let fetched = target(&side, name)?;
+        let sha = digest(&fetched).map_err(|e| format!("{}: {e}", fetched.display()))?.0;
+        if here == Some(sha) {
+            return Ok(PutBack { from, same: true, pushed: Pushed::default() });
+        }
+        // Beside the file first, then in its place in one step: a run that ends here leaves the file whole.
+        let beside = path.with_file_name(PARTIAL);
+        std::fs::copy(&fetched, &beside).and_then(|_| std::fs::File::open(&beside)?.sync_all()).and_then(|()| std::fs::rename(&beside, &path)).map_err(|e| {
+            let _ = std::fs::remove_file(&beside);
+            format!("{}: {e}", path.display())
+        })?;
+        let pushed = push(shell, cfg, folder, entropy)?;
+        Ok(PutBack { from, same: false, pushed })
+    })();
+    let _ = std::fs::remove_dir_all(&side);
+    done
+}
+
 /// Read the files snapshot `number` holds and check each as [`verify`] does, writing nothing: every chunk
 /// opens as the chunk it was stored as, and the file is as long as its record says. With `only`, the one
 /// file of that name. With `sample`, that many files drawn at random.
