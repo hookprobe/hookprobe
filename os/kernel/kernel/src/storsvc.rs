@@ -2081,7 +2081,7 @@ pub fn hsp_selftest() -> bool {
         }
         for o in out.iter_mut().take(n as usize) {
             let (Some(Item::Array(4)), Some(Item::Uint(num)), Some(Item::Uint(_)), Some(Item::Uint(lock)), Some(Item::Bytes(l))) = (r.next_item(), r.next_item(), r.next_item(), r.next_item(), r.next_item()) else { return (u64::MAX, out) };
-            *o = (num, lock, l.len() == 16 && l[..8] == *b"hp-sched");
+            *o = (num, lock, l.len() == 16 && l[..8] == *b"hp-schd2");
         }
         (n, out)
     };
@@ -3548,4 +3548,201 @@ pub fn cm5_live_render(w: &mut crate::mcstate::JsonBuf) {
 #[cfg(all(feature = "cm5", feature = "htpstorcm5"))]
 pub fn cm5_live_open() -> bool {
     cm5live::live().is_some_and(|l| l.open)
+}
+
+/// `[P-stor-quota]` — the namespace quota in force in the service (storage track #2972): el0-stor gives the engine
+/// the memory for its count at every mount (`Fs::keep_use`), so a limit the owner sets with `SET_QUOTA` refuses
+/// an upload over it, and `GET_STORAGE_STATUS` answers what the namespace holds (keys 4 to 6). Through the bench
+/// datagrams and the TEST identity, as `[P-stor-hsp]`. QEMU only: not in `cm5_gates`.
+#[cfg_attr(feature = "cm5", allow(dead_code))]
+pub fn quota_selftest() -> bool {
+    use hsp_wire::{Item, Writer};
+    const NS: u64 = 1;
+    const CHUNK: usize = 4 * BLOCK;
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
+    const NOW: u64 = 15_000_000;
+    host().budget_us = BUDGET_US;
+    // no synced wall time: the node takes no snapshot of its own in this row, so nothing is held (put back at the end)
+    let wall0 = host().wall;
+    set_wall(0, NOW, false);
+    let _ = engine_ask(&mut vol, b"P", NOW);
+    let fmt = engine_ask(&mut vol, b"f", NOW);
+    // (status, [counted, the test device is the owner, the core's recount wait])
+    let u0 = engine_ask(&mut vol, b"u", NOW);
+    let mounted = fmt.1 == 0 && u0.0 == b'u' && u0.1 == 0 && u0.2[0] == 1 && u0.2[1] == 0 && u0.2[2] == 0;
+    // one control message, as in `hsp_selftest`: (the service's status, the core's answer, its length)
+    let request = core::cell::Cell::new(0u64);
+    let call = |vol: &mut RamVol, kind: u64, data_len: u32, fields: &mut dyn FnMut(&mut Writer<'_>)| -> (u32, [u8; PKT_MAX], usize) {
+        request.set(request.get() + 1);
+        let mut m = [0u8; PKT_MAX];
+        m[0] = b'H';
+        m[1..5].copy_from_slice(&data_len.to_le_bytes());
+        let n = {
+            let mut w = Writer::new(&mut m[5..]);
+            w.map(5);
+            for (k, v) in [(0, 1), (1, kind), (2, request.get()), (3, NS)] {
+                w.uint(k);
+                w.uint(v);
+            }
+            w.uint(5);
+            fields(&mut w);
+            w.finish().map_or(0, |b| b.len())
+        };
+        let mut a = [0u8; PKT_MAX];
+        let got = raw_ask(vol, &m[..5 + n], NOW, &mut a);
+        if got < 9 || a[0] != b'H' {
+            return (u32::MAX, a, 0);
+        }
+        let mut r = [0u8; PKT_MAX];
+        r[..got - 9].copy_from_slice(&a[9..got]);
+        (u32::from_le_bytes([a[1], a[2], a[3], a[4]]), r, got - 9)
+    };
+    let uint = |a: &(u32, [u8; PKT_MAX], usize), top: u64, key: u64| match field(&a.1[..a.2], top, key) {
+        Some(Item::Uint(v)) => Some(v),
+        _ => None,
+    };
+    // answered whole and without an error
+    let fine = |a: &(u32, [u8; PKT_MAX], usize)| a.0 == 0 && a.2 > 0 && field(&a.1[..a.2], 7, 0).is_none();
+    // GET_STORAGE_STATUS: (total, used, live, held, limit), each only if the answer names it
+    let status = |vol: &mut RamVol| {
+        let s = call(vol, 0x40, 0, &mut |w| w.map(0));
+        (fine(&s), uint(&s, 5, 1), uint(&s, 5, 2), uint(&s, 5, 4), uint(&s, 5, 5), uint(&s, 5, 6))
+    };
+    let set_quota = |vol: &mut RamVol, blocks: u64| {
+        call(vol, 0x41, 0, &mut |w| {
+            w.map(1);
+            w.uint(0);
+            w.uint(blocks);
+        })
+    };
+    // ---- a new volume is counted: the namespace holds nothing and has no limit ----
+    let s0 = status(&mut vol);
+    let empty = s0.0 && s0.1 == Some(VOL_BLOCKS as u64) && s0.2.is_some_and(|u| u > 0) && s0.3 == Some(0) && s0.4 == Some(0) && s0.5 == Some(0);
+    // ---- the limit is the owner's to set ----
+    let no = set_quota(&mut vol, 8);
+    let s1 = status(&mut vol);
+    let owner_only = no.0 == 0 && uint(&no, 7, 0) == Some(5) && s1.5 == Some(0);
+    let own = engine_ask(&mut vol, b"u\x01", NOW);
+    let q8 = set_quota(&mut vol, 8);
+    let s2 = status(&mut vol);
+    let set = own.1 == 0 && own.2[1] == 1 && fine(&q8) && uint(&q8, 5, 1) == Some(8) && uint(&q8, 5, 0).is_some_and(|g| g > 0) && s2.5 == Some(8);
+    // ---- one object of one 4-block chunk, under the limit: taken, and counted ----
+    // The bulk buffer keeps the chunk's bytes for every PUT_CHUNK of this row (no other command writes it).
+    let mut filled = true;
+    for off in (0..CHUNK).step_by(1024) {
+        let mut m = [0u8; 5 + 1024];
+        m[0] = b'B';
+        m[1..5].copy_from_slice(&(off as u32).to_le_bytes());
+        for (k, b) in m[5..].iter_mut().enumerate() {
+            *b = ((off + k) as u8).wrapping_mul(29) ^ ((off + k) >> 8) as u8;
+        }
+        let mut a = [0u8; PKT_MAX];
+        let got = raw_ask(&mut vol, &m, NOW, &mut a);
+        filled &= got == 13 && a[0] == b'B' && a[1..5] == [0; 4] && a[5..13] == ((off + 1024) as u64).to_le_bytes();
+    }
+    // BEGIN_PUT of `object` -> (transfer, token, its length)
+    let begin = |vol: &mut RamVol, object: u64| {
+        let b = call(vol, 0x20, 0, &mut |w| {
+            w.map(3);
+            for (k, v) in [(0, object), (1, 1), (2, 0)] {
+                w.uint(k);
+                w.uint(v);
+            }
+        });
+        let mut token = [0u8; 64];
+        let tlen = match field(&b.1[..b.2], 5, 1) {
+            Some(Item::Bytes(t)) if t.len() <= 64 => {
+                token[..t.len()].copy_from_slice(t);
+                t.len()
+            }
+            _ => 0,
+        };
+        (if fine(&b) && tlen > 0 { uint(&b, 5, 0) } else { None }, token, tlen)
+    };
+    let put_chunk = |vol: &mut RamVol, t: &(Option<u64>, [u8; 64], usize)| {
+        call(vol, 0x21, CHUNK as u32, &mut |w| {
+            w.map(3);
+            w.uint(0);
+            w.uint(t.0.unwrap_or(u64::MAX));
+            w.uint(1);
+            w.bytes(&t.1[..t.2]);
+            w.uint(2);
+            w.uint(0);
+        })
+    };
+    let hash_of = |p: &(u32, [u8; PKT_MAX], usize)| -> [u8; 32] {
+        let mut o = [0u8; 32];
+        if let Some(Item::Bytes(b)) = field(&p.1[..p.2], 5, 1) {
+            if b.len() == 32 {
+                o.copy_from_slice(b);
+            }
+        }
+        o
+    };
+    let commit = |vol: &mut RamVol, t: &(Option<u64>, [u8; 64], usize), hash: &[u8; 32], object: u64| {
+        call(vol, 0x22, 0, &mut |w| {
+            w.map(6);
+            w.uint(0);
+            w.uint(t.0.unwrap_or(u64::MAX));
+            w.uint(1);
+            w.bytes(&t.1[..t.2]);
+            w.uint(2);
+            w.array(1);
+            w.bytes(hash);
+            w.uint(3);
+            w.bytes(b"quota gate");
+            w.uint(4);
+            w.uint(object);
+            w.uint(5);
+            w.uint(0);
+        })
+    };
+    let t1 = begin(&mut vol, 21);
+    let p1 = put_chunk(&mut vol, &t1);
+    let h1 = hash_of(&p1);
+    let c1 = commit(&mut vol, &t1, &h1, 21);
+    let s3 = status(&mut vol);
+    let live1 = s3.3.unwrap_or(0);
+    // its chunk and at least its record, and no more than the limit it was taken under; no snapshot, nothing held
+    let under = filled && t1.0.is_some() && fine(&p1) && h1 != [0; 32] && fine(&c1) && uint(&c1, 5, 0) == Some(21) && s3.0 && live1 > 4 && live1 <= 8 && s3.4 == Some(0);
+    // ---- a limit two blocks above what the namespace holds: a second 4-block chunk is refused with QUOTA ----
+    let tight = live1 + 2;
+    let q_tight = set_quota(&mut vol, tight);
+    let w0 = engine_ask(&mut vol, b"u", NOW);
+    let t2 = begin(&mut vol, 22);
+    let over = put_chunk(&mut vol, &t2);
+    let w1 = engine_ask(&mut vol, b"u", NOW);
+    let s4 = status(&mut vol);
+    // refused with the limit as the detail; the node walked once to count anew before it refused (the wait is set
+    // from then, 15 minutes); what the namespace holds did not change
+    let refused = fine(&q_tight) && t2.0.is_some() && over.0 == 0 && uint(&over, 7, 0) == Some(21) && uint(&over, 7, 1) == Some(tight) && field(&over.1[..over.2], 5, 0).is_none()
+        && w0.2[2] == 0 && w1.2[2] == NOW / 1000 + 900 && w1.2[0] == 1 && s4.3 == Some(live1) && s4.5 == Some(tight);
+    // ---- the limit raised: the same chunk of the same transfer is taken, and the object committed ----
+    let wide = live1 + 16;
+    let q_wide = set_quota(&mut vol, wide);
+    let p2 = put_chunk(&mut vol, &t2);
+    let h2 = hash_of(&p2);
+    let c2 = commit(&mut vol, &t2, &h2, 22);
+    let s5 = status(&mut vol);
+    let live2 = s5.3.unwrap_or(0);
+    let raised = fine(&q_wide) && fine(&p2) && h2 == h1 && fine(&c2) && uint(&c2, 5, 0) == Some(22) && s5.0 && live2 >= live1 + 4 && live2 <= wide && s5.4 == Some(0) && s5.5 == Some(wide);
+    // ---- the service restarts and opens the volume (the other mount path): the numbers and the limit are the volume's ----
+    let _ = engine_ask(&mut vol, b"P", NOW);
+    let opened = engine_ask(&mut vol, b"a", NOW);
+    let u2 = engine_ask(&mut vol, b"u", NOW);
+    let s6 = status(&mut vol);
+    let no2 = set_quota(&mut vol, 0);
+    let kept = opened.1 == 0 && u2.1 == 0 && u2.2[0] == 1 && u2.2[1] == 0 && s6.0 && s6.3 == Some(live2) && s6.4 == Some(0) && s6.5 == Some(wide) && uint(&no2, 7, 0) == Some(5);
+    host().wall = wall0;
+    let stack = stack_high_water();
+    let stack_ok = stack > 0 && stack <= STACK_SIZE * 3 / 4;
+    let guards = RamVol::mem()[..VOL_BASE * BLOCK].iter().all(|b| *b == GUARD) && RamVol::mem()[(VOL_BASE + VOL_BLOCKS) * BLOCK..].iter().all(|b| *b == GUARD);
+    let pass = mounted && empty && owner_only && set && under && refused && raised && kept && stack_ok && guards;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-quota] {} — the namespace quota in the EL0 service (hpsf Fs::keep_use at every mount, 12 KiB of the service's static memory; TEST identity, bench datagrams): a formatted volume is counted, the test device is not the owner, no recount wait={} | GET_STORAGE_STATUS answers keys 4 to 6 on the new volume: live 0, held 0, no limit ({} blocks, {} used)={} | SET_QUOTA from a device that is not the owner is denied (code 5) and sets nothing={} | made the owner (bench `u`), SET_QUOTA 8 blocks is answered with the limit and its commit, and key 6 says 8={} | an object of one 4-block chunk under the limit is taken and counted (live {} of 8, held 0)={} | limit {}: a second 4-block chunk is refused QUOTA (code 21) with the limit as detail, after one walk that counted anew (recount wait {} s), live unchanged={} | limit {}: the same chunk of the same transfer is taken and committed (live {})={} | after a service restart and open the volume is counted, live and limit are the volume's, the test device is not the owner again={} | the service's stack, deepest since load: {} of {} bytes, at most three quarters={} | guard blocks untouched={}\n",
+        if pass { "PASS" } else { "FAIL" }, mounted, s0.1.unwrap_or(0), s0.2.unwrap_or(0), empty, owner_only, set, live1, under, tight, w1.2[2], refused, wide, live2, raised, kept, stack, STACK_SIZE, stack_ok, guards
+    ));
+    pass
 }
