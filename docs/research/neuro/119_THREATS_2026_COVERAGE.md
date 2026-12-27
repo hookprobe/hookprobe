@@ -1,0 +1,145 @@
+# 119: What attacks homes and small businesses in 2026, and what heqk sees of it (2026-12-27)
+
+- **Request (operator):** find out how home and business users are attacked now, and close the gaps: "if we cannot stop
+  it at least we should be able to see it".
+- **Method:** public reports, read on 2026-12-27; then the kernel's source and our own attack lab (doc 118).
+- **Limits:** the reports are mostly by security vendors. Figures are theirs, not measured by us. No sample, no malicious
+  site and no attack address was touched. "Seen" below means that the code has a rule for it and, where stated, that the
+  rule fired in our lab. Nothing here changes the kernel: §5 lists requests, and each needs the operator's yes.
+
+## 1. Answer
+
+1. Most attacks on people now start with the person: a fake advertisement, a TikTok video, an e-mail with a QR code or a
+   false "fix this" page makes them run the attacker's command or give away the sign-in. A router cannot see that moment.
+   It can see what follows: the download, the call-home, the upload.
+2. Two gaps are clear and small. heqk does not watch the ports botnets use **inside** a home (Android debugging 5555,
+   telnet 23), and it lets through DNS answers that point an outside name at an inside address.
+3. The largest gap is the air. The kernel has no rule for a copied Wi-Fi network, for forced disconnections or for
+   jamming.
+
+## 2. The threats
+
+| Threat | What the reports say | What leaves a trace on the network |
+|---|---|---|
+| Russian military intelligence (APT28) on home routers | Weak TP-Link and MikroTik routers get new DNS settings. Only names related to e-mail and sign-in are answered falsely [1] | DNS goes to an unknown resolver; false addresses for sign-in names |
+| Russian groups against Signal and WhatsApp | No malware: QR codes and messages trick people into linking the attacker's device [2] | nothing: ordinary traffic of the app |
+| Botnets in cheap Android TV boxes (Kimwolf) | Over 2 million devices. The attacker enters through a proxy program already on a device in the home, then reaches others by Android debugging on port 5555. DNS names pointing to inside addresses defeat the proxy's filter [3] | inside contacts on 5555; outside names with inside addresses; many outgoing connections |
+| Mirai family, routers and cameras | Still the most common. Evooo1Bot (since July 2026) adds SSH guessing, a relay and control over port 443 [4] | telnet and SSH guessing; scans; downloads over plain HTTP |
+| SSH on Linux | SSHole, CVE-2026-123158: too long a password opens accounts without one, on systems with musl and no PAM (Alpine, OpenWrt, Buildroot). Fixed in OpenSSH 10.6p2. Password guessing remains the main way in [5] | repeated connections to port 22; one short connection for SSHole, not separable from a normal one |
+| Data thieves on Windows and macOS (ClickFix) | False repair pages, sponsored search results and TikTok videos make people paste a command. The macOS ones zip passwords and files and send them by HTTP POST; some find a new server through a Telegram page [6] | one upload, often small; regular call-homes |
+| Android spyware (ClayRat) | False WhatsApp and TikTok apps from Telegram channels; reads messages, sends itself to all contacts by SMS [7] | call-homes; the SMS part never crosses the router |
+| Adware and browser add-ons | Add-ons that were harmless for years were turned into spyware by an update; 4.3 million installs in one campaign [8] | small regular reports to unknown names, inside encrypted web traffic |
+| E-mail | Microsoft counted 7.3 billion phishing e-mails from July to September 2026, 12.1 million with QR codes, and a campaign that abuses device sign-in codes [9] | a visit to a new or look-alike name |
+| Ransomware in businesses | Data is stolen before it is locked, often with rclone or WinSCP to cloud storage [10] | very large uploads |
+| Wi-Fi inside | AirSnitch: someone who is already on the Wi-Fi gets around client isolation; every router tested had at least one weakness [11] | forged frames; address moving between ports |
+| Wi-Fi from outside | Networks with WPA2 and no protected management frames can be disconnected and their sign-in recorded and guessed offline (aircrack). WPA3 alone resists; the mixed mode can be pushed back to WPA2 [12] | only in the air |
+| Jamming | Used by burglars against wireless cameras [13] | many devices vanish at once |
+| Bluetooth headphones (WhisperPair) | Strangers within about 14 m can take over many models. Needs an update of the headphones [14] | nothing on the network |
+
+## 3. What heqk does about each today
+
+Read from the source on `origin/main`.
+
+| Threat | Today | State |
+|---|---|---|
+| False DNS from another router or resolver | every plain DNS query is decided by Shield; known encrypted resolvers are refused | covered, except unknown encrypted resolvers |
+| Account linking by QR code | none | **cannot be seen** |
+| Spreading inside, SSH / Windows / remote desktop | rule 117, more than 5 devices in 5 minutes | seen when fast |
+| Spreading inside, **Android debugging and telnet** | not in the list (`behavioral.rs`, `LATERAL_PORTS`) | **gap** |
+| Outside name, inside address | answers are checked for blocked names, not for their address (`shield.rs`, `reply_blocked`) | **gap** |
+| SSH and telnet guessing | rule 124: 20 a minute, or 30 in half an hour | seen when not very slow |
+| SSHole | none | cannot be told from a sign-in; the remedy is the update |
+| Program download over plain HTTP | rule requested (doc 110) | waiting |
+| Mirai-like control | rule approved (doc 113) | being built by HomePods |
+| Regular call-home | rule 116, spacing within 15% | irregular ones are missed by design |
+| Upload | rule 118: 50 MB a minute, or 100 MB in 15 minutes; IPv4 only | small thefts and IPv6 are missed |
+| Known bad names, addresses and programs | signed lists, rules 125 and 302 | as good as the lists |
+| Copied network, forced disconnection, jamming | no rule in the kernel; doc 109 plans the first | **gap** |
+| Client isolation | on; IPv6 router and DHCP forgeries have rules 121, 127, 137 to 148 | AirSnitch itself never tested |
+
+## 4. What our attacks showed
+
+Attacks run from Kali Linux (nmap, hydra, nikto, sqlmap, all current) and small scripts of our own, between containers on
+two internal networks without a way out (`tools/neuro-research/lab/attacks118`). The recordings were then replayed through the
+real detection code of the kernel in QEMU (`tools/detbench`). Each attack ran once, so this shows which rules can fire,
+not how often. The web rules (doc 117, v6) read the same recordings on the Mac; heqk itself runs their earlier version 5,
+in a bench build only.
+
+| Attack | Noticed by | Verdict |
+|---|---|---|
+| Port scan, 1,000 ports fast; 200 ports by full connection | 113 (and 301) | seen |
+| Port scan, one port every 12 s, 45 ports | only 2 (it touched telnet) | **missed as a scan** |
+| One port on many outside addresses, fast and slow | 133, 150 | seen |
+| SSH guessing, 200 passwords fast | 124 | seen |
+| SSH guessing, about 21 tries in 9 minutes | none | missed, below rule 124's 30 in half an hour |
+| One password on ten machines | 117 | seen |
+| Spreading by SSH, one machine a second, and one every 55 s | 117 | seen |
+| Spreading by **Android debugging**, ten machines | none | **missed** |
+| Spreading by **telnet**, ten machines | only 2, "telnet access" | not seen as spreading |
+| Android debugging sweep over 98 addresses | only 112, for the address requests | not seen as a sweep |
+| Theft, 120 MB at 4 MB/s | 118 | seen |
+| Theft, 1 MB every 10 s, 50 MB in all | 116, only because of the fixed rhythm | not seen as a theft |
+| Theft, 8 MB once; 8 MB six times (part of that recording was lost) | none | **missed** |
+| Call-home every 20 s; every 10 to 30 s at random | 116 | seen |
+| Data hidden in DNS names | 119, 146, 147 | seen |
+| 300 random DNS names, all answered "no such name" | none | missed |
+| False router address (ARP) | 127, once the true router had been heard | seen |
+| Linux program over plain HTTP | none, rule requested (doc 110) | missed until built |
+| nikto, sqlmap, back door name, WordPress entry points | web rules v6, 4 of 4 | seen by v6 only on the Mac |
+
+The one "normal user" raised one alert (116): it was a script that asked for pages every 12 seconds, which is what a
+call-home looks like. It is not evidence about real users.
+
+**Corrections made on the way.** The first recording of the large theft had lost most of its frames and was discarded; the
+repeat lost none. The false address attack was first counted as missed, because splitting the recording by attacker had
+removed the true router's own answer; with that frame back, rule 127 fires.
+
+**Harmless counts for the two gaps.** On the 27 UNSW development devices (1,047 device-days):
+
+- 741,136 DNS answers with an IPv4 address: **0** pointed to a private, loopback or zero address.
+- Contacts to telnet (23, 2323), Android debugging (5555) and the ports of rule 117: never more than 1 inside peer in 5
+  minutes. The rule needs more than 5.
+
+These are smart-home devices. Computers, phones and media servers were not in this count; some media servers do use outside
+names with inside addresses.
+
+## 5. How to close the gaps
+
+Order by use for the owner and by effort. All are "see and tell", none blocks unless stated.
+
+| # | Change | Why | Harmless evidence | Who |
+|---|---|---|---|---|
+| 1 | Rule 117 also watches 23, 2323 and 5555 | how botnets spread in homes; missed in our lab | 0 in 1,047 device-days | HomePods, with the operator's yes |
+| 2 | Report an outside name that is answered with an inside, loopback or zero address (report only) | the Kimwolf trick, also used against routers and cameras | 0 of 741,136 answers; media servers still to be checked | HomePods, with the operator's yes |
+| 3 | Program download rule | the step after most break-ins | doc 110, PASS | waiting in HomePods' session |
+| 4 | IPv6 in rule 118 | uploads over IPv6 are invisible | doc 115 | before the operator, from HomePods |
+| 5 | Report when many Wi-Fi devices vanish at once | the only trace of jamming or forced disconnection without a second radio | none yet: count normal restarts first | Neuro counts, HomePods builds |
+| 6 | Report a network that copies our name | doc 109 | P1 not started | HomePods, with the operator's yes |
+| 7 | Small thefts: a device that sends unusually much to a place it never used | a fixed limit cannot separate this from a photo backup | to be studied on our own test (doc 118) | Neuro |
+| 8 | Check that a station claiming the router's **own** address raises rule 127 on the real device | the rule compares with an earlier claim, and we did not find where the router's own address is entered | open question | HomePods |
+
+For the owner today: use WPA3, not the mixed mode, where all devices allow it (`security=wpa3` exists). Update every OpenSSH on
+Alpine, OpenWrt or Buildroot to a fixed package.
+
+## 6. What we should say openly
+
+heqk cannot see an account that is linked by a QR code, a password typed into a false page on a new name, an add-on that
+reads the browser, SMS, or Bluetooth. For these the honest help is advice: updates, security keys or passkeys, no pasted
+commands, no unknown TV boxes, WPA3.
+
+## Sources
+
+1. [Help Net Security, 7 April 2026](https://www.helpnetsecurity.com/2026/04/07/russian-hackers-router-hijacking-dns-credential-theft/); [FBI notice I-260407-PSA](https://media.defense.gov/2026/Apr/07/2003907743/-1/-1/0/I-260407-PSA.PDF) (search summary only)
+2. [The Hacker News, March 2026](https://thehackernews.com/2026/03/fbi-warns-russian-hackers-target-signal.html) (search summary only)
+3. [KrebsOnSecurity, 2 January 2026](https://krebsonsecurity.com/2026/01/the-kimwolf-botnet-is-stalking-your-local-network/)
+4. [Fortinet on Evooo1Bot](https://www.fortinet.com/blog/threat-research/multi-functional-linux-botnet-evooo1bot)
+5. [SecurityWeek on SSHole](https://www.securityweek.com/hackers-exploiting-sshole-authentication-bypass-in-openssh/)
+6. [Microsoft, 6 May 2026](https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/); TikTok: [BleepingComputer](https://www.bleepingcomputer.com/news/security/tiktok-videos-now-push-infostealer-malware-in-clickfix-attacks/) (2025, search summary only)
+7. [Zimperium on ClayRat](https://zimperium.com/blog/clayrat-a-new-android-spyware-targeting-russia) (2025, search summary only; it targets users in Russia, and no report we found ties it to the Russian state)
+8. [Malwarebytes, December 2025](https://www.malwarebytes.com/blog/news/2025/12/sleeper-browser-extensions-woke-up-as-spyware-on-4-million-devices) (search summary only)
+9. [Microsoft, 5 November 2026](https://www.microsoft.com/en-us/security/blog/2026/11/05/email-threat-landscape-q3-2026-trends-and-insights/)
+10. [Triskele Labs 2026](https://www.triskelelabs.com/resources/state-of-cyber-2026-dfir) (search summary only)
+11. [AirSnitch paper, NDSS 2026](https://papers.mathyvanhoef.com/ndss2026-airsnitch.pdf) (search summary only)
+12. [arXiv 2602.23513](https://arxiv.org/pdf/2602.23513) and [SecureW2](https://securew2.com/signal/wpa3-hack-evil-twin-downgrade-why-transition-mode-keeps-wifi-vulnerable) (search summary only)
+13. [Security Journal Americas](https://securityjournalamericas.com/wired-cameras-wireless-wifi-jammers/) (search summary only)
+14. [Malwarebytes, January 2026](https://www.malwarebytes.com/blog/news/2026/01/whisperpair-exposes-bluetooth-earbuds-and-headphones-to-tracking-and-eavesdropping) (search summary only)
