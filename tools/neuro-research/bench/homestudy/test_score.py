@@ -8,15 +8,15 @@ KINDS = ["phone"] * 3 + ["computer"] * 3 + ["camera"] * 3 + ["console"]
 fails = 0
 
 
-def run(alerts=(), days=14, slots=144, kinds=KINDS, admin=1, lost={}, test={}, dead={}, filt={}, second={}, cut=(), extra=(), v6="placed"):
+def run(alerts=(), days=14, slots=144, kinds=KINDS, admin=1, lost={}, test={}, dead={}, filt={}, second={}, cut=(), torn=(), extra=(), v6="placed"):
     d = tempfile.mkdtemp(); os.mkdir(d + "/closed")
     with open(d + "/health.tsv", "w") as h, open(d + "/closed/counts.tsv", "w") as c:
         for n in range(1, days + 1):
             print("B", f"day={n}", f"segment={n}", sep="\t", file=h)
             if n in cut: continue
-            print("H", f"day={n}", f"segment={n}", "hours=24", f"test={test.get(n, '5/5')}", "frames=9900", f"lost={lost.get(n, 0)}", f"dead={dead.get(n, '')}", f"filter_agrees={filt.get(n, '-')}", f"test_second={second.get(n, '-')}", "wrong_address=2", sep="\t", file=h)
+            print("H", f"day={n}", f"segment={n}", "hours=24", f"test={test.get(n, '5/5')}", "frames=9900", f"lost={lost.get(n, 0)}", f"dead={dead.get(n, '')}", f"filter_agrees={filt.get(n, '-')}", f"test_second={second.get(n, '-')}", "wrong_address=2", "end=1", sep="\t", file=h)
             for i, k in enumerate(kinds, 1): print("C", n, n, i, k, f"slots={slots}", "m60=5", "m900=6", "peers=1", f"admin={admin}", "slow=2", "syn_out=3", "v6_up=7", f"v6={v6}", sep="\t", file=c)
-            print("T", n, n, "http_responses=4", "elf_lan=0", "v6_unplaced=1", "v6_unnamed=3", "v6_foreign=1", sep="\t", file=c)
+            print("T", n, n, "http_responses=4", "elf_lan=0", "v6_unplaced=1", "v6_unnamed=3", "v6_foreign=1", *([] if n in torn else ["end=1"]), sep="\t", file=c)
         for r, n, dv in alerts: print("A", n, n, r, dv, 1, sep="\t", file=c)
         for x in extra: print(*x, sep="\t", file=c)
     o = io.StringIO()
@@ -57,6 +57,10 @@ ok("alerts on failed days can fail a rule", "FAIL" in line(o, "118") and "on fai
 ok("more than 2 failed or lossy days: no verdict for 118", "NO VERDICT, too many" in line(run(test={3: "4/5", 4: "4/5"}, lost={5: 200}), "118"))
 o = run(cut=(6,))
 ok("a segment without its end is a failed day", "'a segment was cut off'" in o and "failed 1" in o and "device-days 130.00" in o, o)
+o = run([("118", 6, 1)], torn=(6,))
+ok("a day with its closing row but without whole counts is a failed day, its alert shown", "failed 1" in o and "device-days 130.00" in o and "on failed days 1 more" in line(o, "118"), o)
+o = run([("slow", 6, 1)], cut=(6,), extra=[("A", 6, 6, "slow"), ("C", 6, 6, 2, "pho"), ("T", 6, 6, "http_resp"), ("A", 6, 6, "slow", 3, ""), ("A", 6)])
+ok("lines cut in the middle do not stop the scorer", "failed 1" in o and "on failed days 1 more" in line(o, "slow"), o)
 for name, o in (("filter", run(filt={n: "NO" for n in range(1, 15)})), ("second live test", run(second={n: "0/5" for n in range(1, 15)})), ("one alert", run(extra=[("X", 1, 1, "118", "differ=1")]))):
     ok(f"a difference in the {name} leaves every pass open", o.count("OPEN, the second") == 5 and "PASS" not in o, o)
 ok("and does not hide a failure", "FAIL" in line(run(many("118", 20), filt={1: "NO"}), "118"))

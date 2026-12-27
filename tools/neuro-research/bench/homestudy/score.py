@@ -19,14 +19,17 @@ def main(d):
     health, seen, lost, bad = [l.rstrip("\n").split("\t") for l in open(d + "/health.tsv")], collections.Counter(), collections.Counter(), {}
     unlike = checked = weak = 0
     odd = collections.Counter()
+    health = [h for h in health if len(h) > 2 and h[2].startswith("segment=")]  # not a line that was cut
     for h in health:
-        n = int(dict(p.split("=", 1) for p in h[1:])["day"])
+        n = int(h[1][4:])
         if not 1 <= n <= 14: sys.exit("REFUSED: a day outside the 14 that were agreed")
-    begun, ended = [{h[2] for h in health if h[0] == k} for k in "BH"]
+    rows = [l.rstrip("\n").split("\t") for l in open(d + "/closed/counts.tsv")]
+    # a segment is whole when both its closing rows are: T after its counts, H after T; a power cut can leave it without, or with half a line
+    closed = {r[2] for r in rows if r[0] == "T" and r[-1] == "end=1"}
+    whole = {h[2][8:] for h in health if h[0] == "H" and h[-1] == "end=1" and h[2][8:] in closed}
     for h in health:
-        if h[0] == "B":
-            if h[2] not in ended: bad[int(h[1].split("=")[1])] = "a segment was cut off"  # its alerts are lost
-            continue
+        if h[2][8:] not in whole: bad[int(h[1][4:])] = "a segment was cut off"  # alerts may be lost
+        if h[0] == "B" or h[2][8:] not in whole: continue
         x = dict(p.split("=", 1) for p in h[1:])
         n = int(x["day"])
         checked += x.get("filter_agrees", "-") != "-"
@@ -40,7 +43,8 @@ def main(d):
     lossy = {n for n in seen if n not in bad and lost[n] > LOSS * (seen[n] + lost[n] if lost[n] < math.inf else 0)}
     kind, slots, adm, best, alerts, times, shadow, differ, opp = {}, collections.Counter(), collections.Counter(), collections.Counter(), set(), collections.Counter(), {}, collections.Counter(), collections.Counter()
     up6, nov6 = collections.Counter(), set()
-    for r in (l.rstrip("\n").split("\t") for l in open(d + "/closed/counts.tsv")):
+    for r in rows:
+        if len(r) < 3 or r[2] not in whole and not (r[0] == "A" and len(r) == 6 and r[4].isdigit() and r[5].isdigit()): continue
         n = int(r[1])
         if not 1 <= n <= 14: sys.exit("REFUSED: a day outside the 14 that were agreed")
         x = dict(p.split("=", 1) for p in r[3:] if "=" in p)
@@ -80,7 +84,7 @@ def main(d):
         rate = lambda k, t: f"{len(k)} alerts, {len(k) / t if t else 0:.3f} per device and 24 h, upper limit {upper(len(k)) / t if t else math.inf:.3f}"
         print(f"{rule}: {rate(a, t)}; days of lost frames put back: {rate(b, u)}; on failed days {len(c) - len(b)} more; devices that alerted {len({dv for _, dv in c})}; times {times[rule]}: {v}")
     # types with fewer than 3 devices are joined, so that no line describes one person
-    types = collections.Counter(kind[dv] for dv in present | {dv for _, _, dv in alerts})
+    types = collections.Counter(kind.setdefault(dv, "other") for dv in present | {dv for _, _, dv in alerts})
     small = {k for k, c in types.items() if c < 3}
     by = collections.Counter((r, "types with fewer than 3 devices" if kind[dv] in small else kind[dv]) for r, n, dv in alerts)
     group = sum(types[k] for k in small)
