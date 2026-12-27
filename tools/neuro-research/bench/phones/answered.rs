@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! Doc 114 §7: did anything still answer when `slow` alerted? Counts per minute for ONE phone, no address in the output.
+//! Doc 114 §7: did anything still answer when `slow` alerted? Counts per 10 s for ONE phone, no address in the output.
 //! One classic little-endian pcap, Ethernet, IPv4, on stdin. Usage: answered <label> <the phone's private IPv4> < capture
-//!   attempt: a SYN to a public address. The same address, ports and sequence number again is a repeat, counted once, at
-//!            the time of the first. Answered: its SYN-ACK within 10 s of the first SYN. Refused: RST or ICMP unreachable.
+//!   attempt: a SYN to a public address. The same address, ports and sequence number again within 3 minutes is a repeat,
+//!            counted once, at the time of the first. Answered: its SYN-ACK within 10 s of the first SYN. Refused: RST or ICMP unreachable.
 //!   udp:     a flow to a public address, port 53 left out, that was silent for 120 s before. Replied: a packet back within 10 s.
 //!   dns:     a query to port 53 of any address. Answered: same ports and id within 10 s.
-//! M  label  minute (since 1970)  tcp answered rst icmp  udp replied  dns answered
+//!   life:    a packet from a public address that only a working line brings: TCP with payload or SYN-ACK, or any UDP,
+//!            on however old a connection. RST, ICMP, and a bare ACK or FIN are none.
+//! M  label  10 s step (since 1970)  tcp answered rst icmp  udp replied  dns answered  life
 //! R  label  port  window start  time from which 8 or more were unanswered  alert   (rule `slow`: 600 s, 32, as doc 111)
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufReader, Read};
@@ -28,7 +30,7 @@ fn bit(d: [u8; 4]) -> (usize, u64) { let h = (u32::from_be_bytes(d).wrapping_mul
 type Try = ([u8; 4], u16, u16, u32); // server, phone's port, server's port, sequence number
 #[derive(Default)]
 struct St {
-    m: BTreeMap<u64, [u64; 8]>,
+    m: BTreeMap<u64, [u64; 9]>,
     tries: HashMap<Try, (f64, bool)>,                  // first SYN, already ended
     udp: HashMap<([u8; 4], u16, u16), (f64, f64, bool)>, // start, last packet, replied
     dns: HashMap<([u8; 4], u16, u16), (f64, bool)>,
@@ -36,7 +38,7 @@ struct St {
     alerts: Vec<(u16, f64, f64, f64)>,
 }
 impl St {
-    fn add(&mut self, t: f64, i: usize) { self.m.entry((t / 60.0) as u64).or_default()[i] += 1 }
+    fn add(&mut self, t: f64, i: usize) { self.m.entry((t / 10.0) as u64).or_default()[i] += 1 }
     fn end(&mut self, k: Try, t: f64, i: usize) {
         if let Some(x) = self.tries.get_mut(&k) {
             if !x.1 && t - x.0 <= WAIT { x.1 = true; let t0 = x.0; self.add(t0, i) }
@@ -49,12 +51,15 @@ impl St {
         let (b, out) = (p.get(h..)?, src == me);
         if !out && dst != me { return None }
         let peer = if out { dst } else { src };
+        let total = match u16b(p, 2)? as usize { 0 => p.len(), n => n.min(p.len()) }; // without Ethernet's padding
         match *p.get(9)? {
             6 => {
                 let (sp, dp, seq, ack, fl) = (u16b(b, 0)?, u16b(b, 2)?, u32b(b, 4)?, u32b(b, 8)?, *b.get(13)?);
                 if !public(peer) { return None }
+                if !out && (fl & 0x12 == 0x12 || total > h + (b[12] >> 4) as usize * 4) { self.add(t, 8) }
                 if out && fl & 0x12 == 2 {
-                    if let std::collections::hash_map::Entry::Vacant(e) = self.tries.entry((dst, sp, dp, seq)) { e.insert((t, false)); self.add(t, 0) }
+                    let k = (dst, sp, dp, seq);
+                    if self.tries.get(&k).is_none_or(|x| t - x.0 > 180.0) { self.tries.insert(k, (t, false)); self.add(t, 0) }
                     let s = self.sw.entry(dp).or_insert_with(|| Sw { start: t, ..Sw::default() });
                     if t - s.start >= 600.0 { *s = Sw { start: t, ..Sw::default() } }
                     let (w, x) = bit(dst);
@@ -67,6 +72,7 @@ impl St {
             }
             17 => {
                 let (sp, dp) = (u16b(b, 0)?, u16b(b, 2)?);
+                if !out && public(peer) { self.add(t, 8) }
                 if out && dp == 53 {
                     let k = (dst, sp, u16b(b, 8)?);
                     if self.dns.get(&k).is_none_or(|x| t - x.0 > WAIT) { self.dns.insert(k, (t, false)); self.add(t, 6) }
