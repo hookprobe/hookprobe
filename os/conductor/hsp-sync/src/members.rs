@@ -45,7 +45,7 @@ use std::io::Write;
 use std::path::Path;
 
 /// Object numbers from here up are the shell's own records, not files.
-pub const RESERVED: u32 = u32::MAX - 15;
+pub const RESERVED: u32 = hsp_client::LINK_FIRST;
 /// The roster: its entries one after another.
 pub const ROSTER: u32 = u32::MAX - 1;
 /// The envelopes of the namespace keys, one after another.
@@ -54,9 +54,12 @@ pub const KEYRING: u32 = u32::MAX - 2;
 pub const LINKS: u32 = u32::MAX - 3;
 /// What each member last signed that it saw, one checkpoint a member.
 pub const CHECKPOINTS: u32 = u32::MAX - 4;
-/// The object that holds every device's own statement of the number the node knows it by (`BINDING` bytes
-/// each): what `REMOVE_DEVICE` names when a member revokes it.
-pub const BINDINGS: u32 = u32::MAX - 5;
+/// The object that holds a device's own statement of the number the node knows it by (`BINDING` bytes):
+/// what `REMOVE_DEVICE` names when a member revokes it. One object a device, and the node lets a device
+/// write only its own, naming itself (`hsp_core::LINK_FIRST`).
+pub fn link_object(number: u64) -> u32 {
+    hsp_client::LINK_FIRST | (number & 0xFFFF) as u32
+}
 
 struct Raw<'a>(&'a [u8]);
 
@@ -703,22 +706,33 @@ fn bindings(cfg: &Config<'_>, more: &[u8]) -> Vec<u8> {
     all
 }
 
-/// Keep what the bindings record holds whenever it has changed since this state last read it: a device
-/// that takes its own statement away later (one about to be revoked) is still known by it here.
+/// Read every link object that is new or has changed since this state last read it, and keep what it
+/// holds: a device that takes its own link away later (one about to be revoked) is still known by it here.
+/// A link that does not read, or is not in its own device's object, is passed over.
 fn note_bindings(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>) -> Result<(), String> {
-    let at = index.floor(BINDINGS);
-    let seen = std::fs::read_to_string(cfg.state.join("bindings-at")).ok().and_then(|t| t.trim().parse::<u64>().ok());
-    if at == 0 || seen == Some(at) {
+    let path = cfg.state.join("bindings-at");
+    let mut seen: BTreeMap<u32, u64> = std::fs::read_to_string(&path).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(o, g)| Some((o.parse().ok()?, g.parse().ok()?))).collect();
+    let changed: Vec<(u32, u64)> = index.known().iter().copied().filter(|(o, g)| (hsp_client::LINK_FIRST..=hsp_client::LINK_LAST).contains(o) && seen.get(o) != Some(g)).collect();
+    if changed.is_empty() {
         return Ok(());
     }
-    let served = get(shell, cfg, client, index, BINDINGS)?.unwrap_or_default();
-    std::fs::write(cfg.state.join("bindings"), bindings(cfg, &served)).map_err(|e| format!("the state's bindings: {e}"))?;
-    std::fs::write(cfg.state.join("bindings-at"), at.to_string()).map_err(|e| format!("the state's bindings: {e}"))
+    let mut more = vec![];
+    for (object, generation) in changed {
+        if let Ok(Some(b)) = get(shell, cfg, client, index, object) {
+            if binding::read(&cfg.node, cfg.namespace, &b).is_ok_and(|(_, n)| link_object(n) == object) {
+                more.extend_from_slice(&b);
+            }
+        }
+        seen.insert(object, generation);
+    }
+    std::fs::write(cfg.state.join("bindings"), bindings(cfg, &more)).map_err(|e| format!("the state's bindings: {e}"))?;
+    let text: String = seen.iter().map(|(o, g)| format!("{o}\t{g}\n")).collect();
+    std::fs::write(&path, text).map_err(|e| format!("the state's bindings: {e}"))
 }
 
-/// This device says which number the node knows it by, signed with the key the roster names, in the
-/// record every member reads. Returns the number; `None`: the node does not say (an older node), and
-/// nothing is stored. Done by `enrol`, `join` and `recover`; a device enrolled before runs it once.
+/// This device says which number the node knows it by, signed with the key the roster names, in an object
+/// of its own that every member reads. Returns the number; `None`: the node does not say (an older node),
+/// and nothing is stored. Done by `enrol`, `join` and `recover`; a device enrolled before runs it once.
 pub fn bind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Option<u64>, String> {
     let me = device(cfg.state)?;
     let mut room = vec![(0u32, 0u64); ROOM];
@@ -733,16 +747,12 @@ pub fn bind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Option<u64>, 
 fn bind_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>, me: &Keys) -> Result<Option<u64>, String> {
     let Some(number) = my_number(shell, client)? else { return Ok(None) };
     let mine = binding::sign(&cfg.node, cfg.namespace, me, number);
-    let served = get(shell, cfg, client, index, BINDINGS)?.unwrap_or_default();
-    let mut all = bindings(cfg, &served);
-    if !all.chunks(BINDING).any(|b| b == mine) {
-        all.extend_from_slice(&mine);
+    let object = link_object(number);
+    // Stored again whenever the node does not hold it as this device signs it.
+    if get(shell, cfg, client, index, object).ok().flatten().as_deref() != Some(&mine[..]) {
+        put(shell, cfg, client, index, object, &mine)?;
     }
-    // Stored again whenever the node holds less than this device knows: the record written over, or new.
-    if all != served {
-        put(shell, cfg, client, index, BINDINGS, &all)?;
-    }
-    std::fs::write(cfg.state.join("bindings"), &all).map_err(|e| format!("the state's bindings: {e}"))?;
+    std::fs::write(cfg.state.join("bindings"), bindings(cfg, &mine)).map_err(|e| format!("the state's bindings: {e}"))?;
     Ok(Some(number))
 }
 
@@ -752,8 +762,8 @@ fn bind_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, i
 /// 5a). Nothing on the roster changes here.
 ///
 /// - The node takes it only from a device with the owner's right, and never for the asking device.
-/// - The number it names is the device's own claim ([`bind`]). A device that named another's number has
-///   that one removed instead; it pairs again and loses nothing.
+/// - The number it names is the one the device stated ([`bind`]). An honest node lets a device state only
+///   its own; a number two members name is still not used.
 pub fn remove_at_node(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str) -> Result<AtNode, String> {
     let me = device(cfg.state)?;
     let mut room = vec![(0u32, 0u64); ROOM];
@@ -767,9 +777,8 @@ pub fn remove_at_node(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str) 
     if gone.sign == me.public().sign {
         return Err("a device does not remove itself: do it from another device".into());
     }
-    let served = get(shell, cfg, &mut client, &index, BINDINGS)?.unwrap_or_default();
-    let all = bindings(cfg, &served);
-    std::fs::write(cfg.state.join("bindings"), &all).map_err(|e| format!("the state's bindings: {e}"))?;
+    note_bindings(shell, cfg, &mut client, &index)?;
+    let all = bindings(cfg, &[]);
     let own = my_number(shell, &mut client)?;
     let read: Vec<([u8; 32], u64)> = all.chunks(BINDING).filter_map(|b| binding::read(&cfg.node, cfg.namespace, b).ok()).collect();
     // Not this device's own number, and not one that another member names too: one of the two is not
