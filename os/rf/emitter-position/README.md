@@ -6,7 +6,7 @@ burst. See the workspace [README](../README.md) for scope, verification status a
 boundaries.
 
 ```
-cargo test -p emitter-position            # 22 tests
+cargo test -p emitter-position            # 29 tests
 ```
 
 Receive-only arithmetic, `no_std`, whole numbers only, no heap. It is backlog item U-9 of
@@ -78,6 +78,39 @@ air slowing the signal, masts up to 2 m from their stated places) 136 gave a box
 164 gave none. Every box given held the emitter, and no scene whose times were inside
 their bounds was called inconsistent.
 
+## Which arrivals can be one burst (`pair`)
+
+`locate` takes the times of *one* burst, and each receiver hears many. `pair::pair`
+sorts the arrivals of several receivers into groups from the one thing that holds
+wherever the emitter is: a burst cannot reach two antennas at times further apart than
+the signal needs to get from one antenna to the other. No searched area is needed.
+
+- Two arrivals at two receivers **can be one burst** when their time intervals allow a
+  difference no larger than that (the stated distance, both position bounds, the
+  slowest speed allowed, every rounding upward) and their centre frequencies are no
+  further apart than the caller allows.
+- Arrivals joined that way, in one step or through others, are a knot. A knot is given
+  as a group only when it leaves no choice: at most one arrival at each receiver, and
+  every two of them can be one burst. Any other knot is counted as unclear and not
+  given. Nothing is guessed.
+- `Group::receivers` hands a group to `locate`.
+
+**Promised**, under the same conditions as the area plus the caller's frequency
+allowance: the arrivals of one burst are never split. A group that holds one of them
+holds all that were handed in.
+
+**Not promised**: that a group is one burst. Two emitters on one channel, each heard by
+a different receiver at times that fit, make a group like any other, and `locate` then
+says "inconsistent" or gives a wrong area. In the crowded scenes of the tests some
+groups do hold two bursts.
+
+With bursts about 5 ms apart and masts 5 µs of light apart (6 scenes of 40 bursts, one
+mast in five not hearing a burst), every burst heard by two or more masts came out as
+exactly its own group, and every area `locate` then gave held the emitter. With a burst
+every 2 µs to 100 µs (40 scenes), no burst was split, more than 300 groups were given
+and more than 300 arrivals were left unclear. The work grows with the square of the
+arrivals handed in.
+
 ## Limits
 
 - **The clocks decide.** Times known to ±1 µs at each of two receivers leave their
@@ -89,8 +122,10 @@ their bounds was called inconsistent.
 - **Levels are not used.** A level turns into a distance only through a model of the
   path, and no bound on that model holds without measuring the site. The backlog item
   names levels; they are left out for that reason, not forgotten.
-- **Pairing is the caller's.** [`rf-correlate`](../rf-correlate/) places several
-  receivers' firings in common time. It does not say which arrivals are one burst.
+- **Pairing says "can be", never "is".** See above. A reflection that arrives later
+  than the direct path could have breaks its condition too. Nothing feeds `pair` yet:
+  [`rf-correlate`](../rf-correlate/) places several receivers' firings in common time
+  in microseconds, and no unit reports a burst's arrival in nanoseconds.
 - **One burst.** There is no track, no smoothing and no memory between calls.
 - **A flat frame.** Coordinates are millimetres in a local flat frame, at most
   10 000 km either side. Turning surveyed positions into that frame is not here.
