@@ -241,6 +241,34 @@ impl Config {
     }
 }
 
+impl Config {
+    /// A set-up for narrow emitters: spans from one bin wide up to 1 MHz, for bins a few
+    /// kilohertz wide. Where [`Config::new`] states its widths in megahertz, this states
+    /// them in bins, because a remote key, an alarm sensor or a held carrier below 1 GHz
+    /// is tens of kilohertz wide and a band there is a few megahertz.
+    ///
+    /// A gap of up to two bins inside a span is bridged; a span is the same one as in
+    /// the window before if its centre moved by no more than two bins and its width by
+    /// no more than four. Every other figure is [`Config::new`]'s. All of them are
+    /// chosen by hand on made-up spectra and none on a recording.
+    pub const fn narrow(first_bin_hz: u64, bin_hz: u32, frame_us: u32) -> Self {
+        let wide = Config::new(first_bin_hz, bin_hz, frame_us);
+        Config {
+            merge_hz: bin_hz.saturating_mul(2),
+            min_width_hz: bin_hz,
+            // where the wide set-up begins; never under the narrowest span
+            max_width_hz: if bin_hz > NARROW_MAX_WIDTH_HZ { bin_hz } else { NARROW_MAX_WIDTH_HZ },
+            centre_tolerance_hz: bin_hz.saturating_mul(2),
+            width_tolerance_hz: bin_hz.saturating_mul(4),
+            plan_tolerance_hz: bin_hz.saturating_mul(2),
+            ..wide
+        }
+    }
+}
+
+/// The widest span [`Config::narrow`] rules on, Hz: the narrowest [`Config::new`] does.
+pub const NARROW_MAX_WIDTH_HZ: u32 = 1_000_000;
+
 /// Why a [`Config`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigError {
