@@ -2,8 +2,8 @@
 
 Written 2026-12-27 from source at `894c55edb` (read only; nothing here is built or tested). The kernel session
 read the D-01 and F-06 designs against the code; its five notes are included. On 2026-12-27 the operator chose the
-recommended option for D-01, F-02/F-13, F-06 and F-08 in the assessment session. The kernel session needs that
-decision in its own session before it writes code.
+recommended option for D-01, F-02/F-13, F-06 and F-08 in the assessment session. The operator approved the code
+for F-06, D-01 and F-07 in the kernel session the same day.
 
 ## D-01: an owner setting for new devices
 
@@ -68,8 +68,11 @@ sources together: it is checked before the key, so others can use it up and lock
 wrong keys. A correct key is accepted. A wrong key is counted, also above 60, and gets `BadToken` below the global limit
 and `Throttled` above it; neither tells a guesser anything about the key. The extra work is one SHA-256 per attempt.
 
-**What this costs.** The global limit no longer slows an attacker who uses many sources. That is acceptable, because a
-factory-made owner key is long and random (the image builder refuses a chosen key under 16 characters) and each source still gets only 5 tries a minute. One fault to fix with it: there are 16
+**What this costs.** The global limit no longer slows an attacker who uses many sources. A factory-made owner key is 24
+random characters (120 bits), so guessing it stays hopeless. A key the owner chooses needs only 16 characters and can be
+weak. With more sources than slots, an attacker who takes turns at four guesses each never gets throttled. The
+draft therefore uses 256 slots, one per address of a /24. More addresses than that remain a residual.
+One fault to fix with it: there are 16
 slots, and the one with the oldest window is reused even if its source is still throttled, so with 17 or more sources a
 throttled source can get a fresh count. Reuse the oldest slot that is not throttled first; if all
 16 are throttled, reuse the oldest, so a new source can always present a correct key.
@@ -97,12 +100,52 @@ version of this would make stored data unreadable after **every** update, so the
 This needs an ADR before code. It changes HBoot's pinned bytes and ships by reflash. The OTP version floor is
 irreversible and stays a separate operator decision.
 
-## F-07: restarts after repeated crashes (waiting for the operator)
+## F-07: restarts after repeated crashes
 
-Today a panic or kernel fault always restarts at once; only the self-heal reset has a backoff (15 minutes). Proposal: up
-to three crashes in a row restart at once. If each came within 15 minutes of its boot, the next restarts wait 1, 5 and
-then 15 minutes. Fifteen stable minutes clear the count. It never stays down for good, and every crash is reported.
-While it waits, the network is down.
+**Decision (operator, 2026-12-27).** Three quick restarts, then waits of 1, 5 and at most 15 minutes between further
+ones. The network is down during a wait. The device never stays down for good.
+
+**Today.** A panic (crash kind 1) or kernel fault (kind 2) always restarts at once. Only the self-heal reset (kind 3) has
+a backoff (`rtwdog::self_heal_allowed_after`).
+
+**Proposal: count at boot, wait at boot.**
+
+| Crashes in a row | Before this boot goes on |
+|---|---|
+| 1 to 3 | No wait |
+| 4 | 1 minute |
+| 5 | 5 minutes |
+| 6 or more | 15 minutes each |
+
+1. **Not in the crash handler.** The runtime watchdog resets the unit after about 16 seconds, and the handler runs in a
+   broken state. The crash path stays exactly as it is.
+2. **The counter** is a small checksummed record of its own next to the crash record, with its own magic, like the
+   Wi-Fi recovery record. The crash record's format does not change, so both slots keep reading it.
+3. **At boot,** after `take_crash_at_boot`: crash kind 1 or 2 adds one; a planned reset (written by
+   `crashrec::write_planned`) clears it; kind 3 leaves it alone, because it has its own rule.
+4. **Fifteen stable minutes** clear it. "In a row" therefore needs no uptime in the crash record: a crash after 15 good
+   minutes finds the counter at 0.
+5. **Never delay an update's fallback.** A trial boot never waits: the trial is committed only after Wi-Fi and the WAN
+   have worked for a while, so a wait there would fail every update. The kernel knows at start whether it runs the
+   trial slot (`otaimg::Boot`). In a committed boot the wait sits before Wi-Fi and the network start.
+   A crash of the trial kernel must not count against the committed slot, and the crash record does not say which slot
+   wrote it. So every boot writes its own slot letter into the counter record at the start. The next boot counts a
+   crash only if that letter is its own.
+6. **Pet the watchdog during the wait,** and do nothing else that could crash: no network, no Wi-Fi.
+7. **A power cycle skips the wait.** The record is in DRAM and is lost, which gives the owner a way to retry at once.
+8. **Say so.** The console prints the count and the wait; `/api/health` and one alert report them once the unit is up.
+
+**Not covered.** A hang that the watchdog ends leaves no crash record and is not counted. The agreed rule is about
+crashes; counting hangs too would be a separate decision.
+
+**To check on metal first.** The record must survive the reset after a real panic and a real kernel fault. The crash
+record beside it is built for this, but it was not re-checked here. If the counter is lost, it reads as 0 and the unit
+restarts at once, as today.
+
+**Tests.** A pure function over (count, slot, crash kind, planned, stable time) that returns the new count and the wait; rows
+for 1 to 7 crashes, kind 3 in between, a planned reset, a damaged record (reads as 0), a trial boot
+that crashes (no wait, not counted by the committed slot) and a crash of the slot's own kernel. A
+metal row needs a bench image with the `crashtest` feature and the operator's approval.
 
 ## F-08: predictable connection numbers (accepted for now)
 

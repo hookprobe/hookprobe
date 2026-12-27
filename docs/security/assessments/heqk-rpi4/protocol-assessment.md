@@ -9,10 +9,10 @@ Generated from `findings.json` (details, repro and regression tests there).
 | F-09 | Medium | Rule 126 misses a blocked name whose SNI exceeds 64 characters | #2904 (merged as 2d1d6fe57) |
 | F-10 | Low | Shield fails open on crafted DNS: fragmented UDP queries and split or pipelined TCP queries | Fixed (#2955, #2961, merged), PASS on metal; counted residuals in `shield.rs` |
 | F-14 | Medium | Shield does not cover DNS over IPv6 | Fixed (#2961, merged); UDP/53 and DNS over QUIC PASS on metal |
-| F-08 | Low | Mission Control TCP sequence numbers and DNS/DHCP IDs are predictable (smoltcp sPCG32 state recoverable) | No hook in smoltcp 0.13.1 (Rand is crate-private, seeded only at construction): needs a patched dependency or an outside rewrite layer; put to the operator |
-| F-06 | Low | The global login-failure budget locks out the owner | Waiting for the operator's choice of fix |
+| F-08 | Low | Mission Control TCP sequence numbers and DNS/DHCP IDs are predictable (smoltcp sPCG32 state recoverable) | Risk accepted for now (operator, 2026-12-27) |
+| F-06 | Low | The global login-failure budget locks out the owner | Fix chosen 2026-12-27, written and reviewed, not merged |
 
-**Open hypotheses:**
+**Closed hypothesis:**
 
 - **H-10** (closed) Rule 126 did not see the name when a ClientHello spanned two TCP segments. Fixed in #2956; read and refused by name on metal (`metal-results.md`). A real browser was not tested.
 
@@ -22,7 +22,7 @@ Generated from `findings.json` (details, repro and regression tests there).
 - **I-04** Time sync is nonce-checked but not authenticated; management DHCP xid comes from cntpct.
 - **I-06** Noise IK message-1 replay is a responder-side concern, outside the device.
 
-**Live checks pending:** AC-4, AC-5, AC-8 in `dynamic-test-plan.md`.
+**Live checks:** AC-4 and AC-5 were run (`metal-results.md`); AC-8 (F-06) needs about 12 stations.
 
 ## Ways around Shield that remain (source, `0f70b6058`, 2026-12-27)
 
