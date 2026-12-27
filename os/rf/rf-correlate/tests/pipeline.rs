@@ -78,6 +78,12 @@ const WIDE_BIN_HZ: u64 = 200_000;
 /// that never pauses around 2490 MHz from `steady_from_us`, clear of the link's channels.
 /// Returns the hypotheses formed in `seconds` seconds, watching from 0.
 fn link_and_steady(link_from_us: u64, steady_from_us: u64, seconds: u64) -> Vec<Hypothesis> {
+    link_and_emitter(link_from_us, steady_from_us, |_| true, seconds)
+}
+
+/// The same, with the 4 MHz emitter on only in the frames `on` says, counted from the
+/// frame it comes on air in.
+fn link_and_emitter(link_from_us: u64, steady_from_us: u64, on: impl Fn(u64) -> bool, seconds: u64) -> Vec<Hypothesis> {
     use elrs_detector::{sim, DOMAINS};
     let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
     let spectrum = burst_extract::Config::new(WIDE_FIRST_HZ, WIDE_BIN_HZ as u32, FRAME_US as u32);
@@ -96,7 +102,7 @@ fn link_and_steady(link_from_us: u64, steady_from_us: u64, seconds: u64) -> Vec<
                 bins[bin_of(fc - 406_000)..=bin_of(fc + 406_000)].fill(FLOOR + 200);
             }
         }
-        if t >= steady_from_us {
+        if t >= steady_from_us && on((t - steady_from_us) / FRAME_US) {
             bins[bin_of(2_488_000_000)..bin_of(2_492_000_000)].fill(FLOOR + 200);
         }
         if f % 2_000 == 0 {
@@ -106,6 +112,7 @@ fn link_and_steady(link_from_us: u64, steady_from_us: u64, seconds: u64) -> Vec<
             .push_frame(t, &bins, |event| match event {
                 Event::Detection(d) => correlator.detection(&d, |h| hypotheses.push(h)),
                 Event::Steady(s) => correlator.steady(&s, |h| hypotheses.push(h)),
+                Event::Periodic(p) => correlator.periodic(&p, |h| hypotheses.push(h)),
                 _ => {}
             })
             .unwrap();
@@ -137,4 +144,41 @@ fn a_link_and_a_steady_emitter_that_come_on_air_together_become_one_hypothesis()
 fn a_steady_emitter_on_air_from_the_start_is_not_paired_with_a_link_that_appears_later() {
     let got = link_and_steady(2_000_000, 0, 7);
     assert_eq!(got.iter().map(|h| h.candidate).collect::<Vec<_>>(), [Candidate::ContinuingEmitter]);
+}
+
+#[test]
+fn a_link_and_an_emitter_that_keeps_a_period_become_one_hypothesis_from_the_spectra_up() {
+    // the link from 2.0 s; from 2.3 s an emitter that is on for 20 ms of every 40 ms
+    let got = link_and_emitter(2_000_000, 2_300_000, |frame| frame % 800 < 400, 7);
+    for h in &got {
+        println!("{h:?}");
+    }
+    let kinds: Vec<Candidate> = got.iter().map(|h| h.candidate).collect();
+    assert_eq!(kinds, [Candidate::ContinuingEmitter, Candidate::ControlLinkWithPeriodicEmitter]);
+    let h = got[1];
+    assert_eq!((h.emitter.source, h.emitter.first_seen_us, h.steady), (Source::ElrsSignature, 2_000_000, None));
+    let p = h.periodic.unwrap();
+    // first measured in the window after the one it came on air in, where it was on
+    // for an eighth of the time
+    assert_eq!((p.source, p.rule.map(|r| r.name), p.first_seen_us), (Source::PeriodicEmitter, Some("periodic-emitter"), 2_400_000));
+    assert_eq!(h.confidence_pct, 16);
+    assert!((4_400_000..=5_200_000).contains(&h.at_us), "once they had been on air together for two seconds: {}", h.at_us);
+    assert!(h.alternatives.contains(&Alternative::UnrelatedTransmitters));
+    assert!(!h.may_open_alert() && !h.establishes_identity());
+
+    // the same emitter on air from the first frame is the band's background: never paired
+    let got = link_and_emitter(2_000_000, 0, |frame| frame % 800 < 400, 7);
+    assert_eq!(got.iter().map(|h| h.candidate).collect::<Vec<_>>(), [Candidate::ContinuingEmitter]);
+}
+
+#[test]
+fn a_fast_periodic_emitter_in_the_same_spectra_hides_the_link_from_its_rule_and_nothing_is_paired() {
+    // A limit, pinned so that it is not forgotten. An emitter that is on for 1.5 ms of
+    // every 2.5 ms is, for the path that looks for hoppers, 160 bursts a window beside
+    // the link's 100. In these spectra the link is then reported as a hopper of unknown
+    // protocol, which is never a control link here, and so is the emitter itself, on
+    // its one frequency. The periodic rule fires all the same; there is no link to
+    // pair it with.
+    let got = link_and_emitter(2_000_000, 2_300_000, |frame| frame % 50 < 30, 7);
+    assert_eq!(got.iter().map(|h| (h.candidate, h.emitter.source)).collect::<Vec<_>>(), [(Candidate::ContinuingEmitter, Source::UnknownHopper); 2]);
 }

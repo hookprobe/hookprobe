@@ -254,6 +254,12 @@ the node hears from 2.0 s:
 | The carrier was on air before the unit started | Never |
 | The carrier was on air all along and its record of one window is lost | Never. The node counts from one again, which looks like something that came on air; `whole_since` moves to the next record. With that statement overwritten, the pair is proposed |
 | The carrier comes on air at 2.0 s; another emitter's record is lost at 0 s | At 4.4 s |
+| Something that keeps a period comes on air at 2.0 s; no record lost | At 4.4 s, confidence 16, as the other hypothesis |
+| It was on air before the unit started, or its record of one window is lost | Never, as for the carrier |
+| A carrier and something that keeps a period both come on air at 2.0 s | Both at 4.4 s, at 10 and at 8: two candidates |
+
+A "keeps a period" firing carries the same two times (`first_seen`, `whole_since`) and
+goes to `rf-correlate` the same way.
 | The same, lost at 1.6 s | Never: the lost record may have been the carrier's own first |
 | The unit restarts while the carrier is on air | The new boot's span was first seen before its first record: not seen to come on air |
 
@@ -531,12 +537,12 @@ units' clocks agree exactly, which real ones do not.
   not in the record, by choice: the node rules on what it was handed.
 - **Frequencies of a span are good to a kilohertz**, and the node follows at most eight
   spans a sensor; a ninth is passed on unfollowed.
-- **A steady firing from a unit can be given to `rf-correlate`** (above), placed by the
+- **A steady or periodic firing from a unit can be given to `rf-correlate`** (above), placed by the
   caller: the path states the times and the caller numbers the receiver. `whole_since`
   rests on record numbers, the unit's own count of what it dropped and the spans the path
   could not follow; it cannot know of a window the unit never measured. A break moves it
-  for every span of the unit, since a lost record does not say which span it was. A
-  periodic firing is not taken by `rf-correlate`. `compare::Compare` lays both kinds side
+  for every span of the unit, since a lost record does not say which span it was.
+  `compare::Compare` lays both kinds side
   by side between sensors (above, "What stays on air"), and `rf-correlate` takes none of
   its answers.
 - **One transmitter, clean spectra.** No noise, no second emitter, one packet rate. The
