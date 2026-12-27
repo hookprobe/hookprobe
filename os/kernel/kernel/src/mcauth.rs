@@ -129,15 +129,18 @@ pub struct Auth {
     fails: u32,
     fail_window_start: u64,
     /// Per-source login failures: (IPv4, failures in the window, window start). A source that keeps
-    /// guessing throttles only itself; `GLOBAL_LOGIN_FAILS` bounds all sources together.
+    /// guessing throttles only itself; `GLOBAL_LOGIN_FAILS` bounds the wrong keys of all sources together.
     src: [(u32, u32, u64); SRC_SLOTS],
     login_fails: u32,
     login_window_start: u64,
 }
 
-const SRC_SLOTS: usize = 16;
-/// All sources together, per window — far above one household's typing, far below a useful guess rate
-/// against a 128-character random owner token.
+/// One slot per address of a /24 LAN: a count is then never lost to a guesser who takes turns over many addresses
+/// below the per-source limit (each LAN address needs its own lease). 16 bytes a slot, in the static `AUTH`.
+const SRC_SLOTS: usize = 256;
+/// Wrong keys of all sources together, per window — far above one household's typing, far below a useful guess
+/// rate against a random owner key (the image builder makes 24 characters, 120 bits). Past it a wrong key answers `Throttled`; a correct key is
+/// always accepted (assessment F-06: checked before the key, this limit let others lock the owner out).
 const GLOBAL_LOGIN_FAILS: u32 = 60;
 
 impl Auth {
@@ -156,7 +159,8 @@ impl Auth {
     }
 
     /// `login` for a client at `peer`: failures are counted per source (5 per minute each) and for all
-    /// sources together (`GLOBAL_LOGIN_FAILS`), so a hostile LAN host throttles itself, not the owner.
+    /// sources together (`GLOBAL_LOGIN_FAILS`), so a hostile LAN host throttles itself, not the owner. Order: the
+    /// source's own limit, then the key, then the global limit for a wrong key only.
     pub fn login_from(&mut self, peer: [u8; 4], token: &[u8], now_ms: u64, rand16: impl FnOnce() -> Option<[u8; 16]>) -> Result<[u8; 16], LoginErr> {
         let owner = self.owner.ok_or(LoginErr::Unclaimed)?;
         if now_ms.saturating_sub(self.login_window_start) >= FAIL_WINDOW_MS {
@@ -164,20 +168,25 @@ impl Auth {
             self.login_fails = 0;
         }
         let ip = u32::from_be_bytes(peer);
-        // this source's slot (a stale window counts as zero), else the slot with the oldest window
+        // this source's slot (a stale window counts as zero), else the slot with the oldest window among those not
+        // throttled now, so a throttled source keeps its count when many sources appear; if every slot is
+        // throttled, the oldest of all, so a new source can always present a correct key
+        let held = |e: &(u32, u32, u64)| e.2 != 0 && e.1 >= MAX_FAILS_PER_WINDOW && now_ms.saturating_sub(e.2) < FAIL_WINDOW_MS;
         let i = (0..SRC_SLOTS).find(|&k| self.src[k].0 == ip && self.src[k].2 != 0)
+            .or_else(|| (0..SRC_SLOTS).filter(|&k| !held(&self.src[k])).min_by_key(|&k| self.src[k].2))
             .unwrap_or_else(|| (0..SRC_SLOTS).min_by_key(|&k| self.src[k].2).unwrap_or(0));
         // (a window start of 0 = an empty slot: never matched, always re-initialised)
         if self.src[i].0 != ip || self.src[i].2 == 0 || now_ms.saturating_sub(self.src[i].2) >= FAIL_WINDOW_MS {
             self.src[i] = (ip, 0, now_ms.max(1));
         }
-        if self.src[i].1 >= MAX_FAILS_PER_WINDOW || self.login_fails >= GLOBAL_LOGIN_FAILS {
+        if self.src[i].1 >= MAX_FAILS_PER_WINDOW {
             return Err(LoginErr::Throttled);
         }
         if !ct_eq(&verifier_for(&owner.salt, token), &owner.verifier) {
+            // counted also past the global limit; the answer says nothing about the key either way
             self.src[i].1 += 1;
-            self.login_fails += 1;
-            return Err(LoginErr::BadToken);
+            self.login_fails = self.login_fails.saturating_add(1);
+            return Err(if self.login_fails > GLOBAL_LOGIN_FAILS { LoginErr::Throttled } else { LoginErr::BadToken });
         }
         let id = rand16().ok_or(LoginErr::NoEntropy)?;
         // Reuse an expired slot, else evict the session closest to expiry.
@@ -312,9 +321,47 @@ pub fn mcauth_selftest() -> bool {
             _ => false,
         }
     };
-    let pass = owner.is_some() && placeholder_unclaimed && unclaimed_refused && bad && good && session_ok && throttled && other_src && logout_ok;
-    kprint!(" [P-mcauth] {} — owner auth (ADR 0037 D3): verifier parsed={} placeholder=unclaimed={} unclaimed refuses login={} bad token refused={} token→session={} session cookie valid/forged/absent/expired={} throttle+recovery={} another source unaffected by a guessing host={} logout (this session / everywhere / forged ends nothing)={}\n",
-        if pass { "PASS" } else { "FAIL" }, owner.is_some(), placeholder_unclaimed, unclaimed_refused, bad, good, session_ok, throttled, other_src, logout_ok);
+    // F-06: 60 wrong keys from 12 sources fill the global limit; the owner's correct key is still accepted, a wrong
+    // key is then `Throttled` and still counted (the 5th wrong key throttles that source for a correct key too)
+    let f06 = {
+        let mut a = Auth::new(owner);
+        let mut all_bad = true;
+        for s in 1..=12u8 {
+            for _ in 0..MAX_FAILS_PER_WINDOW {
+                all_bad &= a.login_from([10, 99, 0, s], b"x", 20_000 + s as u64, || None) == Err(LoginErr::BadToken);
+            }
+        }
+        let owner_in = a.login_from([10, 99, 0, 13], token, 20_100, || Some([11; 16])).is_ok();
+        let mut over = true;
+        for _ in 0..MAX_FAILS_PER_WINDOW {
+            over &= a.login_from([10, 99, 0, 14], b"x", 20_101, || None) == Err(LoginErr::Throttled);
+        }
+        let counted = a.login_fails == 65 && a.login_from([10, 99, 0, 14], token, 20_102, || Some([12; 16])) == Err(LoginErr::Throttled);
+        // every slot in use: sources 1..N-1 throttled (source 1 has the oldest window), source N with one failure.
+        // A new source takes the oldest slot that is NOT throttled (source N's), and source 1 keeps its count
+        let ipn = |k: usize| (0x0a63_0000u32 + k as u32).to_be_bytes();
+        let mut c = Auth::new(owner);
+        for k in 1..SRC_SLOTS {
+            for _ in 0..MAX_FAILS_PER_WINDOW {
+                let _ = c.login_from(ipn(k), b"x", 40_000 + k as u64, || None);
+            }
+        }
+        let _ = c.login_from(ipn(SRC_SLOTS), b"x", 41_000, || None);
+        let new_in = c.login_from(ipn(SRC_SLOTS + 1), token, 41_001, || Some([13; 16])).is_ok();
+        let kept = c.login_from(ipn(1), token, 41_002, || Some([14; 16])) == Err(LoginErr::Throttled)
+            && c.src.iter().all(|e| e.0 != u32::from_be_bytes(ipn(SRC_SLOTS)))
+            && c.src.iter().filter(|e| e.1 >= MAX_FAILS_PER_WINDOW).count() == SRC_SLOTS - 1;
+        // every slot throttled: a new source with the correct key still gets in
+        let _ = c.login_from(ipn(SRC_SLOTS + 1), b"x", 41_003, || None);
+        for _ in 0..MAX_FAILS_PER_WINDOW {
+            let _ = c.login_from(ipn(SRC_SLOTS + 1), b"x", 41_004, || None);
+        }
+        let full_in = c.src.iter().all(|e| e.1 >= MAX_FAILS_PER_WINDOW) && c.login_from(ipn(SRC_SLOTS + 2), token, 41_005, || Some([15; 16])).is_ok();
+        all_bad && owner_in && over && counted && new_in && kept && full_in
+    };
+    let pass = owner.is_some() && placeholder_unclaimed && unclaimed_refused && bad && good && session_ok && throttled && other_src && logout_ok && f06;
+    kprint!(" [P-mcauth] {} — owner auth (ADR 0037 D3): verifier parsed={} placeholder=unclaimed={} unclaimed refuses login={} bad token refused={} token→session={} session cookie valid/forged/absent/expired={} throttle+recovery={} another source unaffected by a guessing host={} logout (this session / everywhere / forged ends nothing)={} F-06 (a correct key is accepted past the global limit, a wrong one is throttled and counted, with every slot in use a new source takes a slot that is not throttled and a throttled source keeps its count, a new source gets in with every slot throttled)={}\n",
+        if pass { "PASS" } else { "FAIL" }, owner.is_some(), placeholder_unclaimed, unclaimed_refused, bad, good, session_ok, throttled, other_src, logout_ok, f06);
     pass
 }
 
