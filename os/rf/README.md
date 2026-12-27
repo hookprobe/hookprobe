@@ -29,18 +29,18 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`sensor-unit/`](sensor-unit/) | — | The telemetry side of a sensor unit's firmware, the part with no hardware in it: a fixed buffer that drops its oldest observation and counts it, record numbering, heartbeat and health cadence, the unit's own rate limit, bursts that wait sent together as one record with a list, and the checks before a command from the node is handed to the firmware, the node's time among them; tested end to end against `sensor-ingest` (backlog B-2, the part before the handshake and sealing; not firmware) | An Ethernet sensor unit, which does not exist |
 | [`sensor-command/`](sensor-command/) | — | The six commands a node may send a sensor unit, as bytes: the unit's strict reader, the node's writer and its numbering (the layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-update/`](sensor-update/) | — | Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, a recovery image when neither slot can run (backlog B-3, the part with no cryptography in it; the signature check is the caller's) | An Ethernet sensor unit, which does not exist |
-| [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts, one to a record or in lists, into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, each result with the time the unit stated and its bound, and with what is known not to have arrived (record numbers passed over, observations the unit says it dropped); a watch that says when a band's noise floor, as the unit reports it, has been outside its calibrated range for longer than a set time (the fact behind OP-12, with no cause named); with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
+| [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts, one to a record or in lists, into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, each result with the time the unit stated and its bound, and with what is known not to have arrived (record numbers passed over, observations the unit says it dropped); a watch that says when a band's noise floor, as the unit reports it, has been outside its calibrated range for longer than a set time (the fact behind OP-12, with no cause named); a comparison that lays the firings of several sensors of a site side by side in common time and says, for each, which other sensors fired the same and which listened and did not, with every reason a sensor's silence says nothing told apart; with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 450 tests, on the host
+cargo test --workspace --release --locked      # 463 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 450 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 463 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; all eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
@@ -112,8 +112,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   with no real scan; not called by the kernel.
 - `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
   figure nobody has measured and on readings the caller vouches for; `sensor-detect` puts a
-  stamp on what a sensor's records give, nothing else does, and `rf-correlate` does not use
-  the bounds; not called by the kernel.
+  stamp on what a sensor's records give and compares several sensors' firings within the
+  bounds, nothing else does, and `rf-correlate` does not use the bounds; not called by the
+  kernel.
 - `rf-graph-cost`: a model of the graph table's rules, not the table; its node and edge
   kinds are a reading of a vocabulary draft that is not accepted; its scenes are stated, not
   observed, so its figures say what the rules do with a load, not what load a site has; not
@@ -152,7 +153,12 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   its reception watch has no range or time from a receiver, was run against one floor
   estimator (`burst-extract`'s) on levels that step, is one sensor's, and goes blind when
   the unit is behind, since a reading of the floor is dropped like a burst; a burst that arrives for a
-  window already ended is not used; not called by the kernel.
+  window already ended is not used; its comparison of several sensors believes every
+  clock's stated bound (one that is further off than it says gives a wrong answer, pinned
+  as a test), takes what each sensor receives from the set-up, calls a match what is only
+  the same rule, a like packet interval, bands that meet and windows that may have shared
+  time, knows nothing of where a sensor stands or what it could have heard, compares
+  firings only, and was run on hand-written records of one link; not called by the kernel.
 - `rf-fuzz`: checks only the properties it states, on made-up seeds; covers the code that
   reads bytes from the air (Layers 1 and 2), the count of the scans and the sensor unit's records and commands, not the Layer-3 crates on their own; the libFuzzer run
   recorded there had no address sanitizer, and the CI fuzz job does not start on a change
