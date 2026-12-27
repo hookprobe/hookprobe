@@ -8,6 +8,7 @@
 //!     bytes to multicast, broadcast or 169.254/16, which `is_internal` takes for the internet
 //!   E label rule(117|118) source ts   an event the owner would get: one per rule and device in 300 s, as long as it fires
 //!   D label day source slots frames up_bytes max60 max900 max_peers lan_admin_syns local_bytes   one device and UTC day
+//!   H label hardware_address source frames   which inside addresses a hardware address sent from
 //!   S label frames= cut= len0= copies= v6_up= v6_down= v6_unclear= (bytes) v6_admin= v6_admin_lost= (attempts)
 //! Rule 117 over IPv6, as `lateral_observe6`: both ends by hardware address, named by the IPv4 address that address sends
 //! from (here learnt from the capture, in the kernel the DHCP lease), else by a hash shown as 240.x.x.x or above.
@@ -35,7 +36,7 @@ struct Lat { start: f64, peers: HashSet<u32>, said: bool }
 #[derive(Default)]
 struct Day { slots: HashSet<u64>, frames: u64, up: u64, m60: u64, m900: u64, peers: usize, admin: u64, local: u64 }
 #[derive(Default)]
-struct All { minute: HashMap<u32, Win>, slow: HashMap<(u32, u32), Win>, lat: HashMap<u32, Lat>, day: HashMap<(u64, u32), Day>, n: [u64; 9], last: VecDeque<Vec<u8>>, name: HashMap<[u8; 6], u32>, client: HashSet<[u8; 6]>, event: HashMap<(u16, u32), u64> }
+struct All { minute: HashMap<u32, Win>, slow: HashMap<(u32, u32), Win>, lat: HashMap<u32, Lat>, day: HashMap<(u64, u32), Day>, n: [u64; 9], last: VecDeque<Vec<u8>>, name: HashMap<[u8; 6], u32>, client: HashSet<[u8; 6]>, event: HashMap<(u16, u32), u64>, from: HashMap<([u8; 6], u32), u64> }
 
 impl All {
     /// The kernel's `refire_ok` with its 300 s, whole seconds.
@@ -113,6 +114,7 @@ fn packet(f: &[u8], cut: bool, link: u32, ts: f64, label: &str, a: &mut All) -> 
     if matches!(link, 1 | 113) {
         let m: [u8; 6] = f[6..12].try_into().unwrap();
         a.name.insert(m, src);
+        *a.from.entry((m, src)).or_default() += 1;
         if !inside(dst) && !local(dst) { a.client.insert(m); }
     }
     let d = a.day.entry(((ts / 86400.0) as u64, src)).or_default();
@@ -221,5 +223,6 @@ fn main() {
     for ((day, s), d) in days {
         println!("D\t{label}\t{day}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", ip(*s), d.slots.len(), d.frames, d.up, d.m60, d.m900, d.peers, d.admin, d.local);
     }
+    for ((m, s), n) in &a.from { println!("H\t{label}\t{}\t{}\t{n}", m.map(|x| format!("{x:02x}")).concat(), ip(*s)); }
     println!("S\t{label}\tframes={} cut={} len0={} copies={} v6_up={} v6_down={} v6_unclear={} v6_admin={} v6_admin_lost={}", a.n[0], a.n[1], a.n[2], a.n[3], a.n[4], a.n[5], a.n[6], a.n[7], a.n[8]);
 }

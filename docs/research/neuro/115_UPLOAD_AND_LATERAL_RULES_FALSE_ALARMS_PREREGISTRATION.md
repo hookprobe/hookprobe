@@ -61,14 +61,17 @@ them, and no data here was used to.
   events an owner would get by the 300 s rule, are reported beside it.
 - **IPv6:** attempts on the six ports count for 117 by the hardware addresses of both ends, as in the kernel; the IPv4
   name of a hardware address is learnt from the capture, where the kernel has the DHCP lease. Attempts without
-  hardware addresses are counted, and make 117 "not fully tested" in that set. Bytes over IPv6 are split into sent and received the
-  same way.
+  hardware addresses are counted, and make 117 "not fully tested" in that set. Bytes over IPv6 are split into sent and
+  received the same way.
 - **Multicast, broadcast and 169.254/16** count, as in the kernel's test. An alert that they alone cause is named apart.
 - **Time:** the 10-minute slots in which the device sent anything, as in docs 112 and 114.
-- **Who counts.** Homes: every inside address in the file, over the time of the device that uploads most. Office: the
-  13 listed machines, without the 7 machine-days an attacker controlled (doc 112 §3). The servers .50 and .51 were attacked on some days, not
-  controlled: they count, and an alert on them is named apart. Phones: the phone, without the days left out by doc 114's gate
-  rule. **The phones' figures with no day left out are printed beside it**, since in doc 114 that decided pass or fail.
+- **Who counts.** All addresses of one device are one device.
+  - Homes: the file's own device, known by the hardware address in its file name. Other addresses in the file are other
+    devices with files of their own, or the router: their alerts are named apart and not counted twice.
+  - Office: the 13 listed machines, without the 7 machine-days an attacker controlled (doc 112 §3). The servers .50 and .51
+    were attacked on some days, not controlled: they count, and an alert on them is named apart.
+  - Phones: the address that uploads most in the file, with the others of its hardware address; the days left out by doc 114's
+    gate rule do not count. **The figures with no day left out are printed beside it**, since in doc 114 that decided pass or fail.
 
 | Gate | Pass when |
 |---|---|
@@ -94,8 +97,8 @@ them, and no data here was used to.
 - **118 passes:** it stays as it is, with a measured figure beside it.
 - **Either way** the IPv6 gap goes to HomePods as a finding. A fix there needs the operator's approval in their session.
 - **Not shown:** whether the rules catch real theft or real movement; computers after 2017; two or more people's photo
-  backups at once; a true rate for
-  phones: about 9 days from two of them cannot show one near 0.14.
+  backups at once; a true rate for phones: about 9 days from two of them cannot
+  show one near 0.14.
 
 ## 6. The run
 
@@ -105,18 +108,19 @@ in intel-data's records.
 
 | File | SHA-256 |
 |---|---|
-| `bulk/bulk.rs` | `2fc835f6adc75c8ee656287e42eb17598e3d301a3b1cc6a9783716d3762d21cf` |
+| `bulk/bulk.rs` | `7a146f63bd615d086f241bd9dd5b09b37f452e421cb3a73748243955fe44976d` |
 | `bulk/run.sh` | `d6ab41a03fbcd38a37f9d3523d71832ad31e6f2f3b1a8d3dec14d87e0e5b523c` |
-| `bulk/score.py` | `cf3089cdc3ce52792c4eafded86232cd39d4053c0ee01bde56f29a2d04910a19` |
-| `bulk/test_bulk.py` | `562413d6bb799f00ffed39cf51ceb324f64f7d651d41b847450e087a72fdab92` |
-| `bulk/test_score.py` | `80ab1051e903fb302bec65a288c83d177280b4f34b52a7f1c9034458f96c13eb` |
-| binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `4ebfddc6270b58eb0c2b497ae3d26ef56283325adef1a17a883c8ce694471481` |
+| `bulk/score.py` | `cfe232baaf3446634dd519363b27824a73ebef9f0718b8a9a21d83b0274dc19c` |
+| `bulk/test_bulk.py` | `18a7aee1463f7ebf5c5349826ec5feae306c29eb7985222b4415b9a3d7c01d23` |
+| `bulk/test_score.py` | `b697a4b6c1cee108ee8bfe7ab7a8dba8f146c92c40476863dc78967489745b11` |
+| binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `6c5897ec5c700fedecd50539b2ccf24d6ad7a33eb6371a42db93368a75be4fff` |
 
 - **Checked on made-up captures only:** each limit just below and just above, both capture formats, copies, and 150 random
-  captures with 470 alerts where a second counter written apart gives the same alerts. 33 of 33 mistakes
+  captures with 470 alerts where a second counter written apart gives the same alerts. 37 of 37 mistakes
   planted in the counter and the scorer are noticed.
 - **intel-data's review of the first version:** its own counter, written from the kernel source, gave the same alerts and day
-  tables on 1,000 random captures. Its five corrections are in this version.
+  tables on 1,000 random captures. Its corrections (five, then a sixth on
+  the second version) are in this one.
 - **Order:** intel-data's review and registry entries; the go; the run; the hash of the outputs to intel-data; the score, once;
   intel-data's recount, from the phone captures with its own counter and from the output files for homes and office.
 - A crash or a drive drop before the score: repeated from the start and disclosed. After the score there is no second run.
