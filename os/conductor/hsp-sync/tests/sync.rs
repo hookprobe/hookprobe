@@ -129,7 +129,10 @@ impl Drop for Served {
 struct Dir(PathBuf);
 impl Dir {
     fn new(name: &str) -> Dir {
-        let p = std::env::temp_dir().join(format!("hsp-sync-test-{}-{name}", std::process::id()));
+        // Tests run as threads of one process: the count keeps two that pick the same name apart.
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("hsp-sync-test-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         Dir(p)
