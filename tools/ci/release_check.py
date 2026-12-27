@@ -6,6 +6,7 @@ The release identity (display version, codename, SemVer) lives in hal::release a
   - the [package] version of every Cargo.toml in the repository,
   - the "version" of every package.json outside legacy/ (and its package-lock.json root entries),
   - the version of every local (source-less) package in every Cargo.lock,
+  - every release the brand sources name in words (brand/rules.json, brand/templates/*.html),
 and when the release note docs/releases/v<VERSION>.md is missing.
 
 Usage: python3 -I tools/ci/release_check.py [--root DIR]
@@ -91,6 +92,16 @@ def check(root):
                 for where, v in (("top", lk.get("version")), ('packages[""]', lk.get("packages", {}).get("", {}).get("version"))):
                     if v != semver:
                         problems.append(f"{rel}/package-lock.json {where}: version {v} != {semver}")
+    templates = os.path.join(root, "brand", "templates")
+    named = ["brand/rules.json"] + sorted("brand/templates/" + f for f in (os.listdir(templates) if os.path.isdir(templates) else []) if f.endswith(".html"))
+    for rel in named:
+        if not os.path.exists(os.path.join(root, rel)):
+            continue
+        text = open(os.path.join(root, rel), encoding="utf-8").read()
+        for v in sorted(set(re.findall(r"\bv(\d+\.\d+-\d+)\b", text)) - {version}):
+            problems.append(f"{rel}: names release v{v} != v{version}")
+        for c in sorted(set(re.findall(r'HookProbe OS v[\d.-]+ (?:\\"|"|&quot;)([^"\\&<]+)', text)) - {codename}):
+            problems.append(f'{rel}: names codename "{c}" != "{codename}"')
     note = os.path.join(root, "docs", "releases", f"v{version}.md")
     if not os.path.exists(note):
         problems.append(f"docs/releases/v{version}.md: release note missing")
