@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: twenty-one
+Drone detection in three layers, joined by one evidence record. Written for heqk: twenty-two
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -18,6 +18,7 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band and by packet timing, so the two detectors above each see one emitter | None needed |
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`iq-spectrum/`](iq-spectrum/) | 3 | Turns complex baseband samples into power spectra with an integer FFT: a software model of the step that feeds `burst-extract` | None needed |
+| [`capture-replay/`](capture-replay/) | 3 | A recording of complex baseband samples through `iq-spectrum` and `spectrum-ingest` on a host: raw I/Q bytes in four stated formats in, the pipeline's events out, with what the samples show (offset, level, clipping, I against Q) and a score against what was said to be on air. No recording from a receiver has been through it | None needed |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
@@ -33,17 +34,17 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 482 tests, on the host
+cargo test --workspace --release --locked      # 503 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 482 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 503 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; all eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
-| It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
+| It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed. [`capture-replay`](capture-replay/) is the way a recording gets in, and has read only recordings its own tests made |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
 
 ## What is missing before any of it works on a device
@@ -190,6 +191,13 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `iq-spectrum`: a software model, not timed on any device; a real receiver's DC offset,
   I/Q imbalance, spurs and filter slopes are not modelled; levels are on an arbitrary
   reference; an input of only a count or two gives coarse decibel steps.
+- `capture-replay`: no recording from a receiver has been read; nothing is read from a
+  file but samples, so the format, rate, tuned frequency and start are the caller's word;
+  it measures a DC offset, unequal branches and clipping and corrects none of them. On
+  its made-up recordings, branches that differ by half a decibel give a strong link a
+  mirror image that fires as a second link, and a recording with a quarter of its samples
+  at full scale loses the ExpressLRS rule; the score takes the caller's word for what was
+  on air and cannot tell a transmitter that was off from a rule that failed.
 - `burst-extract`: `min_frames` counts frames, so the shortest burst it accepts changes with
   the frame period: at 32 µs frames the default of three let noise chains through (26 stray
   bursts in 20.8 million readings of the `iq-spectrum` test), six did not (none); start times are good to one frame, two when a noise spike directly

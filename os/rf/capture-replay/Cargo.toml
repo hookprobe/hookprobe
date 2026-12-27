@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "capture-replay"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "A recording of complex baseband samples through the whole Layer-3 chain on the host: raw I/Q bytes in, the pipeline's events out, with what the samples themselves show and a score against what was said to be on air"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# samples to power spectra
+iq-spectrum = { path = "../iq-spectrum" }
+# spectra to events
+spectrum-ingest = { path = "../spectrum-ingest" }
+burst-extract = { path = "../burst-extract" }
+rf-evidence = { path = "../rf-evidence" }
+
+[dev-dependencies]
+# the channel plan and hop sequence of the made-up link in the test captures
+elrs-detector = { path = "../elrs-detector" }
