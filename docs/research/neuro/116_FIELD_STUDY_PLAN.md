@@ -1,7 +1,7 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: plan passed by intel-data; the tools are written and tested on made-up traffic only (§10). Nothing runs, and no household traffic has been read
-for it.** On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
+**Status: plan passed by intel-data; tools not yet passed for a start.** They are written and tested on made-up traffic only (§10), and the faults of the first review are mended,
+but intel-data's second review is open. Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other decision of §9 is open.
 
 ## 1. Why
 
@@ -198,7 +198,8 @@ What a crash loses: the counts and alerts since the last 04:00 are in memory onl
 Of 19 mistakes planted in the new code, 18 are noticed; the other one changes no result.
 
 **A full made-up day, on the Mac:** 40,000,000 frames (about 40 GB) with the second counter and the filter check in 58 s; all agree. Memory: runner 13 MB, `side` 102 MB, **`bulk` up to 491 MB,
-and two of them run.** That day had 1,000,000 pairs of device and outside address, far more than a home should have; the need grows with the pairs. **A small router may not have that
+and two of them run.** That day had 1,000,000 pairs of device and outside address, far more than a home should have; the need grows with the pairs. intel-data's smaller day (4,000,000 frames,
+50,000 outside addresses, also on the Mac) needed 15 MB for `bulk`, 27 for `slowscan`, 6 for `dropscan`, 6 for `ctlscan` and 9 for `side`. **A small router may not have that
 memory. Its own load and memory are not tested.**
 
 **Load, on the Mac (M5 Pro):** 1,000,000 full-size frames in 1.2 s, 2,000,000 small ones in 1.1 s; with the second counter beside it 1.4 s and 1.3 s. A line of 1 Gbit/s carries about 81,000 full-size frames a
@@ -210,7 +211,7 @@ second. The machine that would run it is not tested.
 - If the capture program gives no figure for lost frames, the day counts as one with lost frames.
 - An alert question can name only what the counters know: port, size, and a 10-minute slot.
 
-`second/` holds intel-data's two programs, copied unchanged.
+`second/` holds intel-data's two programs and their test, copied unchanged. `cases.py` runs in a folder with the built `side`, `keepcheck` and `side1` (an older `side`, or a copy).
 
 | File | SHA-256 |
 |---|---|
@@ -222,6 +223,7 @@ second. The machine that would run it is not tested.
 | `homestudy/genday.rs` | `d2f11da9a37f1926ff1d3166461b4eeb706278041aac0063a09ab640707560a1` |
 | `homestudy/second/side.rs` | `06ffbc72e786f982baded4435fe2ab43b65d96c255b377dd217a6ed55a61a55e` |
 | `homestudy/second/keepcheck.rs` | `a8d8ef8b8315c3f948e77cf9412f3ab56ce048579e00df35860f24ff37583501` |
+| `homestudy/second/cases.py` | `4b6a476eab18896e7d29774d6bb7225145455e89bc6e34856c9a5b09558b325b` |
 | `bulk/bulk.rs` | `e5bc96f9b19bc73fe54f09edc22ccd664a31d89203f06aee913e5c1726b4500e` |
 | `slowscan/slowscan.rs` | `37563a0e382a35910e0609acd29117d6a6524116ca8838055460678bdde5683f` |
 | `dropscan/dropscan.rs` | `a246ea4f892492dab522733b0b964b7de2066392cb73f0df43e3b398e04a684f` |
