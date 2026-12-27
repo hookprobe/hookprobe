@@ -42,7 +42,7 @@ fn stop(why: &str) -> ! { eprintln!("STOP, {why}"); std::process::exit(1) }
 struct List { router: Vec<Mac>, prefix: Vec<(u128, u32)>, dev: BTreeMap<u8, (String, u32, Mac)>, by_ip: HashMap<u32, u8>, by_mac: HashMap<Mac, u8> }
 
 fn mac(s: &str) -> Option<Mac> {
-    let v: Vec<u8> = s.split(':').map(|x| u8::from_str_radix(x, 16)).collect::<Result<_, _>>().ok()?;
+    let v: Vec<u8> = s.split(':').map(|x| u8::from_str_radix(x, 16).ok().filter(|_| x.len() == 2)).collect::<Option<_>>()?;
     v.try_into().ok()
 }
 impl List {
@@ -58,7 +58,7 @@ impl List {
         match w[..] {
             [] => Some(()),
             [c, ..] if c.starts_with('#') => Some(()),
-            ["router", m] => { self.router.push(mac(m)?); Some(()) }
+            ["router", m] => { let m = mac(m)?; if self.router.contains(&m) { return None; } self.router.push(m); Some(()) }
             ["prefix", p] => {
                 let (a, b) = p.split_once('/')?;
                 let b: u32 = b.parse().ok().filter(|b| (16..=128).contains(b))?;
