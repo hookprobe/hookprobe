@@ -1602,7 +1602,7 @@ fn a_roster_the_node_made_up_is_refused_by_a_join_that_checks_the_head_the_owner
     use hsp_sync::members::{join_checked, roster_head};
     // The household's node, and the same node's keys on another disk holding a roster someone else made.
     let (honest, forging) = (Served::start(), Served::start());
-    let (owner, intruder, new) = (Dir::new("j-owner"), Dir::new("j-intruder"), Dir::new("j-new"));
+    let (owner, intruder, new) = (Dir::new("jc-owner"), Dir::new("jc-intruder"), Dir::new("jc-new"));
     for (node, first) in [(&honest, &owner), (&forging, &intruder)] {
         init(&first.0, &mut entropy()).unwrap();
         node.run(|s| enrol(s, &cfg(&first.0), &mut entropy())).ok().unwrap();
@@ -1624,12 +1624,12 @@ fn a_roster_the_node_made_up_is_refused_by_a_join_that_checks_the_head_the_owner
         d
     };
     // Unchecked, it takes the made-up roster and a key the intruder holds.
-    let fooled = copy("j-fooled");
+    let fooled = copy("jc-fooled");
     assert_eq!(forging.run(|s| join(s, &cfg(&fooled.0))).unwrap(), 2);
     assert_eq!(key_of(&fooled), key_of(&intruder));
     assert_ne!(key_of(&fooled), key_of(&owner));
     // Checked, it is refused and nothing is taken: no key, no roster.
-    let careful = copy("j-careful");
+    let careful = copy("jc-careful");
     let e = forging.run(|s| join_checked(s, &cfg(&careful.0), &head)).unwrap_err();
     assert!(e.contains("not the one the enrolled device showed"), "{e}");
     assert!(!careful.0.join("key").exists() && !careful.0.join("roster").exists() && !careful.0.join("chain").exists());
@@ -1638,14 +1638,14 @@ fn a_roster_the_node_made_up_is_refused_by_a_join_that_checks_the_head_the_owner
     assert_eq!(key_of(&careful), key_of(&owner));
 
     // A head shown before the roster grew still passes: a third device is admitted, then the second joins.
-    let (late, third) = (copy("j-late"), Dir::new("j-third"));
+    let (late, third) = (copy("jc-late"), Dir::new("jc-third"));
     let (keys3, fingerprint3) = request(&third.0, &mut entropy()).unwrap();
     honest.run(|s| admit(s, &cfg(&owner.0), &keys3, &fingerprint3, &mut entropy())).unwrap();
     assert_eq!(honest.run(|s| join_checked(s, &cfg(&late.0), &head)).unwrap(), 3);
     // A head that is not one: refused before the node is asked for anything of the roster.
     let other = format!("{}{}", &head[..head.len() - 1], if head.ends_with('0') { '1' } else { '0' });
     for bad in ["", "2", "0-00", "2-zz", &head[..head.len() - 1], other.as_str()] {
-        let fresh = copy("j-bad");
+        let fresh = copy("jc-bad");
         assert!(honest.run(|s| join_checked(s, &cfg(&fresh.0), bad)).is_err(), "{bad}");
         assert!(!fresh.0.join("key").exists());
     }
