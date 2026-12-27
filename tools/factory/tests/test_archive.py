@@ -936,7 +936,9 @@ class Workflow(unittest.TestCase):
                          {"collect": {"contents": "read", "actions": "read", "pull-requests": "read"},
                           "propose": {"contents": "write", "pull-requests": "write"}})
         secrets = {j: sorted(set(re.findall(r"secrets\.(\w+)", json.dumps(v)))) for j, v in self.jobs.items()}
-        self.assertEqual(secrets, {"collect": [], "propose": ["AUTOFIX_TOKEN"]})
+        # collect: the operator's confidential-topics list only (ADR 0088 A1.1; no token, no model key). It runs
+        # trusted code over downloaded data and executes nothing from it; its permissions stay read-only
+        self.assertEqual(secrets, {"collect": ["FACTORY_DENYLIST"], "propose": ["AUTOFIX_TOKEN"]})
         for st in self.jobs["propose"]["steps"]:
             for v in list((st.get("env") or {}).values()) + list((st.get("with") or {}).values()):
                 if "AUTOFIX_TOKEN" in str(v):
@@ -982,6 +984,21 @@ class Workflow(unittest.TestCase):
                 if "run" in st:
                     p = subprocess.run(["bash", "-n"], input=st["run"], text=True, capture_output=True)
                     self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_the_deny_list_reaches_collect_only_and_is_never_uploaded(self):
+        # ADR 0088 A1.1: the operator's confidential-topics list, a secret. One reference, in the collect step's env;
+        # written outside the workspace and outside the directory that is uploaded; exported only when it is set.
+        self.assertEqual(self.text.count("secrets.FACTORY_DENYLIST"), 1)
+        self.assertIn("          DENYLIST: ${{ secrets.FACTORY_DENYLIST }}", self.text)
+        line = [ln for ln in self.text.splitlines() if "FACTORY_DENYLIST_FILE" in ln and "export" in ln]
+        self.assertEqual(len(line), 1)
+        self.assertIn('if [ -n "${DENYLIST:-}" ]; then (umask 077; printf \'%s\\n\' "$DENYLIST" > "$RUNNER_TEMP/deny.txt"); '
+                      'export FACTORY_DENYLIST_FILE="$RUNNER_TEMP/deny.txt"; fi', line[0])
+        self.assertLess(self.text.index(line[0]), self.text.index("archive.py collect --since"))
+        self.assertIn('path: "${{ runner.temp }}/archive"', self.text)      # what is uploaded: not deny.txt's directory
+        self.assertNotIn("deny.txt", self.text.split("archive.py collect --since", 1)[1])
+        self.assertNotIn("DENYLIST", self.text.split("\n  propose:", 1)[1])   # the job that pushes never holds it
+        self.assertEqual(archive.DENYLIST_ENV, "FACTORY_DENYLIST_FILE")
 
     def test_g0_wiring_accepts_it(self):
         sys.path.insert(0, os.path.join(ROOT, "tools", "ci"))
