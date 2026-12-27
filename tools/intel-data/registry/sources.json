@@ -11175,7 +11175,7 @@
    "update_frequency": "static",
    "labels_available": false,
    "label_quality": "No labels: all traffic is benign device activity; no ground-truth annotations (README).",
-   "known_limitations": "Lab testbed, not a lived-in home, so nuisance rates may be optimistic (Neuro doc 17). Benign only. Full payloads are included. Five recordings (August door bell, LiFX, Nest Drop Cam, Withings sleep sensor, iHome) hold frames with a wrong clock, 11 hours in all, dated 1970 to 2012; the real data starts in September 2016. Leave them out of anything that uses a device's first frame (found by Neuro, doc 122).",
+   "known_limitations": "Lab testbed, not a lived-in home, so nuisance rates may be optimistic (Neuro doc 17). Benign only. Full payloads are included. Five recordings (August door bell, LiFX, Nest Drop Cam, Withings sleep sensor, iHome) hold frames with a wrong clock, 11 minutes in 11 different hours, dated 1970 to 2012; the real data starts in September 2016. Leave them out of anything that uses a device's first frame (found by Neuro, doc 122).",
    "license_id": "cc0-1.0",
    "license_class": "OPEN",
    "commercial_use": "yes",
