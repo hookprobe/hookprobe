@@ -79,6 +79,7 @@ artefact by SHA-256.
 | [findings.json](findings.json) | Machine-readable finding register | Live |
 | [dynamic-test-plan.md](dynamic-test-plan.md) | Proposed QEMU, passive and active tests | **Awaiting approval** |
 | remediation-plan.md | Prioritized fixes | After findings are reviewed |
+| design-proposals.md | Designs for D-01, F-06, F-02/F-13, F-07; decision on F-08 | Written 2026-12-27 |
 | executive-summary.md | Posture and open risks | At the end |
 | [assessment-log.md](assessment-log.md) | Running log of every action taken | Live |
 - `metal-results.md`: live rows on the CM5, 2026-12-25 and 2026-12-26.
