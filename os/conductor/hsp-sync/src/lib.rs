@@ -280,6 +280,9 @@ pub struct Checked {
     /// checkpoints were written over, or the node is on an older disk. `repair` or the next run that stores
     /// puts them back from this device's copy. Only `check` looks.
     pub withheld: usize,
+    /// The node's snapshot schedule was set since this device last looked (now, and what it saw before): by
+    /// the owner, from this device or another. Said once. Only `check` looks.
+    pub schedule_changed: Option<(Sched, Option<Sched>)>,
 }
 
 impl Checked {
@@ -313,7 +316,14 @@ pub fn check_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool
     save_index(cfg, &index)?;
     let (behind, withheld) = members::behind(shell, cfg, &mut client, &mut index)?;
     save_index(cfg, &index)?;
-    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld })
+    // A node that does not answer its schedule is not a reason to fail a check.
+    let schedule_changed = schedule(shell, cfg).ok().flatten().and_then(|now| {
+        let before = seen_schedule(cfg.state);
+        let changed = now.set.is_some() && before.is_none_or(|b| (b.every, b.keep, b.lock, b.set) != (now.every, now.keep, now.lock, now.set));
+        let _ = save_schedule(cfg.state, &now);
+        changed.then_some((now, before))
+    });
+    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld, schedule_changed })
 }
 
 /// A snapshot of the volume, as `snapshots` lists it.
@@ -427,6 +437,53 @@ pub fn set_limit(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, blocks: u64) -> Re
     }
     let mut client = Client::new(cfg.namespace);
     one(shell, "the limit is not set", &mut |msg| client.set_quota(msg, blocks), &hsp_client::quota_set)
+}
+
+/// The node's snapshot schedule, as [`schedule`] reads it.
+pub type Sched = hsp_client::Schedule;
+
+/// The schedule this device saw at its last `check` or `schedule`, from the state's `schedule` file.
+fn seen_schedule(state: &Path) -> Option<Sched> {
+    let text = std::fs::read_to_string(state.join("schedule")).ok()?;
+    let v: Vec<u64> = text.split_whitespace().map(|f| f.parse().ok()).collect::<Option<_>>()?;
+    match v[..] {
+        [every, keep, lock] => Some(Sched { every, keep, lock, set: None, skipped: false }),
+        [every, keep, lock, at, changes] => Some(Sched { every, keep, lock, set: Some((at, changes)), skipped: false }),
+        _ => None,
+    }
+}
+
+fn save_schedule(state: &Path, s: &Sched) -> Result<(), String> {
+    let set = s.set.map_or(String::new(), |(at, changes)| format!(" {at} {changes}"));
+    std::fs::write(state.join("schedule"), format!("{} {} {}{set}\n", s.every, s.keep, s.lock)).map_err(|e| format!("the schedule seen is not kept: {e}"))
+}
+
+/// The node's own snapshots: how often, how many kept, each locked for how long, and when the owner last set
+/// it. `None`: the node takes none, or is one from before it said. Any device that reads the namespace may ask.
+///
+/// The schedule is the node's word. What it promises is checked by `snapshots`, which lists what is there.
+pub fn schedule(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Option<Sched>, String> {
+    let mut client = Client::new(cfg.namespace);
+    Ok(one(shell, "the schedule is not read", &mut |msg| client.storage_status(msg), &hsp_client::status)?.schedule)
+}
+
+/// The owner sets the node's snapshot schedule: one every `every` seconds, `keep` kept, each locked for `lock`
+/// seconds. Returns the root generation that holds it.
+///
+/// - The node takes this from the volume's owner only, and only within its ranges and above its floor: a
+///   period of 6 hours to 7 days, 2 to 31 kept, a lock of at least the period and 7 days and at most 30 days.
+///   **It cannot be turned off here.**
+/// - Snapshots already taken keep their locks. A shorter lock frees space only as the older locks run out.
+/// - After a shorter period the node may go without a snapshot for some periods, until older locked ones
+///   free their numbers; `schedule` says so.
+pub fn set_schedule(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, every: u64, keep: u64, lock: u64) -> Result<u64, String> {
+    let mut client = Client::new(cfg.namespace);
+    let root = one(shell, "the schedule is not set", &mut |msg| client.set_schedule(msg, every, keep, lock), &hsp_client::schedule_set)?;
+    // What this device set is what it has seen: its own change is not news to it.
+    if let Ok(Some(now)) = schedule(shell, cfg) {
+        save_schedule(cfg.state, &now)?;
+    }
+    Ok(root)
 }
 
 /// What [`restore`] did.
@@ -738,7 +795,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         }).count();
         if replaced >= cfg.mass {
             done.held_back = replaced;
-            done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
+            done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
             return Ok(done);
         }
     }
@@ -908,7 +965,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     if !done.stored.is_empty() {
         members::mark(shell, cfg, &mut client, &mut index)?;
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
     Ok(done)
 }
 
@@ -1291,7 +1348,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
     Ok(done)
 }
 
@@ -1426,6 +1483,6 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
             return Err(format!("no object this device can open is the file {name}"));
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0 };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
     Ok(done)
 }

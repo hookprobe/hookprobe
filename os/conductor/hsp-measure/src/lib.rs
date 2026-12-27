@@ -155,6 +155,7 @@ pub fn why(what: &str, e: hsp_client::Error) -> String {
         code::TOO_LARGE => "too large: more chunks, or a larger one, than the node takes",
         code::FULL => "the volume is full",
         code::QUOTA => "this namespace is at its limit (the detail, in 4 KiB blocks), counting what snapshots still hold of what it deleted",
+        code::BAD_SCHEDULE => "a snapshot schedule the node does not take: a period of 6 hours to 7 days, 2 to 31 kept, each locked for at least the period and 7 days (the detail, in seconds), at most 30 days and no longer than they are kept",
         code::UNAVAILABLE => "unavailable",
         code::BUSY => "busy",
         code::OUT_OF_ORDER => "out of order",

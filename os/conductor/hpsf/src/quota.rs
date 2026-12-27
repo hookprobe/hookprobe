@@ -33,6 +33,7 @@
 //! secondary).
 //!
 //! **Limits** are one record in the raw block table, under a key no caller may use ([`RESERVED`]). 0: none.
+//! The owner's snapshot schedule ([`Stored`]) is a second such record; the engine only keeps it.
 use crate::object::{self, OBJECTS, TABLE_SHIFT};
 use crate::root::{Counts, Root};
 use crate::{read_checked, tree, write_meta, BlockDev, Fs, FsError, Ptr, BLOCK};
@@ -42,6 +43,23 @@ pub const RESERVED: u64 = 16;
 /// The record of limits.
 const LIMITS: u64 = (1 << TABLE_SHIFT) - 1;
 const LIM: &[u8; 8] = b"HPSFLIM1";
+/// The record of the owner's snapshot schedule.
+const SCHEDULE: u64 = (1 << TABLE_SHIFT) - 2;
+const SCH: &[u8; 8] = b"HPSFSCH1";
+
+/// The owner's snapshot schedule as the volume keeps it ([`Fs::schedule`]). The engine stores it and does
+/// nothing with it: the snapshots are the protocol layer's to take.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stored {
+    /// A snapshot every `every` seconds, `keep` kept, each locked for `lock` seconds.
+    pub every: u64,
+    pub keep: u64,
+    pub lock: u64,
+    /// When it was set (wall-clock seconds), by which device, and how many times it has been set.
+    pub at: u64,
+    pub by: u64,
+    pub changes: u64,
+}
 /// Where a snapshot record keeps the live numbers of its tree: six bytes for each namespace from 1, after the
 /// label's room.
 pub(crate) const SNAP_LIVE_AT: usize = 68 + object::LABEL_MAX;
@@ -57,19 +75,44 @@ pub struct Usage {
     /// The numbers as the running operation found them ([`Fs::run`] puts them back if it is undone).
     saved_live: [u64; 256],
     saved_held: [u64; 256],
+    /// What a look at every snapshot has learnt, so that an operation run again after a wait does not read it
+    /// all again: with many snapshots the reads of one look are more blocks than an event loop's cache holds,
+    /// and the operation would never end. Each snapshot's generation (`u64::MAX`: there is none) where the bit
+    /// of `snap_known` is set; the bits of `snap_touched` are the snapshots the running operation changed.
+    snap_gen: [u64; object::MAX_SNAPSHOTS as usize],
+    snap_known: u64,
+    snap_touched: u64,
+    /// The record last asked for in every snapshot, and the number from which they are still to be asked: the
+    /// ones below it do not name it. A snapshot's tree never changes, so this holds until a snapshot does.
+    asked: (u64, Ptr, u64),
 }
 
 impl Usage {
     pub const fn new() -> Self {
-        Self { live: [0; 256], held: [0; 256], walk_live: [0; 256], walk_all: [0; 256], saved_live: [0; 256], saved_held: [0; 256] }
+        Self { live: [0; 256], held: [0; 256], walk_live: [0; 256], walk_all: [0; 256], saved_live: [0; 256], saved_held: [0; 256], snap_gen: [0; object::MAX_SNAPSHOTS as usize], snap_known: 0, snap_touched: 0, asked: (0, Ptr::NONE, 0) }
     }
 
     pub(crate) fn save(&mut self) {
         (self.saved_live, self.saved_held) = (self.live, self.held);
+        self.snap_touched = 0;
     }
 
     pub(crate) fn put_back(&mut self) {
         (self.live, self.held) = (self.saved_live, self.saved_held);
+        // What was learnt of a snapshot the undone operation changed is of a state that is gone. The rest was
+        // read from snapshots it did not touch, and holds.
+        self.snap_known &= !self.snap_touched;
+        if self.snap_touched != 0 {
+            self.asked = (0, Ptr::NONE, 0);
+        }
+    }
+
+    /// Snapshot `number` changes (`None`: any may): nothing learnt of it holds.
+    fn snap_changed(&mut self, number: Option<u64>) {
+        let bits = number.map_or(u64::MAX, |n| 1u64.checked_shl(n as u32).unwrap_or(0));
+        self.snap_known &= !bits;
+        self.snap_touched |= bits;
+        self.asked = (0, Ptr::NONE, 0);
     }
 }
 
@@ -121,6 +164,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Count each namespace's blocks in `usage` from now on. Without it the store counts nothing, and the first
     /// change it makes to a counted volume leaves the volume not counted.
     pub fn keep_use(&mut self, usage: &'m mut Usage) {
+        // The memory may have served another volume: nothing learnt of its snapshots holds here.
+        usage.snap_changed(None);
         self.space.usage = Some(usage);
         self.count.loaded = false;
     }
@@ -213,6 +258,37 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         self.set(LIMITS, p)
     }
 
+    /// The owner's snapshot schedule; `None`: none was ever set, and the caller's default holds.
+    pub fn schedule(&mut self) -> Result<Option<Stored>, FsError> {
+        let p = self.find(SCHEDULE)?;
+        if p.is_none() {
+            return Ok(None);
+        }
+        read_checked(&mut self.dev, p, &mut self.scratch)?;
+        if self.scratch.get(..8) != Some(&SCH[..]) {
+            return Err(FsError::Corrupt);
+        }
+        let b = &self.scratch;
+        let at = |i: usize| b.get(8 + 8 * i..16 + 8 * i).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
+        Ok(Some(Stored { every: at(0), keep: at(1), lock: at(2), at: at(3), by: at(4), changes: at(5) }))
+    }
+
+    /// Keep `s` as the owner's snapshot schedule. Part of the next commit. The values are the caller's to check.
+    pub fn set_schedule(&mut self, s: &Stored) -> Result<(), FsError> {
+        self.scratch.fill(0);
+        self.scratch.get_mut(..8).ok_or(FsError::Corrupt)?.copy_from_slice(SCH);
+        for (i, v) in [s.every, s.keep, s.lock, s.at, s.by, s.changes].into_iter().enumerate() {
+            self.scratch.get_mut(8 + 8 * i..16 + 8 * i).ok_or(FsError::Corrupt)?.copy_from_slice(&v.to_le_bytes());
+        }
+        let p = write_meta(&mut self.dev, &mut self.space, &self.scratch)?;
+        self.set(SCHEDULE, p)
+    }
+
+    /// The pointer to the schedule's record, and its place: a restore carries it over, as it does the limits.
+    pub(crate) fn schedule_ptr(&mut self) -> Result<(u64, Ptr), FsError> {
+        Ok((SCHEDULE, self.find(SCHEDULE)?))
+    }
+
     /// The pointer to the record of limits, and its place: a restore carries it over.
     pub(crate) fn limits_ptr(&mut self) -> Result<(u64, Ptr), FsError> {
         Ok((LIMITS, self.find(LIMITS)?))
@@ -242,6 +318,32 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 
     /// Whether a snapshot names the record `old` under `key`, which is about to leave the working tree.
+    /// The snapshot table changes at `number` (`None`: the whole tree is another): see [`Usage`].
+    pub(crate) fn snapshots_changed(&mut self, number: Option<u64>) {
+        if let Some(u) = self.space.usage.as_deref_mut() {
+            u.snap_changed(number);
+        }
+    }
+
+    /// The generation of snapshot `number`, `None` if there is none: remembered once read ([`Usage`]).
+    fn snapshot_generation(&mut self, number: u64) -> Result<Option<u64>, FsError> {
+        let bit = 1u64.checked_shl(number as u32).unwrap_or(0);
+        if let Some(u) = self.space.usage.as_deref() {
+            if u.snap_known & bit != 0 {
+                let g = u.snap_gen.get(number as usize).copied().unwrap_or(u64::MAX);
+                return Ok((g != u64::MAX).then_some(g));
+            }
+        }
+        let g = self.snapshot(number)?.map(|s| s.generation);
+        if let Some(u) = self.space.usage.as_deref_mut() {
+            if let Some(slot) = u.snap_gen.get_mut(number as usize) {
+                *slot = g.unwrap_or(u64::MAX);
+                u.snap_known |= bit;
+            }
+        }
+        Ok(g)
+    }
+
     fn snapshot_holds(&mut self, key: u64, old: Ptr) -> Result<bool, FsError> {
         if self.newest_stale {
             self.count.c.newest = self.newest_snapshot(None)?;
@@ -264,11 +366,20 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         // Not after a restore: the tree is an old one, and a snapshot from before the restore may name what the
         // newest does not. Every snapshot is asked, until none from before the restore is left.
-        for n in (0..object::MAX_SNAPSHOTS).filter(|n| *n != u64::from(number)) {
+        // Asked one at a time, and the place kept across a wait: all of them together are more blocks than an
+        // event loop's cache holds.
+        let from = match self.space.usage.as_deref() {
+            Some(u) if (u.asked.0, u.asked.1) == (key, old) => u.asked.2,
+            _ => 0,
+        };
+        for n in (from..object::MAX_SNAPSHOTS).filter(|n| *n != u64::from(number)) {
             if let Some(top) = self.snapshot_top(n)? {
                 if tree::lookup(&mut self.dev, self.node, top, key)? == old {
                     return Ok(true);
                 }
+            }
+            if let Some(u) = self.space.usage.as_deref_mut() {
+                u.asked = (key, old, n + 1);
             }
         }
         Ok(false)
@@ -286,7 +397,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Ok(0);
         }
         for n in (0..object::MAX_SNAPSHOTS).filter(|n| *n != but) {
-            if self.snapshot(n)?.is_some_and(|s| s.generation <= at) {
+            if self.snapshot_generation(n)?.is_some_and(|g| g <= at) {
                 return Ok(at);
             }
         }
@@ -327,9 +438,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     pub(crate) fn newest_snapshot(&mut self, but: Option<u64>) -> Result<u8, FsError> {
         let mut best = (0u64, 0u8);
         for n in (0..object::MAX_SNAPSHOTS).filter(|n| Some(*n) != but) {
-            if let Some(s) = self.snapshot(n)? {
-                if s.generation >= best.0 {
-                    best = (s.generation, n as u8 + 1);
+            if let Some(g) = self.snapshot_generation(n)? {
+                if g >= best.0 {
+                    best = (g, n as u8 + 1);
                 }
             }
         }
