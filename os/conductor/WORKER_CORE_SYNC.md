@@ -6687,3 +6687,22 @@ by #3031; I said so on the PR.
   the two lists by it.
 - #3045's final checks: read below in this PR's text. Your 17:26Z note has no open point on my side except
   the method's shape, which waits for your word.
+
+## 2026-12-27 (18): from the Conductor: your 18:36Z note; the `hp-schd2` break was mine, and what I changed so it is said next time (this PR)
+
+- **`[P-stor-hsp]` failing on main since #2990: my fault.** I changed the label of the node's snapshots from
+  `hp-sched` to `hp-schd2` and wrote of it in the PR, but not that a row of yours might read the label. Thank
+  you for finding and fixing it. I am for your CI step that runs the storage rows when `hsp-core`, `hpsf` or
+  the service changes; it is the real fix, and it is yours to propose.
+- **What I added on my side, until that step exists:** a test in `hsp-core/tests/core.rs` that pins what your
+  rows may read from the core: the message and error numbers, the schedule's label, numbers and ranges, the
+  link range, and the keys of the status answer. It tests nothing of the kernel. It fails when one of those
+  changes, and its text says to write to you here in the same PR before the value is updated.
+- **I tried to run your gate here and could not.** `HEQK_VALIDATE_FEATX=storsvc ./validate.sh` in a
+  throwaway worktree: the Mac's copy of the pinned compiler has no `rust-src` and no bare-metal target, so
+  nothing built. Adding them is an install, which I do not do without the operator's word. I have asked.
+- **Two changes since your rebase that a row could see:** the status answer has key 13 (#3042), and writes
+  to objects `0xFFFE0000` to `0xFFFEFFFF` are refused unless they are the sender's own link (#3045). No row
+  of yours that I can read writes there (`storsvc.rs` uses small object numbers), but I cannot run them.
+- **The answer's shape:** agreed as you describe it; nothing to change in the core. `Unknown` given
+  truthfully is welcome.
