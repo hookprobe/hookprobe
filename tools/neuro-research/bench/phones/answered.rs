@@ -5,10 +5,10 @@
 //!            counted once, at the time of the first. Answered: its SYN-ACK within 10 s of the first SYN. Refused: RST or ICMP unreachable.
 //!   udp:     a flow to a public address, port 53 left out, that was silent for 120 s before. Replied: a packet back within 10 s.
 //!   dns:     a query to port 53 of any address. Answered: same ports and id within 10 s.
-//!   life:    a packet from a public address that only a working line brings: TCP with payload or SYN-ACK, or any UDP,
-//!            on however old a connection. RST, ICMP, and a bare ACK or FIN are none.
+//!   life:    a packet from a public address that only a working line brings: TCP with payload or SYN-ACK, or UDP,
+//!            on however old a connection. RST, ICMP, a bare ACK or FIN, and DNS (a gateway can fake it) are none.
 //! M  label  10 s step (since 1970)  tcp answered rst icmp  udp replied  dns answered  life
-//! R  label  port  window start  time from which 8 or more were unanswered  alert   (rule `slow`: 600 s, 32, as doc 111)
+//! R  label  port  window start  alert   (rule `slow`: 600 s, 32, as doc 111)
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufReader, Read};
 const WAIT: f64 = 10.0;
@@ -18,13 +18,9 @@ fn public(a: [u8; 4]) -> bool {
 fn u16b(b: &[u8], i: usize) -> Option<u16> { Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?])) }
 fn u32b(b: &[u8], i: usize) -> Option<u32> { Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?)) }
 #[derive(Default)]
-struct Sw { start: f64, probed: [u64; 4], answered: [u64; 4], fired: bool, from8: Option<f64> }
+struct Sw { start: f64, probed: [u64; 4], answered: [u64; 4], fired: bool }
 impl Sw {
-    fn count(&mut self, t: f64) -> u32 {
-        let n = (0..4).map(|i| (self.probed[i] & !self.answered[i]).count_ones()).sum();
-        if n < 8 { self.from8 = None } else if self.from8.is_none() { self.from8 = Some(t) }
-        n
-    }
+    fn count(&self) -> u32 { (0..4).map(|i| (self.probed[i] & !self.answered[i]).count_ones()).sum() }
 }
 fn bit(d: [u8; 4]) -> (usize, u64) { let h = (u32::from_be_bytes(d).wrapping_mul(0x9E37_79B1) >> 24) as usize; (h >> 6, 1 << (h & 63)) }
 type Try = ([u8; 4], u16, u16, u32); // server, phone's port, server's port, sequence number
@@ -35,7 +31,7 @@ struct St {
     udp: HashMap<([u8; 4], u16, u16), (f64, f64, bool)>, // start, last packet, replied
     dns: HashMap<([u8; 4], u16, u16), (f64, bool)>,
     sw: HashMap<u16, Sw>,
-    alerts: Vec<(u16, f64, f64, f64)>,
+    alerts: Vec<(u16, f64, f64)>,
 }
 impl St {
     fn add(&mut self, t: f64, i: usize) { self.m.entry((t / 10.0) as u64).or_default()[i] += 1 }
@@ -64,15 +60,15 @@ impl St {
                     if t - s.start >= 600.0 { *s = Sw { start: t, ..Sw::default() } }
                     let (w, x) = bit(dst);
                     s.probed[w] |= x;
-                    if s.count(t) >= 32 && !s.fired { s.fired = true; self.alerts.push((dp, s.start, s.from8.unwrap(), t)) }
+                    if s.count() >= 32 && !s.fired { s.fired = true; self.alerts.push((dp, s.start, t)) }
                 } else if !out && fl & 0x12 == 0x12 {
                     self.end((src, dp, sp, ack.wrapping_sub(1)), t, 1);
-                    if let Some(s) = self.sw.get_mut(&sp) { let (w, x) = bit(src); s.answered[w] |= x; s.count(t); }
+                    if let Some(s) = self.sw.get_mut(&sp) { let (w, x) = bit(src); s.answered[w] |= x }
                 } else if !out && fl & 4 != 0 { self.end((src, dp, sp, ack.wrapping_sub(1)), t, 2) }
             }
             17 => {
                 let (sp, dp) = (u16b(b, 0)?, u16b(b, 2)?);
-                if !out && public(peer) { self.add(t, 8) }
+                if !out && public(peer) && sp != 53 { self.add(t, 8) }
                 if out && dp == 53 {
                     let k = (dst, sp, u16b(b, 8)?);
                     if self.dns.get(&k).is_none_or(|x| t - x.0 > WAIT) { self.dns.insert(k, (t, false)); self.add(t, 6) }
@@ -116,6 +112,6 @@ fn main() {
         st.frame(&buf, le(&q[..4]) as f64 + le(&q[4..8]) as f64 / unit, me);
     }
     for (m, c) in &st.m { println!("M\t{}\t{m}\t{}", a[1], c.map(|x| x.to_string()).join("\t")) }
-    for (p, s, e, t) in &st.alerts { println!("R\t{}\t{p}\t{s:.3}\t{e:.3}\t{t:.3}", a[1]) }
+    for (p, s, t) in &st.alerts { println!("R\t{}\t{p}\t{s:.3}\t{t:.3}", a[1]) }
     println!("S\t{}\tframes={frames}", a[1]);
 }

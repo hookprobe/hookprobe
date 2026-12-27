@@ -200,88 +200,60 @@ Both phones are now **spent for these seven rules**, and for an outage guard bui
 of output hashes, made before scoring: `5d39983aa4ae04fa7f4a7761ad5e15a1ae65c5680b64ecd697c8f98b2b50d5db`; of the scorer's
 output: `a03f3ff2b4a3298a3642d4fba800315f16eac35652b650111c76c9bff849fec3`.
 
-## 7. Did anything still answer? (addendum, fixed 2026-12-27 before this look; not run)
+## 7. What still answered when `slow` alerted? (a description, fixed 2026-12-27 before this look; not run)
 
-**Question.** `slow` counts addresses that do not answer. When it alerted on the two phones, was the whole internet silent
-for them, or only some servers? This decides whether an outage guard is worth a plan. It is a description of one morning,
-not a gate, and changes no verdict of §6.
+**What this is.** `slow` counts addresses that do not answer. This look prints, for the two phones, how many connections were
+tried and answered around its alerts. **It has no reading, no limit and no verdict,** and changes nothing in §6.
 
-**Known before this was written.**
+**Why no verdict.** Two versions had one: "outage-like" or "some servers answer", from limits fixed beforehand. intel-data
+broke both on made-up captures: a live line read as an outage, a dead line as a live one, and a gateway that
+answers DNS itself read as a sign of life. Each repair needed another special case. Two phones on one morning do not
+carry a rule that fine.
+
+- **What the counts may be used for:** to say in words what was seen, and to size a lab test (how many addresses a phone
+  tries, how fast).
+- **What they may not:** claim a cause, change `slow`, or count as evidence for or against an outage guard. Whether a guard
+  gets a lab test (step B) is decided on its own merits.
+
+**Known before this was written**
 - To Neuro: §6; the first alerts, Android 08:55:13 and iPhone 09:28:20 UTC on 23 February 2023; that the scanner counted 9
   alert windows on the Android and 2 on the iPhone that day; the unanswered flows by day in the publisher's records
   (6,741 and 3,063, at most 351 on other days); and that all uncompleted connections before the Android's alert are
   labelled benign.
-- To intel-data: also the connection states of all port-443 flows in the 10 minutes before each alert. So it knows roughly
-  what share was answered there. It said so, gave no figure or hint, and did not comment on the limits below. They come
-  from reasoning alone.
-- **The first version was wrong,** and intel-data showed it on seven made-up captures: it counted only new attempts, so an open
-  connection full of data still read "outage-like". The signs of life, the refusals and the cross-check below come from that
-  review. intel-data says it built the cases from the code, but that the connection states it has seen can touch the
-  first of them, so it cannot claim to be blind there. Neuro took them for their logic, without having seen the data.
+- To intel-data: also the connection states of all port-443 flows in the 10 minutes before each alert, so roughly what
+  share was answered there. It said so, passed on no figure, and gave no advice where its cases touched that share.
 
 **What is counted,** per phone and 10-second step, by `phones/answered.rs`. No address is written.
 - **Attempt:** a SYN to a public address. A repeat (same address, ports and sequence number) within 3 minutes counts
   once, at the first.
-- **Answered:** its SYN-ACK came within 10 s of the first SYN. **Refused:** RST or ICMP unreachable instead. A refusal is
-  not an answer, for `slow` either.
-- **UDP flow:** the first packet to a public address and port after 120 s of silence, port 53 left out. **Replied:** a packet
-  came back within 10 s. Flows that a server starts do not count.
-- **Sign of life:** a packet from a public address that only a working line brings: TCP with payload or SYN-ACK, or any UDP
-  (a public DNS server too), on however old a connection. RST, ICMP and a bare ACK or FIN are none, and neither is
-  anything from a private address, such as the gateway's DNS cache.
+- **Answered:** its SYN-ACK came within 10 s of the first SYN. **Refused:** RST or ICMP unreachable instead.
+- **UDP flow:** the first packet to a public address and port after 120 s of silence. **Replied:** a packet came back within
+  10 s. Flows that a server starts do not count.
+- **DNS** queries to any server, and answers within 10 s, apart: a gateway can answer in a public server's name.
+- **Sign of life:** a packet from a public address that needs a working line: TCP with payload or SYN-ACK, or UDP other
+  than DNS, on however old a connection. Not RST, ICMP, a bare ACK or FIN.
 
-**The deciding period** is not a clock slot. It runs from the moment 8 addresses (a quarter of the limit) were unanswered,
-and stayed so, to the alert, in the rule's own 600 s window, rounded outward to 10 s steps. Good minutes earlier in that
-window do not blur it. For signs of life its first two steps are left out, because packets may still be under way when a
-link dies. The first alert on each phone decides. The whole window, the minutes around it, the hours of that day, DNS and
-the later alerts are printed as description only.
-
-**Reading per phone,** the first line that fits:
-
-| Reading | When |
-|---|---|
-| no baseline | on the other days, fewer than 30 ten-minute slots with 20 or more attempts, or their median answered share is under 80% |
-| too few | under 20 attempts, or under 3 steps to look for signs of life |
-| some answer | more than 10% of the attempts answered, **or** of the UDP flows replied, **or** of the steps with a sign of life |
-| refused | more than 10% of the attempts refused: a gateway can fake that and a living server can send it |
-| silent | the rest |
-
-**Cross-check:** what did the *other* phone get in the same period? **Up:** more than 10% by any of the three measures.
-**Silent too:** not up, and it made 5 or more attempts. **Cannot tell:** not up, but fewer attempts.
-
-**Reading of both,** which covers every case:
-- **Outage-like:** both phones silent, neither cross-check "up", and at least one "silent too". Then a guard is worth a plan
-  of its own (step B, in a lab).
-- **Some servers answer:** both phones "some answer". Then an outage guard would not have helped, and the idea is dropped.
-- **Not explained:** anything else, also when the phones disagree. Then nothing is built on it. `slow` stays observe-only.
-
-**Why these numbers.** 10%: in a dead link nothing answers, and one in ten leaves room for a link that dies or returns
-within the period. In a period under 100 s, one step with a sign of life is already too many. 80%: a phone on a working
-line should reach most servers; if it does not, "nothing answers" is nothing special. 20, 5 and 3 steps: under that, one or two events
-decide.
+**What is printed,** both phones side by side: the time of every alert; the 10 s steps of the first alert's window on each
+phone and one minute more; the minutes from an hour before to an hour after; every hour of every day; and for each day how
+the share of answered attempts is spread over ten-minute slots with 20 or more attempts. The write-up quotes from these tables
+only, and says which.
 
 **Limits**
-- Malware flows stay in, on both the alert's day and the other days, because the rule sees them too. intel-data counts the
-  deciding periods, the baseline and the signs of life again without the flows labelled malicious. If that changes a
-  reading, the result is "not explained".
-- **"Outage-like" does not name the cause.** An outage of the lab's line, its gateway or its firewall failing look the same,
-  to the rule and here.
-- **One morning in one lab is one case,** however many slots or alerts it has. It can show how many addresses phones try,
-  not how often this happens.
-- IPv6 is not read. intel-data found none from either phone.
-- An encrypted tunnel or a proxy could hide the rest of the traffic. The counts do not show that.
+- Malware flows stay in, because the rule sees them too. intel-data counts the same without the flows labelled malicious,
+  and the write-up gives both where they differ.
+- An outage of the lab's line, its gateway failing or its firewall failing look the same, to the rule and here.
+- **One morning in one lab is one case,** however many alerts it has. It does not show how often this happens.
+- IPv6 is not read; intel-data found none from either phone. A tunnel or a proxy could hide traffic.
 
 **The look.** The two phones are spent (§6), so this uses no held-out data. It is still a new look at volunteers' traffic:
 counts only, no address, name or destination. Needed first: intel-data's review of the tools on made-up captures, and the
 operator's go. One run over the 14 captures; each file's hash and frame count must match. The hash of the outputs goes to
-intel-data before scoring. intel-data records the look and recounts with its own reader.
-Alert times given to the scorer: `1677142513` and `1677144500`.
+intel-data before anything is printed. intel-data records the look and recounts with its own reader.
 
 | File in `tools/neuro-research/bench/phones/` | SHA-256 |
 |---|---|
-| `answered.rs` | `a545a0722322909466bfa8785379174258201dd6aaa2099567222c2d9170eb9d` |
-| `answered.py` | `4d7b9e9cfde7b5ed0687681ad38aef8fcd060486937e10ea99849bc9c5e2d362` |
-| `test_answered.py` | `3f30165adc0e016bb8ab96ef4e8f7cefc84a6273adf1c1d8e7ffd7142fb4be61` |
+| `answered.rs` | `fbb2ec5eafe71fe3428eb0762350d8536a7400371eae3ad2b764e22bd2451e89` |
+| `answered.py` | `942beda15aaf8b1d4dd8fcaeb5779957d95fb3ec83981a11c2f21fd98d23520c` |
+| `test_answered.py` | `9116ec01c8a88899ef7901e2c3fabb1fa0421d5ab7d9776c33be1bac943e545b` |
 
-Checked on made-up captures only: of 55 mistakes planted in the two tools the test noticed 54. The last lowers the limit of 20
-attempts to 10, which changes nothing: 24 more addresses must go unanswered in the period before the rule alerts.
+Checked on made-up captures only (`test_answered.py`): 42 mistakes planted in the two tools were all noticed by the test.
