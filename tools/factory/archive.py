@@ -120,7 +120,12 @@ SPDX_RX = re.compile(r"SPDX-License-Identifier:\s*(\S+)")
 SPDX_WANT = "LicenseRef-HookProbe-HRL-1.0"
 PRODUCER = "archive"
 SOURCE = "github-pull-request"
-PR_JSON = "number,url,state,mergedAt,mergedBy,mergeCommit,closedAt,headRefName,headRefOid"
+PR_JSON = "number,url,state,mergedAt,mergedBy,mergeCommit,closedAt,headRefName,headRefOid,body"
+# ADR 0084 A1: the last line of a proposal the factory opened ready with auto-merge (tools/factory/run.py
+# AUTO_MERGE_MARK), and the timeline events GitHub writes when auto-merge is turned on for a pull request.
+AUTO_MERGE_MARK = "<!-- factory-auto-merge -->"
+AUTO_MERGE_EVENTS_JQ = '[.[] | select(.event == "auto_merge_enabled" or .event == "auto_squash_enabled" ' \
+                       'or .event == "auto_rebase_enabled")] | length'
 # VAE v1 M7: the APPROVED reviews of a merged pull request, each with the commit it was given on (read-only).
 REVIEWS_JQ = ('.[] | select(.state == "APPROVED") | {id, login: .user.login, type: .user.type, commit_id, '
               'submitted_at}')
@@ -1045,6 +1050,16 @@ def decide(pr: dict, repo: str, number: int, gh):
             return None, why
         attrs.update(head_checks=checks,
                      merged_head_verified=None if checks is None else all(v == "success" for v in checks.values()))
+        # ADR 0084 A1: a proposal the factory opened with auto-merge is merged by GitHub once the required check
+        # passes. The account that "merged" it is the token's owner, who decided nothing at that moment: say so.
+        if str(pr.get("headRefName") or "").startswith("factory/") and AUTO_MERGE_MARK in str(pr.get("body") or ""):
+            on, why = auto_merge_was_on(repo, number, gh)
+            if on is None:
+                return None, why
+            if on:
+                attrs.update(merge_mode="factory_auto_merge",
+                             note="merged by GitHub auto-merge that the factory requested (ADR 0084 A1): the "
+                                  "person's act is the label on the issue (run.claimed labelled_by), not this merge")
         return ("human.merged", actor, at, attrs, approvals), None
     if state == "CLOSED":
         raw = gh(["gh", "api", f"repos/{repo}/issues/{number}/events", "--paginate", "-q", CLOSED_JQ])
@@ -1064,6 +1079,17 @@ def decide(pr: dict, repo: str, number: int, gh):
             attrs["note"] = "closed by a bot account, not a person"
         return ("human.closed", actor, at, attrs), None
     return None, f"PR #{number}: state {str(state)[:20]} is not one the archive records"
+
+
+def auto_merge_was_on(repo: str, number: int, gh) -> tuple:
+    """(True/False, None) or (None, why). Read-only: did GitHub record auto-merge being turned on for this pull
+    request (its timeline)? Unreadable = (None, why): nothing is written and a later archive tries again, because
+    an auto-merge must never read as a person's merge."""
+    try:
+        raw = gh(["gh", "api", f"repos/{repo}/issues/{int(number)}/timeline", "--paginate", "-q", AUTO_MERGE_EVENTS_JQ])
+        return sum(int(ln) for ln in raw.decode("utf-8", "replace").split()) > 0, None
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+        return None, f"PR #{number}: its timeline could not be read ({type(e).__name__}); nothing is written"
 
 
 def approvals_of(repo: str, number: int, gh) -> tuple:

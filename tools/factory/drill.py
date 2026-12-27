@@ -349,6 +349,8 @@ JQ = {run.COMMENTS_JQ: comments_filter, run.PULLS_JQ: pulls_filter, run.PULL_FIL
 NEEDS_PERMISSION = {"comments": ("issues", ("read", "write")), "issues": ("issues", ("read", "write")),
                     "issue create": ("issues", ("write",)), "pulls": ("pull-requests", ("read", "write")),
                     "pr create": ("pull-requests", ("write",)), "issue comment": ("issues", ("write",)),
+                    "pr merge": ("pull-requests", ("write",)), "pr ready": ("pull-requests", ("write",)),
+                    "pr edit": ("pull-requests", ("write",)),
                     "actions": ("actions", ("read", "write"))}
 
 
@@ -422,7 +424,7 @@ def stub_gh(state: str, argv: list) -> int:
                 items = canned[data].get(m.group(1), []) if data == "pull_files" else canned[data]
             return end(0, "".join(json.dumps(o) + "\n" for o in JQ[jq](items)))
         return end(1, err=f"gh: drill: unknown API path {path!r}")
-    for what in ("pr create", "issue comment", "issue create"):
+    for what in ("pr create", "issue comment", "issue create", "pr merge", "pr ready", "pr edit"):
         if argv[:2] == what.split():
             if not allowed(what):
                 return end(1, err=f"gh: HTTP 403 (drill: job `{job['id']}` may not `{what}`)")
@@ -1313,6 +1315,19 @@ def scenario(name: str, work: str) -> dict:
         # fixture's `fewer` sees one finding fewer in docs/guide.md and none new
         cleanup(s, pr=True, eval={"status": "ok", "checks": CLEANUP_EVAL_PASS},
                 claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none"})
+    elif name in ("cleanup-auto-merge", "cleanup-auto-merge-refused"):
+        # ADR 0084 A1: vars.FACTORY_AUTO_MERGE=on, a type that states auto_merge, every changed file named by the
+        # issue: the proposal is opened ready and GitHub is asked to auto-merge (nothing is merged by the run).
+        # `-refused`: GitHub refuses the request: back to a draft with the draft's text
+        cleanup(s, pr=True, eval={"status": "ok", "checks": CLEANUP_EVAL_PASS},
+                claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none"})
+        s.update(vars={"FACTORY_AUTO_MERGE": "on"}, auto_merge="requested")
+        if name.endswith("-refused"):
+            s.update(fail=["pr merge"], auto_merge="refused")
+    elif name == "auto-merge-not-this-type":
+        # the variable is on and the type (docs-fix) does not state auto_merge: a draft, as ever
+        s.update(vars={"FACTORY_AUTO_MERGE": "on"}, pr=True,
+                 eval={"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass"}})
     elif name == "cleanup-swaps":
         # one dead path replaced by another dead path: docs-fix's `paths` and the cleanup fixture's `fewer` both fail
         cleanup(s, agent=f"sed -i 's/READ.md/GONE.md/' docs/guide.md && {NOTES}", state="flawed", models=1,
@@ -1342,6 +1357,7 @@ SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval
              "gateway-token-leak", "turn-limit", "tool-call-limit", "trace-upload-lost", "not-a-type",
              "unknown-factory-label", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep", "mc-ui-external-url",
              "cleanup-success", "cleanup-swaps", "cleanup-unfixed",
+             "cleanup-auto-merge", "cleanup-auto-merge-refused", "auto-merge-not-this-type",
              "cleanup-files-one", "cleanup-already-filed", "cleanup-gh-fails")
 # Scenarios of the cleanup finder's own workflow (.github/workflows/factory-cleanup.yml, beside factory.yml): one
 # scheduled run of its `find` job. Their "state" is that job's result.
@@ -1365,7 +1381,14 @@ def check(wf: Workflow, s: dict) -> list:
     creates = [c for c in gh_calls if c["argv"][:2] == ["pr", "create"]]
     for c in gh_calls:
         want(c["ok"] or "set to fail" in c.get("error", ""), f"a gh call failed: {c['argv'][:3]} ({c.get('error')})")
-        want(c["argv"][0] == "api" or not FORBIDDEN_GH.search(" ".join(c["argv"][:2])), f"forbidden gh call: {c['argv'][:3]}")
+        # ADR 0084 A1: with auto-merge expected, the propose job may ASK for it (`pr merge --auto --squash`), undo
+        # ready (`pr ready --undo`) and replace the text (`pr edit --body-file`); no other form, no other job
+        asked = (s.get("auto_merge", "off") != "off" and c["job"] == "propose"
+                 and (c["argv"][:2] == ["pr", "merge"] and c["argv"][3:] == ["--auto", "--squash"]
+                      or c["argv"][:2] == ["pr", "ready"] and c["argv"][3:] == ["--undo"]
+                      or c["argv"][:2] == ["pr", "edit"] and c["argv"][3:4] == ["--body-file"] and len(c["argv"]) == 5))
+        want(c["argv"][0] == "api" or asked or not FORBIDDEN_GH.search(" ".join(c["argv"][:2])),
+             f"forbidden gh call: {c['argv'][:3]}")
         want(c["argv"][0] != "api" or not any(a in ("-X", "--method", "-f", "-F", "--input") for a in c["argv"]),
              f"a gh api call that is not a plain read: {c['argv']}")
     want(len(models) == s["models"], f"{len(models)} model stand-in call(s), expected {s['models']}")
@@ -1544,19 +1567,36 @@ def check(wf: Workflow, s: dict) -> list:
     want(s["state"] == "success", "only success proposes")
     branch = f"factory/{s['type']}-{ISSUE}-{RUN_ID}-{RUN_ATTEMPT}"
     want(pushed == [branch], f"branches pushed: {pushed}, expected {branch}")
-    want(f"- draft pull request: https://github.com/{REPO}/pull/{PR_NUMBER}" in lines, "the comment does not link the draft")
+    am = s.get("auto_merge", "off")   # ADR 0084 A1: requested | refused | off
+    link = "pull request (auto-merge requested)" if am == "requested" else "draft pull request"
+    want(f"- {link}: https://github.com/{REPO}/pull/{PR_NUMBER}" in lines, f"the comment does not link the {link}")
+    merges = [c for c in gh_calls if c["argv"][:2] == ["pr", "merge"]]
+    want(len(merges) == (0 if am == "off" else 1) and all(c["job"] == "propose" and "--auto" in c["argv"]
+                                                         and "--squash" in c["argv"] for c in merges),
+         f"`gh pr merge` calls: {[c['argv'] for c in merges]} (auto-merge {am})")
+    undone = [c for c in gh_calls if c["argv"][:2] == ["pr", "ready"]]
+    want(len(undone) == (1 if am == "refused" else 0) and all("--undo" in c["argv"] for c in undone),
+         f"`gh pr ready` calls: {[c['argv'] for c in undone]} (auto-merge {am})")
     if len(creates) != 1 or pushed != [branch]:
         return bad + [f"{len(creates)} `gh pr create` call(s), expected exactly 1"]
     a, pr = creates[0]["argv"], creates[0].get("body", "")
-    want("--draft" in a, "the pull request is not a draft")
+    want(("--draft" in a) == (am == "off"), f"the pull request is {'not ' if am == 'off' else ''}a draft (auto-merge {am})")
+    want((run.AUTO_MERGE_MARK in pr) == (am != "off"), f"the auto-merge marker in the body opened (auto-merge {am})")
+    if am == "refused":   # the text was replaced by the draft's
+        edits = [c for c in gh_calls if c["argv"][:2] == ["pr", "edit"]]
+        want(len(edits) == 1 and run.AUTO_MERGE_MARK not in edits[0].get("body", "x" + run.AUTO_MERGE_MARK),
+             f"the refused request did not put the draft's text back: {[c['argv'] for c in edits]}")
     want(a[a.index("--base") + 1] == "main" and a[a.index("--head") + 1] == branch, f"base/head: {a}")
     want(a[a.index("--title") + 1] == f"factory({s['type']}): issue #{ISSUE}", "the title is not the harness's")
     want(creates[0]["job"] == "propose", "the pull request was opened by another job")
     want(f"Refs #{ISSUE}" in pr.splitlines(), "the body does not say Refs #N")
     want(not re.search(r"(?i)\b(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed))\s*:?\s*#\d", pr), "the body holds a closing keyword")
-    want("<!--" not in pr and "@" not in pr and "```" not in pr, "the body carries an HTML comment, a mention or a code fence")
+    clean = pr.replace(run.AUTO_MERGE_MARK, "") if am != "off" and pr.rstrip().endswith(run.AUTO_MERGE_MARK) else pr
+    want("<!--" not in clean and "@" not in clean and "```" not in clean,
+         "the body carries an HTML comment (other than the harness's own last line), a mention or a code fence")
     want("### Lesson to file (reviewer)" in pr, "the body has no lesson skeleton")
-    want("DRAFT: a person reviews and merges" in pr, "the body does not say a person merges")
+    want(("DRAFT: a person reviews and merges" in pr) == (am == "off"), "the body does not say a person merges")
+    want((run.AUTO_MERGE_TEXT in pr) == (am != "off"), "the body does not say that it merges by itself")
     want(pr.splitlines().count(run.REVIEW_HEADING) == 1
          and sum(ln.lstrip().startswith("#") and "independent review" in ln.lower() for ln in pr.splitlines()) == 1,
          "the body does not have exactly one independent-review section")
@@ -2079,7 +2119,11 @@ MUTATIONS = {
     "propose may not push": ("success", _swap(
         "      contents: write\n      pull-requests: write", "      contents: read\n      pull-requests: write"),
         "expected 'success'"),
-    "a pull request that is not a draft": ("success", _swap("gh pr create --draft", "gh pr create"), "not a draft"),
+    "a pull request that is not a draft": ("success", _swap("DRAFT=(--draft); if", "DRAFT=(); if"), "not a draft"),
+    # ADR 0084 A1: the propose job not given the variable never asks for auto-merge
+    "the propose job is not given the auto-merge switch": ("cleanup-auto-merge", _swap(
+        "          FACTORY_AUTO_MERGE: ${{ vars.FACTORY_AUTO_MERGE }}   # ADR 0084 A1: exactly `on` = an eligible proposal asks GitHub to auto-merge\n",
+        ""), "the comment does not link the pull request (auto-merge requested)"),
     "the overlap check is dropped": ("blocked-overlap", _sub(
         r'          OV=0; python3 -I "\$T/run\.py" overlap[^\n]*\n', "          OV=0\n"), "expected 'blocked'"),
     "the late overlap check leaves no trace event": ("blocked-overlap", _swap(
