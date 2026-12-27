@@ -417,6 +417,24 @@ pub struct Snapshot<'a> {
     pub label: &'a [u8],
 }
 
+impl Snapshot<'_> {
+    /// When the node says it took this snapshot (wall-clock seconds), if it is one of the node's own: number
+    /// 32 or above, which no device can create, and the node's label (`hp-schd2` and the time, or the older
+    /// `hp-sched` and a day number). `None` for a device's snapshot, whatever its label says.
+    pub fn taken(&self) -> Option<u64> {
+        if self.number < 32 {
+            return None;
+        }
+        let (mark, n) = self.label.split_at_checked(8)?;
+        let n = u64::from_le_bytes(n.try_into().ok()?);
+        match mark {
+            b"hp-schd2" => Some(n),
+            b"hp-sched" => Some(n.saturating_mul(86_400)),
+            _ => None,
+        }
+    }
+}
+
 /// Read the answer to [`Client::create_snapshot`]: the root generation the snapshot holds.
 pub fn snapshot_made(answer: &[u8], request: u64) -> Result<u64, Error> {
     accepted(answer, request)?.uint(1).ok_or(Error::Answer)

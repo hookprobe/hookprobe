@@ -232,8 +232,33 @@ an hourly tier, and the Mission Control page.
 
 Limits that stay:
 
-- The schedule is what the node says. A node that lies about it is found by `hsp-sync snapshots`, which
-  lists what is there, not by `schedule`.
+- The schedule is what the node says. Since 2026-12-27 the shell holds it against the listing (next
+  section); a node that writes false times on its snapshots is still not found.
 - A device with the owner's right can set the weakest schedule the floor allows: one snapshot a week, two
   kept, locked 14 days. Every device's `check` reports the change once.
 - The kernel's storage service still has to start the schedule on the device (HomePods).
+
+## The device checks that the schedule is kept (2026-12-27)
+
+The schedule protects only if the node takes the snapshots. A node that was off, has lost the time (it takes
+none without it) or has stopped says the same schedule as before. So `hsp-sync check` and `schedule` now list
+the node's own snapshots and say:
+
+- **late**: the newest is older than a period and a slack (an eighth of the period, at least two hours), by
+  this computer's clock;
+- **none**: the node has a schedule and lists no snapshot of its own;
+- **short lock**: the newest is locked for less than the schedule says. Not held against a snapshot taken
+  before the schedule was last set: it has the lock of its day.
+
+`check` exits 1 while any of these holds, every time, not once. Only numbers 32 and above count, which no
+device can create, so a device's snapshot with the node's label does not stand in.
+
+What it does not find:
+
+- A node that writes a false time on a snapshot, or lists a snapshot that holds nothing. What a snapshot
+  holds is found by restoring from it.
+- A computer whose own clock is wrong reports a late snapshot that is not, or misses one.
+- It looks only when the owner runs `check` or `schedule`. Nothing runs by itself on a device yet.
+
+Tested on loopback (`a_node_that_does_not_take_its_snapshots_is_found_by_check`). No change to the node, the
+protocol or the format.

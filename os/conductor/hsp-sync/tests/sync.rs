@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, schedule, set_limit, set_schedule, snapshot, snapshots, usage, verify, Config, Restored};
+use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, push, read, remove, restore, schedule, schedule_kept, set_limit, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -28,6 +28,7 @@ struct Served {
     heard: Arc<AtomicUsize>,
     deaf_from: Arc<AtomicUsize>,
     ahead: Arc<std::sync::atomic::AtomicU64>,
+    clock: Arc<std::sync::atomic::AtomicU64>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -46,6 +47,8 @@ impl Served {
         let (h, d) = (heard.clone(), deaf_from.clone());
         let ahead = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let a = ahead.clone();
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (c, mut ticked) = (clock.clone(), 0);
         let thread = std::thread::spawn(move || {
             let mut node = common::node();
             node.ahead = a;
@@ -67,6 +70,12 @@ impl Served {
                     }
                 }
                 out.extend(node.tick(t0.elapsed().as_millis() as i64));
+                // The storage core's own timer, when the test moved its clock.
+                let at = c.load(Ordering::Relaxed);
+                if at != ticked {
+                    node.core_tick(at);
+                    ticked = at;
+                }
                 if let Some(p) = peer {
                     for d in out {
                         sock.send_to(&d, p).unwrap();
@@ -74,7 +83,14 @@ impl Served {
                 }
             }
         });
-        Served { addr, stop, heard, deaf_from, ahead, thread: Some(thread) }
+        Served { addr, stop, heard, deaf_from, ahead, clock, thread: Some(thread) }
+    }
+
+    /// The node's wall clock is `wall`, and its storage core's timer runs once at that time.
+    fn at(&self, wall: u64) {
+        self.clock.store(wall, Ordering::Relaxed);
+        // The node's loop wakes every 20 ms at most; a command sent after this finds the timer run.
+        std::thread::sleep(Duration::from_millis(80));
     }
 
     /// The node's storage clock goes `seconds` on.
@@ -1289,4 +1305,59 @@ fn the_owner_sets_the_snapshot_schedule_and_another_look_finds_the_change_once()
     assert_eq!(plain.run(|s| schedule(s, &cfg(&d.0))).unwrap(), None);
     let blind = Served::start_with(Volume { snapshot: true, owner: true }, None);
     assert!(blind.run(|s| set_schedule(s, &cfg(&d.0), 12 * H, 20, 8 * 24 * H)).is_err());
+}
+
+#[test]
+fn a_node_that_does_not_take_its_snapshots_is_found_by_check() {
+    const H: u64 = 3600;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let node = Served::start_with(Volume { snapshot: true, owner: true }, Some(now));
+    let state = Dir::new("kept-state");
+    init(&state.0, &mut entropy()).unwrap();
+    // No schedule: nothing to hold the node to.
+    assert_eq!(node.run(|s| schedule_kept(s, &cfg(&state.0))).unwrap(), None);
+    assert!(node.run(|s| check(s, &cfg(&state.0), false)).unwrap().schedule_broken.is_none());
+
+    // A schedule, and a node whose timer has not run: it says every twelve hours and lists none.
+    node.run(|s| set_schedule(s, &cfg(&state.0), 12 * H, 20, 8 * 24 * H)).unwrap();
+    let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+    let (_, k) = c.schedule_broken.unwrap();
+    assert_eq!(k, Kept { listed: 0, newest_age: None, late: true, lock_short: 0 });
+    assert_eq!(c.open(), 1, "the owner is told");
+
+    // Its timer runs: one snapshot, locked as the schedule says, and the check is quiet.
+    node.at(now);
+    let (sched, k) = node.run(|s| schedule_kept(s, &cfg(&state.0))).unwrap().unwrap();
+    assert_eq!((k.listed, k.late, k.lock_short), (1, false, 0), "{k:?}");
+    assert!(k.newest_age.unwrap() < 60);
+    let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+    assert!(c.schedule_broken.is_none() && c.open() == 0, "{c:?}");
+    let shots = node.run(|s| snapshots(s, &cfg(&state.0))).unwrap();
+    assert_eq!(shots.len(), 1);
+    assert_eq!(shots[0].taken, Some(now));
+    assert_eq!(shots[0].lock_until, now + 8 * 24 * H);
+
+    // The same listing read later: a period and the slack on it is still in time, a minute more is late.
+    assert!(!kept(&sched, &shots, now + late_after(12 * H)).late);
+    let late = kept(&sched, &shots, now + late_after(12 * H) + 60);
+    assert!(late.late && late.open());
+    assert_eq!(late_after(12 * H), 14 * H);
+    assert_eq!(late_after(7 * 24 * H), 7 * 24 * H + 21 * H);
+
+    // A device's snapshot does not stand in for the node's, whatever its label says and however new it is.
+    node.run(|s| snapshot(s, &cfg(&state.0), 3, 0)).unwrap();
+    let with_device = node.run(|s| snapshots(s, &cfg(&state.0))).unwrap();
+    assert_eq!(with_device.len(), 2);
+    assert_eq!(kept(&sched, &with_device, now + 20 * H).listed, 1);
+    assert!(kept(&sched, &with_device, now + 20 * H).late);
+
+    // A node that locks for a day less than it says.
+    let short = [Shot { number: 40, generation: 9, lock_until: now + 7 * 24 * H, taken: Some(now) }];
+    assert_eq!(kept(&sched, &short, now + H), Kept { listed: 1, newest_age: Some(H), late: false, lock_short: 24 * H });
+    // Not held against a snapshot from before the schedule was last set: it has the lock of its day.
+    let later = Sched { set: Some((now + 60, 2)), ..sched };
+    assert_eq!(kept(&later, &short, now + H).lock_short, 0);
+    // A node's own schedule (the owner set none) is held to its lock for every snapshot.
+    let own = Sched { set: None, ..sched };
+    assert_eq!(kept(&own, &short, now + H).lock_short, 24 * H);
 }

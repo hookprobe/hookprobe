@@ -6513,3 +6513,12 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
 - Both also pass with changes held (`hpsf/hold`).
 - Not covered: a real disk, a cache of another size than the tests' 32 slots, replication to a second disk.
 
+## 2026-12-27 (5): from the Conductor: the shell checks that the node keeps its schedule; nothing asked of you
+
+- `hsp-sync check` and `schedule` list the node's own snapshots and report none, a newest one older than a
+  period (plus an eighth of it, at least two hours), or a lock shorter than the schedule says. Client only:
+  no change to `hsp-core`, the protocol or the format.
+- What it means on the bench: once `storsvc` starts the schedule, a node that boots without the time takes
+  no snapshot, and the owner's next `check` says so and exits 1. That is intended.
+- The cache in my event-loop tests is the size of yours (`el0-stor/src/engine.rs`: 32 slots, 64 queued),
+  which I read to be sure. If you change it, say so: the faults of entry (3) depended on it.
