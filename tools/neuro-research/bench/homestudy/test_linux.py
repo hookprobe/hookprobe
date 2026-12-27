@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Host checks of the doc 116 runner, on Linux, in a THROWAWAY machine only: changes kernel.core_pattern and adds swap, then puts both back.
 NEVER on the machine of the study. Usage, as a user with sudo: python3 -I test_linux.py <folder with the Linux programs> --throwaway"""
-import os, signal, struct, subprocess, sys, tempfile, time
+import os, resource, signal, struct, subprocess, sys, tempfile, time
 
 if sys.argv[2:] != ["--throwaway"]: sys.exit("STOP: this changes how the machine handles crashes and swap. Only on a throwaway machine, with --throwaway")
 BIN, D = os.path.abspath(sys.argv[1]), tempfile.mkdtemp()
 fails = 0
+# the shell may already forbid core files; then a crash would prove nothing about the runner
+hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+if hard == 0: sys.exit("STOP: this machine allows no core files at all, so the test can prove nothing")
+resource.setrlimit(resource.RLIMIT_CORE, (hard, hard))
 
 
 def ok(name, good, info=""):
@@ -43,6 +47,11 @@ def run(*opt, **k):
     return p, p.communicate()[1]
 
 
+def dead(i):
+    try: return open(f'/proc/{i}/stat').read().rsplit(')', 1)[1].split()[0] == 'Z'
+    except OSError: return True
+
+
 old = open("/proc/sys/kernel/core_pattern").read().strip()
 try:
     pattern("core")
@@ -58,14 +67,20 @@ try:
     ok("the runner refuses such a host, before it writes anything", p.returncode == 1 and "crash dumps" in e and not os.path.exists(f"{D}/out{out}"), e)
     pattern("core")
     sudo("rm", "-f", D + "/dump")
+    # the control: without the runner's protection the same crash, here, must leave a core file
+    p = subprocess.Popen(["sleep", "9"], cwd=D); time.sleep(.3); p.send_signal(signal.SIGABRT); p.wait(); time.sleep(.5)
+    left = [x for x in os.listdir(D) if "core" in x]
+    ok("shown: a crash of a program without the protection does leave a core file", left, left)
+    for x in left: os.remove(f"{D}/{x}")
     for name in ("homestudy", "bulk", "slowscan", "dropscan", "ctlscan", "side", "keepcheck"):
         p = start("--second", BIN + "/side", "--filter-check", BIN + "/keepcheck", "--patience", "20", cap=("sh", "-c", f"cat {D}/day; exec sleep 6"))
         time.sleep(3)
         who = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
-        for i in who: os.kill(int(i), signal.SIGSEGV)
+        [os.kill(int(i), signal.SIGABRT) for i in who]; time.sleep(.5); gone = all(dead(i) for i in who)
         p.communicate()
-        left = [x for a, _, c in os.walk(D) for x in c if "core" in x]
-        ok(f"a crash of {name} leaves no core file", who and not left, (who, left))
+        left = [os.path.join(a, x) for a, _, c in os.walk(D) for x in c if "core" in x]
+        for x in left: os.remove(x)  # so that the next program is judged by its own
+        ok(f"a REAL crash of {name} leaves no core file", who and gone and not left, (who, gone, left))
     sudo("sh", "-c", f"dd if=/dev/zero of={D}/swap bs=1M count=64 status=none; chmod 600 {D}/swap; mkswap -q {D}/swap >/dev/null; swapon {D}/swap")
     p, e = run()
     ok("a host that swaps to disk is refused", p.returncode == 1 and "swap" in e, e)
