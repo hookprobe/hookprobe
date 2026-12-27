@@ -165,9 +165,14 @@ before any counter sees the frame**. The four counters of docs 110, 111, 113 and
 guests and taken-over addresses do not; on 40 random homes the runner gives the alerts that the counters give without it; no address, name or payload is in any file or
 message, also after a crash, a damaged capture or a wrong list. Of 32 mistakes planted in the runner and the scorer, 31 are noticed; the other one changes no result.
 
-**The second counter** is one program by intel-data for all five rules, written from the kernel and from docs 110 and 113. On 100 random homes with IPv6 it differed once: it counted a
-neighbour seen over IPv4 and IPv6 twice, because the runner's address scheme had not been explained. With one line added in a trial copy, 260 of 260 homes were equal (602 alerts). The final
-version and the filter check are intel-data's and are not recorded here yet.
+**The second counter** (`side.rs`) and **the filter check** (`keepcheck.rs`) are intel-data's. The counter covers all five rules and is written from the kernel and from docs 110 and 113; its
+signs for `elf_http` and Mirai were taken from our scanners, so those two are a second implementation, not a second reading of the idea. The filter check is written from the rule in words.
+- On 100 random homes with IPv6 the first version of the counter differed once: it counted a neighbour seen over IPv4 and IPv6 twice, because the runner's address scheme had not
+  been explained. The version recorded here is equal on all 100 (232 alerts).
+- The filter check is equal on 60 random captures: 8,049 frames kept, 15,951 dropped, with tags, cut-off frames, strange hardware addresses and both address families.
+- **Made to disagree on purpose:** a counter that does not see port 445 differs in rule 117 only; a filter check that does not know the router differs only where a device is behind the
+  router. The scorer reports both kinds. The first version of the scorer would not have reported the filter's; found by this test, before any data.
+- Speed and memory over a full day are not tested for any of the programs.
 
 **Load, on the Mac (M5 Pro):** 1,000,000 full-size frames in 1.2 s, 2,000,000 small ones in 1.1 s; with the second counter beside it 1.4 s and 1.3 s. A line of 1 Gbit/s carries about 81,000 full-size frames a
 second. The machine that would run it is not tested.
@@ -180,11 +185,13 @@ second. The machine that would run it is not tested.
 
 | File | SHA-256 |
 |---|---|
-| `homestudy/homestudy.rs` | `969a8644f169e762012e9ddd152add673a39171c7b0476c116161f411d55410f` |
-| `homestudy/score.py` | `408f01650de180e9d39374de57b9d0e358b514bcf46b9eb2b971c0ff35de5098` |
-| `homestudy/test_homestudy.py` | `245bd7940b1ed5f1eee84883936c2d4124bb1fa96abcc829a28a5dac5ddbf681` |
-| `homestudy/test_score.py` | `e46c98fc1b572ebe05964907882583e81127285da231079d24f0c4c80dd86cf0` |
+| `homestudy/homestudy.rs` | `1d969783ca4c8e996e4c95bfc30927beaceee3920464729a9ec559282750b0c0` |
+| `homestudy/score.py` | `164d58a2e5f0bc8b237d640b840489cdd3fb4393c7848e027c3db9eda97c2361` |
+| `homestudy/test_homestudy.py` | `98c30d8b0fd079a741ebed264f5fb15b5e2af023056ec117b6ff1594182f5349` |
+| `homestudy/test_score.py` | `be8940e2a4bd78311ed8d91f6618d91aac4a1e7a51c44c328a198f9a463cfdff` |
 | `bulk/bulk.rs` | `e5bc96f9b19bc73fe54f09edc22ccd664a31d89203f06aee913e5c1726b4500e` |
 | `slowscan/slowscan.rs` | `37563a0e382a35910e0609acd29117d6a6524116ca8838055460678bdde5683f` |
 | `dropscan/dropscan.rs` | `a246ea4f892492dab522733b0b964b7de2066392cb73f0df43e3b398e04a684f` |
 | `ctlscan/ctlscan.rs` | `9fb0f3813cdafea7a7ab7cd85f0054150ee7086a94c79173a374b2d7c04dfe9d` |
+| intel-data's `side.rs`, not in this repository | `06ffbc72e786f982baded4435fe2ab43b65d96c255b377dd217a6ed55a61a55e` |
+| intel-data's `keepcheck.rs`, not in this repository | `a8d8ef8b8315c3f948e77cf9412f3ab56ce048579e00df35860f24ff37583501` |

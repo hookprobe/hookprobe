@@ -8,11 +8,11 @@ KINDS = ["phone"] * 3 + ["computer"] * 3 + ["camera"] * 3 + ["console"]
 fails = 0
 
 
-def run(alerts=(), days=14, slots=144, kinds=KINDS, admin=1, lost={}, test={}, dead={}, extra=(), v6="placed"):
+def run(alerts=(), days=14, slots=144, kinds=KINDS, admin=1, lost={}, test={}, dead={}, filt={}, extra=(), v6="placed"):
     d = tempfile.mkdtemp(); os.mkdir(d + "/closed")
     with open(d + "/health.tsv", "w") as h, open(d + "/closed/counts.tsv", "w") as c:
         for n in range(1, days + 1):
-            print("H", f"day={n}", f"segment={n}", "hours=24", f"test={test.get(n, '5/5')}", "frames=9900", f"lost={lost.get(n, 0)}", f"dead={dead.get(n, '')}", sep="\t", file=h)
+            print("H", f"day={n}", f"segment={n}", "hours=24", f"test={test.get(n, '5/5')}", "frames=9900", f"lost={lost.get(n, 0)}", f"dead={dead.get(n, '')}", f"filter_agrees={filt.get(n, '-')}", sep="\t", file=h)
             for i, k in enumerate(kinds, 1): print("C", n, n, i, k, f"slots={slots}", "m60=5", "m900=6", "peers=1", f"admin={admin}", "slow=2", "syn_out=3", "v6_up=7", f"v6={v6}", sep="\t", file=c)
             print("T", n, n, "http_responses=4", "elf_lan=0", "v6_unplaced=1", "v6_unnamed=0", sep="\t", file=c)
         for r, n, dv in alerts: print("A", n, n, r, dv, 1, sep="\t", file=c)
@@ -51,4 +51,5 @@ o = run([("118", 1, 10), ("118", 1, 1)])
 ok("a type with fewer than 3 devices is joined", "console" not in o and "'118 types with fewer than 3 devices': 1" in o and "'118 phone': 1" in o, o)
 o = run(extra=[("V", 1, 1, 4, "also_without_ipv6=0"), ("V", 2, 2, 4, "also_without_ipv6=1"), ("X", 1, 1, "118", "differ=2")], v6="not_measured")
 ok("IPv6 and the second counters are reported", "alert on 2 device-days, 1 of them only then" in o and "'118': 2" in o and "not measured: 10" in o and "'placed': 980" in o, o)
+ok("a filter check that differs is reported", "3 segments compared, 1 differ" in run(filt={1: "yes", 2: "NO", 3: "yes"}) and "0 segments compared, 0 differ" in run())
 print("PASS" if not fails else f"{fails} FAILED"); sys.exit(fails > 0)

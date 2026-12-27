@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-"""Tests of the doc 116 runner on made-up traffic. Usage: python3 -I test_homestudy.py <folder with the five programs> [second counter]"""
+"""Tests of the doc 116 runner on made-up traffic. Usage: python3 -I test_homestudy.py <folder with the five programs> [second counter] [filter check]"""
 import concurrent.futures, ipaddress, os, random, re, signal, struct, subprocess, sys, tempfile, time
 
 BIN = os.path.abspath(sys.argv[1])
@@ -201,10 +201,10 @@ open(c, "w").write(f"#!{sys.executable} -I\nimport sys\nb = sys.stdin.buffer.rea
 d2, r, w = run([x], "--second", s, "--filter-check", c)
 ok("the second counter is compared rule by rule, and the filter too", [z[3:] for z in w["closed/counts.tsv"] if z[0] == "X"] == [["117", "differ=0"], ["118", "differ=0"], ["slow", "differ=0"], ["elf_http", "differ=0"], ["mirai", "differ=1"]] and health(w)[0]["filter_agrees"] == "yes" and health(w)[0]["test_second"] == "5/5", (w["closed/counts.tsv"], health(w)))
 bad = 0
-for l in (LIST + "device 13 phone 192.168.77.50 0a:00:00:00:00:50\n", LIST + "device 50 anna 192.168.77.50 0a:00:00:00:00:50\n", LIST + "device 50 phone 8.8.8.8 0a:00:00:00:00:50\n", LIST + f"device 50 phone 192.168.77.50 {ROUTER}\n", LIST.replace("router", "#router"), LIST + "nonsense\n"):
+for l in (LIST + "device 13 phone 192.168.77.50 0a:00:00:00:00:50\n", LIST + "device 50 anna 192.168.77.50 0a:00:00:00:00:50\n", LIST + "device 50 phone 8.8.8.8 0a:00:00:00:00:50\n", LIST + f"device 50 phone 192.168.77.50 {ROUTER}\n", LIST.replace("router", "#router"), LIST + "nonsense\n", LIST + f"router {ROUTER}\n", LIST + "router a:b:c:d:e:f\n"):
     d3, r, w = run([x], lst=l)
     bad += r.returncode == 1 and r.stderr.startswith("STOP") and not clean(d3, r)
-ok("a wrong list stops the run without naming an address", bad == 6, bad)
+ok("a wrong list stops the run without naming an address", bad == 8, bad)
 for i, data in enumerate((b"", b"junk" * 30, open(d + "/a", "rb").read()[:5000] + os.urandom(3000))):
     open(d + "/j", "wb").write(data)
     d3, r, w = run([x], cmd=["cat", d + "/j"])
@@ -249,6 +249,58 @@ if len(sys.argv) > 2:
         return sum(int(z[4].split("=")[1]) for z in w["closed/counts.tsv"] if z[0] == "X"), len(alerts(w)), health(w)[0]["test_second"], field(w, "T", 0, "v6_unnamed")[0], seed
     with concurrent.futures.ThreadPoolExecutor(4) as pool: got = list(pool.map(both, range(100)))
     ok(f"100 random homes with IPv6: the second counter agrees ({sum(g[1] for g in got)} alerts, {sum(g[3] > 0 for g in got)} homes with an unnamed neighbour)", all(g[0] == 0 and g[2] == "5/5" for g in got), [g for g in got if g[0] or g[2] != "5/5"])
+
+    # and with one rule changed it must not agree: a second counter that does not see port 445
+    w1 = b + "/changed"
+    open(w1, "w").write(f"""#!{sys.executable} -I
+import subprocess, sys
+b = sys.stdin.buffer.read(); o, i = b[:24], 24
+while i < len(b):
+    n = 16 + int.from_bytes(b[i + 8:i + 12], "little"); f = b[i + 16:i + n]
+    if not (f[12:14] == b"\\x08\\0" and f[36:38] == (445).to_bytes(2, "big")): o += b[i:i + n]
+    i += n
+subprocess.run([{os.path.abspath(sys.argv[2])!r}], input=o)
+"""); os.chmod(w1, 0o755)
+    _, r, w = run([all_five(13)], "--second", w1)
+    ok("a second counter with one rule changed differs in that rule only", [z[3:] for z in w["closed/counts.tsv"] if z[0] == "X"] == [[x, f"differ={int(x == '117')}"] for x in ("117", "118", "slow", "elf_http", "mirai")] and health(w)[0]["test_second"] == "4/5", (w["closed/counts.tsv"], health(w)))
+
+# the filter check beside ours, on frames of every kind
+if len(sys.argv) > 3:
+    fcheck = os.path.abspath(sys.argv[3])
+    def frames(seed):
+        rnd, x = random.Random(5000 + seed), Net()
+        macs = [ROUTER, GUEST, NAS, "ff:ff:ff:ff:ff:ff", "33:33:00:00:00:01"] + [v[2] for v in DEV.values()]
+        a4 = [v[1] for v in DEV.values()] + ["192.168.77.99", "192.168.77.255", "255.255.255.255", "224.0.0.251", "100.64.3.1", WEB]
+        a6 = [f"{P6}::b", f"{P6}::77", "fe80::1", "ff02::1", "ff02::fb", WEB6]
+        for _ in range(400):
+            p = a6 if rnd.random() < .4 else a4
+            n = rnd.choice(list(DEV))
+            x.tcp(rnd.choice(macs) if rnd.random() < .6 else DEV[n][2], rnd.choice(macs + [ROUTER] * 6), DEV[n][1] if p is a4 and rnd.random() < .4 else rnd.choice(p), rnd.choice(p), 4000, 443, 0x10)
+            t, f, l = x.f[-1]
+            z = rnd.random()
+            if z < .15: f = f[:12] + b"".join(rnd.choice((b"\x81\0\0\x07", b"\x88\xa8\0\x07", b"\x91\0\0\x07")) for _ in range(rnd.randint(1, 3))) + f[12:]
+            elif z < .3: f = f[:rnd.randint(0, 60)]
+            elif z < .35: f = f[:12] + rnd.choice((b"\x08\x06", b"\x86\xdd", b"\x08\0", b"\x88\xcc")) + f[14:]
+            x.f[-1] = (t, f, l)
+        if seed % 4 == 0: return [x, all_five(12, DAY0 + 86400 - 5, via=ROUTER)]  # over the end of a day
+        return [x]
+    def filt(seed, prog=fcheck):
+        h = health(run(frames(seed), "--filter-check", prog)[2])
+        return [z["filter_agrees"] for z in h], int(h[0]["kept"]), int(h[0]["dropped"])
+    with concurrent.futures.ThreadPoolExecutor(4) as pool: got = list(pool.map(filt, range(60)))
+    ok(f"60 random captures: the filter check agrees ({sum(g[1] for g in got)} kept, {sum(g[2] for g in got)} dropped)", all(set(g[0]) == {"yes"} for g in got) and min(min(g[1:]) for g in got) > 20, [(i, g) for i, g in enumerate(got) if set(g[0]) != {"yes"}][:5])
+    w2 = b + "/changed2"  # one rule changed: a device behind the router is not taken for that device
+    open(w2, "w").write(f"""#!{sys.executable} -I
+import subprocess, sys
+l = open(sys.argv[1]).read().replace("router {ROUTER}", "router 0a:00:00:00:00:99")
+p = {b + "/list2"!r}; open(p, "w").write(l)
+subprocess.run([{fcheck!r}, p], stdin=sys.stdin.buffer)
+"""); os.chmod(w2, 0o755)
+    d7, _, w = run([all_five(13), all_five(13, via=ROUTER)], "--filter-check", w2)
+    h = [z["filter_agrees"] for z in health(w)]
+    o = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "score.py"), d7 + "/out"], capture_output=True, text=True).stdout
+    ok("a filter check with one rule changed differs where that rule matters", h == ["yes", "NO"], h)
+    ok("and the scorer reports it", "filter check: 2 segments compared, 1 differ" in o, o)
 
 # the same alerts as the counters give without the runner, on random home traffic
 def home(seed):
