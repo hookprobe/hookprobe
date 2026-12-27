@@ -252,6 +252,7 @@ enum HeldDetail {
     Aggregate { peak_cdb: i16, occupancy_pm: u16 },
     Burst { offset_us: u32, duration_us: u32 },
     Message { protocol: u8, len: u8, bytes: [u8; MAX_MESSAGE] },
+    Floor { covered_pm: u16 },
 }
 
 /// An observation with its own copy of what it carries, and the time it was made.
@@ -292,6 +293,7 @@ impl Held {
             }
             // The unit makes the lists. It is given one burst at a time.
             Detail::Bursts(_) => return None,
+            Detail::Floor { covered_pm } => HeldDetail::Floor { covered_pm },
         };
         Some(Held {
             time,
@@ -319,6 +321,7 @@ impl Held {
                 HeldDetail::Aggregate { peak_cdb, occupancy_pm } => Detail::Aggregate { peak_cdb: *peak_cdb, occupancy_pm: *occupancy_pm },
                 HeldDetail::Burst { offset_us, duration_us } => Detail::Burst { offset_us: *offset_us, duration_us: *duration_us },
                 HeldDetail::Message { protocol, len, bytes } => Detail::Message { protocol: *protocol, bytes: &bytes[..*len as usize] },
+                HeldDetail::Floor { covered_pm } => Detail::Floor { covered_pm: *covered_pm },
             },
         }
     }

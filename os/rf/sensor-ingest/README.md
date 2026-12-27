@@ -76,11 +76,19 @@ layout in the crate documentation makes that concrete enough to test. `encode` w
 `decode` reads it, and what one writes the other reads back as the same record.
 
 The unit does not label its own data: whether an observation is identifying is decided here
-from its kind (a broadcast message is; a band aggregate, a burst and a list of bursts are
-not). Raw samples are not a record type.
+from its kind (a broadcast message is; a band aggregate, a burst, a list of bursts and a
+noise floor are not). Raw samples are not a record type.
 
-An observation is one of four kinds: a band aggregate, one burst, one broadcast message, or
-a **list of bursts**. A list holds 1 to 28 bursts of 16 bytes each (start within the list's
+An observation is one of five kinds: a band aggregate, one burst, one broadcast message, a
+list of bursts, or a **noise floor**. A noise floor is the level of a band when nothing
+transmits, as the unit estimates it over the observation's window: the floor is the
+observation's value, and the detail is the share of the window the band was measured in,
+1 to 1,000 per mille (a receiver that scans is not on one band all the time). The reader
+refuses a share of 0 or above 1,000. The table raises no condition from a floor: whether
+reception is degraded needs a calibrated range and a time, which
+[`sensor-detect`](../sensor-detect/README.md) takes from its set-up.
+
+A **list of bursts** A list holds 1 to 28 bursts of 16 bytes each (start within the list's
 stretch, duration, centre frequency, width, power), in the order they began; 28 is what the
 longest record of 512 bytes has room for, and a limit of 320 bytes allows 16. The common
 fields of the observation are then of the list as a whole: the band its bursts lie in, the
@@ -109,7 +117,7 @@ Against a simulated unit (`tests/simulated_unit.rs`), with made-up limits of 320
 | 1,000 records over the size limit | Refused unread; the rate is not spent |
 | 60,000 records, about half of them damaged or repeated | 30,046 taken, none twice; a refused one never changed the table |
 
-`rf-fuzz` holds the same properties as a check for any input, with ten seeds;
+`rf-fuzz` holds the same properties as a check for any input, with eleven seeds;
 `tools/fuzz/heqk-rf` has its libFuzzer target.
 
 ## Limits

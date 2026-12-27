@@ -480,6 +480,23 @@ fn sensor_seeds(out: &mut Vec<Seed>) {
     backwards[entries + 16..entries + 20].copy_from_slice(&9_000u32.to_le_bytes());
     let long = unit.burst_list(800_000, &hops(17));
     add(out, T, "lists".into(), &through(0, &[good, most, one, cut, more, empty, backwards, long]));
+    // a band's noise floor: one reading; then readings no table takes: from none of the
+    // window, from more than all of it, with a reserved byte set, a byte short and a byte
+    // long; then one more that is taken
+    let mut unit = SensorUnit::new(0);
+    let good = unit.floor(0, -10_400, 900);
+    let with = |record: Vec<u8>, at: usize, bytes: &[u8]| {
+        let mut record = record;
+        record[at..at + bytes.len()].copy_from_slice(bytes);
+        record
+    };
+    let none = with(unit.floor(100_000, -10_400, 900), entries, &[0, 0]);
+    let over = with(unit.floor(200_000, -10_400, 900), entries, &1_001u16.to_le_bytes());
+    let reserved = with(unit.floor(300_000, -10_400, 900), entries + 3, &[1]);
+    let short = resized(&unit.floor(400_000, -10_400, 900), entries + 3);
+    let longer = resized(&unit.floor(500_000, -10_400, 900), entries + 5);
+    let again = unit.floor(600_000, -9_000, 1_000);
+    add(out, T, "floor".into(), &through(0, &[good, none, over, reserved, short, longer, again]));
 }
 
 impl SensorUnit {
@@ -496,6 +513,21 @@ impl SensorUnit {
             value_cdb: -6_200,
             unit: sensor_ingest::Unit::CentiDbm,
             detail: sensor_ingest::Detail::Burst { offset_us, duration_us: 1_000 },
+        }))
+    }
+    /// A reading of the noise floor of the band [`SensorUnit::observation`] names, over
+    /// the 100 ms from `t_us` of the unit's clock.
+    pub fn floor(&mut self, t_us: u64, floor_cdb: i16, covered_pm: u16) -> Vec<u8> {
+        self.at_us = Some(t_us);
+        self.record(sensor_ingest::Body::Observation(sensor_ingest::Observation {
+            gain: 1,
+            uncertainty_cdb: 200,
+            centre_khz: 868_300,
+            width_khz: 600,
+            window_us: 100_000,
+            value_cdb: floor_cdb,
+            unit: sensor_ingest::Unit::CentiDbfs,
+            detail: sensor_ingest::Detail::Floor { covered_pm },
         }))
     }
     /// One record with a list of bursts: each one millisecond of energy, `(start, kHz)`
@@ -613,6 +645,18 @@ fn detect_seeds(out: &mut Vec<Seed>) {
     lists.swap(2, 3);
     lists.push(unit.idle_heartbeat(1_200_000));
     add(out, T, "lists".into(), &through(0, &lists));
+    // A band's noise floor, read every 100 ms: twice where it belongs, four times 24 dB
+    // up, once from a tenth of its window, once for another band, four times where it
+    // belongs again, and once more for a moment already passed.
+    let mut unit = SensorUnit::new(0);
+    let mut floor: Vec<Vec<u8>> = [-10_400, -10_350, -8_000, -8_000, -7_950, -8_000].iter().enumerate().map(|(i, f)| unit.floor(i as u64 * 100_000, *f, 1_000)).collect();
+    floor.push(unit.floor(600_000, -10_400, 100));
+    let mut elsewhere = unit.floor(600_000, -8_000, 1_000);
+    elsewhere[44 + 4..44 + 8].copy_from_slice(&915_000u32.to_le_bytes());
+    floor.push(elsewhere);
+    floor.extend((7..11u64).map(|i| unit.floor(i * 100_000, -10_400, 1_000)));
+    floor.push(unit.floor(300_000, -8_000, 1_000));
+    add(out, T, "floor".into(), &then_end(&floor));
     // one list over three windows, and a list that begins inside a window already ended
     let mut unit = SensorUnit::new(0);
     let over = vec![
