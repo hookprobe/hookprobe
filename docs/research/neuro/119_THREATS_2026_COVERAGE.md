@@ -47,7 +47,7 @@ Read from the source on `origin/main`.
 | Spreading inside, SSH / Windows / remote desktop | rule 117, more than 5 devices in 5 minutes | seen when fast |
 | Spreading inside, **Android debugging and telnet** | not in the list (`behavioral.rs`, `LATERAL_PORTS`) | **gap** |
 | Outside name, inside address | answers are checked for blocked names, not for their address (`shield.rs`, `reply_blocked`) | **gap** |
-| SSH and telnet guessing | rule 124: 20 a minute, or 30 in half an hour | seen when fast; 8 of 24 real persistent guessers at best (doc 120) |
+| SSH and telnet guessing | rule 124: 20 a minute, or 30 in half an hour | seen when fast; many real persistent guessers are slower (docs 120, 121) |
 | SSHole | none | cannot be told from a sign-in; the remedy is the update |
 | Program download over plain HTTP | rule requested (doc 110) | waiting |
 | Mirai-like control | rule approved (doc 113) | being built by HomePods |
