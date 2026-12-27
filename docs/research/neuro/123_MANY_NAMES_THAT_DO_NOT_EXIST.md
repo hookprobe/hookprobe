@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 123: A device asks for many names that do not exist. Is counting them a usable sign? (2026-12-27)
 
-- **Status:** plan, written before any count of this kind.
+- **Status:** plan. §1 to §5 were written before any count of this kind; §7 narrows the test, before the set-aside part was read.
 - **Why:** some malware invents names by the hundred and tries them until one answers (MITRE T1568.002). In our lab (doc 119 §4) a
   client asked for 300 such names, all answered "no such name", and **no rule saw it**. Rule 119 judges how one name looks: it wants
   digits or a high score, and the lab names had only letters.
@@ -68,3 +68,23 @@ Read on 2026-12-27, 20:00 UTC, with the tool of `2f5a73392` (SHA-256
 
 **Limits by the rule of §4: 20 in 10 minutes, 20 in 1 hour, 26 in 24 hours.** No window is dropped. Committed here before the
 set-aside part is read. The other two bots, Virut and Murlo, have a reading of 0.
+
+## 7. Changes before the test, after the intel-data session's review
+
+That session recounted §6 with its own program and got the same readings. It found these faults in the plan. **The limits stay.**
+
+1. **Days were counted too generously.** A started day counted as a whole one. The 18 computer-days are 96 hours with a lookup, so 4.0
+   days; the 962 home days are 622. From now on a device-day is **24 hours with a lookup**, the stricter count.
+2. **The normal computers are few and always the same.** By the flow labels they are five to seven addresses in all scenarios,
+   among them a DNS, a web and a Matlab server; only three look like people's computers. The set-aside scenarios hold the same
+   machines on other days. A pass there would say little about computers.
+3. **So the test is now for smart-home devices only, and G2 is dropped.** The nine set-aside CTU-13 lists are sealed and **stay closed**. No
+   statement about computers or phones will follow from this document, and a request to HomePods can only be for smart-home devices.
+4. **G3 is a check of the tool, not a gate:** 300 failed names against a limit of 20 was certain beforehand. It was run after §6: alert
+   after 10 seconds; the DNS tunnel of the same lab gave none.
+5. **Nothing here measures how many real name-inventing bots are caught.** One of the three development bots passes the limit, and it is
+   a spam bot.
+6. Alerts are counted once per device and hour, for homes too.
+7. The smart-home lists hold the wrong-clock frames of doc 122 §6. They can only add a window of their own; the highest reading is 2.
+
+**The test, once:** the 27 smart-home devices from each cut on, limits 20 / 20 / 26, bar 0.01 alerts per device-day by the stricter count.

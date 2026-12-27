@@ -30,14 +30,14 @@ def windows(fails, w):
 
 
 def load(paths):
-    """-> {(kind, source, host): ([(time, domain)] failed, days with a lookup, lookups)}"""
+    """-> {(kind, source, host): ([(time, domain)] failed, hours with a lookup, lookups)}"""
     r = {}
     for p in paths:
         for l in open(p, encoding="utf-8", errors="replace"):
             f = l.rstrip("\n").split("\t")
             if len(f) != 7: continue
             kind = "home" if f[2] == "benign" else "computer" if f[2] == "normal" else "bot"
-            e = r.setdefault((kind, f[0], f[1]), ([], set(), [0])); t = float(f[3]); e[1].add(int(t // 86400)); e[2][0] += 1
+            e = r.setdefault((kind, f[0], f[1]), ([], set(), [0])); t = float(f[3]); e[1].add(int(t // 3600)); e[2][0] += 1
             if f[5] == "NXDOMAIN":
                 d = domain(f[4])
                 if d: e[0].append((t, d))
@@ -58,7 +58,7 @@ def dev(paths):
     r = load(paths); lim = {}
     for k in ("home", "computer", "bot"):
         x = [e for (kk, _, _), e in r.items() if kk == k]
-        print("%s: %d devices, %d device-days, %d lookups, %d failed that count" % (k, len(x), sum(len(e[1]) for e in x), sum(e[2][0] for e in x), sum(len(e[0]) for e in x)))
+        print("%s: %d devices, %.1f device-days (hours with a lookup / 24; %d started days), %d lookups, %d failed that count" % (k, len(x), sum(len(e[1]) for e in x) / 24, sum(len({h // 24 for h in e[1]}) for e in x), sum(e[2][0] for e in x), sum(len(e[0]) for e in x)))
     for w in WINDOWS:
         top = {k: sorted((max([len(d) for _, d in windows(e[0], w)] or [0]) for (kk, _, _), e in r.items() if kk == k), reverse=True) for k in ("home", "computer", "bot")}
         n = max(FLOOR, 2 * max(top["home"] + top["computer"])); keep = n <= TOP
@@ -71,11 +71,13 @@ def dev(paths):
 def test(lim, paths):
     r = load(paths); ok = True
     for k, bar in (("home", BAR_HOME), ("computer", BAR_PC), ("bot", None)):
-        x = {n: e for n, e in r.items() if n[0] == k}; dd = sum(len(e[1]) for e in x.values())
+        x = {n: e for n, e in r.items() if n[0] == k}
+        if not x: continue
+        dd = sum(len(e[1]) for e in x.values()) / 24; started = sum(len({h // 24 for h in e[1]}) for e in x.values())
         al = {n: {int(t // 3600) for t, _ in alerts(e[0], lim)} for n, e in x.items()}; tot = sum(map(len, al.values())); rate = tot / dd if dd else 0
         top = {w: max([len(d) for e in x.values() for _, d in windows(e[0], w)] or [0]) for w in WINDOWS}
-        print("%s: %d devices, %d device-days, alerts %d (%.4f per device-day%s), devices with an alert %d, highest readings %s" % (
-            k, len(x), dd, tot, rate, "" if bar is None else ", bar %.2f: %s" % (bar, "PASS" if dd and rate <= bar else "FAIL"), sum(bool(a) for a in al.values()), top))
+        print("%s: %d devices, %.1f device-days (hours with a lookup / 24; %d started days), alert hours %d (%.4f per device-day%s), devices with an alert %d, highest readings %s" % (
+            k, len(x), dd, started, tot, rate, "" if bar is None else ", bar %.2f: %s" % (bar, "PASS" if dd and rate <= bar else "FAIL"), sum(bool(a) for a in al.values()), top))
         if bar is not None: ok &= dd > 0 and rate <= bar
         for n, a in al.items():
             if a: print("  %s %s: %d alert hours, by window %s" % (n[1], n[2].split("_")[0], len(a), dict(collections.Counter(w for _, w in alerts(x[n][0], lim)))))
@@ -115,6 +117,7 @@ def selftest():
             for i in range(9): o.write("unsw\tCam_1\tbenign\t%d\tsame.com\tNXDOMAIN\tA\n" % i)
         assert dev([p]) == {600: 14, 3600: 14, 86400: 14}
         assert test({600: 14}, [p]) and not test({600: 7}, [p])
+        assert load([p])["home", "unsw", "Cam_1"][1] == {0}
     print("PASS")
 
 
