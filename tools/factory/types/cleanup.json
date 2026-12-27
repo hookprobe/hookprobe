@@ -10,6 +10,7 @@
   "prompt": "tools/factory/prompts/cleanup.md",
   "agent_tools": "Read,Edit,Write,Grep,Glob",
   "toolchain": "base",
+  "auto_merge": true,
   "max_turns": 25,
   "max_tool_calls": 60,
   "eval": {

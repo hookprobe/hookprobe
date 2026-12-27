@@ -239,7 +239,13 @@ MAX_TOOL_CALLS_CAP = 400
 REVIEW_MAX_TURNS = 1
 # Between SIGTERM and SIGKILL when the author is stopped at its tool-call limit or its timeout.
 STOP_GRACE = 10.0
-TYPE_OPTIONAL = ("agent_deny_tools", "review", "pr_notes")
+TYPE_OPTIONAL = ("agent_deny_tools", "review", "pr_notes", "auto_merge")
+# ADR 0084 Amendment A1: a type may ask for GitHub auto-merge of its proposals only inside these bounds. They are
+# checked by `types check` (gate g0), so a type file cannot widen them without a change to this file.
+AUTO_MERGE_VAR = "FACTORY_AUTO_MERGE"      # repository variable: exactly `on` enables it; anything else is off
+AUTO_MERGE_ROOTS = ("docs/",)              # every `allow` pattern of such a type starts with one of these
+AUTO_MERGE_MAX_LINES, AUTO_MERGE_MAX_FILES = 60, 3
+AUTO_MERGE_MARK = "<!-- factory-auto-merge -->"
 # `pr_notes`: plain sentences the harness puts at the top of every draft PR body of the type (mc-ui-fix: the
 # shipping-payload rule). Trusted (the type file is reviewed and is a protected path), and still kept to plain text.
 PR_NOTES_MAX = 5
@@ -290,6 +296,50 @@ def _glob_problems(kind: str, globs) -> list:
     return out
 
 
+def auto_merge_type_problems(doc: dict) -> list:
+    """Pure. Why this type may not state `auto_merge` (ADR 0084 A1); empty when it does not, or may."""
+    if "auto_merge" not in doc:
+        return []
+    if not isinstance(doc["auto_merge"], bool):
+        return ["`auto_merge` must be true or false"]
+    if not doc["auto_merge"]:
+        return []
+    out = []
+    allow = doc.get("allow") if isinstance(doc.get("allow"), list) else []
+    if not allow or not all(isinstance(g, str) and g.startswith(AUTO_MERGE_ROOTS) for g in allow):
+        out.append(f"`auto_merge` needs every `allow` pattern under {' or '.join(AUTO_MERGE_ROOTS)}")
+    lim = doc.get("limits") if isinstance(doc.get("limits"), dict) else {}
+    lines, files = lim.get("max_lines"), lim.get("max_files")
+    if not (isinstance(lines, int) and isinstance(files, int)
+            and lines <= AUTO_MERGE_MAX_LINES and files <= AUTO_MERGE_MAX_FILES):
+        out.append(f"`auto_merge` needs limits of at most {AUTO_MERGE_MAX_LINES} lines and {AUTO_MERGE_MAX_FILES} files")
+    if doc.get("toolchain") != "base":
+        out.append("`auto_merge` needs toolchain base")
+    return out
+
+
+def auto_merge_reason(t: dict, env, paths, declared) -> str:
+    """Pure. ADR 0084 A1: "" when this proposal may be opened ready with GitHub auto-merge, else why not (it is
+    then a draft for a person, as before). All of: the repository variable FACTORY_AUTO_MERGE is exactly `on`;
+    the type states `auto_merge: true`; the issue named at least one path; and every changed file is one the
+    issue named (`declared` None = unknown = no). Auto-merge only ASKS GitHub to merge once the required check
+    passes on this head: it merges nothing itself."""
+    if str((env or {}).get(AUTO_MERGE_VAR) or "").strip().lower() != "on":
+        return f"{AUTO_MERGE_VAR} is not on"
+    if t.get("auto_merge") is not True or auto_merge_type_problems(t):
+        return f"task type {t.get('name')} does not auto-merge"
+    if not declared:
+        return "the paths the issue names could not be established"
+    paths = [p for p in dict.fromkeys(paths or []) if isinstance(p, str)]
+    if not paths:
+        return "the changed files could not be established"
+    covers = declared_covers(list(declared), t)
+    extra = [p for p in paths if not covers(p)]
+    if extra:
+        return f"{len(extra)} changed file(s) the issue did not name"
+    return ""
+
+
 def type_problems(stem: str, doc, root: str = None, protected: list = None) -> list:
     """Every reason this task type is not valid (empty list = valid). With `root`, also check what needs the
     repository: the prompt file and its slots, and that the scope is not wholly inside a protected path."""
@@ -310,6 +360,7 @@ def type_problems(stem: str, doc, root: str = None, protected: list = None) -> l
     if not isinstance(doc["description"], str) or not doc["description"].strip():
         out.append("`description` must say what the type is for")
     out += _glob_problems("allow", doc["allow"]) + _glob_problems("deny", doc["deny"])
+    out += auto_merge_type_problems(doc)
     if isinstance(doc["allow"], list) and not doc["allow"]:
         out.append("`allow` must name at least one glob (a type with no scope can change nothing)")
     gates = doc["gates"]
@@ -2401,23 +2452,32 @@ def undeclared_line(paths, declared, t: dict) -> str:
             "as a scope; check that each change belongs to this issue.")
 
 
+AUTO_MERGE_TEXT = ("This pull request merges by itself when the required check `ci-ok` passes on this commit. The "
+                   "person's decision was the label on the issue; every changed file is one the issue names. To stop "
+                   "it, close the pull request or turn auto-merge off before CI finishes.")
 MERGE_AFTER_CI = ("**Merge after `ci-ok` has finished on this pull request, not before.** Mark it ready and choose "
                   "\"Enable auto-merge\" (or `gh pr merge --auto --squash`): GitHub then merges it when the check passes.")
 
 
 def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=None, review_notes=None,
-            declared=None) -> str:
-    """The draft PR text. `meta` came out of the agent job, so it is data: only a string `notes` is used,
+            declared=None, auto_merge: bool = False) -> str:
+    """The draft PR text. `auto_merge` (ADR 0084 A1, decided by auto_merge_reason in the propose job): the text
+    says the pull request merges by itself once the required check passes, and ends with AUTO_MERGE_MARK.
+    The rest: the draft PR text. `meta` came out of the agent job, so it is data: only a string `notes` is used,
     cut to size, with mentions, HTML comments, code fences and closing keywords defused. FLAG lines are
     agent-written text as well. `declared`, when known, is the issue's declared path set (undeclared_line)."""
     notes = meta.get("notes") if isinstance(meta, dict) else None
     notes = defuse_notes(notes if isinstance(notes, str) else "(no notes)")
     flags = [no_closing(public(ln[len("  FLAG "):], 200))
              for ln in (guard_out or "").splitlines() if ln.startswith("  FLAG ")][:40]
-    out = [f"**Factory proposal, type `{t['name']}` (ADR 0084). DRAFT: a person reviews and merges.**", ""]
-    # Twice (2026-12-23, 2026-12-24) a proposal was merged minutes after it was opened, before CI had finished on
-    # it: the merge was then not bound to a verified head (readiness: approval-binding failed). Say how to avoid it.
-    out += [MERGE_AFTER_CI, ""]
+    if auto_merge:
+        out = [f"**Factory proposal, type `{t['name']}` (ADR 0084 Amendment A1): GitHub auto-merge is on.**", "",
+               AUTO_MERGE_TEXT, ""]
+    else:
+        out = [f"**Factory proposal, type `{t['name']}` (ADR 0084). DRAFT: a person reviews and merges.**", ""]
+        # Twice (2026-12-23, 2026-12-24) a proposal was merged minutes after it was opened, before CI had finished
+        # on it: the merge was then not bound to a verified head (readiness: approval-binding failed).
+        out += [MERGE_AFTER_CI, ""]
     # The type's own notes (trusted: the type file, checked by `types check`), before anything a model wrote.
     for line in t.get("pr_notes") or []:
         out += [line, ""]
@@ -2449,7 +2509,7 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
                 "objection\" is not an approval, whatever the notes above say: a person still reviews this pull "
                 "request, and a person merges it."]
     out += ["", f"Refs #{int(issue)}", ""]
-    return "\n".join(out) + lesson_stub(paths, issue=issue)
+    return "\n".join(out) + lesson_stub(paths, issue=issue) + (f"\n{AUTO_MERGE_MARK}\n" if auto_merge else "")
 
 
 def final_state(f: dict) -> tuple:
@@ -2520,9 +2580,14 @@ def final_state(f: dict) -> tuple:
     if g("propose_result") != "success" or not PR_RX.fullmatch(g("pr")):
         return "blocked", (f"every check passed, but the draft pull request was not opened (result: "
                            f"{g('propose_result') or 'none'}); the patch is in the run's artifacts")
+    if g("auto_merge") == "requested":   # ADR 0084 A1: opened ready, GitHub asked to merge once ci-ok passes
+        return "success", AUTO_MERGE_REASON
     return "success", "draft pull request opened; a person reviews and merges"
 
 
+AUTO_MERGE_REASON = "pull request opened with auto-merge requested: it merges when ci-ok passes on its head"
+AUTO_MERGE_FOLLOW_UP = ("Nothing to do unless you want to stop it: close the pull request or turn auto-merge off "
+                        "before CI finishes. This issue is closed by hand when it is resolved.")
 FOLLOW_UP = {
     "success": "Review the draft pull request. Close this issue when it is resolved.",
     "flawed": "The agent's output was wrong. Fix the prompt, the context or add a check; this issue stays open.",
@@ -2569,7 +2634,8 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
         out.append(cost.cost_line(usd))
     out += [f"**Factory run `{public(type_name, 60)}`: {state}**", "", public(reason) or "(no reason recorded)", ""]
     if PR_RX.fullmatch(pr or ""):
-        out.append(f"- draft pull request: {pr}")
+        auto = state == "success" and reason == AUTO_MERGE_REASON
+        out.append(f"- pull request (auto-merge requested): {pr}" if auto else f"- draft pull request: {pr}")
     if re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/attempts/\d+)?", run_url or ""):
         out.append(f"- run: {run_url}")
     out.append(f"- counted toward the monthly cap: {'yes' if counted else 'no (no model was started)'}")
@@ -2582,7 +2648,7 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
             out.append(f"- of which: author {part(author)}, independent review {part(review)}")
     if trace is not None:
         out.append("- " + public(_trace().trace_line(trace), 900))
-    out += ["", FOLLOW_UP[state]]
+    out += ["", AUTO_MERGE_FOLLOW_UP if state == "success" and reason == AUTO_MERGE_REASON else FOLLOW_UP[state]]
     if trace is not None and _trace().trace_marker(trace):
         out += ["", _trace().trace_marker(trace)]
     return "\n".join(out) + "\n"
@@ -2743,6 +2809,8 @@ def main(argv=None) -> int:
     pb.add_argument("--guard-out")
     pb.add_argument("--issue", required=True, type=int)
     pb.add_argument("--out", required=True)
+    pb.add_argument("--auto-merge-out", help="ADR 0084 A1: decide whether this proposal is opened ready with GitHub "
+                                             "auto-merge, write `yes` or `no: why` here, and word the text to match")
     rp = sub.add_parser("record", help="inputs come from the environment (R_*), set by factory.yml")
     rp.add_argument("--repo", required=True)
     rp.add_argument("--issue", required=True, type=int)
@@ -2892,8 +2960,17 @@ def main(argv=None) -> int:
         with open(a.out, "w", encoding="utf-8") as f:
             # REVIEW_NOTES: the reviewer's notes, from the environment (never a command line). Unset = the
             # body is being built outside a factory run.
+            # ADR 0084 A1: decided here, by trusted code, from the same facts the text states. Asked for only by
+            # the propose job (--auto-merge-out); a change that edits assertions (a guard FLAG) is never eligible.
+            why = auto_merge_reason(t, os.environ, paths, declared) if a.auto_merge_out else "not asked"
+            if not why and any(ln.startswith("  FLAG ") for ln in guard_out.splitlines()):
+                why = "the change edits assertions"
             f.write(pr_body(t, meta, guard_out, a.issue, os.environ.get("R_RUN_URL", ""), paths,
-                            os.environ.get("REVIEW_NOTES"), declared))
+                            os.environ.get("REVIEW_NOTES"), declared, auto_merge=not why))
+        if a.auto_merge_out:
+            with open(a.auto_merge_out, "w", encoding="utf-8") as f:
+                f.write("yes\n" if not why else f"no: {public(why, 200)}\n")
+            print(f"auto-merge (ADR 0084 A1): {'yes' if not why else 'no: ' + why}")
         return 0
 
     if a.cmd == "defuse":

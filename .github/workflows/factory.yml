@@ -536,6 +536,7 @@ jobs:
       pull-requests: write
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
+      auto_merge: ${{ steps.pr.outputs.auto_merge }}   # ADR 0084 A1: requested | refused | off
       overlap: ${{ steps.pr.outputs.overlap }}   # written by run.py overlap: set = nothing was pushed
       stopped: ${{ steps.pr.outputs.stopped }}   # written by run.py kill-switch: set = the switch is off, nothing was pushed
     steps:
@@ -560,6 +561,7 @@ jobs:
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REVIEW_NOTES: ${{ needs.review.outputs.notes }}   # data for the PR body; run.py pr-body defuses it again
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}        # the kill switch, read again before anything is pushed
+          FACTORY_AUTO_MERGE: ${{ vars.FACTORY_AUTO_MERGE }}   # ADR 0084 A1: exactly `on` = an eligible proposal asks GitHub to auto-merge
         run: |
           set -euo pipefail
           case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
@@ -594,10 +596,28 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/pushed-head"; echo "$BR" > "$RUNNER_TEMP/pushed-branch"
           python3 -I "$T/run.py" pr-body --type-file "$T/$TYPE.json" --meta "$RUNNER_TEMP/patch/meta.json" \
             --guard-out "$RUNNER_TEMP/guard.out" --issue "$ISSUE" --base "$BASE" --event "$GITHUB_EVENT_PATH" \
-            --out "$RUNNER_TEMP/body.md"
-          URL=$(gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BR" \
+            --out "$RUNNER_TEMP/body.md" --auto-merge-out "$RUNNER_TEMP/auto-merge"
+          # ADR 0084 A1: run.py decided (FACTORY_AUTO_MERGE on, the type allows it, every changed file is one the
+          # issue names, no assertion edited). `yes` = opened ready and GitHub is ASKED to merge once ci-ok passes
+          # on this head; nothing is merged here. Anything else, or a refused request = a draft, as before.
+          DRAFT=(--draft); if [ "$(head -n 1 "$RUNNER_TEMP/auto-merge" 2>/dev/null)" = "yes" ]; then DRAFT=(); fi
+          URL=$(gh pr create "${DRAFT[@]}" --base "$DEFAULT_BRANCH" --head "$BR" \
             --title "factory($TYPE): issue #$ISSUE" --body-file "$RUNNER_TEMP/body.md" | tail -n 1)
           echo "pr=$URL" >> "$GITHUB_OUTPUT"
+          echo true > "$RUNNER_TEMP/pr-draft"; echo off > "$RUNNER_TEMP/pr-auto-merge"
+          if [ "${#DRAFT[@]}" -eq 0 ]; then
+            if gh pr merge "$URL" --auto --squash; then
+              echo false > "$RUNNER_TEMP/pr-draft"; echo requested > "$RUNNER_TEMP/pr-auto-merge"
+            else   # the request was refused: back to a draft for a person, with the draft's text; the trace says so
+              gh pr ready "$URL" --undo || echo false > "$RUNNER_TEMP/pr-draft"
+              python3 -I "$T/run.py" pr-body --type-file "$T/$TYPE.json" --meta "$RUNNER_TEMP/patch/meta.json" \
+                --guard-out "$RUNNER_TEMP/guard.out" --issue "$ISSUE" --base "$BASE" --event "$GITHUB_EVENT_PATH" \
+                --out "$RUNNER_TEMP/body.md"
+              gh pr edit "$URL" --body-file "$RUNNER_TEMP/body.md" || true
+              echo refused > "$RUNNER_TEMP/pr-auto-merge"
+            fi
+          fi
+          echo "auto_merge=$(cat "$RUNNER_TEMP/pr-auto-merge")" >> "$GITHUB_OUTPUT"
       # The second, trusted-copy guard and scope check, the late overlap check (gap O3: when it ran), and the pull
       # request, each naming the patch it came from.
       - name: "Trace: the second guard and scope check, the overlap check, and the pull request (ADR 0085)"
@@ -620,7 +640,8 @@ jobs:
           if [ -n "$PR" ]; then
             python3 -I "$TT" emit --job propose --name pr.opened --status ok --actor bot:github-actions --input "$P" \
               --output "pr_body=$RUNNER_TEMP/body.md" --attr url="$PR" --attr-file branch="$RUNNER_TEMP/pushed-branch" \
-              --attr-file head_sha="$RUNNER_TEMP/pushed-head" --attr draft=true
+              --attr-file head_sha="$RUNNER_TEMP/pushed-head" --attr-file draft="$RUNNER_TEMP/pr-draft" \
+              --attr-file auto_merge="$RUNNER_TEMP/pr-auto-merge"
           fi
       - name: "Trace: job end (ADR 0085)"
         if: always()
@@ -693,6 +714,7 @@ jobs:
           R_REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
           R_PROPOSE_RESULT: ${{ needs.propose.result }}
           R_PR: ${{ needs.propose.outputs.pr }}
+          R_AUTO_MERGE: ${{ needs.propose.outputs.auto_merge }}   # ADR 0084 A1: `requested` = opened ready, auto-merge asked
           R_OVERLAP: ${{ needs.propose.outputs.overlap }}   # checked again by run.py (overlap_reason) before it is posted
           R_PROPOSE_STOPPED: ${{ needs.propose.outputs.stopped }}   # the kill switch, read again in propose
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

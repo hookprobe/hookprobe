@@ -1625,10 +1625,18 @@ class Review(unittest.TestCase):
         readers = {jid for jid, job in jobs.items() if "needs.review." in blob(job)}
         self.assertEqual(readers, {"propose", "record"})
         self.assertEqual(sorted(set(re.findall(r"needs\.review\.outputs\.(\w+)", blob(jobs["propose"])))), ["notes", "verdict"])
-        for word in ("pr merge", "pr ready", "pr review", "--approve", "add-label", "--label", "automerge", "auto-merge", "pr edit"):
+        for word in ("pr review", "--approve", "add-label", "--label", "automerge", "--admin"):
             self.assertNotIn(word, text, word)
-        self.assertEqual(text.count("gh pr "), 1)                                # `gh pr create --draft`, and nothing else
-        self.assertIn("gh pr create --draft", text)
+        # ADR 0084 A1: beside `gh pr create`, the propose job may ASK GitHub to auto-merge an eligible proposal, undo
+        # ready when that is refused, and put the draft's text back. Each exactly once, in that form, nowhere else.
+        prs = re.findall(r"gh pr [^\n|]*", text)
+        self.assertEqual(sorted(x.split()[2] for x in prs), ["create", "edit", "merge", "ready"])
+        self.assertIn('gh pr merge "$URL" --auto --squash', text)
+        self.assertIn('gh pr ready "$URL" --undo', text)
+        self.assertIn('gh pr edit "$URL" --body-file "$RUNNER_TEMP/body.md"', text)
+        self.assertEqual(text.count("gh pr "), 4)
+        self.assertNotIn("gh pr ", "\n".join("\n".join(runs(j)) for jid, j in jobs.items() if jid != "propose"))
+        self.assertIn('gh pr create "${DRAFT[@]}"', text)
 
     def test_autoheal_review_is_the_factory_reviewer_and_the_readme_says_so(self):
         # ADR 0084 P1: autoheal.yml's review job runs the same reviewer code (run.py heal-review -> review_patch)
@@ -1880,7 +1888,8 @@ class Workflow(unittest.TestCase):
         # default-branch checkout before the patch is applied (job-start), and from the copy job-start took after
         pr = step_running(j, "gh pr create")["run"]
         self.assertEqual(re.findall(r"python3 -I (\S+)", pr),
-                         ["tools/factory/run.py", '"$T/autofix_guard.py"', '"$T/run.py"', '"$T/run.py"', '"$T/run.py"'])
+                         ["tools/factory/run.py", '"$T/autofix_guard.py"', '"$T/run.py"', '"$T/run.py"', '"$T/run.py"',
+                          '"$T/run.py"'])   # the last: the draft's text again when an auto-merge request is refused
         self.assertLess(pr.index("tools/factory/run.py kill-switch"), pr.index(" am --no-verify"))
         others = [x for st in j["steps"] if is_trace_step(st) and "run" in st
                   for x in re.findall(r"python3 -I (\S+)", st["run"])]
@@ -1903,9 +1912,13 @@ class Workflow(unittest.TestCase):
     def test_propose_opens_a_draft_on_a_factory_branch_and_rewrites_the_commit(self):
         script = "\n".join(runs(self.jobs["propose"]))
         self.assertIn('BR="factory/${TYPE}-${ISSUE}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"', script)
-        self.assertIn("gh pr create --draft", script)
+        # a draft unless run.py's first line in $RUNNER_TEMP/auto-merge is `yes` (ADR 0084 A1)
+        self.assertIn('DRAFT=(--draft); if [ "$(head -n 1 "$RUNNER_TEMP/auto-merge" 2>/dev/null)" = "yes" ]; then DRAFT=(); fi', script)
+        self.assertIn('gh pr create "${DRAFT[@]}"', script)
         self.assertIn('git reset -q --soft "$BASE"', script)
-        self.assertNotRegex(script, r"gh pr (merge|ready|review)")
+        self.assertNotRegex(script, r"gh pr review")
+        self.assertEqual(re.findall(r"gh pr (?:merge|ready)[^\n]*", script),
+                         ['gh pr merge "$URL" --auto --squash; then', 'gh pr ready "$URL" --undo || echo false > "$RUNNER_TEMP/pr-draft"'])
         self.assertNotRegex(script, r"(?i)closes|fixes #")
         self.assertIn("pr-body", script)
         self.assertEqual(self.jobs["propose"]["permissions"], {"contents": "write", "pull-requests": "write"})

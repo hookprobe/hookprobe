@@ -52,6 +52,9 @@ relaxed by throughput. Human reading of the diff is mandatory, not optional, for
 signing, the enforcement path (`decide()` and everything ADR 0023 governs), cryptography, the gate machinery
 itself, and governance files.
 
+*Amendment A1 (below, proposed 2026-12-27) narrows the first two sentences for one task type. Until the operator
+accepts it, D1 stands as written.*
+
 ### D2 · One run contract
 Every factory run, of any task type, is a fixed sequence in which deterministic steps sit between agent steps:
 
@@ -308,3 +311,58 @@ there; the merge of this change is the operator's acceptance.
 
 - **D5 against the heal loop as built: resolved 2026-12-13.** The operator chose the stated exception (D5, "Gate-heal
   and the kernel"); the boot trust root and release identity were added to the protected paths the same day.
+
+## Amendment A1 · GitHub auto-merge for a `cleanup` proposal (proposed 2026-12-27)
+
+**Status: proposed.** The operator accepts it by merging the pull request that adds this section, and puts it in
+force with a repository variable. Until both, nothing changes.
+
+### Why
+D1 says a named person merges every change. For the smallest factory proposals that became a formality with a
+cost: on 2026-12-23 and 2026-12-24 two documentation proposals were merged minutes after they opened, before CI
+had finished on them, so the merge was not bound to a checked commit (readiness check `approval-binding` failed).
+The checks did more than the click. This amendment moves the person's decision for one task type to where the
+person already makes one, and lets the required check decide the moment.
+
+### What changes
+For a proposal that meets every condition below, the propose job opens the pull request ready instead of draft
+and asks GitHub to auto-merge it (`gh pr merge --auto --squash`). GitHub merges it when the required check
+`ci-ok` passes on that commit. The run merges nothing itself and holds no way to bypass a check.
+
+Conditions, all checked by trusted code (`tools/factory/run.py auto_merge_reason`):
+
+1. The repository variable `FACTORY_AUTO_MERGE` is exactly `on`. Unset or anything else is off.
+2. The task type states `auto_merge: true`. `types check` (gate g0) accepts that only for a type whose every
+   `allow` pattern is under `docs/`, whose limits are at most 60 lines and 3 files, and whose toolchain is
+   `base`. Today that is `cleanup` alone: one dead reference the deterministic finder reported.
+3. A person with write access labelled the issue (the claim checks it). **That label is the person's decision.**
+4. Every changed file is one the issue names. A file the issue did not name makes it a draft.
+5. The change edits no assertion (no guard flag), and it passed what every proposal passes: the guard, the scope
+   check, the evaluation fixture, the gate re-run and the independent review.
+
+If GitHub refuses the request, the pull request goes back to draft with the draft's text.
+
+### What does not change
+- Every other type, and every heal proposal, is a draft that a person merges. `os/kernel/**`, boot and signing,
+  the enforcement path, cryptography, the gate machinery and governance files stay under D1's mandatory human
+  reading: no type that can touch them can state `auto_merge`.
+- No run tags, signs, flashes or power-cycles.
+- The kill switch stops it: with `FACTORY_AGENTS=off` nothing is proposed. Closing the pull request, or turning
+  its auto-merge off, stops one proposal.
+
+### How it is recorded
+- The trace's `pr.opened` states `draft` and `auto_merge` (`requested`, `refused` or `off`).
+- The archive's merge event for such a pull request carries `merge_mode: factory_auto_merge` and says that the
+  person's act was the label, not the merge. It is never recorded as a person's merge decision. The account
+  GitHub names as the merger is the token's owner, who decided nothing at that moment.
+- `merged_head_verified` is computed as for any merge: `ci-ok` passed on the merged commit before the merge.
+
+### What this costs
+A person no longer reads a cleanup diff before it reaches `main`. The limits are the bound: at most 60 lines in
+3 files under `docs/`, outside `docs/adr/`, `docs/factory/` and `docs/research/`, only in files the issue names.
+A wrong fix is reverted like any other change, and D9 counts reverts of factory-authored merges.
+
+### To put in force, and to withdraw
+`gh variable set FACTORY_AUTO_MERGE --body on`; `gh variable delete FACTORY_AUTO_MERGE` withdraws it at once.
+CLAUDE.md's line "Red = commits, releases, flashing: never autonomous" is the operator's to reword if this is
+accepted; this amendment does not edit it.
