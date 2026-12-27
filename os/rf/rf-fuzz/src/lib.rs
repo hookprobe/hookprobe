@@ -8,7 +8,8 @@
 //! Remote ID decoder, the readers that lift a Remote ID payload out of a Bluetooth
 //! report or a Wi-Fi frame, the ingest path behind them, the DJI DroneID decoder, the
 //! count of what the scans see, the reader and table for records from a sensor unit,
-//! and the unit's reader of commands from its node.
+//! the unit's reader of commands from its node, and the reader of the lines a receiver
+//! of ships' position broadcasts hands over.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -26,7 +27,7 @@
 //!
 //! The seed corpus is not stored: `examples/seeds.rs` writes it, built from the fixed
 //! replay sequence of `rid-ingest` and from frames laid out here. **Every seed is made
-//! up.** None is a recording of a real controller, chip or aircraft.
+//! up.** None is a recording of a real controller, chip, aircraft or vessel.
 //!
 //! What a pass means: no input tried broke a stated property. It is not a proof, it
 //! says nothing about inputs not tried, and it says nothing about whether a real
@@ -47,7 +48,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 8] = [
+pub const TARGETS: [(&str, Check); 9] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -56,6 +57,7 @@ pub const TARGETS: [(&str, Check); 8] = [
     ("sensor_ingest", sensor_ingest),
     ("sensor_command", sensor_command),
     ("sensor_detect", sensor_detect),
+    ("ais_line", ais_line),
 ];
 
 const SENSOR: u32 = 7;
@@ -1372,4 +1374,107 @@ pub fn sensor_detect(data: &[u8]) {
     let [usual, wide] = detect_configs();
     reception_under::<256>(data, &usual, 0, &mut |_| {});
     reception_under::<4>(data, &wide, 1, &mut |_| {});
+}
+
+/// What must hold for one line read by `ais-decoder`, and the report in it.
+fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
+    use ais_decoder::{decode, parse, Course, Heading, LineError, Report, Speed, Stamp, Turn, MAX_PAYLOAD_CHARS, REPORT_BITS, REPORT_BITS_OVER};
+    let line = match parse(text) {
+        Ok(line) => line,
+        Err(e) => {
+            // a line with its end taken off is refused for the same reason (one end is
+            // taken off, so a line that ends twice is another line)
+            if let Some(bare) = text.strip_suffix(b"\r\n").filter(|bare| !matches!(bare.last(), Some(b'\r' | b'\n'))) {
+                assert_eq!(parse(bare), Err(e), "the line's end changed the refusal");
+            }
+            if e == LineError::NoStart {
+                assert_ne!(text.first(), Some(&b'!'));
+            }
+            return None;
+        }
+    };
+    assert_eq!(text[0], b'!');
+    assert!((1..=9).contains(&line.fragments) && (1..=line.fragments).contains(&line.fragment));
+    assert!(line.sequence.is_none_or(|s| s <= 9));
+    assert!(line.talker.iter().all(u8::is_ascii_uppercase));
+    let p = line.payload;
+    assert!((1..=MAX_PAYLOAD_CHARS * 6).contains(&p.bit_len()));
+    // every bit asked for inside the payload is there, and none past it
+    assert!(p.bits(p.bit_len() - 1, 1).is_some() && p.bits(p.bit_len(), 1).is_none());
+    // one character of the body changed, and the checksum no longer holds
+    let mut changed = [0u8; 128];
+    if text.len() <= changed.len() {
+        let changed = &mut changed[..text.len()];
+        changed.copy_from_slice(text);
+        changed[1] ^= 1;
+        assert_eq!(parse(changed), Err(LineError::BadChecksum), "a changed character went unnoticed");
+    }
+    let (repeat, mmsi, fix, communication) = match decode(&line) {
+        Ok(Report::ClassA(a)) => {
+            assert!((1..=3).contains(&a.message_type) && a.status <= 15 && a.maneuver <= 3);
+            assert!(!matches!(a.turn, Turn::Coded(t) if !(-126..=126).contains(&t)));
+            (a.repeat, a.mmsi, a.fix, a.communication)
+        }
+        Ok(Report::ClassB(b)) => (b.repeat, b.mmsi, b.fix, b.communication),
+        Ok(Report::Other { message_type }) => {
+            assert!(message_type < 64 && !matches!(message_type, 1..=3 | 18));
+            assert_eq!(p.message_type(), Some(message_type));
+            return None;
+        }
+        Err(ais_decoder::Error::Fragmented) => {
+            assert!(line.fragments > 1);
+            return None;
+        }
+        Err(ais_decoder::Error::Length { bits }) => {
+            assert_eq!(bits, p.bit_len());
+            assert!(!(REPORT_BITS..=REPORT_BITS + REPORT_BITS_OVER).contains(&bits));
+            return None;
+        }
+    };
+    // a report is one line of the stated length, and every field is inside its width
+    assert!(line.fragments == 1 && (REPORT_BITS..=REPORT_BITS + REPORT_BITS_OVER).contains(&p.bit_len()));
+    assert!(repeat <= 3 && mmsi < 1 << 30 && communication < 1 << 19);
+    assert!(!matches!(fix.speed, Speed::Knots10(s) if s > 1_021));
+    assert!(!matches!(fix.course, Course::Tenths(c) if c > 3_599) && !matches!(fix.course, Course::NotToBeUsed(c) if !(3_601..=4_095).contains(&c)));
+    assert!(!matches!(fix.heading, Heading::Degrees(h) if h > 359) && !matches!(fix.heading, Heading::NoMeaning(h) if !(360..=510).contains(&h)));
+    assert!(!matches!(fix.stamp, Stamp::Second(s) if s > 59));
+    assert!((-(1 << 27)..1 << 27).contains(&fix.lon) && (-(1 << 26)..1 << 26).contains(&fix.lat));
+    // a place is given exactly when it is on the globe, and "no position" is never one
+    let place = fix.place();
+    assert_eq!(place.is_some(), ais_decoder::track::Place { lat: fix.lat, lon: fix.lon }.is_on_globe());
+    assert!(!(fix.says_no_position() && place.is_some()));
+    place
+}
+
+/// **Lines from a receiver of ships' position broadcasts** (`ais-decoder`): the input is
+/// lines of text, one after another.
+///
+/// - A line is read or refused, and never anything else: no panic, no bit past its end.
+/// - A line read has the checksum it states; the same line with one character changed
+///   is refused for its checksum.
+/// - A report is read only from one line of the stated length, and every field of it is
+///   inside its width. A message of another type is named and not read.
+/// - A place is given exactly when it is on the globe.
+/// - Two places in a row go to the track check: the distance is the same both ways, a
+///   verdict is given whatever the time, and no time at all is no verdict.
+pub fn ais_line(data: &[u8]) {
+    use ais_decoder::track::{metres_at_least, verdict, Limits, Verdict};
+    let mut before = None;
+    for (n, text) in data.split_inclusive(|c| *c == b'\n').take(64).enumerate() {
+        let Some(place) = ais_report(text) else { continue };
+        if let Some(earlier) = before {
+            let apart = metres_at_least(earlier, place);
+            assert!(apart.is_some() && apart == metres_at_least(place, earlier));
+            let limits = Limits { max_knots10: 600, place_error_m: 10 };
+            // the time between them: taken from where the line stands, so that it varies
+            let within_ms = (n as u64) * 1_000;
+            match verdict(earlier, place, within_ms, &limits) {
+                Verdict::ImplausibleTrack { at_least_knots10 } => assert!(at_least_knots10 > limits.max_knots10 && apart > Some(20)),
+                Verdict::Possible { at_least_knots10 } => assert!(at_least_knots10 <= limits.max_knots10),
+                Verdict::Unknown => unreachable!("two places on the globe and some time"),
+            }
+            assert_eq!(verdict(earlier, place, 0, &limits), Verdict::Unknown);
+        }
+        before = Some(place);
+    }
 }

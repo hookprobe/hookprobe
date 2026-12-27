@@ -20,6 +20,7 @@ sensor-ingest = { path = "../sensor-ingest" }
 sensor-command = { path = "../sensor-command" }
 sensor-unit = { path = "../sensor-unit" }
 sensor-detect = { path = "../sensor-detect" }
+ais-decoder = { path = "../ais-decoder" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

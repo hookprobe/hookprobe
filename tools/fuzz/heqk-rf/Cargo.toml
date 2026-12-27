@@ -70,3 +70,10 @@ path = "fuzz_targets/sensor_detect.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ais_line"
+path = "fuzz_targets/ais_line.rs"
+test = false
+doc = false
+bench = false

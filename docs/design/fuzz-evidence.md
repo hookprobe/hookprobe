@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth, a seventh and an eighth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a ninth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -156,3 +156,16 @@ sensor_detect:  Done 37958496 runs in 301 second(s)   0 crashes
 
 None of the four versions of 2026-12-27 has run in CI: the fuzz job starts on changes under `tools/fuzz/` and the
 kernel, and these changes touched neither.
+
+A ninth target, `ais_line`, was added on 2026-12-27 (backlog U-3: the reader of the lines of text a receiver of
+ships' position broadcasts hands over, the two position reports in them, and the check on two places in a row,
+`os/rf/ais-decoder`). A line is read or refused and nothing else, a line read has the checksum it states, a report
+comes only from one line of the stated length with every field inside its width, and a place is given exactly when
+it is on the globe. Run by hand on the same development machine, 300 s from its nine seeds (built from the layout,
+no recording), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+ais_line:  Done 28382950 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.

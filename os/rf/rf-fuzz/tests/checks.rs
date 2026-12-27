@@ -54,6 +54,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
         "sensor_ingest" => sensor_verdicts(b, SENSOR_LIMITS[1]).iter().filter(|v| v.is_ok()).count() as u32,
         "sensor_command" => command_answers(b, 1).iter().filter(|a| a.is_ok()).count() as u32,
         "sensor_detect" => path_events(b, 0).len() as u32 + path_events(b, 1).len() as u32,
+        "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
     }
 }
@@ -736,4 +737,40 @@ fn the_seeds_for_the_units_commands_hold_the_scenes_they_are_named_for() {
     assert_eq!(wide("time-late"), [Err(CommandRefusal::NoBound)], "200 ms measured on an oscillator that may be almost stopped bounds nothing");
     // A datagram that is no command at all.
     assert_eq!(command_answers(&support::event(0, 1, &[0u8; 5]), 0), [Err(CommandRefusal::Unreadable(Unreadable::Truncated))]);
+}
+
+#[test]
+fn the_seeds_for_ships_lines_hold_the_scenes_they_are_named_for() {
+    use ais_decoder::track::{verdict, Limits, Verdict};
+    use ais_decoder::{decode, parse, Error, LineError, Report, Speed};
+    let seeds = support::seeds();
+    let seed = |name: &str| seeds.iter().find(|s| s.target == "ais_line" && s.name == name).unwrap_or_else(|| panic!("{name}")).bytes.clone();
+    let read = |name: &str| decode(&parse(&seed(name)).unwrap_or_else(|e| panic!("{name}: {e:?}")));
+
+    let Ok(Report::ClassA(large)) = read("large-vessel") else { panic!("not a large vessel's report") };
+    assert_eq!((large.mmsi, large.fix.speed, large.fix.place().map(|p| (p.lon, p.lat))), (219_000_001, Speed::Knots10(87), Some((16_839_000, 26_410_500))));
+    let Ok(Report::ClassB(small)) = read("small-craft") else { panic!("not a small craft's report") };
+    assert_eq!((small.mmsi, small.carrier_sense, small.fix.place().map(|p| (p.lon, p.lat))), (219_000_002, true, Some((-3_120_000, 31_000_000))));
+    let Ok(Report::ClassA(none)) = read("no-position") else { panic!() };
+    assert_eq!((none.fix.says_no_position(), none.fix.place(), none.fix.speed), (true, None, Speed::NotAvailable));
+    let Ok(Report::ClassA(past)) = read("past-the-pole") else { panic!() };
+    assert_eq!((past.fix.says_no_position(), past.fix.place()), (false, None));
+    assert_eq!(read("another-message"), Ok(Report::Other { message_type: 5 }));
+    assert_eq!(read("report-in-two-lines"), Err(Error::Fragmented));
+    // its last field, 19 bits, is missing
+    assert_eq!(read("report-too-short"), Err(Error::Length { bits: 149 }));
+    assert_eq!(parse(&seed("wrong-checksum")).map(|_| ()), Err(LineError::BadChecksum));
+
+    // three lines of one sender: 0.2 minutes north, then half a degree east
+    let places: Vec<_> = seed("track-with-a-jump")
+        .split_inclusive(|c| *c == b'\n')
+        .map(|line| match decode(&parse(line).unwrap()) {
+            Ok(Report::ClassA(a)) => a.fix.place().unwrap(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(places.len(), 3);
+    let limits = Limits { max_knots10: 600, place_error_m: 10 };
+    assert!(matches!(verdict(places[0], places[1], 60_000, &limits), Verdict::Possible { .. }));
+    assert!(matches!(verdict(places[1], places[2], 60_000, &limits), Verdict::ImplausibleTrack { .. }));
 }

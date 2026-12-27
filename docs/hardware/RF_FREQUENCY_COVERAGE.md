@@ -209,7 +209,7 @@ and no receiver for these bands is planned.
 
 | What | Frequency | Read at | Reached by | What can be reported |
 |---|---|---|---|---|
-| Ship position broadcasts | 161.975 and 162.025 MHz, 25 kHz each | 47 CFR part 80 (United States) | Receiver unit; a dedicated receiver | Occupancy today. A decoder is backlog U-3, not written |
+| Ship position broadcasts | 161.975 and 162.025 MHz, 25 kHz each | 47 CFR part 80 (United States) | Receiver unit; a dedicated receiver | Occupancy today. `ais-decoder` reads the position reports from a receiver's lines of text (backlog U-3, host tests only); no receiver is chosen |
 | Ship calling and distress, channel 70 | 156.525 MHz | 47 CFR part 80 | Receiver unit | Occupancy; reception degraded. Calls are not decoded |
 | Distress beacons | 406 to 406.1 MHz; homing on 121.5 MHz | 47 CFR part 80 | Receiver unit | Energy on either |
 | Marine radar | 2900 to 3100 MHz; 9300 to 9500 MHz | 47 CFR part 80 | Receiver unit for the first; nothing for the second | The first: a pulse train as bursts |
@@ -238,12 +238,13 @@ of its own.
 | Any band a DJI aircraft uses | The DroneID payload, once demodulated. The demodulator is not built | `dji-droneid-decoder` | The aircraft's position broadcast |
 | 2.4 GHz and 5 GHz scans | How many senders of each kind a scan sees, and when that changes; no address kept | `radio-environment` | Change records |
 | Any band | A file of raw samples through the whole chain | `capture-replay` | The chain's counts and a score against stated stretches |
+| 161.975 and 162.025 MHz | Ships' position reports, once a receiver built for that service has turned them into lines of text. No such receiver is chosen and no demodulator is built | `ais-decoder` | The position a sender claims, and "implausible track" for two reports that cannot both be true. The message with a vessel's name is not read |
 
-No code exists yet for: ship position broadcasts (161.975 and 162.025 MHz), aircraft position broadcasts
+No code exists yet for: aircraft position broadcasts
 (1090 MHz), a navigation module's own health figures (1575.42 MHz), a network name of ours on a foreign
 address, or a separated tracker tag. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of
 `steady-detector` exists and is tested on made-up spectra; its thresholds wait for recordings, and the time on
-air of a slice set beside its duty-cycle limit is not built. They are backlog items U-2 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
+air of a slice set beside its duty-cycle limit is not built. They are backlog items U-2 and U-4 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
 
 ## 6. Which receiver reaches what
 

@@ -322,6 +322,23 @@ pub fn seeds() -> Vec<Seed> {
     sensor_seeds(&mut out);
     command_seeds(&mut out);
     detect_seeds(&mut out);
+    // ---- lines from a receiver of ships' position broadcasts: built here, no recording ----
+    let under_way = ais_class_a(219_000_001, 16_839_000, 26_410_500, 87);
+    let moved_on = ais_class_a(219_000_001, 16_839_000, 26_412_500, 87);
+    let jumped = ais_class_a(219_000_001, 17_139_000, 26_410_500, 87);
+    add(&mut out, "ais_line", "large-vessel".into(), ais_line(b'A', &under_way, 1, 1).as_bytes());
+    add(&mut out, "ais_line", "small-craft".into(), ais_line(b'B', &ais_class_b(219_000_002, -3_120_000, 31_000_000), 1, 1).as_bytes());
+    add(&mut out, "ais_line", "no-position".into(), ais_line(b'A', &ais_class_a(219_000_003, 181 * 600_000, 91 * 600_000, 1_023), 1, 1).as_bytes());
+    add(&mut out, "ais_line", "past-the-pole".into(), ais_line(b'A', &ais_class_a(219_000_004, 0, 90 * 600_000 + 1, 0), 1, 1).as_bytes());
+    add(&mut out, "ais_line", "another-message".into(), ais_line(b'B', &[(5, 6), (0, 54), (0, 54), (0, 54)], 2, 1).as_bytes());
+    add(&mut out, "ais_line", "report-in-two-lines".into(), ais_line(b'A', &under_way, 2, 2).as_bytes());
+    add(&mut out, "ais_line", "report-too-short".into(), ais_line(b'A', &under_way[..under_way.len() - 1], 1, 1).as_bytes());
+    let track = [ais_line(b'A', &under_way, 1, 1), ais_line(b'B', &moved_on, 1, 1), ais_line(b'A', &jumped, 1, 1)].concat();
+    add(&mut out, "ais_line", "track-with-a-jump".into(), track.as_bytes());
+    let mut wrong_sum = ais_line(b'A', &under_way, 1, 1).into_bytes();
+    wrong_sum[20] ^= 1;
+    add(&mut out, "ais_line", "wrong-checksum".into(), &wrong_sum);
+
     out
 }
 
@@ -847,4 +864,34 @@ pub fn scan_result(n: u8, chanspec: u16) -> Vec<u8> {
     r[bss + 8..bss + 14].copy_from_slice(&[0x02, 0x00, 0x5E, 0xED, 0x00, n]);
     r[bss + 72..bss + 74].copy_from_slice(&chanspec.to_le_bytes());
     r
+}
+
+/// One line of text round a payload given as fields `(value, bits)` in order, each of
+/// at most 63 bits: six bits a character, the fill that makes them whole, and the checksum.
+pub fn ais_line(channel: u8, fields: &[(i64, u32)], fragments: u8, fragment: u8) -> String {
+    let mut bits = Vec::new();
+    for (value, count) in fields {
+        assert!(*count < 64, "a field of {count} bits");
+        bits.extend((0..*count).rev().map(|at| (value >> at) & 1 == 1));
+    }
+    let fill = (6 - bits.len() % 6) % 6;
+    let chars: String = bits
+        .chunks(6)
+        .map(|six| {
+            let v = six.iter().fold(0u8, |v, bit| v << 1 | *bit as u8) << (6 - six.len());
+            (if v < 40 { v + 48 } else { v + 56 }) as char
+        })
+        .collect();
+    let body = format!("AIVDM,{fragments},{fragment},,{},{chars},{fill}", channel as char);
+    format!("!{body}*{:02X}\r\n", body.bytes().fold(0u8, |sum, c| sum ^ c))
+}
+
+/// A large vessel's position report: type 1, under way, the fields in the layout's order.
+pub fn ais_class_a(mmsi: i64, lon: i64, lat: i64, speed: i64) -> Vec<(i64, u32)> {
+    vec![(1, 6), (0, 2), (mmsi, 30), (0, 4), (12, 8), (speed, 10), (1, 1), (lon, 28), (lat, 27), (1_234, 12), (121, 9), (17, 6), (1, 2), (0, 3), (1, 1), (0x2_4f31, 19)]
+}
+
+/// A small craft's position report: type 18 from a carrier-sense unit.
+pub fn ais_class_b(mmsi: i64, lon: i64, lat: i64) -> Vec<(i64, u32)> {
+    vec![(18, 6), (0, 2), (mmsi, 30), (0, 8), (51, 10), (1, 1), (lon, 28), (lat, 27), (3_490, 12), (511, 9), (17, 6), (0, 2), (0b1011101, 7), (1, 1), (0b110_0000_0000_0000_0110, 19)]
 }

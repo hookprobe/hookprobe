@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "ais-decoder"
+version = "0.0.26"
+
+[[package]]
 name = "band-plan"
 version = "0.0.26"
 
@@ -117,6 +121,7 @@ dependencies = [
 name = "rf-fuzz"
 version = "0.0.26"
 dependencies = [
+ "ais-decoder",
  "dji-droneid-decoder",
  "radio-environment",
  "remoteid-decoder",
