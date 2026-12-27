@@ -60,15 +60,21 @@ days; one that is slower than X in 24 hours. The kernel's memory of destinations
 
 ## 6. Development result and the numbers for the test
 
-Read on 2026-12-27, 19:36 UTC, with the tool at `0ef38033d` (SHA-256 `e6e2b1f4...`). 27 devices, 980 device-days after learning.
+Read on 2026-12-27, 19:36 UTC, with the tool at `0ef38033d` (SHA-256 `e6e2b1f4...`).
+
+**A fault found by looking at the single alerts, before the set-aside part was read.** Five recordings hold a few frames
+with a wrong clock (8 hours in all). They ended the learning time before it began, so contacts of a device's
+first days were counted. Such frames, dated before 2010, are now left out (tool SHA-256
+`7e6311d3c4907c167e01f806d8499a3d159d27300ab4da5a11fcc0e57b57a1c4`). The first count gave 7 alerts by name at 1 MB in 980
+device-days, the corrected one 3 in 966. The choice is the same.
 
 | Destination by | Met after learning | 1 MB or more | 5 MB | 10 MB | 20 MB | 50 MB |
 |---|---|---|---|---|---|---|
-| address | 2,483 | 30 | 8 | 7 | 1 | 0 |
-| /24 network | 2,034 | 26 | 10 | 7 | 1 | 0 |
-| **name** | **92** | **7** | 3 | 3 | 2 | 0 |
+| address | 2,127 | 25 | 8 | 7 | 1 | 0 |
+| /24 network | 1,777 | 19 | 8 | 7 | 1 | 0 |
+| **name** | **79** | **3** | 2 | 2 | 1 | 0 |
 
 - By address and by network the bar per device is broken by the Canary camera at every X up to 20 MB: its cloud service changes
-  addresses all the time. It has very few days, so its rate says little beyond that.
-- By name both bars are met at every X. At 1 MB: 0.0071 alerts per device-day, worst device 0.100 (Ring door bell).
+  addresses all the time. It has one day after learning, so its rate says little beyond that.
+- By name both bars are met at every X. At 1 MB: 0.0031 alerts per device-day, worst device 0.100 (Ring door bell).
 - **By the rule of §4 the pair for the test is: `name`, 1 MB.** Committed here before the set-aside part is read.

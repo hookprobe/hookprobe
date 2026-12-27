@@ -80,8 +80,18 @@ def alerts(d, kind, x, lo, hi):
     return [(h, n, k) for h, n, k in places(d, kind) if h >= s and lo <= h // 24 < hi and n >= x * 1e6]
 
 
+def sane(d):
+    """Without the frames of a wrong clock (before 2010): they would end the learning time before it began."""
+    z = 14610 * 24
+    return dict(vol=[v for v in d["vol"] if v[1] >= z], dns=[x for x in d["dns"] if x[0] >= z * 60], hours=[h for h in d["hours"] if h >= z])
+
+
 def load(out, cut):
-    return {os.path.basename(f)[:-5]: json.load(open(f)) for f in sorted(glob.glob(out + "/*.json"))}
+    r = {}
+    for f in sorted(glob.glob(out + "/*.json")):
+        d = json.load(open(f)); r[os.path.basename(f)[:-5]] = sane(d); n = len(d["hours"]) - len(r[os.path.basename(f)[:-5]]["hours"])
+        if n: print("wrong clock, left out: %s, %d hours" % (os.path.basename(f).split("_")[0], n))
+    return r
 
 
 def cuts(p): return {l.split("\t")[0]: int(l.split("\t")[1]) for l in open(p).read().splitlines()[1:]}
@@ -121,6 +131,8 @@ def selftest():
     assert g("ip", 1) == [3e6, 4e6] and g("net", 1) == [4e6] and g("name", 1) == [3e6], (g("ip", 1), g("net", 1), g("name", 1))
     assert g("ip", 5) == [] and days(d, 0, 1 << 40) == 7 and days(d, 1005, 1007) == 2
     assert choose({"cam_1": d}, lambda n: (0, 1 << 40)) == ("ip", 5)
+    w = sane(dict(vol=[[a, 5, 1], [a, 15000 * 24, 9e6]], dns=[(9, a, "x.com")], hours=[5, 15000 * 24]))
+    assert w == dict(vol=[[a, 15000 * 24, 9e6]], dns=[], hours=[15000 * 24])
     fr = b"\1" * 6 + b"\2" * 6 + b"\x08\x00" + bytes([0x45, 0]) + struct.pack(">H", 1000) + bytes(12) + bytes([8, 8, 8, 8]) + bytes(20)
     assert ends(fr, 1) == (b"\x08\x08\x08\x08", 1000) and ends(fr[:30] + bytes([10, 0, 0, 1]) + bytes(20), 1) == (None, 0)
     v6 = b"\1" * 12 + b"\x86\xdd" + bytes([0x60, 0, 0, 0]) + struct.pack(">H", 60) + bytes([6, 64]) + bytes(16) + bytes.fromhex("2a00" + "11" * 14)
