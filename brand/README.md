@@ -12,7 +12,8 @@ One source, checked on every change.
 | [`02-voice.md`](02-voice.md) | How we write | People; tables generated |
 | [`03-visual-identity.md`](03-visual-identity.md) | Logo, colour, type, space, charts | People; tables generated |
 | [`04-applications.md`](04-applications.md) | Website, product, decks, social, docs, diagrams, command line | People; tables generated |
-| [`05-governance.md`](05-governance.md) | Checks, approval, known brand debt | People |
+| [`05-governance.md`](05-governance.md) | Checks, who approves, what is not built yet | People |
+| [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md) | What was wrong, what others do, decisions waiting for the operator | People |
 | [`golden-tests.md`](golden-tests.md) | Three briefs that test a new contributor or agent | People |
 | [`assets.json`](assets.json), `logo/`, `dist/` | Approved assets with checksums, logo files, CSS | Nobody: generated |
 

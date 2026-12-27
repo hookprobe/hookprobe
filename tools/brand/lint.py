@@ -91,6 +91,11 @@ def check_recipes(t) -> list:
     return out
 
 
+def literal(word: str) -> str:
+    """The word on its own: not inside a longer word, a path or a file name."""
+    return r"(?<![\w./-])" + re.escape(word) + r"(?![\w-]|[./]\w)"
+
+
 def check_text(text: str, rules: dict, where: str) -> list:
     for pattern in SKIP:
         text = blank(text, pattern)
@@ -100,11 +105,12 @@ def check_text(text: str, rules: dict, where: str) -> list:
         for m in re.finditer(pattern, text, flags):
             yield text.count("\n", 0, m.start()) + 1, m.group(0)
     for term in rules["terms"]:
-        for p in term["patterns"]:
-            out += [f"V1 {where}:{n}: '{w}' should be '{term['canonical']}'" for n, w in hits(p)]
+        for word in term["never"]:
+            out += [f"V1 {where}:{n}: '{w}' should be '{term['canonical']}'" for n, w in hits(literal(word))]
     for group in rules["banned"]:
-        for p in group["patterns"]:
-            out += [f"V2 {where}:{n}: '{w}'. {group['why']}. Write instead: {group['instead']}" for n, w in hits(p, re.I)]
+        # mode "never": every example fails. mode "review": the word has honest uses, so only the group's patterns fail.
+        for p in group.get("patterns", []) + ([literal(w) for w in group["examples"]] if group["mode"] == "never" else []):
+            out += [f"V2 {where}:{n}: '{w}'. {group['why']} Write instead: {group['instead']}" for n, w in hits(p, re.I)]
     return out
 
 

@@ -73,12 +73,20 @@ class Words(unittest.TestCase):
     def test_naming_a_word_is_allowed(self):
         self.assertEqual(self.check('Do not write `Hookprobe` or "seamless".\n```\nHEQK\n```\n'), set())
 
+    def test_a_word_inside_a_path_or_a_longer_word_is_not_a_hit(self):
+        self.assertEqual(self.check("See docs/MissionControl.md and the leverages of Hydra-like names."), set())
+        self.assertEqual(self.check("MissionControl is the console."), {"V1"})
+
+    def test_review_words_fail_only_on_their_pattern(self):
+        self.assertEqual(self.check("Inter is an open source font."), set())
+        self.assertEqual(self.check("HookProbe is open-source."), {"V2"})
+
     def test_line_numbers_survive_skipped_blocks(self):
         self.assertIn("x.md:5", lint.check_text("```\na\nb\n```\nHookprobe\n", RULES, "x.md")[0])
 
     def test_every_pattern_compiles_and_every_group_catches_an_example(self):
         for g in RULES["banned"]:
-            if g["id"] != "licence":
+            if g["mode"] == "never":
                 for e in g["examples"]:
                     self.assertEqual(self.check(e), {"V2"}, e)
         self.assertEqual(self.check("HookProbe OS is open source"), {"V2"})

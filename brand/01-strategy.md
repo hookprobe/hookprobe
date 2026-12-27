@@ -3,39 +3,37 @@
 
 ## Foundation
 
-**Mission.** Make security that people can own, understand and check, whatever their budget.
-
-**Vision.** What one device learns can protect the others, by choice and without giving up privacy.
-
-| Value | What it means at work |
+<!-- BEGIN GENERATED:foundation -->
+|  | Statement |
 |---|---|
-| **Local first** | It works with no account and no cloud. Everything else is added by choice |
-| **Show the evidence** | We say why, how sure we are, and what we do not know |
-| **People decide** | AI suggests. Policy and people decide |
-| **Honest status** | We publish what was tested, where, and what is missing |
-| **Less, better** | Fewer steps, fewer screens, fewer words |
+| **Mission** | Put a security operations centre within reach of every network, whatever the budget, and keep it in the hands of the people who run that network. |
+| **Vision** | Every network, from one household to a fleet of sites, runs its own SOC, can prove what happened on it, and can choose to help protect the others. |
+| **Positioning** | For teams that must defend a network without a SOC team or a SOC budget, HookProbe OS is the security operating system that turns one device into a local SOC. Unlike security stacks assembled from separate products and cloud tenants, it is one system: one data model, one evidence graph and one console, running with no account and no cloud. |
+| **Promise** | One device observes the network, shows the evidence behind its alerts, and blocks only when policy says so. |
+
+| Value | What it means | What it looks like |
+|---|---|---|
+| **Evidence over assertion** | We show the proof. | Product: every alert drills down to the packets, flows and devices behind it. Marketing: every claim carries a number and a source. Engineering: a gate decides, not an opinion. |
+| **Honest by default** | We say what is finished, what is not, and what the system cannot see. | The readiness score is public. Retention shows the measured window. The crypto inventory separates implemented from roadmap. |
+| **The operator is in command** | People decide. The system proposes, explains and carries out. | A plan arrives as a diff to approve. The AI never enforces. Letting legitimate traffic through is a release-blocking test. |
+| **Less, on purpose** | Fewer steps, fewer screens, fewer products. | One system and one console. A control the device cannot use is greyed with the reason, or absent. |
+| **Yours to keep** | The device works for its owner first. | No account, no cloud, air-gapped if you want. Data stays on the device unless you send it somewhere. The source is there to read. |
+<!-- END GENERATED:foundation -->
 
 **Name structure.** HookProbe is the brand. HookProbe OS is the software. Mission Control is its interface. AEGIS, NAPSE,
 HYDRA, QSecBit and Senzorium are parts of one system and never separate products. Hardware names are only hardware names.
-
-## Personality
-
-| We are | Which means | We are not |
-|---|---|---|
-| **Precise** | Numbers have a unit, a date and a source | Pedantic |
-| **Calm** | A critical alert reads the same as a quiet day: clear | Cold |
-| **Open** | We name the gap before someone finds it | Apologetic |
-| **Direct** | The point comes first | Blunt |
 
 ## Taglines
 
 <!-- BEGIN GENERATED:taglines -->
 | Role | Line | Use it for |
 |---|---|---|
-| Primary | **One node's detection. Everyone's protection.** | Brand line: site hero, event stand, closing slide. It states the vision, so never put it beside a claim that global sharing is live today |
-| Positioning | **One security operating system. One shared evidence model. Many workspaces.** | Under the logo, README, first slide |
-| Product | **Your network, watched from inside your own walls.** | Home and small-office pages. Speaks to local-first |
-| Operator | **See it. Understand it. Decide.** | Mission Control pages and demos |
+| Brand line | **One node's detection. Everyone's protection.** | The default line: site hero, footers, closing slide. It states the long-term aim, so never put it beside a claim that sharing between devices is live today. |
+| System line | **One system. Every platform.** | Architecture and platform pages. It is a design goal: name the hardware that is proven today next to it. |
+| Descriptor | **The AI-native security operating system.** | The first time a reader meets the name: page titles, the first slide, store listings. |
+| Promise | **A full SOC from first boot.** | Hero headlines and campaigns, with the proof next to it (no account, no cloud) and the word pre-release. |
+| Proof line | **Read every line. Verify every boot.** | Trust and security sections, and practitioner audiences. |
+| Positioning sentence | **HookProbe OS is the operating system. SOC is its default workspace. Hardware only unlocks capabilities.** | The opening of long documents. Verbatim, never shortened. |
 <!-- END GENERATED:taglines -->
 
 ## Message pillars
@@ -43,10 +41,11 @@ HYDRA, QSecBit and Senzorium are parts of one system and never separate products
 <!-- BEGIN GENERATED:pillars -->
 | Pillar | Claim | Proof | Never claim |
 |---|---|---|---|
-| **Local first** | It protects on the device, with no account and no cloud | Standalone is the default mode; Mission Control is served by the device | That nothing ever leaves the device when a cloud link has been added |
-| **Evidence, not alarms** | Every finding shows why it exists | The evidence graph; why, confidence, evidence, model and related events on each explanation | Zero false positives |
-| **You decide** | AI proposes; policy and people decide | Observe by default; a plan is shown as a diff; owner-signed configuration | Autonomous AI defence |
-| **Built to be checked** | We publish what works, what was tested where, and what is missing | Readiness score, gap register, separate QEMU and hardware evidence | "Production-ready", until the release gate says so |
+| **One system** | One operating system, one data model, one console. | Every component is a module on the same base. Workspaces are views over one evidence graph. | A suite, a platform of products, or a separate product per component or hardware name. |
+| **Evidence first** | Every alert comes with its evidence. | The evidence graph from device to report. The explanation panel: why, confidence, evidence, model, related events. | A detection rate or accuracy figure without a published test behind it. |
+| **Standalone and yours** | Runs with no account and no cloud. | Device identity exists before any account. Air-gapped operation. Retention measured and shown. | That the cloud is required, or that data leaves the device by default. |
+| **Verifiable trust** | Read the source. Verify the boot. | Source-available code. Boot images verified against Ed25519 and SLH-DSA signatures, failing closed. A published crypto inventory. | Open source; certified or compliant before a certificate is issued; hardware secure boot, because the fuses are not set. |
+| **Operated by intent** | Say what you want; approve the plan. | The deterministic reconciler works with no model. The AI planner is optional and never enforces. Enforcement observes by default. | Autonomous security, or an AI that blocks by itself. |
 <!-- END GENERATED:pillars -->
 
 ## Who we speak to
@@ -54,11 +53,11 @@ HYDRA, QSecBit and Senzorium are parts of one system and never separate products
 <!-- BEGIN GENERATED:personas -->
 | Persona | Who | Pain | What we say | Proof to show |
 |---|---|---|---|---|
-| **The home protector** | Looks after a household network; not a security professional | Cannot tell a real alert from noise, and does not want data sent away | It runs at home and tells you in plain words what happened | The device works with no account; one finding opened to its evidence |
-| **The small-office owner** | Runs a business of 5 to 50 people, with no security team | Security tools assume staff and a budget they do not have | One box and one screen, with a clear next step | First-boot setup, then a change that reverts itself |
-| **The security operator** | Works alerts all day | Many consoles, and findings with no evidence | Each finding carries its evidence, confidence and related events | Detection to flow to device, in Mission Control |
-| **The service provider** | Runs security for many customers | Per-customer tools and unclear separation of data | One system per site, coordinated when you choose | Hosted demo, always labelled as simulated data |
-| **The kernel engineer** | Reads the code before the website | Security claims with no way to check them | The source, the tests and the known gaps are public | Readiness score, gap register, QEMU validation |
+| **The accidental security lead** | Runs IT for 10 to 200 people: a clinic, a school, a small company. Security is one of six jobs. | Alerts without context. Tools that need a specialist. Pricing by seat or by gigabyte. | A SOC on one device that you can run without a specialist. | First boot to live console with no account. Plain-language intent. The evidence under each alert. |
+| **The service provider** | Operates security for many customers and lives on margin. | A different tool stack per customer. Integration work that nobody pays for. Noise. | One system at every site, one fleet view, tenants isolated by design. | Tenant inheritance and isolation. Desired state in Git with staged rollout. Show only what the release notes list as shipped. |
+| **The practitioner** | Security engineer or analyst. Reads the source before the brochure. | Black-box verdicts, vendor hype, no access to raw evidence, cloud lock-in. | Read every line. Every verdict shows its evidence, its rule and its confidence. | The repository. The evidence graph. The release-blocking separation matrix. The crypto inventory. |
+| **The home and research user** | Protects their own household, or studies networks at a university. | A consumer router shows nothing. Enterprise tools cost more than the network they protect. | Free for your household and for non-commercial research. | The licence terms, sections 4.1 and 4.2. Standalone mode on a small board. |
+| **The sovereignty-minded buyer** | CISO or architect in an enterprise or a public body. | Data residency, supplier lock-in, post-quantum deadlines, evidence for auditors. | Runs under your control, air-gapped if needed, with a supply chain you can inspect. | Self-hosted control plane. Hybrid post-quantum signatures and key exchange. The right to inspect the source. Never a certificate that has not been issued. |
 <!-- END GENERATED:personas -->
 
 ## Approved descriptions
@@ -66,47 +65,34 @@ HYDRA, QSecBit and Senzorium are parts of one system and never separate products
 Copy these as they are.
 
 <!-- BEGIN GENERATED:descriptions -->
-**One line** (15 words)
+**One line** (about 20 words; also the short pitch)
 
-> HookProbe OS is a local-first security operating system that watches, explains and protects your network.
+> HookProbe OS is a security operating system that turns one device into a local SOC, with the evidence behind its alerts.
 
-**Elevator pitch** (about 60 words)
+**One paragraph** (about 75 words; also the medium pitch)
 
-> HookProbe OS is a security operating system that runs on a device you own. It observes your network, detects suspicious activity and shows the evidence behind every finding in one place, Mission Control. It works without an account or a cloud connection. AI can explain and suggest; the decision stays with you, and fixed rules enforce it.
+> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. You state the outcome you want in plain language; the system shows its plan as a diff and applies only what you approve.
 
-**Full description** (about 130 words)
+**Long pitch** (about 130 words, one minute spoken)
 
-> Good security is often priced for large companies and hard to see into. HookProbe OS is built for everyone else. It is one operating system, with its own kernel, that runs on a device in your home or office.
->
-> It links each detection to the flows, devices and events behind it, so you can go from "something happened" to "this is why it matters" without switching tools. By default it observes; blocking is a separate decision, made by policy, that protects legitimate traffic. Configuration is signed with your own key, and a change that breaks your connection undoes itself.
->
-> Start with one device and no account. Add a control plane when you have several to run.
->
-> HookProbe OS is a pre-release. The current state of each feature is published in the repository.
+> Most organizations cannot staff a SOC, and the tools assume they can: separate products, a cloud tenant, a query language. HookProbe OS takes the opposite route. It is one operating system. Put it on a supported device and that device observes your network, detects intrusions and keeps the evidence, and you run it from one console that the device serves itself, with no account and no cloud. When it raises an alert, it shows the packets, flows and devices behind it. When you want something changed, you say so in plain language and approve the plan. The source is there to read, every boot image is signature-checked, and it observes by default: blocking is a decision that policy makes. It is in pre-release, and what works today is published.
 
 **One page** (about 300 words)
 
-> Security tools tend to come in two kinds. Some are simple and show you almost nothing. Others show everything, cost a great deal and need a team to run them. Homes and small offices face the same attacks as large companies, and neither kind is made for them.
+> **What it is.** HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes network traffic, detects intrusions, keeps the evidence, scores the health of the network and helps the operator respond.
 >
-> HookProbe OS is a security operating system that runs on a device you own. It has its own kernel, heqk, written for this one purpose. It watches the network, detects suspicious activity and keeps the evidence, on the device, with no account and no cloud.
+> **Why it is different.** Most security stacks are assembled from separate products, each with its own data, console and query language, and most need a cloud account before they show anything. HookProbe OS is one system: one data model, one evidence graph and one console, Mission Control, served by the device itself. It runs with no account and no cloud, including on an air-gapped network. Hardware does not change the software; it only unlocks capabilities.
 >
-> Mission Control is where you see it. The device serves it to your browser. Each finding opens to the flows, devices and events behind it, with the reason and the confidence. Observe, Detect, Investigate and Protect are views of the same facts, so nothing has to be copied between tools.
+> **How it works.** Senzorium observes. NAPSE detects. HYDRA adds threat intelligence. QSecBit turns it all into one resilience score. AEGIS lets the operator state an outcome in plain language, shows the plan as a diff, and applies it with a deterministic reconciler; the AI assists and never enforces. Every alert links to the evidence behind it.
 >
-> Control stays with you. The system observes by default, and blocking is a separate decision made by policy. AI can explain a finding or draft a plan, and it is optional. It never enforces anything. You sign configuration with your own key, and a change that cuts off the internet undoes itself.
+> **Why you can trust it.** The source is available to read and audit. Every boot image is signed with Ed25519 and SLH-DSA and checked by our bootloader before it runs; the control channel and TLS use hybrid post-quantum key exchange. Enforcement observes by default and is designed to drop only a confirmed attack or a resource-exhaustion event; tests that block every release check that legitimate traffic passes. Retention limits are measured and shown, not promised.
 >
-> Hardware only unlocks capabilities. The same system is meant to run on every supported board, and Mission Control shows what your device can do. Start with one. Add a control plane, ours or your own, when you run several.
->
-> The long-term aim is in our brand line: one node's detection, everyone's protection. Sharing validated threat knowledge between devices will be a choice, and it is a goal, not a feature you can switch on today.
->
-> HookProbe OS is a pre-release. It is source-available: free for home users protecting their own household and for non-commercial university research, with a commercial licence for everyone else. What works, where it was tested and what is missing are all published in the repository.
+> **Status and licence.** HookProbe OS is in pre-release; its release gate and open items are published in the repository. It is free for home users protecting their own household and for non-commercial university research. Businesses, governments and service providers need a commercial licence. HookProbe is a brand of FORENSICS SRL.
+
+**Boilerplate** (50 words; legal and about sections)
+
+> HookProbe OS is a security operating system by FORENSICS SRL, owner of the HookProbe brand. It is source-available under the HookProbe Home and Research License 1.0: free for home users protecting their own household and for non-commercial university research. Everyone else needs a commercial licence. HookProbe OS is in pre-release.
 <!-- END GENERATED:descriptions -->
 
-## What we took from others
-
-We borrowed ways of working, not looks.
-
-| Source | What we use | How sure we are |
-|---|---|---|
-| Vodafone | One unmistakable anchor colour, kept consistent everywhere | Checked against published Vodafone material |
-| IBM Carbon | Separate type sets for product and marketing; layered neutral surfaces | From Carbon's documentation; exact values not independently confirmed |
-| Atlassian | Named roles instead of raw values, with both themes behind one name | From secondary sources; their site could not be fetched during the research |
+What we learned from Vodafone, IBM Carbon and Atlassian, with sources, is in
+[`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).

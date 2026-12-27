@@ -44,17 +44,11 @@ The check cannot judge these. A person answers yes to all of them.
 
 For contractors: send this folder, ask for the source files, and run the check on what comes back.
 
-## Known brand debt
+## Not built yet
 
-Found on 27 December 2026. This change does not fix them, except where it says so.
+- Checks for off-scale font sizes, radii, spacing, `z-index` and durations, and for emoji used as icons, in Mission Control.
+- The word check on `docs/` beyond `docs/getting-started/`, and on interface text.
+- Templates: a sheet of every component, a social card, a one-pager.
+- The first run of the [golden tests](golden-tests.md).
 
-| # | Where | Problem | Next step |
-|---|---|---|---|
-| 1 | hookprobe.com | Sells v5.0.2 with five product tiers and legacy protocols; the repository is HookProbe OS v0.0-26, one system | Operator decides the new product story, then rewrite the site |
-| 2 | hookprobe.com | Tells visitors to run `./install.sh` after cloning; that file is no longer at the root | Remove the instruction or point to a working one |
-| 3 | hookprobe.com | Uses emoji as icons, and "AI-native" as the lead claim | Replace during the rewrite |
-| 4 | Mission Control | Hard-coded colours outside the tokens (count in `tools/brand/baseline.json`) | Move to tokens a screen at a time |
-| 5 | Mission Control | Critical and high severity colours are hard to tell apart | Adopt the severity roles through `dist/legacy-bridge.css` |
-| 6 | Mission Control | About 30 emoji and pictographs used as icons | Draw stroke icons |
-| 7 | Mission Control | No light theme | Decide if the product needs one; the tokens are ready |
-| 8 | README | White logo cannot be seen on GitHub's light theme | Fixed in this change |
+What is wrong today, and the decisions that are waiting, are in [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).
