@@ -146,6 +146,10 @@ One try on 2026-12-27, 19:40 UTC, with the numbers committed in `9efbbf5d7` and 
   met in the last 24 hours before the cut, none with 1 MB or more. The whole recordings hold 437 destinations by full name and 4,415 by address.
 - **Lab thefts:** the recordings hold 8.3 MB, 52.2 MB and 124.4 MB to one place. All are above 1 MB, so the rule's arithmetic
   catches them **if the place is new and the device's learning days are over**. The recordings have no days before the theft, so this is not a detection test.
+- **The Canary camera has one counted day in the development part,** so its rate there means nothing, in either direction.
+- **Order of events:** the intel-data session accepted one try after the numbers were committed, and that was done. Its later wish, to
+  see the commit of the corrected tool before the run, reached us after the run. It recounted the first development count (§6)
+  with its own program and got the same figures.
 - The prediction was that `ip` fails at small X (right) and that `name` passes at 5 MB (it did on the development part; only
   `host` at 1 MB was tried here).
 
@@ -157,8 +161,10 @@ phones or offices, any automatic block, or the word "theft" in the message.
 1. **A memory by full name.** The kernel's pair memory works by address, and by address the idea fails. The bench feed of the
    evidence graph (`graphfeed.rs`) remembers which name an answer gave for an address, per device, for 24 hours, but
    as the registered domain. The rule was tested with the full name.
-2. **A longer memory than the answers.** The names a device has used must be kept for at least 30 days and survive a restart, or
-   the learning time must start again after each restart.
+2. **A longer memory than the answers.** The PASS holds for a memory that never forgets. With names forgotten after 30 days without
+   use, the rate over all devices stays under the bar in both parts (0.0052 and 0.0076), but the bar per device is missed in the
+   development part, by the Canary camera's single day. So 30 days is the least worth building, and longer is better. The memory must
+   survive a restart, or the learning time must start again after each one.
 3. **A byte count per new destination** for its first 24 hours, IPv4 and IPv6.
 4. **Devices that hide their questions** (encrypted DNS, or a fixed address) have no name; for them the count falls back to the /24 or /48.
 5. The operator's yes in the HomePods session.
