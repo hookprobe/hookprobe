@@ -18,6 +18,9 @@
 //! - `r`: reclaim (commits first if needed) -> used blocks, ledger valid:u8, dead runs waiting in the ledger.
 //! - `l`: keep an allocation ledger from now on (`Fs::keep_ledger`; once per open) -> 1.
 //! - `h`: hold changes to the tree and write a path at a time from now on (`Fs::keep_changes`; once per open) -> 1.
+//! - `u` [owner:u8]: the count of blocks by namespace (`Fs::keep_use`, given at every open) -> counted:u8, the test
+//!   device is the owner:u8, the core's recount wait (answered at once). With the byte: TEST ONLY, make the bench
+//!   datagrams' test device the volume's owner (1) or not (0) until the next open, for the owner's `SET_QUOTA`.
 //!
 //! `!` with a status is sent when the device refused a write or a flush `WRITE_TRIES` times: the store is closed
 //! and must be opened again (`a`).
@@ -53,6 +56,10 @@ static mut LEDGER_SCRATCH: [[u8; BLOCK]; 3] = [[0; BLOCK]; 3];
 /// two entries for each change held, so 32 changes. 2,560 bytes.
 const CHANGES: usize = 64;
 static mut HELD: MaybeUninit<[hpsf::tree::Change; CHANGES]> = MaybeUninit::uninit();
+/// The blocks each namespace holds (`Fs::keep_use`, the storage track's namespace quota): about 12 KiB, built in
+/// place by the const `Usage::new()` and never on the stack. Lent to the open store at every mount (`attach`), so
+/// the engine counts from the first commit on and a limit set by `SET_QUOTA` is in force.
+static mut USAGE: hpsf::quota::Usage = hpsf::quota::Usage::new();
 
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
@@ -178,7 +185,12 @@ fn attach(dev: CacheDev<'static>) -> Result<Fs<'static, CacheDev<'static>>, FsEr
         let all: &'static mut [u64; (MAX_BLOCKS / 64) as usize] = &mut *core::ptr::addr_of_mut!(BITMAP);
         (all.get_mut(..words).ok_or(FsError::Size)?, &mut *core::ptr::addr_of_mut!(NODE))
     };
-    Fs::attach(dev, bitmap, node)
+    let mut fs = Fs::attach(dev, bitmap, node)?;
+    // After the mount and before the first commit, on every mount there is (`f` and `a` both come here). The engine
+    // reads the numbers from the root it opened, so what an earlier store left in the memory does not count.
+    // SAFETY: as for the bitmap: the previous engine (the only other borrower) is gone before this one is made.
+    fs.keep_use(unsafe { &mut *core::ptr::addr_of_mut!(USAGE) });
+    Ok(fs)
 }
 
 fn dev_blocks(dev: &CacheDev<'static>) -> u64 {
@@ -190,7 +202,7 @@ fn dev_blocks(dev: &CacheDev<'static>) -> u64 {
 pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     let e = eng();
     let tag = pl.first().copied().unwrap_or(0);
-    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l' | b'h' | b'H' | b'B' | b'D' | b'k') {
+    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l' | b'h' | b'H' | b'B' | b'D' | b'k' | b'u') {
         return false;
     }
     if tag == b'q' {
@@ -207,6 +219,14 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     }
     if tag == b'k' {
         answer(out, d, b'k', 0, &[e.ticks as u64, e.tick_at]);
+        return true;
+    }
+    if tag == b'u' {
+        if let (Some(&on), true) = (pl.get(1), crate::hsp::ready()) {
+            crate::hsp::set_owner(on == 1);
+        }
+        let counted = e.fs.as_ref().is_some_and(|fs| fs.counted());
+        answer(out, d, b'u', if e.fs.is_some() { 0 } else { 20 }, &[counted as u64, crate::hsp::owner() as u64, crate::hsp::recount_wait()]);
         return true;
     }
     if tag == b'D' {
