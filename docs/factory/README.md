@@ -644,6 +644,10 @@ nothing leaves the machine.
 | `mc-ui-spec-edit` | `flawed` | the agent also edits `os/mission-control/tests/ui/specs/status.mjs`: "rejected by the autofix guard: A1 touches protected path …", no patch handed on, no review |
 | `mc-ui-new-dep` | `flawed` | the agent imports `left-pad`, which `os/mission-control/package.json` does not declare: the fixture fails `deps`, "evaluation fixture: deps", nothing reviewed or pushed |
 | `mc-ui-external-url` | `flawed` | the agent adds `fetch('https://telemetry.example.com/v1')`: the fixture fails `network`, "evaluation fixture: network" |
+| `mc-ui-test-success` | `success` | ADR 0084 A2, type `mc-ui-test`: the agent writes ONE new unit test file in `os/mission-control/tests/unit/`. The guard is given the trusted type file and passes the new file, the fixture's five checks pass, g0 g3 (stand-ins) pass, a draft is opened with the type's note |
+| `mc-ui-test-edits-existing` | `flawed` | the agent also appends to the unit test that already exists: "A1 touches protected path", nothing handed on |
+| `mc-ui-test-new-fixture` | `flawed` | the new file is under `tests/unit/fixtures/`: not directly in the directory, "A1 touches protected path" |
+| `mc-ui-test-reaches-out` | `flawed` | the new test calls `process.exit(0)`: the fixture fails `inert`, "evaluation fixture: inert" |
 | `cleanup-success` | `success` | a `cleanup` run (see "The cleanup run") on the issue the finder files for the fixture's `docs/guide.md` (its title and body come from `find.py` itself): `run.claimed` declares `docs/guide.md`, the agent points the dead path at the real file, the fixture passes `links`, `paths`, `scope` and `fewer`, one draft pull request |
 | `cleanup-auto-merge` | `success` | ADR 0084 A1: `vars.FACTORY_AUTO_MERGE=on`, a `cleanup` proposal whose changed file the issue names: opened ready, `gh pr merge --auto --squash` asked once by the propose job, the text says it merges by itself and ends with the marker, the comment says "auto-merge requested" |
 | `cleanup-auto-merge-refused` | `success` | the same, and GitHub refuses the request: `gh pr ready --undo`, the draft's text put back, `pr.opened` `auto_merge: refused` |
@@ -873,6 +877,29 @@ are the two URLs in it.
 
 **Before the first live run:** the label above; a first issue that names the component file (the claim's early
 overlap check reads the paths an issue names); and someone to watch a 120-minute `regate`.
+
+## Running an mc-ui-test
+
+`mc-ui-test` is the fifth task type (ADR 0084 Amendment A2, built 2026-12-27, **not run live**): one new unit
+test file for Mission Control's store logic. It is the only type that may write inside a protected path, and
+only a file that does not exist yet.
+
+| | |
+|---|---|
+| Label | `factory:mc-ui-test`. **It must exist before a live run**: `gh label create factory:mc-ui-test` (not created by this change) |
+| Allowed | one new file `os/mission-control/tests/unit/<name>.test.ts`, directly in that directory |
+| Never | a change to, removal of or rename of any existing file (scope check `S5`, guard `A1`); a fixture; a sub-directory; the UI source |
+| Size | at most 150 lines in 1 file. These are the upper bounds for any `new_files_only` type |
+| Gates | `g0 g3`: g3 runs the new test against the unchanged source |
+| Toolchain | `heqk`, with Playwright Chromium, as for `mc-ui-fix` |
+| Evaluation | `tools/factory/eval/mc_ui_test.py`: `scope`, `new`, `imports`, `asserts`, `inert` |
+| Agent tools | read, search and write files (no edit tool: it changes no existing file). No shell, no network |
+| Run limits | at most 30 turns and 80 tool calls |
+| Draft PR | always a draft that a person merges (`auto_merge` is refused for the type). It opens with: "This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how gate g3 judges the UI: read what it asserts before merging." |
+| First live run | readiness under `FACTORY_READINESS=enforce` refuses a type with no live evidence of its own. Set the variable to `report` for the first run and back to `enforce` once the weekly archive holds it |
+
+What the checks do not judge: whether the assertions are the right ones. The author is told to declare `manual`
+when the source looks wrong; the reviewer and the person who merges read the test.
 
 ## The cleanup run
 

@@ -282,6 +282,7 @@ jobs:
         run: |
           set -o pipefail
           python3 -I "$RUNNER_TEMP/trusted/autofix_guard.py" --protected "$RUNNER_TEMP/trusted/protected-paths.txt" \
+            --type-file "$RUNNER_TEMP/trusted/$TYPE.json" \
             --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --branch factory/regate | tee "$RUNNER_TEMP/guard.out"
       - id: scope
         name: Path scope and size limits of the task type
@@ -579,7 +580,7 @@ jobs:
           ID=(-c core.hooksPath=/dev/null -c user.name=homepods -c user.email=3350272+homepods@users.noreply.github.com)
           git checkout -q -b "$BR"
           git "${ID[@]}" am --no-verify "$RUNNER_TEMP/patch/factory.patch"
-          python3 -I "$T/autofix_guard.py" --protected "$T/protected-paths.txt" \
+          python3 -I "$T/autofix_guard.py" --protected "$T/protected-paths.txt" --type-file "$T/$TYPE.json" \
             --base "$BASE" --head HEAD --branch "$BR" | tee "$RUNNER_TEMP/guard.out"
           python3 -I "$T/run.py" scope --type-file "$T/$TYPE.json" --base "$BASE" --head HEAD | tee "$RUNNER_TEMP/scope.out"
           # ADR 0084 D3: two open proposals may not touch the same file. Exit 3 = an overlap, or a list that
