@@ -40,11 +40,11 @@ class Fixture(unittest.TestCase):
 
     def test_the_fixture_states_the_checks_the_type_names(self):
         self.assertEqual(run.fixture_checks(FIXTURE), tuple(CLEANUP["eval"]["checks"]))
-        self.assertEqual(cleanup.CHECKS[:3], docs_fix.CHECKS)
+        self.assertEqual(cleanup.CHECKS[:-1], docs_fix.CHECKS)
 
     def test_a_fix_that_removes_a_finding_passes(self):
         v, res = self.judge({"docs/guide.md": GUIDE.replace("READ.md", "README.md")})
-        self.assertEqual(v, {"links": "pass", "paths": "pass", "scope": "pass", "fewer": "pass"}, res)
+        self.assertEqual(v, {"links": "pass", "paths": "pass", "scope": "pass", "brand": "pass", "fewer": "pass"}, res)
         self.assertEqual(res["fixture"], "cleanup")
         self.assertEqual(res["checks"]["fewer"]["judged"], 3)
 
@@ -74,7 +74,7 @@ class Fixture(unittest.TestCase):
 
     def test_a_change_that_leaves_every_finding_fails_fewer(self):
         v, res = self.judge({"docs/guide.md": GUIDE.replace("# Guide", "# The guide")})
-        self.assertEqual(v, {"links": "pass", "paths": "pass", "scope": "pass", "fewer": "fail"}, res)
+        self.assertEqual(v, {"links": "pass", "paths": "pass", "scope": "pass", "brand": "pass", "fewer": "fail"}, res)
         self.assertIn("3 before, 3 after", res["checks"]["fewer"]["problems"][0])
 
     def test_a_no_op_on_another_document_fails_fewer(self):

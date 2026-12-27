@@ -19,6 +19,12 @@ a run. Over the added lines of the changed `.md` files under docs/ (outside fenc
             must exist instead.
     scope   the patch changes only `.md` files inside the type's path scope (`--type-file`; default docs/**).
             Belt and braces with `run.py scope`.
+    brand   (ADR 0090) in no changed document does the count of a wrong name or a banned word rise. The words are
+            those of `brand/rules.json` as it is at BASE (a protected path: no run can change it): every `never`
+            spelling of a term, and every banned group's patterns (and its examples when its mode is `never`),
+            matched as tools/brand/lint.py matches them (the word on its own, not inside a path or a longer
+            word). Counted over the whole document at BASE and at HEAD, per word, so a run may keep or remove an
+            old spelling and may not add one. No rules file at BASE: nothing is judged and the check passes.
 
 Existence is decided from `git ls-tree` of HEAD, never from the file system, so a symlink or a file outside the
 repository cannot answer for a path. Nothing the patch contains is executed.
@@ -40,7 +46,7 @@ sys.path.insert(0, os.path.dirname(HERE))   # run.py sits beside this directory,
 import run  # noqa: E402
 
 NAME = "docs-fix"
-CHECKS = ("links", "paths", "scope")
+CHECKS = ("links", "paths", "scope", "brand")
 FAIL_EXIT = 4
 ERROR_EXIT = 1
 TOP_DIRS = ("docs", "os", "tools", "appliance", "onboarding", "hardware", "legacy", ".github")
@@ -165,8 +171,52 @@ def path_tokens(span: str, tree: tuple) -> list:
     return out
 
 
-def judge(changed: list, docs: dict, tree_files, scope: dict = None) -> dict:
-    """Pure. The verdict of every check.
+BRAND_RULES = "brand/rules.json"
+
+
+def brand_word(word: str) -> str:
+    """tools/brand/lint.py `literal`: the word on its own, not inside a longer word, a path or a file name."""
+    return r"(?<![\w./-])" + re.escape(word) + r"(?![\w-]|[./]\w)"
+
+
+def brand_patterns(rules: dict) -> list:
+    """[(compiled pattern, what to write instead)] from brand/rules.json, as tools/brand/lint.py word_hits reads it."""
+    out = []
+    for term in rules["terms"]:
+        out += [(re.compile(brand_word(w)), f"should be '{term['canonical']}'") for w in term["never"]]
+    for group in rules["banned"]:
+        pats = list(group.get("patterns", [])) + ([brand_word(w) for w in group["examples"]] if group["mode"] == "never" else [])
+        out += [(re.compile(p, re.I), "a banned word") for p in pats]
+    return out
+
+
+def brand_counts(text: str, patterns: list) -> dict:
+    """{(the word as written, what to write instead): how often} over one document."""
+    out = {}
+    for rx, instead in patterns:
+        for m in rx.finditer(text):
+            key = (m.group(0), instead)
+            out[key] = out.get(key, 0) + 1
+    return out
+
+
+def brand_check(docs: dict, brand) -> tuple:
+    """Pure. (problems, judged) of the `brand` check. brand: {"rules": dict or None, "before": {doc: BASE text}}."""
+    if not brand or brand.get("rules") is None:
+        return [], 0
+    patterns, probs = brand_patterns(brand["rules"]), []
+    for doc in sorted(docs):
+        was = brand_counts(brand["before"].get(doc, ""), patterns)
+        now = brand_counts(docs[doc][0], patterns)
+        for (word, instead), n in sorted(now.items()):
+            if n > was.get((word, instead), 0):
+                probs.append(f"{plain(doc)}: '{plain(word, 60)}' {n - was.get((word, instead), 0)} more time(s) than "
+                             f"before ({plain(instead, 80)}; brand/rules.json)")
+    return probs, len(docs)
+
+
+def judge(changed: list, docs: dict, tree_files, scope: dict = None, brand=None) -> dict:
+    """Pure. The verdict of every check. `brand`: see brand_check (None = no rules, the check passes).
 
     changed:  every path the patch touches (both sides of a rename);
     docs:     {path: (head text of the document, [(line number, added text)])} for each changed .md under docs/;
@@ -208,6 +258,7 @@ def judge(changed: list, docs: dict, tree_files, scope: dict = None) -> dict:
                         continue
                     probs["paths"].append(f"{where}: `{plain(c)}` does not exist in the tree (a path is written "
                                           "from the repository root, lesson 0005)")
+    probs["brand"], judged["brand"] = brand_check(docs, brand)
     checks = {c: {"verdict": "fail" if probs[c] else "pass", "judged": judged[c],
                   "problems": probs[c][:PROBLEMS_CAP], "more": max(0, len(probs[c]) - PROBLEMS_CAP)} for c in CHECKS}
     return {"fixture": NAME, "verdict": "fail" if any(probs.values()) else "pass", "checks": checks}
@@ -245,6 +296,19 @@ def collect(root: str, base: str, head: str) -> tuple:
     return changed, docs, files
 
 
+def collect_brand(root: str, base: str, docs: dict) -> dict:
+    """The `brand` check's input, read with git only: the rules as they are at BASE (None when the file is not
+    there) and each changed document's text at BASE ("" for a new one). A rules file that is not valid JSON, or
+    lacks `terms` or `banned`, raises: the fixture then reaches no verdict (exit 1), it does not pass."""
+    b = commit(root, base)
+    have = {p for p in git(root, "ls-tree", "-r", "-z", "--name-only", b).split("\0") if p}
+    if BRAND_RULES not in have:
+        return {"rules": None, "before": {}}
+    rules = json.loads(git(root, "cat-file", "blob", f"{b}:{BRAND_RULES}"))
+    brand_patterns(rules)    # malformed rules fail here, not as a silent pass
+    return {"rules": rules, "before": {d: git(root, "cat-file", "blob", f"{b}:{d}") if d in have else "" for d in docs}}
+
+
 def render(res: dict, base: str, head: str) -> str:
     out = [f"{NAME} evaluation fixture: {plain(base, 40)}..{plain(head, 40)}"]
     for name, c in res["checks"].items():
@@ -271,8 +335,8 @@ def main(argv=None) -> int:
                 t = json.load(f)
             scope = {"allow": list(t["allow"]), "deny": list(t["deny"])}
         changed, docs, files = collect(a.root, a.base, a.head)
-        res = judge(changed, docs, files, scope)
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
+        res = judge(changed, docs, files, scope, collect_brand(a.root, a.base, docs))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, re.error) as e:
         if a.json:
             print(json.dumps({"fixture": NAME, "verdict": "error", "error": plain(e, 300), "checks": {}}))
         else:

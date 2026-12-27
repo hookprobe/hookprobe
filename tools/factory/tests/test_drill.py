@@ -33,7 +33,7 @@ FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
 SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success", "tool-call-limit",
          "mc-ui-success", "cleanup-success", "cleanup-files-one")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
-            "eval-fails": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
+            "eval-fails": "flawed", "brand-word-added": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-readiness": "blocked", "cleanup-auto-merge": "success",
             "cleanup-auto-merge-refused": "success", "auto-merge-not-this-type": "success", "blocked-spend": "blocked",
             "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-exhausted": "blocked",
