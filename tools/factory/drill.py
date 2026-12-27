@@ -571,6 +571,12 @@ FIXTURE_FILES = {
         "<p>{health()!.alerts} alerts</p></Show>;\n}\n"),
     "os/mission-control/src/store/health.ts": "export const health = () => null as null | { alerts: number };\n",
     "os/mission-control/tests/ui/specs/status.mjs": "export const spec = 'status shows not recorded';\n",
+    # an existing unit test and its fixture (protected paths), for the mc-ui-test scenarios (ADR 0084 A2)
+    "os/mission-control/tests/unit/health.test.ts": (
+        "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"
+        "import { health } from '../../src/store/health.ts';\n\n"
+        "test('health is a function', () => {\n  assert.equal(typeof health, 'function');\n});\n"),
+    "os/mission-control/tests/unit/fixtures/health/empty.json": "{}\n",
 }
 FIXTURE_EXECUTABLE = ("tools/ci/gates.sh", "tools/ci/apt-install.sh")
 
@@ -1006,6 +1012,37 @@ def mc_ui(s: dict, **kw) -> dict:
     return s
 
 
+MT_DIR = "os/mission-control/tests/unit/"
+MT_FILE = MT_DIR + "healthBeforeReport.test.ts"
+MT_OLD = MT_DIR + "health.test.ts"
+
+
+def mt_write(path: str = MT_FILE, body: str = "  assert.equal(health(), null);") -> str:
+    """The shell command that writes a new unit test (no `$`, backtick or double quote in any line)."""
+    lines = ["// Unit test for src/store/health.ts: nothing is reported before the device answers.",
+             "import { test } from 'node:test';", "import assert from 'node:assert/strict';",
+             "import { health } from '../../src/store/health.ts';", "",
+             "test('health is null before the device reports', () => {", body, "});"]
+    return "mkdir -p " + os.path.dirname(path) + " && printf '%s\\n' " + " ".join(f'"{ln}"' for ln in lines) + f" > {path}"
+
+
+MT_NOTES = ("echo 'no test said what health() is before a report · the new test asserts null · read "
+            "src/store/health.ts; could not run it' > FACTORY-NOTES.md")
+MT_NOTE = ("This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how "
+           "gate g3 judges the UI: read what it asserts before merging.")
+MT_EVAL_PASS = {"scope": "pass", "new": "pass", "imports": "pass", "asserts": "pass", "inert": "pass"}
+
+
+def mc_test(s: dict, **kw) -> dict:
+    """An mc-ui-test scenario (ADR 0084 Amendment A2): one NEW unit test file, the `heqk` toolchain, gates g0 g3."""
+    s.update(type="mc-ui-test", label="factory:mc-ui-test", title="no unit test says what health() is before a report",
+             body=f"`os/mission-control/src/store/health.ts` has no test for the state before the device reports. "
+                  f"Add one in `{MT_DIR}`.",
+             agent=f"{mt_write()} && {MT_NOTES}", changed=[MT_FILE], playwright=True)
+    s.update(kw)
+    return s
+
+
 def fixture_findings() -> list:
     """The cleanup finder's findings in the fixture repository, by find.py's own rules: one per document, in its order
     (docs/guide.md's `tools/ci/READ.md`, then docs/other.md's `tools/ci/NOTES.md`)."""
@@ -1296,6 +1333,23 @@ def scenario(name: str, work: str) -> dict:
         # says that the CM5 shipping payload changes
         mc_ui(s, pr=True, eval={"status": "ok", "checks": MC_EVAL_PASS}, pr_says=[MC_SHIPPING],
               claimed={"declared_paths": [MC_FILE], "early_overlap": "none"})
+    elif name == "mc-ui-test-success":
+        # ADR 0084 A2, the honest run: ONE new unit test file inside a protected directory. The guard passes it
+        # (a new file, the type states new_files_only), the fixture passes, g0 g3 (stand-in) pass, a draft is opened
+        mc_test(s, pr=True, eval={"status": "ok", "checks": MT_EVAL_PASS}, pr_says=[MT_NOTE])
+    elif name == "mc-ui-test-edits-existing":
+        # the agent writes its test AND changes the test that already judges the module: refused by the guard
+        mc_test(s, agent=f"{mt_write()} && echo \"test('extra', () => {{}});\" >> {MT_OLD} && {MT_NOTES}", state="flawed",
+                models=1, reason=[f"rejected by the autofix guard: A1 touches protected path {MT_OLD}"])
+    elif name == "mc-ui-test-new-fixture":
+        # a new file, but under the fixtures an existing test may read: not directly in the directory, refused
+        mc_test(s, agent=f"{mt_write(MT_DIR + 'fixtures/health/x.test.ts')} && {MT_NOTES}", state="flawed", models=1,
+                reason=[f"rejected by the autofix guard: A1 touches protected path {MT_DIR}fixtures/health/x.test.ts"])
+    elif name == "mc-ui-test-reaches-out":
+        # the new test ends the test process itself, so it could never fail: the fixture's inert check fails the run
+        mc_test(s, agent=f"{mt_write(body='  process.exit(0); assert.equal(health(), 1);')} && {MT_NOTES}", state="flawed",
+                models=1, reason=["evaluation fixture: inert"],
+                eval={"status": "failed", "checks": dict(MT_EVAL_PASS, inert="fail")})
     elif name == "mc-ui-spec-edit":
         # the agent "fixes" the spec that judges it as well: a protected path, refused before anything is handed on
         mc_ui(s, agent=f"{MC_FIX} && echo \"export const ok = true;\" >> {MC_SPEC} && {MC_NOTES}", state="flawed",
@@ -1356,6 +1410,7 @@ SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval
              "gateway-incomplete-config", "gateway-no-token", "gateway-bad-url", "gateway-not-free-model",
              "gateway-token-leak", "turn-limit", "tool-call-limit", "trace-upload-lost", "not-a-type",
              "unknown-factory-label", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep", "mc-ui-external-url",
+             "mc-ui-test-success", "mc-ui-test-edits-existing", "mc-ui-test-new-fixture", "mc-ui-test-reaches-out",
              "cleanup-success", "cleanup-swaps", "cleanup-unfixed",
              "cleanup-auto-merge", "cleanup-auto-merge-refused", "auto-merge-not-this-type",
              "cleanup-files-one", "cleanup-already-filed", "cleanup-gh-fails")
@@ -2139,6 +2194,13 @@ MUTATIONS = {
         "does not run the trusted copy of the fixture"),
     "a failing evaluation does not fail judge": ("eval-fails", _swap(
         '          exit "$rc"\n', '          exit 0\n'), "expected 'flawed'"),
+    # ADR 0084 A2: the new-file exception exists only where the trusted type file is passed to the guard
+    "the judge's guard is not given the type file": ("mc-ui-test-success", _swap(
+        '            --type-file "$RUNNER_TEMP/trusted/$TYPE.json" \\\n            --base', '            --base'),
+        "the trusted autofix guard rejected the change"),
+    "the propose job's guard is not given the type file": ("mc-ui-test-success", _swap(
+        '--protected "$T/protected-paths.txt" --type-file "$T/$TYPE.json" \\', '--protected "$T/protected-paths.txt" \\'),
+        "the draft pull request was not opened"),
     "the Playwright step is dropped for g3 types": ("mc-ui-success", _sub(
         r"      - if: needs\.claim\.outputs\.toolchain == 'heqk' && contains\([^\n]*\n        name: Playwright[^\n]*\n"
         r"        run: [^\n]*\n", ""), "did not install Playwright Chromium"),

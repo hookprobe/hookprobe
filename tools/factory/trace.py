@@ -1223,7 +1223,7 @@ def to_schema1(ev: dict) -> dict:
 # ---------------------------------------------------------------- the jobs of a live run (T1)
 TYPE_ENV_RX = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 GUARD_RULES = ("A1", "A2", "A3", "A4", "A5", "A6", "A7")     # tools/ci/heal/autofix_guard.py (kept in step by a test)
-SCOPE_RULES = ("S0", "S1", "S2", "S3", "S4")                 # tools/factory/run.py scope_violations
+SCOPE_RULES = ("S0", "S1", "S2", "S3", "S4", "S5")                # tools/factory/run.py scope_violations
 OUTCOME_STATUS = {"success": "ok", "failure": "failed", "cancelled": "unknown", "skipped": "skipped", "": "skipped"}
 LINE_CAP = 200
 

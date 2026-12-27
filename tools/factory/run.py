@@ -239,7 +239,49 @@ MAX_TOOL_CALLS_CAP = 400
 REVIEW_MAX_TURNS = 1
 # Between SIGTERM and SIGKILL when the author is stopped at its tool-call limit or its timeout.
 STOP_GRACE = 10.0
-TYPE_OPTIONAL = ("agent_deny_tools", "review", "pr_notes", "auto_merge")
+TYPE_OPTIONAL = ("agent_deny_tools", "review", "pr_notes", "auto_merge", "new_files_only")
+# `new_files_only: true` (ADR 0084 Amendment A2): every file the run changes must be a file that did not exist
+# at the base. Such a type may name, in `allow`, only the patterns below, which lie inside a protected path: the
+# guard lets a NEW file there pass A1 (tools/ci/heal/autofix_guard.py NEW_FILE_EXCEPTIONS, the same list, kept in
+# step by a test) and still refuses an edit, a deletion or a rename of an existing one. `DIR/*SUFFIX`: here the
+# `*` does not cross `/`. The bounds are trusted code, so a type file cannot widen them.
+NEW_FILES_ONLY_GLOBS = ("os/mission-control/tests/unit/*.test.ts",)
+NEW_FILES_MAX_LINES, NEW_FILES_MAX_FILES = 150, 1
+NEW_FILE_NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
+
+
+def new_file_path_ok(path: str, globs) -> bool:
+    """Pure. Is `path` directly inside the directory of one of `globs` (each a NEW_FILES_ONLY_GLOBS entry), with
+    its suffix and a plain name? The guard's own rule (new_file_ok), repeated so this file runs on its own."""
+    for g in globs:
+        if g not in NEW_FILES_ONLY_GLOBS:
+            continue
+        d, suffix = g.split("*", 1)
+        name = path[len(d):]
+        if path.startswith(d) and name.endswith(suffix) and NEW_FILE_NAME_RX.fullmatch(name):
+            return True
+    return False
+
+
+def new_files_type_problems(doc: dict) -> list:
+    """Pure. Why this type may not state `new_files_only` (empty = it may, or it does not state it)."""
+    if "new_files_only" not in doc:
+        return []
+    if doc["new_files_only"] is not True:
+        return ["`new_files_only` must be true when it is given"]
+    out = []
+    allow = doc.get("allow")
+    if not isinstance(allow, list) or not allow or not all(g in NEW_FILES_ONLY_GLOBS for g in allow):
+        out.append("`new_files_only`: every `allow` pattern must be one of " + ", ".join(NEW_FILES_ONLY_GLOBS))
+    lim = doc.get("limits")
+    if not isinstance(lim, dict) or not all(type(lim.get(k)) is int for k in ("max_lines", "max_files")) \
+            or lim["max_lines"] > NEW_FILES_MAX_LINES or lim["max_files"] > NEW_FILES_MAX_FILES:
+        out.append(f"`new_files_only`: `limits` cannot exceed {NEW_FILES_MAX_LINES} lines in {NEW_FILES_MAX_FILES} file(s)")
+    if doc.get("auto_merge") is True:
+        out.append("`new_files_only`: such a type cannot state `auto_merge` (a person reads a new test)")
+    return out
+
+
 # ADR 0084 Amendment A1: a type may ask for GitHub auto-merge of its proposals only inside these bounds. They are
 # checked by `types check` (gate g0), so a type file cannot widen them without a change to this file.
 AUTO_MERGE_VAR = "FACTORY_AUTO_MERGE"      # repository variable: exactly `on` enables it; anything else is off
@@ -360,6 +402,7 @@ def type_problems(stem: str, doc, root: str = None, protected: list = None) -> l
     if not isinstance(doc["description"], str) or not doc["description"].strip():
         out.append("`description` must say what the type is for")
     out += _glob_problems("allow", doc["allow"]) + _glob_problems("deny", doc["deny"])
+    out += new_files_type_problems(doc)
     out += auto_merge_type_problems(doc)
     if isinstance(doc["allow"], list) and not doc["allow"]:
         out.append("`allow` must name at least one glob (a type with no scope can change nothing)")
@@ -406,6 +449,8 @@ def type_problems(stem: str, doc, root: str = None, protected: list = None) -> l
     if root is not None and protected is not None and isinstance(doc["allow"], list):
         for g in doc["allow"]:
             pre = literal_prefix(g) if isinstance(g, str) else ""
+            if doc.get("new_files_only") is True and g in NEW_FILES_ONLY_GLOBS:
+                continue    # ADR 0084 A2: the guard passes a NEW file there, and nothing else
             if any(g == p or (p.endswith("/") and pre.startswith(p)) for p in protected):
                 out.append(f"`allow` glob {g!r} lies wholly inside a protected path: the guard rejects every change there")
     ev_bad = eval_shape_problems(doc["eval"])
@@ -761,6 +806,7 @@ def changed_files(base: str, head: str = "HEAD", cwd: str = None) -> list:
         modes = meta.lstrip(":").split(" ")[:2]
         e = files.setdefault(path, {"path": path, "binary": False, "special": False, "lines": 0})
         e["special"] = any(m in ("120000", "160000") for m in modes)
+        e["new"], e["mode"] = modes[0] == "000000", modes[1] if len(modes) > 1 else ""
     return [files[p] for p in sorted(files)]
 
 
@@ -777,6 +823,12 @@ def scope_violations(changes: list, t: dict) -> list:
             out.append(f"S1 {p} is outside the allowed globs of type {t['name']} ({', '.join(t['allow'])})")
         if c.get("binary") or c.get("special"):
             out.append(f"S3 {p} is not a plain text file change")
+        if t.get("new_files_only") is True:
+            if not c.get("new") or c.get("mode") != "100644":
+                out.append(f"S5 {p} is not a new plain file: type {t['name']} may only add files, never change, "
+                           "remove or rename one")
+            elif not new_file_path_ok(p, t["allow"]):
+                out.append(f"S5 {p} is not directly inside a directory type {t['name']} may add files to")
     lines = sum(c["lines"] for c in changes)
     if lines > t["limits"]["max_lines"]:
         out.append(f"S4 {lines} changed lines > {t['limits']['max_lines']} for type {t['name']}")
@@ -1978,7 +2030,8 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     # never from the worktree the agent edited.
     g = heal.sh([sys.executable, "-I", os.path.join(HEAL_DIR, "autofix_guard.py"), "--base", base_sha,
                  "--head", "HEAD", "--branch", branch,
-                 "--protected", os.path.join(HEAL_DIR, "protected-paths.txt")], cwd=wt)
+                 "--protected", os.path.join(HEAL_DIR, "protected-paths.txt"),
+                 "--type-file", os.path.join(TYPES_DIR, f"{t['name']}.json")], cwd=wt)
     res["guard"] = g.stdout.strip()
     flags = [ln.strip()[5:] for ln in g.stdout.splitlines() if ln.startswith("  FLAG ")]
     if g.returncode != 0:
