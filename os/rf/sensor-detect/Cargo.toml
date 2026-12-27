@@ -31,3 +31,5 @@ evidence-time = { path = "../evidence-time" }
 sensor-unit = { path = "../sensor-unit" }
 # the stage after this one, to show the chain ends in a hypothesis
 rf-correlate = { path = "../rf-correlate" }
+# the tally of a slice's time on air, to show a slice's share crossing the link
+slice-airtime = { path = "../slice-airtime" }

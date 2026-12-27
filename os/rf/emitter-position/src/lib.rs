@@ -42,11 +42,14 @@
 //! - Signal levels are not used. A level turns into a distance only through a model of
 //!   the path, and no bound on that model holds without measuring the site.
 //! - A reflected path arrives late. Nothing here detects it.
-//! - Which arrivals belong to one burst is the caller's to say (`rf-correlate` places
-//!   firings in common time; it does not pair bursts).
+//! - Which arrivals belong to one burst has to be said first. [`pair`] says which *can*
+//!   be one burst and gives only the groups that leave no choice; it cannot say that a
+//!   group *is* one burst.
 //! - Tested on made-up scenes only. No receiver, no clock and no emitter was measured.
 //!
 //! Whole numbers only; no heap; no floating point.
+
+pub mod pair;
 
 #[cfg(test)]
 mod tests;

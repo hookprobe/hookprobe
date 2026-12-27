@@ -233,7 +233,7 @@ of its own.
 | 903.5 to 926.9 MHz (40); 915.5 to 926.9 MHz (20); 920.5 to 924.7 MHz (8); 433.25 to 438 MHz (8); 423.5 to 438 MHz (20) | The same, plans used outside Europe | `elrs-detector` | Same. Of these, 902 to 928 MHz is in section 2 as a United States band; the 433 MHz plans used outside Europe reach past the European band's edges |
 | Any band | An emitter hopping in frequency on a steady clock, of no known protocol | `hop-detector`, `burst-sorter` | A detection, confidence 40 of 100 at most |
 | Any band; written with 5725 to 5875 MHz in mind | An emitter that stays on one frequency (a video downlink), and one that switches at a fixed period | `steady-detector` | A detection, confidence 50 of 100 at most (40 for a period). It says something stays on air, never what |
-| The five alarm slices of 863 to 870 MHz (868.6, 869.2, 869.25, 869.3 and 869.65 MHz) | What stays on air in a slice, added up over one hour | `slice-airtime` | The time on air beside what the plan allows one device, when it is more than a set number of times that. It names no device and no cause; short transmissions far apart are not counted |
+| The five alarm slices of 863 to 870 MHz (868.6, 869.2, 869.25, 869.3 and 869.65 MHz) | What is on air in a slice, added up over one hour | `slice-airtime` | The time on air beside what the plan allows one device, when it is more than a set number of times that. It names no device and no cause; a slice is watched only by the bins that lie wholly in it |
 | Any band | Bursts of energy: start, duration, centre, width | `burst-extract`, `iq-spectrum` | Observations |
 | Any band | The band's noise floor against a calibrated range | `sensor-detect` (`reception`) | "Reception degraded in band X" and "restored" (OP-12). Never a cause |
 | Any band a DJI aircraft uses | The DroneID payload, once demodulated. The demodulator is not built | `dji-droneid-decoder` | The aircraft's position broadcast |
@@ -245,7 +245,7 @@ of its own.
 No code exists yet for: a navigation module's own health figures (1575.42 MHz), a network name of ours on a foreign
 address, or a separated tracker tag. The aircraft broadcast on 978 MHz used in the United States is another format; it is not read and is not a backlog item. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of
 `steady-detector` exists and is tested on made-up spectra; its thresholds wait for recordings. The time on
-air in an alarm slice over one hour is set beside one device's limit by `slice-airtime`, on made-up spectra only; it counts what stays on air and not short transmissions far apart. They are backlog items U-2 and U-5 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
+air in an alarm slice over one hour is set beside one device's limit by `slice-airtime`, on made-up spectra only; a meter beside the detector counts each slice's own bins, so short transmissions are counted too. They are backlog items U-2 and U-5 to U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
 
 ## 6. Which receiver reaches what
 
