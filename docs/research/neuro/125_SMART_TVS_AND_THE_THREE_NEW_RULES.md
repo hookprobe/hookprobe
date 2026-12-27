@@ -13,7 +13,7 @@
 [Zenodo](https://zenodo.org/records/22698120). Eleven files, April and May 2026. One row per packet: time, size, addresses, ports, DNS answers.
 
 - **We use the copies on Hugging Face** (operator: "Yes, download them"), not the originals. The copies are smaller files; that the rows are the same is
-  not checked. Revisions and SHA-256 sums are in `SOURCES.tsv` beside the data.
+  not checked, and the sums prove the copy only. Revisions and SHA-256 sums are in `SOURCES.tsv` beside the data.
 - **A script used the TVs, not people** (per the paper, read by the intel-data session): idle, antenna, HDMI, free streaming, Netflix, Tubi, YouTube,
   mirroring, each many times. Apps start more often than at home, but few different apps are used. One laboratory, about one TV for each model.
 - Seen before this plan: description pages, column names, row counts, first and last time of each file. The files were downloaded before the
@@ -21,10 +21,13 @@
 
 | Part | Systems | Files |
 |---|---|---|
-| Development | Google TV and Fire OS | Sony, Sony non ACR, Hisense, TCL non ACR, Fire |
-| Set aside, folder locked since 20:35:19 UTC | Tizen, webOS, Roku OS, SmartCast, Xumo | Samsung, LG, Roku, TCL, Vizio, Xumo |
+| Development, 7 files | webOS, Roku OS, Google TV | LG; Roku, TCL; Sony, Sony non ACR, Hisense, TCL non ACR |
+| Set aside, 4 files, folder locked | Tizen, Fire OS, SmartCast, Xumo | Samsung, Fire, Vizio, Xumo |
 
-The split is by operating system, so the test is on systems the limits never saw.
+The split is by operating system, so the test is on four systems the limits never saw. It is the intel-data session's; it replaced a first split
+(`1ad1e5231`, six files set aside) before any file was opened. LG, Roku and TCL left the locked folder and Fire entered it at 20:38:13 UTC.
+
+**Known beforehand:** TVs pass 48 places in published counts, and one of these is a count of Fire TV apps (doc 124 §10). Fire is in the set-aside part.
 
 ## 2. The counts
 
@@ -43,7 +46,9 @@ The split is by operating system, so the test is on systems the limits never saw
 | Many places (doc 124) | 16 in 10 minutes, 28 in 1 hour, 48 in 24 hours, registered domain |
 
 Each is run on the development part, then once on the set-aside part whatever the first run says. **Bar: at most 0.14 alerts per device-day** (one a week
-for each TV, as for phones and computers), on the set-aside part. The bar of 0.01 for small devices cannot be shown with so few TV-days.
+for each TV, as for phones and computers), on the set-aside part. The four set-aside files span 55 days from first to last
+packet, fewer with the gaps. The bar of 0.01 for small devices cannot be shown on that: with no alert at all the rate is only below about 0.05 (95%). If fewer than
+21.4 device-days remain, even no alert does not show 0.14, and the result is "not settled".
 
 ## 4. Question B: a limit for TVs
 
@@ -52,12 +57,13 @@ for each TV, as for phones and computers), on the set-aside part. The bar of 0.0
 - **It is useful only if it stays below half of the quieter relay** of doc 124 §1: 145 by name, 206 by address. Above that the kind is dropped.
   If both are dropped, the answer is: no limit for TVs, leave them out.
 - If both stay, the one with the larger distance to the relay (relay figure divided by limit) is tested.
-- **Test, once:** at most 0.14 alerts per device-day on the set-aside TVs, and no TV with more than two alerts.
+- **Test, once:** at most 0.14 alerts per device-day on the set-aside TVs, and no TV with more than two alerts. The same
+21.4 days hold.
 
 **Predictions:** many places unchanged fails (90%); missing names passes (80%); new place fails (60%), because streaming servers get new names;
 a TV limit by name exists and passes (50%).
 
 ## 5. What a result would allow
 
-A pass says "quiet on six scripted laboratory TVs", with no word about homes, about detection, or about a TV that is itself a relay. No training: the
+A pass says "quiet on four scripted laboratory TVs", with no word about homes, about detection, or about a TV that is itself a relay. No training: the
 files are used to set and test limits only.
