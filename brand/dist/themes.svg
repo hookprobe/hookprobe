@@ -52,15 +52,10 @@
 <text x="381" y="335" text-anchor="middle" fill="#1B2B36">low</text>
 <rect x="436" y="318" width="97" height="26" rx="4" fill="#6F767C"/>
 <text x="484" y="335" text-anchor="middle" fill="#FFFFFF">info</text>
-<text x="24" y="368" fill="#9EA6AB" letter-spacing="1">CHART SERIES 1 TO 8</text>
+<text x="24" y="368" fill="#9EA6AB" letter-spacing="1">CHART SERIES 1 TO 3</text>
 <rect x="24" y="378" width="58" height="22" rx="4" fill="#FFFFFF"/>
-<rect x="88" y="378" width="58" height="22" rx="4" fill="#EEB868"/>
-<rect x="152" y="378" width="58" height="22" rx="4" fill="#6F767C"/>
-<rect x="216" y="378" width="58" height="22" rx="4" fill="#9EA6AB"/>
-<rect x="280" y="378" width="58" height="22" rx="4" fill="#D33F49"/>
-<rect x="344" y="378" width="58" height="22" rx="4" fill="#7EBC89"/>
-<rect x="408" y="378" width="58" height="22" rx="4" fill="#DDE5EB"/>
-<rect x="472" y="378" width="58" height="22" rx="4" fill="#787F85"/>
+<rect x="88" y="378" width="58" height="22" rx="4" fill="#6F767C"/>
+<rect x="152" y="378" width="58" height="22" rx="4" fill="#EEB868"/>
 </g>
 <g transform="translate(560 0)" font-family="JetBrains Mono, ui-monospace, Menlo, Consolas, monospace" font-size="10">
 <rect width="560" height="420" fill="#F3F3F3"/>
@@ -113,14 +108,9 @@
 <text x="381" y="335" text-anchor="middle" fill="#FFFFFF">low</text>
 <rect x="436" y="318" width="97" height="26" rx="4" fill="#6F767C"/>
 <text x="484" y="335" text-anchor="middle" fill="#FFFFFF">info</text>
-<text x="24" y="368" fill="#5B6267" letter-spacing="1">CHART SERIES 1 TO 8</text>
+<text x="24" y="368" fill="#5B6267" letter-spacing="1">CHART SERIES 1 TO 3</text>
 <rect x="24" y="378" width="58" height="22" rx="4" fill="#1B2B36"/>
-<rect x="88" y="378" width="58" height="22" rx="4" fill="#04624E"/>
-<rect x="152" y="378" width="58" height="22" rx="4" fill="#787F85"/>
-<rect x="216" y="378" width="58" height="22" rx="4" fill="#444A4F"/>
-<rect x="280" y="378" width="58" height="22" rx="4" fill="#6F767C"/>
-<rect x="344" y="378" width="58" height="22" rx="4" fill="#D33F49"/>
-<rect x="408" y="378" width="58" height="22" rx="4" fill="#1A1A1A"/>
-<rect x="472" y="378" width="58" height="22" rx="4" fill="#5B6267"/>
+<rect x="88" y="378" width="58" height="22" rx="4" fill="#787F85"/>
+<rect x="152" y="378" width="58" height="22" rx="4" fill="#04624E"/>
 </g>
 </svg>

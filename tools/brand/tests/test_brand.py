@@ -33,6 +33,26 @@ class Colour(unittest.TestCase):
         self.assertAlmostEqual(colorlab.contrast("#000000", "#FFFFFF"), 21.0, places=2)
         self.assertAlmostEqual(colorlab.contrast("#767676", "#FFFFFF"), 4.54, places=2)
 
+    def test_the_palette_is_the_five_colours_the_operator_fixed(self):
+        t = tk.Tokens(copy.deepcopy(TREE))
+        self.assertEqual(lint.check_palette(t), [])
+        self.assertEqual({c["name"]: t.hex(c["token"]) for c in t.ext["palette"]},
+                         {"Jet Black": "#1B2B36", "Emerald Depths": "#04624E", "Emerald": "#7EBC89", "Sunlit Clay": "#EEB868", "Raspberry": "#D33F49"})
+
+    def test_a_colour_outside_the_palette_is_reported(self):
+        blue = {"$value": {"colorSpace": "srgb", "components": [0.0, 0.7059, 1.0], "hex": "#00b4ff"}}
+        for where in (("color", "signal", "sky"), ("color", "palette", "grey", "40"), ("color", "dark", "surface", "tint")):
+            tree = copy.deepcopy(TREE)
+            node = tree
+            for key in where[:-1]:
+                node = node[key]
+            node[where[-1]] = copy.deepcopy(blue)
+            found = lint.check_palette(tk.Tokens(tree))
+            self.assertTrue(found and rules_hit(found) == {"T6"}, where)
+        tree = copy.deepcopy(TREE)
+        tree["$extensions"]["com.hookprobe.brand"]["outsidePalette"].append({"token": "color.dark"})
+        self.assertEqual(rules_hit(lint.check_palette(tk.Tokens(tree))), {"T6"})
+
     def test_low_contrast_is_reported(self):
         t = tk.Tokens(copy.deepcopy(TREE))
         t.ext["contrast"] = [{"foreground": ["surface.raised"], "background": ["surface.canvas"], "min": 4.5, "why": "test"}]

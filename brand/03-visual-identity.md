@@ -38,9 +38,9 @@ These five are the brand base, fixed by the operator. Use each one exactly, neve
 | Name | HEX | RGB | CMYK (unproofed) | On Jet Black | On white | Use |
 |---|---|---|---|---|---|---|
 | **Jet Black** | `#1B2B36` | 27 43 54 | 50 20 0 79 | 1.00:1 | 14.52:1 | The brand block; text and the main action on light. |
-| **Emerald Depths** | `#04624E` | 4 98 78 | 96 0 20 62 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light. Never a status fill beside Raspberry. |
+| **Emerald Depths** | `#04624E` | 4 98 78 | 96 0 20 62 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light; the accent series of a chart on light. Never a status fill beside Raspberry. |
 | **Emerald** | `#7EBC89` | 126 188 137 | 33 0 27 26 | 6.53:1 | 2.22:1 | Healthy, and nothing else. |
-| **Sunlit Clay** | `#EEB868` | 238 184 104 | 0 23 56 7 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention. Never text on light. |
+| **Sunlit Clay** | `#EEB868` | 238 184 104 | 0 23 56 7 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention; the accent series of a chart on dark. Never text on light. |
 | **Raspberry** | `#D33F49` | 211 63 73 | 0 70 65 17 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
 <!-- END GENERATED:brand-palette -->
 
@@ -55,7 +55,7 @@ These five are the brand base, fixed by the operator. Use each one exactly, neve
 | `--hp-color-surface-overlay` | neutral 87 `#2C2C2C` | white `#FFFFFF` | Menus, popovers, dialogs, toasts. |
 | `--hp-color-surface-brand` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | The brand block: covers, heroes, dividers, the product rail. Jet Black in both themes; on the dark page it is held by its border. Never a status background. |
 | `--hp-color-surface-inverse` | neutral 3 `#F3F3F3` | signal jet-black `#1B2B36` | Tooltips and inverted chips. |
-| `--hp-color-surface-scrim` | custom at 72% `rgb(13 13 13 / 0.72)` | signal jet-black at 48% `rgb(27 43 54 / 0.48)` | Backdrop behind a dialog. |
+| `--hp-color-surface-scrim` | neutral 94 at 72% `rgb(26 26 26 / 0.72)` | signal jet-black at 48% `rgb(27 43 54 / 0.48)` | Backdrop behind a dialog. |
 | `--hp-color-surface-glass` | neutral 92 at 70% `rgb(32 32 32 / 0.7)` | white at 80% `rgb(255 255 255 / 0.8)` | Translucent sticky bars. Pair with a 12px backdrop blur. |
 | `--hp-color-state-hover` | white at 6% `rgb(255 255 255 / 0.06)` | signal jet-black at 5% `rgb(27 43 54 / 0.05)` | Pointer over an interactive surface. |
 | `--hp-color-state-pressed` | white at 10% `rgb(255 255 255 / 0.1)` | signal jet-black at 9% `rgb(27 43 54 / 0.09)` | Interactive surface while pressed. |
@@ -123,24 +123,14 @@ These five are the brand base, fixed by the operator. Use each one exactly, neve
 | `--hp-color-severity-on-medium` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | Text on the medium fill. |
 | `--hp-color-severity-on-low` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text on the low fill. |
 | `--hp-color-severity-on-info` | white `#FFFFFF` | white `#FFFFFF` | Text on the info fill. |
-| `--hp-color-data-series-1` | white `#FFFFFF` | signal jet-black `#1B2B36` | Categorical series 1 (white). |
-| `--hp-color-data-series-2` | signal sunlit-clay `#EEB868` | signal emerald-depths `#04624E` | Categorical series 2 (Sunlit Clay). |
-| `--hp-color-data-series-3` | grey 50 `#6F767C` | grey 46 `#787F85` | Categorical series 3 (grey 50). |
-| `--hp-color-data-series-4` | grey 30 `#9EA6AB` | grey 72 `#444A4F` | Categorical series 4 (grey 30). |
-| `--hp-color-data-series-5` | signal raspberry `#D33F49` | grey 50 `#6F767C` | Categorical series 5 (Raspberry). |
-| `--hp-color-data-series-6` | signal emerald `#7EBC89` | signal raspberry `#D33F49` | Categorical series 6 (Emerald). |
-| `--hp-color-data-series-7` | grey 8 `#DDE5EB` | neutral 94 `#1A1A1A` | Categorical series 7 (grey 8). |
-| `--hp-color-data-series-8` | grey 46 `#787F85` | grey 60 `#5B6267` | Categorical series 8 (grey 46). |
+| `--hp-color-data-series-1` | white `#FFFFFF` | signal jet-black `#1B2B36` | Categorical series 1 (white): the main series, in the text colour. |
+| `--hp-color-data-series-2` | grey 50 `#6F767C` | grey 46 `#787F85` | Categorical series 2 (grey 50): the second series, and the midpoint of a diverging chart. |
+| `--hp-color-data-series-3` | signal sunlit-clay `#EEB868` | signal emerald-depths `#04624E` | Categorical series 3 (Sunlit Clay): the accent series: the one to notice. |
 | `--hp-color-data-sequential-1` | grey 72 `#444A4F` | grey 14 `#CAD2D8` | Sequential step 1 of 5, low to high. The greys; more is lighter. |
 | `--hp-color-data-sequential-2` | grey 60 `#5B6267` | grey 30 `#9EA6AB` | Sequential step 2 of 5, low to high. The greys; more is lighter. |
 | `--hp-color-data-sequential-3` | grey 46 `#787F85` | grey 46 `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter. |
 | `--hp-color-data-sequential-4` | grey 30 `#9EA6AB` | grey 60 `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter. |
 | `--hp-color-data-sequential-5` | grey 14 `#CAD2D8` | signal jet-black `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter. |
-| `--hp-color-data-diverging-1` | white `#FFFFFF` | signal jet-black `#1B2B36` | Diverging step 1 of 5: strongly below the baseline. |
-| `--hp-color-data-diverging-2` | grey 30 `#9EA6AB` | grey 46 `#787F85` | Diverging step 2 of 5: below the baseline. |
-| `--hp-color-data-diverging-3` | grey 60 `#5B6267` | grey 14 `#CAD2D8` | Diverging step 3 of 5: neutral midpoint the baseline. |
-| `--hp-color-data-diverging-4` | signal sunlit-clay `#EEB868` | signal sunlit-clay `#EEB868` | Diverging step 4 of 5: above the baseline. |
-| `--hp-color-data-diverging-5` | signal raspberry `#D33F49` | signal raspberry `#D33F49` | Diverging step 5 of 5: strongly above the baseline. |
 | `--hp-color-data-grid` | white at 8% `rgb(255 255 255 / 0.08)` | signal jet-black at 8% `rgb(27 43 54 / 0.08)` | Grid lines. Recessive by design. |
 | `--hp-color-data-axis` | grey 46 `#787F85` | grey 60 `#5B6267` | Axis lines and ticks. |
 <!-- END GENERATED:semantic -->
@@ -179,7 +169,7 @@ These five are the brand base, fixed by the operator. Use each one exactly, neve
 
 Grades follow one rule: two colours 50 grades apart always reach 4.5:1, and 40 apart reach 3:1.
 
-CMYK values are calculated and have not been proofed. Neon colours lose brightness in print, so ask the printer for a proof.
+CMYK values are calculated and have not been proofed, so ask the printer for a proof.
 
 <!-- BEGIN GENERATED:palette -->
 | Family | Grade | HEX | RGB | HSL | CMYK (unproofed) | On white | On the dark canvas |
@@ -421,10 +411,10 @@ below). No font files are in this repository: adding them is a licensing decisio
 <!-- BEGIN GENERATED:elevation -->
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| `--hp-shadow-raised` | `0 1px 2px 0 rgb(0 0 0 / 0.4)` | `0 1px 2px 0 rgb(10 10 15 / 0.08)` | Cards. |
-| `--hp-shadow-overlay` | `0 8px 24px 0 rgb(0 0 0 / 0.5)` | `0 4px 12px 0 rgb(10 10 15 / 0.12)` | Menus, popovers. |
-| `--hp-shadow-modal` | `0 16px 48px 0 rgb(0 0 0 / 0.6)` | `0 12px 32px 0 rgb(10 10 15 / 0.16)` | Dialogs. |
-| `--hp-shadow-glow` | `0 0 24px 0 rgb(0 180 255 / 0.25)` | `0 0 24px 0 rgb(0 125 179 / 0.2)` | Signal glow. One element per view at most. |
+| `--hp-shadow-raised` | `0 1px 2px 0 rgb(0 0 0 / 0.4)` | `0 1px 2px 0 rgb(27 43 54 / 0.08)` | Cards. |
+| `--hp-shadow-overlay` | `0 8px 24px 0 rgb(0 0 0 / 0.5)` | `0 4px 12px 0 rgb(27 43 54 / 0.12)` | Menus, popovers. |
+| `--hp-shadow-modal` | `0 16px 48px 0 rgb(0 0 0 / 0.6)` | `0 12px 32px 0 rgb(27 43 54 / 0.16)` | Dialogs. |
+| `--hp-shadow-glow` | `0 0 24px 0 rgb(238 184 104 / 0.25)` | `0 0 24px 0 rgb(27 43 54 / 0.2)` | Accent halo. One element per view at most. |
 <!-- END GENERATED:elevation -->
 
 <!-- BEGIN GENERATED:layer -->
@@ -477,13 +467,8 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 | Slot | Hue | Dark | Light |
 |---|---|---|---|
 | 1 | white | `#FFFFFF` (white) | `#1B2B36` (signal jet-black) |
-| 2 | sunlit-clay | `#EEB868` (signal sunlit-clay) | `#04624E` (signal emerald-depths) |
-| 3 | grey | `#6F767C` (grey 50) | `#787F85` (grey 46) |
-| 4 | grey | `#9EA6AB` (grey 30) | `#444A4F` (grey 72) |
-| 5 | raspberry | `#D33F49` (signal raspberry) | `#6F767C` (grey 50) |
-| 6 | emerald | `#7EBC89` (signal emerald) | `#D33F49` (signal raspberry) |
-| 7 | grey | `#DDE5EB` (grey 8) | `#1A1A1A` (neutral 94) |
-| 8 | grey | `#787F85` (grey 46) | `#5B6267` (grey 60) |
+| 2 | grey | `#6F767C` (grey 50) | `#787F85` (grey 46) |
+| 3 | sunlit-clay | `#EEB868` (signal sunlit-clay) | `#04624E` (signal emerald-depths) |
 
 | Step | Dark | Light | Meaning |
 |---|---|---|---|
@@ -492,11 +477,6 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 | sequential 3 | `#787F85` | `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter. |
 | sequential 4 | `#9EA6AB` | `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter. |
 | sequential 5 | `#CAD2D8` | `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter. |
-| diverging 1 | `#FFFFFF` | `#1B2B36` | Diverging step 1 of 5: strongly below the baseline. |
-| diverging 2 | `#9EA6AB` | `#787F85` | Diverging step 2 of 5: below the baseline. |
-| diverging 3 | `#5B6267` | `#CAD2D8` | Diverging step 3 of 5: neutral midpoint the baseline. |
-| diverging 4 | `#EEB868` | `#EEB868` | Diverging step 4 of 5: above the baseline. |
-| diverging 5 | `#D33F49` | `#D33F49` | Diverging step 5 of 5: strongly above the baseline. |
 <!-- END GENERATED:charts -->
 
 ## Right and wrong
@@ -509,15 +489,16 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 | A badge for something new | The info status tokens. | A new hex value, or Emerald because it looks fresh. | Green means healthy, and only healthy. |
 | Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Coloured text, or a glow. | Colour is signal. A glow on a number says alert. |
 | A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Raspberry, or red for the competitor. | Raspberry means critical and nothing else. A fixed order keeps one colour for one entity. |
+| A chart with more than three series | Direct labels on the lines or bars, small multiples, or the smallest series merged into Other. | A fourth and fifth colour, or greys that differ only a little. | The palette tells three series apart and no more. A label never needs a legend. |
 | The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
-| Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows vanish on near-black, and glow is reserved for live state. |
+| Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows barely show on a dark page, and a glow says alert. |
 | Showing the QSecBit score | The status colour of the score: Emerald, Sunlit Clay or Raspberry, with the number. | A gradient, a glow, or a colour of its own. | The score is a status, so it wears the status colour. There is no gradient in the brand. |
 | Keyboard focus | A 2 px focus ring with a 2 px offset on every interactive element. | `outline: none` with a colour change only. | Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7. |
 | Documents, print and bright rooms | The light theme: the same token names with their light values. | A CSS filter that inverts the dark interface, or dark slides sent to a printer. | Light values are chosen per token, not flipped. |
 | An icon | A stroke icon on the 24 px grid that inherits the text colour. | An emoji or a dingbat such as a check mark character. | Text pictographs change shape and colour with the operating system. |
 | Spacing that does not quite fit | The nearest value on the scale: 4, 8, 12, 16, 24, 32. | 5, 7, 10 or 15 px to make it fit. | An off-scale value is the first sign of a one-off. |
 | A link | The text colour with an underline, and a thicker underline under the pointer. | A green or coloured link, or a link shown by colour alone. | Green means healthy. The underline marks the link for every reader, colour-blind readers included. |
-| Architecture diagram | Boxes with 1px lines, labelled arrows, one cyan focus node | A different colour for every box | Colour that carries no meaning hides the one that does |
+| Architecture diagram | Boxes with 1px lines, labelled arrows, one focus node with a heavier line | A different colour for every box | Colour that carries no meaning hides the one that does |
 | Network topology | Shape for the device type, colour only for state | Colour for the device type | State must be the first thing seen |
 <!-- END GENERATED:scenarios-visual -->
 
@@ -534,8 +515,8 @@ Load `dist/legacy-bridge.css` after `dist/tokens.css`: today's names keep workin
 | `--hp-surface-elevated` | `#16161f` | `--hp-color-surface-overlay` | `#2C2C2C` | changed: the same neutral dark grey as a card |
 | `--hp-border` | `rgba(255,255,255,0.07)` | `--hp-color-border-subtle` | `rgb(255 255 255 / 0.07)` | same |
 | `--hp-border-accent` | `rgba(0,180,255,0.18)` | `--hp-color-border-accent` | `rgb(238 184 104 / 0.18)` | changed: the cyan tint becomes a Sunlit Clay tint |
-| `--hp-cyan` | `#00B4FF` | `--hp-color-brand-primary` | `#F3F3F3` | changed: cyan becomes Sunlit Clay |
-| `--hp-blue` | `#00B4FF` | `--hp-color-brand-primary` | `#F3F3F3` | changed: cyan becomes Sunlit Clay; duplicate name, retire |
+| `--hp-cyan` | `#00B4FF` | `--hp-color-brand-primary` | `#F3F3F3` | changed: cyan is retired; the main action is neutral, a light fill on dark and Jet Black on light |
+| `--hp-blue` | `#00B4FF` | `--hp-color-brand-primary` | `#F3F3F3` | changed: cyan is retired; the main action is neutral; duplicate name, retire |
 | `--hp-green` | `#00FF9D` | `--hp-color-status-ok` | `#7EBC89` | changed: neon green becomes Emerald |
 | `--hp-purple` | `#A855F7` | `--hp-color-status-ai` | `#F3F3F3` | changed: the violet is retired; AI takes the text colour |
 | `--hp-amber` | `#ffaa00` | `--hp-color-status-attention` | `#EEB868` | changed: amber becomes Sunlit Clay |
@@ -552,7 +533,7 @@ Load `dist/legacy-bridge.css` after `dist/tokens.css`: today's names keep workin
 | `--hp-gap` | `16px` | `--hp-space-16` | `16px` | same |
 | `--hp-gradient` | `linear-gradient(135deg,#00B4FF,#00FF9D)` | `--hp-color-status-ok` | `#7EBC89` | retired: there is no gradient; the score takes its status colour |
 | `--hp-glass` | `rgba(10,10,15,0.7)` | `--hp-color-surface-glass` | `rgb(32 32 32 / 0.7)` | changed: follows the new dark page grey |
-| `--hp-glow-cyan` | `cyan glow` | `--hp-shadow-glow` | `0 0 24px 0 rgb(0 180 255 / 0.25)` | one glow token replaces three |
+| `--hp-glow-cyan` | `cyan glow` | `--hp-shadow-glow` | `0 0 24px 0 rgb(238 184 104 / 0.25)` | one glow token replaces three; the cyan becomes Sunlit Clay |
 <!-- END GENERATED:bridge -->
 
 ## Icons, pictures and screenshots

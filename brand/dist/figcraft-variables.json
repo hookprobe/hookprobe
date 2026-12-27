@@ -88,7 +88,7 @@
    "name": "surface/scrim",
    "type": "color",
    "values": {
-    "dark": "#0D0D0DB8",
+    "dark": "#1A1A1AB8",
     "light": "#1B2B367A"
    }
   }
@@ -916,8 +916,8 @@
    "name": "data/series-2",
    "type": "color",
    "values": {
-    "dark": "#EEB868",
-    "light": "#04624E"
+    "dark": "#6F767C",
+    "light": "#787F85"
    }
   }
  },
@@ -928,68 +928,8 @@
    "name": "data/series-3",
    "type": "color",
    "values": {
-    "dark": "#6F767C",
-    "light": "#787F85"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/series-4",
-   "type": "color",
-   "values": {
-    "dark": "#9EA6AB",
-    "light": "#444A4F"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/series-5",
-   "type": "color",
-   "values": {
-    "dark": "#D33F49",
-    "light": "#6F767C"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/series-6",
-   "type": "color",
-   "values": {
-    "dark": "#7EBC89",
-    "light": "#D33F49"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/series-7",
-   "type": "color",
-   "values": {
-    "dark": "#DDE5EB",
-    "light": "#1A1A1A"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/series-8",
-   "type": "color",
-   "values": {
-    "dark": "#787F85",
-    "light": "#5B6267"
+    "dark": "#EEB868",
+    "light": "#04624E"
    }
   }
  },
@@ -1050,66 +990,6 @@
    "values": {
     "dark": "#CAD2D8",
     "light": "#1B2B36"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/diverging-1",
-   "type": "color",
-   "values": {
-    "dark": "#FFFFFF",
-    "light": "#1B2B36"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/diverging-2",
-   "type": "color",
-   "values": {
-    "dark": "#9EA6AB",
-    "light": "#787F85"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/diverging-3",
-   "type": "color",
-   "values": {
-    "dark": "#5B6267",
-    "light": "#CAD2D8"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/diverging-4",
-   "type": "color",
-   "values": {
-    "dark": "#EEB868",
-    "light": "#EEB868"
-   }
-  }
- },
- {
-  "command": "variable.create",
-  "params": {
-   "collection": "HookProbe colour",
-   "name": "data/diverging-5",
-   "type": "color",
-   "values": {
-    "dark": "#D33F49",
-    "light": "#D33F49"
    }
   }
  },

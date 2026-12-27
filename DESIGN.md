@@ -5,11 +5,11 @@ version: alpha
 name: HookProbe
 description: "Security operating system brand. Five fixed colours on a light grey page; colour is signal, never decoration."
 colors:
-  primary: "#F3F3F3"
-  on-primary: "#1B2B36"
+  primary: "#1B2B36"
+  on-primary: "#FFFFFF"
   secondary: "#EEB868"
   tertiary: "#04624E"
-  neutral: "#202020"
+  neutral: "#F3F3F3"
   error: "#D33F49"
   dark:
     surface: {sunken: "#1A1A1A", canvas: "#202020", raised: "#2C2C2C", overlay: "#2C2C2C", brand: "#1B2B36", inverse: "#F3F3F3"}
@@ -18,7 +18,7 @@ colors:
     brand: {primary: "#F3F3F3", primary-hover: "#FFFFFF", primary-pressed: "#CAD2D8", on-primary: "#1B2B36"}
     status: {ok: "#7EBC89", ok-fg: "#7EBC89", on-ok: "#1B2B36", info: "#F3F3F3", info-fg: "#F3F3F3", on-info: "#1B2B36", attention: "#EEB868", attention-fg: "#EEB868", on-attention: "#1B2B36", critical: "#D33F49", critical-fg: "#F3F3F3", on-critical: "#FFFFFF", ai: "#F3F3F3", ai-fg: "#F3F3F3", on-ai: "#1B2B36", inactive: "#6F767C", inactive-fg: "#CAD2D8", on-inactive: "#FFFFFF"}
     severity: {critical: "#D33F49", high: "#D33F49", medium: "#EEB868", low: "#9EA6AB", info: "#6F767C", on-critical: "#FFFFFF", on-high: "#FFFFFF", on-medium: "#1B2B36", on-low: "#1B2B36", on-info: "#FFFFFF"}
-    data: {series-1: "#FFFFFF", series-2: "#EEB868", series-3: "#6F767C", series-4: "#9EA6AB", series-5: "#D33F49", series-6: "#7EBC89", series-7: "#DDE5EB", series-8: "#787F85"}
+    data: {series-1: "#FFFFFF", series-2: "#6F767C", series-3: "#EEB868"}
   light:
     surface: {sunken: "#EBEBEB", canvas: "#F3F3F3", raised: "#FFFFFF", overlay: "#FFFFFF", brand: "#1B2B36", inverse: "#1B2B36"}
     text: {strong: "#1B2B36", primary: "#1B2B36", secondary: "#444A4F", muted: "#5B6267", disabled: "#787F85", inverse: "#FFFFFF", on-brand: "#FFFFFF", on-brand-secondary: "#CAD2D8", link: "#1B2B36", link-hover: "#1B2B36"}
@@ -26,7 +26,7 @@ colors:
     brand: {primary: "#1B2B36", primary-hover: "#444A4F", primary-pressed: "#5B6267", on-primary: "#FFFFFF"}
     status: {ok: "#7EBC89", ok-fg: "#04624E", on-ok: "#1B2B36", info: "#1B2B36", info-fg: "#1B2B36", on-info: "#FFFFFF", attention: "#EEB868", attention-fg: "#1B2B36", on-attention: "#1B2B36", critical: "#D33F49", critical-fg: "#1B2B36", on-critical: "#FFFFFF", ai: "#1B2B36", ai-fg: "#1B2B36", on-ai: "#FFFFFF", inactive: "#6F767C", inactive-fg: "#5B6267", on-inactive: "#FFFFFF"}
     severity: {critical: "#D33F49", high: "#D33F49", medium: "#EEB868", low: "#1B2B36", info: "#6F767C", on-critical: "#FFFFFF", on-high: "#FFFFFF", on-medium: "#1B2B36", on-low: "#FFFFFF", on-info: "#FFFFFF"}
-    data: {series-1: "#1B2B36", series-2: "#04624E", series-3: "#787F85", series-4: "#444A4F", series-5: "#6F767C", series-6: "#D33F49", series-7: "#1A1A1A", series-8: "#5B6267"}
+    data: {series-1: "#1B2B36", series-2: "#787F85", series-3: "#04624E"}
 typography:
   product:
     display: {fontFamily: "system-ui", fontSize: 24px, fontWeight: 600, lineHeight: 1.3333, letterSpacing: -0.01em}
@@ -135,7 +135,8 @@ Three laws decide most questions:
    in new code is a defect.
 3. **Meaning never rests on colour alone.** Every status and severity carries a word and a glyph.
 
-Dark is the default and the product theme. Light serves documents, print and bright rooms. Both use the same token
+Light is the default theme, and serves documents, print and bright rooms. Dark is the theme Mission Control uses
+today. Both use the same token
 names, so nothing is ever inverted by a filter. Tokens come in three tiers: primitives (`color.palette`,
 `color.signal`), semantic roles (`color.dark`, `color.light`, the scales) and component recipes (`components` above).
 Code uses the last two tiers only.
@@ -148,30 +149,33 @@ Five base brand colours, fixed by the operator. Use each one exactly, never a li
 | Name | HEX | RGB | CMYK (unproofed) | On Jet Black | On white | Use |
 |---|---|---|---|---|---|---|
 | **Jet Black** | `#1B2B36` | 27 43 54 | 50 20 0 79 | 1.00:1 | 14.52:1 | The brand block; text and the main action on light. |
-| **Emerald Depths** | `#04624E` | 4 98 78 | 96 0 20 62 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light. Never a status fill beside Raspberry. |
+| **Emerald Depths** | `#04624E` | 4 98 78 | 96 0 20 62 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light; the accent series of a chart on light. Never a status fill beside Raspberry. |
 | **Emerald** | `#7EBC89` | 126 188 137 | 33 0 27 26 | 6.53:1 | 2.22:1 | Healthy, and nothing else. |
-| **Sunlit Clay** | `#EEB868` | 238 184 104 | 0 23 56 7 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention. Never text on light. |
+| **Sunlit Clay** | `#EEB868` | 238 184 104 | 0 23 56 7 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention; the accent series of a chart on dark. Never text on light. |
 | **Raspberry** | `#D33F49` | 211 63 73 | 0 70 65 17 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
 <!-- END GENERATED:brand-palette -->
 
 - **Five base colours, fixed.** Jet Black, Emerald Depths, Emerald, Sunlit Clay and Raspberry are used exactly as
   given, never lighter or darker. Greys are the only additions.
+- **Neutrals carry the page.** Jet Black, white and the greys do almost all the work. A brand colour appears only where
+  it carries its meaning, and a view has one accent at most. No colour fills a page or a card as decoration.
 - **The page is light grey**; the dark theme uses the system dark grey. Depth comes from tonal steps: sunken, canvas, raised, overlay.
 - **One colour language.** Emerald: healthy. Sunlit Clay: attention. Raspberry: critical. Grey: inactive.
   Information and AI have no colour of their own: they take the text colour, and the icon and the label tell them apart. Each status has a fill, a text colour (`-fg`), a subtle background, a border and an `on-` colour for
   text placed on the fill. A status colour is never used for anything else.
-- **Between themes,** the meaning of each colour stays the same and so does the critical red. Surfaces, text and the shade
-  of the other signals change, step by step; light is not dark inverted.
+- **Between themes,** the five colours and their meanings stay exactly the same. Surfaces, text and borders change, step
+  by step, and a role may take a different one of the five (healthy text is Emerald on dark, Emerald Depths on light);
+  light is not dark inverted.
 - **Text** has five levels: strong, primary, secondary, muted, disabled. Text reaches 4.5:1 on every surface; large
   text and interface shapes reach 3:1. The pairs are listed and checked in the contract inside `@tokens.json`.
 - **Text on fills** always uses the matching `on-` token, because the right choice can differ between the themes.
 - **Ramps are named by contrast grade.** Two steps 40 grades apart reach 3:1, 50 apart reach 4.5:1, 70 apart reach 7:1.
-- **Charts** use series 1 to 8 in that order, never cycled and never repainted when a filter changes the count. More
-  than eight series become "Other" or small multiples. Charts sit on canvas or raised surfaces, with a legend or
-  direct labels. Neighbouring series stay apart for every common type of colour blindness, blue-yellow included, only in
-  this order. Sequential data uses the greys; diverging data runs from the text colour through a grey midpoint to Sunlit Clay and
-  Raspberry. Five colours do not make eight series: only the first three on a light page and the first five on a dark
-  page are all told apart from each other, so label the series directly beyond that.
+- **Charts** use series 1 to 3 in that order, never cycled and never repainted when a filter changes the count: the
+  text colour, a grey, and one accent (Sunlit Clay on dark, Emerald Depths on light). All three stay apart from each
+  other for every common type of colour blindness, blue-yellow included. More than three series become direct labels,
+  small multiples or "Other". Raspberry and Emerald are never chart colours. Charts sit on canvas or raised surfaces,
+  with a legend or direct labels. Sequential data uses the greys; diverging data uses series 1 and series 3 around the
+  grey of series 2.
 - **Brand blocks** use `surface.brand`: Jet Black in both themes, with `text.on-brand` for words and `brand.accent` for the one thing to notice. It is never a status background.
 - **The QSecBit score** takes its status colour. There is no gradient.
 
@@ -288,15 +292,16 @@ sentence and one action. Tables use the data face for numbers and a hairline bet
 | A badge for something new | The info status tokens. | A new hex value, or Emerald because it looks fresh. | Green means healthy, and only healthy. |
 | Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Coloured text, or a glow. | Colour is signal. A glow on a number says alert. |
 | A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Raspberry, or red for the competitor. | Raspberry means critical and nothing else. A fixed order keeps one colour for one entity. |
+| A chart with more than three series | Direct labels on the lines or bars, small multiples, or the smallest series merged into Other. | A fourth and fifth colour, or greys that differ only a little. | The palette tells three series apart and no more. A label never needs a legend. |
 | The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
-| Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows vanish on near-black, and glow is reserved for live state. |
+| Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows barely show on a dark page, and a glow says alert. |
 | Showing the QSecBit score | The status colour of the score: Emerald, Sunlit Clay or Raspberry, with the number. | A gradient, a glow, or a colour of its own. | The score is a status, so it wears the status colour. There is no gradient in the brand. |
 | Keyboard focus | A 2 px focus ring with a 2 px offset on every interactive element. | `outline: none` with a colour change only. | Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7. |
 | Documents, print and bright rooms | The light theme: the same token names with their light values. | A CSS filter that inverts the dark interface, or dark slides sent to a printer. | Light values are chosen per token, not flipped. |
 | An icon | A stroke icon on the 24 px grid that inherits the text colour. | An emoji or a dingbat such as a check mark character. | Text pictographs change shape and colour with the operating system. |
 | Spacing that does not quite fit | The nearest value on the scale: 4, 8, 12, 16, 24, 32. | 5, 7, 10 or 15 px to make it fit. | An off-scale value is the first sign of a one-off. |
 | A link | The text colour with an underline, and a thicker underline under the pointer. | A green or coloured link, or a link shown by colour alone. | Green means healthy. The underline marks the link for every reader, colour-blind readers included. |
-| Architecture diagram | Boxes with 1px lines, labelled arrows, one cyan focus node | A different colour for every box | Colour that carries no meaning hides the one that does |
+| Architecture diagram | Boxes with 1px lines, labelled arrows, one focus node with a heavier line | A different colour for every box | Colour that carries no meaning hides the one that does |
 | Network topology | Shape for the device type, colour only for state | Colour for the device type | State must be the first thing seen |
 <!-- END GENERATED:scenarios-visual -->
 
