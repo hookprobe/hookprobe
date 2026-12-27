@@ -11457,7 +11457,7 @@
     "https://zenodo.org/api/records/22709549",
     "https://watchingthewatchers.github.io/watchingthewatchers/paper.pdf"
    ],
-   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Four of the files are sealed, see sealed.json."
+   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Six of the files are sealed, see sealed.json."
   },
   {
    "id": "yara-forge",
