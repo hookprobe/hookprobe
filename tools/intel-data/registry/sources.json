@@ -4922,14 +4922,14 @@
   },
   {
    "id": "hookprobe-household-alarms",
-   "name": "Household network alarm export (looked at on one day, no further use)",
+   "name": "Household network alarm export (looked at on one day, then deleted)",
    "organisation": "HookProbe",
    "country": "RO",
    "geographic_coverage": "one household network",
    "source_url": "https://github.com/hookprobe/hookprobe",
    "download_url": null,
    "api_endpoint": null,
-   "description": "Three alarm and event files (one from the Suricata intrusion detection program) about the operator's own household network, shared by the operator with the Neuro session on 2026-12-27. Household data, not a public dataset. Registered so that the look is on record. No figure from it is given here, because this repository is public. The file stays on the operator's machine; intel-data has not opened it and holds no copy.",
+   "description": "Three alarm and event files (one from the Suricata intrusion detection program) about the operator's own household network, shared by the operator with the Neuro session on 2026-12-27. Household data, not a public dataset. Registered so that the look is on record. No figure from it is given here, because this repository is public. The files were deleted on 2026-12-27; intel-data never opened them and holds no copy.",
    "category": "network_intrusion",
    "subcategories": [
     "alerts",
@@ -4957,7 +4957,7 @@
    "sensitivity": "high",
    "access": "eligibility_restricted",
    "collaboration_route": null,
-   "recommended_use": "None. Looked at on one day; no further use without the operator's yes. Never training, never a prompt, nothing from it in the tree.",
+   "recommended_use": "None: deleted. The details left in Neuro's session are not used either. Never training, never a prompt, nothing from it in the tree.",
    "collections": [
     "none"
    ],
@@ -4968,7 +4968,7 @@
    "evidence": [
     "https://github.com/hookprobe/hookprobe/blob/main/docs/research/intel-data/HEQK-DATA-GOVERNANCE.md"
    ],
-   "notes": "READ several times on 2026-12-27, 17:28 to 17:39 UTC, by Neuro: all three files, by scripts in memory on the machine that holds them, to see whether it held real attacks to learn from; it did not show a clear one. No rule, threshold, label or model came from it, and no document uses it (Neuro's statement, not checked by intel-data). Totals and a few row-level details without addresses were brought back into Neuro's session on the Mac, not into the repository. Contacted addresses were also compared with addresses flagged by the server files of the same folder. No pre-registration. training_use and redistribution are no by policy, not by licence. No legal review. At 18:31 UTC only names, sizes, line counts, column headings and the README of the folder were read. The folder's five server files are not part of this entry (see hookprobe-web-server-logs). Retention: undecided; the operator decides."
+   "notes": "READ several times on 2026-12-27, 17:28 to 17:39 UTC, by Neuro: all three files, by scripts in memory on the machine that holds them, to see whether it held real attacks to learn from; it did not show a clear one. No rule, threshold, label or model came from it, and no document uses it (Neuro's statement, not checked by intel-data). Totals and a few row-level details without addresses were brought back into Neuro's session on the Mac, not into the repository. Contacted addresses were also compared with addresses flagged by the server files of the same folder. No pre-registration. training_use and redistribution are no by policy, not by licence. No legal review. At 18:31 UTC only names, sizes, line counts, column headings and the README of the folder were read. The folder's five server files are not part of this entry (see hookprobe-web-server-logs). DELETED 2026-12-27 19:01:41 UTC by Neuro, all three files, by literal path. Asked \"Permanently delete the three home alarm files (host-*.csv) on fortress001?\", the operator answered \"Yes, delete all three\". A normal delete, not an overwrite of the disk; backups of that machine were not checked. The five server files and the README stay. Neuro's report; intel-data did not look at the machine."
   },
   {
    "id": "hookprobe-pi4-beacons",
@@ -5062,7 +5062,7 @@
    "sensitivity": "high",
    "access": "eligibility_restricted",
    "collaboration_route": null,
-   "recommended_use": "ON HOLD: the tables, the web access log and the firewall log are not opened until the operator has settled customers' data and a deletion date for them; the same now holds for the login records. The failed-login file is development data for kernel rule 124: totals only, no address and no user name. Never training, never a prompt, no copy, no row in the tree.",
+   "recommended_use": "Improving rules only. The tables are not opened before Neuro has written which table answers which question and which part by time stays unopened. The failed-login file is development data for kernel rule 124: totals only, no address and no user name. Never training, never a prompt, no copy, no row in the tree.",
    "collections": [
     "none"
    ],
@@ -5074,7 +5074,7 @@
     "https://github.com/hookprobe/hookprobe/blob/main/docs/research/intel-data/HEQK-DATA-GOVERNANCE.md",
     "https://github.com/hookprobe/hookprobe/pull/3053"
    ],
-   "notes": "READ 2026-12-27 by Neuro at the operator's word, without a pre-registration: the READMEs, the review notes, three report files, the failed-login file with one script (totals), column names and the first row of the SSH label file, two rows each of the two failed-login files, addresses hidden. NOT opened: the 17 tables, the web access log, the firewall log. No user name was read: the files used hold addresses, times and counts only. lastb_full.txt and auth.log.snapshot can hold typed user names, so passwords typed by mistake too; neither was opened. Result: doc 120 section 4. The operator's answer on customers' terms (see hookprobe-web-server-logs) was about web requests only. training_use and redistribution are no by policy, not by licence. No legal review. Retention: undecided; the operator decides."
+   "notes": "READ 2026-12-27 by Neuro at the operator's word, without a pre-registration: the READMEs, the review notes, three report files, the failed-login file with one script (totals), column names and the first row of the SSH label file, two rows each of the two failed-login files, addresses hidden. NOT opened: the 17 tables, the web access log, the firewall log. No user name was read: the files used hold addresses, times and counts only. lastb_full.txt and auth.log.snapshot can hold typed user names, so passwords typed by mistake too; neither was opened. Result: doc 120 section 4. The operator's answer on customers' terms (see hookprobe-web-server-logs) was about web requests only. Asked separately on 2026-12-27 \"May we use the new MSSP tables and login records to improve our security rules?\", the operator answered \"Yes, rules only\": rules, never training, totals only. The customers' terms were not read by Neuro or intel-data. training_use and redistribution are no by policy, not by licence. No legal review. DELETE BY 2027-01-31 at the latest: on 2026-12-27 the operator answered \"Yes, by 31 January\" to \"Delete the MSSP data on fortress001 by that plan, everything by 31 January 2027?\". Login records as soon as Neuro has finished with them, the rest after the web rules test. Neuro deletes, after a final yes on the file names."
   },
   {
    "id": "hookprobe-synthetic-soc",
@@ -5164,7 +5164,7 @@
    "sensitivity": "high",
    "access": "eligibility_restricted",
    "collaboration_route": null,
-   "recommended_use": "ON HOLD: not read again until the operator has set the deletion date. After that: development of web rules only, totals only, on the machine that holds the logs. Never training, never a prompt, no copy to intel-data, no address, agent, path or body in the tree. Cannot be a held-out test for web rules v5, v6 or later. Any other use needs this entry changed first.",
+   "recommended_use": "Development of web rules only, totals only, on the machine that holds the logs. Never training, never a prompt, no copy to intel-data, no address, agent, path or body in the tree. Cannot be a held-out test for web rules v5, v6 or later. Any other use needs this entry changed first.",
    "collections": [
     "none"
    ],
@@ -5175,7 +5175,7 @@
    "evidence": [
     "https://github.com/hookprobe/hookprobe/pull/3049"
    ],
-   "notes": "Visitor addresses and request bodies are personal data or may hold it, so sensitivity is high; personal_data says payloads; raw visitor addresses are in the logs too. training_use and redistribution are no by policy, not by licence. The gate answers for the licence only. No legal review. READ 2026-12-27 by Neuro with web rules v5 and v6, without a pre-registration, so both logs are development data. The operator gave Neuro access to the logs in the Neuro session that day. HELD-OUT, planned: the access log of the same server for at least 7 days that start after doc 117 is merged; nobody opens it before the one run of doc 117 section 5. Sealed in advance in sealed.json. Names of attack targets that also occur in the logs (two back-door names, WordPress API paths) are used in the rules and tests; they are attack tools' own strings. Customers: on 2026-12-27 the operator was asked in the Neuro session \"Do your customers' terms allow using their web requests to improve our security rules?\" and answered \"Yes, they do\". Neither Neuro nor intel-data has read the terms. The answer covers improving rules, not training; HEQK-DATA-GOVERNANCE.md section 3 asks for the owner's permission and a legal basis. The operator's alarm folder of the same day also holds five detector output files of this server, for all sites on it; they fall under the same limits. Neuro read all five on 2026-12-27, 17:28 to 17:39 UTC, some more than once; totals and a few firewall rows (time, verdict, method, path; no address) came back into its session on the Mac, not into the repository. No rule, model or document uses them (Neuro's statement). Retention: undecided, who and when; the operator decides."
+   "notes": "Visitor addresses and request bodies are personal data or may hold it, so sensitivity is high; personal_data says payloads; raw visitor addresses are in the logs too. training_use and redistribution are no by policy, not by licence. The gate answers for the licence only. No legal review. READ 2026-12-27 by Neuro with web rules v5 and v6, without a pre-registration, so both logs are development data. The operator gave Neuro access to the logs in the Neuro session that day. HELD-OUT, planned: the access log of the same server for at least 7 days that start after doc 117 is merged; nobody opens it before the one run of doc 117 section 5. Sealed in advance in sealed.json. Names of attack targets that also occur in the logs (two back-door names, WordPress API paths) are used in the rules and tests; they are attack tools' own strings. Customers: on 2026-12-27 the operator was asked in the Neuro session \"Do your customers' terms allow using their web requests to improve our security rules?\" and answered \"Yes, they do\". Neither Neuro nor intel-data has read the terms. The answer covers improving rules, not training; HEQK-DATA-GOVERNANCE.md section 3 asks for the owner's permission and a legal basis. The operator's alarm folder of the same day also holds five detector output files of this server, for all sites on it; they fall under the same limits. Neuro read all five on 2026-12-27, 17:28 to 17:39 UTC, some more than once; totals and a few firewall rows (time, verdict, method, path; no address) came back into its session on the Mac, not into the repository. No rule, model or document uses them (Neuro's statement). DELETE BY 2027-01-31, even without the held-out test, otherwise after it, the five detector output files too: on 2026-12-27 the operator answered \"Yes, by 31 January\" to \"Delete the MSSP data on fortress001 by that plan, everything by 31 January 2027?\". Neuro deletes, after a final yes on the file names."
   },
   {
    "id": "infection-monkey",
