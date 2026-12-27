@@ -4940,14 +4940,14 @@
     "jsonl"
    ],
    "machine_readable": true,
-   "records": "about 647 MB in 1,257 files on 2026-12-25 (reported by Neuro, not checked by intel-data); rolling, at most 7 days by the sensor's own retention",
-   "collection_period": "rolling, last 7 days at most",
+   "records": "1,507 management files on 2026-12-27, of which the 1,107 of 2 and 3 December are empty; 749,370 beacons (counted by Neuro's run). Rolling; the sensor's limit is meant to be 7 days or 500 MB",
+   "collection_period": "beacons counted 2026-12-27: 14 November and 19, 20, 21, 23, 27 December 2026",
    "publication_date": null,
-   "last_update": "2026-12-25",
+   "last_update": "2026-12-27",
    "update_frequency": "continuous while the sensor runs",
    "labels_available": false,
    "label_quality": null,
-   "known_limitations": "One place, one channel, part of the time. Heard networks belong to neighbours and are unlabelled, so a count assumes that none of them is an attack. One sample: not a false-alarm rate.",
+   "known_limitations": "One place, one channel, part of the time. Heard networks belong to neighbours and are unlabelled, so a count assumes that none of them is an attack. One sample: not a false-alarm rate. Days older than the sensor's 7-day limit were still there because it kept converting old captures again (fixed by #2983).",
    "license_id": "hookprobe-hrl-1.0",
    "license_class": "COMMERCIAL",
    "commercial_use": "yes",
@@ -4958,19 +4958,19 @@
    "sensitivity": "high",
    "access": "eligibility_restricted",
    "collaboration_route": null,
-   "recommended_use": "Only doc 109 section 9: ownnet_count.py run once on the Pi, totals only. No event, name, address or hash leaves the Pi, and none goes in the tree, a model or a prompt. Any other use, or a changed script, needs this entry changed first.",
+   "recommended_use": "Nothing further planned. Doc 109 section 9 (ownnet_count.py on the Pi, totals only) ran once on 2026-12-27 and is not repeated. No event, name, address or hash leaves the Pi, and none goes in the tree, a model or a prompt. Any other use, or a changed script, needs this entry changed first.",
    "collections": [
     "evaluation_only"
    ],
    "priority": 2,
    "acquisition": null,
-   "verified_on": "2026-12-25",
+   "verified_on": "2026-12-27",
    "verification_status": "partially_verified",
    "evidence": [
     "https://github.com/hookprobe/hookprobe/pull/2893",
     "https://github.com/hookprobe/hookprobe/blob/main/tools/pi4-wsensor/wsensor_extract.py"
    ],
-   "notes": "The events hold neighbours' network names and access point addresses, and client addresses in other frames: possibly personal data, so sensitivity is high; personal_data says unknown because the field has no value for radio identifiers. training_use and redistribution are no by policy. Checked by intel-data 2026-12-25 by reading the code, not the data: ownnet_count.py (SHA-256 254165f72e650fc621db8ffc14b8e8967a50406dc1653ad5671bc7be9b16878e) opens files read-only, writes nothing, uses beacon lines only, and prints totals and a verdict. The gate answers for the licence only; the limits in recommended_use are what allows the count. No legal review. Not run at registration: the operator's go is needed first. The run is recorded here afterwards as one look."
+   "notes": "The events hold neighbours' network names and access point addresses, and client addresses in other frames: possibly personal data, so sensitivity is high; personal_data says unknown because the field has no value for radio identifiers. training_use and redistribution are no by policy. The gate answers for the licence only; the limits in recommended_use are what allows a count. No legal review. ONE LOOK, 2026-12-27, 11:34:20Z to 11:35:02Z, by Neuro on the Pi (doc 109 section 9.1, https://github.com/hookprobe/hookprobe/pull/2999). Approved by the operator in the Neuro session: \"Yes, all days\", to \"Run the Pi count once on all stored Wi-Fi results back to 14 November, not just the last 7 days?\". Script ownnet_count.py, SHA-256 afbeff975553a2858273d42eb81024b05f7b37c76191f7af0ff48f8e0e126036, changed from the registered 254165f7... to skip files removed while it runs and to print names per day. intel-data read the change and tested it on 200 made-up folders before the run, but updated this entry only after it. Result: no verdict, 7 names where 20 are needed; no name with a second address in 38 name-days, 13 hours with beacons. The zeros are not a pass. Output SHA-256 6db699c0be33a36f1d34f3dd20a1f52101e09dd0e067dd1474d723e9a34b34c2, counts only, compared with the write-up by intel-data; the events themselves were not seen by intel-data. Limit: the bench's own networks may be among the 7."
   },
   {
    "id": "hookprobe-synthetic-soc",
