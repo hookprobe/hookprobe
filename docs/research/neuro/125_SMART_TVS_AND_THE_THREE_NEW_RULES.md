@@ -2,7 +2,7 @@
 # 125: Smart TVs and the three new rules (2026-12-27)
 
 - **Status:** done. On smart TVs of 2026, used by a script in a laboratory:
-  **missing names passes** (0 alerts in 32.9 days on three unseen TVs with plain DNS, §9); **new place and many places fail**, and **no limit on the number of
+  **missing names passes** (0 alerts in 32.9 days on three unseen TVs with plain DNS, §9; it hangs on one file); **new place and many places fail**, and **no limit on the number of
   places tells a TV from a relay** (§7). §1 to §5 were written before any row was read.
 - **Why:** docs 122, 123 and 124 passed on 27 smart-home devices from 2016 and 2017, with no TV among them. TV boxes are what Kimwolf uses. Published
   counts say that a TV passes doc 124's limit of 48 places a day (doc 124 §10).
@@ -161,7 +161,11 @@ One run on 2026-12-27, 20:56:05 to 20:57:53 UTC, with plan and tool at `5e9cd65f
 | TCL (Roku OS) | 316 of 413 | 76,611 | none | 3% | not judged | – |
 | Xumo | 145 of 166 | 92,413 | none | 1% | not judged | – |
 
-**0 alerts in 32.9 device-days, upper end 0.091 (bar 0.14). Limits 20 / 20 / 26, highest reading 3.**
+**0 alerts in 32.9 device-days, upper end 0.091 (bar 0.14). Limits 20 / 20 / 26, highest reading 3.** The recount by the intel-data session gave the same
+figures; the folder has been locked again since 21:02:39 UTC.
+
+- **The pass hangs on one file.** Samsung counts because of only three answers with code 3 among 220,841, and §7 calls two such answers thin evidence. Without it 505 hours remain, 21.0 days, just
+  under the 21.4 needed, and the result would be "not settled".
 
 - **It covers** three TVs, one for each of three systems, that use plain DNS. Nothing is said about homes, or about finding an attack on a TV.
 - **LG shows why different domains are counted,** not failed lookups: 153,858 failures, but at most two domains in a day.
@@ -175,4 +179,4 @@ One run on 2026-12-27, 20:56:05 to 20:57:53 UTC, with plan and tool at `5e9cd65f
 3. **Say when names are not visible.** Three of the five development TVs encrypt their lookups (port 853, §8). There every rule that needs names sees almost nothing. The device's page should say "names not visible for this device"
    and not suggest that all is well.
 4. **A hijacked TV box is still not found by any of the three.** An idea for a next study: a TV mostly receives, while a relay also sends on much of what it receives. Not measured here; these files
-   show normal TVs only, and the six are now read once for missing names and unread for anything else.
+   show normal TVs only, and the six are now read once for missing names and unread for anything else. It also needs a measurement of a real relay, and we have none.
