@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 122: A device sends much to a place it never used. Is that rare enough to report? (2026-12-27)
 
-- **Status:** plan. §1 to §5 were written before any count and changed once, after a first development count and a review by the
-  intel-data session (§7 says what and why). The set-aside part has not been read.
+- **Status:** done, **PASS** on data already used for other questions (§9). No rule exists yet. §1 to §5 were written before any
+  count and changed once, after a first development count and a review by the intel-data session (§7 says what and why).
 - **Why:** gap 7 of doc 119. Rule 118 reports 50 MB in a minute or 100 MB in 15 minutes. In our lab it missed thefts of
   8 and 50 MB. A lower limit for every upload would report cameras and photo backups all day.
 - **Idea:** judge only uploads to a **new** destination. The kernel already remembers which destinations a device used
@@ -127,3 +127,38 @@ Read on 2026-12-27, 19:39 UTC, with the plan and tool at `ab5d768dd` (tool SHA-2
 - Destinations by full name: 277 in all, median 6 per device, most 38. By address: 2,963.
 - **If a destination unused for 30 days is forgotten: 5 alerts, 0.0052 per device-day, and the Canary camera at 2.000** (it has one
   day after learning). The bar per device would then be missed.
+
+## 9. The test: PASS
+
+One try on 2026-12-27, 19:40 UTC, with the numbers committed in `9efbbf5d7` and the tool of §8, unchanged.
+
+| | Result | Bar |
+|---|---|---|
+| Device-days | 1,053 | |
+| Alerts, full name, 1 MB or more | 2 | |
+| Alerts per device-day | **0.0019** | 0.01 |
+| Worst device | **0.083** (Ring door bell) | 0.14 |
+
+- The two alerts: an HP printer (12.8 MB) and the Ring door bell (2.7 MB). We did not look up where they sent it. The door
+  bell also gave an alert in the development part.
+- With only two alerts the true rate is uncertain: up to about 0.006 per device-day (95%, one-sided), still under the bar.
+- Reported beside it: with 30-day forgetting 8 alerts, 0.0076 per device-day, worst device 0.083. Six destinations were first
+  met in the last 24 hours before the cut, none with 1 MB or more. The whole recordings hold 437 destinations by full name and 4,415 by address.
+- **Lab thefts:** the recordings hold 8.3 MB, 52.2 MB and 124.4 MB to one place. All are above 1 MB, so the rule's arithmetic
+  catches them **if the place is new and the device's learning days are over**. The recordings have no days before the theft, so this is not a detection test.
+- The prediction was that `ip` fails at small X (right) and that `name` passes at 5 MB (it did on the development part; only
+  `host` at 1 MB was tried here).
+
+**What this supports:** a report-only rule for single-purpose smart-home devices. **What it does not support:** anything for computers,
+phones or offices, any automatic block, or the word "theft" in the message.
+
+## 10. What a rule would need
+
+1. **A memory by full name.** The kernel's pair memory works by address, and by address the idea fails. The bench feed of the
+   evidence graph (`graphfeed.rs`) remembers which name an answer gave for an address, per device, for 24 hours, but
+   as the registered domain. The rule was tested with the full name.
+2. **A longer memory than the answers.** The names a device has used must be kept for at least 30 days and survive a restart, or
+   the learning time must start again after each restart.
+3. **A byte count per new destination** for its first 24 hours, IPv4 and IPv6.
+4. **Devices that hide their questions** (encrypted DNS, or a fixed address) have no name; for them the count falls back to the /24 or /48.
+5. The operator's yes in the HomePods session.
