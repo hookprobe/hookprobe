@@ -5,7 +5,7 @@
 //!
 //! Build: rustc --edition 2021 -O homestudy.rs
 //! Usage: homestudy check <list> <seconds> -- <capture command>       identity check: numbers on the screen, no file
-//!        homestudy run <list> <counter folder> <new output folder> [--days 14] [--segments N] [--offset <hours from UTC>]
+//!        homestudy run <list> <counter folder> <new output folder> [--days 14] [--segments N] [--offset <hours from UTC>] [--resume] [--swap-is-encrypted] [--patience <seconds>]
 //!                  [--second <program>] [--filter-check <program>] -- <capture command>
 //! The capture command writes a classic pcap (Ethernet) to its output; `{n}` in it becomes the segment number (for tests).
 //! A segment ends at 04:00 local time, or when the capture ends; the next one starts at once.
@@ -16,15 +16,19 @@
 //! hardware address 02:99:ff:00:00:01; outside addresses stay as they are, in memory only.
 //! Files: health.tsv (no alerts in it); closed/counts.tsv; closed/questions.tsv.
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{channel, Receiver};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 type Mac = [u8; 6];
 const TYPES: [&str; 6] = ["phone", "computer", "console", "camera", "tv", "other"];
 const RULES: [&str; 5] = ["117", "118", "slow", "elf_http", "mirai"];
-const TEST: u8 = 250;
+const TEST: u8 = 250; // over IPv4
+const TEST6: u8 = 251; // the rules that also work over IPv6
 const PORTS: [u16; 6] = [22, 445, 3389, 5900, 5985, 5986];
 const HEAD: usize = 134; // enough for the counters that read headers only
 const START: usize = 200; // and for those that read how a payload starts; an HTTP reply goes to dropscan in full
@@ -33,6 +37,28 @@ extern "C" {
     fn setrlimit(what: i32, lim: *const [u64; 2]) -> i32;
     fn umask(m: u32) -> u32;
     fn kill(pid: i32, sig: i32) -> i32;
+}
+
+static STEP: AtomicU64 = AtomicU64::new(0);
+/// Marks a step that must end soon; 0 means waiting for frames, which may take long.
+fn step(on: bool) { static N: AtomicU64 = AtomicU64::new(0); STEP.store(if on { N.fetch_add(1, Relaxed) + 1 } else { 0 }, Relaxed); }
+/// Stops the program aloud when one step takes longer than `secs`: a hung counter must not end the study in silence.
+fn watch(secs: u64) {
+    std::thread::spawn(move || {
+        let (mut was, mut since) = (0, Instant::now());
+        loop {
+            std::thread::sleep(Duration::from_millis(200));
+            let s = STEP.load(Relaxed);
+            if s == 0 || s != was { (was, since) = (s, Instant::now()); } else if since.elapsed().as_secs() >= secs { stop("a counter does not answer") }
+        }
+    });
+}
+/// A crash or swapping would write memory, and so addresses and payload, to disk. This also holds for every program started from here.
+fn safe_host(core_pattern: &str, swaps: &str, encrypted: bool) -> Result<(), &'static str> {
+    // core(5): a limit of 0 does not hold when the kernel hands the dump to a program
+    if core_pattern.trim_start().starts_with('|') { return Err("this host gives crash dumps to a program; set kernel.core_pattern to a plain name first"); }
+    if !encrypted && swaps.lines().skip(1).any(|l| !l.trim().is_empty() && !l.starts_with("/dev/zram")) { return Err("this host swaps to disk; turn swap off, or say --swap-is-encrypted if it is"); }
+    Ok(())
 }
 
 /// Ends the program without naming what it was working on: an address could be in the message.
@@ -97,7 +123,7 @@ struct PerDev { own: u64, routed: u64, wrong: u64, v6: u64, v6_up: u64, syn_out:
 #[derive(Default)]
 struct Filter {
     list: List, near: HashMap<(u8, u128), u32>, name: HashMap<Mac, u32>, far6: HashMap<u128, u32>,
-    seen: u64, kept: u64, wrong: u64, v6_unplaced: u64, v6_unnamed: u64, dev: BTreeMap<u8, PerDev>, pairs: BTreeMap<(u8, u8), u64>,
+    seen: u64, kept: u64, wrong: u64, v6_unplaced: u64, v6_unnamed: u64, v6_foreign: u64, dev: BTreeMap<u8, PerDev>, pairs: BTreeMap<(u8, u8), u64>,
 }
 
 /// What the counters get. `v4`: always IPv4 (IPv6 turned into it with the same length); `far6`: it stands for IPv6 to or from outside.
@@ -159,6 +185,10 @@ impl Filter {
         let syn = proto == 6 && l4.len() >= 14 && l4[13] & 0x12 == 0x02;
         if let End::Dev(n) = src {
             let d = self.dev.entry(n).or_default();
+            if six && p[8] & 0xfe != 0xfc && !(p[8] == 0xfe && p[9] & 0xc0 == 0x80) && p[8..24] != [0; 16] {
+                let a = u128::from_be_bytes(p[8..24].try_into().unwrap());
+                if !self.list.prefix.iter().any(|(q, b)| a >> (128 - b) == *q) { self.v6_foreign += 1; }
+            }
             if six { d.v6 += 1 } else if self.list.dev[&n].2 == sm { d.own += 1 } else { d.routed += 1 }
             if dst == End::Far {
                 if six && p[24] != 0xff { d.v6_up += plen }
@@ -301,9 +331,28 @@ fn live_test(dir: &str, second: &Option<String>) -> (usize, Option<usize>) {
     let (me, him, gw): (Mac, Mac, Mac) = ([2, 0, 0, 0, 0, 9], [2, 0, 0, 0, 0, 8], [2, 0, 0, 0, 0, 1]);
     let mut list = List { router: vec![gw], ..Default::default() };
     list.add(TEST, "other", 0xc0a8_fa09, me).unwrap();
+    let six: Mac = [2, 0, 0, 0, 0, 7];
+    list.add(TEST6, "other", 0xc0a8_fa0a, six).unwrap();
     let mut f = Filter::new(list);
     let mut t = Tools::start(dir, second);
     let (mut now, mut id) = (1_700_000_000.0f64, 0u16);
+    // over IPv6 a sixth neighbour and a Mirai hello, from the second test device; its first five neighbours are seen over IPv4
+    for k in 0..7u8 {
+        now += 0.02;
+        let (v6, hello) = (k > 4, k == 6);
+        let mut p = if hello { gw.to_vec() } else { vec![2, 0, 0, 0, 1, k] };
+        p.extend_from_slice(&six);
+        let pay: &[u8] = if hello { &[0, 0, 0, 1] } else { b"" };
+        if v6 {
+            p.extend_from_slice(&[0x86, 0xdd, 0x60, 0, 0, 0, 0, 20 + pay.len() as u8, 6, 64, 0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]);
+            p.extend_from_slice(&if hello { [0x26, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9] } else { [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9] });
+        } else {
+            p.extend_from_slice(&[8, 0, 0x45, 0, 0, 40, 9, k, 0, 0, 64, 6, 0, 0, 192, 168, 250, 10, 192, 168, 250, 30 + k]);
+        }
+        p.extend_from_slice(&[0xa0, k, if hello { 0 } else { 1 }, if hello { 23 } else { 0xbd }, 0, 0, 0, k, 0, 0, 0, 0, 0x50, if hello { 0x18 } else { 2 }, 1, 0, 0, 0, 0, 0]);
+        p.extend_from_slice(pay);
+        if let Some(o) = f.take(&p) { t.frame((now as u32, (now.fract() * 1e6) as u32), &o, p.len() as u32); }
+    }
     let mut send = |out: bool, near: u32, far: [u8; 4], ports: (u16, u16), flags: u8, len: u16, pay: &[u8]| {
         id += 1;
         now += 0.02;
@@ -327,16 +376,26 @@ fn live_test(dir: &str, second: &Option<String>) -> (usize, Option<usize>) {
     send(true, 0, [203, 0, 113, 6], (43000, 23), 0x18, 0, &[0, 0, 0, 1]);
     for _ in 0..840 { send(true, 0, [203, 0, 113, 7], (44000, 443), 0x10, 60000, b""); }
     let g = t.end();
-    let n = if g.dead.is_empty() { RULES.iter().filter(|r| g.alerts.contains_key(&(**r, TEST))).count() } else { 0 };
-    (n, g.second.map(|s| RULES.iter().filter(|r| s.contains(&(r.to_string(), TEST))).count()))
+    let all = |r: &str, has: &dyn Fn(u8) -> bool| has(TEST) && (!matches!(r, "117" | "mirai") || has(TEST6));
+    let n = if g.dead.is_empty() { RULES.iter().filter(|r| all(r, &|d| g.alerts.contains_key(&(**r, d)))).count() } else { 0 };
+    (n, g.second.map(|s| RULES.iter().filter(|r| all(r, &|d| s.contains(&(r.to_string(), d)))).count()))
 }
 
-struct Capture { child: Child, r: BufReader<std::process::ChildStdout>, err: JoinHandle<Vec<String>>, buf: Vec<u8> }
+struct Capture { child: Child, r: BufReader<std::process::ChildStdout>, err: Receiver<Option<u64>>, buf: Vec<u8> }
 impl Capture {
     fn start(cmd: &[String], seg: u32) -> Capture {
         let c: Vec<String> = cmd.iter().map(|x| x.replace("{n}", &seg.to_string())).collect();
         let mut child = Command::new(&c[0]).args(&c[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap_or_else(|_| stop("the capture does not start"));
-        let err = collect(child.stderr.take().unwrap());
+        let (tx, err) = channel();
+        let e = BufReader::new(child.stderr.take().unwrap());
+        std::thread::spawn(move || {
+            let mut lost = None;
+            for l in e.split(b'\n').map_while(Result::ok) {
+                let l = String::from_utf8_lossy(&l);
+                if l.contains("dropped by") { if let Some(n) = l.split_whitespace().next().and_then(|x| x.parse::<u64>().ok()) { lost = Some(lost.unwrap_or(0) + n); } }
+            }
+            let _ = tx.send(lost);
+        });
         let mut r = BufReader::with_capacity(1 << 22, child.stdout.take().unwrap());
         let mut h = [0u8; 24];
         if r.read_exact(&mut h).is_ok() && (h[..4] != [0xd4, 0xc3, 0xb2, 0xa1] || h[20..22] != [1, 0]) { stop("the capture is not a classic pcap of Ethernet frames") }
@@ -353,12 +412,19 @@ impl Capture {
         Some(((u(0), u(4)), u(12)))
     }
     /// Frames lost, by the capture program's own closing line; None if it gives none.
-    fn end(mut self) -> Option<u64> {
+    /// The second value: it has ended. One that ignores the signal, or may not be signalled, loses its pipe and is then left behind.
+    fn end(mut self) -> (Option<u64>, bool) {
         unsafe { kill(self.child.id() as i32, 2); }
-        let _ = std::io::copy(&mut self.r, &mut std::io::sink());
-        let _ = self.child.wait();
-        let l = self.err.join().unwrap_or_default();
-        l.iter().filter(|x| x.contains("dropped by")).filter_map(|x| x.split_whitespace().next()?.parse::<u64>().ok()).reduce(|a, b| a + b)
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut r = self.r;
+        std::thread::spawn(move || { let mut b = vec![0; 1 << 16]; while Instant::now() < until && r.read(&mut b).is_ok_and(|n| n > 0) {} });
+        while Instant::now() < until + Duration::from_secs(3) {
+            if matches!(self.child.try_wait(), Ok(Some(_))) { return (self.err.recv_timeout(Duration::from_secs(3)).unwrap_or(None), true); }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        std::thread::sleep(Duration::from_millis(500));
+        (None, matches!(self.child.try_wait(), Ok(Some(_))))
     }
 }
 
@@ -373,7 +439,7 @@ fn check(list: List, secs: f64, cmd: &[String]) {
         f.take(&b);
         c.buf = b;
     }
-    let lost = c.end();
+    let (lost, _) = c.end();
     println!("frames {} kept {} dropped {} lost {}", f.seen, f.kept, f.seen - f.kept, lost.map_or("unknown".into(), |n| n.to_string()));
     for (n, (kind, ..)) in &f.list.dev {
         let d = f.dev.get(n).cloned().unwrap_or_default();
@@ -388,23 +454,48 @@ fn main() {
     std::panic::set_hook(Box::new(|i| eprintln!("STOP, a fault in the runner at line {}", i.location().map_or(0, |l| l.line()))));
     unsafe { umask(0o077); if setrlimit(4, &[0, 0]) != 0 { stop("core dumps cannot be turned off") } }
     let a: Vec<String> = std::env::args().skip(1).collect();
+    let host = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    if host("/proc/sys/kernel/core_pattern").is_empty() || host("/proc/swaps").is_empty() { stop("/proc cannot be read, so the host cannot be checked") }
+    if let Err(e) = safe_host(&host("/proc/sys/kernel/core_pattern"), &host("/proc/swaps"), a.iter().any(|x| x == "--swap-is-encrypted")) { stop(e) }
     let cut = a.iter().position(|x| x == "--").unwrap_or_else(|| stop("no capture command"));
     let (a, cmd) = (&a[..cut], &a[cut + 1..]);
     if cmd.is_empty() { stop("no capture command") }
-    if a.len() == 3 && a[0] == "check" { return check(List::read(&a[1]), a[2].parse().unwrap_or_else(|_| stop("seconds?")), cmd); }
+    if (a.len() == 3 || a.len() == 4 && a[3] == "--swap-is-encrypted") && a[0] == "check" { return check(List::read(&a[1]), a[2].parse().unwrap_or_else(|_| stop("seconds?")), cmd); }
     if a.len() < 4 || a[0] != "run" { stop("see the usage at the top of the source") }
     let opt = |n: &str| a.iter().position(|x| x == n).and_then(|i| a.get(i + 1).cloned());
     let num = |n: &str, d: f64| opt(n).map_or(d, |v| v.parse().unwrap_or_else(|_| stop("a number is wrong")));
-    let (days, segments, offset) = (num("--days", 14.0) as i64, num("--segments", 1e9) as u32, num("--offset", 0.0));
+    let (mut days, segments, mut offset) = (num("--days", 14.0) as i64, num("--segments", 1e9) as u32, num("--offset", 0.0));
+    let resume = a.iter().any(|x| x == "--resume");
+    if !(1..=14).contains(&days) || offset.abs() > 14.0 { stop("at most 14 days, and a real time zone") }
+    watch(num("--patience", 120.0) as u64);
     let (second, fcheck) = (opt("--second"), opt("--filter-check"));
     let (dir, out) = (&a[2], &a[3]);
     let list = List::read(&a[1]);
-    if std::fs::create_dir(out).is_err() || std::fs::create_dir(format!("{out}/closed")).is_err() { stop("the output folder must be new") }
-    let file = |n: &str| std::fs::File::create(format!("{out}/{n}")).unwrap_or_else(|_| stop("a file cannot be written"));
+    if resume { if !std::path::Path::new(&format!("{out}/closed")).is_dir() { stop("there is nothing to resume") } }
+    else if std::fs::create_dir(out).is_err() || std::fs::create_dir(format!("{out}/closed")).is_err() { stop("the output folder must be new, or say --resume") }
+    let file = |n: &str| std::fs::OpenOptions::new().append(true).create(true).open(format!("{out}/{n}")).unwrap_or_else(|_| stop("a file cannot be written"));
     let (mut health, mut counts, mut asks) = (file("health.tsv"), file("closed/counts.tsv"), file("closed/questions.tsv"));
-    let local_day = |t: f64| ((t + offset * 3600.0 - 4.0 * 3600.0) / 86400.0).floor() as i64;
     let (mut first, mut slots, mut empty): (Option<i64>, HashSet<(u8, u64)>, u32) = (None, HashSet::new(), 0);
-    for seg in 1..=segments {
+    // what a resumed run must know: the first day, the days agreed, the time zone, and which device numbers there were
+    let (mut from, mut asked) = (1, HashSet::<String>::new());
+    if resume {
+        let t = host(&format!("{out}/start.tsv"));
+        let c: Vec<&str> = t.lines().next().unwrap_or("").split('\t').collect();
+        if let [a, b, z] = c[..] {
+            let (Ok(a), Ok(b), Ok(z)) = (a.parse(), b.parse(), z.parse()) else { stop("the start file is damaged") };
+            (first, days, offset) = (Some(a), b, z);
+            let had: Vec<&str> = t.lines().skip(1).collect();
+            if list.dev.iter().any(|(n, d)| !had.contains(&format!("{n}\t{}", d.0).as_str())) { stop("the list has a new device; devices may only be taken out") }
+        } else if !t.is_empty() { stop("the start file is damaged") }
+        from = 1 + host(&format!("{out}/health.tsv")).lines().filter_map(|l| l.split('\t').find_map(|x| x.strip_prefix("segment=")?.parse::<u32>().ok())).max().unwrap_or(0);
+        asked = host(&format!("{out}/closed/questions.tsv")).lines().filter_map(|l| Some(l.split("\tfirst=").next()?.to_string())).collect();
+    }
+    let local_day = |t: f64| ((t + offset * 3600.0 - 4.0 * 3600.0) / 86400.0).floor() as i64;
+    let w = |f: &mut std::fs::File, l: String| if writeln!(f, "{l}").is_err() { stop("a file cannot be written") };
+    let mut skip = None; // the first 10 minutes after a resume may have been counted before it
+    for seg in from..from.saturating_add(segments) {
+        step(true);
         let (test, test2) = live_test(dir, &second);
         let mut f = Filter::new(list.clone());
         let mut tools = Tools::start(dir, &second);
@@ -413,38 +504,57 @@ fn main() {
         let (mut day, mut t0, mut t1) = (None, 0.0, 0.0);
         let mut new: BTreeMap<u8, u32> = BTreeMap::new();
         let mut last = false;
-        while let Some((ts, full)) = c.next() {
+        loop {
+            step(false);
+            let Some((ts, full)) = c.next() else { break };
+            step(true);
             let t = ts.0 as f64 + ts.1 as f64 / 1e6;
             let d = local_day(t);
-            if day.is_none() { (day, t0) = (Some(d), t); }
-            if Some(d) > day { last = d - first.unwrap_or(day.unwrap()) >= days; break; }
+            // nothing is counted past the days that were agreed, however the segments fall
+            if first.is_some_and(|f| d - f >= days) { last = true; break; }
+            if first.is_some_and(|f| d < f) { stop("the clock is before the first day") }
+            if day.is_none() {
+                (day, t0) = (Some(d), t);
+                if first.is_none() {
+                    first = Some(d);
+                    let mut s = file("start.tsv");
+                    w(&mut s, format!("{d}\t{days}\t{offset}"));
+                    for (n, x) in &list.dev { w(&mut s, format!("{n}\t{}", x.0)); }
+                }
+                if resume && skip.is_none() { skip = Some((t / 600.0) as u64); }
+                w(&mut health, format!("B\tday={}\tsegment={seg}", d - first.unwrap() + 1)); // without its H row this segment was lost
+            }
+            if Some(d) != day { break; }
             t1 = t;
             let b = std::mem::take(&mut c.buf);
             if let Some(x) = &mut fc { x.frame(ts, &b, usize::MAX, full); }
             if let Some(o) = f.take(&b) {
-                if let End::Dev(n) = o.src { if slots.insert((n, (t / 600.0) as u64)) { *new.entry(n).or_default() += 1; } }
+                if let End::Dev(n) = o.src { if skip != Some((t / 600.0) as u64) && slots.insert((n, (t / 600.0) as u64)) { *new.entry(n).or_default() += 1; } }
                 tools.frame(ts, &o, full);
             }
             c.buf = b;
         }
-        let lost = c.end();
+        step(true);
+        let (lost, ended) = c.end();
+        step(true);
         let g = tools.end();
+        step(true);
         let filter = fc.map(|x| { let (_, ok, l) = x.end(); let want = [format!("KEPT\t{}", f.kept), format!("DROPPED\t{}", f.seen - f.kept)]; ok && l == want });
-        let Some(day) = day else { empty += 1; if empty >= 5 { stop("the capture gave nothing five times") } if seg < segments { std::thread::sleep(std::time::Duration::from_secs(1)); } continue };
+        let Some(day) = day else { if last { break; } empty += 1; if empty >= 5 { stop("the capture gave nothing five times") } if seg < segments { std::thread::sleep(std::time::Duration::from_secs(1)); } continue };
         empty = 0;
         let n = day - *first.get_or_insert(day) + 1;
         let yes = |b: Option<bool>| b.map_or("-", |b| if b { "yes" } else { "NO" });
-        let w = |f: &mut std::fs::File, l: String| if writeln!(f, "{l}").is_err() { stop("a file cannot be written") };
         w(&mut health, format!("H\tday={n}\tsegment={seg}\thours={:.2}\ttest={test}/5\ttest_second={}\tfilter_agrees={}\tframes={}\tkept={}\tdropped={}\twrong_address={}\tlost={}\tdead={}",
             (t1 - t0) / 3600.0, test2.map_or("-".into(), |x| format!("{x}/5")), yes(filter), f.seen, f.kept, f.seen - f.kept, f.wrong, lost.map_or("unknown".into(), |x| x.to_string()), g.dead.join(",")));
         for (d, (kind, ..)) in &list.dev {
             let (p, t) = (f.dev.get(d).cloned().unwrap_or_default(), g.top.get(d).copied().unwrap_or_default());
             w(&mut counts, format!("C\t{n}\t{seg}\t{d}\t{kind}\tslots={}\tm60={}\tm900={}\tpeers={}\tadmin={}\tslow={}\tsyn_out={}\tv6_up={}\tv6={}", new.get(d).unwrap_or(&0), t[0], t[1], t[2], t[3], t[4], p.syn_out, p.v6_up, if p.own > 0 { "placed" } else { "not_measured" }));
         }
-        w(&mut counts, format!("T\t{n}\t{seg}\thttp_responses={}\telf_lan={}\tv6_unplaced={}\tv6_unnamed={}", g.http, g.elf_lan, f.v6_unplaced, f.v6_unnamed));
+        w(&mut counts, format!("T\t{n}\t{seg}\thttp_responses={}\telf_lan={}\tv6_unplaced={}\tv6_unnamed={}\tv6_foreign={}", g.http, g.elf_lan, f.v6_unplaced, f.v6_unnamed, f.v6_foreign));
         for ((rule, d), v) in &g.alerts {
             if !list.dev.contains_key(d) { continue; }
             w(&mut counts, format!("A\t{n}\t{seg}\t{rule}\t{d}\t{}", v.len()));
+            if !asked.insert(format!("Q\tday={n}\trule={rule}\tdevice={d}")) { continue; } // one question for one alert of the day
             let t = g.top.get(d).copied().unwrap_or_default();
             let x = v.iter().map(|x| x.0).fold(f64::MAX, f64::min);
             let s = ((x + offset * 3600.0).rem_euclid(86400.0) / 600.0) as u32;
@@ -456,5 +566,6 @@ fn main() {
             for r in RULES { w(&mut counts, format!("X\t{n}\t{seg}\t{r}\tdiffer={}", mine.symmetric_difference(s).filter(|x| x.0 == r).count())); }
         }
         if last { break; }
+        if !ended { stop("the capture does not end; the day so far is written, use --resume when it is gone") }
     }
 }

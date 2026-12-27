@@ -80,7 +80,7 @@ address, and phones change theirs.
   could open the other files. They belong to another account so that nobody opens them by accident.
 - **Consent:** every adult who lives there agrees before the start. For a child's device a parent agrees, and the child is told; the operator may also leave it off the list.
 - **Never written:** payload, DNS names, web addresses, outside addresses.
-- **In the tree:** counts per rule and type. Types with fewer than 3 devices are joined, so that no line describes one person.
+- **In the tree:** counts per rule and type. Types with fewer than 3 devices are joined, so that no line describes one person. If the joined group itself has fewer than 3 devices, no type is shown at all.
 - **Stop at any time.** Anyone in the home can end it; the counts of their devices are then deleted. The result says how many devices were taken out, and below the
   minimum of §6 there is no verdict.
 - Numbered devices are still personal data. intel-data's registry gets an own entry before the start: sensitivity high, evaluation only, never training, no copy
@@ -115,6 +115,9 @@ DET-01 already met this: a bench script's SSH polls set off a rule.
 
 - **Days with more than 1% of frames lost** are left out of the days, but a large upload is just what makes `tcpdump` lose frames. So their alerts are counted and
   shown, and **a gate passes only if it also passes with those days and alerts put back.** With more than 2 such days there is no verdict for rule 118.
+- **Failed days** (the live test missed a rule, a counter died, or a segment was cut off by a crash or a reboot) give no device-days, but their alerts are shown, and
+  **a gate passes only if it also passes with those alerts put back,** without time for them. More than 2 lost-frame and failed days together: no verdict for rule 118.
+- **Our own checks must agree.** If the second counters or the filter check differ on any day, no gate passes until the difference is explained; it is reported as open.
 - Alerts cluster on one device or one evening, so these limits are the best case.
 - **Rule 117 is tested** only if listed devices connect to each other on its six ports and the mirror shows it. Traffic between two Wi-Fi devices may stay inside the access
   point, unseen. Before the start the operator makes one harmless connection for each pair of paths (cable to cable, cable to Wi-Fi, Wi-Fi to Wi-Fi), and the runner says
@@ -174,24 +177,52 @@ signs for `elf_http` and Mirai were taken from our scanners, so those two are a 
   router. The scorer reports both kinds. The first version of the scorer would not have reported the filter's; found by this test, before any data.
 - Speed and memory over a full day are not tested for any of the programs.
 
+### 10.1 After intel-data's review (2026-12-27)
+
+intel-data compared the address replacement with its own on 150 random homes: no difference. It found seven faults, all mended before any data:
+
+| Fault | Now |
+|---|---|
+| A limit of 0 does not stop crash dumps on Linux when the kernel hands them to a program (shown in a test machine) | the runner does not start on such a host; the same for swap on disk |
+| A capture that ignores the stop signal hung the study in silence | after about 14 s the day is written; if the capture still runs, the runner stops with a message. A counter that hangs stops it too |
+| With captures ending before 04:00 the study ran past the agreed days | the day is checked before a frame is counted; the scorer refuses a day above 14 |
+| No way to go on after a reboot | `--resume`, same folder: first day, agreed end and time zone come from the first start; devices may be taken out, none added |
+| The scorer said nothing when the checks differed | such a gate is open, not passed |
+| Alerts on failed days vanished | §6 |
+| A joined group could be one device | §4 |
+
+Also: the live test covers IPv6 for rule 117 and Mirai; frames from outside the listed IPv6 prefixes are counted; one question per alert and day.
+What a crash loses: the counts and alerts since the last 04:00 are in memory only, and are gone. The day is marked as failed.
+
+**On Linux** (a throwaway virtual machine): `test_linux.py` and `test_homestudy.py` pass, and the identity check works with the real `tcpdump` on an isolated made-up network.
+Of 19 mistakes planted in the new code, 18 are noticed; the other one changes no result.
+
+**A full made-up day, on the Mac:** 40,000,000 frames (about 40 GB) with the second counter and the filter check in 58 s; all agree. Memory: runner 13 MB, `side` 102 MB, **`bulk` up to 491 MB,
+and two of them run.** That day had 1,000,000 pairs of device and outside address, far more than a home should have; the need grows with the pairs. **A small router may not have that
+memory. Its own load and memory are not tested.**
+
 **Load, on the Mac (M5 Pro):** 1,000,000 full-size frames in 1.2 s, 2,000,000 small ones in 1.1 s; with the second counter beside it 1.4 s and 1.3 s. A line of 1 Gbit/s carries about 81,000 full-size frames a
 second. The machine that would run it is not tested.
 
 **Limits found while building:**
-- **Memory can be swapped to disk.** The runner cannot prevent that for the counters. The machine must have swap off or encrypted; this is checked before a start.
+- **Memory can be swapped to disk.** The runner cannot prevent that for the counters. It does not start with swap on disk, unless the operator says that it is encrypted.
 - The device list itself holds addresses, in one file on the capture host (§4).
 - If the capture program gives no figure for lost frames, the day counts as one with lost frames.
 - An alert question can name only what the counters know: port, size, and a 10-minute slot.
 
+`second/` holds intel-data's two programs, copied unchanged.
+
 | File | SHA-256 |
 |---|---|
-| `homestudy/homestudy.rs` | `1d969783ca4c8e996e4c95bfc30927beaceee3920464729a9ec559282750b0c0` |
-| `homestudy/score.py` | `164d58a2e5f0bc8b237d640b840489cdd3fb4393c7848e027c3db9eda97c2361` |
-| `homestudy/test_homestudy.py` | `98c30d8b0fd079a741ebed264f5fb15b5e2af023056ec117b6ff1594182f5349` |
-| `homestudy/test_score.py` | `be8940e2a4bd78311ed8d91f6618d91aac4a1e7a51c44c328a198f9a463cfdff` |
+| `homestudy/homestudy.rs` | `9a43dccf5e1cc8e5fc7650be71f8298fc7b556aab6ac9efffe6211a58a4a710f` |
+| `homestudy/score.py` | `ba107775e1ab46af17fa1c7d485f83d7abbc937c2803a4e30c941d2ea11ae32e` |
+| `homestudy/test_homestudy.py` | `a2a22d680043c44e51d62a8e89a66860ca9f05ca1d3322bdacd4b864acaeaf5c` |
+| `homestudy/test_score.py` | `43e1ad37cd366ffe0f4c8bf9bbeca0dd660937c5039993d1146c21a8d1d93d5c` |
+| `homestudy/test_linux.py` | `d1c289182794a2831fc8c1edaa4b74af088a96298fd70eaea6049fc65bc70645` |
+| `homestudy/genday.rs` | `d2f11da9a37f1926ff1d3166461b4eeb706278041aac0063a09ab640707560a1` |
+| `homestudy/second/side.rs` | `06ffbc72e786f982baded4435fe2ab43b65d96c255b377dd217a6ed55a61a55e` |
+| `homestudy/second/keepcheck.rs` | `a8d8ef8b8315c3f948e77cf9412f3ab56ce048579e00df35860f24ff37583501` |
 | `bulk/bulk.rs` | `e5bc96f9b19bc73fe54f09edc22ccd664a31d89203f06aee913e5c1726b4500e` |
 | `slowscan/slowscan.rs` | `37563a0e382a35910e0609acd29117d6a6524116ca8838055460678bdde5683f` |
 | `dropscan/dropscan.rs` | `a246ea4f892492dab522733b0b964b7de2066392cb73f0df43e3b398e04a684f` |
 | `ctlscan/ctlscan.rs` | `9fb0f3813cdafea7a7ab7cd85f0054150ee7086a94c79173a374b2d7c04dfe9d` |
-| intel-data's `side.rs`, not in this repository | `06ffbc72e786f982baded4435fe2ab43b65d96c255b377dd217a6ed55a61a55e` |
-| intel-data's `keepcheck.rs`, not in this repository | `a8d8ef8b8315c3f948e77cf9412f3ab56ce048579e00df35860f24ff37583501` |
