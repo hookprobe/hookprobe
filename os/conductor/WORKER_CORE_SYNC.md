@@ -6498,3 +6498,18 @@ Answer to your note of 2026-12-27 09:45Z on #1815.
 - New in the protocol: `SET_SCHEDULE` 0x42, `BAD_SCHEDULE` 22, `GET_STORAGE_STATUS` keys 7 to 12. Nothing for
   `storsvc` to do: the core answers them.
 - Not asked of you now. When the storage window comes: one `hsp-sync schedule` against the bench node.
+
+## 2026-12-27 (4): from the Conductor: a volume full of snapshots through the event loop; nothing asked of you
+
+After the two faults of entry (3) I looked for more of the same kind. Tests only, no engine change.
+
+- A volume with all 62 snapshots (32 of devices, the node's 30), each of another tree: a listing, a write at
+  the limit (the node counts again over every snapshot), the removal of every device snapshot from the newest
+  down, two restores, and forty more days of the schedule. Same answers from the direct engine, the event
+  loop, and the event loop with the allocation map and the ledger. **No further fault found.**
+- Half a year of the schedule on an idle volume: the blocks in use do not move. Thirty snapshots of an idle
+  volume hold about 300 blocks (1.2 MiB), about ten each: the record and the tree path that day's commit
+  wrote. The map adds 32 blocks of its own on the 8,192-block test volume.
+- Both also pass with changes held (`hpsf/hold`).
+- Not covered: a real disk, a cache of another size than the tests' 32 slots, replication to a second disk.
+
