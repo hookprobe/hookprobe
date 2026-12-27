@@ -7,7 +7,7 @@ Runs ON the sensor, so that no event leaves it. The output holds no name, no add
 are held in memory while it runs. Opens files read-only and writes nothing.
 
 Usage: nice -n 19 python3 -I ownnet_count.py /var/lib/pi4-wsensor/events     (or --selftest)"""
-import collections, glob, json, os, sys, tempfile
+import collections, glob, json, os, sys, tempfile, time
 
 MIN_BEACONS = 10   # an address with fewer beacons of a name in a day is left out (damaged frames)
 MIN_NAMES = 20     # fewer names than this: no verdict
@@ -38,8 +38,13 @@ def count(folder):
     seen = collections.defaultdict(collections.Counter)  # (day, name, address) -> Counter(span)
     hours, n = set(), collections.Counter()
     for path in sorted(glob.glob(os.path.join(folder, "mgmt_*.jsonl"))):
+        try:
+            f = open(path, "rb")
+        except FileNotFoundError:   # the sensor's size limit removed it after the list was made
+            n["files_gone"] += 1
+            continue
         n["files"] += 1
-        with open(path, "rb") as f:
+        with f:
             for line in f:
                 if b'"beacon"' not in line:
                     continue
@@ -79,8 +84,10 @@ def count(folder):
     share = len(r2) / len(names) if names else None
     verdict = "TOO FEW NAMES" if len(names) < MIN_NAMES else "R2 USABLE" if share <= MAX_R2_SHARE else "R2 NOT USABLE AS IS"
     return {
-        **{k: n[k] for k in ("files", "beacons", "hidden_beacons", "unreadable_lines")},
+        **{k: n[k] for k in ("files", "files_gone", "beacons", "hidden_beacons", "unreadable_lines")},
         "hours_with_beacons": len(hours), "days": len({d for d, _ in by_name}),
+        "names_by_day": {time.strftime("%Y-%m-%d", time.gmtime(d * 86400)): sum(x == d for x, _ in by_name)
+                         for d in sorted({d for d, _ in by_name})},
         "left_out_under_min": len(seen) - len(kept),
         "names": len(names), "name_days": len(by_name),
         "names_with_second_address": len(r3), "of_these_one_unit": len(box), "name_days_with_second_address": days_r3,
@@ -106,11 +113,12 @@ def selftest():
     with tempfile.TemporaryDirectory() as d:
         open(d + "/mgmt_1.jsonl", "w").write("\n".join(rows))
         open(d + "/data_1.jsonl", "w").write("\n".join(ev("never", a, "OPEN")))
+        os.symlink(d + "/removed", d + "/mgmt_0.jsonl")   # listed, but gone when it is opened
         r = count(d)
         for i in range(2, 5):
             open(d + "/mgmt_%d.jsonl" % i, "w").write("\n".join(x for j in range(20) for x in ev("m%d-%d" % (i, j), a, "WPA3-SAE")))
         r2 = count(d)
-    want = {"files": 1, "names": 26, "names_with_second_address": 4, "of_these_one_unit": 1, "names_with_weaker_second": 2,
+    want = {"files": 1, "files_gone": 1, "names_by_day": {"1970-01-01": 26, "1970-01-02": 1}, "names": 26, "names_with_second_address": 4, "of_these_one_unit": 1, "names_with_weaker_second": 2,
             "hidden_beacons": 10, "unreadable_lines": 2, "left_out_under_min": 1, "days": 2, "verdict": "R2 NOT USABLE AS IS"}
     bad = {k: (r[k], v) for k, v in want.items() if r[k] != v}
     text = json.dumps([r, r2])
