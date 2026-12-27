@@ -18,8 +18,10 @@ th, td { text-align: left; vertical-align: top; padding: var(--hp-space-8) var(-
 .alt { background: var(--hp-color-surface-raised); border-block: 1px solid var(--hp-color-border-subtle); }
 .lead, .quiet { color: var(--hp-color-text-secondary); }
 .strong { color: var(--hp-color-text-strong); }
-.eyebrow { color: var(--hp-color-text-link); }
-.rule { height: 2px; border: 0; margin: 0; background: var(--hp-gradient-signature); }
+.eyebrow { color: var(--hp-color-text-muted); }
+a { color: var(--hp-color-text-link); text-decoration: underline; }
+a:hover { color: var(--hp-color-text-link-hover); text-decoration-thickness: var(--hp-border-width-strong); }
+.rule { height: 2px; border: 0; margin: 0; background: var(--hp-color-brand-primary); }
 .btn { display: inline-flex; align-items: center; justify-content: center; border-width: 0; text-decoration: none; cursor: pointer; }
 .hp-button-secondary.btn { border-width: 1px; }
 .badge { display: inline-flex; align-items: center; gap: var(--hp-space-4); }

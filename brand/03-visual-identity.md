@@ -30,115 +30,119 @@ directly: about two thirds of its artwork falls outside its frame, and it is whi
 
 ![Both themes](dist/themes.svg)
 
-### Signals
+### Brand palette
 
-<!-- BEGIN GENERATED:signal -->
-| Signal | HEX | RGB | HSL | CMYK (unproofed) | On HookProbe Black | On white | Text on it | Meaning and rule |
-|---|---|---|---|---|---|---|---|---|
-| **cyan** | `#00B4FF` | 0 180 255 | 198 100% 50% | 100 29 0 0 | 8.43:1 | 2.34:1 | ink (8.43:1) | HookProbe Cyan. The brand colour: primary actions, links, focus, information. Carries ink text, never white (white is 2.34:1). |
-| **cyan-bright** | `#5CC3FF` | 92 195 255 | 202 100% 68% | 64 24 0 0 | 10.06:1 | 1.96:1 | ink (10.06:1) | Hover state of HookProbe Cyan on dark surfaces. |
-| **green** | `#00FF9D` | 0 255 157 | 157 100% 50% | 100 0 38 0 | 14.85:1 | 1.32:1 | ink (14.85:1) | Healthy, protected. Second stop of the signature gradient. Dark surfaces only. |
-| **violet** | `#A855F7` | 168 85 247 | 271 91% 65% | 32 66 0 3 | 4.99:1 | 3.95:1 | ink (4.99:1) | AI: anything a model produced or proposed. |
-| **amber** | `#FFAA00` | 255 170 0 | 40 100% 50% | 0 33 100 0 | 10.34:1 | 1.90:1 | ink (10.34:1) | Needs attention; medium severity. |
-| **orange** | `#EE6E3F` | 238 110 63 | 16 84% 59% | 0 54 74 7 | 6.52:1 | 3.02:1 | ink (6.52:1) | High severity. Re-stepped from #FF6B00 so it separates from critical and from amber. |
-| **red** | `#D4003A` | 212 0 58 | 344 100% 42% | 0 100 73 17 | 3.63:1 | 5.43:1 | white (5.43:1) | Critical; destructive actions. Re-stepped from #FF6B6B, which was 7.7 dE from the old orange. Carries white text. |
-<!-- END GENERATED:signal -->
+These five are the brand base, fixed by the operator. Use each one exactly, never a lighter or darker version; greys are the only additions.
+
+<!-- BEGIN GENERATED:brand-palette -->
+| Name | HEX | RGB | CMYK (unproofed) | On Jet Black | On white | Use |
+|---|---|---|---|---|---|---|
+| **Jet Black** | `#1B2B36` | 27 43 54 | 50 20 0 79 | 1.00:1 | 14.52:1 | The brand block; text and the main action on light. |
+| **Emerald Depths** | `#04624E` | 4 98 78 | 96 0 20 62 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light. Never a status fill beside Raspberry. |
+| **Emerald** | `#7EBC89` | 126 188 137 | 33 0 27 26 | 6.53:1 | 2.22:1 | Healthy, and nothing else. |
+| **Sunlit Clay** | `#EEB868` | 238 184 104 | 0 23 56 7 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention. Never text on light. |
+| **Raspberry** | `#D33F49` | 211 63 73 | 0 70 65 17 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
+<!-- END GENERATED:brand-palette -->
 
 ### Roles
 
 <!-- BEGIN GENERATED:semantic -->
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| `--hp-color-surface-sunken` | ink 99 `#050508` | ink 2 `#F7F8FA` | Wells, code blocks, the area behind the canvas. |
-| `--hp-color-surface-canvas` | ink 98 `#0A0A0F` | white `#FFFFFF` | The page. |
-| `--hp-color-surface-raised` | ink 96 `#12121A` | white `#FFFFFF` | Cards, panels, table bodies. |
-| `--hp-color-surface-overlay` | ink 95 `#16161F` | white `#FFFFFF` | Menus, popovers, dialogs, toasts. |
-| `--hp-color-surface-inverse` | ink 5 `#EBEEF1` | ink 98 `#0A0A0F` | Tooltips and inverted chips. |
-| `--hp-color-surface-scrim` | ink 99 at 72% `rgb(5 5 8 / 0.72)` | ink 98 at 48% `rgb(10 10 15 / 0.48)` | Backdrop behind a dialog. |
-| `--hp-color-surface-glass` | ink 98 at 70% `rgb(10 10 15 / 0.7)` | white at 80% `rgb(255 255 255 / 0.8)` | Translucent sticky bars. Pair with a 12px backdrop blur. |
-| `--hp-color-state-hover` | white at 6% `rgb(255 255 255 / 0.06)` | ink 98 at 5% `rgb(10 10 15 / 0.05)` | Pointer over an interactive surface. |
-| `--hp-color-state-pressed` | white at 10% `rgb(255 255 255 / 0.1)` | ink 98 at 9% `rgb(10 10 15 / 0.09)` | Interactive surface while pressed. |
-| `--hp-color-state-selected` | signal cyan at 14% `rgb(0 180 255 / 0.14)` | cyan 50 at 10% `rgb(0 125 179 / 0.1)` | Selected row, active navigation item. |
-| `--hp-color-text-strong` | white `#FFFFFF` | ink 98 `#0A0A0F` | Marketing headlines and KPI values. |
-| `--hp-color-text-primary` | ink 10 `#DCDDE2` | ink 98 `#0A0A0F` | Default body text and titles. |
-| `--hp-color-text-secondary` | ink 30 `#A3A3B0` | ink 70 `#4C4C5B` | Supporting text, table metadata. |
-| `--hp-color-text-muted` | ink 40 `#888B9B` | ink 60 `#615F70` | Labels, captions, placeholders. Still passes 4.5:1. |
-| `--hp-color-text-disabled` | ink 60 `#615F70` | ink 40 `#888B9B` | Disabled text only. Exempt from contrast; never use it for content. |
-| `--hp-color-text-inverse` | ink 98 `#0A0A0F` | white `#FFFFFF` | Text on the inverse surface. |
-| `--hp-color-text-link` | signal cyan `#00B4FF` | cyan 60 `#096794` | Links. Underlined in running text. |
-| `--hp-color-text-link-hover` | signal cyan-bright `#5CC3FF` | cyan 70 `#115276` | Link under the pointer. |
-| `--hp-color-border-subtle` | white at 7% `rgb(255 255 255 / 0.07)` | ink 98 at 8% `rgb(10 10 15 / 0.08)` | Hairline between rows and around quiet cards. |
-| `--hp-color-border-default` | white at 12% `rgb(255 255 255 / 0.12)` | ink 98 at 14% `rgb(10 10 15 / 0.14)` | Card and panel outlines, dividers. |
-| `--hp-color-border-control` | ink 50 `#757483` | ink 50 `#757483` | Boundary of inputs, checkboxes and other controls. Passes 3:1. |
-| `--hp-color-border-strong` | ink 40 `#888B9B` | ink 60 `#615F70` | Emphasised outline, table header rule. |
-| `--hp-color-border-focus` | signal cyan `#00B4FF` | cyan 50 `#007DB3` | Focus ring: 2px, offset 2px, on every interactive element. |
-| `--hp-color-border-accent` | signal cyan at 18% `rgb(0 180 255 / 0.18)` | cyan 50 at 30% `rgb(0 125 179 / 0.3)` | Tinted outline of a highlighted card. |
-| `--hp-color-brand-primary` | signal cyan `#00B4FF` | cyan 50 `#007DB3` | The one primary action per view; active indicators. |
-| `--hp-color-brand-primary-hover` | signal cyan-bright `#5CC3FF` | cyan 60 `#096794` | Primary action under the pointer. |
-| `--hp-color-brand-primary-pressed` | cyan 40 `#0095D1` | cyan 70 `#115276` | Primary action while pressed. |
-| `--hp-color-brand-on-primary` | ink 98 `#0A0A0F` | white `#FFFFFF` | Text and icons on the primary fill. |
-| `--hp-color-brand-accent` | signal green `#00FF9D` | green 50 `#018750` | Second stop of the signature gradient. Rare on its own. |
-| `--hp-color-brand-on-accent` | ink 98 `#0A0A0F` | white `#FFFFFF` | Text on the accent fill. |
-| `--hp-color-status-ok` | signal green `#00FF9D` | green 40 `#02A063` | Healthy, protected, passed. |
-| `--hp-color-status-ok-fg` | signal green `#00FF9D` | green 60 `#096F45` | Text and icons for ok. Passes 4.5:1 on every surface and on ok-subtle. |
-| `--hp-color-status-ok-subtle` | green 90 `#11291A` | green 5 `#E1F2E5` | Tinted background for a ok banner or chip. |
-| `--hp-color-status-ok-border` | green 70 `#0E5934` | green 20 `#56D691` | Outline of a ok banner or chip. |
-| `--hp-color-status-on-ok` | ink 98 `#0A0A0F` | ink 98 `#0A0A0F` | Text on the ok fill. |
-| `--hp-color-status-info` | signal cyan `#00B4FF` | cyan 70 `#115276` | Neutral information. |
-| `--hp-color-status-info-fg` | signal cyan `#00B4FF` | cyan 60 `#096794` | Text and icons for info. Passes 4.5:1 on every surface and on info-subtle. |
-| `--hp-color-status-info-subtle` | cyan 90 `#132635` | cyan 5 `#EAEEF4` | Tinted background for a info banner or chip. |
-| `--hp-color-status-info-border` | cyan 70 `#115276` | cyan 20 `#84C7F1` | Outline of a info banner or chip. |
-| `--hp-color-status-on-info` | ink 98 `#0A0A0F` | white `#FFFFFF` | Text on the info fill. |
-| `--hp-color-status-attention` | signal amber `#FFAA00` | amber 40 `#B98102` | Needs attention; degraded; warning. |
-| `--hp-color-status-attention-fg` | signal amber `#FFAA00` | amber 60 `#825904` | Text and icons for attention. Passes 4.5:1 on every surface and on attention-subtle. |
-| `--hp-color-status-attention-subtle` | amber 90 `#2C2311` | amber 5 `#F3EDE3` | Tinted background for a attention banner or chip. |
-| `--hp-color-status-attention-border` | amber 70 `#68470C` | amber 20 `#F2B451` | Outline of a attention banner or chip. |
-| `--hp-color-status-on-attention` | ink 98 `#0A0A0F` | ink 98 `#0A0A0F` | Text on the attention fill. |
-| `--hp-color-status-critical` | signal red `#D4003A` | signal red `#D4003A` | Critical; failed; destructive. |
-| `--hp-color-status-critical-fg` | red 30 `#FB7F7B` | red 60 `#C20D26` | Text and icons for critical. Passes 4.5:1 on every surface and on critical-subtle. |
-| `--hp-color-status-critical-subtle` | red 90 `#3E1917` | red 5 `#F4ECEA` | Tinted background for a critical banner or chip. |
-| `--hp-color-status-critical-border` | red 70 `#991622` | red 20 `#F3AEA7` | Outline of a critical banner or chip. |
+| `--hp-color-surface-sunken` | neutral 94 `#1A1A1A` | neutral 6 `#EBEBEB` | Wells, code blocks, the area behind the canvas. |
+| `--hp-color-surface-canvas` | neutral 92 `#202020` | neutral 3 `#F3F3F3` | The page. |
+| `--hp-color-surface-raised` | neutral 87 `#2C2C2C` | white `#FFFFFF` | Cards, panels, table bodies. |
+| `--hp-color-surface-overlay` | neutral 87 `#2C2C2C` | white `#FFFFFF` | Menus, popovers, dialogs, toasts. |
+| `--hp-color-surface-brand` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | The brand block: covers, heroes, dividers, the product rail. Jet Black in both themes; on the dark page it is held by its border. Never a status background. |
+| `--hp-color-surface-inverse` | neutral 3 `#F3F3F3` | signal jet-black `#1B2B36` | Tooltips and inverted chips. |
+| `--hp-color-surface-scrim` | custom at 72% `rgb(13 13 13 / 0.72)` | signal jet-black at 48% `rgb(27 43 54 / 0.48)` | Backdrop behind a dialog. |
+| `--hp-color-surface-glass` | neutral 92 at 70% `rgb(32 32 32 / 0.7)` | white at 80% `rgb(255 255 255 / 0.8)` | Translucent sticky bars. Pair with a 12px backdrop blur. |
+| `--hp-color-state-hover` | white at 6% `rgb(255 255 255 / 0.06)` | signal jet-black at 5% `rgb(27 43 54 / 0.05)` | Pointer over an interactive surface. |
+| `--hp-color-state-pressed` | white at 10% `rgb(255 255 255 / 0.1)` | signal jet-black at 9% `rgb(27 43 54 / 0.09)` | Interactive surface while pressed. |
+| `--hp-color-state-selected` | grey 14 at 14% `rgb(202 210 216 / 0.14)` | signal jet-black at 10% `rgb(27 43 54 / 0.1)` | Selected row, active navigation item. |
+| `--hp-color-text-strong` | white `#FFFFFF` | signal jet-black `#1B2B36` | Marketing headlines and KPI values. |
+| `--hp-color-text-primary` | neutral 3 `#F3F3F3` | signal jet-black `#1B2B36` | Default body text and titles. |
+| `--hp-color-text-secondary` | grey 14 `#CAD2D8` | grey 72 `#444A4F` | Supporting text, table metadata. |
+| `--hp-color-text-muted` | grey 30 `#9EA6AB` | grey 60 `#5B6267` | Labels, captions, placeholders. Still passes 4.5:1. |
+| `--hp-color-text-disabled` | grey 46 `#787F85` | grey 46 `#787F85` | Disabled text only. Exempt from contrast; never use it for content. |
+| `--hp-color-text-inverse` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text on the inverse surface. |
+| `--hp-color-text-on-brand` | white `#FFFFFF` | white `#FFFFFF` | Text on a brand block. |
+| `--hp-color-text-on-brand-secondary` | grey 14 `#CAD2D8` | grey 14 `#CAD2D8` | Supporting text on a brand block. |
+| `--hp-color-text-link` | neutral 3 `#F3F3F3` | signal jet-black `#1B2B36` | Links. The text colour, always underlined: the underline is what marks a link, never a colour. |
+| `--hp-color-text-link-hover` | white `#FFFFFF` | signal jet-black `#1B2B36` | Link under the pointer. The underline thickens. |
+| `--hp-color-border-subtle` | white at 7% `rgb(255 255 255 / 0.07)` | grey 8 `#DDE5EB` | Hairline between rows and around quiet cards. |
+| `--hp-color-border-default` | grey 72 `#444A4F` | grey 14 `#CAD2D8` | Card and panel outlines, dividers. |
+| `--hp-color-border-control` | grey 46 `#787F85` | grey 46 `#787F85` | Boundary of inputs, checkboxes and other controls. Passes 3:1. |
+| `--hp-color-border-strong` | grey 14 `#CAD2D8` | grey 60 `#5B6267` | Emphasised outline, table header rule. |
+| `--hp-color-border-focus` | signal sunlit-clay `#EEB868` | signal jet-black `#1B2B36` | Focus ring: 2px, offset 2px, on every interactive element. |
+| `--hp-color-border-accent` | signal sunlit-clay at 18% `rgb(238 184 104 / 0.18)` | signal jet-black at 30% `rgb(27 43 54 / 0.3)` | Tinted outline of a highlighted card. |
+| `--hp-color-brand-primary` | neutral 3 `#F3F3F3` | signal jet-black `#1B2B36` | The one primary action per view; active indicators. A light fill, the mirror of Jet Black on the light page. |
+| `--hp-color-brand-primary-hover` | white `#FFFFFF` | grey 72 `#444A4F` | Primary action under the pointer. |
+| `--hp-color-brand-primary-pressed` | grey 14 `#CAD2D8` | grey 60 `#5B6267` | Primary action while pressed. |
+| `--hp-color-brand-on-primary` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text and icons on the primary fill. |
+| `--hp-color-brand-accent` | signal sunlit-clay `#EEB868` | signal sunlit-clay `#EEB868` | The accent: the one thing to act on or notice on a brand block. |
+| `--hp-color-brand-on-accent` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | Text on the accent fill. |
+| `--hp-color-status-ok` | signal emerald `#7EBC89` | signal emerald `#7EBC89` | Healthy, protected, passed. |
+| `--hp-color-status-ok-fg` | signal emerald `#7EBC89` | signal emerald-depths `#04624E` | Text and icons for ok. Passes 4.5:1 on every surface and on ok-subtle. |
+| `--hp-color-status-ok-subtle` | neutral 87 `#2C2C2C` | grey 8 `#DDE5EB` | Tinted background for a ok banner or chip. |
+| `--hp-color-status-ok-border` | signal emerald `#7EBC89` | signal emerald-depths `#04624E` | Outline of a ok banner or chip. |
+| `--hp-color-status-on-ok` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | Text on the ok fill. |
+| `--hp-color-status-info` | steel 36 `#5C9BC5` | steel 68 `#005781` | Neutral information. |
+| `--hp-color-status-info-fg` | steel 36 `#5C9BC5` | steel 68 `#005781` | Text and icons for info. Passes 4.5:1 on every surface and on info-subtle. |
+| `--hp-color-status-info-subtle` | neutral 87 `#2C2C2C` | grey 8 `#DDE5EB` | Tinted background for a info banner or chip. |
+| `--hp-color-status-info-border` | steel 36 `#5C9BC5` | steel 68 `#005781` | Outline of a info banner or chip. |
+| `--hp-color-status-on-info` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text on the info fill. |
+| `--hp-color-status-attention` | signal sunlit-clay `#EEB868` | signal sunlit-clay `#EEB868` | Needs attention; degraded; warning. |
+| `--hp-color-status-attention-fg` | signal sunlit-clay `#EEB868` | signal jet-black `#1B2B36` | Text and icons for attention. Passes 4.5:1 on every surface and on attention-subtle. |
+| `--hp-color-status-attention-subtle` | neutral 87 `#2C2C2C` | grey 8 `#DDE5EB` | Tinted background for a attention banner or chip. |
+| `--hp-color-status-attention-border` | signal sunlit-clay `#EEB868` | grey 46 `#787F85` | Outline of a attention banner or chip. |
+| `--hp-color-status-on-attention` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | Text on the attention fill. |
+| `--hp-color-status-critical` | signal raspberry `#D33F49` | signal raspberry `#D33F49` | Critical; failed; destructive. |
+| `--hp-color-status-critical-fg` | neutral 3 `#F3F3F3` | signal jet-black `#1B2B36` | Text and icons for critical. Passes 4.5:1 on every surface and on critical-subtle. |
+| `--hp-color-status-critical-subtle` | neutral 87 `#2C2C2C` | white `#FFFFFF` | Tinted background for a critical banner or chip. |
+| `--hp-color-status-critical-border` | signal raspberry `#D33F49` | signal raspberry `#D33F49` | Outline of a critical banner or chip. |
 | `--hp-color-status-on-critical` | white `#FFFFFF` | white `#FFFFFF` | Text on the critical fill. |
-| `--hp-color-status-ai` | signal violet `#A855F7` | violet 60 `#892DD3` | Produced or proposed by a model. |
-| `--hp-color-status-ai-fg` | violet 30 `#BE8EF9` | violet 60 `#892DD3` | Text and icons for ai. Passes 4.5:1 on every surface and on ai-subtle. |
-| `--hp-color-status-ai-subtle` | violet 90 `#301947` | violet 5 `#EDEDF5` | Tinted background for a ai banner or chip. |
-| `--hp-color-status-ai-border` | violet 70 `#711AB2` | violet 20 `#CEB4F1` | Outline of a ai banner or chip. |
-| `--hp-color-status-on-ai` | ink 98 `#0A0A0F` | white `#FFFFFF` | Text on the ai fill. |
-| `--hp-color-status-inactive` | ink 50 `#757483` | ink 50 `#757483` | Off, paused, unknown. |
-| `--hp-color-status-inactive-fg` | ink 40 `#888B9B` | ink 60 `#615F70` | Text and icons for inactive. Passes 4.5:1 on every surface and on inactive-subtle. |
-| `--hp-color-status-inactive-subtle` | ink 90 `#25232C` | ink 5 `#EBEEF1` | Tinted background for a inactive banner or chip. |
-| `--hp-color-status-inactive-border` | ink 70 `#4C4C5B` | ink 20 `#C0BEC6` | Outline of a inactive banner or chip. |
-| `--hp-color-status-on-inactive` | white `#FFFFFF` | white `#FFFFFF` | Text on the inactive fill. |
-| `--hp-color-severity-critical` | signal red `#D4003A` | signal red `#D4003A` | Critical severity fill. |
-| `--hp-color-severity-high` | signal orange `#EE6E3F` | orange 40 `#E26800` | High severity fill. |
-| `--hp-color-severity-medium` | signal amber `#FFAA00` | amber 60 `#825904` | Medium severity fill. |
-| `--hp-color-severity-low` | ink 30 `#A3A3B0` | ink 80 `#373947` | Low severity fill. |
-| `--hp-color-severity-info` | ink 50 `#757483` | ink 40 `#888B9B` | Info severity fill. |
+| `--hp-color-status-ai` | heather 23 `#C9AAEE` | heather 83 `#472268` | Produced or proposed by a model. |
+| `--hp-color-status-ai-fg` | heather 23 `#C9AAEE` | heather 83 `#472268` | Text and icons for ai. Passes 4.5:1 on every surface and on ai-subtle. |
+| `--hp-color-status-ai-subtle` | neutral 87 `#2C2C2C` | grey 8 `#DDE5EB` | Tinted background for a ai banner or chip. |
+| `--hp-color-status-ai-border` | heather 23 `#C9AAEE` | heather 83 `#472268` | Outline of a ai banner or chip. |
+| `--hp-color-status-on-ai` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text on the ai fill. |
+| `--hp-color-status-inactive` | grey 8 `#DDE5EB` | grey 50 `#6F767C` | Off, paused, unknown. |
+| `--hp-color-status-inactive-fg` | grey 14 `#CAD2D8` | grey 60 `#5B6267` | Text and icons for inactive. Passes 4.5:1 on every surface and on inactive-subtle. |
+| `--hp-color-status-inactive-subtle` | neutral 87 `#2C2C2C` | grey 8 `#DDE5EB` | Tinted background for a inactive banner or chip. |
+| `--hp-color-status-inactive-border` | grey 72 `#444A4F` | grey 14 `#CAD2D8` | Outline of a inactive banner or chip. |
+| `--hp-color-status-on-inactive` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text on the inactive fill. |
+| `--hp-color-severity-critical` | signal raspberry `#D33F49` | signal raspberry `#D33F49` | Critical severity fill. |
+| `--hp-color-severity-high` | rust 37 `#D37E00` | rust 67 `#873D00` | High severity fill. |
+| `--hp-color-severity-medium` | signal sunlit-clay `#EEB868` | signal sunlit-clay `#EEB868` | Medium severity fill. |
+| `--hp-color-severity-medium-border` | signal sunlit-clay `#EEB868` | grey 46 `#787F85` | Outline of the medium fill. On a light page the fill is too pale to be seen as a shape, so the border carries it. |
+| `--hp-color-severity-low` | grey 30 `#9EA6AB` | signal jet-black `#1B2B36` | Low severity fill. |
+| `--hp-color-severity-info` | grey 50 `#6F767C` | grey 50 `#6F767C` | Info severity fill. |
 | `--hp-color-severity-on-critical` | white `#FFFFFF` | white `#FFFFFF` | Text on the critical fill. |
-| `--hp-color-severity-on-high` | ink 98 `#0A0A0F` | ink 98 `#0A0A0F` | Text on the high fill. |
-| `--hp-color-severity-on-medium` | ink 98 `#0A0A0F` | white `#FFFFFF` | Text on the medium fill. |
-| `--hp-color-severity-on-low` | ink 98 `#0A0A0F` | white `#FFFFFF` | Text on the low fill. |
-| `--hp-color-severity-on-info` | white `#FFFFFF` | ink 98 `#0A0A0F` | Text on the info fill. |
-| `--hp-color-data-series-1` | cyan 40 `#0095D1` | cyan 50 `#007DB3` | Categorical series 1 (cyan). |
-| `--hp-color-data-series-2` | amber 40 `#B98102` | amber 40 `#B98102` | Categorical series 2 (amber). |
-| `--hp-color-data-series-3` | violet 50 `#9D48ED` | violet 50 `#9D48ED` | Categorical series 3 (violet). |
-| `--hp-color-data-series-4` | green 40 `#02A063` | green 40 `#02A063` | Categorical series 4 (green). |
-| `--hp-color-data-series-5` | magenta 40 `#ED4DA6` | magenta 40 `#ED4DA6` | Categorical series 5 (magenta). |
-| `--hp-color-data-series-6` | blue 40 `#4888FD` | blue 70 `#0B44B3` | Categorical series 6 (blue). |
-| `--hp-color-data-series-7` | orange 60 `#9E4804` | orange 70 `#7B3C0C` | Categorical series 7 (orange). |
-| `--hp-color-data-series-8` | teal 40 `#029C96` | teal 40 `#029C96` | Categorical series 8 (teal). |
-| `--hp-color-data-sequential-1` | cyan 60 `#096794` | cyan 30 `#2DAEF0` | Sequential step 1 of 5, low to high. One hue; more is brighter. |
-| `--hp-color-data-sequential-2` | cyan 50 `#007DB3` | cyan 40 `#0095D1` | Sequential step 2 of 5, low to high. One hue; more is brighter. |
-| `--hp-color-data-sequential-3` | cyan 40 `#0095D1` | cyan 50 `#007DB3` | Sequential step 3 of 5, low to high. One hue; more is brighter. |
-| `--hp-color-data-sequential-4` | cyan 30 `#2DAEF0` | cyan 60 `#096794` | Sequential step 4 of 5, low to high. One hue; more is brighter. |
-| `--hp-color-data-sequential-5` | cyan 20 `#84C7F1` | cyan 70 `#115276` | Sequential step 5 of 5, low to high. One hue; more is brighter. |
-| `--hp-color-data-diverging-1` | cyan 30 `#2DAEF0` | cyan 70 `#115276` | Diverging step 1 of 5: strongly below the baseline. |
-| `--hp-color-data-diverging-2` | cyan 60 `#096794` | cyan 40 `#0095D1` | Diverging step 2 of 5: below the baseline. |
-| `--hp-color-data-diverging-3` | ink 70 `#4C4C5B` | ink 20 `#C0BEC6` | Diverging step 3 of 5: neutral midpoint the baseline. |
-| `--hp-color-data-diverging-4` | orange 60 `#9E4804` | orange 40 `#E26800` | Diverging step 4 of 5: above the baseline. |
-| `--hp-color-data-diverging-5` | orange 30 `#FA8439` | orange 70 `#7B3C0C` | Diverging step 5 of 5: strongly above the baseline. |
-| `--hp-color-data-grid` | white at 8% `rgb(255 255 255 / 0.08)` | ink 98 at 8% `rgb(10 10 15 / 0.08)` | Grid lines. Recessive by design. |
-| `--hp-color-data-axis` | ink 50 `#757483` | ink 50 `#757483` | Axis lines and ticks. |
+| `--hp-color-severity-on-high` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text on the high fill. |
+| `--hp-color-severity-on-medium` | signal jet-black `#1B2B36` | signal jet-black `#1B2B36` | Text on the medium fill. |
+| `--hp-color-severity-on-low` | signal jet-black `#1B2B36` | white `#FFFFFF` | Text on the low fill. |
+| `--hp-color-severity-on-info` | white `#FFFFFF` | white `#FFFFFF` | Text on the info fill. |
+| `--hp-color-data-series-1` | steel 36 `#5C9BC5` | steel 68 `#005781` | Categorical series 1 (blue). |
+| `--hp-color-data-series-2` | signal sunlit-clay `#EEB868` | ochre 43 `#AC7C2E` | Categorical series 2 (Sunlit Clay). |
+| `--hp-color-data-series-3` | rust 37 `#D37E00` | rust 67 `#873D00` | Categorical series 3 (rust). |
+| `--hp-color-data-series-4` | heather 23 `#C9AAEE` | heather 83 `#472268` | Categorical series 4 (violet). |
+| `--hp-color-data-series-5` | lagoon 44 `#2B9095` | lagoon 63 `#006569` | Categorical series 5 (teal). |
+| `--hp-color-data-series-6` | grey 14 `#CAD2D8` | signal jet-black `#1B2B36` | Categorical series 6 (grey). |
+| `--hp-color-data-series-7` | signal emerald `#7EBC89` | signal emerald-depths `#04624E` | Categorical series 7 (Emerald). |
+| `--hp-color-data-series-8` | white `#FFFFFF` | grey 46 `#787F85` | Categorical series 8 (white). |
+| `--hp-color-data-sequential-1` | grey 72 `#444A4F` | grey 14 `#CAD2D8` | Sequential step 1 of 5, low to high. The greys; more is lighter. |
+| `--hp-color-data-sequential-2` | grey 60 `#5B6267` | grey 30 `#9EA6AB` | Sequential step 2 of 5, low to high. The greys; more is lighter. |
+| `--hp-color-data-sequential-3` | grey 46 `#787F85` | grey 46 `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter. |
+| `--hp-color-data-sequential-4` | grey 30 `#9EA6AB` | grey 60 `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter. |
+| `--hp-color-data-sequential-5` | grey 14 `#CAD2D8` | signal jet-black `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter. |
+| `--hp-color-data-diverging-1` | steel 36 `#5C9BC5` | steel 68 `#005781` | Diverging step 1 of 5: strongly below the baseline. |
+| `--hp-color-data-diverging-2` | steel 68 `#005781` | steel 36 `#5C9BC5` | Diverging step 2 of 5: below the baseline. |
+| `--hp-color-data-diverging-3` | grey 60 `#5B6267` | grey 14 `#CAD2D8` | Diverging step 3 of 5: neutral midpoint the baseline. |
+| `--hp-color-data-diverging-4` | rust 67 `#873D00` | rust 37 `#D37E00` | Diverging step 4 of 5: above the baseline. |
+| `--hp-color-data-diverging-5` | rust 37 `#D37E00` | rust 67 `#873D00` | Diverging step 5 of 5: strongly above the baseline. |
+| `--hp-color-data-grid` | white at 8% `rgb(255 255 255 / 0.08)` | signal jet-black at 8% `rgb(27 43 54 / 0.08)` | Grid lines. Recessive by design. |
+| `--hp-color-data-axis` | grey 46 `#787F85` | grey 60 `#5B6267` | Axis lines and ticks. |
 <!-- END GENERATED:semantic -->
 
 ### Status
@@ -146,12 +150,12 @@ directly: about two thirds of its artwork falls outside its frame, and it is whi
 <!-- BEGIN GENERATED:status -->
 | Status | Means | Dark: fill, text, subtle, border | Light: fill, text, subtle, border |
 |---|---|---|---|
-| **ok** | Healthy, protected, passed. | `#00FF9D` `#00FF9D` `#11291A` `#0E5934` | `#02A063` `#096F45` `#E1F2E5` `#56D691` |
-| **info** | Neutral information. | `#00B4FF` `#00B4FF` `#132635` `#115276` | `#115276` `#096794` `#EAEEF4` `#84C7F1` |
-| **attention** | Needs attention; degraded; warning. | `#FFAA00` `#FFAA00` `#2C2311` `#68470C` | `#B98102` `#825904` `#F3EDE3` `#F2B451` |
-| **critical** | Critical; failed; destructive. | `#D4003A` `#FB7F7B` `#3E1917` `#991622` | `#D4003A` `#C20D26` `#F4ECEA` `#F3AEA7` |
-| **ai** | Produced or proposed by a model. | `#A855F7` `#BE8EF9` `#301947` `#711AB2` | `#892DD3` `#892DD3` `#EDEDF5` `#CEB4F1` |
-| **inactive** | Off, paused, unknown. | `#757483` `#888B9B` `#25232C` `#4C4C5B` | `#757483` `#615F70` `#EBEEF1` `#C0BEC6` |
+| **ok** | Healthy, protected, passed. | `#7EBC89` `#7EBC89` `#2C2C2C` `#7EBC89` | `#7EBC89` `#04624E` `#DDE5EB` `#04624E` |
+| **info** | Neutral information. | `#5C9BC5` `#5C9BC5` `#2C2C2C` `#5C9BC5` | `#005781` `#005781` `#DDE5EB` `#005781` |
+| **attention** | Needs attention; degraded; warning. | `#EEB868` `#EEB868` `#2C2C2C` `#EEB868` | `#EEB868` `#1B2B36` `#DDE5EB` `#787F85` |
+| **critical** | Critical; failed; destructive. | `#D33F49` `#F3F3F3` `#2C2C2C` `#D33F49` | `#D33F49` `#1B2B36` `#FFFFFF` `#D33F49` |
+| **ai** | Produced or proposed by a model. | `#C9AAEE` `#C9AAEE` `#2C2C2C` `#C9AAEE` | `#472268` `#472268` `#DDE5EB` `#472268` |
+| **inactive** | Off, paused, unknown. | `#DDE5EB` `#CAD2D8` `#2C2C2C` `#444A4F` | `#6F767C` `#5B6267` `#DDE5EB` `#CAD2D8` |
 <!-- END GENERATED:status -->
 
 ### Severity
@@ -159,16 +163,16 @@ directly: about two thirds of its artwork falls outside its frame, and it is whi
 <!-- BEGIN GENERATED:severity -->
 | Severity | Level glyph | Dark fill | Light fill | Text on fill (dark / light) |
 |---|---|---|---|---|
-| Critical | 4 bars | `#D4003A` (signal red) | `#D4003A` (signal red) | `#FFFFFF` / `#FFFFFF` |
-| High | 3 bars | `#EE6E3F` (signal orange) | `#E26800` (orange 40) | `#0A0A0F` / `#0A0A0F` |
-| Medium | 2 bars | `#FFAA00` (signal amber) | `#825904` (amber 60) | `#0A0A0F` / `#FFFFFF` |
-| Low | 1 bar | `#A3A3B0` (ink 30) | `#373947` (ink 80) | `#0A0A0F` / `#FFFFFF` |
-| Info | 0 bars (outline) | `#757483` (ink 50) | `#888B9B` (ink 40) | `#FFFFFF` / `#0A0A0F` |
+| Critical | 4 bars | `#D33F49` (signal raspberry) | `#D33F49` (signal raspberry) | `#FFFFFF` / `#FFFFFF` |
+| High | 3 bars | `#D37E00` (rust 37) | `#873D00` (rust 67) | `#1B2B36` / `#FFFFFF` |
+| Medium | 2 bars | `#EEB868` (signal sunlit-clay) | `#EEB868` (signal sunlit-clay) | `#1B2B36` / `#1B2B36` |
+| Low | 1 bar | `#9EA6AB` (grey 30) | `#1B2B36` (signal jet-black) | `#1B2B36` / `#FFFFFF` |
+| Info | 0 bars (outline) | `#6F767C` (grey 50) | `#6F767C` (grey 50) | `#FFFFFF` / `#FFFFFF` |
 
 | Theme | Smallest distance, normal vision | Smallest distance, colour-vision deficiency |
 |---|---|---|
-| dark | 15.2 (high / medium) | 10.2 (critical / high) |
-| light | 15.3 (critical / high) | 6.6 (critical / medium) |
+| dark | 15.2 (high / medium) | 8.8 (critical / info) |
+| light | 16.8 (critical / high) | 8.8 (critical / info) |
 <!-- END GENERATED:severity -->
 
 ### Ramps
@@ -181,112 +185,28 @@ CMYK values are calculated and have not been proofed. Neon colours lose brightne
 | Family | Grade | HEX | RGB | HSL | CMYK (unproofed) | On white | On HookProbe Black |
 |---|---|---|---|---|---|---|---|
 | white | 0 | `#FFFFFF` | 255 255 255 | 0 0% 100% | 0 0 0 0 | 1.00:1 | 19.75:1 |
-| ink | 2 | `#F7F8FA` | 247 248 250 | 220 23% 97% | 1 1 0 2 | 1.06:1 | 18.58:1 |
-| ink | 5 | `#EBEEF1` | 235 238 241 | 210 18% 93% | 2 1 0 5 | 1.16:1 | 16.96:1 |
-| ink | 10 | `#DCDDE2` | 220 221 226 | 230 9% 87% | 3 2 0 11 | 1.35:1 | 14.56:1 |
-| ink | 20 | `#C0BEC6` | 192 190 198 | 255 7% 76% | 3 4 0 22 | 1.83:1 | 10.74:1 |
-| ink | 30 | `#A3A3B0` | 163 163 176 | 240 8% 66% | 7 7 0 31 | 2.49:1 | 7.92:1 |
-| ink | 40 | `#888B9B` | 136 139 155 | 231 9% 57% | 12 10 0 39 | 3.37:1 | 5.84:1 |
-| ink | 50 | `#757483` | 117 116 131 | 244 6% 48% | 11 11 0 49 | 4.58:1 | 4.30:1 |
-| ink | 60 | `#615F70` | 97 95 112 | 247 8% 41% | 13 15 0 56 | 6.21:1 | 3.17:1 |
-| ink | 70 | `#4C4C5B` | 76 76 91 | 240 9% 33% | 16 16 0 64 | 8.42:1 | 2.34:1 |
-| ink | 80 | `#373947` | 55 57 71 | 232 13% 25% | 23 20 0 72 | 11.42:1 | 1.72:1 |
-| ink | 90 | `#25232C` | 37 35 44 | 253 11% 15% | 16 20 0 83 | 15.49:1 | 1.27:1 |
-| ink | 93 | `#1A1C26` | 26 28 38 | 230 19% 13% | 32 26 0 85 | 16.96:1 | 1.16:1 |
-| ink | 95 | `#16161F` | 22 22 31 | 240 17% 10% | 29 29 0 88 | 17.96:1 | 1.09:1 |
-| ink | 96 | `#12121A` | 18 18 26 | 240 18% 9% | 31 31 0 90 | 18.63:1 | 1.06:1 |
 | ink | 98 | `#0A0A0F` | 10 10 15 | 240 20% 5% | 33 33 0 94 | 19.75:1 | 1.00:1 |
-| ink | 99 | `#050508` | 5 5 8 | 240 23% 3% | 37 37 0 97 | 20.35:1 | 1.03:1 |
-| cyan | 5 | `#EAEEF4` | 234 238 244 | 216 31% 94% | 4 2 0 4 | 1.16:1 | 16.96:1 |
-| cyan | 10 | `#CEE0EB` | 206 224 235 | 203 42% 86% | 12 5 0 8 | 1.35:1 | 14.56:1 |
-| cyan | 20 | `#84C7F1` | 132 199 241 | 203 80% 73% | 45 17 0 5 | 1.83:1 | 10.74:1 |
-| cyan | 30 | `#2DAEF0` | 45 174 240 | 200 87% 56% | 81 27 0 6 | 2.49:1 | 7.92:1 |
-| cyan | 40 | `#0095D1` | 0 149 209 | 197 100% 41% | 100 29 0 18 | 3.37:1 | 5.84:1 |
-| cyan | 50 | `#007DB3` | 0 125 179 | 198 100% 35% | 100 30 0 30 | 4.58:1 | 4.31:1 |
-| cyan | 60 | `#096794` | 9 103 148 | 199 89% 31% | 94 30 0 42 | 6.21:1 | 3.17:1 |
-| cyan | 70 | `#115276` | 17 82 118 | 201 75% 26% | 86 31 0 54 | 8.42:1 | 2.34:1 |
-| cyan | 80 | `#183D55` | 24 61 85 | 204 56% 21% | 72 28 0 67 | 11.42:1 | 1.72:1 |
-| cyan | 90 | `#132635` | 19 38 53 | 206 47% 14% | 64 28 0 79 | 15.48:1 | 1.27:1 |
-| blue | 5 | `#EAEEF4` | 234 238 244 | 216 31% 94% | 4 2 0 4 | 1.16:1 | 16.96:1 |
-| blue | 10 | `#D5DEEC` | 213 222 236 | 217 38% 88% | 10 6 0 7 | 1.35:1 | 14.56:1 |
-| blue | 20 | `#A5C0F2` | 165 192 242 | 219 75% 80% | 32 21 0 5 | 1.83:1 | 10.74:1 |
-| blue | 30 | `#77A4F6` | 119 164 246 | 219 88% 72% | 52 33 0 4 | 2.49:1 | 7.92:1 |
-| blue | 40 | `#4888FD` | 72 136 253 | 219 98% 64% | 72 46 0 1 | 3.37:1 | 5.84:1 |
-| blue | 50 | `#3470E4` | 52 112 228 | 220 77% 55% | 77 51 0 11 | 4.58:1 | 4.31:1 |
-| blue | 60 | `#1F59CE` | 31 89 206 | 220 74% 46% | 85 57 0 19 | 6.21:1 | 3.17:1 |
-| blue | 70 | `#0B44B3` | 11 68 179 | 220 88% 37% | 94 62 0 30 | 8.42:1 | 2.34:1 |
-| blue | 80 | `#14367A` | 20 54 122 | 220 72% 28% | 84 56 0 52 | 11.42:1 | 1.72:1 |
-| blue | 90 | `#102348` | 16 35 72 | 220 64% 17% | 78 51 0 72 | 15.48:1 | 1.27:1 |
-| violet | 5 | `#EDEDF5` | 237 237 245 | 240 29% 95% | 3 3 0 4 | 1.16:1 | 16.96:1 |
-| violet | 10 | `#E2DAED` | 226 218 237 | 265 35% 89% | 5 8 0 7 | 1.35:1 | 14.56:1 |
-| violet | 20 | `#CEB4F1` | 206 180 241 | 266 69% 83% | 15 25 0 5 | 1.83:1 | 10.74:1 |
-| violet | 30 | `#BE8EF9` | 190 142 249 | 267 90% 77% | 24 43 0 2 | 2.49:1 | 7.92:1 |
-| violet | 40 | `#B166FF` | 177 102 255 | 269 100% 70% | 31 60 0 0 | 3.37:1 | 5.84:1 |
-| violet | 50 | `#9D48ED` | 157 72 237 | 271 82% 61% | 34 70 0 7 | 4.58:1 | 4.31:1 |
-| violet | 60 | `#892DD3` | 137 45 211 | 273 65% 50% | 35 79 0 17 | 6.21:1 | 3.17:1 |
-| violet | 70 | `#711AB2` | 113 26 178 | 274 75% 40% | 37 85 0 30 | 8.42:1 | 2.34:1 |
-| violet | 80 | `#512178` | 81 33 120 | 273 57% 30% | 32 72 0 53 | 11.42:1 | 1.72:1 |
-| violet | 90 | `#301947` | 48 25 71 | 270 48% 19% | 32 65 0 72 | 15.48:1 | 1.27:1 |
-| magenta | 5 | `#F5EBF1` | 245 235 241 | 324 33% 94% | 0 4 2 4 | 1.16:1 | 16.96:1 |
-| magenta | 10 | `#ECD8E2` | 236 216 226 | 330 34% 89% | 0 8 4 7 | 1.35:1 | 14.56:1 |
-| magenta | 20 | `#F3AACB` | 243 170 203 | 333 75% 81% | 0 30 16 5 | 1.83:1 | 10.74:1 |
-| magenta | 30 | `#F779BD` | 247 121 189 | 328 89% 72% | 0 51 23 3 | 2.49:1 | 7.92:1 |
-| magenta | 40 | `#ED4DA6` | 237 77 166 | 327 82% 62% | 0 68 30 7 | 3.37:1 | 5.84:1 |
-| magenta | 50 | `#D23190` | 210 49 144 | 325 64% 51% | 0 77 31 18 | 4.58:1 | 4.30:1 |
-| magenta | 60 | `#B7117B` | 183 17 123 | 322 83% 39% | 0 91 33 28 | 6.21:1 | 3.17:1 |
-| magenta | 70 | `#91175F` | 145 23 95 | 325 73% 33% | 0 84 34 43 | 8.42:1 | 2.34:1 |
-| magenta | 80 | `#671D45` | 103 29 69 | 328 56% 26% | 0 72 33 60 | 11.42:1 | 1.72:1 |
-| magenta | 90 | `#3D172B` | 61 23 43 | 328 45% 16% | 0 62 30 76 | 15.48:1 | 1.27:1 |
-| red | 5 | `#F4ECEA` | 244 236 234 | 12 31% 94% | 0 3 4 4 | 1.16:1 | 16.96:1 |
-| red | 10 | `#EDD9D5` | 237 217 213 | 10 40% 88% | 0 8 10 7 | 1.35:1 | 14.56:1 |
-| red | 20 | `#F3AEA7` | 243 174 167 | 6 76% 80% | 0 28 31 5 | 1.83:1 | 10.74:1 |
-| red | 30 | `#FB7F7B` | 251 127 123 | 2 94% 73% | 0 49 51 2 | 2.49:1 | 7.92:1 |
-| red | 40 | `#FD484E` | 253 72 78 | 358 98% 64% | 0 72 69 1 | 3.37:1 | 5.84:1 |
-| red | 50 | `#E02C36` | 224 44 54 | 357 74% 53% | 0 80 76 12 | 4.58:1 | 4.31:1 |
-| red | 60 | `#C20D26` | 194 13 38 | 352 87% 41% | 0 93 80 24 | 6.21:1 | 3.17:1 |
-| red | 70 | `#991622` | 153 22 34 | 355 75% 34% | 0 86 78 40 | 8.42:1 | 2.34:1 |
-| red | 80 | `#6D1C21` | 109 28 33 | 356 59% 27% | 0 74 70 57 | 11.42:1 | 1.72:1 |
-| red | 90 | `#3E1917` | 62 25 23 | 3 46% 17% | 0 60 63 76 | 15.48:1 | 1.27:1 |
-| orange | 5 | `#F5ECE7` | 245 236 231 | 21 41% 93% | 0 4 6 4 | 1.16:1 | 16.96:1 |
-| orange | 10 | `#ECDACE` | 236 218 206 | 24 44% 87% | 0 8 13 7 | 1.35:1 | 14.56:1 |
-| orange | 20 | `#F4B08A` | 244 176 138 | 22 83% 75% | 0 28 43 4 | 1.83:1 | 10.74:1 |
-| orange | 30 | `#FA8439` | 250 132 57 | 23 95% 60% | 0 47 77 2 | 2.49:1 | 7.92:1 |
-| orange | 40 | `#E26800` | 226 104 0 | 28 100% 44% | 0 54 100 11 | 3.37:1 | 5.84:1 |
-| orange | 50 | `#BE5800` | 190 88 0 | 28 100% 37% | 0 54 100 25 | 4.57:1 | 4.31:1 |
-| orange | 60 | `#9E4804` | 158 72 4 | 26 95% 32% | 0 54 97 38 | 6.20:1 | 3.18:1 |
-| orange | 70 | `#7B3C0C` | 123 60 12 | 26 82% 26% | 0 51 90 52 | 8.42:1 | 2.34:1 |
-| orange | 80 | `#5A2E18` | 90 46 24 | 20 58% 22% | 0 49 73 65 | 11.42:1 | 1.72:1 |
-| orange | 90 | `#351F12` | 53 31 18 | 22 49% 14% | 0 42 66 79 | 15.48:1 | 1.27:1 |
-| amber | 5 | `#F3EDE3` | 243 237 227 | 38 40% 92% | 0 2 7 5 | 1.16:1 | 16.96:1 |
-| amber | 10 | `#ECDBC3` | 236 219 195 | 35 52% 85% | 0 7 17 7 | 1.35:1 | 14.56:1 |
-| amber | 20 | `#F2B451` | 242 180 81 | 37 86% 63% | 0 26 67 5 | 1.83:1 | 10.74:1 |
-| amber | 30 | `#D39A29` | 211 154 41 | 40 67% 49% | 0 27 81 17 | 2.49:1 | 7.92:1 |
-| amber | 40 | `#B98102` | 185 129 2 | 42 98% 37% | 0 30 99 27 | 3.38:1 | 5.83:1 |
-| amber | 50 | `#9B6D02` | 155 109 2 | 42 97% 31% | 0 30 99 39 | 4.58:1 | 4.30:1 |
-| amber | 60 | `#825904` | 130 89 4 | 40 94% 26% | 0 32 97 49 | 6.21:1 | 3.17:1 |
-| amber | 70 | `#68470C` | 104 71 12 | 38 79% 23% | 0 32 88 59 | 8.41:1 | 2.34:1 |
-| amber | 80 | `#4B3616` | 75 54 22 | 36 55% 19% | 0 28 71 71 | 11.42:1 | 1.72:1 |
-| amber | 90 | `#2C2311` | 44 35 17 | 40 44% 12% | 0 20 61 83 | 15.49:1 | 1.27:1 |
-| green | 5 | `#E1F2E5` | 225 242 229 | 134 40% 92% | 7 0 5 5 | 1.16:1 | 16.96:1 |
-| green | 10 | `#AAECC2` | 170 236 194 | 142 63% 80% | 28 0 18 7 | 1.35:1 | 14.56:1 |
-| green | 20 | `#56D691` | 86 214 145 | 148 61% 59% | 60 0 32 16 | 1.83:1 | 10.74:1 |
-| green | 30 | `#2FBA79` | 47 186 121 | 152 60% 46% | 75 0 35 27 | 2.49:1 | 7.91:1 |
-| green | 40 | `#02A063` | 2 160 99 | 157 98% 32% | 99 0 38 37 | 3.38:1 | 5.84:1 |
-| green | 50 | `#018750` | 1 135 80 | 155 99% 27% | 99 0 41 47 | 4.58:1 | 4.31:1 |
-| green | 60 | `#096F45` | 9 111 69 | 155 85% 24% | 92 0 38 56 | 6.22:1 | 3.17:1 |
-| green | 70 | `#0E5934` | 14 89 52 | 150 73% 20% | 84 0 42 65 | 8.40:1 | 2.34:1 |
-| green | 80 | `#1A412D` | 26 65 45 | 149 43% 18% | 60 0 31 75 | 11.42:1 | 1.72:1 |
-| green | 90 | `#11291A` | 17 41 26 | 142 41% 11% | 59 0 37 84 | 15.48:1 | 1.27:1 |
-| teal | 5 | `#DDF2F0` | 221 242 240 | 174 45% 91% | 9 0 1 5 | 1.16:1 | 16.96:1 |
-| teal | 10 | `#A6EAE2` | 166 234 226 | 173 62% 78% | 29 0 3 8 | 1.35:1 | 14.56:1 |
-| teal | 20 | `#54D2C7` | 84 210 199 | 175 58% 58% | 60 0 5 18 | 1.83:1 | 10.74:1 |
-| teal | 30 | `#2FB6AE` | 47 182 174 | 176 59% 45% | 74 0 4 29 | 2.49:1 | 7.92:1 |
-| teal | 40 | `#029C96` | 2 156 150 | 178 97% 31% | 99 0 4 39 | 3.38:1 | 5.82:1 |
-| teal | 50 | `#01847A` | 1 132 122 | 175 98% 26% | 99 0 8 48 | 4.58:1 | 4.31:1 |
-| teal | 60 | `#066D64` | 6 109 100 | 175 90% 23% | 94 0 8 57 | 6.21:1 | 3.17:1 |
-| teal | 70 | `#0E5750` | 14 87 80 | 174 72% 20% | 84 0 8 66 | 8.40:1 | 2.34:1 |
-| teal | 80 | `#1A403A` | 26 64 58 | 171 42% 18% | 59 0 9 75 | 11.42:1 | 1.72:1 |
-| teal | 90 | `#122825` | 18 40 37 | 172 38% 11% | 55 0 7 84 | 15.48:1 | 1.27:1 |
+| grey | 8 | `#DDE5EB` | 221 229 235 | 206 26% 89% | 6 3 0 8 | 1.27:1 | 15.50:1 |
+| grey | 14 | `#CAD2D8` | 202 210 216 | 206 15% 82% | 6 3 0 15 | 1.53:1 | 12.90:1 |
+| grey | 30 | `#9EA6AB` | 158 166 171 | 203 7% 65% | 8 3 0 33 | 2.47:1 | 7.99:1 |
+| grey | 46 | `#787F85` | 120 127 133 | 208 5% 50% | 10 5 0 48 | 4.05:1 | 4.86:1 |
+| grey | 50 | `#6F767C` | 111 118 124 | 208 6% 46% | 10 5 0 51 | 4.60:1 | 4.28:1 |
+| grey | 60 | `#5B6267` | 91 98 103 | 205 6% 38% | 12 5 0 60 | 6.19:1 | 3.18:1 |
+| grey | 72 | `#444A4F` | 68 74 79 | 207 7% 29% | 14 6 0 69 | 8.98:1 | 2.19:1 |
+| steel | 36 | `#5C9BC5` | 92 155 197 | 204 48% 57% | 53 21 0 23 | 3.02:1 | 6.53:1 |
+| steel | 68 | `#005781` | 0 87 129 | 200 100% 25% | 100 33 0 49 | 7.83:1 | 2.52:1 |
+| heather | 23 | `#C9AAEE` | 201 170 238 | 267 67% 80% | 16 29 0 7 | 2.00:1 | 9.84:1 |
+| heather | 83 | `#472268` | 71 34 104 | 272 51% 27% | 32 67 0 59 | 12.37:1 | 1.59:1 |
+| rust | 37 | `#D37E00` | 211 126 0 | 36 100% 41% | 0 40 100 17 | 3.10:1 | 6.35:1 |
+| rust | 67 | `#873D00` | 135 61 0 | 27 100% 26% | 0 55 100 47 | 7.78:1 | 2.53:1 |
+| lagoon | 44 | `#2B9095` | 43 144 149 | 183 55% 38% | 71 3 0 42 | 3.80:1 | 5.19:1 |
+| lagoon | 63 | `#006569` | 0 101 105 | 182 100% 21% | 100 4 0 59 | 6.85:1 | 2.88:1 |
+| ochre | 43 | `#AC7C2E` | 172 124 46 | 37 58% 43% | 0 28 73 33 | 3.69:1 | 5.33:1 |
+| neutral | 3 | `#F3F3F3` | 243 243 243 | 0 0% 95% | 0 0 0 5 | 1.10:1 | 17.80:1 |
+| neutral | 6 | `#EBEBEB` | 235 235 235 | 0 0% 92% | 0 0 0 8 | 1.19:1 | 16.56:1 |
+| neutral | 87 | `#2C2C2C` | 44 44 44 | 0 0% 17% | 0 0 0 83 | 13.96:1 | 1.41:1 |
+| neutral | 92 | `#202020` | 32 32 32 | 0 0% 13% | 0 0 0 87 | 16.29:1 | 1.21:1 |
+| neutral | 94 | `#1A1A1A` | 26 26 26 | 0 0% 10% | 0 0 0 90 | 17.40:1 | 1.13:1 |
 <!-- END GENERATED:palette -->
 
 ### Contrast: text on surfaces
@@ -294,37 +214,37 @@ CMYK values are calculated and have not been proofed. Neon colours lose brightne
 Dark theme:
 
 <!-- BEGIN GENERATED:contrast-dark -->
-| Token | Value | On sunken `#050508` | On canvas `#0A0A0F` | On raised `#12121A` | On overlay `#16161F` |
+| Token | Value | On sunken `#1A1A1A` | On canvas `#202020` | On raised `#2C2C2C` | On overlay `#2C2C2C` |
 |---|---|---|---|---|---|
-| `text.strong` | `#FFFFFF` | 20.35:1 AAA | 19.75:1 AAA | 18.63:1 AAA | 17.96:1 AAA |
-| `text.primary` | `#DCDDE2` | 15.00:1 AAA | 14.56:1 AAA | 13.73:1 AAA | 13.24:1 AAA |
-| `text.secondary` | `#A3A3B0` | 8.16:1 AAA | 7.92:1 AAA | 7.47:1 AAA | 7.20:1 AAA |
-| `text.muted` | `#888B9B` | 6.02:1 AA | 5.84:1 AA | 5.51:1 AA | 5.31:1 AA |
-| `text.link` | `#00B4FF` | 8.69:1 AAA | 8.43:1 AAA | 7.96:1 AAA | 7.67:1 AAA |
-| `status.ok-fg` | `#00FF9D` | 15.30:1 AAA | 14.85:1 AAA | 14.00:1 AAA | 13.51:1 AAA |
-| `status.info-fg` | `#00B4FF` | 8.69:1 AAA | 8.43:1 AAA | 7.96:1 AAA | 7.67:1 AAA |
-| `status.attention-fg` | `#FFAA00` | 10.66:1 AAA | 10.34:1 AAA | 9.76:1 AAA | 9.41:1 AAA |
-| `status.critical-fg` | `#FB7F7B` | 8.16:1 AAA | 7.92:1 AAA | 7.47:1 AAA | 7.20:1 AAA |
-| `status.ai-fg` | `#BE8EF9` | 8.16:1 AAA | 7.92:1 AAA | 7.47:1 AAA | 7.21:1 AAA |
-| `status.inactive-fg` | `#888B9B` | 6.02:1 AA | 5.84:1 AA | 5.51:1 AA | 5.31:1 AA |
+| `text.strong` | `#FFFFFF` | 17.40:1 AAA | 16.29:1 AAA | 13.96:1 AAA | 13.96:1 AAA |
+| `text.primary` | `#F3F3F3` | 15.68:1 AAA | 14.68:1 AAA | 12.58:1 AAA | 12.58:1 AAA |
+| `text.secondary` | `#CAD2D8` | 11.37:1 AAA | 10.64:1 AAA | 9.12:1 AAA | 9.12:1 AAA |
+| `text.muted` | `#9EA6AB` | 7.04:1 AAA | 6.59:1 AA | 5.65:1 AA | 5.65:1 AA |
+| `text.link` | `#F3F3F3` | 15.68:1 AAA | 14.68:1 AAA | 12.58:1 AAA | 12.58:1 AAA |
+| `status.ok-fg` | `#7EBC89` | 7.82:1 AAA | 7.32:1 AAA | 6.27:1 AA | 6.27:1 AA |
+| `status.info-fg` | `#5C9BC5` | 5.75:1 AA | 5.39:1 AA | 4.62:1 AA | 4.62:1 AA |
+| `status.attention-fg` | `#EEB868` | 9.68:1 AAA | 9.07:1 AAA | 7.77:1 AAA | 7.77:1 AAA |
+| `status.critical-fg` | `#F3F3F3` | 15.68:1 AAA | 14.68:1 AAA | 12.58:1 AAA | 12.58:1 AAA |
+| `status.ai-fg` | `#C9AAEE` | 8.67:1 AAA | 8.12:1 AAA | 6.96:1 AA | 6.96:1 AA |
+| `status.inactive-fg` | `#CAD2D8` | 11.37:1 AAA | 10.64:1 AAA | 9.12:1 AAA | 9.12:1 AAA |
 <!-- END GENERATED:contrast-dark -->
 
 Light theme:
 
 <!-- BEGIN GENERATED:contrast-light -->
-| Token | Value | On sunken `#F7F8FA` | On canvas `#FFFFFF` | On raised `#FFFFFF` | On overlay `#FFFFFF` |
+| Token | Value | On sunken `#EBEBEB` | On canvas `#F3F3F3` | On raised `#FFFFFF` | On overlay `#FFFFFF` |
 |---|---|---|---|---|---|
-| `text.strong` | `#0A0A0F` | 18.58:1 AAA | 19.75:1 AAA | 19.75:1 AAA | 19.75:1 AAA |
-| `text.primary` | `#0A0A0F` | 18.58:1 AAA | 19.75:1 AAA | 19.75:1 AAA | 19.75:1 AAA |
-| `text.secondary` | `#4C4C5B` | 7.92:1 AAA | 8.42:1 AAA | 8.42:1 AAA | 8.42:1 AAA |
-| `text.muted` | `#615F70` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `text.link` | `#096794` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `status.ok-fg` | `#096F45` | 5.86:1 AA | 6.22:1 AA | 6.22:1 AA | 6.22:1 AA |
-| `status.info-fg` | `#096794` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `status.attention-fg` | `#825904` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `status.critical-fg` | `#C20D26` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `status.ai-fg` | `#892DD3` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `status.inactive-fg` | `#615F70` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
+| `text.strong` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `text.primary` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `text.secondary` | `#444A4F` | 7.53:1 AAA | 8.09:1 AAA | 8.98:1 AAA | 8.98:1 AAA |
+| `text.muted` | `#5B6267` | 5.19:1 AA | 5.58:1 AA | 6.19:1 AA | 6.19:1 AA |
+| `text.link` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `status.ok-fg` | `#04624E` | 6.15:1 AA | 6.61:1 AA | 7.33:1 AAA | 7.33:1 AAA |
+| `status.info-fg` | `#005781` | 6.57:1 AA | 7.06:1 AAA | 7.83:1 AAA | 7.83:1 AAA |
+| `status.attention-fg` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `status.critical-fg` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `status.ai-fg` | `#472268` | 10.38:1 AAA | 11.15:1 AAA | 12.37:1 AAA | 12.37:1 AAA |
+| `status.inactive-fg` | `#5B6267` | 5.19:1 AA | 5.58:1 AA | 6.19:1 AA | 6.19:1 AA |
 <!-- END GENERATED:contrast-light -->
 
 ### Contrast: fills on surfaces
@@ -332,43 +252,43 @@ Light theme:
 Dark theme:
 
 <!-- BEGIN GENERATED:fill-dark -->
-| Token | Value | On sunken `#050508` | On canvas `#0A0A0F` | On raised `#12121A` | On overlay `#16161F` |
+| Token | Value | On sunken `#1A1A1A` | On canvas `#202020` | On raised `#2C2C2C` | On overlay `#2C2C2C` |
 |---|---|---|---|---|---|
-| `brand.primary` | `#00B4FF` | 8.69:1 AAA | 8.43:1 AAA | 7.96:1 AAA | 7.67:1 AAA |
-| `border.control` | `#757483` | 4.44:1 AA large | 4.30:1 AA large | 4.06:1 AA large | 3.92:1 AA large |
-| `border.focus` | `#00B4FF` | 8.69:1 AAA | 8.43:1 AAA | 7.96:1 AAA | 7.67:1 AAA |
-| `status.ok` | `#00FF9D` | 15.30:1 AAA | 14.85:1 AAA | 14.00:1 AAA | 13.51:1 AAA |
-| `status.info` | `#00B4FF` | 8.69:1 AAA | 8.43:1 AAA | 7.96:1 AAA | 7.67:1 AAA |
-| `status.attention` | `#FFAA00` | 10.66:1 AAA | 10.34:1 AAA | 9.76:1 AAA | 9.41:1 AAA |
-| `status.critical` | `#D4003A` | 3.74:1 AA large | 3.63:1 AA large | 3.42:1 AA large | 3.30:1 AA large |
-| `status.ai` | `#A855F7` | 5.14:1 AA | 4.99:1 AA | 4.70:1 AA | 4.54:1 AA |
-| `status.inactive` | `#757483` | 4.44:1 AA large | 4.30:1 AA large | 4.06:1 AA large | 3.92:1 AA large |
-| `severity.critical` | `#D4003A` | 3.74:1 AA large | 3.63:1 AA large | 3.42:1 AA large | 3.30:1 AA large |
-| `severity.high` | `#EE6E3F` | 6.72:1 AA | 6.52:1 AA | 6.15:1 AA | 5.93:1 AA |
-| `severity.medium` | `#FFAA00` | 10.66:1 AAA | 10.34:1 AAA | 9.76:1 AAA | 9.41:1 AAA |
-| `severity.low` | `#A3A3B0` | 8.16:1 AAA | 7.92:1 AAA | 7.47:1 AAA | 7.20:1 AAA |
-| `severity.info` | `#757483` | 4.44:1 AA large | 4.30:1 AA large | 4.06:1 AA large | 3.92:1 AA large |
+| `brand.primary` | `#F3F3F3` | 15.68:1 AAA | 14.68:1 AAA | 12.58:1 AAA | 12.58:1 AAA |
+| `border.control` | `#787F85` | 4.28:1 AA large | 4.01:1 AA large | 3.44:1 AA large | 3.44:1 AA large |
+| `border.focus` | `#EEB868` | 9.68:1 AAA | 9.07:1 AAA | 7.77:1 AAA | 7.77:1 AAA |
+| `status.ok` | `#7EBC89` | 7.82:1 AAA | 7.32:1 AAA | 6.27:1 AA | 6.27:1 AA |
+| `status.info` | `#5C9BC5` | 5.75:1 AA | 5.39:1 AA | 4.62:1 AA | 4.62:1 AA |
+| `status.attention` | `#EEB868` | 9.68:1 AAA | 9.07:1 AAA | 7.77:1 AAA | 7.77:1 AAA |
+| `status.critical` | `#D33F49` | 3.79:1 AA large | 3.55:1 AA large | 3.04:1 AA large | 3.04:1 AA large |
+| `status.ai` | `#C9AAEE` | 8.67:1 AAA | 8.12:1 AAA | 6.96:1 AA | 6.96:1 AA |
+| `status.inactive` | `#DDE5EB` | 13.65:1 AAA | 12.78:1 AAA | 10.96:1 AAA | 10.96:1 AAA |
+| `severity.critical` | `#D33F49` | 3.79:1 AA large | 3.55:1 AA large | 3.04:1 AA large | 3.04:1 AA large |
+| `severity.high` | `#D37E00` | 5.59:1 AA | 5.24:1 AA | 4.49:1 AA large | 4.49:1 AA large |
+| `severity.medium` | `#EEB868` | 9.68:1 AAA | 9.07:1 AAA | 7.77:1 AAA | 7.77:1 AAA |
+| `severity.low` | `#9EA6AB` | 7.04:1 AAA | 6.59:1 AA | 5.65:1 AA | 5.65:1 AA |
+| `severity.info` | `#6F767C` | 3.77:1 AA large | 3.53:1 AA large | 3.03:1 AA large | 3.03:1 AA large |
 <!-- END GENERATED:fill-dark -->
 
 Light theme:
 
 <!-- BEGIN GENERATED:fill-light -->
-| Token | Value | On sunken `#F7F8FA` | On canvas `#FFFFFF` | On raised `#FFFFFF` | On overlay `#FFFFFF` |
+| Token | Value | On sunken `#EBEBEB` | On canvas `#F3F3F3` | On raised `#FFFFFF` | On overlay `#FFFFFF` |
 |---|---|---|---|---|---|
-| `brand.primary` | `#007DB3` | 4.31:1 AA large | 4.58:1 AA | 4.58:1 AA | 4.58:1 AA |
-| `border.control` | `#757483` | 4.31:1 AA large | 4.58:1 AA | 4.58:1 AA | 4.58:1 AA |
-| `border.focus` | `#007DB3` | 4.31:1 AA large | 4.58:1 AA | 4.58:1 AA | 4.58:1 AA |
-| `status.ok` | `#02A063` | 3.18:1 AA large | 3.38:1 AA large | 3.38:1 AA large | 3.38:1 AA large |
-| `status.info` | `#115276` | 7.92:1 AAA | 8.42:1 AAA | 8.42:1 AAA | 8.42:1 AAA |
-| `status.attention` | `#B98102` | 3.18:1 AA large | 3.38:1 AA large | 3.38:1 AA large | 3.38:1 AA large |
-| `status.critical` | `#D4003A` | 5.11:1 AA | 5.43:1 AA | 5.43:1 AA | 5.43:1 AA |
-| `status.ai` | `#892DD3` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `status.inactive` | `#757483` | 4.31:1 AA large | 4.58:1 AA | 4.58:1 AA | 4.58:1 AA |
-| `severity.critical` | `#D4003A` | 5.11:1 AA | 5.43:1 AA | 5.43:1 AA | 5.43:1 AA |
-| `severity.high` | `#E26800` | 3.18:1 AA large | 3.37:1 AA large | 3.37:1 AA large | 3.37:1 AA large |
-| `severity.medium` | `#825904` | 5.84:1 AA | 6.21:1 AA | 6.21:1 AA | 6.21:1 AA |
-| `severity.low` | `#373947` | 10.74:1 AAA | 11.42:1 AAA | 11.42:1 AAA | 11.42:1 AAA |
-| `severity.info` | `#888B9B` | 3.18:1 AA large | 3.37:1 AA large | 3.37:1 AA large | 3.37:1 AA large |
+| `brand.primary` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `border.control` | `#787F85` | 3.40:1 AA large | 3.65:1 AA large | 4.05:1 AA large | 4.05:1 AA large |
+| `border.focus` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `status.ok` | `#7EBC89` | 1.86:1 fail | 2.00:1 fail | 2.22:1 fail | 2.22:1 fail |
+| `status.info` | `#005781` | 6.57:1 AA | 7.06:1 AAA | 7.83:1 AAA | 7.83:1 AAA |
+| `status.attention` | `#EEB868` | 1.50:1 fail | 1.61:1 fail | 1.79:1 fail | 1.79:1 fail |
+| `status.critical` | `#D33F49` | 3.84:1 AA large | 4.13:1 AA large | 4.58:1 AA | 4.58:1 AA |
+| `status.ai` | `#472268` | 10.38:1 AAA | 11.15:1 AAA | 12.37:1 AAA | 12.37:1 AAA |
+| `status.inactive` | `#6F767C` | 3.86:1 AA large | 4.15:1 AA large | 4.60:1 AA | 4.60:1 AA |
+| `severity.critical` | `#D33F49` | 3.84:1 AA large | 4.13:1 AA large | 4.58:1 AA | 4.58:1 AA |
+| `severity.high` | `#873D00` | 6.52:1 AA | 7.01:1 AAA | 7.78:1 AAA | 7.78:1 AAA |
+| `severity.medium` | `#EEB868` | 1.50:1 fail | 1.61:1 fail | 1.79:1 fail | 1.79:1 fail |
+| `severity.low` | `#1B2B36` | 12.18:1 AAA | 13.09:1 AAA | 14.52:1 AAA | 14.52:1 AAA |
+| `severity.info` | `#6F767C` | 3.86:1 AA large | 4.15:1 AA large | 4.60:1 AA | 4.60:1 AA |
 <!-- END GENERATED:fill-light -->
 
 ### Text on fills
@@ -376,20 +296,20 @@ Light theme:
 <!-- BEGIN GENERATED:on-fill -->
 | Pair | Dark | Light |
 |---|---|---|
-| `brand.on-primary` on `brand.primary` | `#0A0A0F` on `#00B4FF` 8.43:1 | `#FFFFFF` on `#007DB3` 4.58:1 |
-| `brand.on-primary` on `brand.primary-hover` | `#0A0A0F` on `#5CC3FF` 10.06:1 | `#FFFFFF` on `#096794` 6.21:1 |
-| `brand.on-primary` on `brand.primary-pressed` | `#0A0A0F` on `#0095D1` 5.84:1 | `#FFFFFF` on `#115276` 8.42:1 |
-| `status.on-ok` on `status.ok` | `#0A0A0F` on `#00FF9D` 14.85:1 | `#0A0A0F` on `#02A063` 5.84:1 |
-| `status.on-info` on `status.info` | `#0A0A0F` on `#00B4FF` 8.43:1 | `#FFFFFF` on `#115276` 8.42:1 |
-| `status.on-attention` on `status.attention` | `#0A0A0F` on `#FFAA00` 10.34:1 | `#0A0A0F` on `#B98102` 5.83:1 |
-| `status.on-critical` on `status.critical` | `#FFFFFF` on `#D4003A` 5.43:1 | `#FFFFFF` on `#D4003A` 5.43:1 |
-| `status.on-ai` on `status.ai` | `#0A0A0F` on `#A855F7` 4.99:1 | `#FFFFFF` on `#892DD3` 6.21:1 |
-| `status.on-inactive` on `status.inactive` | `#FFFFFF` on `#757483` 4.58:1 | `#FFFFFF` on `#757483` 4.58:1 |
-| `severity.on-critical` on `severity.critical` | `#FFFFFF` on `#D4003A` 5.43:1 | `#FFFFFF` on `#D4003A` 5.43:1 |
-| `severity.on-high` on `severity.high` | `#0A0A0F` on `#EE6E3F` 6.52:1 | `#0A0A0F` on `#E26800` 5.84:1 |
-| `severity.on-medium` on `severity.medium` | `#0A0A0F` on `#FFAA00` 10.34:1 | `#FFFFFF` on `#825904` 6.21:1 |
-| `severity.on-low` on `severity.low` | `#0A0A0F` on `#A3A3B0` 7.92:1 | `#FFFFFF` on `#373947` 11.42:1 |
-| `severity.on-info` on `severity.info` | `#FFFFFF` on `#757483` 4.58:1 | `#0A0A0F` on `#888B9B` 5.84:1 |
+| `brand.on-primary` on `brand.primary` | `#1B2B36` on `#F3F3F3` 13.09:1 | `#FFFFFF` on `#1B2B36` 14.52:1 |
+| `brand.on-primary` on `brand.primary-hover` | `#1B2B36` on `#FFFFFF` 14.52:1 | `#FFFFFF` on `#444A4F` 8.98:1 |
+| `brand.on-primary` on `brand.primary-pressed` | `#1B2B36` on `#CAD2D8` 9.49:1 | `#FFFFFF` on `#5B6267` 6.19:1 |
+| `status.on-ok` on `status.ok` | `#1B2B36` on `#7EBC89` 6.53:1 | `#1B2B36` on `#7EBC89` 6.53:1 |
+| `status.on-info` on `status.info` | `#1B2B36` on `#5C9BC5` 4.80:1 | `#FFFFFF` on `#005781` 7.83:1 |
+| `status.on-attention` on `status.attention` | `#1B2B36` on `#EEB868` 8.08:1 | `#1B2B36` on `#EEB868` 8.08:1 |
+| `status.on-critical` on `status.critical` | `#FFFFFF` on `#D33F49` 4.58:1 | `#FFFFFF` on `#D33F49` 4.58:1 |
+| `status.on-ai` on `status.ai` | `#1B2B36` on `#C9AAEE` 7.24:1 | `#FFFFFF` on `#472268` 12.37:1 |
+| `status.on-inactive` on `status.inactive` | `#1B2B36` on `#DDE5EB` 11.40:1 | `#FFFFFF` on `#6F767C` 4.60:1 |
+| `severity.on-critical` on `severity.critical` | `#FFFFFF` on `#D33F49` 4.58:1 | `#FFFFFF` on `#D33F49` 4.58:1 |
+| `severity.on-high` on `severity.high` | `#1B2B36` on `#D37E00` 4.67:1 | `#FFFFFF` on `#873D00` 7.78:1 |
+| `severity.on-medium` on `severity.medium` | `#1B2B36` on `#EEB868` 8.08:1 | `#1B2B36` on `#EEB868` 8.08:1 |
+| `severity.on-low` on `severity.low` | `#1B2B36` on `#9EA6AB` 5.87:1 | `#FFFFFF` on `#1B2B36` 14.52:1 |
+| `severity.on-info` on `severity.info` | `#FFFFFF` on `#6F767C` 4.60:1 | `#FFFFFF` on `#6F767C` 4.60:1 |
 <!-- END GENERATED:on-fill -->
 
 ## Typography
@@ -398,11 +318,12 @@ Light theme:
 | Token | Stack | Use |
 |---|---|---|
 | `--hp-font-family-sans` | `"Inter", "Inter Variable", system-ui, -apple-system, "Segoe UI", "Roboto", "Helvetica Neue", "Arial", sans-serif` | Text face for marketing, documents and decks. SIL OFL 1.1. Self-host; never load from a CDN. |
+| `--hp-font-family-display` | `"Space Grotesk", "Inter", "Inter Variable", system-ui, -apple-system, "Segoe UI", "Roboto", "Helvetica Neue", "Arial", sans-serif` | Headline face for marketing pages, decks and social cards. Never in the product, never for running text. SIL OFL 1.1. Self-host; never load from a CDN. |
 | `--hp-font-family-ui` | `-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, "Roboto", sans-serif` | Product UI. System stack first: the console is served from the device, so it ships zero font bytes. |
 | `--hp-font-family-mono` | `"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", "Menlo", "Consolas", "Liberation Mono", monospace` | Brand and data face: labels, KPIs, evidence, code, terminal. SIL OFL 1.1. |
 <!-- END GENERATED:fonts -->
 
-Inter and JetBrains Mono are under the SIL Open Font License 1.1. Romanian needs the Latin Extended files (ș, ț with a comma
+Space Grotesk, Inter and JetBrains Mono are under the SIL Open Font License 1.1. Romanian needs the Latin Extended files (ș, ț with a comma
 below). No font files are in this repository: adding them is a licensing decision for the operator.
 
 ### Product
@@ -432,11 +353,11 @@ below). No font files are in this repository: adding them is a licensing decisio
 <!-- BEGIN GENERATED:type-expressive -->
 | Token | Face | Size | Line height | Weight | Tracking | Case | Use |
 |---|---|---|---|---|---|---|---|
-| `display` | sans | 40 to 72 px | 1.05 | 700 | -0.03 em | Sentence | Hero headline. One per page. |
-| `h1` | sans | 36 to 56 px | 1.1 | 700 | -0.025 em | Sentence | Page headline. |
-| `h2` | sans | 30 to 40 px | 1.15 | 700 | -0.02 em | Sentence | Section headline. |
-| `h3` | sans | 24 to 30 px | 1.2 | 600 | -0.015 em | Sentence | Sub-section headline. |
-| `h4` | sans | 20 to 24 px | 1.3 | 600 | -0.01 em | Sentence | Card headline. |
+| `display` | display | 40 to 72 px | 1.05 | 600 | -0.03 em | Sentence | Hero headline. One per page. |
+| `h1` | display | 36 to 56 px | 1.1 | 600 | -0.025 em | Sentence | Page headline. |
+| `h2` | display | 30 to 40 px | 1.15 | 600 | -0.02 em | Sentence | Section headline. |
+| `h3` | display | 24 to 30 px | 1.2 | 600 | -0.015 em | Sentence | Sub-section headline. |
+| `h4` | display | 20 to 24 px | 1.3 | 600 | -0.01 em | Sentence | Card headline. |
 | `h5` | sans | 18 to 20 px | 1.4 | 600 | 0 | Sentence | Minor headline. |
 | `h6` | sans | 16 px | 1.5 | 600 | 0 | Sentence | Smallest headline. |
 | `lead` | sans | 18 to 22 px | 1.5 | 400 | 0 | Sentence | Introductory paragraph under a headline. |
@@ -565,27 +486,27 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 <!-- BEGIN GENERATED:charts -->
 | Slot | Hue | Dark | Light |
 |---|---|---|---|
-| 1 | cyan | `#0095D1` (cyan 40) | `#007DB3` (cyan 50) |
-| 2 | amber | `#B98102` (amber 40) | `#B98102` (amber 40) |
-| 3 | violet | `#9D48ED` (violet 50) | `#9D48ED` (violet 50) |
-| 4 | green | `#02A063` (green 40) | `#02A063` (green 40) |
-| 5 | magenta | `#ED4DA6` (magenta 40) | `#ED4DA6` (magenta 40) |
-| 6 | blue | `#4888FD` (blue 40) | `#0B44B3` (blue 70) |
-| 7 | orange | `#9E4804` (orange 60) | `#7B3C0C` (orange 70) |
-| 8 | teal | `#029C96` (teal 40) | `#029C96` (teal 40) |
+| 1 | steel | `#5C9BC5` (steel 36) | `#005781` (steel 68) |
+| 2 | sunlit-clay | `#EEB868` (signal sunlit-clay) | `#AC7C2E` (ochre 43) |
+| 3 | rust | `#D37E00` (rust 37) | `#873D00` (rust 67) |
+| 4 | heather | `#C9AAEE` (heather 23) | `#472268` (heather 83) |
+| 5 | lagoon | `#2B9095` (lagoon 44) | `#006569` (lagoon 63) |
+| 6 | grey | `#CAD2D8` (grey 14) | `#1B2B36` (signal jet-black) |
+| 7 | emerald | `#7EBC89` (signal emerald) | `#04624E` (signal emerald-depths) |
+| 8 | white | `#FFFFFF` (white) | `#787F85` (grey 46) |
 
 | Step | Dark | Light | Meaning |
 |---|---|---|---|
-| sequential 1 | `#096794` | `#2DAEF0` | Sequential step 1 of 5, low to high. One hue; more is brighter. |
-| sequential 2 | `#007DB3` | `#0095D1` | Sequential step 2 of 5, low to high. One hue; more is brighter. |
-| sequential 3 | `#0095D1` | `#007DB3` | Sequential step 3 of 5, low to high. One hue; more is brighter. |
-| sequential 4 | `#2DAEF0` | `#096794` | Sequential step 4 of 5, low to high. One hue; more is brighter. |
-| sequential 5 | `#84C7F1` | `#115276` | Sequential step 5 of 5, low to high. One hue; more is brighter. |
-| diverging 1 | `#2DAEF0` | `#115276` | Diverging step 1 of 5: strongly below the baseline. |
-| diverging 2 | `#096794` | `#0095D1` | Diverging step 2 of 5: below the baseline. |
-| diverging 3 | `#4C4C5B` | `#C0BEC6` | Diverging step 3 of 5: neutral midpoint the baseline. |
-| diverging 4 | `#9E4804` | `#E26800` | Diverging step 4 of 5: above the baseline. |
-| diverging 5 | `#FA8439` | `#7B3C0C` | Diverging step 5 of 5: strongly above the baseline. |
+| sequential 1 | `#444A4F` | `#CAD2D8` | Sequential step 1 of 5, low to high. The greys; more is lighter. |
+| sequential 2 | `#5B6267` | `#9EA6AB` | Sequential step 2 of 5, low to high. The greys; more is lighter. |
+| sequential 3 | `#787F85` | `#787F85` | Sequential step 3 of 5, low to high. The greys; more is lighter. |
+| sequential 4 | `#9EA6AB` | `#5B6267` | Sequential step 4 of 5, low to high. The greys; more is lighter. |
+| sequential 5 | `#CAD2D8` | `#1B2B36` | Sequential step 5 of 5, low to high. The greys; more is lighter. |
+| diverging 1 | `#5C9BC5` | `#005781` | Diverging step 1 of 5: strongly below the baseline. |
+| diverging 2 | `#005781` | `#5C9BC5` | Diverging step 2 of 5: below the baseline. |
+| diverging 3 | `#5B6267` | `#CAD2D8` | Diverging step 3 of 5: neutral midpoint the baseline. |
+| diverging 4 | `#873D00` | `#D37E00` | Diverging step 4 of 5: above the baseline. |
+| diverging 5 | `#D37E00` | `#873D00` | Diverging step 5 of 5: strongly above the baseline. |
 <!-- END GENERATED:charts -->
 
 ## Right and wrong
@@ -593,17 +514,19 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 <!-- BEGIN GENERATED:scenarios-visual -->
 | Situation | Right | Wrong | Reason |
 |---|---|---|---|
-| A badge for something new | The info status tokens. | A new hex value, or signal green because it looks fresh. | Green means healthy, and only healthy. |
-| Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Neon cyan text, or a glow. | Neon is signal. A glow on a number says alert. |
-| A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Status colours, the gradient, or red for the competitor. | Status colours are reserved. A fixed order keeps one colour for one entity. |
-| The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A cyan or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
+| A healthy or attention status on a light page | The fill with its border: Emerald with an Emerald Depths edge, Sunlit Clay with a grey edge, plus the icon and the label. | A bare Emerald or Sunlit Clay shape on white or light grey. | Both fills are too pale on a light page to be seen as a shape. The border carries it. |
+| A medium severity on a light page | The Sunlit Clay fill with its grey border, the level glyph and the word. | A bare Sunlit Clay badge on white or light grey. | Sunlit Clay is too pale on a light page to be seen as a shape. The border carries it. |
+| A badge for something new | The info status tokens. | A new hex value, or Emerald because it looks fresh. | Green means healthy, and only healthy. |
+| Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Coloured text, or a glow. | Colour is signal. A glow on a number says alert. |
+| A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Raspberry, or red for the competitor. | Raspberry means critical and nothing else. A fixed order keeps one colour for one entity. |
+| The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
 | Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows vanish on near-black, and glow is reserved for live state. |
-| Using the cyan-to-green gradient | Once per view at most: a hero rule, the QSecBit orb, one accent line. | Gradient text, gradient buttons, gradient card backgrounds. | A signature used everywhere stops being one. |
+| Showing the QSecBit score | The status colour of the score: Emerald, Sunlit Clay or Raspberry, with the number. | A gradient, a glow, or a colour of its own. | The score is a status, so it wears the status colour. There is no gradient in the brand. |
 | Keyboard focus | A 2 px focus ring with a 2 px offset on every interactive element. | `outline: none` with a colour change only. | Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7. |
 | Documents, print and bright rooms | The light theme: the same token names with their light values. | A CSS filter that inverts the dark interface, or dark slides sent to a printer. | Light values are chosen per token, not flipped. |
 | An icon | A stroke icon on the 24 px grid that inherits the text colour. | An emoji or a dingbat such as a check mark character. | Text pictographs change shape and colour with the operating system. |
 | Spacing that does not quite fit | The nearest value on the scale: 4, 8, 12, 16, 24, 32. | 5, 7, 10 or 15 px to make it fit. | An off-scale value is the first sign of a one-off. |
-| Cyan text on white | The light-theme link colour from the tokens | HookProbe Cyan #00B4FF | The bright cyan is too light to read on white |
+| A link | The text colour with an underline, and a thicker underline under the pointer. | A green or coloured link, or a link shown by colour alone. | Green means healthy. The underline marks the link for every reader, colour-blind readers included. |
 | Architecture diagram | Boxes with 1px lines, labelled arrows, one cyan focus node | A different colour for every box | Colour that carries no meaning hides the one that does |
 | Network topology | Shape for the device type, colour only for state | Colour for the device type | State must be the first thing seen |
 <!-- END GENERATED:scenarios-visual -->
@@ -615,30 +538,30 @@ Load `dist/legacy-bridge.css` after `dist/tokens.css`: today's names keep workin
 <!-- BEGIN GENERATED:bridge -->
 | Today | Value today | Becomes | New value (dark) | Change |
 |---|---|---|---|---|
-| `--hp-void` | `#050508` | `--hp-color-surface-sunken` | `#050508` | same |
-| `--hp-canvas` | `#0a0a0f` | `--hp-color-surface-canvas` | `#0A0A0F` | same |
-| `--hp-surface` | `#12121a` | `--hp-color-surface-raised` | `#12121A` | same |
-| `--hp-surface-elevated` | `#16161f` | `--hp-color-surface-overlay` | `#16161F` | same |
+| `--hp-void` | `#050508` | `--hp-color-surface-sunken` | `#1A1A1A` | changed: a neutral dark grey, one step under the page |
+| `--hp-canvas` | `#0a0a0f` | `--hp-color-surface-canvas` | `#202020` | changed: near-black becomes the neutral dark grey page |
+| `--hp-surface` | `#12121a` | `--hp-color-surface-raised` | `#2C2C2C` | changed: a neutral dark grey card |
+| `--hp-surface-elevated` | `#16161f` | `--hp-color-surface-overlay` | `#2C2C2C` | changed: the same neutral dark grey as a card |
 | `--hp-border` | `rgba(255,255,255,0.07)` | `--hp-color-border-subtle` | `rgb(255 255 255 / 0.07)` | same |
-| `--hp-border-accent` | `rgba(0,180,255,0.18)` | `--hp-color-border-accent` | `rgb(0 180 255 / 0.18)` | same |
-| `--hp-cyan` | `#00B4FF` | `--hp-color-brand-primary` | `#00B4FF` | same |
-| `--hp-blue` | `#00B4FF` | `--hp-color-brand-primary` | `#00B4FF` | same; duplicate name, retire |
-| `--hp-green` | `#00FF9D` | `--hp-color-status-ok` | `#00FF9D` | same |
-| `--hp-purple` | `#A855F7` | `--hp-color-status-ai` | `#A855F7` | same |
-| `--hp-amber` | `#ffaa00` | `--hp-color-status-attention` | `#FFAA00` | same |
-| `--hp-red` | `#FF6B6B` | `--hp-color-status-critical` | `#D4003A` | changed: fills become signal red; red text moves to status-critical-fg (#FB7F7B, close to today) |
-| `--hp-orange` | `#ff6b00` | `--hp-color-severity-high` | `#EE6E3F` | changed: re-stepped so high separates from critical and medium |
-| `--hp-grey` | `#5a5a6a` | `--hp-color-text-disabled` | `#615F70` | changed slightly; disabled text only (2.9:1 fails as content) |
-| `--hp-text-primary` | `#e0e0e0` | `--hp-color-text-primary` | `#DCDDE2` | near-identical; neutral now tinted toward the brand hue |
-| `--hp-text-secondary` | `#9a9aab` | `--hp-color-text-secondary` | `#A3A3B0` | near-identical |
-| `--hp-text-muted` | `#8a8a9a` | `--hp-color-text-muted` | `#888B9B` | near-identical |
-| `--hp-text-label` | `#858596` | `--hp-color-text-muted` | `#888B9B` | merged into muted |
+| `--hp-border-accent` | `rgba(0,180,255,0.18)` | `--hp-color-border-accent` | `rgb(238 184 104 / 0.18)` | changed: the cyan tint becomes a Sunlit Clay tint |
+| `--hp-cyan` | `#00B4FF` | `--hp-color-brand-primary` | `#F3F3F3` | changed: cyan becomes Sunlit Clay |
+| `--hp-blue` | `#00B4FF` | `--hp-color-brand-primary` | `#F3F3F3` | changed: cyan becomes Sunlit Clay; duplicate name, retire |
+| `--hp-green` | `#00FF9D` | `--hp-color-status-ok` | `#7EBC89` | changed: neon green becomes Emerald |
+| `--hp-purple` | `#A855F7` | `--hp-color-status-ai` | `#C9AAEE` | changed: a paler violet |
+| `--hp-amber` | `#ffaa00` | `--hp-color-status-attention` | `#EEB868` | changed: amber becomes Sunlit Clay |
+| `--hp-red` | `#FF6B6B` | `--hp-color-status-critical` | `#D33F49` | changed: fills become Raspberry; critical text is plain text, not red |
+| `--hp-orange` | `#ff6b00` | `--hp-color-severity-high` | `#D37E00` | changed: orange becomes a rust that separates from Raspberry and Sunlit Clay |
+| `--hp-grey` | `#5a5a6a` | `--hp-color-text-disabled` | `#787F85` | changed slightly; disabled text only (2.9:1 fails as content) |
+| `--hp-text-primary` | `#e0e0e0` | `--hp-color-text-primary` | `#F3F3F3` | changed slightly: a lighter neutral |
+| `--hp-text-secondary` | `#9a9aab` | `--hp-color-text-secondary` | `#CAD2D8` | changed: a lighter grey, tinted toward Jet Black |
+| `--hp-text-muted` | `#8a8a9a` | `--hp-color-text-muted` | `#9EA6AB` | changed: a lighter grey, tinted toward Jet Black |
+| `--hp-text-label` | `#858596` | `--hp-color-text-muted` | `#9EA6AB` | merged into muted |
 | `--hp-font` | `system stack` | `--hp-font-family-ui` | `-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, "Roboto", sans-serif` | same |
 | `--hp-font-mono` | `JetBrains Mono stack` | `--hp-font-family-mono` | `"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", "Menlo", "Consolas", "Liberation Mono", monospace` | same face; longer fallback list |
 | `--hp-radius` | `8px` | `--hp-radius-md` | `8px` | same |
 | `--hp-gap` | `16px` | `--hp-space-16` | `16px` | same |
-| `--hp-gradient` | `linear-gradient(135deg,#00B4FF,#00FF9D)` | `--hp-gradient-signature` | `linear-gradient(135deg, #00b4ff 0%, #00ff9d 100%)` | same |
-| `--hp-glass` | `rgba(10,10,15,0.7)` | `--hp-color-surface-glass` | `rgb(10 10 15 / 0.7)` | same |
+| `--hp-gradient` | `linear-gradient(135deg,#00B4FF,#00FF9D)` | `--hp-color-status-ok` | `#7EBC89` | retired: there is no gradient; the score takes its status colour |
+| `--hp-glass` | `rgba(10,10,15,0.7)` | `--hp-color-surface-glass` | `rgb(32 32 32 / 0.7)` | changed: follows the new dark page grey |
 | `--hp-glow-cyan` | `cyan glow` | `--hp-shadow-glow` | `0 0 24px 0 rgb(0 180 255 / 0.25)` | one glow token replaces three |
 <!-- END GENERATED:bridge -->
 

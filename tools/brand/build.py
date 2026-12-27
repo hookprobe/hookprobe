@@ -131,12 +131,15 @@ def gen_tokens_css(t: tk.Tokens) -> str:
             base.append((t.css_var(p), parts["shorthand"]))
             if parts["tracking"] != "0":
                 base.append((t.css_var(p) + "-tracking", parts["tracking"]))
+    first = t.ext.get("defaultTheme", "dark")
+    other = "light" if first == "dark" else "dark"
+    themed = {"dark": dark + [("color-scheme", "dark")], "light": light + [("color-scheme", "light")]}
     out = [f"/* {BANNER} */\n",
-           "/* HookProbe brand tokens. Dark is the default; add data-theme=\"light\" to any element for the light theme.\n"
+           f"/* HookProbe brand tokens. {first.capitalize()} is the default; add data-theme=\"{other}\" to any element for the {other} theme.\n"
            "   Print always uses the light theme. Use these variables; never copy their values. */\n\n",
            block(":root", base), "\n",
-           block(':root,\n[data-theme="dark"]', dark + [("color-scheme", "dark")]), "\n",
-           block('[data-theme="light"]', light + [("color-scheme", "light")]), "\n",
+           block(f':root,\n[data-theme="{first}"]', themed[first]), "\n",
+           block(f'[data-theme="{other}"]', themed[other]), "\n",
            "@media print {\n", block(":root", light + [("color-scheme", "light")], "  "), "}\n\n",
            "@media (prefers-reduced-motion: reduce) {\n",
            block(":root", [(t.css_var(p), "0ms") for p in t.index if p.startswith("motion.duration.") and p != "motion.duration.instant"], "  "),
@@ -246,14 +249,15 @@ def gen_themes_svg(t: tk.Tokens) -> str:
         o.append(f'<text x="24" y="218" fill="{c("text.muted")}" letter-spacing="1">STATUS</text>')
         for i, s in enumerate(("ok", "info", "attention", "critical", "ai", "inactive")):
             x = 24 + i * 86
-            o.append(f'<rect x="{x}" y="228" width="80" height="26" rx="4" fill="{c("status." + s)}"/>')
+            o.append(f'<rect x="{x}" y="228" width="80" height="26" rx="4" fill="{c("status." + s)}" stroke="{c("status." + s + "-border")}"/>')
             o.append(f'<text x="{x + 40}" y="245" text-anchor="middle" fill="{c("status.on-" + s)}">{s}</text>')
             o.append(f'<rect x="{x}" y="258" width="80" height="26" rx="4" fill="{c("status." + s + "-subtle")}" stroke="{c("status." + s + "-border")}"/>')
             o.append(f'<text x="{x + 40}" y="275" text-anchor="middle" fill="{c("status." + s + "-fg")}">{s}</text>')
         o.append(f'<text x="24" y="308" fill="{c("text.muted")}" letter-spacing="1">SEVERITY</text>')
         for i, s in enumerate(("critical", "high", "medium", "low", "info")):
             x = 24 + i * 103
-            o.append(f'<rect x="{x}" y="318" width="97" height="26" rx="4" fill="{c("severity." + s)}"/>')
+            edge = f' stroke="{c("severity.medium-border")}"' if s == "medium" else ""  # the one severity fill that needs its border
+            o.append(f'<rect x="{x}" y="318" width="97" height="26" rx="4" fill="{c("severity." + s)}"{edge}/>')
             o.append(f'<text x="{x + 48}" y="335" text-anchor="middle" fill="{c("severity.on-" + s)}">{s}</text>')
         o.append(f'<text x="24" y="368" fill="{c("text.muted")}" letter-spacing="1">CHART SERIES 1 TO 8</text>')
         for i in range(8):
@@ -335,11 +339,11 @@ def flow(pairs) -> str:
 def gen_front_matter(t: tk.Tokens) -> str:
     """Compact on purpose: this block is read by an agent on every design task. The full set is in brand/dist/tokens.css."""
     L = ["---", "# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0", "# " + BANNER, "version: alpha", "name: HookProbe",
-         "description: " + yq("Dark-first security operating system brand. HookProbe Cyan on HookProbe Black; neon is signal, never decoration."),
+         "description: " + yq("Security operating system brand. Five fixed colours on a light grey page; colour is signal, never decoration."),
          "colors:"]
     d = lambda rel: t.hex(t.themed("dark", rel))  # noqa: E731
     for name, hx in (("primary", d("brand.primary")), ("on-primary", d("brand.on-primary")), ("secondary", d("brand.accent")),
-                     ("tertiary", d("status.ai")), ("neutral", d("surface.canvas")), ("error", d("status.critical"))):
+                     ("tertiary", t.hex("color.signal.emerald-depths")), ("neutral", d("surface.canvas")), ("error", d("status.critical"))):
         L.append(f"  {name}: {yq(hx)}")
     for theme in tk.THEMES:
         L.append(f"  {theme}:")
@@ -425,6 +429,16 @@ def r_palette(t, ctx):
                 rows.append([fam, p.split(".")[-1], f"`{hx}`", rgb_s(hx), hsl_s(hx), cmyk_s(hx),
                              ratio(colorlab.contrast(hx, "#FFFFFF")), ratio(colorlab.contrast(hx, "#0A0A0F"))])
     return table(["Family", "Grade", "HEX", "RGB", "HSL", "CMYK (unproofed)", "On white", "On HookProbe Black"], rows)
+
+
+def r_brand_palette(t, ctx):
+    """The named brand base colours. The names live in tokens.json; the values are only ever read from the anchors."""
+    rows, jet = [], t.hex("color.signal.jet-black")
+    for c in t.ext["palette"]:
+        hx = t.hex(c["token"])
+        rows.append([f"**{c['name']}**", f"`{hx}`", rgb_s(hx), cmyk_s(hx), ratio(colorlab.contrast(hx, jet)),
+                     ratio(colorlab.contrast(hx, "#FFFFFF")), c["use"]])
+    return table(["Name", "HEX", "RGB", "CMYK (unproofed)", "On Jet Black", "On white", "Use"], rows)
 
 
 def r_signal(t, ctx):
@@ -681,7 +695,7 @@ def scenarios(area):
 
 
 REGIONS = {
-    "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
+    "brand-palette": r_brand_palette, "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
     "fill-dark": r_fill_dark, "fill-light": r_fill_light, "on-fill": r_on_fill, "type-product": r_type_product, "type-expressive": r_type_expressive,
     "fonts": r_fonts, "space": r_space, "size": r_size, "radius": r_radius, "layer": r_layer, "motion": r_motion, "elevation": r_elevation,
     "grid": r_grid, "charts": r_charts, "severity": r_severity, "status": r_status, "bridge": r_bridge, "components": r_components,
@@ -744,7 +758,7 @@ def gen_logos(root: str, t: tk.Tokens) -> dict:
     with open(os.path.join(root, LOGO_SOURCE), encoding="utf-8") as fh:
         paths = re.findall(r'<path [^>]*? d="([^"]+)"', fh.read())
     boxes = [path_bbox(d) for d in paths]
-    ink = t.hex("color.dark.surface.canvas")
+    ink = t.hex("color.palette.ink.98")              # the logo ink is its own decision: it does not follow the page colour
     out = collections.OrderedDict()
     for name, (kind, colour, use) in LOGO_USE.items():
         ds, bs = (paths, boxes) if kind == "lockup" else (paths[:1], boxes[:1])

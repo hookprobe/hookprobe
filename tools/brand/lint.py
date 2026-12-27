@@ -70,11 +70,27 @@ def check_contrast(t) -> list:
 def check_separation(t) -> list:
     out = []
     for rule in t.ext["separation"]:
+        # A recorded exception lowers the floor for one named pair only, and is itself a floor: the pair may not get closer.
+        recorded = {}
+        for e in rule.get("exceptions", []):
+            pair = e.get("pair") if isinstance(e.get("pair"), list) else []
+            floors = [e.get("minNormal"), e.get("minCvd")]
+            if len(set(pair)) != 2 or any(p not in rule["tokens"] for p in pair):
+                out.append(f"C2 exception {pair}: it must name two different tokens of the rule {rule.get('name', rule['tokens'])}")
+            elif any(isinstance(f, bool) or not isinstance(f, (int, float)) or f < 0 for f in floors):
+                out.append(f"C2 exception {pair}: minNormal and minCvd must both be numbers")
+            elif floors[0] > rule["minNormal"] or floors[1] > rule["minCvd"]:
+                out.append(f"C2 exception {pair}: an exception may only lower the rule's floors")
+            elif not e.get("decided") or not e.get("why"):
+                out.append(f"C2 exception {pair}: it needs who decided it and why")
+            else:
+                recorded[frozenset(pair)] = e
         for theme in tk.THEMES:
             for a, b, normal, cvd in build._separation(t, rule["tokens"], theme, rule["pairs"]):
-                if normal < rule["minNormal"] or cvd < rule["minCvd"]:
+                floor = recorded.get(frozenset((a, b)), rule)
+                if normal < floor["minNormal"] or cvd < floor["minCvd"]:
                     out.append(f"C2 {theme}: {a} and {b} are too close ({normal:.1f} normal, {cvd:.1f} colour-blind; "
-                               f"need {rule['minNormal']} and {rule['minCvd']})")
+                               f"need {floor['minNormal']} and {floor['minCvd']})")
     return out
 
 

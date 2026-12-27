@@ -43,6 +43,29 @@ class Colour(unittest.TestCase):
         t.ext["separation"] = [{"tokens": ["surface.canvas", "surface.raised"], "pairs": "all", "minNormal": 15, "minCvd": 6}]
         self.assertEqual(rules_hit(lint.check_separation(t)), {"C2"})
 
+    def test_a_recorded_exception_covers_its_pair_only_and_is_still_a_floor(self):
+        t = tk.Tokens(copy.deepcopy(TREE))
+        pair = ["surface.canvas", "surface.raised"]
+        rule = {"tokens": pair + ["surface.overlay"], "pairs": "all", "minNormal": 0, "minCvd": 0}
+        normal, cvd = next(s[2:] for s in build._separation(t, pair, "dark"))
+        rule.update(minNormal=normal + 1, exceptions=[{"pair": pair[::-1], "minNormal": normal - 0.1, "minCvd": 0,
+                                                       "decided": "test", "why": "test"}])
+        t.ext["separation"] = [rule]
+        self.assertFalse([f for f in lint.check_separation(t) if "dark: surface.canvas and surface.raised" in f])
+        rule["exceptions"][0]["minNormal"] = normal + 0.5
+        self.assertTrue([f for f in lint.check_separation(t) if "dark: surface.canvas and surface.raised" in f])
+
+    def test_a_bad_exception_is_reported_and_does_not_apply(self):
+        pair = ["surface.canvas", "surface.raised"]
+        good = {"pair": pair, "minNormal": 0, "minCvd": 0, "decided": "test", "why": "test"}
+        for change in ({"pair": ["surface.canvas", "surface.raisd"]}, {"pair": ["surface.canvas"]}, {"minCvd": None}, {"minNormal": "0"},
+                       {"minNormal": 99}, {"decided": ""}, {"why": ""}):
+            t = tk.Tokens(copy.deepcopy(TREE))
+            t.ext["separation"] = [{"tokens": pair, "pairs": "all", "minNormal": 90, "minCvd": 6, "exceptions": [dict(good, **change)]}]
+            found = lint.check_separation(t)
+            self.assertTrue([f for f in found if f.startswith("C2 exception")], change)
+            self.assertTrue([f for f in found if "surface.canvas and surface.raised are too close" in f], change)
+
 
 class Tokens(unittest.TestCase):
     def test_shipped_tokens_are_valid(self):
