@@ -397,24 +397,33 @@ pub fn power_to_db10(p: u32) -> i16 {
     ((log2_q10 * 30_103 + (500 << 10)) / (1_000 << 10)) as i16
 }
 
-/// The most recent `M` bursts, kept in time order for the detectors.
+/// The most recent `M` bursts, kept in time order for the detectors, each with how wide
+/// it was measured to be where that is known.
 #[derive(Debug, Clone)]
 pub struct Window<const M: usize> {
     buf: [Burst; M],
+    /// The bandwidth of each burst, Hz, in step with `buf`; 0 where it is not known.
+    width: [u32; M],
     len: usize,
     dropped: u32,
 }
 
 impl<const M: usize> Default for Window<M> {
     fn default() -> Self {
-        Window { buf: [Burst { t_us: 0, freq_hz: 0 }; M], len: 0, dropped: 0 }
+        Window { buf: [Burst { t_us: 0, freq_hz: 0 }; M], width: [0; M], len: 0, dropped: 0 }
     }
 }
 
 impl<const M: usize> Window<M> {
-    /// Add a burst in its place by time. When the window is full the oldest burst is
-    /// dropped to make room; a burst older than everything in a full window is not kept.
+    /// Add a burst whose width is not known. See [`push_wide`](Self::push_wide).
     pub fn push(&mut self, b: Burst) {
+        self.push_wide(b, 0)
+    }
+
+    /// Add a burst in its place by time, with its bandwidth in Hz (0: not known). When
+    /// the window is full the oldest burst is dropped to make room; a burst older than
+    /// everything in a full window is not kept.
+    pub fn push_wide(&mut self, b: Burst, width_hz: u32) {
         if M == 0 {
             self.dropped += 1;
             return;
@@ -425,15 +434,24 @@ impl<const M: usize> Window<M> {
                 return;
             }
             self.buf.copy_within(1.., 0);
+            self.width.copy_within(1.., 0);
             self.len -= 1;
         }
         let mut i = self.len;
         while i > 0 && self.buf[i - 1].t_us > b.t_us {
             self.buf[i] = self.buf[i - 1];
+            self.width[i] = self.width[i - 1];
             i -= 1;
         }
         self.buf[i] = b;
+        self.width[i] = width_hz;
         self.len += 1;
+    }
+
+    /// The bandwidth of each burst held, Hz, in the order of [`as_slice`](Self::as_slice);
+    /// 0 where it is not known.
+    pub fn widths(&self) -> &[u32] {
+        &self.width[..self.len]
     }
 
     /// The bursts held, oldest first.
@@ -676,5 +694,27 @@ mod tests {
         assert!(w.is_full() && w.len() == 4);
         w.clear();
         assert!(w.as_slice().is_empty() && w.is_empty() && !w.is_full());
+    }
+
+    #[test]
+    fn each_bursts_width_stays_with_it_whatever_the_order_and_whoever_makes_room() {
+        let mut w = Window::<4>::default();
+        // out of order, and one whose width is not known
+        w.push_wide(Burst { t_us: 30, freq_hz: 0 }, 300);
+        w.push_wide(Burst { t_us: 10, freq_hz: 0 }, 100);
+        w.push(Burst { t_us: 20, freq_hz: 0 });
+        let held = |w: &Window<4>| w.as_slice().iter().map(|b| b.t_us).zip(w.widths().iter().copied()).collect::<Vec<_>>();
+        assert_eq!(held(&w), [(10, 100), (20, 0), (30, 300)]);
+        w.push_wide(Burst { t_us: 25, freq_hz: 0 }, 250);
+        w.push_wide(Burst { t_us: 40, freq_hz: 0 }, 400); // full: the burst at 10 goes, and its width with it
+        assert_eq!(held(&w), [(20, 0), (25, 250), (30, 300), (40, 400)]);
+        w.push_wide(Burst { t_us: 22, freq_hz: 0 }, 220); // 20 goes; 22 takes its place by time
+        assert_eq!(held(&w), [(22, 220), (25, 250), (30, 300), (40, 400)]);
+        w.push_wide(Burst { t_us: 5, freq_hz: 0 }, 50); // not kept
+        assert_eq!(held(&w), [(22, 220), (25, 250), (30, 300), (40, 400)]);
+        w.clear();
+        assert!(w.widths().is_empty());
+        w.push_wide(Burst { t_us: 1, freq_hz: 0 }, 7);
+        assert_eq!(held(&w), [(1, 7)]);
     }
 }

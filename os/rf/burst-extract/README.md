@@ -22,7 +22,10 @@ and never looks at what a transmission carries.
   widened it, the next was measured from the new edge, and in time it covered the band
   and took every burst for part of itself. With a carrier 1.7 MHz from a hopping link in
   one synthetic sample stream, the link was found in the first 400 ms and never again.
-- `Window<M>` keeps the most recent bursts in time order, as the detectors need them.
+- `Window<M>` keeps the most recent bursts in time order, as the detectors need them, and
+  beside each the bandwidth it was measured with (`push_wide`, `widths`; 0 where it is
+  not known). The detectors take a burst as a time and a frequency; the width is for the
+  step before them that sets aside a burst far wider than its group's others.
 - `power_to_db10` converts a linear power reading to tenths of a decibel without floating
   point.
 

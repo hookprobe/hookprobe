@@ -128,11 +128,11 @@ fn one_list_of_bursts_gives_the_answer_the_shared_step_gives() {
 
     let bursts: Vec<Burst> = list.iter().map(|&(t, khz)| Burst { t_us: t, freq_hz: khz as u64 * 1_000 }).collect();
     let c = cfg();
-    let rules = Rules { sorter: &c.sorter, elrs: &c.elrs, hopper: &c.hopper };
+    let rules = Rules { sorter: &c.sorter, elrs: &c.elrs, hopper: &c.hopper, width_outlier: c.width_outlier };
     let window = ours[0].detection.window;
     let mut direct = Vec::new();
     let prov = |t| Provenance { sensor_id: KEY, rx_time_us: t, time_uncertainty_us: 4_000 + 64 };
-    classify_window(&bursts, window, &rules, prov, |d| direct.push(d));
+    spectrum_ingest::classify_window(&bursts, window, &rules, prov, |d| direct.push(d));
 
     assert_eq!((ours.len(), direct.len()), (1, 1));
     assert_eq!(ours[0].detection, direct[0], "the same window, group, rule and account");

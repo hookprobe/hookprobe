@@ -31,8 +31,12 @@ the chain be run end to end on one machine.
 
 - **Bursts.** A burst's time is the unit's monotonic time. Time is cut into windows of
   400 ms on that clock, on a fixed grid. When a window ends its bursts go through
-  `spectrum_ingest::classify_window`, the step the pipeline that reads spectra takes, now
-  shared. One list of bursts gives one answer whichever way it arrived.
+  `spectrum_ingest::classify_window_wide`, the step the pipeline that reads spectra
+  takes, now shared. One list of bursts gives one answer whichever way it arrived. The
+  width a unit reports for each burst goes with it: a burst more than `width_outlier`
+  times as wide as the middle one of its group (4 by default, 0 for none) is not shown to
+  the rules, and a window's summary counts them as `set_aside`. The widths are the
+  unit's word, like everything else in a record.
 - **Lists of bursts.** A record may carry up to 28 bursts. Each is put in the window it
   began in, as if it had come in a record of its own: a list is not held to one window,
   and the detectors cannot tell the two apart.

@@ -136,15 +136,20 @@ struct Tally {
     too_short: u32,
     carriers: u32,
     lost: u32,
+    /// Bursts not shown to the rules for their width.
+    set_aside: u32,
 }
 
 fn capture(seed: u64, windows: u64, threshold_db10: i16, emitters: &[Emitter]) -> Tally {
-    capture_with(seed, windows, threshold_db10, emitters, elrs_detector::Config::default())
+    capture_with(seed, windows, threshold_db10, emitters, None)
 }
 
-fn capture_with(seed: u64, windows: u64, threshold_db10: i16, emitters: &[Emitter], elrs: elrs_detector::Config) -> Tally {
+/// `width_outlier`: the factor past which a burst is set aside for its width, or `None`
+/// for the one a new pipeline has.
+fn capture_with(seed: u64, windows: u64, threshold_db10: i16, emitters: &[Emitter], width_outlier: Option<u8>) -> Tally {
     let spectrum = burst_extract::Config { threshold_db10, ..burst_extract::Config::new(FIRST_BIN_HZ, BIN_HZ as u32, FRAME_US as u32) };
-    let mut ing = Ingest::<BINS, 256>::new(Config { elrs, ..Config::new(spectrum, 7, 20) }).unwrap();
+    let cfg = Config::new(spectrum, 7, 20);
+    let mut ing = Ingest::<BINS, 256>::new(Config { width_outlier: width_outlier.unwrap_or(cfg.width_outlier), ..cfg }).unwrap();
     let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
     let frames = windows * WINDOW_FRAMES;
     let bursty: Vec<Vec<(u64, u64)>> = emitters
@@ -215,6 +220,7 @@ fn capture_with(seed: u64, windows: u64, threshold_db10: i16, emitters: &[Emitte
                     tally.too_short += w.too_short;
                     tally.carriers += w.carriers;
                     tally.lost += w.lost;
+                    tally.set_aside += w.set_aside as u32;
                 }
                 in_window = (0, 0, 0, 0);
             }
@@ -229,7 +235,7 @@ fn link(db: u8) -> Emitter {
 }
 
 fn show(t: &Tally) -> String {
-    format!("win {:2} early {:3} | elrs@4000 {:2} @6667 {:2} other {} unknown {:2} | bursts {:5} groups {:2} unassigned {:4} short {:6} carriers {} lost {}", t.windows, t.early, t.fired_4000, t.fired_6667, t.other_elrs, t.unknown, t.bursts, t.groups, t.unassigned, t.too_short, t.carriers, t.lost)
+    format!("win {:2} early {:3} | elrs@4000 {:2} @6667 {:2} other {} unknown {:2} | bursts {:5} groups {:2} unassigned {:4} short {:6} carriers {} lost {} aside {}", t.windows, t.early, t.fired_4000, t.fired_6667, t.other_elrs, t.unknown, t.bursts, t.groups, t.unassigned, t.too_short, t.carriers, t.lost, t.set_aside)
 }
 
 /// The figures a table row pins: full windows, windows the ExpressLRS rule fired in at
@@ -347,45 +353,38 @@ fn two_links_at_once_are_each_found() {
 }
 
 #[test]
-fn a_wide_emitter_that_comes_and_goes_turns_the_link_into_an_unknown_hopper() {
+fn a_wide_emitter_that_comes_and_goes_no_longer_takes_the_links_rule_away() {
     // Something 20 MHz wide in the middle of the band, 6 dB above the link, on air a
     // share of the time in transmissions of 0.2 to 2.2 ms.
     let wide = |duty: u64| Emitter::Bursty { seed: 77, centre_hz: 2_437_000_000, width_hz: 20_000_000, duty_pct: duty, power: level(26) };
-    let mut table = Vec::new();
-    for duty in [10, 20, 30, 40, 60] {
-        let t = capture(4, 5, 120, &[link(20), wide(duty)]);
-        println!("on air {duty} %: {}", show(&t));
-        assert_eq!((t.other_elrs, t.fired_6667), (0, 0));
-        table.push((duty, t.windows, t.early, t.fired_4000, t.unknown, t.unassigned, t.lost));
-    }
-    // (share of time on air, full windows of five, windows ended early, windows the
-    // ExpressLRS rule fired in, unknown-hopper firings, bursts in no group, bursts lost)
-    assert_eq!(
-        table,
-        [
-            (10, 5, 0, 5, 0, 155, 2),
-            (20, 5, 0, 4, 1, 296, 19),
-            // the link is still found in every window, as something that hops at 4 ms
-            (30, 5, 0, 1, 4, 454, 16),
-            (40, 5, 0, 0, 5, 595, 8),
-            // the list of 256 fills before a window is over
-            (60, 1, 5, 0, 1, 161, 10),
-        ]
-    );
+    let table = |width_outlier: Option<u8>| {
+        let mut table = Vec::new();
+        for duty in [10, 20, 30, 40, 60] {
+            let t = capture_with(4, 5, 120, &[link(20), wide(duty)], width_outlier);
+            println!("factor {width_outlier:?}, on air {duty} %: {}", show(&t));
+            assert_eq!((t.other_elrs, t.fired_6667), (0, 0));
+            table.push((duty, t.windows, t.fired_4000, t.unknown, t.set_aside));
+        }
+        table
+    };
+    // (share of time on air, full windows of five, windows the ExpressLRS rule fired in,
+    // unknown-hopper firings, bursts set aside for their width)
+    //
+    // With no burst set aside, which is how it was: the link is found in every window,
+    // but from one transmission in five upward as something that hops at 4 ms and not as
+    // ExpressLRS. The rule asks that nine in ten of a group's bursts lie within 100 kHz
+    // of a channel of the plan, and a packet that overlaps a wide transmission is
+    // measured as one wide burst, centred wherever the two together are.
+    assert_eq!(table(Some(0)), [(10, 5, 5, 0, 0), (20, 5, 4, 1, 0), (30, 5, 1, 4, 0), (40, 5, 0, 5, 0), (60, 1, 0, 1, 0)]);
+    // As a new pipeline is, with a burst more than four times as wide as the middle one
+    // of its group set aside: the rule fires in every window that runs its length. At 60 % the list of 256 still
+    // fills before a window is over: the sorter and the list see every burst.
+    assert_eq!(table(None), [(10, 5, 5, 0, 13), (20, 5, 5, 0, 36), (30, 5, 5, 0, 43), (40, 5, 5, 0, 51), (60, 1, 1, 0, 22)]);
 
-    // Alone it fires nothing: it does not hop.
+    // Alone the wide emitter fires nothing: it does not hop.
     let alone = capture(4, 5, 120, &[wide(30)]);
     println!("alone, 30 %: {}", show(&alone));
-    assert_eq!((alone.windows, alone.groups, alone.fired_4000, alone.unknown), (5, 0, 0, 0));
-
-    // Why the link's rule stops firing. The rule asks that nine in ten of a group's
-    // bursts lie within 100 kHz of a channel of the plan. A packet that overlaps a wide
-    // transmission is measured as one wide burst, centred wherever the two together
-    // are. With every frequency counted as on the plan, the rule fires in every window.
-    let any_frequency = elrs_detector::Config { freq_tol_hz: 500_000, ..Default::default() };
-    let t = capture_with(4, 5, 120, &[link(20), wide(30)], any_frequency);
-    println!("on air 30 %, every frequency on the plan: {}", show(&t));
-    assert_eq!((t.windows, t.fired_4000, t.unknown), (5, 5, 0));
+    assert_eq!((alone.windows, alone.groups, alone.fired_4000, alone.unknown, alone.set_aside), (5, 0, 0, 0, 0));
 }
 
 #[test]

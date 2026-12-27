@@ -64,9 +64,15 @@ impl Sender {
 
     /// Bursts of 1 ms, `(scene time, kHz)`, in the order they began.
     fn list(&mut self, bursts: &[(u64, u32)]) -> Vec<u8> {
+        let wide: Vec<(u64, u32, u16)> = bursts.iter().map(|&(t, khz)| (t, khz, 200)).collect();
+        self.list_wide(&wide)
+    }
+
+    /// The same with each burst's width, kHz.
+    fn list_wide(&mut self, bursts: &[(u64, u32, u16)]) -> Vec<u8> {
         let t0 = bursts[0].0;
         let listed: Vec<ListedBurst> =
-            bursts.iter().map(|(t, khz)| ListedBurst { offset_us: (t - t0) as u32, duration_us: 1_000, centre_khz: *khz, width_khz: 200, value_cdb: -6_200 }).collect();
+            bursts.iter().map(|&(t, khz, width_khz)| ListedBurst { offset_us: (t - t0) as u32, duration_us: 1_000, centre_khz: khz, width_khz, value_cdb: -6_200 }).collect();
         let (low, high) = (bursts.iter().map(|b| b.1).min().unwrap() - 100, bursts.iter().map(|b| b.1).max().unwrap() + 100);
         let mut packed = [0u8; 28 * 16];
         self.record(
@@ -80,6 +86,23 @@ impl Sender {
                 value_cdb: -6_200,
                 unit: sensor_ingest::Unit::CentiDbm,
                 detail: Detail::Bursts(BurstList::pack(&listed, &mut packed).unwrap()),
+            }),
+        )
+    }
+
+    /// One burst of 1 ms in a record of its own.
+    fn burst_wide(&mut self, at_us: u64, khz: u32, width_khz: u32) -> Vec<u8> {
+        self.record(
+            at_us,
+            Body::Observation(Observation {
+                gain: 1,
+                uncertainty_cdb: 150,
+                centre_khz: khz,
+                width_khz,
+                window_us: 1_000,
+                value_cdb: -6_200,
+                unit: sensor_ingest::Unit::CentiDbm,
+                detail: Detail::Burst { offset_us: 0, duration_us: 1_000 },
             }),
         )
     }
@@ -509,4 +532,47 @@ fn the_stage_after_this_one_follows_each_sensors_firings_apart_and_says_who_else
     let seen: Seen<16> = run(s);
     let (got, unplaced) = hypotheses(&seen, false);
     assert_eq!((got.iter().map(|h| (h.emitter.receiver, h.receivers)).collect::<Vec<_>>(), unplaced), (vec![(0, 1)], 9));
+}
+
+#[test]
+fn a_burst_the_unit_reports_as_far_wider_than_the_links_others_is_set_aside() {
+    // One sensor, two windows of the stand-in link in lists of sixteen. In each list the
+    // unit reports two bursts as 20 MHz wide: packets it measured together with a wide
+    // transmission.
+    // `width_outlier`: the factor, or `None` for the one a new path has. `singly`: each
+    // burst in a record of its own, and not sixteen to a list.
+    let summaries = |width_outlier: Option<u8>, singly: bool| {
+        let mut node = Ingest::<1>::new(Limits { max_record: 512, rate_per_s: 1_000, burst: 1_000, heartbeat_limit_us: 3 * SECOND, max_time_uncertainty_us: 1_000_000 }).unwrap();
+        assert!(node.enroll(0, KEYS[0], None, 0));
+        let cfg = Config::new(KEYS[0], 64, 100);
+        let mut path = Path::<256>::new(Config { width_outlier: width_outlier.unwrap_or(cfg.width_outlier), ..cfg }).unwrap();
+        let mut sender = Sender::new(0, 0);
+        let mut out = Vec::new();
+        for record in 0..13u64 {
+            let bursts: Vec<(u64, u32, u16)> = (0..16u64)
+                .map(|n| {
+                    let packet = record * 16 + n;
+                    (SECOND + packet * 4_000, 868_250 + (packet * 7 % 12) as u32 * 500, if n % 8 == 5 { 20_000 } else { 200 })
+                })
+                .collect();
+            let now = SECOND + record * 64_000;
+            let records: Vec<Vec<u8>> =
+                if singly { bursts.iter().map(|&(t, khz, width)| sender.burst_wide(t, khz, width as u32)).collect() } else { vec![sender.list_wide(&bursts)] };
+            for bytes in &records {
+                let Verdict::Accepted(a) = node.on_record(0, bytes, now) else { panic!("refused") };
+                path.on_accepted(&a, |e| out.push(e));
+            }
+        }
+        path.finish(|e| out.push(e));
+        out.iter().filter_map(|e| if let Event::Window(w) = e { Some((w.bursts, w.groups, w.detections, w.set_aside)) } else { None }).collect::<Vec<_>>()
+    };
+    // (bursts, groups, firings, bursts set aside), a window to a line: one in eight of
+    // each window's bursts, by the widths the unit put in its records. The stand-in link
+    // is on no plan, so it fires as an unknown hopper either way; what the rule for a
+    // plan gains is measured in spectrum-ingest's tests.
+    assert_eq!(summaries(None, false), [(50, 1, 1, 6), (100, 1, 1, 13), (58, 1, 1, 7)]);
+    assert_eq!(summaries(Some(0), false), [(50, 1, 1, 0), (100, 1, 1, 0), (58, 1, 1, 0)]);
+    // each burst in a record of its own carries its width as well
+    assert_eq!(summaries(None, true), summaries(None, false));
+    assert_eq!(summaries(Some(4), true), summaries(None, false));
 }
