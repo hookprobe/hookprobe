@@ -9,6 +9,7 @@
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
 //! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
+//! hsp-sync put-back --number N --name FILE --folder DIR               (one old file back as the newest version)
 //! hsp-sync snapshot-files --number N                                   (what a snapshot holds against now; reads no file)
 //! hsp-sync verify --number N [--name FILE | --sample N]                (reads a snapshot's files back and checks them)
 //! hsp-sync check … [--accept-gone] [--accept-restored]
@@ -45,6 +46,8 @@
 //! file, or one deleted since, without rolling the whole volume back as `restore` does. The folder must be
 //! new or empty. Nothing on the node changes. To put an old file back, copy it into the folder you `push`.
 //! Any device that reads the namespace can do it; it needs the key the file was stored under.
+//! `put-back` does that copy and push for one file, and stops if the file in the folder has changes this
+//! device has not stored.
 //! `snapshot-files` says which files a snapshot holds and which of them are older than the file now or
 //! deleted since, from the listings alone. `verify --number N` reads a snapshot's files back and checks
 //! every chunk, writing nothing: the check that a snapshot can bring the files back, before it is needed.
@@ -349,6 +352,31 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("READ {name}: {} bytes from byte {from} of {}, object {}, generation {}; {} of {} chunks fetched. A part, not checked as a whole file", p.bytes.len(), p.len, p.object, p.generation, p.fetched, p.chunks);
             Ok(true)
         }
+        "put-back" => {
+            let number = u8::try_from(number.ok_or("--number N is needed")?).map_err(|_| "--number is 0 to 63")?;
+            let name = name.ok_or("--name FILE is needed")?;
+            let p = hsp_sync::put_back(&mut shell, &cfg, number, &name, &folder.ok_or("--folder DIR is needed")?, &mut entropy)?;
+            if p.same {
+                println!("PUT-BACK {name}: the folder already holds the bytes snapshot {number} does ({} bytes). Nothing was written or stored", p.from.3);
+                return Ok(true);
+            }
+            println!("WROTE {name}: {} bytes, as snapshot {number} holds it (object {}, generation {})", p.from.3, p.from.1, p.from.2);
+            let p = p.pushed;
+            checked(&p.checked);
+            if p.held_back > 0 {
+                println!("HELD BACK: the file is in the folder and NOT on the node. {} files the node holds have changed in the folder, which is {mass} or more: see `push`", p.held_back);
+                return Ok(false);
+            }
+            for (name, object, generation, bytes) in &p.stored {
+                println!("STORED {name}: object {object}, generation {generation}, {bytes} bytes");
+            }
+            for (name, reason) in &p.skipped {
+                println!("SKIPPED {name}: {reason}");
+            }
+            let back = p.stored.iter().any(|f| f.0 == name);
+            println!("PUT-BACK {name}: {}. The volume was not restored; {} other files of the folder were stored with it", if back { "the node holds the old bytes as its newest version" } else { "NOT stored" }, p.stored.len() - usize::from(back));
+            Ok(back && p.skipped.is_empty() && p.checked.open() == 0)
+        }
         "snapshot-files" => {
             let number = u8::try_from(number.ok_or("--number N is needed")?).map_err(|_| "--number is 0 to 63")?;
             let f = hsp_sync::snapshot_files(&mut shell, &cfg, number)?;
@@ -450,7 +478,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, pull-snapshot, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, pull-snapshot, put-back, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
     }
 }
 
