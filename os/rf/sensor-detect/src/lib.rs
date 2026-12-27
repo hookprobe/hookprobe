@@ -91,6 +91,7 @@
 #![forbid(unsafe_code)]
 
 pub mod compare;
+pub mod place;
 pub mod reception;
 
 use burst_extract::Window;

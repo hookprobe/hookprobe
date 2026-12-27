@@ -83,9 +83,9 @@ time.
 
 ## Limits
 
-- No shipping code calls it yet. A test of `steady-detector` (`tests/narrow_band.rs`)
-  uses it to name where a span lies; `sensor-detect` and `steady-detector` themselves
-  pass frequencies on without a label, and joining them is a later step.
+- `sensor-detect` can name the band an event lies in (its `place` module), and
+  `slice-airtime` takes its slices from here. No rule reads a label, and nothing that
+  runs on a node or a unit calls either: the kernel calls none of this workspace.
 - Not validated against a receiver: a label is only as right as the frequency it is
   given, and no frequency here has come from hardware.
 - It is a snapshot of documents read on 2026-12-27. Plans change; a changed figure is a

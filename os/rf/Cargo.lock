@@ -167,6 +167,7 @@ dependencies = [
 name = "sensor-detect"
 version = "0.0.26"
 dependencies = [
+ "band-plan",
  "burst-extract",
  "burst-sorter",
  "dji-droneid-decoder",

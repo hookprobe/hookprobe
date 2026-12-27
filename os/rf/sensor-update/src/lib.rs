@@ -43,8 +43,9 @@
 //!   the caller's answer, [`Found`]. The signing identity for sensor firmware is not
 //!   decided, and nothing here touches a key.
 //! - **Not firmware and not a first stage.** No processor is chosen. Nothing calls this.
-//! - **[`Stored`] must survive a restart and be written whole or not at all.** A torn
-//!   write is not modelled. One that cannot be read starts the recovery image.
+//! - **[`Stored`] must survive a restart and be written whole or not at all.** [`store`]
+//!   keeps it in two copies so that a write cut short is not read as a whole one, on
+//!   the conditions it states. One that cannot be read starts the recovery image.
 //! - **The floor must be kept where a running image cannot lower it.** Here it is a
 //!   number the caller stores.
 //! - **The version counter of an image is read only from an image the verifier
@@ -53,6 +54,8 @@
 //! `no_std`, no heap, no floating point.
 
 use sensor_ingest::{UpdateState, UpdateStatus};
+
+pub mod store;
 
 /// What survives a restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
