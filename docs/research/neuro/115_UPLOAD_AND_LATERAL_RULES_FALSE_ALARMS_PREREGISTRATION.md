@@ -1,7 +1,7 @@
 # 115: Do rules 117 and 118 stay quiet on ordinary traffic? (pre-registration, 2026-12-27)
 
 **Status: run and scored once on 2026-12-27 (§7). No false alert from either rule. Rule 118 (bulk upload): PASS. Rule 117
-(lateral movement): not settled; it passes on office computers, and homes and phones had nothing to test it on.** §1 to §6 are
+(lateral movement): not settled; it passes on office computers, and homes and phones had nothing to test it on. A real household did set off rule 118: read §8 with this result.** §1 to §6 are
 the plan as it stood before the run.
 
 ## 1. Question
@@ -205,3 +205,18 @@ office and phones are now spent for both rules.
 
 SHA-256 of the list of output hashes: `5eadf78717d97b12d6f28d64ece68ad3cef434dc81f58061ccdd457bd61f6286`; of the printed score:
 `fd0cf0bdfa7e28000c635a3aa23a03004fdbf11a9220860c1386461d26949c25`.
+
+## 8. Correction: earlier evidence this document missed (2026-12-27)
+
+§1 says that nobody knew how often the two rules alert when nothing is wrong. **That was wrong.** HomePods had already replayed 24 hours
+of a real household through the kernel (DET-01, `docs/design/det01-home-24h-remeasured-2026-12-22.md`). Neuro found it only after the
+score, while planning the field study.
+
+- **Rule 118 alerted twice in that one day,** on the path the product uses. HomePods inspected one of the two: a device sent 59 MB to one
+  server within 60 s, so the rule did what it says. The document calls that household day benign.
+- **Rule 117 did not alert** in those 24 hours.
+- **What it does to the result:** U1 stays PASS for the three sets, as scored; no gate is changed afterwards. But the PASS does not
+  carry over to a home of today. This is one day, and the document does not give the number of devices, so there is no rate to
+  compare with the bar. It agrees with the limit in §7 that newer devices send more.
+- **What to say about rule 118:** quiet on the three public sets, and set off by an ordinary upload in a real household. An alert is
+  a notice of a large upload, not a sign of theft. The field study (doc 116) is where a rate would come from.
