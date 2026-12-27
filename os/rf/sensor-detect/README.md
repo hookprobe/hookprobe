@@ -12,7 +12,10 @@ the step between them, for one enrolled sensor.
 ```
 record taken ─┬ burst or list → window of bursts → burst-sorter → detectors → Detection
               ├ broadcast ────→ Remote ID or DroneID decoder ─────────────→ Broadcast
-              └ band aggregate ──────────────────────────────────────────→ Band
+              ├ band aggregate ──────────────────────────────────────────→ Band
+              └ noise floor ─────────────────────────────────────────────→ Floor
+                                                                             │
+                             reception::Watch: outside its range for longer than a set time?
 ```
 
 It is not a backlog item of its own. It is the part of I-1 ("sensor-ingest service against a
@@ -35,6 +38,12 @@ the chain be run end to end on one machine.
   operator's and the take-off positions) is left out unless the set-up says the site keeps
   it. The aircraft's own position is passed on either way.
 - **Band aggregates** are passed on with their time and nothing more.
+- **Noise floors.** A reading of a band's noise floor is passed on the same way. A
+  `reception::Watch` follows the readings of the bands it was given a calibrated range
+  for, and reports when a floor has been outside its range for longer than a set time,
+  and when it has been inside again for longer than a second set time. That is the fact
+  behind OP-12 of the evidence schema, "reception degraded in band X", the one condition
+  of its list that is about the radio environment.
 - **Time.** Every event carries an `evidence_time::Stamp`: the unit's monotonic time, its
   estimate of common time, and a bound. A window takes its time from the record in it whose
   bound is smallest, and widens the bound by what the unit's oscillator can have mismeasured
@@ -195,8 +204,106 @@ through the whole chain and into `rf-correlate`: 15 firings and 6 broadcasts gav
 continuing emitter" and then, at 2 s, "a broadcast with a control link", confidence 20 of
 100. A hypothesis never opens an alert.
 
-`rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with ten
+`rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with eleven
 seeds; `tools/fuzz/heqk-rf` has its libFuzzer target.
+
+## Reception
+
+`reception::Watch` holds, for each band and gain state it is given, the range the floor was
+calibrated to lie in, and three times.
+
+- A reading is **outside** when the floor is above the range, or below it, by more than
+  the reading's own measurement uncertainty; **inside** when it lies in the range with the
+  uncertainty to spare on both sides. One that could be either is neither, and ends a
+  stretch of either kind.
+- Readings no further apart than the set gap, in one boot of the unit, make a stretch.
+  Outside for longer than the hold time: reception in that band is degraded, from the
+  start of the stretch. Inside for longer than the clear time: it is so no longer.
+- What was shown stands through a silence and through a restart of the unit. A length is
+  stated only within one boot, since a restart starts the unit's clock again.
+- Below the range is outside too: a floor that drops is a receiver that hears less.
+- A reading from too little of its window, for a band with no range, or for a moment
+  before the last one used, is counted and changes nothing.
+
+`spectrum-ingest` states the same fact for spectra a node reads itself, for one band and
+with a plainer rule (no uncertainty, over at the first window inside the range). This is
+the same fact from a unit's records, where readings can be late, thin or missing.
+
+**It states no cause.** The wording of the condition is fixed by the schema and names no
+source and no actor; the module has no word for either, and a test holds it to that. It
+raises no alert and writes no record: it reports a change, and what follows is the rule
+path's. It has no default range and no default time, since no receiver has been calibrated.
+
+**The whole way** (`tests/reception.rs`): spectra whose level is stepped at 2 s and back at
+4 s, through `burst-extract`, whose learned floor the simulated unit reads every 100 ms and
+sends as a record; the node's table, the path and a watch with a range 5 dB either side of
+the quiet level, a hold of 300 ms and a clear of 500 ms. Readings are sure to 1.5 dB.
+
+| Step | Furthest floor reported | Said degraded (from, at) | Said restored (from, at) |
+|---|---|---|---|
+| +3 dB | −101 dBFS | no | |
+| +6 dB | −98 dBFS | no: 1 dB outside, sure to 1.5 dB | |
+| +7 dB | −97 dBFS | 2.0 s, 2.3 s | 4.0 s, 4.5 s |
+| +10 dB | −94 dBFS | 2.0 s, 2.3 s | 4.0 s, 4.5 s |
+| +20 dB | −84 dBFS | 2.1 s, 2.4 s | 4.0 s, 4.5 s |
+| +40 dB | −64 dBFS | 2.1 s, 2.4 s | 4.0 s, 4.5 s |
+| −6 dB | −110 dBFS | no | |
+| −7 dB | −111 dBFS | 2.0 s, 2.3 s | 4.0 s, 4.5 s |
+| −15 dB | −119 dBFS | 2.0 s, 2.3 s | 4.0 s, 4.5 s |
+
+A step above the extractor's own threshold of 12 dB is one long transmission to it, and its
+floor climbs 0.1 dB every 32 frames: the first reading after such a step is not yet
+outside, and the fact is said 100 ms later. The delay is the estimator's, not the watch's.
+
+**Why it is worth saying.** A link's packets are 20 dB above the quiet level and the
+extractor wants 12 dB over the floor. With the level 10 dB up for two seconds:
+
+| Second of the scene | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| Bursts that reached the node | 231 | 233 | 0 | 0 | 232 | 233 | 232 |
+| Firings | 3 | 2 | 0 | 0 | 3 | 2 | 3 |
+
+Two seconds with no burst and no firing, and nothing in the detections says why. The floor
+does. With the level 7 dB up every packet is still seen and the fact is said all the same:
+it is about the floor and its range, not about what was missed.
+
+**A reading is an observation like a burst.** It waits in the same buffer, leaves in the
+same order and is given up the same way. With that link on air (233 bursts a second) and
+70 readings in all:
+
+| Records a second | Bursts in a record | Observations the unit gave up | Readings that reached | Said |
+|---|---|---|---|---|
+| 400 | 1 | 0 | 70 | degraded and restored, on time |
+| 260 | 1 | 0 | 70 | on time |
+| 200 | 1 | 178 | 58 | on time; restored 100 ms late |
+| 100 | 1 | 778 | 32 | nothing |
+| 50 | 1 | 1,078 | 31 | nothing |
+| 20 | 1 | 1,258 | 1 | nothing |
+| 50 | up to 16 | 0 | 69 | on time |
+| 20 | up to 16 | 527 | 61 | on time |
+| 10 | up to 16 | 619 | 1 | nothing |
+
+How many readings get through at one rate depends on how the times of the packets, the
+readings and the records fall against each other, which in a model is exact and on air is
+not. The direction is what the table is for: a unit that is behind gives up readings of
+the floor with everything else, and then its node cannot say that reception is degraded.
+
+**Records lost on the link** (no link on air, level 10 dB up):
+
+| One record lost in | Readings that reached, of 70 | Said degraded (from, at) | Said restored (from, at) |
+|---|---|---|---|
+| 20 | 66 | 2.0 s, 2.3 s | 4.0 s, 4.5 s |
+| 10 | 64 | 2.0 s, 2.3 s | 4.0 s, 4.5 s |
+| 5 | 61 | 2.3 s, 2.6 s | 4.0 s, 4.5 s |
+| 3 | 43 | 2.0 s, 2.3 s | 4.5 s, 5.0 s |
+| 2 | 26 | 2.5 s, 2.8 s | 4.6 s, 5.1 s |
+
+A lost reading can only shorten a stretch, so the fact is said late or not at all, never
+early and never of a floor that was inside.
+
+**A restart.** A unit that restarts while the floor is up learns it again at the raised
+level, which is absolute. The fact said in the first boot stands, is not said twice, and
+is restored in the second with no length stated.
 
 ## Limits
 
@@ -208,8 +315,19 @@ seeds; `tools/fuzz/heqk-rf` has its libFuzzer target.
 - **It follows no transmitter.** A broadcast record names no sender, so two messages cannot
   be said to come from one aircraft, and each is decoded alone. In the chain test every
   broadcast is handed to the correlator under one number.
-- **It finds no reception fault.** An aggregate carries a mean and a peak, not a noise
-  floor, so the fact behind OP-12 cannot be read from it.
+- **The reception watch was run against one estimator and steps.** The floor was the one
+  `burst-extract` learns, on spectra with a flat level that is stepped. A real floor
+  drifts with temperature and gain, has spurs, and is estimated by a unit in whatever way
+  its firmware does. No range and no time here comes from a receiver: there is none.
+- **A floor that leaves its range slowly is said late.** A stretch starts with the first
+  reading shown outside by more than its uncertainty.
+- **The watch is one sensor's.** It does not ask whether a second sensor heard the same
+  band at the same time, which is what would tell a fault of one receiver from something
+  on air. It has no need to: it states neither.
+- **A fact that stands is not a fact that was looked at lately.** `Status::last_reading`
+  says when the band was last read; a sensor that has gone silent is OP-01's to say.
+- **Nothing ties a range to the unit's calibration.** OP-07 is "calibration expired or
+  missing"; a watch does not know whether the range it was given still holds.
 - **It reads no spectra.** What stays on air on one frequency is not a burst, and no record
   type carries what `steady-detector` needs.
 - **What is missing is known only in part.** A missing record may have been a heartbeat
@@ -244,8 +362,22 @@ Found while building; nothing is changed in them.
   to allow, and whether a unit should send lists only when behind, as `sensor-unit` does,
   is for whoever fixes the layout; the telemetry contract leaves size and rate to bench
   measurement.
-- **A broadcast record names no sender**, and **an aggregate carries no noise floor**. Both
-  are in the limits above.
+- **A broadcast record names no sender.** It is in the limits above.
+- **The layout (a proposal) now has an observation for a band's noise floor**, kind 5: the
+  floor as the observation's value, and the share of the window it was measured in.
+  Before, no record carried the fact OP-12 is defined on. Whether a unit reports its
+  floor this way, how often, and how it estimates it, is for whoever fixes the layout.
+- **The schema says "outside its calibrated range for longer than a set time" and sets
+  neither.** The watch takes both from its set-up, with a second time for saying the
+  condition is over, a largest gap between readings, and a least share of a window. It
+  also takes a reading's uncertainty into account, which the schema does not mention.
+  Where the ranges come from (the unit's calibration, the node's set-up, a signed table)
+  is open, and so is who raises the alert from the change this reports.
+- **Readings of the floor are dropped like bursts.** The contract's back-pressure row has
+  one buffer for observations and drops the oldest. A unit that is behind because a band
+  is busy then stops saying how the band's floor stands, as the third table shows.
+  Whether such a reading should be held apart from bursts, or travel in the health
+  record, is for the contract.
 - **The heartbeat's count of dropped observations is enough to mark a thinned window, if
   the contract also fixes the order observations leave in.** It says a full buffer drops
   its oldest. Dropping the oldest and sending the oldest first lets a node bound when the

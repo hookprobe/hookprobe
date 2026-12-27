@@ -131,7 +131,7 @@ fn each_bad_field_is_named() {
     assert_eq!(at(boot, 44 + 40, 5), Err(Refusal::Malformed(Field::Boot)), "a restart reason not in the list");
     assert_eq!(at(boot, 44 + 43, 1), Err(Refusal::Malformed(Field::Reserved)));
     assert_eq!(at(health, 44, 0x80), Err(Refusal::Malformed(Field::Health)), "a condition bit outside the list");
-    assert_eq!(at(agg, 44, 5), Err(Refusal::Malformed(Field::Observation)), "an observation kind not in the list");
+    assert_eq!(at(agg, 44, 6), Err(Refusal::Malformed(Field::Observation)), "an observation kind not in the list");
     assert_eq!(at(agg, 44, 0), Err(Refusal::Malformed(Field::Observation)));
     assert_eq!(at(agg, 44 + 18, 3), Err(Refusal::Malformed(Field::Observation)), "a unit not in the list");
     assert_eq!(at(agg, 44 + 19, 1), Err(Refusal::Malformed(Field::Reserved)));
@@ -353,5 +353,50 @@ fn a_list_that_is_not_one_is_refused_and_not_written() {
     assert_eq!(with(&|b| b[entries + 16..entries + 20].copy_from_slice(&9_000u32.to_le_bytes())), Err(Refusal::Malformed(Field::Observation)), "began after the next");
     // two bursts that began together are in order
     assert_eq!(with(&|b| b[entries + 16..entries + 20].fill(0)), Ok(()));
+}
+
+// ---- a band's noise floor
+
+fn floor(covered_pm: u16) -> Body<'static> {
+    Body::Observation(Observation { value_cdb: -10_400, detail: Detail::Floor { covered_pm }, ..aggregate() })
+}
+
+#[test]
+fn a_noise_floor_reads_back_and_says_how_much_of_the_window_it_is_from() {
+    let record = Record { header: header(9), body: floor(250) };
+    let bytes = bytes_of(&record);
+    assert_eq!(bytes.len(), HEADER_LEN + 20 + 4);
+    assert_eq!(bytes[HEADER_LEN], 5, "the kind");
+    assert_eq!(bytes[HEADER_LEN + 16..HEADER_LEN + 18], (-10_400i16).to_le_bytes(), "the floor is the observation's value");
+    assert_eq!(bytes[HEADER_LEN + 20..], [250, 0, 0, 0]);
+    assert_eq!(decode(&bytes), Ok(record));
+    // it says nothing about who is on air
+    assert!(matches!(record.body, Body::Observation(o) if !o.identifying()));
+
+    // the whole window, and a thousandth of it
+    for covered_pm in [1, 1_000] {
+        let record = Record { header: header(9), body: floor(covered_pm) };
+        assert_eq!(decode(&bytes_of(&record)), Ok(record));
+    }
+    // a floor from none of the window is no floor, and no window has more than all of it
+    let mut buf = [0u8; MAX_RECORD];
+    for covered_pm in [0, 1_001, u16::MAX] {
+        assert_eq!(encode(&Record { header: header(9), body: floor(covered_pm) }, &mut buf), None, "{covered_pm}");
+    }
+    let with = |at: usize, value: u8, len: usize| {
+        let mut b = bytes.clone();
+        b[at] = value;
+        b.resize(len, 0);
+        b[42..44].copy_from_slice(&((len - HEADER_LEN) as u16).to_le_bytes());
+        decode(&b).map(|_| ())
+    };
+    let detail = HEADER_LEN + 20;
+    assert_eq!(with(detail, 250, detail + 4), Ok(()));
+    assert_eq!(with(detail, 0, detail + 4), Err(Refusal::Malformed(Field::Observation)));
+    assert_eq!(with(detail + 1, 4, detail + 4), Err(Refusal::Malformed(Field::Observation)), "1,274 per mille");
+    assert_eq!(with(detail + 2, 1, detail + 4), Err(Refusal::Malformed(Field::Reserved)));
+    assert_eq!(with(detail + 3, 1, detail + 4), Err(Refusal::Malformed(Field::Reserved)));
+    assert_eq!(with(detail, 250, detail + 3), Err(Refusal::Malformed(Field::Length)));
+    assert_eq!(with(detail, 250, detail + 5), Err(Refusal::Malformed(Field::Length)));
 }
 

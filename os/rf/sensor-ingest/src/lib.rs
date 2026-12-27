@@ -69,8 +69,8 @@
 //! | 42 | 2 | Body length |
 //!
 //! Bodies are on [`BootReport`], [`Heartbeat`], [`Health`], [`Observation`] and
-//! [`UpdateStatus`]. An observation is a band aggregate, one burst, one broadcast message
-//! or a list of bursts ([`Detail`]). With a minor version above [`MINOR`], reserved bytes are not checked
+//! [`UpdateStatus`]. An observation is a band aggregate, one burst, one broadcast message,
+//! a list of bursts or a band's noise floor ([`Detail`]). With a minor version above [`MINOR`], reserved bytes are not checked
 //! and a fixed-size body may be longer than this version knows; the rest is ignored.
 //!
 //! `no_std`, no dependency, no heap, no floating point, no `unsafe`.
@@ -107,6 +107,7 @@ const HEARTBEAT_LEN: usize = 8;
 const HEALTH_LEN: usize = 8;
 const OBS_LEN: usize = 20;
 const AGGREGATE_LEN: usize = 4;
+const FLOOR_LEN: usize = 4;
 const BURST_LEN: usize = 8;
 const UPDATE_LEN: usize = 8;
 const NO_BOUND: u32 = u32::MAX;
@@ -375,6 +376,10 @@ pub enum Detail<'a> {
     /// bursts lie in, the stretch from the record's time to the last one's end, and the
     /// strongest burst's power.
     Bursts(BurstList<'a>),
+    /// Kind 5, 4 bytes: share of the window the band was measured in, per mille (2, from
+    /// 1 to 1,000), reserved (2). The value is the band's noise floor over the window:
+    /// the level that is there when nothing transmits, as the unit estimates it.
+    Floor { covered_pm: u16 },
 }
 
 /// One burst of a burst list, 16 bytes: start within the window (4) and duration (4,
@@ -774,6 +779,15 @@ fn observation(body: &[u8], strict: bool) -> Result<Observation<'_>, Refusal> {
             }
             Detail::Message { protocol: tail[0], bytes: &tail[1..] }
         }
+        5 => {
+            sized(tail, FLOOR_LEN, strict)?;
+            zero(&tail[2..4], strict)?;
+            let covered_pm = u16_at(tail, 0);
+            if covered_pm == 0 || covered_pm > 1000 {
+                return Err(BAD);
+            }
+            Detail::Floor { covered_pm }
+        }
         4 => {
             if tail.is_empty() || !tail.len().is_multiple_of(LISTED_BURST_LEN) || tail.len() > MAX_LISTED_BURSTS * LISTED_BURST_LEN {
                 return Err(Refusal::Malformed(Field::Length));
@@ -880,6 +894,7 @@ pub fn encode(record: &Record<'_>, out: &mut [u8]) -> Option<usize> {
                     Detail::Burst { .. } => 2,
                     Detail::Message { .. } => 3,
                     Detail::Bursts(_) => 4,
+                    Detail::Floor { .. } => 5,
                 };
                 let unit: u8 = match b.unit {
                     Unit::CentiDbm => 1,
@@ -906,6 +921,10 @@ pub fn encode(record: &Record<'_>, out: &mut [u8]) -> Option<usize> {
                         w.put(bytes)?;
                     }
                     Detail::Bursts(list) => w.put(list.0)?,
+                    Detail::Floor { covered_pm } => {
+                        w.put(&covered_pm.to_le_bytes())?;
+                        w.put(&[0, 0])?;
+                    }
                 }
             }
             Body::Update(b) => {

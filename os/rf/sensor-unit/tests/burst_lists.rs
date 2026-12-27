@@ -241,3 +241,49 @@ fn a_list_never_makes_a_record_the_limit_does_not_allow() {
     assert_eq!((len, read(&short[..len])), (72, (vec![told_of(0)], false)));
     assert_eq!(unit.buffered(), 2);
 }
+
+#[test]
+fn a_reading_of_the_noise_floor_goes_out_as_it_was_handed_over_and_alone() {
+    let floor = |covered_pm: u16| Observation {
+        gain: 1,
+        uncertainty_cdb: 150,
+        centre_khz: 871_150,
+        width_khz: 6_400,
+        window_us: 100_000,
+        value_cdb: -10_400,
+        unit: sensor_ingest::Unit::CentiDbfs,
+        detail: Detail::Floor { covered_pm },
+    };
+    let mut unit: Unit<16> = started(CONFIG);
+    let mut node = Ingest::<1>::new(NODE).unwrap();
+    assert!(node.enroll(0, KEY, Some(MEASUREMENT), 0));
+
+    // three bursts, a reading of the floor, two bursts
+    for n in 0..3 {
+        let (time, o) = packet(n);
+        assert_eq!(unit.observe(time, &o), Observed::Held);
+    }
+    assert_eq!(unit.observe(at(100_000), &floor(750)), Observed::Held);
+    for n in 3..5 {
+        let (time, o) = packet(n);
+        assert_eq!(unit.observe(time, &o), Observed::Held);
+    }
+    let sent = drain(&mut unit, 200_000);
+    // a list, the reading, a list: the reading is in no list and ends the one before it
+    assert_eq!(sent.len(), 3);
+    assert_eq!((read(&sent[0]).0.len(), read(&sent[2]).0.len()), (3, 2));
+    let record = decode(&sent[1]).unwrap();
+    assert_eq!(sent[1].len(), 44 + 20 + 4);
+    assert_eq!(record.header.time, at(100_000), "its time is the start of the stretch it is over");
+    assert_eq!(record.body, Body::Observation(floor(750)));
+    for bytes in &sent {
+        assert!(matches!(node.on_record(0, bytes, 200_000), Verdict::Accepted(_)));
+    }
+    assert_eq!(unit.stats().lists_sent, 2);
+
+    // a reading the layout does not hold is refused when it is handed over, not when it is sent
+    for covered_pm in [0, 1_001] {
+        assert_eq!(unit.observe(at(300_000), &floor(covered_pm)), Observed::Refused, "{covered_pm}");
+    }
+    assert!(drain(&mut unit, 400_000).is_empty());
+}

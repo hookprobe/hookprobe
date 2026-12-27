@@ -8,8 +8,12 @@
 //! ```text
 //! record taken ─┬ burst or list → window of bursts → burst-sorter → detectors → Detection
 //!               ├ broadcast ────→ Remote ID or DroneID decoder ─────────────→ Broadcast
-//!               └ band aggregate ──────────────────────────────────────────→ Band
+//!               ├ band aggregate ──────────────────────────────────────────→ Band
+//!               └ noise floor ─────────────────────────────────────────────→ Floor
 //! ```
+//!
+//! A [`reception::Watch`] follows the noise floors and reports when one has been outside
+//! its calibrated range for longer than a set time.
 //!
 //! It joins the two halves of this workspace, which until now met nowhere: the crates
 //! that decide what a list of bursts is, and the crates that carry a unit's records to
@@ -72,9 +76,9 @@
 //!   no alert is raised; both belong to the kernel's rule path.
 //! - **It follows no transmitter.** A broadcast record names no sender, so two messages
 //!   cannot be said to come from one aircraft. Each is decoded alone.
-//! - **It finds no reception fault.** A band aggregate carries a mean and a peak, not a
-//!   noise floor, so the fact behind OP-12 cannot be read from it. Aggregates are passed
-//!   on with their time and nothing more.
+//! - **It names no cause of a reception fault.** [`reception`] states that a band's
+//!   floor was outside its range and for how long, and nothing about why. Aggregates and
+//!   floors are passed on with their time and nothing more.
 //! - **It reads no spectra.** What stays on air on one frequency is not a burst, and the
 //!   rules for it (`steady-detector`) need spectra; no record type carries what they need.
 //! - **It does not compare two sensors.** Each [`Path`] is one sensor's. Putting two
@@ -84,6 +88,8 @@
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
+
+pub mod reception;
 
 use burst_extract::Window;
 use rf_evidence::Provenance;
@@ -250,6 +256,24 @@ pub struct Band {
     pub stamp: Stamp,
 }
 
+/// A band's noise floor as the unit estimated it, passed on with its time.
+/// [`reception::Watch`] follows these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Floor {
+    pub boot: u32,
+    pub centre_khz: u32,
+    pub width_khz: u32,
+    /// The stretch the floor is over, microseconds, from the stamp's moment.
+    pub window_us: u32,
+    pub floor_cdb: i16,
+    /// Share of the window the band was measured in, per mille.
+    pub covered_pm: u16,
+    pub unit: Unit,
+    pub gain: u8,
+    pub uncertainty_cdb: u16,
+    pub stamp: Stamp,
+}
+
 /// What the path reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)] // a value handed to a sink once, never stored here
@@ -259,6 +283,7 @@ pub enum Event {
     Window(WindowSummary),
     Broadcast(Broadcast),
     Band(Band),
+    Floor(Floor),
     /// The unit dropped observations. Sent before anything else its heartbeat completes.
     Dropped(Dropped),
 }
@@ -280,6 +305,8 @@ pub struct Stats {
     /// Broadcast records of a protocol this crate does not read.
     pub unknown_protocol: u64,
     pub aggregates: u64,
+    /// Noise-floor readings passed on.
+    pub floors: u64,
     /// Records that named another sensor: the caller's mistake, since the table refuses
     /// them for the slot they came through.
     pub other_sensor: u64,
@@ -518,6 +545,21 @@ impl<const M: usize> Path<M> {
                 let evidence = if self.cfg.keep_identifying { evidence } else { evidence.minimised() };
                 self.stats.broadcasts += 1;
                 sink(Event::Broadcast(Broadcast { boot, evidence, stamp, centre_khz: o.centre_khz }));
+            }
+            Detail::Floor { covered_pm } => {
+                self.stats.floors += 1;
+                sink(Event::Floor(Floor {
+                    boot,
+                    centre_khz: o.centre_khz,
+                    width_khz: o.width_khz,
+                    window_us: o.window_us,
+                    floor_cdb: o.value_cdb,
+                    covered_pm,
+                    unit: o.unit,
+                    gain: o.gain,
+                    uncertainty_cdb: o.uncertainty_cdb,
+                    stamp: self.stamp(known_of(header.time), header.time.mono_us),
+                }));
             }
             Detail::Aggregate { peak_cdb, occupancy_pm } => {
                 self.stats.aggregates += 1;

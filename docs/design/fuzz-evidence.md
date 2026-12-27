@@ -130,5 +130,17 @@ sensor_ingest:  Done 39846467 runs in 301 second(s)   0 crashes
 sensor_detect:  Done 15743949 runs in 301 second(s)   0 crashes
 ```
 
-Neither of the two versions of 2026-12-27 has run in CI: the fuzz job starts on changes under `tools/fuzz/` and the
+Later still on 2026-12-27 the layout gained a fifth kind of observation, a band's noise floor, and the eighth
+target's check a watch (`os/rf/sensor-detect`, module `reception`) that is fed every floor the path passes on and is
+held to what it may say: reception degraded only on a reading shown outside its range that ends a stretch longer
+than the set time, restored only after that and on a reading shown inside. The sixth and the eighth target got one
+seed more each. Both were run by hand again on the same development machine, 300 s each, **without the address
+sanitizer**:
+
+```
+sensor_ingest:  Done 41426035 runs in 301 second(s)   0 crashes
+sensor_detect:  Done 23915657 runs in 301 second(s)   0 crashes
+```
+
+None of the three versions of 2026-12-27 has run in CI: the fuzz job starts on changes under `tools/fuzz/` and the
 kernel, and these changes touched neither.
