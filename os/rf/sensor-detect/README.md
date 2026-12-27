@@ -239,6 +239,22 @@ compared.
 
 Every firing is a detection that names no one and cannot raise an alert alone.
 
+**Time on air in a slice** (`tests/airtime.rs`). A unit-side meter
+([`slice-airtime`](../slice-airtime/)) counts, in each window of 400 ms, the share of the
+window anything was on air in each of four alarm slices of made-up spectra, and sends it
+as a band aggregate, a record the link already has. The node hands each one to a tally of
+the last hour. The transmitter is on air for 160 ms every two seconds in a slice that
+allows one device 3.6 s in the hour. A window without a share is not sent: the record
+cannot say so.
+
+| Scene, 120 windows | What the node's tally came to |
+|---|---|
+| Every record arrives | What the unit's own tally came to, in the same window: more than 3.6 s with the 23rd transmission |
+| The record of every second transmission is lost | 1.92 s where the unit counted 3.68 s, and nothing said. A lost record is silence |
+| The unit restarts half way | Both counts start again and agree; neither comes to the limit |
+
+No firmware that runs a meter exists, and the levels in these records are made up.
+
 `rf-fuzz` holds what must be true for any records as a check, `sensor_detect`, with twelve
 seeds; `tools/fuzz/heqk-rf` has its libFuzzer target.
 

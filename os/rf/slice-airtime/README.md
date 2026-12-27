@@ -92,8 +92,9 @@ on air in the stretch it names, and that stretch never longer than the hour.
   whatever put it there: a strong transmitter beside the slice, or the receiver's own
   spur. The thresholds were chosen by hand on made-up spectra.
 - **No unit sends a slice's share yet.** `Reading::of_aggregate` reads the band record
-  the sensor link already has; the firmware that would run a meter and send it is not
-  written.
+  the sensor link already has, and a test of [`sensor-detect`](../sensor-detect/)
+  (`tests/airtime.rs`) carries a share from a simulated unit to a node's tally that way.
+  The firmware that would run a meter and send it is not written.
 - **One clock.** The times are a unit's monotonic clock in one boot. A restart begins
   the count again, and what was said is withdrawn.
 - **The 433 MHz band and the general 863 to 870 MHz slices** have no limit in the data:

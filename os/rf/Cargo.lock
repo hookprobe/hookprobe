@@ -177,6 +177,7 @@ dependencies = [
  "rf-evidence",
  "sensor-ingest",
  "sensor-unit",
+ "slice-airtime",
  "spectrum-ingest",
  "steady-detector",
 ]
