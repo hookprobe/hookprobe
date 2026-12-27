@@ -839,6 +839,37 @@ fn a_checkpoint_once_read_is_not_forgotten_when_the_node_serves_older_ones() {
     // The third device read no checkpoint before, and is told nothing.
     assert_eq!(node.run(|s| check(s, &cfg(&c.0), false)).unwrap().behind, None);
 
+    // Until the second device hands it what it holds, by a way the node has no part in. Nothing the node
+    // serves changed, the third device is told all the same, and it is not told that the node withholds
+    // anything: the node never served it that checkpoint.
+    let carried = hsp_sync::members::carry(&cfg(&b.0)).unwrap();
+    assert_eq!(carried.members, 2, "the first device's far-ahead one and its own, signed now");
+    let took = hsp_sync::members::take_carried(&cfg(&c.0), &carried.text).unwrap();
+    assert_eq!((took.taken, took.known, took.refused, took.signed), (2, 0, 0, ahead));
+    assert!(took.seen < ahead);
+    let told = node.run(|s| check(s, &cfg(&c.0), false)).unwrap();
+    assert_eq!((told.behind.map(|b| b.0), told.withheld, told.open()), (Some(ahead), 0, 1));
+    // Taken twice it tells nothing new; a line changed in one digit, a line of another kind, and a
+    // checkpoint signed by a key that is no member are refused and change nothing.
+    let again = hsp_sync::members::take_carried(&cfg(&c.0), &carried.text).unwrap();
+    assert_eq!((again.taken, again.known, again.refused), (0, 2, 0));
+    let stranger = Dir::new("m-stranger");
+    request(&stranger.0, &mut entropy()).unwrap();
+    let forged = checkpoint::sign(&roster_in(&b), &device_of(&stranger), 1, ahead + 5);
+    let hex: String = forged.iter().map(|x| format!("{x:02x}")).collect();
+    let line = carried.text.lines().next().unwrap();
+    let flipped = format!("{}{}", &line[..line.len() - 1], if line.ends_with('0') { '1' } else { '0' });
+    let kept = std::fs::read(c.0.join("carried")).unwrap();
+    for bad in [format!("HPSC1-{hex}"), flipped, "hello".to_string(), "HPSC1-00".to_string()] {
+        assert!(hsp_sync::members::take_carried(&cfg(&c.0), &bad).is_err(), "{bad}");
+    }
+    assert_eq!(std::fs::read(c.0.join("carried")).unwrap(), kept);
+    // A device that was never enrolled has no roster to check them against.
+    assert!(hsp_sync::members::take_carried(&cfg(&stranger.0), &carried.text).is_err());
+    assert!(hsp_sync::members::carry(&cfg(&stranger.0)).is_err());
+    std::fs::remove_file(c.0.join("carried")).unwrap();
+    assert_eq!(node.run(|s| check(s, &cfg(&c.0), false)).unwrap().behind, None);
+
     // The second device repairs: its copy goes back to the node, and the third is told as well.
     node.run(|s| repair(s, &cfg(&b.0), &mut entropy())).unwrap();
     let told = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
@@ -1561,4 +1592,61 @@ fn one_old_file_is_put_back_from_a_snapshot_and_unsaved_changes_are_not_written_
     assert!(!state.0.join("putback").exists(), "the side folder is gone");
     let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
     assert!(c.findings.is_empty(), "{:?}", c.findings);
+}
+
+/// A new device has nothing to compare a roster with. A node that makes up a household of its own, adds the
+/// device and wraps a key it knows is taken by an unchecked join; with the head the enrolled device showed,
+/// carried by the person, it is refused.
+#[test]
+fn a_roster_the_node_made_up_is_refused_by_a_join_that_checks_the_head_the_owner_carried() {
+    use hsp_sync::members::{join_checked, roster_head};
+    // The household's node, and the same node's keys on another disk holding a roster someone else made.
+    let (honest, forging) = (Served::start(), Served::start());
+    let (owner, intruder, new) = (Dir::new("j-owner"), Dir::new("j-intruder"), Dir::new("j-new"));
+    for (node, first) in [(&honest, &owner), (&forging, &intruder)] {
+        init(&first.0, &mut entropy()).unwrap();
+        node.run(|s| enrol(s, &cfg(&first.0), &mut entropy())).ok().unwrap();
+    }
+    // The new device is admitted by the owner, who is shown the roster's head. The other disk's roster
+    // names the new device too: its keys are no secret, the node sees them when the owner admits it.
+    let (keys, fingerprint) = request(&new.0, &mut entropy()).unwrap();
+    honest.run(|s| admit(s, &cfg(&owner.0), &keys, &fingerprint, &mut entropy())).unwrap();
+    forging.run(|s| admit(s, &cfg(&intruder.0), &keys, &fingerprint, &mut entropy())).unwrap();
+    let head = roster_head(&owner.0).unwrap();
+    assert_ne!(head, roster_head(&intruder.0).unwrap());
+
+    // Three copies of the new device's state, one for each way it can go.
+    // The newest namespace key a state holds, as its file writes it (the file's last field).
+    let key_of = |d: &Dir| std::fs::read_to_string(d.0.join("key")).unwrap().split_whitespace().last().unwrap().to_string();
+    let copy = |name: &str| {
+        let d = Dir::new(name);
+        std::fs::copy(new.0.join("device"), d.0.join("device")).unwrap();
+        d
+    };
+    // Unchecked, it takes the made-up roster and a key the intruder holds.
+    let fooled = copy("j-fooled");
+    assert_eq!(forging.run(|s| join(s, &cfg(&fooled.0))).unwrap(), 2);
+    assert_eq!(key_of(&fooled), key_of(&intruder));
+    assert_ne!(key_of(&fooled), key_of(&owner));
+    // Checked, it is refused and nothing is taken: no key, no roster.
+    let careful = copy("j-careful");
+    let e = forging.run(|s| join_checked(s, &cfg(&careful.0), &head)).unwrap_err();
+    assert!(e.contains("not the one the enrolled device showed"), "{e}");
+    assert!(!careful.0.join("key").exists() && !careful.0.join("roster").exists() && !careful.0.join("chain").exists());
+    // The same state then joins the household's node with the same head.
+    assert_eq!(honest.run(|s| join_checked(s, &cfg(&careful.0), &head)).unwrap(), 2);
+    assert_eq!(key_of(&careful), key_of(&owner));
+
+    // A head shown before the roster grew still passes: a third device is admitted, then the second joins.
+    let (late, third) = (copy("j-late"), Dir::new("j-third"));
+    let (keys3, fingerprint3) = request(&third.0, &mut entropy()).unwrap();
+    honest.run(|s| admit(s, &cfg(&owner.0), &keys3, &fingerprint3, &mut entropy())).unwrap();
+    assert_eq!(honest.run(|s| join_checked(s, &cfg(&late.0), &head)).unwrap(), 3);
+    // A head that is not one: refused before the node is asked for anything of the roster.
+    let other = format!("{}{}", &head[..head.len() - 1], if head.ends_with('0') { '1' } else { '0' });
+    for bad in ["", "2", "0-00", "2-zz", &head[..head.len() - 1], other.as_str()] {
+        let fresh = copy("j-bad");
+        assert!(honest.run(|s| join_checked(s, &cfg(&fresh.0), bad)).is_err(), "{bad}");
+        assert!(!fresh.0.join("key").exists());
+    }
 }
