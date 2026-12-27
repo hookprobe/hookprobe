@@ -6,7 +6,7 @@
 
 A cleanup patch fixes ONE dead reference that tools/factory/find.py found. It is judged by:
 
-    links, paths, scope   the docs-fix fixture's three checks (tools/factory/eval/docs_fix.py, imported and run, not
+    links, paths, scope, brand   the docs-fix fixture's four checks (tools/factory/eval/docs_fix.py, imported and run, not
                           copied): over the lines the patch adds, no dead link, no dead backticked path, only `.md`
                           files inside the type's scope
     fewer                 over the documents the patch changes, find.py's dead-reference findings at HEAD are strictly
@@ -36,7 +36,7 @@ import find  # noqa: E402
 NAME = "cleanup"
 # Written out, because `run.py types check` reads it without running this file; the docs-fix checks come first and
 # are docs_fix's own (checked below, at import).
-CHECKS = ("links", "paths", "scope", "fewer")
+CHECKS = ("links", "paths", "scope", "brand", "fewer")
 if CHECKS[:-1] != docs_fix.CHECKS:
     raise ImportError("cleanup.CHECKS must start with docs_fix.CHECKS")
 FAIL_EXIT = docs_fix.FAIL_EXIT
@@ -62,9 +62,9 @@ def fewer(changed: list, before: list, after: list) -> dict:
             "more": max(0, len(probs) - docs_fix.PROBLEMS_CAP)}
 
 
-def judge(changed: list, docs: dict, tree_files, before: list, after: list, scope: dict = None) -> dict:
+def judge(changed: list, docs: dict, tree_files, before: list, after: list, scope: dict = None, brand=None) -> dict:
     """Pure. docs_fix's verdicts, renamed to this fixture, plus `fewer`."""
-    res = docs_fix.judge(changed, docs, tree_files, scope or DEFAULT_SCOPE)
+    res = docs_fix.judge(changed, docs, tree_files, scope or DEFAULT_SCOPE, brand)
     res["fixture"] = NAME
     res["checks"]["fewer"] = fewer(changed, before, after)
     res["verdict"] = "fail" if any(c["verdict"] == "fail" for c in res["checks"].values()) else "pass"
@@ -99,8 +99,8 @@ def main(argv=None) -> int:
                 t = json.load(f)
             scope = {"allow": list(t["allow"]), "deny": list(t["deny"])}
         changed, docs, files, before, after = collect(a.root, a.base, a.head)
-        res = judge(changed, docs, files, before, after, scope)
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
+        res = judge(changed, docs, files, before, after, scope, docs_fix.collect_brand(a.root, a.base, docs))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, docs_fix.re.error) as e:
         if a.json:
             print(json.dumps({"fixture": NAME, "verdict": "error", "error": docs_fix.plain(e, 300), "checks": {}}))
         else:

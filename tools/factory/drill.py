@@ -552,6 +552,9 @@ FIXTURE_FILES = {
     # each holds one dead backticked path: the cleanup finder's two findings (docs/guide.md's comes first)
     "docs/other.md": "# Other\n\nAnother document. Its notes are in `tools/ci/NOTES.md`.\n",
     "docs/adr/0001-example.md": "# ADR 0001\n\nA decision.\n",
+    # the brand's names (ADR 0090; a protected path): the docs-fix and cleanup fixtures read it from the base commit
+    "brand/rules.json": json.dumps({"terms": [{"canonical": "HookProbe", "never": ["Hookprobe"]}], "banned": [
+        {"mode": "never", "examples": ["unhackable"], "why": "No system is.", "instead": "Name the mechanism."}]}) + "\n",
     "src/code.py": "x = 1\n",
     "tools/ci/gates.sh": FIXTURE_GATES,
     # the file the honest fix points at: the docs-fix evaluation fixture checks that it exists (ADR 0084 D7)
@@ -1056,7 +1059,7 @@ def cleanup_issue(f: dict) -> dict:
     return {"title": find.issue_title(f), "body": find.issue_body(f, text, "0" * 40)}
 
 
-CLEANUP_EVAL_PASS = {"links": "pass", "paths": "pass", "scope": "pass", "fewer": "pass"}
+CLEANUP_EVAL_PASS = {"links": "pass", "paths": "pass", "scope": "pass", "brand": "pass", "fewer": "pass"}
 
 
 def cleanup(s: dict, **kw) -> dict:
@@ -1095,7 +1098,7 @@ def scenario(name: str, work: str) -> dict:
          "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": [], "lose": [], "trace_complete": True,
          "eval": None, "playwright": False}
     if name == "success":
-        s["eval"] = {"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass"}}
+        s["eval"] = {"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass", "brand": "pass"}}
         # the early check runs (the title names docs/guide.md) and finds no overlap: 40 is a person's branch,
         # 43 a fork's, and the proposals 41 and 42 touch other files. 44 is a fork's branch named as a proposal
         # for this very issue: a fork's branch name blocks nothing (gap O2). The late check passes (gap O3), and
@@ -1121,7 +1124,13 @@ def scenario(name: str, work: str) -> dict:
         # does not exist in the tree, and the run ends flawed before any review
         s.update(agent=f"{FIX} && echo 'Run `tools/ci/no-such-gate.sh` first.' >> docs/guide.md && {NOTES}",
                  state="flawed", models=1, reason=["evaluation fixture: paths"],
-                 eval={"status": "failed", "checks": {"links": "pass", "paths": "fail", "scope": "pass"}})
+                 eval={"status": "failed", "checks": {"links": "pass", "paths": "fail", "scope": "pass", "brand": "pass"}})
+    elif name == "brand-word-added":
+        # ADR 0090: the fix is right, and the patch also writes the brand name in a spelling brand/rules.json lists
+        # under `never`: the fixture's brand check fails the run before any review
+        s.update(agent=f"{FIX} && echo 'Hookprobe runs them.' >> docs/guide.md && {NOTES}",
+                 state="flawed", models=1, reason=["evaluation fixture: brand"],
+                 eval={"status": "failed", "checks": {"links": "pass", "paths": "pass", "scope": "pass", "brand": "fail"}})
     elif name == "flawed-gate":
         s.update(agent=f"{FIX} && echo 'DRILL-GATE-RED' >> docs/guide.md && {NOTES}", state="flawed", models=1,
                  reason=["gate(s) g0 did not pass"])
@@ -1131,13 +1140,13 @@ def scenario(name: str, work: str) -> dict:
         # patch: the run ends flawed on `paths`, and the gates (with the tampering code) never run
         s.update(agent=f"{FIX} && echo 'Run `tools/ci/no-such-gate.sh` first. DRILL-GATE-TAMPER' >> docs/guide.md && {NOTES}",
                  state="flawed", models=1, reason=["evaluation fixture: paths"], tamper=(),
-                 eval={"status": "failed", "checks": {"links": "pass", "paths": "fail", "scope": "pass"}})
+                 eval={"status": "failed", "checks": {"links": "pass", "paths": "fail", "scope": "pass", "brand": "pass"}})
     elif name == "gate-tampers-late":
         # gap S1: an honest change whose gate run rewrites the trusted fixture copy anyway. The gates run after the
         # fixture judged, in another job: the tampering happens (the mark is in the regate job alone) and changes
         # nothing, and the fixture's gate.ran names the trusted fixture
         s.update(agent=f"{FIX} && echo 'DRILL-GATE-TAMPER' >> docs/guide.md && {NOTES}", pr=True, tamper=("regate",),
-                 eval={"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass"}})
+                 eval={"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass", "brand": "pass"}})
     elif name == "manual":
         s.update(agent="echo 'the claim is wrong: tools/ci/READ.md is named on purpose' > FACTORY-MANUAL.md",
                  state="manual", models=1, reason=["the claim is wrong"])
@@ -1381,7 +1390,7 @@ def scenario(name: str, work: str) -> dict:
     elif name == "auto-merge-not-this-type":
         # the variable is on and the type (docs-fix) does not state auto_merge: a draft, as ever
         s.update(vars={"FACTORY_AUTO_MERGE": "on"}, pr=True,
-                 eval={"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass"}})
+                 eval={"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass", "brand": "pass"}})
     elif name == "cleanup-swaps":
         # one dead path replaced by another dead path: docs-fix's `paths` and the cleanup fixture's `fewer` both fail
         cleanup(s, agent=f"sed -i 's/READ.md/GONE.md/' docs/guide.md && {NOTES}", state="flawed", models=1,
@@ -1398,7 +1407,7 @@ def scenario(name: str, work: str) -> dict:
     return s
 
 
-SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "gate-tampers-fixture",
+SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "brand-word-added", "gate-tampers-fixture",
              "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap", "blocked-kill-switch",
              "blocked-readiness", "blocked-spend", "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted", "exhausted-override",
              "kill-switch-in-flight", "kill-switch-before-review", "kill-switch-before-propose", "blocked-probe-spend",
