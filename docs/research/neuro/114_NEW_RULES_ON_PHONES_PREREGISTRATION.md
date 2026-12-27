@@ -1,6 +1,8 @@
 # 114: Do the new rules stay quiet on phones? (pre-registration, 2026-12-26)
 
-**Status: pre-registration, reviewed by intel-data. Nothing of the data has been listed, unpacked or read.**
+**Status: run and scored once, 2026-12-27 (§6). All seven rules PASS on the counted days, but the Android counted only 2
+of its 7 days, and `slow` passes by one alert. With no day left out it would have failed.** §1 to §5 are the plan as
+merged before the data was opened.
 
 ## 1. Question
 
@@ -137,3 +139,63 @@ the likeliest alert, from an app with a simple keep-alive of its own.
   files is reported.
 - The outputs hold addresses. They stay outside the tree, readable by this user only, and are deleted when the recount is
   done and the operator agrees. Their hashes stay.
+
+## 6. Result (one run, 2026-12-27)
+
+intel-data unpacked the two archives with the operator's yes in its session. The operator's go for the run: "Yes, run it".
+One run, 07:54:22 to 07:55:23 UTC: 14 captures (one per phone and day), 29,925,187 frames, every hash and frame count
+equal, no error. The output hash went to intel-data before it opened the lists of days. Scored once.
+
+| Gate | Rule | Alerts | Per 24 h, gate rule (9.01 days) | Seal rule (8.01 days) | Verdict |
+|---|---|---|---|---|---|
+| **P1** | `slow` | 1 (iPhone, port 443) | 0.111 | 0.125 | **PASS**, by one alert |
+| **P2** | `elf_http` | 0 | 0 | 0 | **PASS** |
+| **P3** | `irc`, `mirai_hello`, `mirai_ping`, `gafgyt`, `text_ping` | 0 each | 0 | 0 | **PASS**, each and together |
+
+- **Counted days:** iPhone 7.01, Android **2.00**. Five Android days are left out, because the phone started a flow that the
+  publisher labels malicious. The seal rule also takes out one iPhone day. No verdict differs between the two rules.
+- **The days left out:** one `slow` alert on the Android (port 443, 23 February). Rule 133 alerted there too, its only
+  alert. `elf_http` and the five signs stayed silent on all 14 days.
+- **That alert was not the malware.** intel-data compared it with the labels after the score: in the 10 minutes before it,
+  all 140 uncompleted connections on that port are labelled benign. Before the rule 133 alert, 413 are benign, 10 unknown
+  and none malicious. By these labels it is a false alert of ordinary use, on a day
+  the plan leaves out.
+- **If no day were left out, `slow` would FAIL:** 2 alerts in 14.00 days are 0.143 per 24 h, and the bar is 0.14.
+- **Hidden traffic:** 0.0% on both phones in every direction, no frame nobody reads, no cut file, no alert of another
+  client.
+- **Was the case ever met?** Over all 14 days: 3,957 HTTP replies, 152,186 outgoing connection attempts, 5,103,247 payload
+  messages to and 10,264,524 from public servers. No reply carried a Linux program.
+- **Highest `slow` readings** in 10 minutes: Android 144 addresses, iPhone 49, both on 23 February. On every other day the
+  highest was 15; the limit is 32.
+- **Prediction:** all three gates were expected to pass, and did.
+
+**The cause of the two alerts is not known.** They fall on the same morning (08:55 and 09:28 UTC) and the same port, on two
+different phones. That day the scanner counted 3,715 failed calls on the Android and 1,132 on the iPhone, against at most
+173 on any other day. An outage of the lab's internet line would look like that. **This is a guess after the fact, not
+checked,** and the captures were not opened again for it.
+
+**What it means**
+
+1. **`slow` can alert on ordinary phones.** It did so once on each. Rule 150 is in the kernel, observe-only, so it blocks
+   nothing, and nothing here supports letting it block. By its design it counts addresses that do not answer, so an
+   outage could give one alert per device in a home. Docs 111 and 112 did not show or test that.
+2. **A guard is worth testing:** hold the alert back while almost nobody on the internet answers *any* device. It needs its
+   own plan and other data, first to show that outages cause such alerts. **No threshold is changed here.**
+3. **`elf_http` and the five signs** may go forward as observe-only. The request must say "quiet on two phones", most of it
+   on one iPhone.
+4. **It is not a measured rate.** With 1 alert in 9.01 days the 95% upper limit is 0.53 per day; with 0 alerts it is 0.33.
+   Both are far above the bar. The field study (M6) is still needed.
+
+**The infected days are no detection test.** The publisher's labels for the five days name one Android malware family and its
+control traffic over HTTP. None of the seven rules is made for that, and no alert was tied to it (doc 113 lists HTTP as open).
+
+**Limits.** In one Android file (`android-02`) the gateway's hardware address sent a few frames with the phone's IP, so one
+more private address counts as the phone's that day. It could add an alert, not hide one; that file has none. Known before
+the run, and the tool was left as frozen. `slow` starts anew at each of the 14 files.
+
+**Recount.** intel-data recounted with its own script, fixed before the outputs existed: every figure of both tables is
+equal, and its own count of the phones' activity from the captures equals that of `phone.rs` in all 14 files.
+
+Both phones are now **spent for these seven rules**, and for an outage guard built from this result. SHA-256 of the list
+of output hashes, made before scoring: `5d39983aa4ae04fa7f4a7761ad5e15a1ae65c5680b64ecd697c8f98b2b50d5db`; of the scorer's
+output: `a03f3ff2b4a3298a3642d4fba800315f16eac35652b650111c76c9bff849fec3`.
