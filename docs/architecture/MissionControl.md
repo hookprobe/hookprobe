@@ -351,7 +351,7 @@ Administration
 
 ## 13. AI Copilot
 **Purpose:** the omnipresent conversational front-end to everything — the single biggest UX lever.
-**Behavior:** `⌘-K` from any workspace. Returns answers with evidence, or proposed plans as diffs you approve. Scope-aware (device / site / fleet / tenant). Backed by the BYO LLM; deterministic actions run through the reconciler. Examples: "Why is Vodafone risk increasing?", "Find Linux servers missing patches", "Summarise last night's incidents", "Generate a customer report".
+**Behavior:** `⌘-K` from any workspace. Returns answers with evidence, or proposed plans as diffs you approve. Scope-aware (device / site / fleet / tenant). Backed by the BYO LLM; deterministic actions run through the reconciler. Examples: "Why is the risk at this site increasing?", "Find Linux servers missing patches", "Summarise last night's incidents", "Generate a customer report".
 
 ---
 

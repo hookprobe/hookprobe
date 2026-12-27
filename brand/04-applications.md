@@ -1,6 +1,18 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Applications
 
+## Templates
+
+Start from one of these. They use the generated CSS, so a token change reaches them. Replace every box marked "Real screenshot".
+
+| Need | File |
+|---|---|
+| Any interface part, both themes | [`sticker-sheet.html`](templates/sticker-sheet.html) |
+| Web page | [`landing.html`](templates/landing.html) |
+| Slides, six layouts | [`slides.html`](templates/slides.html) |
+| Social card, 1200 by 630 px | [`social-card.html`](templates/social-card.html) |
+| One-pager, A4 or Letter | [`one-pager.html`](templates/one-pager.html) |
+
 ## Component recipes
 
 <!-- BEGIN GENERATED:components -->

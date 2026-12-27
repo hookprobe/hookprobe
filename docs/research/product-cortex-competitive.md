@@ -91,7 +91,7 @@ disclosure, TLP:RED throughout, VINCE + isolated enclaves), on standards
 CVE/CWE/CVSS/EPSS/SSVC/VEX/TLP 2.0. Alpha-Omega seed funding; "maintainer of last resort" for
 unmaintained critical OSS; tiers Premier/General/Associate. Founders incl. AWS, Anthropic,
 Cisco, Google, IBM, Microsoft/GitHub, NVIDIA, OpenAI, Red Hat, Rust Foundation, Sonatype,
-**Vodafone, Ericsson** (telco edge = our SASE space), JPMorganChase, Citi, Zscaler. Threat
+**Ericsson** (telco edge = our SASE space), JPMorganChase, Citi, Zscaler. Threat
 model: AI-accelerated discovery ("weeks → minutes"), <5% of vulns ever patched.
 
 **Not a competitor — the upstream half of our own stack.** Akrites fixes critical OSS *before*
@@ -140,5 +140,5 @@ The AI-accelerated-attacker threat model is now in canon (`docs/architecture/Rea
   `1_000_100..=1_000_115`), behavioral quarantine (ADR 0022), observe-by-default enforcement
   separation (ADR 0023). This is a stronger claim than a press release: demonstrated, not stated.
 - **The positioning line** (above) stays **Amber** until product-steward + operator sign-off; the
-  complement-not-competitor + Vodafone/Ericsson telco-edge hook ships *with* it, never as a
+  complement-not-competitor + telco-edge hook ships *with* it, never as a
   standalone competitive dig.

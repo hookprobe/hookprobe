@@ -26,7 +26,15 @@ down what is missing, propose an answer, and wait.
 | **V1** | Public text uses a wrong name |
 | **V2** | Public text uses a banned word |
 | **L1** | A logo is used that is not an approved asset |
-| **D1** | Mission Control gains a hard-coded colour. The count may fall and never rise |
+| **D1** | Mission Control gains a hard-coded colour |
+| **S1 to S6** | Mission Control gains a font size, radius, spacing, `z-index`, duration or font weight that is not on the scale |
+| **S7** | Mission Control removes another focus outline |
+| **E1** | Mission Control gains a text symbol or emoji where an icon belongs |
+
+D1, S1 to S7 and E1 count findings per file against `tools/brand/baseline.json`. A count may fall and never rise, and a new file
+starts at zero. After a clean-up run `python3 tools/brand/lint.py --update-baseline`. Files in `brand/templates/` get no allowance.
+
+To check a draft: `python3 tools/brand/lint.py --css page.css` for styles, `--text page.md` for wording.
 
 Public text means `README.md`, `DESIGN.md`, `brand/` and `docs/getting-started/`. Words in backticks, straight or curly quotation
 marks, code blocks and generated tables are not checked, so that a rule can name what it bans.
@@ -46,9 +54,7 @@ For contractors: send this folder, ask for the source files, and run the check o
 
 ## Not built yet
 
-- Checks for off-scale font sizes, radii, spacing, `z-index` and durations, and for emoji used as icons, in Mission Control.
 - The word check on `docs/` beyond `docs/getting-started/`, and on interface text.
-- Templates: a sheet of every component, a social card, a one-pager.
 - The first run of the [golden tests](golden-tests.md).
 
 What is wrong today, and the decisions that are waiting, are in [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).
