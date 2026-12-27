@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 122: A device sends much to a place it never used. Is that rare enough to report? (2026-12-27)
 
-- **Status:** plan, written before any count.
+- **Status:** plan. §1 to §5 were written before any count and changed once, after a first development count and a review by the
+  intel-data session (§7 says what and why). The set-aside part has not been read.
 - **Why:** gap 7 of doc 119. Rule 118 reports 50 MB in a minute or 100 MB in 15 minutes. In our lab it missed thefts of
   8 and 50 MB. A lower limit for every upload would report cameras and photo backups all day.
 - **Idea:** judge only uploads to a **new** destination. The kernel already remembers which destinations a device used
@@ -21,7 +22,9 @@ that rare?
 | Our lab (doc 118) | thefts of 8 MB, 50 MB in fifty pieces, 120 MB. The 48 MB theft is left out: its recording holds 11.5 MB, the rest was lost | check of the arithmetic only: every place is new there |
 
 - The set-aside part is not unseen. Doc 115 read both halves for uploads per minute and per 15 minutes, among other work.
-  Nobody looked at new destinations. The set stays "spent, new question".
+  Nobody looked at new destinations. From doc 115 we know the highest volumes of these devices: 11.9 MB in 60 seconds, 64.4 MB in
+  900 seconds to one address, with the Canary, Nest and August devices highest. So a pass here **confirms on used data; it is not an
+  unseen test**.
 - These are smart-home devices only. **Computers and phones contact new places every day. Nothing here speaks for them**, and a
   rule would first be limited to single-purpose devices.
 
@@ -29,11 +32,14 @@ that rare?
 
 - **Sent:** IP bytes in frames from the device's hardware address to an address outside the home, IPv4 and IPv6. No
   broadcast, no multicast.
-- **Destination,** three ways side by side:
+- **Destination,** four ways side by side:
   - `ip`: the address;
   - `net`: the /24 (IPv6: /48);
-  - `name`: the registered domain that the latest DNS answer to the device gave for that address, otherwise `net`.
-- **New:** the first 24 hours after the device's first frame to that destination, counted in whole hours.
+  - `host`: the full name that the latest DNS answer to the device gave for that address, otherwise `net`;
+  - `name`: the registered domain of that name, otherwise `net`.
+- **A name counts only from the minute of its answer on.** An address that the device used before, under any name or none, does not
+  become new when it gets a name.
+- **New:** the first 24 hours after the device's first frame to that destination, counted by the minute.
 - **Learning:** nothing is reported in the first 3 days after the device's first frame.
 - **Alert:** one per device and destination, when the bytes sent in those 24 hours reach X.
 - **X:** 1, 2, 5, 10, 20 or 50 MB.
@@ -44,7 +50,9 @@ that rare?
 - **Bars:** at most **0.01 alerts per device-day** over all devices (a home with 20 devices: one in five days), and no
   single device above 0.14.
 - **Choice on the development part:** for each kind of destination the smallest X that meets both bars. Of these the smallest X
-  wins; at a tie `ip`, then `net`, then `name`, the simpler first.
+  wins; at a tie `ip`, then `net`, then `host`, then `name`: the more exact first, because a wide destination hides more.
+- **Reported beside it, no bar:** how many destinations there are; the alerts if a destination unused for 30 days is forgotten;
+  how many destinations were first met in the last 24 hours before the cut and so are judged in neither part.
 - If no X up to 20 MB meets the bars, the idea fails and the set-aside part is not read.
 - **Test:** the chosen pair once on the set-aside part, same bars. History from the development days counts as known.
 
@@ -56,16 +64,24 @@ A request to HomePods for a report-only rule for single-purpose devices, with th
 would say what happened ("The camera sent 12 MB to a place it had never used"), not "theft".
 
 **What it could not see, whatever the result:** a theft over a service the device already uses; one that starts in the learning
-days; one that is slower than X in 24 hours. The kernel's memory of destinations is lost at a restart.
+days; one that is slower than X in 24 hours; and **a patient one**: a tiny first contact, then the theft 25 hours later, gives
+nothing.
 
-## 6. Development result and the numbers for the test
+**A wide destination joins strangers.** By `name`, a thief's storage at amazonaws.com or cloudfront.net is "known" as soon as the
+device uses that cloud for anything. By `net`, the same holds for neighbours in one /24.
+
+**The kernel forgets more than this count.** `pairbase.rs` has 4,096 places for all devices together and replaces the least recently used
+of 8. Only IPv4 connection starts and UDP feed it, by address, not by name, and a restart empties it. A forgotten place is
+new again, so the real rate would be higher than the one counted here.
+
+## 6. First development count, replaced by §8
 
 Read on 2026-12-27, 19:36 UTC, with the tool at `0ef38033d` (SHA-256 `e6e2b1f4...`).
 
 **A fault found by looking at the single alerts, before the set-aside part was read.** Five recordings hold frames with a
 wrong clock (11 hours in all, dated 1970 to 2012; the real data starts in September 2016). They ended the learning time before
 it began, so contacts of a device's first days were counted. Frames dated before 2016 are now left out. A first repair cut at
-2010 and missed 3 of the 11 hours. The tool for the test has the SHA-256
+2010 and missed 3 of the 11 hours. That tool had the SHA-256
 `e83342d98ecc5fd082e3ce4b2946b02d2a506a685c185fcc2713f429fba91633`. The first count gave 7 alerts by name at 1 MB in 980
 device-days, the corrected one 3 in 959. The choice was the same each time.
 
@@ -78,6 +94,18 @@ device-days, the corrected one 3 in 959. The choice was the same each time.
 - By address and by network the bar per device is broken by the Canary camera at every X up to 20 MB: its cloud service changes
   addresses all the time. It has one day after learning, so its rate says little beyond that.
 - By name both bars are met at every X. At 1 MB: 0.0031 alerts per device-day, worst device 0.100 (Ring door bell).
-- **By the rule of §4 the pair for the test is: `name`, 1 MB.** Committed here before the set-aside part is read.
+- By the rule of §4 the pair would have been `name`, 1 MB.
 - The three: an Amazon Echo (3.3 MB to a content network, day 27), the Nest Drop Cam (20.4 MB to its maker, day 10), the Ring door
   bell (13.2 MB to an address without a name, day 17). All harmless as far as the data says.
+
+## 7. What the review changed, before the second count
+
+The intel-data session read the plan and the tool and tried made-up cases. Its points came after the first count, so the
+choice of the kinds is not blind to it. The set-aside part is.
+
+1. The count could use a name learned up to 59 minutes after the upload. Now names and bytes are kept by the minute.
+2. A known address became "new" when a DNS answer named it. Now it stays as old as its first use.
+3. `name` joins strangers. Said in §5; `host` was added, which joins fewer, and it wins a tie.
+4. The kernel forgets, the count does not. Said in §5, and the 30-day line is reported.
+5. The patient thief is named in §5.
+6. Destinations first met just before the cut are reported.
