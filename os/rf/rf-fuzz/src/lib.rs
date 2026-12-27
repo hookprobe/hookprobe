@@ -1042,9 +1042,15 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
     let mut next_seq = 0u32;
     // the boot and the end of the last window, and the windows of firings not yet followed by their window
     let mut last = None::<(u32, u64)>;
-    let mut awaiting = [None::<sensor_detect::WindowRef>; 8];
+    let mut awaiting = [None::<(sensor_detect::WindowRef, sensor_detect::Gaps)>; 8];
+    // what the unit's heartbeats said it dropped: the boot and its count so far, and the sum over all boots
+    let mut said_dropped = None::<(u32, u32)>;
+    let (mut dropped_in_all, mut short_windows) = (0u64, 0u64);
+    // record numbers: (boot, the number the count starts at, the number after the highest, records taken from the start on)
+    let mut numbers = None::<(u32, u64, u128, u128)>;
+    let (mut passed_over_before, mut jumps) = (0u128, 0u128);
 
-    let mut found = |e: Found, record: Option<&sensor_ingest::Record<'_>>| {
+    let mut found = |e: Found, record: Option<&sensor_ingest::Record<'_>>, jumps: u128| {
         match &e {
             Found::Detection(f) => {
                 let (w, ev) = (f.detection.window, f.detection.evidence);
@@ -1057,7 +1063,7 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (cfg.key_ref, f.stamp.mono_us));
                 assert_eq!(ev.provenance.time_uncertainty_us as u64, f.stamp.uncertainty_us.min(u32::MAX as u64), "the bound in the record is not the bound");
                 assert!(f.detection.group.bursts as usize <= M);
-                *awaiting.iter_mut().find(|a| a.is_none()).expect("more firings than groups in a window") = Some(w);
+                *awaiting.iter_mut().find(|a| a.is_none()).expect("more firings than groups in a window") = Some((w, f.gaps));
                 seen_firings += 1;
             }
             Found::Window(w) => {
@@ -1075,8 +1081,13 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 }
                 last = Some((w.boot, end));
                 assert_eq!(awaiting.iter().flatten().count(), w.detections as usize, "firings do not match their window's count");
-                assert!(awaiting.iter().flatten().all(|a| *a == w.window), "a firing of another window");
+                assert!(awaiting.iter().flatten().all(|a| *a == (w.window, w.gaps)), "a firing of another window, or with another account of what is missing");
                 awaiting = [None; 8];
+                assert!(w.gaps.records_missing as u128 <= jumps, "more records missing than numbers were ever passed over");
+                if w.gaps.unit_dropped {
+                    assert!(said_dropped.is_some_and(|(boot, _)| boot == w.boot), "dropped observations no heartbeat of this boot spoke of");
+                }
+                short_windows += w.gaps.any() as u64;
                 in_windows += w.bursts as u64;
                 seen_windows += 1;
             }
@@ -1104,20 +1115,44 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 assert_eq!((b.centre_khz, b.width_khz, b.window_us, b.mean_cdb), (o.centre_khz, o.width_khz, o.window_us, o.value_cdb));
                 assert!(b.occupancy_pm <= 1_000 && b.stamp.mono_us == record.header.time.mono_us);
             }
+            Found::Dropped(d) => {
+                stamp_holds(&d.stamp);
+                let record = record.expect("dropped observations with no record behind them");
+                let Body::Heartbeat(h) = record.body else { panic!("dropped observations from a record that is no heartbeat") };
+                assert_eq!((d.boot, d.until_us, d.stamp.mono_us), (record.header.boot, record.header.time.mono_us, record.header.time.mono_us));
+                assert!(d.observations > 0 && d.from_us <= d.until_us);
+                let so_far = said_dropped.filter(|(boot, _)| *boot == d.boot).map_or(0, |(_, n)| n);
+                assert_eq!(so_far.checked_add(d.observations), Some(h.dropped), "the reports of one boot do not add up to its heartbeat's count");
+                said_dropped = Some((d.boot, h.dropped));
+                dropped_in_all += d.observations as u64;
+            }
         }
         each(&e);
     };
 
     for e in events(data) {
         match e.entry {
-            3 => path.finish(|f| found(f, None)),
+            3 => path.finish(|f| found(f, None, jumps)),
             _ => {
                 // through the one enrolled sensor's channel; what the table refuses never reaches the path
                 let Verdict::Accepted(a) = table.on_record(0, e.bytes, e.now_us) else { continue };
                 let before = path.stats();
                 let burst = matches!(a.record.body, Body::Observation(o) if matches!(o.detail, Detail::Burst { .. }));
                 burst_records += burst as u64;
-                path.on_accepted(&a, |f| found(f, Some(&a.record)));
+                // The table takes a number once. A boot's numbers start at zero; the count
+                // starts at the first record this path sees.
+                let (boot, seq) = (a.record.header.boot, a.record.header.seq);
+                let (_, first, next, taken) = match numbers {
+                    Some(n) if n.0 == boot => n,
+                    Some((_, first, next, taken)) => {
+                        passed_over_before += next - first as u128 - taken;
+                        (boot, 0, 0, 0)
+                    }
+                    None => (boot, seq, seq as u128, 0),
+                };
+                jumps += (seq as u128).saturating_sub(next);
+                numbers = Some((boot, first, next.max(seq as u128 + 1), taken + (seq >= first) as u128));
+                path.on_accepted(&a, |f| found(f, Some(&a.record), jumps));
                 let after = path.stats();
                 assert_eq!(after.bursts + after.late, burst_records, "a burst is in a window or late, never both and never neither");
                 assert_eq!(after.other_sensor, 0, "the table hands on only this sensor's records");
@@ -1125,8 +1160,14 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
             }
         }
     }
-    path.finish(|f| found(f, None));
+    path.finish(|f| found(f, None, jumps));
     let s = path.stats();
+    assert_eq!((s.unit_dropped, s.short_windows), (dropped_in_all, short_windows));
+    let passed_over = passed_over_before + numbers.map_or(0, |(_, first, next, taken)| next - first as u128 - taken);
+    if jumps < u64::MAX as u128 {
+        // (past that the path's count stops at the most it can hold)
+        assert_eq!(s.missing as u128, passed_over, "record numbers passed over and not seen since");
+    }
     assert_eq!((path.pending(), in_windows), (0, s.bursts), "bursts taken that no window reported");
     assert_eq!((s.windows, s.detections), (seen_windows, seen_firings));
 }
@@ -1150,6 +1191,14 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
 /// - A broadcast is an unverified claim with positions on the globe; unless the set-up
 ///   keeps them, nothing it claims about a person is passed on.
 /// - An aggregate is passed on as the record stated it.
+/// - A report of dropped observations comes from a heartbeat, covers a stretch that ends
+///   at that heartbeat's time, and the reports of one boot add up to the count the
+///   heartbeat states. A window says the unit dropped observations only after a
+///   heartbeat of its boot said so, and every firing says of what is missing what its
+///   window says.
+/// - The count of record numbers passed over is the count of numbers passed over and
+///   not seen since, from the first record the path saw and from zero in each later
+///   boot; no window claims more missing than were ever passed over.
 pub fn sensor_detect(data: &[u8]) {
     let [usual, wide] = detect_configs();
     sensor_events_under::<256>(data, &usual, &mut |_| {});
