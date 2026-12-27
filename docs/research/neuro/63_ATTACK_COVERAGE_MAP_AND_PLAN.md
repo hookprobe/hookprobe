@@ -221,7 +221,7 @@ by 132.
 
 | Gap in §1 | State | What moves it |
 |---|---|---|
-| Slow one-port sweeps, spam bots | doc 111: held-out PASS; kernel rule 150, observe-only. False alerts on both phones of doc 114, cause unknown | a plan and other data for an outage guard; stays observe-only |
+| Slow one-port sweeps, spam bots | doc 111: held-out PASS; kernel rule 150, observe-only. False alerts on both phones of doc 114, in hours when most new TCP connections got no answer while other traffic went on; cause unknown | stays observe-only; a guard would need a lab test with a partial failure |
 | Malware download over plain HTTP | doc 110: held-out PASS; rule requested from HomePods | the operator's approval in the kernel session |
 | Malware download over other protocols | open | HTTPS cannot be read; FTP and TFTP need a capture that has them |
 | Quiet botnet control traffic | doc 113: held-out PASS for Mirai-like protocols (11 of 13, 0 home alerts); text commands (3 of 3) and IRC (2 of 2) too few to judge. HTTP, TLS, UDP and own protocols: open | 0 alerts on two phones in 14 days (doc 114); next an observe-only rule request; for the rest, IOC lists at runtime |
