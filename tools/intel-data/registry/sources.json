@@ -5062,7 +5062,7 @@
    "sensitivity": "high",
    "access": "eligibility_restricted",
    "collaboration_route": null,
-   "recommended_use": "ON HOLD: the tables, the web access log and the firewall log are not opened until the operator has settled customers' data and a deletion date for them; the same now holds for the login records. The failed-login file is development data for kernel rule 124: totals only, no address and no user name. Never training, never a prompt, no copy, no row in the tree.",
+   "recommended_use": "ON HOLD: the tables, the web access log and the firewall log are not opened until the operator has set a deletion date for them; the same now holds for the login records. The failed-login file is development data for kernel rule 124: totals only, no address and no user name. Never training, never a prompt, no copy, no row in the tree.",
    "collections": [
     "none"
    ],
@@ -5074,7 +5074,7 @@
     "https://github.com/hookprobe/hookprobe/blob/main/docs/research/intel-data/HEQK-DATA-GOVERNANCE.md",
     "https://github.com/hookprobe/hookprobe/pull/3053"
    ],
-   "notes": "READ 2026-12-27 by Neuro at the operator's word, without a pre-registration: the READMEs, the review notes, three report files, the failed-login file with one script (totals), column names and the first row of the SSH label file, two rows each of the two failed-login files, addresses hidden. NOT opened: the 17 tables, the web access log, the firewall log. No user name was read: the files used hold addresses, times and counts only. lastb_full.txt and auth.log.snapshot can hold typed user names, so passwords typed by mistake too; neither was opened. Result: doc 120 section 4. The operator's answer on customers' terms (see hookprobe-web-server-logs) was about web requests only. training_use and redistribution are no by policy, not by licence. No legal review. Retention: undecided; the operator decides."
+   "notes": "READ 2026-12-27 by Neuro at the operator's word, without a pre-registration: the READMEs, the review notes, three report files, the failed-login file with one script (totals), column names and the first row of the SSH label file, two rows each of the two failed-login files, addresses hidden. NOT opened: the 17 tables, the web access log, the firewall log. No user name was read: the files used hold addresses, times and counts only. lastb_full.txt and auth.log.snapshot can hold typed user names, so passwords typed by mistake too; neither was opened. Result: doc 120 section 4. The operator's answer on customers' terms (see hookprobe-web-server-logs) was about web requests only. Asked separately on 2026-12-27 \"May we use the new MSSP tables and login records to improve our security rules?\", the operator answered \"Yes, rules only\": rules, never training, totals only. The customers' terms were not read by Neuro or intel-data. training_use and redistribution are no by policy, not by licence. No legal review. Retention: undecided; the operator decides."
   },
   {
    "id": "hookprobe-synthetic-soc",
