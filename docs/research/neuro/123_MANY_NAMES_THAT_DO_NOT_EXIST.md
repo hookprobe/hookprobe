@@ -54,3 +54,17 @@ names that do not exist", nothing about malware. Shield's own blocked names are 
 
 **What it cannot see:** a bot that finds its server early, or tries names more slowly than the limit; one that uses its own
 encrypted DNS; names that a provider answers with an address of its own instead of NXDOMAIN.
+
+## 6. Development count and the limits for the test
+
+Read on 2026-12-27, 20:00 UTC, with the tool of `2f5a73392` (SHA-256
+`3c3a20b1847bc8efcb7f3e2b88d149a072ffbc0a448e101584736bf6a6916c8c`). The input files have the SHA-256 that doc 61 §10.5 lists.
+
+| | Devices | Device-days | Lookups | Highest reading, 10 min | 1 hour | 24 hours |
+|---|---|---|---|---|---|---|
+| Smart-home devices | 27 | 962 | 352,598 | 2 | 2 | 2 |
+| Normal computers | 14 | 18 | 67,685 | 10 | 10 | 13 |
+| Bots (information) | 3 | 4 | 29,374 | 91 (Neris) | 136 | 263 |
+
+**Limits by the rule of §4: 20 in 10 minutes, 20 in 1 hour, 26 in 24 hours.** No window is dropped. Committed here before the
+set-aside part is read. The other two bots, Virut and Murlo, have a reading of 0.
