@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, push, read, remove, restore, schedule, schedule_kept, set_limit, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
+use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, push, read, remove, restore, schedule, schedule_kept, set_limit, stale, Stale, CLOCKS_APART, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1322,7 +1322,7 @@ fn a_node_that_does_not_take_its_snapshots_is_found_by_check() {
     node.run(|s| set_schedule(s, &cfg(&state.0), 12 * H, 20, 8 * 24 * H)).unwrap();
     let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
     let (_, k) = c.schedule_broken.unwrap();
-    assert_eq!(k, Kept { listed: 0, newest_age: None, late: true, lock_short: 0 });
+    assert_eq!(k, Kept { listed: 0, newest_age: None, late: true, lock_short: 0, stale: None });
     assert_eq!(c.open(), 1, "the owner is told");
 
     // Its timer runs: one snapshot, locked as the schedule says, and the check is quiet.
@@ -1353,10 +1353,27 @@ fn a_node_that_does_not_take_its_snapshots_is_found_by_check() {
 
     // A node that locks for a day less than it says.
     let short = [Shot { number: 40, generation: 9, lock_until: now + 7 * 24 * H, taken: Some(now) }];
-    assert_eq!(kept(&sched, &short, now + H), Kept { listed: 1, newest_age: Some(H), late: false, lock_short: 24 * H });
+    assert_eq!(kept(&sched, &short, now + H), Kept { listed: 1, newest_age: Some(H), late: false, lock_short: 24 * H, stale: None });
     // Not held against a snapshot from before the schedule was last set: it has the lock of its day.
     let later = Sched { set: Some((now + 60, 2)), ..sched };
     assert_eq!(kept(&later, &short, now + H).lock_short, 0);
+    // A new date on an old state. This device saw root 9 at `now`; a snapshot dated two hours later or more
+    // must hold 9 or newer.
+    let seen = [(now - 10 * H, 4), (now, 9)];
+    let shot = |taken: u64, generation: u64| [Shot { number: 41, generation, lock_until: 0, taken: Some(taken) }];
+    assert_eq!(stale(&shot(now + CLOCKS_APART, 9), &seen), None);
+    assert_eq!(stale(&shot(now + CLOCKS_APART, 8), &seen), Some(Stale { number: 41, holds: 8, seen: 9 }));
+    // Dated inside the two hours the clocks may be apart: held to the root seen before, not to 9.
+    assert_eq!(stale(&shot(now + CLOCKS_APART - 1, 8), &seen), None);
+    assert_eq!(stale(&shot(now + CLOCKS_APART - 1, 3), &seen), Some(Stale { number: 41, holds: 3, seen: 4 }));
+    // Dated before this device ever looked: nothing is known. A device's snapshot is not the node's.
+    assert_eq!(stale(&shot(now - 11 * H, 1), &seen), None);
+    assert_eq!(stale(&[Shot { number: 3, generation: 1, lock_until: 0, taken: None }], &seen), None);
+    // The real node's snapshot is not stale against the roots this device kept while it ran.
+    let kept_roots = std::fs::read_to_string(state.0.join("roots")).unwrap();
+    assert!(kept_roots.lines().count() >= 1, "{kept_roots:?}");
+    assert_eq!(node.run(|s| schedule_kept(s, &cfg(&state.0))).unwrap().unwrap().1.stale, None);
+
     // A node's own schedule (the owner set none) is held to its lock for every snapshot.
     let own = Sched { set: None, ..sched };
     assert_eq!(kept(&own, &short, now + H).lock_short, 24 * H);

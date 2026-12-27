@@ -271,3 +271,74 @@ fn a_pass_and_a_repair_read_ahead_and_leave_the_same_volumes() {
     assert!(off.2 == on.2, "the same blocks on both volumes and the same reports");
     assert!(on.0 * 2 < off.0 && on.1 * 3 < off.1, "fewer rounds: a pass {} against {}, a repair {} against {}", on.0, off.0, on.1, off.1);
 }
+
+/// A primary with every snapshot it can have, each of another tree: before each one an object is added and the
+/// one before it removed.
+fn full_of_snapshots() -> Ram {
+    let (_, p) = mount(volume(P, None), |fs| {
+        upload(fs, 100, &[(100, 2)]);
+        for n in 0..64u64 {
+            upload(fs, 101 + n, &[(n as u8, 2)]);
+            fs.delete_object(100 + n).unwrap();
+            // Every second one locked: the lock goes with the snapshot.
+            fs.create_snapshot(n, if n % 2 == 0 { 1_000 + n } else { 0 }, b"label").unwrap();
+            fs.commit().unwrap();
+        }
+    });
+    p
+}
+
+/// What a volume holds, by its objects and every snapshot: to compare two volumes.
+fn all_of(d: Ram) -> (Vec<String>, Ram) {
+    mount(d, |fs| {
+        let mut out = vec![];
+        for id in 90..400u64 {
+            if let Some(o) = fs.object(id).unwrap() {
+                out.push(format!("object {id}: generation {} chunks {}", o.generation, o.chunks));
+            }
+        }
+        for n in 0..64u64 {
+            if let Some(s) = fs.snapshot(n).unwrap() {
+                out.push(format!("snapshot {n}: generation {} locked until {}", s.generation, s.lock_until));
+            }
+        }
+        out
+    })
+}
+
+#[test]
+fn a_volume_full_of_snapshots_is_replicated_and_restored_through_the_event_loop_with_the_k11_budget() {
+    // The first pass: all 64 snapshots built on the secondary.
+    let (p, s, r) = by_steps(32, 32, false, full_of_snapshots(), volume(S, Some(P)), Pass::replicate()).expect("a step of the first pass did not fit");
+    assert_eq!((r.snapshots, r.snapshots_removed, r.objects), (64, 0, 1), "{r:?}");
+    let ((), p) = mount(p, |fs| {
+        // A month of the schedule and of use: the ten oldest of the node's snapshots go and ten are taken, an
+        // old snapshot is restored, and objects come and go.
+        for n in 32..42u64 {
+            fs.delete_snapshot(n, u64::MAX).unwrap();
+            fs.commit().unwrap();
+        }
+        fs.restore_snapshot(20).unwrap();
+        fs.commit().unwrap();
+        for n in 32..42u64 {
+            upload(fs, 300 + n, &[(n as u8, 3)]);
+            fs.create_snapshot(n, 5_000 + n, b"newer").unwrap();
+            fs.commit().unwrap();
+        }
+    });
+    let (p, s, r) = by_steps(32, 32, false, p, s, Pass::replicate()).expect("a step of the second pass did not fit");
+    assert_eq!(r.snapshots, 10, "only the ten that changed are built again: {r:?}");
+    let (primary, p) = all_of(p);
+    let (secondary, s) = all_of(s);
+    assert_eq!(primary, secondary);
+    assert_eq!(primary.iter().filter(|l| l.starts_with("snapshot")).count(), 64);
+
+    // The primary is lost: a replacement gets everything back, snapshots and locks too.
+    drop(p);
+    let (_, back, r) = by_steps(32, 32, false, s, volume(P, None), Pass::restore()).expect("a step of the recovery did not fit");
+    assert_eq!(r.snapshots, 64, "{r:?}");
+    let (restored, back) = all_of(back);
+    assert_eq!(restored, primary);
+    // A locked snapshot is still locked on the restored primary.
+    mount(back, |fs| assert_eq!(fs.delete_snapshot(34, 4_000), Err(FsError::Locked)));
+}
