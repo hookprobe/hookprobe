@@ -12,6 +12,8 @@
 //! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
 //! hsp-sync verify --node IP:7654 --key-file F --state DIR [--name FILE | --sample N]   (reads back and checks, writes nothing)
 //! hsp-sync remove --node IP:7654 --key-file F --state DIR --name FILE
+//! hsp-sync usage --node IP:7654 --key-file F --state DIR          (what the node counts for the namespace)
+//! hsp-sync limit --node IP:7654 --key-file F --state DIR --mb M   (the owner only; 0: no limit)
 //!                [--namespace N] [--window BLOCKS] [--wait SECONDS]
 //! ```
 //!
@@ -28,6 +30,12 @@
 //! `push` stores nothing when `--mass` files (default 100) or more that the node already holds have changed
 //! in the folder: it says so and ends with `RESULT attention`. `--accept-mass-change` is the owner saying
 //! the change is theirs. The number is a first value, not a measured one.
+//!
+//! `usage` prints the blocks the namespace's files take, the blocks only snapshots still hold of what it
+//! deleted or replaced, and its limit. `limit` sets the limit for the two together; the node refuses a write
+//! past it, and deleting frees room only once no snapshot holds what was deleted. A megabyte here is
+//! 1,048,576 bytes, 256 blocks.
+//! Under a limit `push` sends no file whose bytes are more than the room left, and says so.
 //!
 //! `--chunk-kb` (default 256, a multiple of 4, at most 4,096) is the sealed size of a chunk. A node bounds the
 //! chunks of one object (the kernel's bench service: 32), so the largest file is that many chunks. A chunk
@@ -63,6 +71,11 @@ fn checked(c: &Checked) {
     println!("INDEX {} objects, newest root generation {}", c.objects, c.newest);
 }
 
+/// Blocks of 4,096 bytes as megabytes of 1,048,576, with one decimal.
+fn mib(blocks: u64) -> String {
+    format!("{}.{}", blocks / 256, blocks % 256 * 10 / 256)
+}
+
 /// Whether everything asked for was done.
 fn main_inner(argv: &[String]) -> Result<bool, String> {
     let Some((command, rest)) = argv.split_first() else { return Err("a command is needed: init, check, push, pull or remove".into()) };
@@ -72,6 +85,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (mut from, mut len, mut out): (u64, u64, Option<PathBuf>) = (0, u64::MAX, None);
     let (mut number, mut lock_days, mut accept_restored): (Option<u64>, u64, bool) = (None, 0, false);
     let mut sample: Option<usize> = None;
+    let mut megabytes: Option<u64> = None;
     let mut mass = hsp_sync::MASS;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -95,6 +109,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--out" => out = Some(PathBuf::from(val()?)),
             "--number" => number = Some(num(val()?)?),
             "--lock-days" => lock_days = num(val()?)?,
+            "--mb" => megabytes = Some(num(val()?)?),
             "--accept-restored" => accept_restored = true,
             "--mass" => mass = num(val()?)? as usize,
             "--accept-mass-change" => mass = 0,
@@ -190,6 +205,34 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("SNAPSHOTS {}", all.len());
             Ok(true)
         }
+        "usage" => {
+            let u = hsp_sync::usage(&mut shell, &cfg)?;
+            println!("VOLUME {} of {} MiB in use, every namespace and snapshot counted", mib(u.volume_used), mib(u.volume));
+            let Some((live, held)) = u.counted else {
+                println!("NAMESPACE {namespace}: the node does not count it, and enforces no limit");
+                return Ok(true);
+            };
+            println!("NAMESPACE {namespace}: {} MiB in files ({live} blocks), {} MiB held only by snapshots ({held} blocks; right or too high until the node next walks the volume)", mib(live), mib(held));
+            if u.limit == 0 {
+                println!("LIMIT none");
+                return Ok(true);
+            }
+            let left = u.limit.saturating_sub(live.saturating_add(held));
+            println!("LIMIT {} MiB ({} blocks), {} MiB left. An upload not yet committed counts too", mib(u.limit), u.limit, mib(left));
+            // At the limit the next write is refused: that is for the owner to see.
+            Ok(left > 0)
+        }
+        "limit" => {
+            let megabytes = megabytes.ok_or("--mb M is needed (0: no limit)")?;
+            let blocks = megabytes.checked_mul(256).ok_or("--mb is too large")?;
+            let root = hsp_sync::set_limit(&mut shell, &cfg, blocks)?;
+            if blocks == 0 {
+                println!("LIMIT none for namespace {namespace}, from root generation {root}");
+            } else {
+                println!("LIMIT {megabytes} MiB ({blocks} blocks) for namespace {namespace}, from root generation {root}. Nothing is deleted: a namespace above it takes no new write until it is below");
+            }
+            Ok(true)
+        }
         "read" => {
             let name = name.ok_or("--name FILE is needed")?;
             let out = out.ok_or("--out FILE is needed")?;
@@ -266,7 +309,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull or remove")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage or limit")),
     }
 }
 

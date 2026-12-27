@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, snapshot, snapshots, verify, Config, Restored};
+use hsp_sync::{check, check_with, drop_snapshot, init, pull, push, read, remove, restore, set_limit, snapshot, snapshots, usage, verify, Config, Restored};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1139,4 +1139,60 @@ fn a_folder_rewritten_as_a_whole_is_not_stored_until_the_owner_says_so() {
     // The owner's word (no bound): stored.
     let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
     assert_eq!((p.stored.len(), p.held_back), (7, 0), "{p:?}");
+}
+
+#[test]
+fn the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised() {
+    let node = Served::start_with(Volume { snapshot: true, owner: true }, Some(1_800_000_000));
+    let (state, folder) = (Dir::new("q-state"), Dir::new("q-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+
+    // An empty namespace is counted, with no limit.
+    let u = node.run(|s| usage(s, &cfg(&state.0))).unwrap();
+    assert_eq!((u.counted, u.limit), (Some((0, 0)), 0));
+    assert!(u.volume > 0);
+
+    folder.write("one.bin", &big());
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.skipped.is_empty(), "{:?}", p.skipped);
+    let (live, held) = node.run(|s| usage(s, &cfg(&state.0))).unwrap().counted.unwrap();
+    // 700,000 bytes are 171 blocks; the records of the object and of the index come on top.
+    assert!((171..256).contains(&live) && held == 0, "{live} {held}");
+
+    // One megabyte: the file stored fits, a second one does not.
+    node.run(|s| set_limit(s, &cfg(&state.0), 256)).unwrap();
+    assert_eq!(node.run(|s| usage(s, &cfg(&state.0))).unwrap().limit, 256);
+    folder.write("two.bin", &big());
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert_eq!(p.stored.len(), 0);
+    // Its bytes alone are more than the room left: nothing of it was sent.
+    assert!(p.skipped.iter().any(|(name, why)| name == "two.bin" && why.starts_with("not sent") && why.contains("at its limit")), "{:?}", p.skipped);
+    // A file whose bytes fit and whose records do not is sent, refused by the node, and its upload given up.
+    node.run(|s| set_limit(s, &cfg(&state.0), live + 172)).unwrap();
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.skipped.iter().any(|(name, why)| name == "two.bin" && why.contains("the node refused, code 21")), "{:?}", p.skipped);
+    // What was stored before is still read whole.
+    let out = Dir::new("q-out");
+    let got = node.run(|s| pull(s, &cfg(&state.0), &out.0)).unwrap();
+    assert!(got.refused.is_empty());
+    assert_eq!(out.read("one.bin"), big());
+
+    // The owner raises it, and the same push goes through.
+    // The limit is the room for this one file and no more: the upload the node refused holds nothing of it.
+    node.run(|s| set_limit(s, &cfg(&state.0), 2 * live + 8)).unwrap();
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.skipped.is_empty() && p.stored.iter().any(|(name, ..)| name == "two.bin"), "{:?} {:?}", p.stored, p.skipped);
+    let u = node.run(|s| usage(s, &cfg(&state.0))).unwrap();
+    assert!(u.counted.unwrap().0 > live && u.counted.unwrap().0 <= 2 * live + 8);
+    // No limit again.
+    node.run(|s| set_limit(s, &cfg(&state.0), 0)).unwrap();
+    assert_eq!(node.run(|s| usage(s, &cfg(&state.0))).unwrap().limit, 0);
+
+    // A device that is not the owner reads the numbers and sets nothing.
+    let plain = Served::start();
+    let d = Dir::new("q-d");
+    init(&d.0, &mut entropy()).unwrap();
+    assert!(plain.run(|s| usage(s, &cfg(&d.0))).is_ok());
+    assert!(plain.run(|s| set_limit(s, &cfg(&d.0), 256)).unwrap_err().contains("does not let this device"));
+    assert_eq!(plain.run(|s| usage(s, &cfg(&d.0))).unwrap().limit, 0);
 }

@@ -225,8 +225,10 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 10. An owner command to change the snapshot schedule (a new stored field).
 14. A quota for each namespace: approved by the operator 2026-12-26 and **built** (ADR 0079 amendment 2;
     `docs/storage/namespace-quota.md`, "As built"). Root version 3. Open: the kernel's storage service gives
-    the engine the memory for the numbers (`Fs::keep_use`; without it nothing is counted or refused); an owner
-    command in `hsp-sync` and Mission Control; a run on the bench disk.
+    the engine the memory for the numbers (`Fs::keep_use`; without it nothing is counted or refused); the same
+    in Mission Control (waits for the operator); a run on the bench disk. The owner's command is in `hsp-sync`
+    since 2026-12-27: `usage` prints a namespace's numbers, `limit --mb M` sets its limit (loopback test
+    `the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raised`).
 11. The decisions the client application waits for (ADR 0083).
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
     (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.
