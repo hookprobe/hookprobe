@@ -21,6 +21,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "capture-replay"
+version = "0.0.26"
+dependencies = [
+ "burst-extract",
+ "elrs-detector",
+ "iq-spectrum",
+ "rf-evidence",
+ "spectrum-ingest",
+]
+
+[[package]]
 name = "dji-droneid-decoder"
 version = "0.0.26"
 dependencies = [
