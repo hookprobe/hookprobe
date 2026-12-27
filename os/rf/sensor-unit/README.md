@@ -48,11 +48,33 @@ Two choices the contract leaves open, made here:
 The order within one `poll` is: boot report, update status, health, heartbeat, oldest
 observation. An observation carries the time it was made; the others the time they leave.
 
+- **Bursts that wait leave together.** `Config::bursts_per_record` is the most bursts one
+  record carries. When two or more bursts are the oldest things in the buffer they go out
+  as one record with a list, which costs one record of the rate. So a unit that is behind
+  catches up without sending more records, and a unit that keeps up sends each burst alone,
+  byte for byte what it sent before. With 1 there are no lists. Bursts share a record only
+  while they follow each other in the buffer, were made in the same gain state, unit of
+  power and measurement uncertainty and under the same state of the clock, began in the
+  order they were handed over, and lie within the 71 minutes a list's stretch can state.
+  The record carries the time of its first burst, and each burst its start from there by
+  the unit's monotonic counter. A set-up that asks for more bursts than the size limit
+  holds is refused: 16 at 320 bytes, 28 at the layout's 512.
+
 ## What the tests show
 
 Alone: the order on a new channel, numbering with no gap, first in first out, the periods,
 the rate (the burst and the rate over ten seconds, exactly), and that 200,000 random
 operations never lose track of an observation (each is sent, dropped or still held).
+
+Lists (`tests/burst_lists.rs`): twenty bursts that wait leave as lists of eight, eight and
+four, and the node reads back each burst's start, duration, frequency, width and power as
+it was handed over; a unit that keeps up sends the same bytes with lists allowed as
+without; with four records of rate, thirty waiting bursts all leave where one burst a
+record leaves two; what ends a list (another kind of observation, another gain, unit,
+uncertainty or clock state, a width the list cannot state, a burst that began earlier, a
+stretch too long); and the longest list is exactly the size limit. What lists do to
+detection is measured in [`sensor-detect`](../sensor-detect/README.md): the link there
+needs 17 records a second instead of 260.
 
 End to end against the node's table (`sensor-ingest`), one clock for both, made-up limits
 of 320 bytes, 50 records a second and a burst of 20:
@@ -132,7 +154,11 @@ stated bound of 0.36 s. No oscillator has been measured.
 - **Tested only against this workspace's own reader.** Both ends share one layout, which is
   a proposal. The tests show the two agree with each other and with the contract's rules,
   not that either works with a device.
-- **No delivery guarantee.** A record that was sent and lost on the link is gone.
+- **No delivery guarantee.** A record that was sent and lost on the link is gone, and a
+  list that is lost is all its bursts.
+- **A list gives up each burst's own clock reading.** Its bursts are timed from the first
+  one's by the unit's counter. A clock set again between two bursts of one list shows only
+  in the next record.
 - **The boot counter is taken as given.** It must come from storage on the unit that only
   counts up; one that goes back makes the node refuse everything the unit sends.
 - **The command with the highest number uses up the numbers of its boot.** The unit keeps

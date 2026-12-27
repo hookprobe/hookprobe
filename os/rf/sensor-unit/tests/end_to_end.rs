@@ -15,7 +15,7 @@ use sensor_unit::{Config, ConfigError, Firmware, Kind, Observed, Poll, Stats, Un
 const KEY: u32 = 0x005E_0A01;
 const MEASUREMENT: [u8; 32] = [0x3C; 32];
 const FIRMWARE: Firmware = Firmware { version: 0x0001_0000, version_counter: 3, measurement: MEASUREMENT };
-const CONFIG: Config = Config { key_ref: KEY, max_record: 320, rate_per_s: 50, burst: 20, heartbeat_period_us: SECOND, health_period_us: 10 * SECOND };
+const CONFIG: Config = Config { key_ref: KEY, max_record: 320, rate_per_s: 50, burst: 20, heartbeat_period_us: SECOND, health_period_us: 10 * SECOND, bursts_per_record: 1 };
 const NODE: Limits = Limits { max_record: 320, rate_per_s: 50, burst: 20, heartbeat_limit_us: 3 * SECOND, max_time_uncertainty_us: 50_000 };
 const SECOND: u64 = 1_000_000;
 const MS: u64 = 1_000;

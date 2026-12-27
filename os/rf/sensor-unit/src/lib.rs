@@ -19,6 +19,10 @@
 //!   every new channel; an update status; a health record when the health changed or
 //!   its period passed; a heartbeat when its period passed, with the drop count and the
 //!   buffer's fill; then the oldest observation.
+//! - Bursts that wait leave together. When two or more bursts are the oldest things in
+//!   the buffer, up to [`Config::bursts_per_record`] of them go out as one record with a
+//!   list, which costs one record of the rate. A unit that is behind catches up without
+//!   sending more records; a unit that keeps up sends each burst alone, as before.
 //! - Records are numbered when they are sent, so the numbers of what leaves the unit
 //!   have no gaps. A gap the node sees is a loss on the link; what the unit itself
 //!   dropped is in the heartbeat.
@@ -57,11 +61,13 @@
 
 use sensor_command::{Command, Order};
 use sensor_ingest::{
-    encode, Body, BootReport, Detail, Header, Health, Heartbeat, Observation, Reason, Record, TimeSource, UnitTime, UpdateStatus,
-    HEADER_LEN, MAX_MESSAGE, MAX_RECORD, MEASUREMENT_LEN, MINOR,
+    encode, Body, BootReport, BurstList, Detail, Header, Health, Heartbeat, ListedBurst, Observation, Reason, Record, TimeSource, UnitTime,
+    UpdateStatus, HEADER_LEN, LISTED_BURST_LEN, MAX_LISTED_BURSTS, MAX_MESSAGE, MAX_RECORD, MEASUREMENT_LEN, MINOR,
 };
 
 const TOKEN: u64 = 1_000_000;
+/// Bytes of an observation before its detail, as the layout has them.
+const OBSERVATION_LEN: usize = 20;
 
 /// What the unit is set up with. The limits are the telemetry contract's, enforced on
 /// both sides; the contract leaves their values to bench measurement, so there is no
@@ -80,6 +86,10 @@ pub struct Config {
     pub heartbeat_period_us: u64,
     /// The health is sent again this often when it has not changed.
     pub health_period_us: u64,
+    /// The most bursts one record carries. With 1 every burst has a record of its own.
+    /// With more, the oldest bursts waiting go out together as one list, so a unit that
+    /// is behind catches up without sending more records.
+    pub bursts_per_record: u8,
 }
 
 /// Why [`Unit::new`] refused a configuration.
@@ -93,6 +103,8 @@ pub enum ConfigError {
     Health,
     /// `N` is zero or above 65,535 (the heartbeat states the fill in 16 bits).
     Buffer,
+    /// No burst to a record, or more than the longest record allowed holds.
+    BurstList,
 }
 
 /// What is running, as the boot report states it.
@@ -149,6 +161,8 @@ pub struct Stats {
     pub observations_sent: u64,
     /// Records of every kind handed to the channel.
     pub records_sent: u64,
+    /// Of those, the ones that carried a list of bursts.
+    pub lists_sent: u64,
     /// Commands taken.
     pub commands_taken: u32,
     /// Commands refused, for any reason.
@@ -276,6 +290,8 @@ impl Held {
                 copy.get_mut(..bytes.len())?.copy_from_slice(bytes);
                 HeldDetail::Message { protocol, len: bytes.len() as u8, bytes: copy }
             }
+            // The unit makes the lists. It is given one burst at a time.
+            Detail::Bursts(_) => return None,
         };
         Some(Held {
             time,
@@ -358,6 +374,10 @@ impl<const N: usize> Unit<N> {
         if N == 0 || N > u16::MAX as usize {
             return Err(ConfigError::Buffer);
         }
+        let room = (cfg.max_record as usize - HEADER_LEN - OBSERVATION_LEN) / LISTED_BURST_LEN;
+        if cfg.bursts_per_record == 0 || cfg.bursts_per_record as usize > room.min(MAX_LISTED_BURSTS) {
+            return Err(ConfigError::BurstList);
+        }
         Ok(Unit {
             cfg,
             firmware,
@@ -432,6 +452,54 @@ impl<const N: usize> Unit<N> {
         } else {
             Observed::Held
         }
+    }
+
+    /// The oldest bursts in the buffer as one list, and how many it holds: `None` unless
+    /// at least two can share a record. Bursts share one while they follow each other
+    /// in the buffer, were made with the same gain, unit and measurement uncertainty and
+    /// under the same state of the clock (its source, and whether it states a bound),
+    /// began in the order they were handed over, and the list's stretch can be stated. The record carries the oldest one's time.
+    fn list<'a>(&self, packed: &'a mut [u8]) -> Option<(Observation<'a>, usize)> {
+        let most = (self.cfg.bursts_per_record as usize).min(self.len);
+        let first = self.slots[self.head];
+        let mut bursts = [ListedBurst { offset_us: 0, duration_us: 0, centre_khz: 0, width_khz: 0, value_cdb: 0 }; MAX_LISTED_BURSTS];
+        let (mut count, mut began, mut ends) = (0usize, 0u32, 0u32);
+        let (mut low_khz, mut high_khz, mut strongest) = (u32::MAX, 0u32, i16::MIN);
+        for i in 0..most {
+            let h = &self.slots[(self.head + i) % N];
+            let HeldDetail::Burst { offset_us, duration_us } = h.detail else { break };
+            // (an observation that is held has an estimate of common time exactly when it has a source)
+            let same = (h.gain, h.unit, h.uncertainty_cdb, h.time.source, h.time.uncertainty_us.is_some())
+                == (first.gain, first.unit, first.uncertainty_cdb, first.time.source, first.time.uncertainty_us.is_some());
+            let start = h.time.mono_us.checked_sub(first.time.mono_us).and_then(|d| d.checked_add(offset_us as u64)).and_then(|d| u32::try_from(d).ok());
+            let (Some(start), Ok(width_khz)) = (start, u16::try_from(h.width_khz)) else { break };
+            let Some(end) = start.checked_add(duration_us) else { break };
+            if !same || start < began {
+                break;
+            }
+            bursts[count] = ListedBurst { offset_us: start, duration_us, centre_khz: h.centre_khz, width_khz, value_cdb: h.value_cdb };
+            count += 1;
+            (began, ends) = (start, ends.max(end));
+            low_khz = low_khz.min(h.centre_khz.saturating_sub(h.width_khz / 2));
+            high_khz = high_khz.max(h.centre_khz.saturating_add(h.width_khz.div_ceil(2)));
+            strongest = strongest.max(h.value_cdb);
+        }
+        if count < 2 {
+            return None;
+        }
+        let list = BurstList::pack(&bursts[..count], packed)?;
+        let observation = Observation {
+            gain: first.gain,
+            uncertainty_cdb: first.uncertainty_cdb,
+            // the band the listed bursts lie in, and the stretch from the record's time to the last one's end
+            centre_khz: low_khz + (high_khz - low_khz) / 2,
+            width_khz: (high_khz - low_khz).max(1),
+            window_us: ends.max(1),
+            value_cdb: strongest,
+            unit: first.unit,
+            detail: Detail::Bursts(list),
+        };
+        Some((observation, count))
     }
 
     /// The unit's health as of now. Sent at the next [`Unit::poll`] if it differs from
@@ -581,6 +649,26 @@ impl<const N: usize> Unit<N> {
         }
 
         let oldest = self.slots[self.head];
+        // The oldest bursts waiting, as one record, if there are two or more that can
+        // share one. If that record cannot be written, the oldest goes alone as before.
+        let mut packed = [0u8; MAX_LISTED_BURSTS * LISTED_BURST_LEN];
+        if kind == Kind::Observation {
+            if let Some((list, count)) = self.list(&mut packed) {
+                let header = Header { minor: MINOR, key_ref: self.cfg.key_ref, boot: self.boot, seq: self.seq, time: oldest.time };
+                let fits = encode(&Record { header, body: Body::Observation(list) }, out).filter(|len| *len <= self.cfg.max_record as usize);
+                if let Some(len) = fits {
+                    self.head = (self.head + count) % N;
+                    self.len -= count;
+                    self.stats.observations_sent = self.stats.observations_sent.saturating_add(count as u64);
+                    self.stats.lists_sent = self.stats.lists_sent.saturating_add(1);
+                    let seq = self.seq;
+                    self.seq = self.seq.saturating_add(1);
+                    self.tokens_u -= TOKEN;
+                    self.stats.records_sent = self.stats.records_sent.saturating_add(1);
+                    return Poll::Record { len, kind, seq };
+                }
+            }
+        }
         let (time, body) = match kind {
             Kind::Boot => (
                 now,

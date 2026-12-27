@@ -121,4 +121,14 @@ machine, 300 s, **without the address sanitizer**:
 sensor_detect:  Done 53485479 runs in 301 second(s)   0 crashes
 ```
 
-That version of the check has not run in CI yet.
+Later on 2026-12-27 the record layout gained a fourth kind of observation, a list of bursts (`os/rf/sensor-ingest`;
+`os/rf/sensor-unit` writes it, `os/rf/sensor-detect` reads it), and the sixth and the eighth target got seeds for it.
+Both were run by hand again on the same development machine, 300 s each, **without the address sanitizer**:
+
+```
+sensor_ingest:  Done 39846467 runs in 301 second(s)   0 crashes
+sensor_detect:  Done 15743949 runs in 301 second(s)   0 crashes
+```
+
+Neither of the two versions of 2026-12-27 has run in CI: the fuzz job starts on changes under `tools/fuzz/` and the
+kernel, and these changes touched neither.
