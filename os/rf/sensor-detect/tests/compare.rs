@@ -143,6 +143,8 @@ fn scene<'a>() -> Scene<'a> {
 }
 
 struct Seen<const W: usize> {
+    /// Every firing, with the sensor it is from, in the order the node had them.
+    fired: Vec<(usize, sensor_detect::Fired)>,
     compared: Vec<Compared<3>>,
     /// The moment of the caller's clock each was reported at.
     reported_at: Vec<u64>,
@@ -161,7 +163,7 @@ fn run<const W: usize>(s: Scene<'_>) -> Seen<W> {
     }
     let mut compare = Compare::<3, W>::new(COMPARE, s.bands).unwrap();
     let mut senders = s.senders;
-    let mut seen = Seen { compared: Vec::new(), reported_at: Vec::new(), stats: Default::default() };
+    let mut seen = Seen { fired: Vec::new(), compared: Vec::new(), reported_at: Vec::new(), stats: Default::default() };
     let mut waiting: [Vec<(u64, u32)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
 
     // the scene's zero is one second after the units' clocks were set
@@ -210,6 +212,9 @@ fn run<const W: usize>(s: Scene<'_>) -> Seen<W> {
             let mut events = Vec::new();
             paths[slot].on_accepted(&a, |e| events.push(e));
             for e in events {
+                if let Event::Detection(f) = e {
+                    seen.fired.push((slot, f));
+                }
                 if let Event::Floor(f) = e {
                     watches[slot].on_floor(&f, |c| compare.on_reception(slot, &c));
                 }
@@ -229,6 +234,9 @@ fn run<const W: usize>(s: Scene<'_>) -> Seen<W> {
         let mut events = Vec::new();
         path.finish(|e| events.push(e));
         for e in events {
+            if let Event::Detection(f) = e {
+                seen.fired.push((slot, f));
+            }
             compare.on_event(slot, &e, |c| {
                 seen.compared.push(c);
                 seen.reported_at.push(end);
@@ -450,4 +458,55 @@ fn a_setup_that_cannot_work_is_refused_and_a_sensor_not_of_the_site_is_counted()
 
 fn unset() -> sensor_detect::Stamp {
     sensor_detect::Stamp { mono_us: 1, wall_us: None, uncertainty_us: sensor_detect::UNBOUNDED, source: sensor_detect::Source::None }
+}
+
+/// The firings of a scene handed to the stage after this one, each placed in common time
+/// with its sensor's bound. A firing of a unit whose clock is not set cannot be placed
+/// and is left out; the count of those is returned.
+fn hypotheses<const W: usize>(seen: &Seen<W>, as_one_receiver: bool) -> (Vec<rf_correlate::Hypothesis>, usize) {
+    use rf_correlate::{Correlator, Placed};
+    let mut correlator = Correlator::<8>::new(rf_correlate::Config::default()).unwrap();
+    let (mut out, mut unplaced) = (Vec::new(), 0);
+    for (slot, f) in &seen.fired {
+        let Some(wall) = f.stamp.wall_us.filter(|_| f.stamp.uncertainty_us != sensor_detect::UNBOUNDED) else {
+            unplaced += 1;
+            continue;
+        };
+        // The stamp is the time of the group's first burst. The window began that much
+        // earlier on the unit's clock; over less than one window of 400 ms an oscillator
+        // 100 ppm off mismeasures at most 40 µs.
+        let into_window = f.stamp.mono_us - f.detection.window.start_us;
+        let placed = Placed { receiver: if as_one_receiver { 0 } else { *slot as u8 }, at_us: wall - into_window, bound_us: f.stamp.uncertainty_us + 40 };
+        correlator.detection_placed(&f.detection, placed, |h| out.push(h));
+    }
+    (out, unplaced)
+}
+
+#[test]
+fn the_stage_after_this_one_follows_each_sensors_firings_apart_and_says_who_else_heard() {
+    use rf_correlate::Candidate;
+    let seen: Seen<16> = run(Scene { hears: &two_hear, ..scene() });
+    assert_eq!(seen.fired.len(), 17);
+    let (got, unplaced) = hypotheses(&seen, false);
+    // One hypothesis for each sensor's run of firings: the same rule, window after
+    // window. The first to be formed did not yet know of the other sensor's.
+    let said: Vec<_> = got.iter().map(|h| (h.candidate, h.emitter.receiver, h.receivers, h.concurrent, h.confidence_pct)).collect();
+    assert_eq!((said, unplaced), (vec![(Candidate::ContinuingEmitter, 1, 1, 1, 30), (Candidate::ContinuingEmitter, 0, 2, 1, 30)], 0));
+    // each rests on times in common time, with its sensor's bound
+    let e = got[1].emitter;
+    assert_eq!((e.first_seen_us, e.first_bound_us, e.sightings), (EPOCH + 2_000_000, 2_000 + 64 + 40, 3));
+    assert!(got.iter().all(|h| !h.may_open_alert() && !h.establishes_identity()));
+
+    // Handed over as one receiver's, the two sensors' windows are taken for one run of
+    // windows, and where two fall on one number, for two transmitters at once.
+    let (got, _) = hypotheses(&seen, true);
+    assert_eq!(got.iter().map(|h| (h.receivers, h.concurrent, h.confidence_pct)).collect::<Vec<_>>(), [(1, 2, 15)], "half the confidence, for a reason that is not there");
+
+    // A sensor whose clock is not set cannot be placed: its nine firings are left out,
+    // and the other sensor's hypothesis counts one receiver.
+    let mut s = Scene { hears: &two_hear, ..scene() };
+    s.senders[1].synced = false;
+    let seen: Seen<16> = run(s);
+    let (got, unplaced) = hypotheses(&seen, false);
+    assert_eq!((got.iter().map(|h| (h.emitter.receiver, h.receivers)).collect::<Vec<_>>(), unplaced), (vec![(0, 1)], 9));
 }
