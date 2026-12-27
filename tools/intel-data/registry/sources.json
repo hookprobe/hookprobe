@@ -11408,6 +11408,58 @@
    "notes": "Terms page unreadable (HTTP 403). The site also hosts live malware and malware source: never acquire from it in this pipeline."
   },
   {
+   "id": "watching-the-watchers-tv-2026",
+   "name": "Watching the Watchers: network traces of 11 U.S. smart TVs (packet headers, 2026)",
+   "organisation": "I. Mammadov, H. R. Joshi, D. J. Dubois, D. Choffnes; the Zenodo records name Columbia University",
+   "country": "US",
+   "geographic_coverage": "one U.S. lab",
+   "source_url": "https://github.com/IlgarNEU/Watching-the-Watchers",
+   "download_url": "https://zenodo.org/records/22698084",
+   "api_endpoint": null,
+   "description": "One parquet file per TV with the header fields of every packet: time, size, addresses, ports, DNS question, answers and answer code, mostly SNI. Zenodo records: LG (webOS) 22698120, Roku 22698164, TCL (Roku OS) 22708775, Sony (Google TV) 22715571, Sony W830K (Google TV) 22726049, Hisense (Google TV) 22726070, TCL (Google TV) 22715547, Samsung (Tizen) 22698084, Fire TV 22709549, Vizio (SmartCast) 22726000, Xumo 22726032. 10,776,986,427 bytes in all on Zenodo.",
+   "category": "iot",
+   "subcategories": [
+    "smart_tv",
+    "benign_traffic"
+   ],
+   "data_format": [
+    "parquet"
+   ],
+   "machine_readable": true,
+   "records": "5,943 scripted experiments on 12 TVs (paper); 11 files",
+   "collection_period": "April to May 2026, 7 to 20 days per file (as reported by Neuro)",
+   "publication_date": "2026-09-10",
+   "last_update": null,
+   "update_frequency": "static",
+   "labels_available": false,
+   "label_quality": null,
+   "known_limitations": "Not normal use: scripts drove the TVs through shuffled scenarios (idle, antenna, HDMI, the maker's streaming, Netflix, Tubi, YouTube, screen mirroring), 30 times each with content recognition on and off. Apps start far more often than at home, but only three outside apps occur. Each file is a merge of single captures; gaps are likely and their length is not stated. One TV per model, one lab.",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "attribution": "required",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "False alerts of the rules of docs 122, 123 and 124 on modern TVs, split by operating system. Evaluation and limits only; no training (operator approval was asked for that use).",
+   "collections": [],
+   "priority": 1,
+   "acquisition": null,
+   "verified_on": "2026-12-27",
+   "verification_status": "verified",
+   "evidence": [
+    "https://zenodo.org/api/records/22698084",
+    "https://zenodo.org/api/records/22698120",
+    "https://zenodo.org/api/records/22698164",
+    "https://zenodo.org/api/records/22709549",
+    "https://watchingthewatchers.github.io/watchingthewatchers/paper.pdf"
+   ],
+   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Four of the files are sealed, see sealed.json."
+  },
+  {
    "id": "yara-forge",
    "name": "YARA-Forge rule packages",
    "organisation": "YARA HQ (Florian Roth et al.)",
