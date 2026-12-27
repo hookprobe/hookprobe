@@ -150,6 +150,7 @@ trait Node {
     /// Flip one bit of the stored block that holds exactly `block`.
     fn damage(&mut self, block: &[u8]);
     fn staged(&self) -> (usize, u64);
+    fn recount_wait(&self) -> u64;
 }
 
 fn flip(disk: &mut Ram, block: &[u8]) {
@@ -213,6 +214,9 @@ impl Node for Direct {
     }
     fn staged(&self) -> (usize, u64) {
         self.core.staged()
+    }
+    fn recount_wait(&self) -> u64 {
+        self.core.recount_wait()
     }
     fn schedule(&mut self, s: Option<Schedule>) {
         self.core.set_schedule(s);
@@ -324,6 +328,9 @@ impl Node for Looped {
     }
     fn staged(&self) -> (usize, u64) {
         self.core.staged()
+    }
+    fn recount_wait(&self) -> u64 {
+        self.core.recount_wait()
     }
     fn schedule(&mut self, s: Option<Schedule>) {
         self.core.set_schedule(s);
@@ -1047,18 +1054,20 @@ fn quota(n: &mut dyn Node) -> Vec<Ans> {
     let (ds, _) = n.call(&filler, 1400, &req(msg::DELETE_SNAPSHOT, 32, 1, &[(0, V::U(3))]), &[]);
     assert_eq!((c.error, d.error, ds.error), (0, 0, 0));
     assert_eq!(held(&status(n, &filler, 1, 11)), (0, 66, 300));
-    // Not twice in a quarter of an hour (`RECOUNT_EVERY`): the refusals above had the node walk at time 0.
+    // The refusals above had the node walk at time 0, and it walks for a namespace at its limit once in a
+    // quarter of an hour (`RECOUNT_EVERY`). A snapshot a device removed ends that wait: the fourth upload has
+    // the node walk at once, and is taken.
+    assert_eq!(n.recount_wait(), 0);
     AT.with(|a| a.set(hsp_core::RECOUNT_EVERY - 1));
-    for id in 40..43u64 {
-        assert_eq!(upload(n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m").error, 0);
-    }
-    let early = upload(n, &filler, 1, 43, 0, &[chunk(64, 43)], b"m");
-    assert_eq!(early.error, code::QUOTA, "refused on the count as it is: the node does not walk again so soon");
-    AT.with(|a| a.set(hsp_core::RECOUNT_EVERY));
-    for id in 43..44u64 {
+    for id in 40..44u64 {
         let a = upload(n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m");
         assert_eq!(a.error, 0, "object {id}: {a:?}");
     }
+    assert_eq!(n.recount_wait(), 2 * hsp_core::RECOUNT_EVERY - 1);
+    // A namespace that is at its limit is refused on the count as it is: the node does not walk again so soon.
+    let early = upload_or_abort(n, &filler, 1, 44, &[chunk(64, 44)]);
+    assert_eq!(early.error, code::QUOTA);
+    assert_eq!(n.recount_wait(), 2 * hsp_core::RECOUNT_EVERY - 1);
     assert_eq!(held(&status(n, &filler, 1, 13)), (4 * 66, 0, 300));
     // No limit again.
     assert_eq!(set(n, &owner, 1, 14, 0).error, 0);
@@ -1432,6 +1441,9 @@ fn a_core_is_started_in_place() {
         }
         fn staged(&self) -> (usize, u64) {
             self.0.staged()
+        }
+        fn recount_wait(&self) -> u64 {
+            self.0.recount_wait()
         }
         fn schedule(&mut self, s: Option<Schedule>) {
             self.0.schedule(s)
