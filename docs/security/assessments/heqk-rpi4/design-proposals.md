@@ -1,8 +1,9 @@
 # Design proposals for the remaining decisions
 
-Written 2026-12-27 from source at `894c55edb` (read only; nothing here is built or tested). On 2026-12-27 the operator
-chose the recommended option for D-01, F-02/F-13, F-06 and F-08 in the assessment session. The kernel session needs
-that decision in its own session before it writes code.
+Written 2026-12-27 from source at `894c55edb` (read only; nothing here is built or tested). The kernel session
+read the D-01 and F-06 designs against the code; its five notes are included. On 2026-12-27 the operator chose the
+recommended option for D-01, F-02/F-13, F-06 and F-08 in the assessment session. The kernel session needs that
+decision in its own session before it writes code.
 
 ## D-01: an owner setting for new devices
 
@@ -19,6 +20,10 @@ its MAC is a new device with full access.
 
 A device is **new** when it has neither a signed `DEVICES.TXT` line nor an owner `device_policy` rule. Approving it means
 writing an ordinary `device_policy` rule; no second list is needed.
+
+**Order.** The new-device default comes last: a session isolation (`actions::isolated`) is read first, then the signed
+line and the owner rule, then this setting. Other defaults for unlisted devices stay as they are; in particular a new
+device under `internet_only` still gets the standard Shield profile.
 
 **Rules the implementation must keep:**
 
@@ -40,13 +45,16 @@ writing an ordinary `device_policy` rule; no second list is needed.
    address will have to be approved again.
 8. **Tell the owner.** One notice per new restricted device, rate limited, in Mission Control and through the alert
    hook. A stream of invented MACs must not fill the journal: nothing durable is written before approval.
+   The device list already shows the effective policy, but not why: the API needs a field that tells "restricted
+   because new" from "restricted by a rule".
 
 This is declared owner policy, not a detection, so it does not conflict with ADR 0023.
 
 **Limits to state in the UI.** A device that copies the MAC of an approved device still passes. Devices behind the same
 unmanaged switch reach each other without crossing the CM5.
 
-**Tests.** Setting absent: every existing `[P-devpolicy]` row unchanged. `quarantine`: a new MAC gets DNS only, on IPv4
+**Tests.** Setting absent: every existing `[P-devpolicy]` and artifact-store row unchanged (they assert `full` for an
+unlisted MAC). New rows reset the setting afterwards, because the tables are static. `quarantine`: a new MAC gets DNS only, on IPv4
 and IPv6; approved, signed and pinned devices are unaffected; a quarantined device that changes its MAC stays
 restricted. Turning it on without the requester approved is refused. Removing an approval, `revoke-all`, a reboot, and a
 power cut between the approvals and the setting. Metal row: the Pi 4 changes its own MAC after an isolation.
@@ -57,19 +65,22 @@ power cut between the approvals and the setting. Metal row: the Pi 4 changes its
 sources together: it is checked before the key, so others can use it up and lock the owner out.
 
 **Proposal.** In `login_from`, keep the per-source limit first, then verify the key, and apply the global limit only to
-wrong keys: a correct key is accepted, a wrong one gets `Throttled` instead of `BadToken`.
+wrong keys. A correct key is accepted. A wrong key is counted, also above 60, and gets `BadToken` below the global limit
+and `Throttled` above it; neither tells a guesser anything about the key. The extra work is one SHA-256 per attempt.
 
-**What this costs.** The global limit no longer slows an attacker who uses many sources. That is acceptable, because an
-owner key has at least 16 random characters and each source still gets only 5 tries a minute. One more thing to check:
-with more than 16 sources, a source's slot is reused and its count is lost. The slot to reuse should not be one that is
-still throttled while another is available.
+**What this costs.** The global limit no longer slows an attacker who uses many sources. That is acceptable, because a
+factory-made owner key is long and random (the image builder refuses a chosen key under 16 characters) and each source still gets only 5 tries a minute. One fault to fix with it: there are 16
+slots, and the one with the oldest window is reused even if its source is still throttled, so with 17 or more sources a
+throttled source can get a fresh count. Reuse the oldest slot that is not throttled first; if all
+16 are throttled, reuse the oldest, so a new source can always present a correct key.
 
 **Not covered.** Someone who uses the owner's own address can still use up that address's 5 tries. The lease binding
 makes this hard on the LAN. `reauth` has its own limit of 5 a minute for all
 callers; the API checks for a live session before it routes there (`http.rs`, `auth.check`), so a stranger cannot use it up.
 
 **Tests.** Extend `[P-mcauth]`: 60 failures from 12 sources, then the owner's correct key is accepted; a wrong key at
-that point is `Throttled`; the owner's own source after 5 failures is still `Throttled`.
+that point is `Throttled` and still counted; the owner's own source after 5 failures is still `Throttled`; a throttled
+source keeps its count when a 17th source appears.
 
 ## F-02 and F-13: secrets tied to the measured system (plan only)
 
