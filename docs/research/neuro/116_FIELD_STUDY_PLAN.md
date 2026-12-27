@@ -1,6 +1,7 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: draft plan. Nothing is approved, built or running, and no household traffic has been read for it.** The operator's decisions are in §8.
+**Status: draft plan, version 2, after intel-data's first review. Nothing is approved, built or running, and no household traffic has been read
+for it.** The operator's decisions are in §9.
 
 ## 1. Why
 
@@ -8,7 +9,7 @@ Four open questions of doc 63 §9 wait for the same thing: ordinary traffic of a
 
 | Question | What is known | What is missing |
 |---|---|---|
-| Rule 118, bulk upload | quiet on three public sets; 2 alerts in 24 h of a real household (doc 115) | a rate per device; uploads over IPv6 |
+| Rule 118, bulk upload | quiet on three public sets; 2 alerts in 24 h of a real household (doc 115 §8) | a rate per device; uploads over IPv6 |
 | Rule 117, lateral movement | quiet on office computers (doc 115) | homes where devices connect to each other |
 | Rule 150 (`slow`) | 0 on smart devices and office computers, 1 in 9 phone days (docs 111, 112, 114) | file sharing, games, phones for longer |
 | `elf_http` and the Mirai control protocol, not in the kernel yet | 0 on homes, office and phones (docs 110, 112 to 114) | games, updaters and tools of a current home |
@@ -17,78 +18,114 @@ Four open questions of doc 63 §9 wait for the same thing: ordinary traffic of a
 
 ## 2. What exists
 
-- **DET-01:** 24 hours of a household's LAN mirror were captured on 2026-11-12, headers only, by the operator's decision, kept on the
-  capture host and never uploaded. HomePods replay them through the kernel. The tool is `tools/detbench/home-capture.sh`.
+- **DET-01:** 24 hours of a household's LAN mirror, captured on 2026-11-12, headers only, by the operator's decision; kept on the capture
+  host and never uploaded. HomePods replay them through the kernel. It counted alerts for the whole home, not per device.
 - **The counters** `slowscan`, `dropscan`, `ctlscan` and `bulk` read a capture on standard input, so `tcpdump -w -` can feed them live.
-- **heqk itself** keeps detections sealed on the device (`evlog.rs`, about 82,000) and lists them in Mission Control. It does not record for
-  how long each device was present, which a rate needs. DET-01 counted alerts for the whole home, not per device.
+- **heqk itself** keeps detections sealed on the device (`evlog.rs`, about 82,000), but does not record for how long each device was present,
+  which a rate needs. Two of the five rules are not in it.
 
 ## 3. Method
 
-**Count live and store no traffic.** `tcpdump` hands each frame of the LAN mirror to the counters in memory. Only counts are written.
+**Count live and store no traffic.** `tcpdump` hands each frame of the LAN mirror to one runner in memory. Only the files of §4 are written.
+A stored capture would not do: `elf_http` and the Mirai protocol need the first bytes of a connection, which DET-01 zeroes for good reason.
 
-- **Why not a stored capture:** `elf_http` and the Mirai protocol need the first bytes of a connection. DET-01 zeroes them for good reason. Live
-  counting needs them for a moment only and keeps nothing.
-- **Why not heqk first:** two of the five rules are not in it, and it has no presence count. A second stage on a heqk device can check that the
-  kernel gives the same alerts.
-- **New work, all in `tools/neuro-research`:**
-  1. A runner that starts the four counters each day at 04:00 local time and stops them cleanly. State is lost once a day; a window across 04:00 is not seen.
-  2. A **shadow meter for IPv6**: what rule 118 would say if it counted IPv6 bytes, per hardware address. Reported, no gate.
-  3. Presence per device in 10-minute slots, with a slot across two files counted once (the fault of doc 115).
-  4. A count of frames lost by `tcpdump`. A day with more than 1% lost is left out and named.
-  5. A load test on the Mac with made-up traffic at the line rate, before anything touches a router.
+**What is a device.** A hardware address is not enough here: in DET-01 the home router forwards for four of its Wi-Fi clients, so their frames carry its
+address, and phones change theirs.
+- The operator writes a **device list** before the start: number, type, IPv4 address (fixed for the 14 days) and hardware address. **Only listed devices are
+  counted.** Every other frame is dropped at once; only the number of dropped frames is kept. Guests and new private addresses fall out this way.
+- A frame belongs to a device by its IPv4 address. IPv6 is placed by the hardware address, and only if it is the device's own. IPv6 behind
+  the router's address cannot be placed: its bytes are one total, and those devices are named as "IPv6 not measured".
+- **An identity check of one hour comes first,** with its own yes. It reports only counts: listed devices seen, listed devices whose IPv4 and hardware
+  address do not match, frames not placed. The study does not start until every listed device is placed or taken off the list.
 
-## 4. Privacy
+**What each counter sees** (tried on made-up packets on 2026-12-27; `bulk` as in doc 115):
 
-- **Consent:** the operator, and every adult who lives there, agrees before the start. Guests use a network that is not mirrored, or their devices are left out.
-- **Devices are numbers.** Hardware addresses are hashed with a random key that stays in the memory of the capture host for the study. The
-  operator gives each number a type (phone, computer, camera, console); no name.
-- **Never written:** payload, DNS names, web addresses, outside addresses, times finer than the 10-minute slot.
-- **On the capture host only, for the alert question of §5:** rule, device number, time slot, port and size. Deleted when the study ends.
-- **In the tree:** counts per rule and device type. No line for a single day of a single person.
+| Rule | IPv6 today | A packet delivered twice | Lost at the daily restart |
+|---|---|---|---|
+| 118 | no, like the kernel; the shadow meter below | counts once | up to 15 minutes |
+| 117 | yes, if the hardware address is known | counts once | up to 5 minutes |
+| `slow` | no, like the kernel | no second alert | up to 10 minutes |
+| `elf_http` | yes, but a device with a public IPv6 address is not marked as inside | no second event | a download in progress |
+| Mirai protocol | **misses devices with a public IPv6 address** | no second event | the open connections |
+
+**New work, all in `tools/neuro-research`:**
+1. **The runner:** takes frames, applies the device list, and starts the counters afresh each day at 04:00 local time. The counters print addresses and times today,
+   so their raw output goes through memory only; no core dumps, no error text on disk.
+2. "Inside" for `elf_http` and the Mirai protocol comes from the device list, so public IPv6 addresses count.
+3. A **shadow meter for IPv6:** what rule 118 would say if it counted IPv6 bytes. Reported, no gate.
+4. Presence in 10-minute slots, held in memory; only the day's total is written, since slots would show when people are at home.
+5. A count of frames lost by `tcpdump`. A day with more than 1% lost is left out and named.
+6. **Tests on made-up traffic:** no address, name or payload in any written file, also after a crash; twice-delivered packets; a load test on the Mac at the line rate.
+
+## 4. What is written, who sees it, when it goes
+
+| File, on the capture host only | Holds | Who opens it | Deleted |
+|---|---|---|---|
+| Device list | number, type, addresses | the runner and the operator | at the end |
+| Alert questions | rule, device number, 10-minute slot, port, size | **the operator only** | at the end |
+| Day counts | per rule and device number: alerts, full hours present, highest reading | nobody before day 14 | after the recount |
+| Health | running, frames lost, frames dropped, disk | Neuro, daily | at the end |
+
+- **Neuro sees only health until day 14.** The other files belong to an account that Neuro's session does not use.
+- **Consent:** every adult who lives there agrees before the start. For a child's device a parent agrees, and the child is told; the operator may also leave it off the list.
+- **Never written:** payload, DNS names, web addresses, outside addresses.
+- **In the tree:** counts per rule and type. Types with fewer than 3 devices are joined, so that no line describes one person.
 - **Stop at any time.** Anyone in the home can end it; the counts of their devices are then deleted.
+- Numbered devices are still personal data. intel-data's registry gets an own entry before the start: sensitivity high, evaluation only, never training, no copy
+  elsewhere, the consent (who and when, without names), the legal basis, where it runs, the deletion date, the tool hashes and this plan's commit.
 
-## 5. What counts as a false alert
+## 5. What counts
 
-One alert is one device on one local day, for each rule. For each one the operator answers within a day, before seeing totals:
+One alert is one device on one local day, for each rule. **Every alert counts against the rule,** whatever the operator thinks of it. The one exception is a
+confirmed compromise, shown by something other than the alert; it is named apart, and the study ends for that device, since help comes before measurement.
 
-| Answer | Counted as |
-|---|---|
-| expected (I know what this was) | false |
-| unknown | false, and listed as unknown |
-| unwanted (something I would stop) | not false, and looked at first |
+Within a day the operator answers each alert question: **expected**, **unknown** or **unwanted**. No answer counts as unknown. The answers are reported beside the
+gates and change none. A port and a size may not be enough to recognise a cause, so "unknown" is no sign of an attack.
 
-- An answer that points to a real compromise **ends the study for that device**. Help comes before measurement.
-- **Test traffic of our own is not household traffic.** The Mac that runs these sessions, the bench CM5, the Pi and the router's own polls are listed before
-  the start and reported apart. DET-01 already met this: a bench script's SSH polls set off a rule.
+**Test traffic of our own is not household traffic.** The Mac that runs these sessions, the bench CM5, the Pi and the router's own polls stay off the device list.
+DET-01 already met this: a bench script's SSH polls set off a rule.
 
 ## 6. Gates
 
 | Gate | Pass when |
 |---|---|
-| **F1 to F5** | for each of the five rules: at most 0.14 false alerts per device and 24 h |
-| F6 (reported) | the 95% upper limit of each rate, alerts per device type, share of answers "expected" and "unknown" |
-| F7 (reported) | IPv6: what the shadow meter would have alerted, and the share of upload bytes that went over IPv6 |
+| **F1 to F5** | for each of the five rules: at most 0.14 alerts per device and 24 h |
+| F6 (reported) | the 95% upper limit of each rate, how many different devices alerted, the operator's answers |
+| F7 (reported) | IPv6: what the shadow meter would have alerted, the share of upload bytes over IPv6, and the part that could not be placed |
 
 - **Enough data:** at least 100 full device-days, at least 3 computers or consoles and 3 phones. Otherwise the result is reported without a verdict.
-- **What 14 days can show:** with 10 devices present all day, 140 device-days. The bar then allows 19 alerts; with 12 or fewer, the 95% upper limit is
-  below the bar as well. Alerts of one device are not independent, so this is the best case.
-- **Rule 117 is tested** only if household devices make connections to each other on its six ports. The operator is asked not to create any for the study.
-- **One look.** Daily, only health is read: running, frames lost, disk. Totals are opened once, after day 14. No limit of any rule is changed on this data.
-- **Holds for:** this home. One household is not a rate for homes.
+- **What it can show:**
 
-## 7. Prediction
+| Full device-days | Alerts the bar allows | Alerts up to which the 95% upper limit is also below the bar |
+|---|---|---|
+| 140 (10 devices, all day, 14 days) | 19 | 12 |
+| 100 (the minimum) | 14 | 7 |
+
+- Alerts cluster on one device or one evening, so these limits are the best case.
+- **Rule 117 is tested** only if listed devices connect to each other on its six ports and the mirror shows it. Traffic between two Wi-Fi devices may stay inside the access
+  point, unseen. Before the start the operator makes one harmless connection for each pair of paths (cable to cable, cable to Wi-Fi, Wi-Fi to Wi-Fi), and the runner says
+  which it saw. Paths it does not see are named in the result. During the 14 days nobody creates such connections for the study.
+- **One look:** totals are opened once, after day 14. No limit of any rule is changed on this data.
+- A pass reads "quiet **in this home**". One household is not a rate for homes.
+
+## 7. After day 14
+
+The runner stops and the day counts are hashed. Neuro scores once. The recount uses the day counts, on the capture host. It checks the scoring, not the counting:
+no traffic is kept, so **the counting itself cannot be repeated**. That is the price of storing nothing, and the result will say so.
+
+## 8. Prediction
 
 Rule 118 is the one most likely to fail (about 50%), through photo backups and camera uploads. `slow` passes (75%), unless somebody shares files.
 117 is most likely not tested (60%). `elf_http` and the Mirai protocol pass (90% each).
 
-## 8. Decisions for the operator
+## 9. Decisions for the operator
 
 1. **Whose home, and who agrees.** The plan assumes the household of DET-01, where a mirror exists.
-2. **Where it runs.** The mirror is on fortress001, which is HomePods' box and the home's router. A program there needs the operator's yes and HomePods'
+2. **Where it runs.** The mirror is on fortress001, HomePods' box and the home's router. A program there needs the operator's yes and HomePods'
    agreement on load and time. Without it: a second small computer on a mirror port.
-3. **An optional first step without new capture:** HomePods could run `bulk` once on the stored DET-01 day. That tells whether its two uploads came from one
-   device, and how many devices were present. It reads household data again, so it needs its own yes.
+3. **An optional first step without new capture:** one count of uploads on the stored DET-01 day. It would show how many devices that home has, whether they can be told
+   apart, and whether the two uploads came from one device. It is household data, so it needs its own yes, and the runner's filter first. Output: numbers only.
 4. **When.** After HomePods' 24-hour run, and not while the network is being rebuilt.
 
-Before a start this plan is reviewed by intel-data, the tools are written and tested on made-up traffic, and their hashes are recorded here.
+Each of these is asked for separately: the identity check, the study, and the optional step. Before a start the tools are written and tested on made-up traffic, intel-data
+passes the plan, and the hashes are recorded here.
