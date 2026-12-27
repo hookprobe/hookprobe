@@ -36,6 +36,11 @@ No file was opened as data by then.
   divided by 24. Size is the file's `packet_size`; whether it includes the 14 bytes of the Ethernet header is checked on a development file.
 - The TV is the address in the home network that sends most bytes to outside addresses. If a file holds more than one TV, each counts apart.
 - **Gaps first:** hours without a frame are reported for each file before any alert.
+- **Full windows:** a 24-hour window is full if at least 18 of its hours have a sent frame. For each TV the number of full windows is reported. An hour with one
+  frame counts as an hour, and a window with few hours reads too low.
+- **Contacts without a name:** reported for each TV as a share of the bytes and of the addresses. The files are merged from many separate captures, so
+  an answer can lie before the start of one. Such a contact counts as its /24 (/48), as in docs 122 and 124. If the share is high, a count by name
+  is not to be trusted, and the result says so.
 - The first rows of one development file may be printed to learn how DNS answers are written. After that only counts are printed.
 
 ## 3. Question A: the three rules unchanged
@@ -46,23 +51,28 @@ No file was opened as data by then.
 | Missing names (doc 123) | 20 in 10 minutes or 1 hour, 26 in 24 hours |
 | Many places (doc 124) | 16 in 10 minutes, 28 in 1 hour, 48 in 24 hours, registered domain |
 
-Each is run on the development part, then once on the set-aside part whatever the first run says. **Bar: at most 0.14 alerts per device-day** (one a week
+Each is run on the development part. The set-aside part is read in **one single run, questions A and B together, after B's limit is committed**. **Bar: at most 0.14 alerts per device-day** (one a week
 for each TV, as for phones and computers), on the set-aside part. The six set-aside files span 80 days from first to last
 packet, fewer with the gaps. The bar of 0.01 for small devices cannot be shown on that: with no alert at all the rate is only below about 0.04 (95%). If fewer than
-21.4 device-days remain, even no alert does not show 0.14, and the result is "not settled".
+21.4 device-days remain, even no alert does not show 0.14, and the result is "not settled". For the new-place rule the days
+count only after its three learning days, which takes up to 18 of the 80. The bar applies to the measured rate; the upper end (95%) is printed beside it.
 
 ## 4. Question B: a limit for TVs
 
-- Only the 24-hour window. Places by registered domain, and by address.
-- **Limit:** twice the highest reading of any development TV.
-- **It is useful only if it stays below half of the quieter relay** of doc 124 §1: 145 by name, 206 by address. Above that the kind is dropped.
-  If both are dropped, the answer is: no limit for TVs, leave them out.
+- Only the 24-hour window, and only full windows (§2). Places by **full name** (else /24 or /48) and by address.
+- **Limit:** twice the highest reading of any development TV in a full window. A TV without a full window is left out and named.
+- **It is useful only if it stays below half of the quieter relay** of doc 124 §1 and §7: 145 full names, 206 addresses. Above that the kind is
+  dropped. If both are dropped, the answer is: no limit for TVs, leave them out.
+- Registered domains are not used here: the relay's 290 counts full names, and how many domains those are is not known.
 - If both stay, the one with the larger distance to the relay (relay figure divided by limit) is tested.
 - **Test, once:** at most 0.14 alerts per device-day on the set-aside TVs, and no TV with more than two alerts. The same
-21.4 days hold.
+21.4 days hold, counted from full windows only.
 
 **Predictions:** many places unchanged fails (90%); missing names passes (80%); new place fails (60%), because streaming servers get new names;
-a TV limit by name exists and passes (50%).
+a TV limit exists and passes (50%).
+
+**Changed after review, before any row was read:** B first compared registered domains with the relay's full names; the order of the runs, full
+windows, the days after learning and the share without a name were missing.
 
 ## 5. What a result would allow
 
