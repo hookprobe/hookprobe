@@ -108,6 +108,11 @@ an independent review.
   for as long as a snapshot holds it: for 30 days under the default schedule. It was stored under a key they
   hold, and a restore would have shown it to them too; a device revoked into a new key epoch has no session.
   A snapshot is not signed: that an old file is from the snapshot's date rests on the node.
+- **That a snapshot can bring files back is checked by reading it** (`hsp-sync verify --number N`,
+  2026-12-27): every chunk of every file, or of a sample, opened with the key, nothing written. The other
+  checks (`check`, `schedule`) read the list of snapshots only, so a node that lists thirty days of
+  snapshots and can serve none of their files passed them. A sample finds a fault in one file only with the
+  chance of drawing it. It does not show the snapshot's age.
 - **The owner can change the node's snapshot schedule** (2026-12-27; `snapshot-schedule.md`, "As built").
   - A stolen device with the owner's right can weaken it to the floor: one snapshot a week, two kept, each
     locked 14 days. It cannot turn it off or shorten a lock that exists. Every other device's `check` says

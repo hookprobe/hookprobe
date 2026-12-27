@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, pull_snapshot, push, read, remove, restore, schedule, schedule_kept, set_limit, stale, Stale, CLOCKS_APART, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
+use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, pull_snapshot, push, snapshot_files, verify_snapshot, Since, read, remove, restore, schedule, schedule_kept, set_limit, stale, Stale, CLOCKS_APART, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1444,4 +1444,61 @@ fn files_are_fetched_as_a_snapshot_holds_them_and_nothing_is_restored() {
     let got = node.run(|s| pull_snapshot(s, &cfg(&stranger.0), 2, &out.0, None)).unwrap();
     assert!(got.files.is_empty() && got.refused.len() == 2, "{got:?}");
     assert!(std::fs::read_dir(&out.0).unwrap().next().is_none(), "nothing is written");
+}
+
+#[test]
+fn what_a_snapshot_holds_is_listed_against_now_and_read_back_whole_without_writing() {
+    let node = Served::start_with(Volume { snapshot: true, owner: false }, Some(1_800_000_000));
+    let (state, folder) = (Dir::new("sf-state"), Dir::new("sf-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("kept.txt", b"never touched again");
+    folder.write("report.txt", b"the first wording");
+    folder.write("photos/one.bin", &big());
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| snapshot(s, &cfg(&state.0), 4, 0)).unwrap();
+    folder.write("report.txt", b"a second wording, longer than the first");
+    std::fs::remove_file(folder.0.join("photos/one.bin")).unwrap();
+    node.run(|s| remove(s, &cfg(&state.0), "photos/one.bin")).unwrap();
+    folder.write("new.txt", b"written after the snapshot");
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+
+    // Which file the snapshot has in which state, from the listings alone.
+    let f = node.run(|s| snapshot_files(s, &cfg(&state.0), 4)).unwrap();
+    assert!(f.refused.is_empty(), "{:?}", f.refused);
+    let mut got: Vec<(&str, u64, Since)> = f.files.iter().map(|h| (h.name.as_str(), h.bytes, h.since)).collect();
+    got.sort_unstable_by_key(|g| g.0);
+    assert_eq!(got, [("kept.txt", 19, Since::Same), ("photos/one.bin", big().len() as u64, Since::Deleted), ("report.txt", 17, Since::Changed)]);
+    assert_eq!(f.newer, 1, "new.txt is on the node and not in the snapshot");
+
+    // Read back whole, nothing written anywhere.
+    let before = std::fs::read(state.0.join("index")).unwrap();
+    let v = node.run(|s| verify_snapshot(s, &cfg(&state.0), 4, None, None)).unwrap();
+    assert!(v.refused.is_empty(), "{:?}", v.refused);
+    assert_eq!((v.files.len(), v.of, v.bytes), (3, 3, 19 + 17 + big().len() as u64));
+    assert_eq!(std::fs::read(state.0.join("index")).unwrap(), before);
+    // One file by name, a name it does not hold, and a sample.
+    let v = node.run(|s| verify_snapshot(s, &cfg(&state.0), 4, Some("photos/one.bin"), None)).unwrap();
+    assert_eq!((v.files.len(), v.bytes), (1, big().len() as u64));
+    assert!(node.run(|s| verify_snapshot(s, &cfg(&state.0), 4, Some("new.txt"), None)).unwrap_err().contains("holds no file named new.txt"));
+    let v = node.run(|s| verify_snapshot(s, &cfg(&state.0), 4, None, Some((2, &mut entropy())))).unwrap();
+    assert_eq!((v.files.len(), v.of), (2, 3));
+    // No such snapshot.
+    assert!(node.run(|s| snapshot_files(s, &cfg(&state.0), 9)).is_err());
+    assert!(node.run(|s| verify_snapshot(s, &cfg(&state.0), 9, None, None)).is_err());
+
+    // The commands of now are not moved by any of it.
+    let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+
+    // A device with another key: every file is refused, and that is a failed check, not an empty pass.
+    let stranger = Dir::new("sf-stranger");
+    init(&stranger.0, &mut entropy()).unwrap();
+    let f = node.run(|s| snapshot_files(s, &cfg(&stranger.0), 4)).unwrap();
+    assert!(f.files.is_empty() && f.refused.len() == 3, "{f:?}");
+    let v = node.run(|s| verify_snapshot(s, &cfg(&stranger.0), 4, None, None)).unwrap();
+    assert!(v.files.is_empty() && v.refused.len() == 3 && v.of == 3, "{v:?}");
+
+    // Once the snapshot is deleted there is nothing to list or read.
+    node.run(|s| drop_snapshot(s, &cfg(&state.0), 4)).unwrap();
+    assert!(node.run(|s| verify_snapshot(s, &cfg(&state.0), 4, None, None)).is_err());
 }
