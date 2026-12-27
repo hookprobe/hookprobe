@@ -79,6 +79,10 @@ an independent review.
   is accepted by a device that had not run since, which then seals under the old key (shown in a test).
   Since 2026-12-27 a device that holds a member's checkpoint naming a longer roster refuses it; carried by
   hand after a `revoke`, that closes it for the devices that were handed one, and for no others.
+- **A revoked device's access at the node**: `REMOVE_DEVICE` and the link from a roster member to the
+  node's number for it are built in the command core and the reference shell (2026-12-27, loopback tests);
+  the kernel's service does not pass the request on yet. Not audited. **For the review:** the link is the
+  device's own signed claim; whether the node should check it against the writer.
 - **Checkpoints that reach a device by a way the node does not control**: built in the reference shell
   2026-12-27 as text one device writes and another takes (`hsp-sync carry-checkpoints`, `take-checkpoints`;
   `key-management.md` section 5a, "Checkpoints carried by hand"). Not audited. Not built: any way that

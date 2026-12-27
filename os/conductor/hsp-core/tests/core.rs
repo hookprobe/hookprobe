@@ -25,6 +25,27 @@ impl Authority for Who {
     fn volume(&self, _capability: Option<&[u8]>) -> Volume {
         self.volume
     }
+    fn remove_device(&self, device: u64) -> hsp_core::Removal {
+        PAIRED.with(|p| match p.borrow_mut().as_mut() {
+            None => hsp_core::Removal::Unsupported,
+            Some((paired, asked)) => {
+                *asked += 1;
+                match paired.iter().position(|d| *d == device) {
+                    Some(i) => {
+                        paired.remove(i);
+                        hsp_core::Removal::Removed
+                    }
+                    None => hsp_core::Removal::Unknown,
+                }
+            }
+        })
+    }
+}
+
+thread_local! {
+    /// The session layer's devices in this test, and how often it was asked to remove one. `None`: a session
+    /// layer that does not take the request.
+    static PAIRED: std::cell::RefCell<Option<(Vec<u64>, u32)>> = const { std::cell::RefCell::new(None) };
 }
 
 const ALL: Rights = Rights { read: true, write: true, delete: true, status: true };
@@ -2152,4 +2173,47 @@ fn an_object_is_read_as_a_snapshot_holds_it_and_nothing_is_restored() {
     assert_eq!(a, b, "the same answers through the event loop");
     let c = from_a_snapshot(&mut looped_with_a_map());
     assert_eq!(a, c, "and with the allocation map and the ledger");
+}
+
+/// `REMOVE_DEVICE` (`docs/storage/revoked-device-access.md`): the owner's, never on the device that asks, and
+/// the session layer is asked once per request.
+fn remove_device(n: &mut dyn Node) -> Vec<Ans> {
+    let owner = Who { device: 9, rights: ALL, volume: Volume { snapshot: true, owner: true } };
+    let other = dev(1);
+    let ask = |n: &mut dyn Node, who: &Who, r: u64, fields: &[(u64, V)]| n.call(who, 1000, &req(msg::REMOVE_DEVICE, r, 1, fields), &[]).0;
+    let asked = || PAIRED.with(|p| p.borrow().as_ref().map(|p| (p.0.clone(), p.1)));
+    // A session layer that does not take it: the command is not known here.
+    PAIRED.with(|p| *p.borrow_mut() = None);
+    let unsupported = ask(n, &owner, 1, &[(0, V::U(4))]);
+    assert_eq!(unsupported.error, code::UNKNOWN_COMMAND);
+
+    PAIRED.with(|p| *p.borrow_mut() = Some((vec![1, 4, 9], 0)));
+    // Not the owner; no device named; a field that is not one; the asking device itself: the session layer
+    // is not asked.
+    let denied = ask(n, &other, 2, &[(0, V::U(4))]);
+    let empty = ask(n, &owner, 3, &[]);
+    let odd = ask(n, &owner, 4, &[(0, V::U(4)), (1, V::U(1))]);
+    let itself = ask(n, &owner, 5, &[(0, V::U(9))]);
+    assert_eq!((denied.error, empty.error, odd.error, itself.error), (code::DENIED, code::BAD_MESSAGE, code::BAD_MESSAGE, code::DENIED));
+    assert_eq!(asked(), Some((vec![1, 4, 9], 0)));
+    // The owner removes device 4: asked once, and the answer names it.
+    let gone = ask(n, &owner, 6, &[(0, V::U(4))]);
+    assert_eq!(gone.error, 0, "{gone:?}");
+    assert_eq!(gone.u(0), 4);
+    assert_eq!(asked(), Some((vec![1, 9], 1)));
+    // Again: no such device now. A caller that runs the command twice reads this as done.
+    let again = ask(n, &owner, 7, &[(0, V::U(4))]);
+    assert_eq!(again.error, code::NOT_FOUND);
+    assert_eq!(asked(), Some((vec![1, 9], 2)));
+    // Nothing of the volume changed: the other device stores and reads as before.
+    assert_eq!(upload(n, &other, 1, 50, 0, &[chunk(64, 50)], b"m").error, 0);
+    PAIRED.with(|p| *p.borrow_mut() = None);
+    vec![unsupported, denied, empty, odd, itself, gone, again]
+}
+
+#[test]
+fn the_owner_removes_a_device_at_the_node_and_no_device_removes_itself() {
+    let a = remove_device(&mut direct());
+    let b = remove_device(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
 }

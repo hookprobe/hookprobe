@@ -1,9 +1,14 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# Ending a revoked device's access at the node (proposal, 2026-12-27)
+# Ending a revoked device's access at the node (proposed and approved 2026-12-27)
 
-Status: **proposed, nothing approved, nothing built.** It asks the operator for four decisions. Three of them
-need work in the kernel's storage service, which is HomePods' to estimate and build; this text is the
-Conductor's view of the client side and of the protocol.
+Status: **approved by the operator on 2026-12-27, all four decisions. The protocol command, the command
+core and the reference shell are built; the kernel's storage service is not.** Until the service passes the
+request on, a real node answers "not known" and the shell falls back to decision 4. What was built, and where
+it differs from the proposal, is in the last section, "As built". It is tested on the Mac only; nothing has
+run on a device. The text from here to "As built" is the proposal as it was decided.
+
+It asked the operator for four decisions. Three of them need work in the kernel's storage service, which is
+HomePods' to estimate and build; this text is the Conductor's view of the client side and of the protocol.
 
 ## The decisions asked for
 
@@ -119,3 +124,36 @@ This fixes the order and makes the second removal hard to forget. It does not ma
 | Tests: a revoked device's next frame is refused; the three attacks above fail | Both | Loopback first, then QEMU |
 
 Nothing here is audited. The command and the link record go on the list for the cryptographic review.
+
+## As built (2026-12-27)
+
+**Built, Conductor's side:**
+
+- **The command.** `REMOVE_DEVICE` (0x43) in `hsp-v1-spec.md` and `hsp-core`: the owner's right, one field
+  (the device's number), never the asking device's own. The core asks the session layer once through a new
+  method, `Authority::remove_device`, which answers removed, unknown or unsupported. Its default is
+  unsupported, so a session layer that does not have it builds and behaves as before.
+- **A device learns its own number from the node**, in the status answer (field 13). The proposal had the
+  device derive it; asking the node is simpler and cannot drift from the kernel's rule.
+- **The link record** (`hsp_client::keys::binding`, 144 bytes, reserved object `0xFFFFFFFA`): written by
+  `enrol`, `join` and `recover`, and by the new `hsp-sync bind` for a device enrolled before.
+- **`hsp-sync revoke`** asks the node first, then revokes on the roster. If the node cannot be asked (no
+  link, no owner's right, or a node that does not take the request) it says why, tells the owner to remove
+  the device in Mission Control, and goes on only after a typed yes or with `--removed-at-node`.
+
+**Two things found while building, both closed in the client:**
+
+- A device about to be revoked can take its own link away. Every device now keeps the links it has read, on
+  every run, so one that saw the link still has it.
+- A device can name another device's number. A number that two members name is not used: the node is not
+  asked, and the shell falls back to Mission Control. The wrong device is never removed for the right one.
+
+**Not built:**
+
+- **The kernel's storage service does not pass the request on yet** (HomePods). Until it does, every real
+  node answers `UNKNOWN_COMMAND` and the owner is sent to Mission Control.
+- **The node does not check a link's number against its writer.** Still to be agreed with HomePods.
+
+**Tested** (loopback, the Mac): the core's answers on both kinds of node, the session layer asked once; a
+revoked device removed first and answered no handshake afterwards; a link taken away and a link that lies;
+a device without the owner's right. Not audited; on the list for the cryptographic review.

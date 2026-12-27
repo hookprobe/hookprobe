@@ -9,6 +9,8 @@
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
 //! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
+//! hsp-sync revoke --fingerprint F [--removed-at-node]                  (the node is asked to remove the device first)
+//! hsp-sync bind                                                       (a device enrolled before 2026-12-27 says its number at the node)
 //! hsp-sync recover --roster HEAD                                      (HEAD: a ROSTER line kept with the recovery key)
 //! hsp-sync join --roster HEAD                                         (HEAD: the ROSTER line `admit` showed on the enrolled device)
 //! hsp-sync carry-checkpoints --key-file F --state DIR [--out FILE]     (no node: what this device saw, signed, as text)
@@ -155,6 +157,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let mut sample: Option<usize> = None;
     let mut file: Option<PathBuf> = None;
     let (mut roster, mut unchecked_roster): (Option<String>, bool) = (None, false);
+    let mut removed_at_node = false;
     let mut megabytes: Option<u64> = None;
     let (mut every_hours, mut keep, mut lock_hours): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
     let mut mass = hsp_sync::MASS;
@@ -181,6 +184,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--file" => file = Some(PathBuf::from(val()?)),
             "--roster" => roster = Some(val()?),
             "--unchecked-roster" => unchecked_roster = true,
+            "--removed-at-node" => removed_at_node = true,
             "--number" => number = Some(num(val()?)?),
             "--lock-days" => lock_days = num(val()?)?,
             "--mb" => megabytes = Some(num(val()?)?),
@@ -489,10 +493,44 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         "revoke" => {
-            let (devices, epoch) = hsp_sync::members::revoke(&mut shell, &cfg, &shown.ok_or("--fingerprint F is needed: `hsp-sync members` lists them")?, &mut entropy)?;
+            use hsp_sync::members::AtNode;
+            let shown = shown.ok_or("--fingerprint F is needed: `hsp-sync members` lists them")?;
+            // The node first: once the device has no session it cannot write over the key records while
+            // the roster and the new key are stored (operator, 2026-12-27; `revoked-device-access.md`).
+            let at = if removed_at_node { None } else { Some(hsp_sync::members::remove_at_node(&mut shell, &cfg, &shown)?) };
+            match at {
+                None => println!("AT THE NODE: you say the device is removed there already"),
+                Some(AtNode::Removed(n)) => println!("REMOVED AT THE NODE: device {n:016x} has no session and the node has forgotten its key"),
+                Some(AtNode::Gone(n)) => println!("AT THE NODE: device {n:016x} was removed before"),
+                Some(why) => {
+                    println!(
+                        "NOT REMOVED AT THE NODE: {}",
+                        match why {
+                            AtNode::NoLink => "this device does not know which of the node's devices that is (it never said, or what it said cannot be trusted)",
+                            AtNode::Unsupported => "this node does not take the request from a device",
+                            _ => "the node does not give this device the owner's right",
+                        }
+                    );
+                    println!("While it has a session, a revoked device can write over the key records and keep reading a device that was away.");
+                    println!("Remove it in Mission Control now (Devices, remove). Then type yes and press Enter to revoke it here; anything else stops, and nothing is revoked:");
+                    let mut typed = String::new();
+                    std::io::stdin().read_line(&mut typed).map_err(|e| format!("the answer is not read: {e}"))?;
+                    if !typed.trim().eq_ignore_ascii_case("yes") {
+                        return Err("stopped: nothing was revoked. Run it again when the device is removed at the node, or with --removed-at-node".into());
+                    }
+                }
+            }
+            let (devices, epoch) = hsp_sync::members::revoke(&mut shell, &cfg, &shown, &mut entropy)?;
             println!("REVOKED: the roster has {devices} devices, and new files are sealed under the key of epoch {epoch}");
-            println!("The device keeps what it already read, and the node serves it until it is removed in Mission Control too.");
-            println!("A device that has not run since can be served the roster as it was, and would go on under the old key. To rule that out, run `carry-checkpoints` here and `take-checkpoints` on each other device: it then refuses a roster without this revocation.");
+            println!("The device keeps what it already read.");
+            println!("A device that has not run since can still be served the roster as it was by a node that is not honest. To rule that out, run `carry-checkpoints` here and `take-checkpoints` on each other device: it then refuses a roster without this revocation.");
+            Ok(true)
+        }
+        "bind" => {
+            match hsp_sync::members::bind(&mut shell, &cfg)? {
+                Some(n) => println!("BOUND: the node knows this device as {n:016x}, and the other devices can now have it removed there when they revoke it"),
+                None => println!("NOT BOUND: this node does not say which number it knows a device by"),
+            }
             Ok(true)
         }
         "new-recovery" => {
@@ -528,7 +566,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices{}", if roster.is_some() { ", and it is the one the enrolled device showed" } else { ". NOT CHECKED against an enrolled device: the node chose the roster" });
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, carry-checkpoints, take-checkpoints, pull-snapshot, put-back, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, bind, members, revoke, recover, new-recovery, repair, check, push, pull, carry-checkpoints, take-checkpoints, pull-snapshot, put-back, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
     }
 }
 

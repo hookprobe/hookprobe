@@ -622,3 +622,45 @@ pub mod checkpoint {
         Ok(Checkpoint { root_generation: u64::from_be_bytes(core::array::from_fn(|i| c[48 + i])), epoch: n4(8), roster: n4(12), signer })
     }
 }
+
+/// A device's own statement of the number its node knows it by, in bytes.
+pub const BINDING: usize = 80 + 64;
+
+/// A device says which number its node knows it by, so that a member who revokes it can have the node end
+/// its access in the same step (`docs/storage/revoked-device-access.md`). The device signs it with the key
+/// the roster names. **It is the device's own claim:** the node does not vouch for it, and a device can
+/// name a number that is not its own.
+pub mod binding {
+    use super::*;
+
+    /// As bytes: `HPSB`, suite, format, namespace, 0, the node (32), the number (8), the signer (32); then
+    /// the signature of all that.
+    pub fn sign(node: &[u8; 32], namespace: u8, signer: &Keys, number: u64) -> [u8; BINDING] {
+        let mut b = [0u8; BINDING];
+        b[..4].copy_from_slice(b"HPSB");
+        (b[4], b[5], b[6]) = (SUITE, FORMAT, namespace);
+        b[8..40].copy_from_slice(node);
+        b[40..48].copy_from_slice(&number.to_be_bytes());
+        b[48..80].copy_from_slice(&signer.public().sign);
+        let signature = signer.sign(&b[..80]);
+        b[80..].copy_from_slice(&signature);
+        b
+    }
+
+    /// Read a binding for this node and namespace: the signing key that made it and the number it names.
+    /// Whether that key is on the roster is the caller's to ask.
+    pub fn read(node: &[u8; 32], namespace: u8, binding: &[u8]) -> Result<([u8; 32], u64), Error> {
+        let b: &[u8; BINDING] = binding.try_into().map_err(|_| Error::Unknown)?;
+        if &b[..4] != b"HPSB" || b[4] != SUITE || b[5] != FORMAT {
+            return Err(Error::Unknown);
+        }
+        if b[6] != namespace || b[7] != 0 || b[8..40] != node[..] {
+            return Err(Error::Chain);
+        }
+        let signer: [u8; 32] = core::array::from_fn(|i| b[48 + i]);
+        if !signed(&signer, &b[..80], &b[80..]) {
+            return Err(Error::Signer);
+        }
+        Ok((signer, u64::from_be_bytes(core::array::from_fn(|i| b[40 + i]))))
+    }
+}
