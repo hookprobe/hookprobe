@@ -10,7 +10,7 @@ v5 passed on a public data set (doc 97). Does it catch what really arrives at a 
 ## 2. The look
 
 The operator shared two logs of HookProbe's public web server. The look was not pre-registered, so **both logs are development data and can never be a held-out test.** The
-rules ran in memory on the machine that holds the logs; only totals left it. Nothing was used to train a model.
+rules ran in memory on the machine that holds the logs; only totals and two names of back doors left it. Nothing was used to train a model.
 
 | Log | Content | Limits |
 |---|---|---|
@@ -21,9 +21,15 @@ rules ran in memory on the machine that holds the logs; only totals left it. Not
 R-W6 below shares ideas with it. The firewall's own verdicts are not labels.
 
 **Visitors' data.** The logs hold addresses and requests of visitors, which is personal data. They are for development only and never for training. They stay on the machine where the
-operator put them; no copy was made. This text, the rules and the tests contain no address, no user agent and no full request line from them. One exception, stated openly: names of
+operator put them; no copy was made. Apart from the two names below, only totals left it. This text, the rules and the tests contain no address, no user agent and no full request line from them. One exception, stated openly: names of
 attack targets that also occur in the logs are used in the rules, the tests and the lab scripts (the two `alfa` back-door names and WordPress API paths). They are attack tools' own
-strings and say nothing about a visitor. All other requests in the tests are made up. **Deletion:** no date is set for the shared copies; the operator decides who deletes them and when.
+strings and say nothing about a visitor. All other requests in the tests are made up. 
+
+**What the logs can hold.** Request bodies of up to 512 bytes can contain names, mail addresses or passwords. The server is the site for managed customers, so requests of customers or their
+devices are probably among them. Internal jobs and tests were left out of the firewall log; customers were not, and I did not count them. Whether customers gave permission is not known to me.
+Until the operator has settled that, the logs are not read again.
+
+**Deletion:** undecided, for who and when. The operator decides.
 
 ## 3. What v5 missed, and why
 
@@ -64,7 +70,10 @@ WordPress visitor sends, so v6 stays silent on purpose. The low and slow AI agen
 
 - **Data:** the access log of the same server, with status codes, for at least 7 days that start after this document is merged. Nobody opens it before the run.
 - **Rules:** `http_rules_v6.py` as merged; v5 runs beside it for comparison. Its hash is recorded before the run.
-- **Labels:** a source attacks if it asks for one of the files of `SECRET_FILE`, or for an entry point of `ENTRY`, on a server that has neither, or if a person who
-  does not see the rule's answer marks it so. Every other source that alerts is looked at by hand.
-- **PASS** needs all three: at least 10 attacking sources with 10 or more requests each, else no verdict; at least 80% of those caught; at most 1% of the other sources alerted.
+- **Labels, independent of the rules:** a reader decides from a source's requests whether it was looking for weaknesses. The reader gets every source with 10 or more requests, every
+  source that v5 or v6 alerts on, and 20 other sources drawn at random, in random order. They do not see which rule alerted or why a source is on the list, and do not use the patterns
+  of `SECRET_FILE` and `ENTRY`. The reader is not the author of v6. The labels are fixed before they are compared with the alerts.
+- **PASS** needs all three: at least 10 attacking sources with 10 or more requests each, else no verdict; at least 80% of those caught; at most 1% of the sources not labelled as attacking
+  alerted. Unread sources count as not attacking; none of them has an alert. Results of H4 and H7 are also given apart, because their patterns were written after seeing this server's logs.
+- **Before the week is recorded:** the operator settles customers' requests (section 2), who reads, and who deletes the week's log and when. Undecided today; without it the test does not run.
 - One run. A miss is reported and not tuned away on the same data.

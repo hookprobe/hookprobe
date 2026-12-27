@@ -33,8 +33,8 @@ everyday devices are the control.
 - **heqk's own sealed event log:** rule, time and device of each alert. It holds about 82,000 events and survives a restart.
 - **New, a request to HomePods:** the minutes that each device was connected, per day. Without it there is no rate. Also: restarts, lost frames and full tables per day.
 - **For the result:** device numbers instead of addresses. No capture of the household's traffic, no names of sites, no content.
-- Only devices of adults who agreed. They agreed to 14 days of counting on 2026-12-27; they are told that it now runs on this network. Anyone can leave by disconnecting, and the counts
-  of that device are then dropped.
+- Only devices of adults who agreed. The agreement given on 2026-12-27 was for the shelved study (doc 116) and does not count for this test:
+  section 7 asks again.
 
 ## 4. The attacks
 
@@ -96,7 +96,10 @@ sees little of it. Attacks that we choose ourselves show whether known technique
 1. HomePods: agreement on the build, the connected-minutes counter and the bench time. Kernel changes need the operator's yes in their session.
 2. The attack scripts and the stand-in servers are written and tried in the virtual lab on the Mac first. Each tool is named, and the operator approves the downloads.
 3. The segment is checked: from the attacking board, the everyday devices, the household's network and the internet cannot be reached.
-4. The operator's yes for the start date, for these attacks and these boards. Before part C, the rules, variants, times and build are recorded here.
+4. A new agreement for this test. Each adult whose device takes part says yes after being told what is counted, for how long, and that attacks run on the same router. A child's device takes
+   part only with a parent's yes. Anyone can stop at any time, without a reason, by disconnecting and saying so; the counts of that device are then deleted, in the event log's export and in
+   the results. Totals already published stay. The event log inside the CM5 is erased by a factory reset after the test; whether one device's entries can be removed earlier is a question to HomePods.
+5. The operator's yes for the start date, for these attacks and these boards. Before part C, the rules, variants, times and build are recorded here.
 
 ## First run in the virtual lab (2026-12-27)
 
