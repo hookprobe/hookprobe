@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, push, read, remove, restore, schedule, schedule_kept, set_limit, stale, Stale, CLOCKS_APART, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
+use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, pull_snapshot, push, read, remove, restore, schedule, schedule_kept, set_limit, stale, Stale, CLOCKS_APART, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1377,4 +1377,71 @@ fn a_node_that_does_not_take_its_snapshots_is_found_by_check() {
     // A node's own schedule (the owner set none) is held to its lock for every snapshot.
     let own = Sched { set: None, ..sched };
     assert_eq!(kept(&own, &short, now + H).lock_short, 24 * H);
+}
+
+#[test]
+fn files_are_fetched_as_a_snapshot_holds_them_and_nothing_is_restored() {
+    // Not the owner: a device that reads the namespace is enough.
+    let node = Served::start_with(Volume { snapshot: true, owner: false }, Some(1_800_000_000));
+    let (state, folder) = (Dir::new("ps-state"), Dir::new("ps-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("report.txt", b"the first wording");
+    folder.write("photos/one.bin", &big());
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| snapshot(s, &cfg(&state.0), 2, 0)).unwrap();
+
+    // Since the snapshot: one file rewritten, one removed, one new.
+    folder.write("report.txt", b"a second wording, longer than the first");
+    std::fs::remove_file(folder.0.join("photos/one.bin")).unwrap();
+    node.run(|s| remove(s, &cfg(&state.0), "photos/one.bin")).unwrap();
+    folder.write("new.txt", b"written after the snapshot");
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.skipped.is_empty(), "{:?}", p.skipped);
+
+    // The snapshot's files, in a folder of their own.
+    let old = Dir::new("ps-old");
+    let got = node.run(|s| pull_snapshot(s, &cfg(&state.0), 2, &old.0, None)).unwrap();
+    assert!(got.refused.is_empty(), "{:?}", got.refused);
+    let mut names: Vec<&str> = got.files.iter().map(|f| f.0.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["photos/one.bin", "report.txt"]);
+    assert_eq!(old.read("report.txt"), b"the first wording");
+    assert_eq!(old.read("photos/one.bin"), big());
+    assert!(!old.0.join("new.txt").exists());
+
+    // Nothing was restored: the node, the index and the folder are those of now.
+    let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+    let now = Dir::new("ps-now");
+    let p = node.run(|s| pull(s, &cfg(&state.0), &now.0)).unwrap();
+    assert!(p.refused.is_empty());
+    assert_eq!(now.read("report.txt"), b"a second wording, longer than the first");
+    assert_eq!(now.read("new.txt"), b"written after the snapshot");
+    assert!(!now.0.join("photos/one.bin").exists());
+
+    // One file by its name; a name the snapshot does not hold.
+    let one = Dir::new("ps-one");
+    let got = node.run(|s| pull_snapshot(s, &cfg(&state.0), 2, &one.0, Some("report.txt"))).unwrap();
+    assert_eq!(got.files.len(), 1);
+    assert_eq!(one.read("report.txt"), b"the first wording");
+    assert!(!one.0.join("photos").exists());
+    let none = Dir::new("ps-none");
+    assert!(node.run(|s| pull_snapshot(s, &cfg(&state.0), 2, &none.0, Some("new.txt"))).unwrap_err().contains("holds no file named new.txt"));
+
+    // Never into a folder that holds something: not the folder of now, and not the one just filled.
+    for full in [&folder.0, &old.0] {
+        assert!(node.run(|s| pull_snapshot(s, &cfg(&state.0), 2, full, None)).unwrap_err().contains("is not empty"));
+    }
+    assert_eq!(std::fs::read(folder.0.join("report.txt")).unwrap(), b"a second wording, longer than the first");
+    // No such snapshot.
+    let missing = Dir::new("ps-missing");
+    assert!(node.run(|s| pull_snapshot(s, &cfg(&state.0), 9, &missing.0, None)).is_err());
+
+    // A device with another key gets nothing readable out of it.
+    let stranger = Dir::new("ps-stranger");
+    init(&stranger.0, &mut entropy()).unwrap();
+    let out = Dir::new("ps-stranger-out");
+    let got = node.run(|s| pull_snapshot(s, &cfg(&stranger.0), 2, &out.0, None)).unwrap();
+    assert!(got.files.is_empty() && got.refused.len() == 2, "{got:?}");
+    assert!(std::fs::read_dir(&out.0).unwrap().next().is_none(), "nothing is written");
 }
