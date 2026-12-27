@@ -5,7 +5,8 @@
 //! Build: rustc --edition 2021 -O bulk.rs. Usage: bulk <label> < capture
 //! Lines (addresses stay in the local output):
 //!   A label rule(117|118m|118s) source ts dst_port proto   the first alert of each window. 118ml / 118sl: only because of
-//!     bytes to multicast, broadcast or 169.254/16, which `is_internal` takes for the internet
+//!     bytes to multicast, broadcast or 169.254/16, which `is_internal` takes for the internet. 117u: a neighbour without a
+//!     known IPv4 name was among those counted, so one device may have counted twice
 //!   E label rule(117|118) source ts   an event the owner would get: one per rule and device in 300 s, as long as it fires
 //!   D label day source slots frames up_bytes max60 max900 max_peers lan_admin_syns local_bytes   one device and UTC day
 //!   H label hardware_address source frames   which inside addresses a hardware address sent from
@@ -60,7 +61,7 @@ impl All {
         w.peers.insert(dst);
         d.peers = d.peers.max(w.peers.len());
         if w.peers.len() > PEERS {
-            if !w.said { w.said = true; println!("A\t{label}\t117\t{}\t{ts:.3}\t{port}\t6", ip(src)); }
+            if !w.said { w.said = true; println!("A\t{label}\t{}\t{}\t{ts:.3}\t{port}\t6", if w.peers.iter().any(|p| p >> 28 == 15) { "117u" } else { "117" }, ip(src)); }
             self.event(label, 117, src, ts);
         }
     }
@@ -111,16 +112,17 @@ fn packet(f: &[u8], cut: bool, link: u32, ts: f64, label: &str, a: &mut All) -> 
     a.last.push_back(k);
     if a.last.len() > 8 { a.last.pop_front(); }
     if !inside(src) || src >> 24 == 127 { return None; }
+    let d = a.day.entry(((ts / 86400.0) as u64, src)).or_default();
+    d.frames += 1;
+    d.slots.insert((ts / 600.0) as u64);
+    if copy { a.n[3] += 1; return None; }
+    // below the copy check: a forwarded copy carries the router's hardware address and the device's IPv4 address
     if matches!(link, 1 | 113) {
         let m: [u8; 6] = f[6..12].try_into().unwrap();
         a.name.insert(m, src);
         *a.from.entry((m, src)).or_default() += 1;
         if !inside(dst) && !local(dst) { a.client.insert(m); }
     }
-    let d = a.day.entry(((ts / 86400.0) as u64, src)).or_default();
-    d.frames += 1;
-    d.slots.insert((ts / 600.0) as u64);
-    if copy { a.n[3] += 1; return None; }
     let l4 = p.get(hl..).unwrap_or(&[]);
     let first = u16::from_be_bytes([p[6], p[7]]) & 0x1fff == 0;
     let port = if first && l4.len() >= 4 && matches!(p[9], 6 | 17) { u16::from_be_bytes([l4[2], l4[3]]) } else { 0 };

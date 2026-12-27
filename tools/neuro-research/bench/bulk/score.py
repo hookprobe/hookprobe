@@ -54,6 +54,10 @@ for l in labels:
         elif r[0] == "A":
             day, rule = int(float(r[4]) // 86400), r[2][:3]
             p, who = place(r[3], day), r[3] if kind == "office" else dev
+            if r[2] == "117u":  # one neighbour may have counted twice: named apart, and 117 is then not fully tested
+                apart[kind, p, r[2]] += 1
+                info[kind, "117u"] += p == "yes"
+                continue
             if kind == "phone" and r[3] in own: alerts["phone, no day left out", rule].add((dev, day))
             if p != "yes": apart[kind, p, r[2]] += 1; continue
             alerts[kind, rule].add((who, day))
@@ -76,6 +80,7 @@ for rule in ("117", "118"):
         v = "FAIL" if t and n / t > BAR else "NOT TESTED" if t < MIN_DAYS else "PASS"
         if rule == "117" and v == "PASS" and not info[kind, "admin_syns"]: v = "NOT TESTED (no inside connection to an admin port)"
         if rule == "117" and v == "PASS" and info[kind, "v6_admin_lost"]: v = "NOT FULLY TESTED (IPv6 attempts that cannot be placed)"
+        if rule == "117" and v == "PASS" and info[kind, "117u"]: v = "NOT FULLY TESTED (an alert that may count one neighbour twice)"
         ok.append(v)
         print(f"{rule} {kind:7}{n} alerts (device and day) in {t:.2f} full days, {n / t if t else 0:.3f} per 24 h: {v}; devices with one: {len({a[0] for a in alerts[kind, rule]})} of {len(devs[kind])}; "
               f"windows {({k[1]: w for k, w in windows.items() if k[0] == kind and k[1].startswith(rule)})}")

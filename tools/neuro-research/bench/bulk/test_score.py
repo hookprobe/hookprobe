@@ -50,6 +50,10 @@ check("margins", go(f), "118 office  [0, 1, 1, 1, 0]", "117 office  [0, 3, 0, 0,
 check("packet count", go(base, {"iphone-01": 8}), "STOP, packet count: iphone-01")
 f = dict(base); f["office-Thursday"] = base["office-Thursday"] + [D("office-Thursday", DAY, O + "50"), A("office-Thursday", "118ml", O + "50", DAY)] + [("E", "office-Thursday", "118", O + str(i), DAY * 86400 + 9.0) for i in (50, 50, 8)]
 check("server, events", go(f), "Thursday .50 118ml': 1", "'118ml': 1", "{'office 118': 2}", "118 office 1 alerts (device and day) in 4.00")
+f = dict(base); f["home-Cam_1"] = base["home-Cam_1"] + [A("home-Cam_1", "117u", P, DAY + i) for i in range(5)]
+check("neighbour counted twice", go(f), "117 home   0 alerts (device and day) in 10.00 full days, 0.000 per 24 h: NOT FULLY TESTED", "117 overall: NOT SETTLED", "'home yes 117u': 5")
+f["home-Cam_1"] = f["home-Cam_1"] + [A("home-Cam_1", "117", P, DAY + i) for i in range(5)]
+check("a certain alert still fails", go(f), "117 home   5 alerts (device and day) in 10.00", "117 overall: FAIL")
 check("ipv6 lost", go(base, lost=2), "117 home   0 alerts (device and day) in 10.00 full days, 0.000 per 24 h: NOT FULLY TESTED", "117 overall: NOT SETTLED", "118 overall: PASS")
 check("unfinished", go(base, done=False), "STOP, the run did not complete")
 print("score self-test", "FAIL" if bad else "PASS"); sys.exit(bool(bad))

@@ -63,6 +63,9 @@ them, and no data here was used to.
   name of a hardware address is learnt from the capture, where the kernel has the DHCP lease. Attempts without
   hardware addresses are counted, and make 117 "not fully tested" in that set. Bytes over IPv6 are split into sent and
   received the same way.
+- **A neighbour whose IPv4 name is not known** at its first attempt can count twice. A 117 alert with such a neighbour in
+  the count when it fires is named 117u, is not counted, and makes 117 "not fully tested" in that set. Limits: such an
+  alert could be a real false alarm, so it is always shown; and the figure for owner events does not separate it.
 - **Multicast, broadcast and 169.254/16** count, as in the kernel's test. An alert that they alone cause is named apart.
 - **Time:** the 10-minute slots in which the device sent anything, as in docs 112 and 114.
 - **Who counts.** All addresses of one device are one device.
@@ -108,19 +111,19 @@ in intel-data's records.
 
 | File | SHA-256 |
 |---|---|
-| `bulk/bulk.rs` | `7a146f63bd615d086f241bd9dd5b09b37f452e421cb3a73748243955fe44976d` |
+| `bulk/bulk.rs` | `b3ec846c03d6befbee0c892ec6bdb8e3e1aa7e0ca18aa5a105b7b63fd80980e3` |
 | `bulk/run.sh` | `d6ab41a03fbcd38a37f9d3523d71832ad31e6f2f3b1a8d3dec14d87e0e5b523c` |
-| `bulk/score.py` | `cfe232baaf3446634dd519363b27824a73ebef9f0718b8a9a21d83b0274dc19c` |
-| `bulk/test_bulk.py` | `18a7aee1463f7ebf5c5349826ec5feae306c29eb7985222b4415b9a3d7c01d23` |
-| `bulk/test_score.py` | `b697a4b6c1cee108ee8bfe7ab7a8dba8f146c92c40476863dc78967489745b11` |
-| binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `6c5897ec5c700fedecd50539b2ccf24d6ad7a33eb6371a42db93368a75be4fff` |
+| `bulk/score.py` | `7bcb89c9b8f6bbfb224ea892e69344efd8a7b6200c08f870fe94fae344148008` |
+| `bulk/test_bulk.py` | `722e6e11c809836457025f45db9bd603219e981de3ba4e68727427ab926985e0` |
+| `bulk/test_score.py` | `7df3bd2139833f1e388028cdbd43fd29b16b1ae0aaf2448af2d2e41059cca2b6` |
+| binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `ce99b170bd6ff8ab9f922f6bd9adea839626b21de5df1c13f79bbeb63386b0b3` |
 
 - **Checked on made-up captures only:** each limit just below and just above, both capture formats, copies, and 150 random
-  captures with 470 alerts where a second counter written apart gives the same alerts. 37 of 37 mistakes
+  captures with 470 alerts where a second counter written apart gives the same alerts. 41 of 41 mistakes
   planted in the counter and the scorer are noticed.
 - **intel-data's review of the first version:** its own counter, written from the kernel source, gave the same alerts and day
-  tables on 1,000 random captures. Its corrections (five, then a sixth on
-  the second version) are in this one.
+  tables on 1,000 random captures. Its corrections (five on
+  the first version, three on the second) are in this one.
 - **Order:** intel-data's review and registry entries; the go; the run; the hash of the outputs to intel-data; the score, once;
   intel-data's recount, from the phone captures with its own counter and from the output files for homes and office.
 - A crash or a drive drop before the score: repeated from the start and disclosed. After the score there is no second run.

@@ -98,13 +98,21 @@ check("ipv6 upload", s6([four(0, 5), six(1, M(5), M(99), G, G2)])["v6_up"], 1040
 check("ipv6 download", (lambda x: (x["v6_up"], x["v6_down"]))(s6([four(0, 5), six(1, M(99), M(5), G2, G)])), (0, 1040))
 check("ipv6 unclear", s6([six(1, M(5), M(99), G, G2)])["v6_unclear"], 1040)
 sweep6 = lambda n, port=445, flags=2, same=False: [four(0, 5)] + [six(1 + i, M(5), M(10 if same else 10 + i), LL, LL, port, flags, 0) for i in range(n)]
-check("117 over ipv6", run(sweep6(9))[0], [("117", H, 6.0)])
+check("117 over ipv6, neighbours without a name", run(sweep6(9))[0], [("117u", H, 6.0)])
+named = [four(0, i) for i in [5] + list(range(10, 20))]
+check("117 over ipv6, neighbours with a name", run(named + sweep6(9)[1:])[0], [("117", H, 6.0)])
+# intel-data's cases: 5 neighbours tried before and after they are named; 5 silent ones over both
+check("named halfway", [a[0] for a in run(sweep6(5) + [four(7, 10 + i) for i in range(5)] + [six(8 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(5)])[0]], ["117u"])
+check("silent neighbours over both", [a[0] for a in run(sweep6(5) + [x for i in range(5) for x in syn(8 + i, 10 + i)])[0]], ["117u"])
+# a forwarded copy does not make the router a client
+fwd = lambda x: (x[0], M(98) + M(99) + x[1][12:22] + b"\x3f" + x[1][23:])
+check("copy from the router", (lambda x: (x["v6_down"], x["v6_unclear"]))(s6((lambda a: [a, fwd(a)])(four(1, 5)) + [six(2 + i, M(99), M(5), G2, G, body=1140) for i in range(6)])), (7200, 0))
 check("117 over ipv6, 5 peers", run(sweep6(5))[0], [])
 check("117 over ipv6, one peer", run(sweep6(9, same=True))[0], [])
 check("117 over ipv6, port 80", run(sweep6(9, 80))[0], [])
 check("117 over ipv6, syn-ack", run(sweep6(9, flags=0x12))[0], [])
 check("117, one device over both", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(5)])[0]], [])
-check("117, both together", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(6)])[0]], ["117"])
+check("117, both together", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(6)])[0]], ["117u"])
 check("ipv6 without hardware addresses", (lambda x: (x["v6_admin"], x["v6_admin_lost"]))({k: int(v) for k, v in run([(t, f[14:]) for t, f in sweep6(9)], link=101)[2].items()}), (9, 9))
 check("hardware addresses", sorted(tuple(l.split("\t")[2:]) for l in subprocess.run([B, "x"], input=pcap([four(0, 5), four(1, 5), four(2, 6)]), capture_output=True).stdout.decode().splitlines() if l[0] == "H"), [("020000000005", H, "2"), ("020000000006", "192.168.1.6", "1")])
 check("length 0", run(up(0, 2, length=0))[2]["len0"], "2")
