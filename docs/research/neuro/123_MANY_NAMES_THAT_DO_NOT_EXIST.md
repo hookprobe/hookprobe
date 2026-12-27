@@ -1,0 +1,56 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# 123: A device asks for many names that do not exist. Is counting them a usable sign? (2026-12-27)
+
+- **Status:** plan, written before any count of this kind.
+- **Why:** some malware invents names by the hundred and tries them until one answers (MITRE T1568.002). In our lab (doc 119 §4) a
+  client asked for 300 such names, all answered "no such name", and **no rule saw it**. Rule 119 judges how one name looks: it wants
+  digits or a high score, and the lab names had only letters.
+- **Idea:** do not judge the names. Count how many **different** registered domains were answered "no such name" (NXDOMAIN).
+
+## 1. What earlier documents tell us
+
+- Doc 61 tried the **share** of failed lookups, the look of the names and mail lookups. It gave no false alert in its confirmation,
+  but caught only bots that send spam, so nothing was proposed. It never counted different failed domains alone.
+- Doc 106 found that wanting several odd-looking names loses a bot that repeats about ten names.
+- Known before this plan: normal campus computers have about 7% failed lookups; the Neris bot of CTU-13 scenario 1 had 330 NXDOMAIN
+  answers in 29,237 lookups.
+
+## 2. Data, all from doc 61's saved lookup lists
+
+| Part | Harmless | Bots (for information) |
+|---|---|---|
+| Development | UNSW, 27 smart-home devices, days before each device's cut; normal computers of CTU-13 scenarios 1, 5, 8 | the bots of 1, 5, 8 |
+| Set aside | the same 27 devices from the cut on; normal computers of CTU-13 scenarios 2, 3, 4, 6, 7, 9, 11, 12, 13 | the bots of these |
+
+- The set-aside part was used once before, for doc 61's other rules. A pass is a **confirmation on used data**, not an unseen test.
+- CTU-13 is from 2011. Browsers and phones of today are not in it.
+
+## 3. The count
+
+- One reading per device: the different registered domains whose lookup was answered NXDOMAIN, in a window that starts with the first
+  such answer and lasts T. T is 10 minutes, 1 hour or 24 hours, side by side.
+- Left out: names of one label (browsers send random ones to test the network), reverse lookups (`.arpa`), and names under
+  `local`, `lan`, `home`, `internal`, `localdomain`, `corp`, `intranet`, `workgroup`, `invalid`, `test`, `example`, `localhost`.
+- "Refused", "server failure" and "no answer" do not count: a broken line or resolver would look like malware.
+- **Alert:** when a window reaches the limit of its T; one per window.
+
+## 4. Limits and bars, fixed now
+
+- **Limit for each T:** twice the highest reading of any harmless device in the development part, and at least 10. A T whose
+  limit is above 100 is dropped. If all are dropped, the idea fails and the set-aside part is not read.
+- **Test, once, on the set-aside part, all kept T together:**
+  - G1: smart-home devices, at most 0.01 alerts per device-day;
+  - G2: normal computers, at most 0.14 alerts per computer-day (one alert per computer and hour counts once);
+  - G3: the lab recording of 300 random names raises an alert.
+- **Reported, no bar:** the bots caught, the highest harmless readings, how soon the lab attack is seen.
+
+**Prediction:** the 24-hour window is dropped or useless because of the campus computers; 10 minutes gets a limit of 20 to 40; G1
+and G3 pass (90%), G2 passes (65%); most CTU-13 bots are not caught.
+
+## 5. What a pass would mean
+
+A request to HomePods for a report-only rule, with the operator's yes in their session. It would say "This device asked for N
+names that do not exist", nothing about malware. Shield's own blocked names are also answered NXDOMAIN; **they must not be counted.**
+
+**What it cannot see:** a bot that finds its server early, or tries names more slowly than the limit; one that uses its own
+encrypted DNS; names that a provider answers with an address of its own instead of NXDOMAIN.
