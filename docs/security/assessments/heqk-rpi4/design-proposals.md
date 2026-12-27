@@ -97,12 +97,43 @@ version of this would make stored data unreadable after **every** update, so the
 This needs an ADR before code. It changes HBoot's pinned bytes and ships by reflash. The OTP version floor is
 irreversible and stays a separate operator decision.
 
-## F-07: restarts after repeated crashes (waiting for the operator)
+## F-07: restarts after repeated crashes
 
-Today a panic or kernel fault always restarts at once; only the self-heal reset has a backoff (15 minutes). Proposal: up
-to three crashes in a row restart at once. If each came within 15 minutes of its boot, the next restarts wait 1, 5 and
-then 15 minutes. Fifteen stable minutes clear the count. It never stays down for good, and every crash is reported.
-While it waits, the network is down.
+**Decision (operator, 2026-12-27).** Three quick restarts, then waits of 1, 5 and at most 15 minutes between further
+ones. The network is down during a wait. The device never stays down for good.
+
+**Today.** A panic (crash kind 1) or kernel fault (kind 2) always restarts at once. Only the self-heal reset (kind 3) has
+a backoff (`rtwdog::self_heal_allowed_after`).
+
+**Proposal: count at boot, wait at boot.**
+
+| Crashes in a row | Before this boot goes on |
+|---|---|
+| 1 to 3 | No wait |
+| 4 | 1 minute |
+| 5 | 5 minutes |
+| 6 or more | 15 minutes each |
+
+1. **Not in the crash handler.** The runtime watchdog resets the unit after about 16 seconds, and the handler runs in a
+   broken state. The crash path stays exactly as it is.
+2. **The counter** is a small checksummed record of its own next to the crash record, with its own magic, like the
+   Wi-Fi recovery record. The crash record's format does not change, so both slots keep reading it.
+3. **At boot,** after `take_crash_at_boot`: crash kind 1 or 2 adds one; a planned reset (owner reboot, update, factory
+   reset) clears it; kind 3 leaves it alone, because it has its own rule.
+4. **Fifteen stable minutes** clear it. "In a row" therefore needs no uptime in the crash record: a crash after 15 good
+   minutes finds the counter at 0.
+5. **Never delay an update's fallback.** No wait before the trial boot is confirmed. A trial kernel that crashes must
+   fall back to the committed slot as fast as today, and its crash must not count against that slot.
+6. **Pet the watchdog during the wait,** and do nothing else that could crash: no network, no Wi-Fi.
+7. **A power cycle skips the wait.** The record is in DRAM and is lost, which gives the owner a way to retry at once.
+8. **Say so.** The console prints the count and the wait; `/api/health` and one alert report them once the unit is up.
+
+**Not covered.** A hang that the watchdog ends leaves no crash record and is not counted. The agreed rule is about
+crashes; counting hangs too would be a separate decision.
+
+**Tests.** A pure function over (count, crash kind, planned, stable time) that returns the new count and the wait; rows
+for 1 to 7 crashes, kind 3 in between, a planned reset, a damaged record (reads as 0) and an unconfirmed trial boot. A
+metal row needs a bench image with the `crashtest` feature and the operator's approval.
 
 ## F-08: predictable connection numbers (accepted for now)
 

@@ -15,6 +15,6 @@
 
 **On metal (2026-12-25 to 2026-12-27).** Live rows on a main build (`5a19b63ab`): the IPv6 quarantine fix (F-03) holds; the F-09 fix keeps a long name's end; the new boot loader serves normal mailbox requests (its refusal of bad requests is proven on host and QEMU only); F-04's outside-DNS half was inconclusive that day and passed on 2026-12-26 (`c4d2d1db9`), together with the split-ClientHello read (H-10), the fragmented-DNS drop (F-10) and DNS over TCP via the AP. On 2026-12-27 (`14a69326c`) DNS over IPv6, DNS over QUIC, split and pipelined DNS over TCP, and TLS to a known DNS-over-HTTPS name (whole and split) were all refused, while ordinary names passed. Details: `metal-results.md`.
 
-**Decisions.** The operator decided on 2026-12-27: new devices restricted until approved, as an opt-in setting (D-01); the login fix (F-06); sealed secrets tied to the approved system, planned first (F-02, F-13); F-08 accepted for now. Open: the restart policy after repeated crashes (F-07). Designs: `design-proposals.md`.
+**Decisions.** The operator decided on 2026-12-27: new devices restricted until approved, as an opt-in setting (D-01); the login fix (F-06); sealed secrets tied to the approved system, planned first (F-02, F-13); F-08 accepted for now; three quick restarts after crashes, then waits of 1, 5 and at most 15 minutes (F-07). Designs: `design-proposals.md`.
 
 Details: `findings.json`, `source-audit.md`, `remediation-plan.md`, `dynamic-test-plan.md`.

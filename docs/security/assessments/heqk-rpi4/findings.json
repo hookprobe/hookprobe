@@ -197,7 +197,7 @@
       "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Policy proposed in design-proposals.md (backoff after three quick crashes); waiting for the operator"
+      "status": "Operator agreed the rule 2026-12-27: three quick restarts, then waits of 1, 5 and at most 15 minutes; see design-proposals.md. Code waits for the operator's go in the kernel session"
     },
     {
       "id": "HQ-RPI4-F08",
