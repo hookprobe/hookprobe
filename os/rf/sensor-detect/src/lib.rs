@@ -81,14 +81,16 @@
 //!   floors are passed on with their time and nothing more.
 //! - **It reads no spectra.** What stays on air on one frequency is not a burst, and the
 //!   rules for it (`steady-detector`) need spectra; no record type carries what they need.
-//! - **It does not compare two sensors.** Each [`Path`] is one sensor's. Putting two
-//!   sensors' events in order is what the stamps are for (`evidence_time::relate`).
+//! - **One sensor's.** Each [`Path`] is one sensor's. [`compare`] lays several sensors'
+//!   reports of one stretch of time side by side; it finds no position and proposes no
+//!   common transmitter.
 //!
 //! `no_std`, no heap, integer arithmetic only, no `unsafe`.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod compare;
 pub mod reception;
 
 use burst_extract::Window;
@@ -713,7 +715,7 @@ fn known_of(time: UnitTime) -> Option<Known> {
 /// How far an oscillator off by at most `ppm` can have mismeasured `elapsed_us`,
 /// rounded up: if it runs slow, more time passed than it counted. The same figure
 /// `evidence-time` uses.
-fn drift_over(elapsed_us: u64, ppm: u32) -> u64 {
+pub(crate) fn drift_over(elapsed_us: u64, ppm: u32) -> u64 {
     let (ppm, million) = (ppm as u128, 1_000_000u128);
     u64::try_from((elapsed_us as u128 * ppm).div_ceil(million - ppm)).unwrap_or(UNBOUNDED)
 }
