@@ -16,7 +16,8 @@ One source, checked on every change.
 | [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md) | What was wrong, what others do, decisions waiting for the operator | People |
 | [`templates/`](templates/) | Component sheet, web page, slides, social card, one-pager. Open in a browser | People |
 | [`golden-tests.md`](golden-tests.md) | Three briefs that test a new contributor or agent | People |
-| [`assets.json`](assets.json), `logo/`, `dist/` | Approved assets with checksums, logo files, CSS | Nobody: generated |
+| [`briefs/`](briefs/) | Requests for pictures: what to show, never how it looks | People |
+| [`assets.json`](assets.json), `logo/`, `dist/` | Approved assets with checksums, logo files, CSS, pictures made from briefs, the design-tool script | Nobody: generated |
 
 ## Use it
 

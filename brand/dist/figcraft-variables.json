@@ -1,0 +1,1353 @@
+[
+ {
+  "command": "variable.createCollection",
+  "params": {
+   "name": "HookProbe colour",
+   "modes": [
+    "dark",
+    "light"
+   ]
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/sunken",
+   "type": "color",
+   "values": {
+    "dark": "#050508",
+    "light": "#F7F8FA"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/canvas",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/raised",
+   "type": "color",
+   "values": {
+    "dark": "#12121A",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/overlay",
+   "type": "color",
+   "values": {
+    "dark": "#16161F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/inverse",
+   "type": "color",
+   "values": {
+    "dark": "#EBEEF1",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/scrim",
+   "type": "color",
+   "values": {
+    "dark": "#050508B8",
+    "light": "#0A0A0F7A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "surface/glass",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0FB2",
+    "light": "#FFFFFFCC"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "state/hover",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF0F",
+    "light": "#0A0A0F0D"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "state/pressed",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF1A",
+    "light": "#0A0A0F17"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "state/selected",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF24",
+    "light": "#007DB31A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/strong",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/primary",
+   "type": "color",
+   "values": {
+    "dark": "#DCDDE2",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/secondary",
+   "type": "color",
+   "values": {
+    "dark": "#A3A3B0",
+    "light": "#4C4C5B"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/muted",
+   "type": "color",
+   "values": {
+    "dark": "#888B9B",
+    "light": "#615F70"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/disabled",
+   "type": "color",
+   "values": {
+    "dark": "#615F70",
+    "light": "#888B9B"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/inverse",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/link",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "text/link-hover",
+   "type": "color",
+   "values": {
+    "dark": "#5CC3FF",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/subtle",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF12",
+    "light": "#0A0A0F14"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/default",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF1F",
+    "light": "#0A0A0F24"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/control",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#757483"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/strong",
+   "type": "color",
+   "values": {
+    "dark": "#888B9B",
+    "light": "#615F70"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/focus",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "border/accent",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF2E",
+    "light": "#007DB34C"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/primary",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/primary-hover",
+   "type": "color",
+   "values": {
+    "dark": "#5CC3FF",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/primary-pressed",
+   "type": "color",
+   "values": {
+    "dark": "#0095D1",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/on-primary",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/accent",
+   "type": "color",
+   "values": {
+    "dark": "#00FF9D",
+    "light": "#018750"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "brand/on-accent",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok",
+   "type": "color",
+   "values": {
+    "dark": "#00FF9D",
+    "light": "#02A063"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok-fg",
+   "type": "color",
+   "values": {
+    "dark": "#00FF9D",
+    "light": "#096F45"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#11291A",
+    "light": "#E1F2E5"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ok-border",
+   "type": "color",
+   "values": {
+    "dark": "#0E5934",
+    "light": "#56D691"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-ok",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info-fg",
+   "type": "color",
+   "values": {
+    "dark": "#00B4FF",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#132635",
+    "light": "#EAEEF4"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/info-border",
+   "type": "color",
+   "values": {
+    "dark": "#115276",
+    "light": "#84C7F1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-info",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention",
+   "type": "color",
+   "values": {
+    "dark": "#FFAA00",
+    "light": "#B98102"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention-fg",
+   "type": "color",
+   "values": {
+    "dark": "#FFAA00",
+    "light": "#825904"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#2C2311",
+    "light": "#F3EDE3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/attention-border",
+   "type": "color",
+   "values": {
+    "dark": "#68470C",
+    "light": "#F2B451"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-attention",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical",
+   "type": "color",
+   "values": {
+    "dark": "#D4003A",
+    "light": "#D4003A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical-fg",
+   "type": "color",
+   "values": {
+    "dark": "#FB7F7B",
+    "light": "#C20D26"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#3E1917",
+    "light": "#F4ECEA"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/critical-border",
+   "type": "color",
+   "values": {
+    "dark": "#991622",
+    "light": "#F3AEA7"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-critical",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai",
+   "type": "color",
+   "values": {
+    "dark": "#A855F7",
+    "light": "#892DD3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai-fg",
+   "type": "color",
+   "values": {
+    "dark": "#BE8EF9",
+    "light": "#892DD3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#301947",
+    "light": "#EDEDF5"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/ai-border",
+   "type": "color",
+   "values": {
+    "dark": "#711AB2",
+    "light": "#CEB4F1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-ai",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#757483"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive-fg",
+   "type": "color",
+   "values": {
+    "dark": "#888B9B",
+    "light": "#615F70"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive-subtle",
+   "type": "color",
+   "values": {
+    "dark": "#25232C",
+    "light": "#EBEEF1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/inactive-border",
+   "type": "color",
+   "values": {
+    "dark": "#4C4C5B",
+    "light": "#C0BEC6"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "status/on-inactive",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/critical",
+   "type": "color",
+   "values": {
+    "dark": "#D4003A",
+    "light": "#D4003A"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/high",
+   "type": "color",
+   "values": {
+    "dark": "#EE6E3F",
+    "light": "#E26800"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/medium",
+   "type": "color",
+   "values": {
+    "dark": "#FFAA00",
+    "light": "#825904"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/low",
+   "type": "color",
+   "values": {
+    "dark": "#A3A3B0",
+    "light": "#373947"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/info",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#888B9B"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-critical",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-high",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-medium",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-low",
+   "type": "color",
+   "values": {
+    "dark": "#0A0A0F",
+    "light": "#FFFFFF"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "severity/on-info",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF",
+    "light": "#0A0A0F"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-1",
+   "type": "color",
+   "values": {
+    "dark": "#0095D1",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-2",
+   "type": "color",
+   "values": {
+    "dark": "#B98102",
+    "light": "#B98102"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-3",
+   "type": "color",
+   "values": {
+    "dark": "#9D48ED",
+    "light": "#9D48ED"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-4",
+   "type": "color",
+   "values": {
+    "dark": "#02A063",
+    "light": "#02A063"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-5",
+   "type": "color",
+   "values": {
+    "dark": "#ED4DA6",
+    "light": "#ED4DA6"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-6",
+   "type": "color",
+   "values": {
+    "dark": "#4888FD",
+    "light": "#0B44B3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-7",
+   "type": "color",
+   "values": {
+    "dark": "#9E4804",
+    "light": "#7B3C0C"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/series-8",
+   "type": "color",
+   "values": {
+    "dark": "#029C96",
+    "light": "#029C96"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-1",
+   "type": "color",
+   "values": {
+    "dark": "#096794",
+    "light": "#2DAEF0"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-2",
+   "type": "color",
+   "values": {
+    "dark": "#007DB3",
+    "light": "#0095D1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-3",
+   "type": "color",
+   "values": {
+    "dark": "#0095D1",
+    "light": "#007DB3"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-4",
+   "type": "color",
+   "values": {
+    "dark": "#2DAEF0",
+    "light": "#096794"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/sequential-5",
+   "type": "color",
+   "values": {
+    "dark": "#84C7F1",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-1",
+   "type": "color",
+   "values": {
+    "dark": "#2DAEF0",
+    "light": "#115276"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-2",
+   "type": "color",
+   "values": {
+    "dark": "#096794",
+    "light": "#0095D1"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-3",
+   "type": "color",
+   "values": {
+    "dark": "#4C4C5B",
+    "light": "#C0BEC6"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-4",
+   "type": "color",
+   "values": {
+    "dark": "#9E4804",
+    "light": "#E26800"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/diverging-5",
+   "type": "color",
+   "values": {
+    "dark": "#FA8439",
+    "light": "#7B3C0C"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/grid",
+   "type": "color",
+   "values": {
+    "dark": "#FFFFFF14",
+    "light": "#0A0A0F14"
+   }
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe colour",
+   "name": "data/axis",
+   "type": "color",
+   "values": {
+    "dark": "#757483",
+    "light": "#757483"
+   }
+  }
+ },
+ {
+  "command": "variable.createCollection",
+  "params": {
+   "name": "HookProbe size",
+   "modes": [
+    "base"
+   ]
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/0",
+   "type": "number",
+   "value": 0
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/2",
+   "type": "number",
+   "value": 2
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/4",
+   "type": "number",
+   "value": 4
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/8",
+   "type": "number",
+   "value": 8
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/12",
+   "type": "number",
+   "value": 12
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/16",
+   "type": "number",
+   "value": 16
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/20",
+   "type": "number",
+   "value": 20
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/24",
+   "type": "number",
+   "value": 24
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/32",
+   "type": "number",
+   "value": 32
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/40",
+   "type": "number",
+   "value": 40
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/48",
+   "type": "number",
+   "value": 48
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/64",
+   "type": "number",
+   "value": 64
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/80",
+   "type": "number",
+   "value": 80
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/96",
+   "type": "number",
+   "value": 96
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "space/128",
+   "type": "number",
+   "value": 128
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/icon-sm",
+   "type": "number",
+   "value": 16
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/icon-md",
+   "type": "number",
+   "value": 20
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/icon-lg",
+   "type": "number",
+   "value": 24
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/control-sm",
+   "type": "number",
+   "value": 28
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/control-md",
+   "type": "number",
+   "value": 36
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/control-lg",
+   "type": "number",
+   "value": 44
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "size/target-min",
+   "type": "number",
+   "value": 44
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/none",
+   "type": "number",
+   "value": 0
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/sm",
+   "type": "number",
+   "value": 4
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/md",
+   "type": "number",
+   "value": 8
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/lg",
+   "type": "number",
+   "value": 12
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/xl",
+   "type": "number",
+   "value": 16
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "HookProbe size",
+   "name": "radius/full",
+   "type": "number",
+   "value": 9999
+  }
+ }
+]
