@@ -785,14 +785,16 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             done.skipped.push((name, "more chunks than an object has: take larger chunks".into()));
             continue;
         };
-        // Under a limit, a file whose bytes alone are more than the room left is not sent: the node would take
-        // it up to the limit and then refuse it. An upload taken up again has its room already. The node's
-        // refusal stays the rule; this only saves the sending, and a node that does not answer it is not asked.
+        // Under a limit, a file whose bytes alone are more than the limit leaves beside the namespace's files is
+        // not sent: the node would take it up to the limit and then refuse it. What snapshots hold is left out
+        // of this sum on purpose: that number can be too high, and the node counts it again only when a write
+        // comes up against the limit, so a file held back for it would never bring the count down. An upload
+        // taken up again has its room already. The node's refusal stays the rule; this only saves the sending.
         if again_from.is_none() {
-            if let Ok(Usage { counted: Some((live, held)), limit, .. }) = usage(shell, cfg) {
-                let (need, room) = (len.div_ceil(BLOCK as u64), limit.saturating_sub(live.saturating_add(held)));
+            if let Ok(Usage { counted: Some((live, _)), limit, .. }) = usage(shell, cfg) {
+                let (need, room) = (len.div_ceil(BLOCK as u64), limit.saturating_sub(live));
                 if limit > 0 && need > room {
-                    done.skipped.push((name, format!("not sent: the namespace is at its limit. The file needs {need} blocks of 4 KiB and {room} of {limit} are left, counting what snapshots still hold of what was deleted")));
+                    done.skipped.push((name, format!("not sent: the namespace is at its limit. The file needs {need} blocks of 4 KiB, and its files take {live} of the {limit} it may hold")));
                     continue;
                 }
             }

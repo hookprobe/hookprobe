@@ -1196,3 +1196,35 @@ fn the_owner_sets_a_limit_and_a_push_past_it_is_skipped_until_the_limit_is_raise
     assert!(plain.run(|s| set_limit(s, &cfg(&d.0), 256)).unwrap_err().contains("does not let this device"));
     assert_eq!(plain.run(|s| usage(s, &cfg(&d.0))).unwrap().limit, 0);
 }
+
+#[test]
+fn what_a_snapshot_holds_of_a_removed_file_counts_until_the_snapshot_is_gone() {
+    let node = Served::start_with(Volume { snapshot: true, owner: true }, Some(1_800_000_000));
+    let (state, folder) = (Dir::new("qs-state"), Dir::new("qs-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("one.bin", &big());
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    let (live, _) = node.run(|s| usage(s, &cfg(&state.0))).unwrap().counted.unwrap();
+    node.run(|s| snapshot(s, &cfg(&state.0), 0, 0)).unwrap();
+
+    // Removed: its blocks leave the files' number and stay counted, because the snapshot holds them.
+    node.run(|s| remove(s, &cfg(&state.0), "one.bin")).unwrap();
+    let (after, held) = node.run(|s| usage(s, &cfg(&state.0))).unwrap().counted.unwrap();
+    assert!(after < live && held >= 171 && after + held >= live, "{live} -> {after} + {held}");
+
+    // So under a limit the removal made no room for a file of the same size.
+    node.run(|s| set_limit(s, &cfg(&state.0), live + 8)).unwrap();
+    std::fs::remove_file(folder.0.join("one.bin")).unwrap();
+    folder.write("two.bin", &big());
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    // Sent and refused by the node, which knows what the snapshot holds; the shell does not hold a file back
+    // for that number, because it can be too high.
+    assert!(p.skipped.iter().any(|(name, why)| name == "two.bin" && why.contains("the node refused, code 21")), "{:?}", p.skipped);
+
+    // With the snapshot gone the node counts again when the room is next needed, and the file goes in.
+    node.run(|s| drop_snapshot(s, &cfg(&state.0), 0)).unwrap();
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.skipped.is_empty() && p.stored.len() == 1, "{:?} {:?}", p.stored, p.skipped);
+    let (now, held) = node.run(|s| usage(s, &cfg(&state.0))).unwrap().counted.unwrap();
+    assert!(held == 0 && now <= live + 8, "{now} {held}");
+}
