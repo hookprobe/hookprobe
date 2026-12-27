@@ -29,7 +29,7 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
 | [`rf-fuzz/`](rf-fuzz/) | 1, 2 | Checks for the code that reads bytes from the air: what must hold for any input, run by this workspace's tests with a fixed seed and by libFuzzer (`tools/fuzz/heqk-rf`) | — |
-| [`radio-environment/`](radio-environment/) | — | Counts what the Bluetooth and Wi-Fi scans see, by kind of address and by band, keeps no address, and reports a change once it has held for several scan passes (backlog R0-4) | Address kinds and the chanspec band field |
+| [`radio-environment/`](radio-environment/) | — | Counts what the Bluetooth and Wi-Fi scans see, by kind of address and by band, keeps no address, and reports a change once it has held for several scan passes (backlog R0-4). `own_name` says when one of the node's own network names is seen from an address outside its own set over several passes, and keeps no foreign address (backlog U-6, host tests) | Address kinds and the chanspec band field |
 | [`evidence-time/`](evidence-time/) | — | A sensor's time as an estimate of common time with a bound that widens until the clock is set again; puts two events in order only when their bounds allow it (backlog T-1, to ADR draft 0092, which is not ratified) | None needed |
 | [`rf-graph-cost/`](rf-graph-cost/) | — | A host model of what RF records would cost the evidence graph: the writes a record causes, and a ledger under ADR 0089 Amendment A2's rules that counts what is held and what is refused (backlog G-2; adds no kind to the graph) | None needed |
 | [`sensor-ingest/`](sensor-ingest/) | — | The decision core of the sensor-ingest service: reads one record a sensor unit sent and takes it, or refuses it as malformed, replayed, out of quota or naming another sensor; keeps the operational conditions those facts show (backlog I-1, to ADR draft 0091, which is not accepted; the record layout is a proposal) | An Ethernet sensor unit, which does not exist |
@@ -40,14 +40,14 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 662 tests, on the host
+cargo test --workspace --release --locked      # 675 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 662 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 675 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and ten libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not, nor have the ninth and tenth targets, `ais_line` and `adsb_frame`). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed. [`capture-replay`](capture-replay/) is the way a recording gets in, and has read only recordings its own tests made |
@@ -116,7 +116,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `radio-environment`: counts addresses, not devices, and anyone in range can inflate a
   count; counts are estimates (512 places per class); the sets of places it holds in memory
   let someone with the key test one known address; thresholds are starting values, chosen
-  with no real scan; not called by the kernel.
+  with no real scan; not called by the kernel. Its `own_name` watch says "outside our
+  set" and no more: an extender the owner did not enter is outside, and a network that
+  copies our address as well as our name is taken for ours.
 - `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
   figure nobody has measured and on readings the caller vouches for; `sensor-detect` puts a
   stamp on what a sensor's records give and compares several sensors' firings within the
