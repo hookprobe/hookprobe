@@ -84,7 +84,8 @@ having a key wrapped to a public key of its own (threat model E1).
 ## 4. Revocation
 
 When a device is lost the owner:
-1. revokes it (the node rejects its sessions from that moment);
+1. revokes it (the node rejects its sessions from that moment: the device is removed at the node first, by
+   the owner's command or in Mission Control, `revoked-device-access.md`);
 2. creates a new namespace key, epoch N+1;
 3. re-wraps the object keys under the new namespace key (file contents are not rewritten);
 4. gives the new key only to the devices that remain.
@@ -230,8 +231,9 @@ checkpoints the state keeps. The ones read from the node do not help here (the s
 ones carried by hand do. So after a `revoke` the shell says: `carry-checkpoints` on this device,
 `take-checkpoints` on the others. A device that was handed nothing is not protected, and that is the limit:
 closing it without a person needs a way to the other devices that the node does not control. Ending the
-revoked device's access at the node in the same action is proposed in `revoked-device-access.md` (not
-approved, not built).
+revoked device's access at the node in the same action was approved on 2026-12-27 (`revoked-device-access.md`):
+`hsp-sync revoke` asks the node first. The kernel's service does not take the request yet, so on a real node
+the shell still sends the owner to Mission Control before it revokes.
 
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its

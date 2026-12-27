@@ -220,7 +220,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 ### 7.5 Decisions that wait for the operator, added since section 5
 
 8. Key distribution for storage: decided 2026-12-24 (five choices, `key-management.md` section 5a; two depart
-   from the accepted text and are marked there). Open: a commitment exchange if pairing is to use a short code; and, found 2026-12-27, whether the recovery key should bind the roster itself (today the owner keeps a ROSTER line beside it, `key-management.md` section 5a). Also for the operator: ending a revoked device's access at the node in the same action, four decisions, proposed 2026-12-27 in `docs/storage/revoked-device-access.md`; nothing approved or built.
+   from the accepted text and are marked there). Open: a commitment exchange if pairing is to use a short code; and, found 2026-12-27, whether the recovery key should bind the roster itself (today the owner keeps a ROSTER line beside it, `key-management.md` section 5a). Ending a revoked device's access at the node in the same action: approved by the operator 2026-12-27, all four decisions (`docs/storage/revoked-device-access.md`); `REMOVE_DEVICE`, the link record and the new `hsp-sync revoke` are built (loopback tests), the kernel's service does not pass the request on yet (HomePods).
 9. A cryptographic review of `seal` and, since 2026-12-24, `keys`. The brief for it is
    `docs/storage/security-validation.md` section 3 (eleven questions).
 10. An owner command to change the snapshot schedule: approved by the operator 2026-12-27 and **built**

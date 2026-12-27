@@ -53,8 +53,47 @@ impl Authority for Who {
     }
 }
 
+/// A device with the owner's right asking that another be removed: the node's own list decides.
+struct Asking<'a> {
+    device: u64,
+    volume: Volume,
+    paired: &'a [u64],
+    removed: &'a core::cell::RefCell<Vec<u64>>,
+}
+impl Authority for Asking<'_> {
+    fn device(&self) -> u64 {
+        self.device
+    }
+    fn rights(&self, _: u8, _: Option<&[u8]>) -> Rights {
+        Rights { read: true, write: true, delete: true, status: true }
+    }
+    fn volume(&self, _: Option<&[u8]>) -> Volume {
+        self.volume
+    }
+    fn remove_device(&self, device: u64) -> hsp_core::Removal {
+        if self.paired.contains(&device) && !self.removed.borrow().contains(&device) {
+            self.removed.borrow_mut().push(device);
+            hsp_core::Removal::Removed
+        } else {
+            hsp_core::Removal::Unknown
+        }
+    }
+}
+
+/// The number this node knows a device by: 1 for the one a test enrols first, a number from its key for
+/// the others. A device learns its own from the status answer and from nowhere else.
+pub fn number(first: Option<[u8; 32]>, key: &[u8; 32]) -> u64 {
+    if first == Some(*key) {
+        1
+    } else {
+        u64::from_le_bytes(core::array::from_fn(|i| key[i])) | 1 << 63
+    }
+}
+
 /// One session at the node.
 pub struct Sess {
+    /// The key its handshake proved.
+    pub key: [u8; 32],
     pub own: u32,
     pub device: u32,
     tx: RecordTx,
@@ -72,6 +111,9 @@ pub struct Node {
     pub window: Window,
     /// The one enrolled device's key.
     pub enrolled: Option<[u8; 32]>,
+    /// More devices a test paired beforehand, and the numbers the owner had removed since.
+    pub others: Vec<[u8; 32]>,
+    pub removed: Vec<u64>,
     pub name: String,
     reasm: HsReasm,
     pub sessions: Vec<Sess>,
@@ -109,6 +151,8 @@ pub fn node() -> Node {
         keys: ResponderStatic::from_seeds(&[0x20; 32], &[0x21; 32], &[0x22; 32]),
         window: Window::open(CODE, 0),
         enrolled: None,
+        others: vec![],
+        removed: vec![],
         name: String::new(),
         reasm: HsReasm::new(),
         sessions: vec![],
@@ -193,12 +237,15 @@ impl Node {
         }
         // An enrolled device, or any device while the pairing window is open.
         let (enrolled, open) = (self.enrolled, self.window.is_open(now));
+        let (others, removed) = (self.others.clone(), self.removed.clone());
+        // A removed device is a stranger again: the node answers none of its handshakes.
+        let paired = |k: &[u8; 32]| (enrolled == Some(*k) || others.contains(k)) && !removed.contains(&number(enrolled, k));
         // A device is known by its handle: the key itself (suite 1), or a hash of suite and key (suite 2).
         let read = if suites {
-            responder_read_msg1_suites(&self.keys, |id| enrolled.map_or(open, |e| e == id.handle()), self.reasm.message())
+            responder_read_msg1_suites(&self.keys, |id| enrolled.map_or(open, |_| paired(&id.handle())), self.reasm.message())
                 .map(|(pending, id)| (pending, (Suite::P256, id.key().to_vec())))
         } else {
-            responder_read_msg1_with(&self.keys, |pk| enrolled.map_or(open, |e| e == *pk), self.reasm.message()).map(|pending| {
+            responder_read_msg1_with(&self.keys, |pk| enrolled.map_or(open, |_| paired(pk)), self.reasm.message()).map(|pending| {
                 let key = pending.initiator_identity().to_vec();
                 (pending, (Suite::Ed25519, key))
             })
@@ -217,13 +264,14 @@ impl Node {
             }
             (self.enrolled, self.name) = (Some(proved), enroll.name.to_string());
         }
+        let proved = *pending.initiator_identity();
         let seed = 0x70 + self.sessions.len() as u8;
         let (msg2, session) = responder_write_msg2(pending, &ResponderRandomness::from_test_seeds([seed; 32], [seed + 1; 32]), b"").unwrap();
         let own = 0x00c0_ff00 + self.sessions.len() as u32;
         // Rekey is mandatory on HTP v2: an armed sender, a receiver that follows epochs.
         let mut tx = RecordTx::new(session.send.clone(), now, RekeyPolicy::DEFAULT);
         tx.arm();
-        self.sessions.push(Sess { own, device: index, tx, rx: session.recv.into_record_rx(), server: Server::new(), request: vec![0; STREAM_MAX], answer: vec![0; MSG_MAX + BULK], commands: 0, closed: false });
+        self.sessions.push(Sess { key: proved, own, device: index, tx, rx: session.recv.into_record_rx(), server: Server::new(), request: vec![0; STREAM_MAX], answer: vec![0; MSG_MAX + BULK], commands: 0, closed: false });
         let mut out = vec![];
         assert!(htp_hs::chunk(htp_hs::RESPONSE, index, Some(own), msg2.as_slice(), |d| {
             out.push(d.to_vec());
@@ -322,6 +370,7 @@ impl Node {
             out.push(d);
         };
         let mut reply = [0u8; ACK];
+        let mut gone: Vec<u64> = vec![];
         let Ok(t) = s.server.receive(now, &plain[..n], &mut s.request, &mut reply) else { return vec![] };
         if t.reply_len > 0 {
             send(s, &reply[..t.reply_len]);
@@ -330,13 +379,24 @@ impl Node {
             let (answer, data_out) = s.answer.split_at_mut(MSG_MAX);
             let (msg, data) = s.request[..total].split_at(message);
             s.commands += 1;
-            let r = self.core.handle(&mut self.fs, &Who(1, self.volume), now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed), msg, data, answer, data_out).expect("a direct engine never waits");
+            let paired: Vec<u64> = self.enrolled.iter().chain(&self.others).map(|k| number(self.enrolled, k)).filter(|n| !self.removed.contains(n)).collect();
+            let asked = core::cell::RefCell::new(vec![]);
+            let who = Asking { device: number(self.enrolled, &s.key), volume: self.volume, paired: &paired, removed: &asked };
+            let r = self.core.handle(&mut self.fs, &who, now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed), msg, data, answer, data_out).expect("a direct engine never waits");
             s.answer.copy_within(MSG_MAX..MSG_MAX + r.data, r.len);
             s.server.answer(r.len, r.len + r.data).unwrap();
+            gone = asked.into_inner();
         }
         let mut f = [0u8; FRAME_MAX];
         while let Ok(Some(n)) = s.server.poll(now, &s.answer, &mut f) {
             send(s, &f[..n]);
+        }
+        // The owner had a device removed: its key is forgotten and every session of it is over. (The real
+        // node also says `CLOSE` reason 1 in each; this one has a single peer to send to.)
+        let first = self.enrolled;
+        for g in gone {
+            self.removed.push(g);
+            self.sessions.iter_mut().filter(|s| number(first, &s.key) == g).for_each(|s| s.closed = true);
         }
         out
     }
