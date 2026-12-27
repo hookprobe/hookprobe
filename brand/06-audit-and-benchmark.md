@@ -149,10 +149,10 @@ stack, so a machine that has it shows it.
 
 | # | Decision | Default taken |
 |---|---|---|
-| 1 | Change the critical fill from `#FF6B6B` to `#D4003A` with white text, and high from `#FF6B00` to `#EE6E3F`. | New values in `tokens.json`; the product is unchanged until it adopts the tokens. |
+| 1 | Change the critical fill from `#FF6B6B` to Raspberry with white text; severity high takes the same fill (decisions 10 and 16 below). | New values in `tokens.json`; the product is unchanged until it adopts the tokens. |
 | 2 | Embed fonts in the device image, or stay on system stacks. | System stacks. |
-| 3 | Offer the light theme inside Mission Control, or keep it for documents and print. | Documents and print. |
-| 4 | Move Mission Control to the generated tokens. | Not started; `brand/dist/legacy-bridge.css` maps today's names. |
+| 3 | Offer the light theme inside Mission Control. | Not offered. Light is the default for documents, pages and print (decision 15 below); Mission Control stays dark and sets `data-theme="dark"` when it loads the tokens. |
+| 4 | Move Mission Control to the generated tokens. | Not started; `brand/dist/legacy-bridge.css` maps every name Mission Control reads today. `python3 tools/brand/lint.py --drift` lists a name it cannot serve. |
 | 5 | Keep the word AI-native in the descriptor line. | Kept, as the project guide states it. It sits close to the banned `AI-powered`. |
 | 6 | Accept the brand checks in gate g0. | Wired in this branch; it changes protected paths, so it needs your review. |
 | 7 | Delete the three stale concept pictures. | Not deleted. |

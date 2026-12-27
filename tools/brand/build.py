@@ -173,12 +173,18 @@ def gen_type_css(t: tk.Tokens) -> str:
     return "".join(out)
 
 
+RETIRED = "none"     # a legacy name with no successor: the bridge sets it to none, and its uses are to be deleted
+
+
 def gen_bridge_css(t: tk.Tokens) -> str:
-    decls = [(old, f"var({t.css_var(row['becomes'])})") for old, row in t.ext["legacy"].items()]
+    legacy = t.ext["legacy"]
+    decls = [(old, RETIRED if row["becomes"] == RETIRED else f"var({t.css_var(row['becomes'])})") for old, row in legacy.items()]
+    same = sum(row["change"] == "same" for row in legacy.values())
     return (f"/* {BANNER} */\n"
             "/* Migration bridge: the --hp-* names Mission Control uses today, expressed in the new tokens.\n"
             "   Load after tokens.css to move a stylesheet to the new values without renaming anything, then rename at leisure.\n"
-            "   Three rows change a rendered colour; see the bridge table in brand/03-visual-identity.md. */\n\n"
+            "   Light is the default theme: a page that stays dark sets data-theme=\"dark\" on its root element.\n"
+            f"   {same} of {len(legacy)} names keep their value; see the bridge table in brand/03-visual-identity.md. */\n\n"
             + block(":root,\n[data-theme]", decls))
 
 
@@ -197,7 +203,7 @@ def gen_palette_svg(t: tk.Tokens) -> str:
     canvas, quiet, plain = (t.opaque("dark", rel) for rel in ("surface.canvas", "text.secondary", "text.primary"))
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-labelledby="t">',
          f'<!-- {BANNER} -->',
-         '<title id="t">HookProbe colour ramps: ten hue families by contrast grade</title>',
+         '<title id="t">HookProbe colours: the greys by contrast grade, and the five brand colours</title>',
          f'<rect width="{w}" height="{h}" fill="{canvas}"/>',
          '<g font-family="JetBrains Mono, ui-monospace, Menlo, Consolas, monospace" font-size="10">']
     for i, g in enumerate(grades):
@@ -622,6 +628,9 @@ def r_bridge(t, ctx):
     rows = []
     for old, row in t.ext["legacy"].items():
         new = row["becomes"]
+        if new == RETIRED:
+            rows.append([f"`{old}`", f"`{row['today']}`", "nothing", "`none`", row["change"]])
+            continue
         v = t.resolve(new)
         if isinstance(v, dict) and "hex" in v:
             newval = v["hex"].upper() if float(v.get("alpha", 1)) >= 1 else tk.css_color(v)
