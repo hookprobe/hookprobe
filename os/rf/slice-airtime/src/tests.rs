@@ -36,9 +36,9 @@ fn feed(t: &mut Tally<8>, r: &Reading) -> Vec<Change> {
 }
 
 /// Numbers that look random and are the same on every machine.
-struct Lcg(u64);
+pub(crate) struct Lcg(pub(crate) u64);
 impl Lcg {
-    fn next(&mut self, below: u64) -> u64 {
+    pub(crate) fn next(&mut self, below: u64) -> u64 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (self.0 >> 33) % below
     }
@@ -458,6 +458,23 @@ fn a_span_becomes_a_reading_unless_its_ends_are_not_known() {
     // a share no window can have is the whole window and not more
     assert_eq!(Reading::of_span(9, &Span { duty_pct: Some(250), ..span }, 400_000).unwrap().on_air_pm, Some(1_000));
     assert_eq!(Reading::of_span(9, &Span { clipped: true, ..span }, 400_000), None);
+}
+
+#[test]
+fn a_band_aggregate_in_whole_kilohertz_is_a_reading_of_its_slice() {
+    for slice in slices() {
+        // the plan's slices are whole kilohertz, so a record in kilohertz loses nothing
+        let width_hz = slice.high_hz - slice.low_hz;
+        assert_eq!((slice.low_hz % 1_000, width_hz % 2_000), (0, 0));
+        let r = Reading::of_aggregate(3, 800_000, 400_000, ((slice.low_hz + width_hz / 2) / 1_000) as u32, (width_hz / 1_000) as u32, 125);
+        assert_eq!(r, Reading { boot: 3, start_us: 800_000, window_us: 400_000, centre_hz: slice.low_hz + width_hz / 2, width_hz: width_hz as u32, on_air_pm: Some(125) });
+        assert_eq!(slices().filter(|s| s.holds(r.centre_hz, r.width_hz)).collect::<Vec<_>>(), [slice]);
+        let mut t = tally(1);
+        feed(&mut t, &r);
+        assert_eq!(status(&t, &slice).on_air_us, 50_000);
+    }
+    // a width past what 32 bits of hertz hold is as wide as they hold, and in no slice
+    assert_eq!(Reading::of_aggregate(1, 0, 1, 868_650, u32::MAX, 0).width_hz, u32::MAX);
 }
 
 /// 64 bins of 12.5 kHz from 868.4 MHz, a spectrum every 400 µs, 1,000 to the window.

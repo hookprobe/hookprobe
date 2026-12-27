@@ -12,16 +12,17 @@
 //! share as the sum of one transmitter's time on air over an observation period, which
 //! is a continuous hour unless an annex says otherwise ([`PERIOD_US`]). A detector
 //! measures, window after window, the share of the window a span was on air
-//! ([`steady_detector::Span`]). A [`Tally`] adds those up for each slice over the last
-//! hour and sets the sum beside the limit.
+//! ([`steady_detector::Span`]), and a [`meter::Meter`] beside it counts the share of
+//! the window anything was on air in a slice, followed or not. A [`Tally`] adds those
+//! up for each slice over the last hour and sets the sum beside the limit.
 //!
 //! # The sum is never too high
 //!
 //! Every choice goes toward the smaller figure:
 //!
 //! - A window that was never reported counts as silence.
-//! - Two spans in one slice in one window count once, by the larger: they may have been
-//!   on air at the same moments.
+//! - Two readings of one slice in one window count once, by the larger: two spans may
+//!   have been on air at the same moments, and a span and its slice are the same time.
 //! - A window is counted only if it began after the one before it ended.
 //! - A share is cut to a whole microsecond, and the detector cut it to a whole per cent.
 //! - The hour is kept in [`PARTS`] parts of one minute. A window is counted in the part
@@ -50,6 +51,8 @@
 
 use band_plan::Band;
 use steady_detector::Span;
+
+pub mod meter;
 
 /// The observation period the plan measures a duty cycle over, microseconds: one
 /// continuous hour (ERC Recommendation 70-03, Appendix 5, read in the edition of
@@ -124,6 +127,13 @@ impl Reading {
         }
         let on_air_pm = span.duty_pct.map(|pct| pct.min(100) as u16 * 10);
         Some(Reading { boot, start_us: span.window_start_us, window_us, centre_hz: span.centre_hz, width_hz: span.width_hz, on_air_pm })
+    }
+
+    /// The reading a band aggregate from a sensor unit is: a band in whole kilohertz and
+    /// the share of the window it was occupied. A unit that runs a [`meter::Meter`]
+    /// sends a slice's share that way; the five slices of the plan are whole kilohertz.
+    pub const fn of_aggregate(boot: u32, start_us: u64, window_us: u32, centre_khz: u32, width_khz: u32, occupancy_pm: u16) -> Reading {
+        Reading { boot, start_us, window_us, centre_hz: centre_khz as u64 * 1_000, width_hz: width_khz.saturating_mul(1_000), on_air_pm: Some(occupancy_pm) }
     }
 }
 

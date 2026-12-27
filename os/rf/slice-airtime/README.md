@@ -6,7 +6,7 @@ plan allows one device there. See the workspace [README](../README.md) for scope
 verification status and boundaries.
 
 ```
-cargo test -p slice-airtime               # 14 tests
+cargo test -p slice-airtime               # 23 tests
 ```
 
 `no_std`, no heap, no floating point. It is the second half of backlog item U-2 (use
@@ -20,9 +20,19 @@ The plan's source defines that share as the sum of one transmitter's time on air
 observation period, a continuous hour unless an annex says otherwise, and the alarm annex
 does not. So one device may be on air for 3.6 s, 36 s or 360 s in an hour.
 
-[`steady-detector`](../steady-detector/) measures, window after window, the share of the
-window a span was on air. A `Tally` takes each such span as a `Reading`, adds the time up
-for the slice the span lies in over the last hour, and reports:
+Two things measure, window after window, a share of the window on air:
+
+- [`steady-detector`](../steady-detector/), for a span it follows from window to window;
+- **`meter::Meter`**, which runs beside the detector on the same spectra and counts, for
+  each slice, the frames in which any bin lying wholly in the slice is on air. It follows
+  nothing, so a transmitter that sends for a moment now and then is counted like any
+  other. It uses the detector's own test and figures: a level at or above the floor of
+  the window before plus the detector's threshold. Like the detector it gives no share
+  in the first window or in a window whose floor moved.
+
+A `Tally` takes each of these as a `Reading` (`Reading::of_span`, the meter's own, or
+`Reading::of_aggregate` for a band record that came from a sensor unit), adds the time up
+for the slice it lies in over the last hour, and reports:
 
 - **`Change::Above`** when the sum is more than `Config::factor` times one device's
   limit, with the sum, the limit and the stretch the time lies in;
@@ -37,8 +47,9 @@ every slice at any moment.
 Every choice goes toward the smaller figure:
 
 - A window that was never reported counts as silence.
-- Two spans in one slice in one window count once, by the larger of the two: they may
-  have been on air at the same moments.
+- Two readings of one slice in one window count once, by the larger of the two: two
+  spans may have been on air at the same moments, and a span and the slice it lies in
+  are the same time on air.
 - A window is counted only if it began after the one before it ended.
 - A share is cut to a whole microsecond, after the detector cut it to a whole per cent.
 - The hour is kept in 59 parts of one minute. A window is counted in the part it began
@@ -65,15 +76,24 @@ on air in the stretch it names, and that stretch never longer than the hour.
 
 ## Limits
 
-- **Short transmissions far apart are not counted at all.** The detector gives a share
-  only for a span it already followed from the window before. Something on air for
-  160 ms once every two seconds is new to it each time and has no share; a test shows
-  the sum stays at 0 for it. Such a transmitter would be eight times over a 1 % limit
-  and is not seen by this path. Only what stays on air, or comes back in every window,
-  is added up.
-- **"On air" is the detector's word.** It means a level over the detector's threshold in
-  the span, whatever put it there: a strong transmitter beside the slice, or the
-  receiver's own spur. The thresholds were chosen by hand on made-up spectra.
+- **Spans alone miss short transmissions far apart; the meter is there for them.** The
+  detector gives a share only for a span it already followed from the window before.
+  Something on air for 160 ms once every two seconds is new to it each time and has no
+  share: a test shows the sum stays at 0 when only spans are fed, and comes to the limit
+  in the right window when the meter's readings are fed too.
+- **The meter watches whole bins.** Bins that reach over a slice's edge are left out,
+  so a slice the bins do not line up with is watched in part and a slice narrower than
+  a bin not at all; `Meter::metered` says which part. It counts the slice, not a
+  device, and something strong beside a slice that spills into its bins is counted as
+  on air in it.
+- **Under the threshold is not on air.** A test holds a carrier 10 dB over the noise in
+  a slice, under the detector's 13 dB, and the share is 0.
+- **"On air" is the detector's word.** It means a level over the detector's threshold,
+  whatever put it there: a strong transmitter beside the slice, or the receiver's own
+  spur. The thresholds were chosen by hand on made-up spectra.
+- **No unit sends a slice's share yet.** `Reading::of_aggregate` reads the band record
+  the sensor link already has; the firmware that would run a meter and send it is not
+  written.
 - **One clock.** The times are a unit's monotonic clock in one boot. A restart begins
   the count again, and what was said is withdrawn.
 - **The 433 MHz band and the general 863 to 870 MHz slices** have no limit in the data:
