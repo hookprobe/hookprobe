@@ -22,6 +22,7 @@ ROTATE_S=${ROTATE_S:-60}          # close a ring file at least every minute (ext
 DATA_SNAP=${DATA_SNAP:-128}       # radiotap + 802.11 header; no payload
 EVENTS_KEEP_DAYS=${EVENTS_KEEP_DAYS:-7}
 EVENTS_MAX_MB=${EVENTS_MAX_MB:-500}
+PCAP_KEEP_DAYS=${PCAP_KEEP_DAYS:-$EVENTS_KEEP_DAYS}  # captures of earlier rings older than this are removed
 STALL_S=${STALL_S:-60}
 TICK=${TICK:-10}
 LOCK=/run/lock/hp-dongle.owner
@@ -81,14 +82,30 @@ start_capture() {
 }
 
 extract_closed() {
+  # A capture is converted once. The mark of that is a file in run/extracted, not the .jsonl itself: the size
+  # limit below removes old .jsonl files, and without the mark each of them was converted again on the next
+  # pass, for ever (2026-12-27: one core busy, every result rewritten, so the age limit never applied).
+  mkdir -p "$DATA_DIR/run/extracted"
+  # captures left by earlier rings (each start of dumpcap begins a new ring) past the age limit: removed, with
+  # their mark; never the file a running dumpcap writes (its time is fresh)
+  for ring in mgmt data; do
+    find "$DATA_DIR/pcap/$ring" -name '*.pcapng' -mtime +"$PCAP_KEEP_DAYS" -delete 2>/dev/null
+  done
+  for m in "$DATA_DIR/run/extracted"/*; do
+    [ -e "$m" ] || continue
+    b=$(basename "$m"); [ -e "$DATA_DIR/pcap/mgmt/$b.pcapng" ] || [ -e "$DATA_DIR/pcap/data/$b.pcapng" ] || rm -f "$m"
+  done
   # every ring file except the newest (still being written) gets extracted once
   for ring in mgmt data; do
     mapfile -t files < <(ls -1t "$DATA_DIR/pcap/$ring"/*.pcapng 2>/dev/null)
     for f in "${files[@]:1}"; do
-      out="$DATA_DIR/events/$(basename "${f%.pcapng}").jsonl"
-      [ -e "$out" ] && continue
+      b=$(basename "${f%.pcapng}"); out="$DATA_DIR/events/$b.jsonl"
+      [ -e "$DATA_DIR/run/extracted/$b" ] && continue
+      # a result from before the marks existed counts as done
+      [ -e "$out" ] && { : > "$DATA_DIR/run/extracted/$b"; continue; }
       nice -n 10 python3 "$HERE/wsensor_extract.py" --pcap "$f" --out "$out" --sensor "$SENSOR" \
         --salt-file "$DATA_DIR/ssid.salt" >/dev/null 2>>"$DATA_DIR/run/extract.err" || true
+      : > "$DATA_DIR/run/extracted/$b"
     done
   done
   # retention: age, then size cap
@@ -96,7 +113,6 @@ extract_closed() {
   while [ "$(du -sm "$DATA_DIR/events" | cut -f1)" -gt "$EVENTS_MAX_MB" ]; do
     oldest=$(ls -1tr "$DATA_DIR/events"/*.jsonl 2>/dev/null | head -1); [ -n "$oldest" ] || break; rm -f "$oldest"
   done
-  # drop events for ring files dumpcap already recycled? no — events outlive pcaps by design
 }
 
 write_health() {
