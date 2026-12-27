@@ -839,6 +839,37 @@ fn a_checkpoint_once_read_is_not_forgotten_when_the_node_serves_older_ones() {
     // The third device read no checkpoint before, and is told nothing.
     assert_eq!(node.run(|s| check(s, &cfg(&c.0), false)).unwrap().behind, None);
 
+    // Until the second device hands it what it holds, by a way the node has no part in. Nothing the node
+    // serves changed, the third device is told all the same, and it is not told that the node withholds
+    // anything: the node never served it that checkpoint.
+    let carried = hsp_sync::members::carry(&cfg(&b.0)).unwrap();
+    assert_eq!(carried.members, 2, "the first device's far-ahead one and its own, signed now");
+    let took = hsp_sync::members::take_carried(&cfg(&c.0), &carried.text).unwrap();
+    assert_eq!((took.taken, took.known, took.refused, took.signed), (2, 0, 0, ahead));
+    assert!(took.seen < ahead);
+    let told = node.run(|s| check(s, &cfg(&c.0), false)).unwrap();
+    assert_eq!((told.behind.map(|b| b.0), told.withheld, told.open()), (Some(ahead), 0, 1));
+    // Taken twice it tells nothing new; a line changed in one digit, a line of another kind, and a
+    // checkpoint signed by a key that is no member are refused and change nothing.
+    let again = hsp_sync::members::take_carried(&cfg(&c.0), &carried.text).unwrap();
+    assert_eq!((again.taken, again.known, again.refused), (0, 2, 0));
+    let stranger = Dir::new("m-stranger");
+    request(&stranger.0, &mut entropy()).unwrap();
+    let forged = checkpoint::sign(&roster_in(&b), &device_of(&stranger), 1, ahead + 5);
+    let hex: String = forged.iter().map(|x| format!("{x:02x}")).collect();
+    let line = carried.text.lines().next().unwrap();
+    let flipped = format!("{}{}", &line[..line.len() - 1], if line.ends_with('0') { '1' } else { '0' });
+    let kept = std::fs::read(c.0.join("carried")).unwrap();
+    for bad in [format!("HPSC1-{hex}"), flipped, "hello".to_string(), "HPSC1-00".to_string()] {
+        assert!(hsp_sync::members::take_carried(&cfg(&c.0), &bad).is_err(), "{bad}");
+    }
+    assert_eq!(std::fs::read(c.0.join("carried")).unwrap(), kept);
+    // A device that was never enrolled has no roster to check them against.
+    assert!(hsp_sync::members::take_carried(&cfg(&stranger.0), &carried.text).is_err());
+    assert!(hsp_sync::members::carry(&cfg(&stranger.0)).is_err());
+    std::fs::remove_file(c.0.join("carried")).unwrap();
+    assert_eq!(node.run(|s| check(s, &cfg(&c.0), false)).unwrap().behind, None);
+
     // The second device repairs: its copy goes back to the node, and the third is told as well.
     node.run(|s| repair(s, &cfg(&b.0), &mut entropy())).unwrap();
     let told = node.run(|s| check(s, &cfg(&b.0), false)).unwrap();
