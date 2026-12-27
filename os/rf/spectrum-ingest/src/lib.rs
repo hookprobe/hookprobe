@@ -747,6 +747,68 @@ mod tests {
         }
     }
 
+    /// Six windows of a scene, with the sorter taking trains on one frequency out
+    /// first or sorting by timing alone: for each window, each hopper reported as
+    /// (bursts, interval, lowest and highest burst in units of 100 kHz).
+    fn hoppers_found(level: impl Fn(u64, usize) -> i16, trains_first: bool) -> Vec<Vec<(u16, u32, u64, u64)>> {
+        let mut c = cfg_aligned();
+        if !trains_first {
+            c.sorter.same_freq_hz = 0;
+        }
+        let mut ing = Ingest::<128, 256>::new(c).unwrap();
+        let events = feed(&mut ing, 0, 24_100, level);
+        let mut windows = vec![Vec::new(); 6];
+        for d in detections(&events) {
+            assert_eq!(d.evidence.source, Source::UnknownHopper);
+            windows[d.window.seq as usize].push((d.group.bursts, d.group.interval_us, d.group.low_hz / 100_000, d.group.high_hz / 100_000));
+        }
+        windows
+    }
+
+    #[test]
+    fn an_emitter_that_keeps_a_period_does_not_cost_the_hopper_beside_it_its_detection() {
+        // The hopper of these tests, 4 ms between packets on 868.2 to 873.7 MHz, and a
+        // 2 MHz emitter that switches on and off, on for `on` frames of every `of`.
+        let emitter = |f: u64, i: usize, bins: core::ops::Range<usize>, on: u64, of: u64| f >= 100 && bins.contains(&i) && f % of < on;
+        let lit = |on: bool, f: u64, i: usize| if on { FLOOR + 200 } else { hopper(f, i) };
+        // the hopper alone, as every scene should report it: one group a window, its own
+        let alone = hoppers_found(hopper, true);
+        assert_eq!(alone[1..], vec![vec![(50, 4_000, 8_682, 8_737)]; 5]);
+        assert_eq!(alone[0], [(48, 4_000, 8_682, 8_737)]);
+
+        // 1.5 ms of every 2.5 ms, above the hopper: every 20 ms the two start together
+        let above = |f: u64, i: usize| lit(emitter(f, i, 80..100, 30, 50), f, i);
+        assert_eq!(hoppers_found(above, true), alone);
+        let by_timing = hoppers_found(above, false);
+        assert!(by_timing.iter().all(|w| w.len() == 2 && w[0].1 == 2_500 && w[0].3 == 8_769), "the emitter as a hopper, with the hopper's bursts in it: {by_timing:?}");
+
+        // 6 ms of every 10 ms: by timing alone one lattice of 2 ms held most of both
+        let slower = |f: u64, i: usize| lit(emitter(f, i, 80..100, 120, 200), f, i);
+        assert_eq!(hoppers_found(slower, true), alone);
+        assert_eq!(hoppers_found(slower, false)[1..], vec![vec![(58, 2_000, 8_682, 8_769)]; 5]);
+
+        // 0.8 ms of every 8 ms, in step with every second packet of the hopper: told
+        // apart by the hopper's packet beside each of the emitter's bursts
+        let in_step = |f: u64, i: usize| lit(emitter(f, i, 80..100, 16, 160), f, i);
+        assert_eq!(hoppers_found(in_step, true), alone);
+        assert_eq!(hoppers_found(in_step, false)[1..], vec![vec![(50, 4_000, 8_682, 8_769), (25, 8_000, 8_682, 8_737)]; 5]);
+
+        // the first scene with the emitter below the hopper, where its burst comes first
+        // in the list when the two start together (the hopper moved up 3.8 MHz)
+        let below = |f: u64, i: usize| if emitter(f, i, 5..25, 30, 50) { FLOOR + 200 } else { hopper(f, i.wrapping_sub(38)) };
+        let moved: Vec<Vec<(u16, u32, u64, u64)>> = alone.iter().map(|w| w.iter().map(|&(n, t, lo, hi)| (n, t, lo + 38, hi + 38)).collect()).collect();
+        assert_eq!(hoppers_found(below, true), moved);
+        assert!(hoppers_found(below, false).iter().all(|w| w.len() == 2));
+
+        // What is not told apart: 0.8 ms of every 4 ms, exactly between the hopper's
+        // packets. The two together are every slot of a lattice of 2 ms, as one emitter
+        // that came back to the same channel with every second packet would be.
+        let between = |f: u64, i: usize| if emitter(f + 40, i, 5..25, 16, 80) { FLOOR + 200 } else { hopper(f, i.wrapping_sub(38)) };
+        for trains_first in [true, false] {
+            assert_eq!(hoppers_found(between, trains_first)[1..], vec![vec![(100, 2_000, 8_694, 8_775)]; 5]);
+        }
+    }
+
     #[test]
     fn the_steady_path_can_be_left_out() {
         let mut ing = Ingest::<128, 256>::new(Config { steady: None, ..cfg() }).unwrap();

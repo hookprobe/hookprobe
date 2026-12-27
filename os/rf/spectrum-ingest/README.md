@@ -122,6 +122,24 @@ transmission is measured as one wide burst centred elsewhere. With those set asi
 rule fires in every window that runs its length. What is left at 60 % is the list of 256
 filling before a window is over.
 
+**An emitter that keeps a period, beside a hopper**: 2 MHz wide, on one frequency, 20 dB
+above the floor like the hopper (a 1 ms packet every 4 ms on twelve channels of no known
+plan). For the path that looks for hoppers such an emitter is a train of bursts too. What
+that path reported in each of five windows, with the sorter taking a train on one
+frequency out first (how it is) and sorting by timing alone (how it was):
+
+| The emitter | Trains on one frequency first | By timing alone |
+|---|---|---|
+| On 1.5 ms of every 2.5 ms, above the hopper or below it | The hopper, 50 bursts at 4 ms, in its own band | Two hoppers, at 2.5 ms and at 4 ms, each holding bursts of both |
+| On 6 ms of every 10 ms | The same | One hopper at 2 ms, 58 bursts, across both |
+| On 0.8 ms of every 8 ms, in step with every second packet of the hopper | The same | Two hoppers, at 4 ms with the emitter's bursts in it and at 8 ms |
+| On 0.8 ms of every 4 ms, exactly between the hopper's packets | One hopper at 2 ms, 100 bursts, across both | The same |
+
+In the first three the emitter itself is no longer reported by this path: it does not
+hop. The last is not told apart: the two together fill every slot of a lattice of 2 ms,
+as one emitter that came back to the same channel with every second packet would. The
+periodic-emitter rule is a separate path and fires or not on its own conditions.
+
 **Limits.** Tested on synthetic spectra and synthetic samples only. A reception event lags
 a sudden change by a window or more. `finish` does not report the steady path's window in
 progress. A burst within the extractor's merge margin of a steady emitter, or under it, is

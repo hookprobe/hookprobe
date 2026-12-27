@@ -505,11 +505,16 @@ fn link(seq: u32) -> sensor_detect::Detection {
 /// Where a firing of the path lies in common time, for the stage after it. `None` if
 /// the unit's clock was not set: such a firing cannot be placed.
 fn placed(receiver: u8, s: &sensor_detect::StaysOnAir) -> Option<rf_correlate::SteadyPlaced> {
+    placed_at(receiver, s.boot, &s.stamp, &s.first_seen, &s.whole_since)
+}
+
+/// The same for a firing of either rule, from its three times.
+fn placed_at(receiver: u8, boot: u32, at: &sensor_detect::Stamp, first_seen: &sensor_detect::Stamp, whole_since: &sensor_detect::Stamp) -> Option<rf_correlate::SteadyPlaced> {
     let bounded = |stamp: &sensor_detect::Stamp| stamp.wall_us.filter(|_| stamp.uncertainty_us != sensor_detect::UNBOUNDED).map(|wall| (wall, stamp.uncertainty_us));
-    let ((first_seen_us, first_bound_us), (at_us, bound_us)) = (bounded(&s.first_seen)?, bounded(&s.stamp)?);
+    let ((first_seen_us, first_bound_us), (at_us, bound_us)) = (bounded(first_seen)?, bounded(at)?);
     // whole since the latest moment that statement can mean
-    let whole_since_us = s.whole_since.interval().map(|i| i.latest_us);
-    Some(rf_correlate::SteadyPlaced { receiver, clock_run: s.boot, first_seen_us, first_bound_us, at_us, bound_us, whole_since_us })
+    let whole_since_us = whole_since.interval().map(|i| i.latest_us);
+    Some(rf_correlate::SteadyPlaced { receiver, clock_run: boot, first_seen_us, first_bound_us, at_us, bound_us, whole_since_us })
 }
 
 /// The node hears a link from 2.0 s on with its own receiver. A sensor unit, receiver 1,
@@ -526,9 +531,15 @@ fn beside_a_link(o: &Outcome, stated: impl Fn(rf_correlate::SteadyPlaced) -> rf_
             c.detection_placed(&link(seq), Placed { receiver: 0, at_us: EPOCH + start, bound_us: 0 }, |h| got.push(h));
         }
         for e in &o.events {
-            let Event::Steady(s) = e else { continue };
-            if s.boot == 1 && s.stamp.mono_us == start {
-                c.steady_placed(&s.detection, stated(placed(1, s).expect("a unit whose clock is set")), |h| got.push(h));
+            match e {
+                Event::Steady(s) if s.boot == 1 && s.stamp.mono_us == start => {
+                    c.steady_placed(&s.detection, stated(placed(1, s).expect("a unit whose clock is set")), |h| got.push(h));
+                }
+                Event::Periodic(p) if p.boot == 1 && p.stamp.mono_us == start => {
+                    let at = placed_at(1, p.boot, &p.stamp, &p.first_seen, &p.whole_since).expect("a unit whose clock is set");
+                    c.periodic_placed(&p.detection, stated(at), |h| got.push(h));
+                }
+                _ => {}
             }
         }
     }
@@ -608,6 +619,56 @@ fn a_unit_that_restarts_has_not_seen_what_is_on_air_come_on_air() {
         assert!(p.first_seen_us < p.whole_since_us.unwrap());
         assert_eq!(p.clock_run, 2);
     }
+}
+
+/// The windows the node fired the periodic rule on, each with the window the span was
+/// first seen in and the moment what is known is whole since, on the unit's clock.
+fn keeps(o: &Outcome) -> Vec<(u64, u64, u64)> {
+    o.events.iter().filter_map(|e| if let Event::Periodic(p) = e { Some((p.stamp.mono_us / WINDOW_US, p.first_seen.mono_us / WINDOW_US, p.whole_since.mono_us)) } else { None }).collect()
+}
+
+fn periodic_pairings(got: &[rf_correlate::Hypothesis]) -> Vec<(u8, u64)> {
+    got.iter().filter(|h| h.candidate == rf_correlate::Candidate::ControlLinkWithPeriodicEmitter).map(|h| (h.confidence_pct, h.at_us - EPOCH)).collect()
+}
+
+#[test]
+fn a_span_that_keeps_a_period_reaches_the_stage_after_this_one_on_the_same_conditions() {
+    // Something that keeps a period comes on air at 2.0 s, with the link.
+    let from_2s = |window: u64| if window >= 5 { vec![KEEPS_A_PERIOD] } else { Vec::new() };
+    let scene = Scene { windows: 20, emitters: &from_2s, ..Scene::usual() };
+    let o = play(&scene);
+    // as for a carrier, the rule fires on the fourth window, and the firing says the
+    // window the span was first seen in and since when what is known is whole
+    assert_eq!(keeps(&o), (8..20).map(|w| (w, 5, 1_000)).collect::<Vec<_>>());
+    let got = beside_a_link(&o, |p| p);
+    assert_eq!((periodic_pairings(&got), pairings(&got)), (vec![(16, 4_400_000)], vec![]));
+    let h = got.iter().find(|h| h.periodic.is_some()).unwrap();
+    let p = h.periodic.unwrap();
+    assert_eq!((p.receiver, p.first_seen_us - EPOCH, p.first_bound_us, p.last_seen_us - EPOCH, p.last_bound_us, p.sightings), (1, 2_000_000, 4_000 + 121 + 64, 4_400_000, 4_000 + 64, 4));
+    assert_eq!((p.source, h.emitter.receiver, h.receivers, h.steady), (rf_evidence::Source::PeriodicEmitter, 0, 1, None));
+    assert!(!h.may_open_alert() && !h.establishes_identity());
+
+    // On air before the unit started: followed, fired on, never paired.
+    let always = |_: u64| vec![KEEPS_A_PERIOD];
+    let o = play(&Scene { emitters: &always, ..scene });
+    assert_eq!(keeps(&o)[0], (3, 0, 1_000));
+    assert_eq!(periodic_pairings(&beside_a_link(&o, |p| p)), []);
+
+    // On air all along, and its record of the window at 2.4 s is lost: the node counts
+    // from one again at 2.8 s, and says what is known is whole only since then.
+    let lost = |window: u64, _: u64| window == 6;
+    let o = play(&Scene { emitters: &always, lost: &lost, ..scene });
+    assert_eq!(keeps(&o).iter().find(|s| s.0 > 6), Some(&(9, 7, 7 * WINDOW_US)));
+    assert_eq!(periodic_pairings(&beside_a_link(&o, |p| p)), []);
+    // (and that statement is all that stands between this and a pairing)
+    let whole_all_along = |p: rf_correlate::SteadyPlaced| rf_correlate::SteadyPlaced { whole_since_us: Some(EPOCH), ..p };
+    assert_eq!(periodic_pairings(&beside_a_link(&o, whole_all_along)), [(16, 5_200_000)]);
+
+    // A carrier and something that keeps a period both come on air at 2.0 s: two
+    // candidates for one place, and each pairing is made with half its confidence.
+    let both = |window: u64| if window >= 5 { vec![CARRIER, KEEPS_A_PERIOD] } else { Vec::new() };
+    let got = beside_a_link(&play(&Scene { emitters: &both, ..scene }), |p| p);
+    assert_eq!((pairings(&got), periodic_pairings(&got)), (vec![(10, 4_400_000)], vec![(8, 4_400_000)]));
 }
 
 // ---- several sensors

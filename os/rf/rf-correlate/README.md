@@ -14,6 +14,7 @@ with it the alternatives it could not rule out and what it rests on.
 | `BroadcastWithControlLink` | A location broadcast and an ExpressLRS control link that overlap in time belong to one flight |
 | `ControlLinkWithoutBroadcast` | An ExpressLRS control link has been on air for some time and no location broadcast was received |
 | `ControlLinkWithSteadyEmitter` | An ExpressLRS control link and a steady emitter that was seen to come on air have been on air together for some time, and are two links of one system |
+| `ControlLinkWithPeriodicEmitter` | The same, for an emitter that switches on and off at a fixed period |
 
 **What a hypothesis is not.** It is never grounds for an alert: in the evidence graph it is
 `Inferred`, and an `Inferred` record opens no incident and feeds no enforcement decision
@@ -28,16 +29,46 @@ every transmitter that never pauses, and two transmitters on air together are, m
 time, unrelated. Two things keep the fourth hypothesis from pairing a link with the band's
 permanent background: the steady emitter must have been seen to come on air (one that was
 there when watching began never qualifies), and the two must overlap for two seconds. Its
-ceiling is the lowest of the four (20), it is halved when the two did not come on air
+ceiling is low (20), it is halved when the two did not come on air
 within three seconds of each other, and halved again when there is more than one
 candidate. Nothing is read from either signal: the pairing rests on times alone.
+
+**Nor is an emitter that keeps a period.** The periodic rule matches every transmitter
+with a fixed frame timing, and there are more of those than of transmitters that never
+pause. The fifth hypothesis pairs one with a link on the same two conditions, halved in
+the same two cases, under the lowest ceiling of the five (16). No frame timing is
+compared with anything: the period only tells one such emitter from another where two
+receivers measured it. A steady emitter and a periodic one that both came on air beside a
+link are two candidates for one place, so each pairing is made at half its confidence
+(method version 5; before it, a periodic firing was not taken, and a steady emitter was
+counted only against other steady ones).
+
+| Beside a link heard from 2.0 s | Proposed |
+|---|---|
+| A periodic emitter first measured at 2.4 s | With the link at 4.4 s, confidence 16 |
+| The same, first measured at 8.0 s | At 10.0 s, confidence 8 |
+| The same, there when watching began or within a second of it | Never |
+| A steady and a periodic emitter, both first measured at 2.4 s | Both, at 10 and at 8 |
+| One periodic emitter measured by two receivers, periods within 50 µs | Both receivers' pairings at 16: counted once |
+| The same with periods 51 µs apart, or on stretches of the band that do not meet | At 8 each: two candidates |
+
+In one receiver's spectra a fast periodic emitter is also a train of bursts for the path
+that looks for hoppers. In the synthetic scene tried (on for 1.5 ms of every 2.5 ms,
+beside a link of 250 packets a second) the link keeps its rule and the pair is proposed,
+at 4.4 s with confidence 16, as with an emitter on for 20 ms of every 40 ms. That rests
+on [`burst-sorter`](../burst-sorter/) taking a train on one frequency out before it sorts
+a band by timing: sorted by timing alone the link was reported as a hopper of unknown
+protocol, which is never a control link here, and nothing was paired. Both are tests
+(`tests/pipeline.rs`). The sorter's own limits still apply: an emitter of the link's own
+interval whose bursts fall exactly between the link's packets is not told from one of the
+link's channels.
 
 The correlator learns when the node's own watching began from the first thing receiver 0
 is told and from `tick`, so tick it from the start, not only once something is on air.
 What another receiver heard says nothing of when the node began to read spectra (method
 version 4; before it, a sensor unit's earlier firing could make a span that was there when
-the node began look as if it had come on air). A steady emitter that stops and returns is a
-new activity. A steady emitter alone forms no hypothesis here: its detector already
+the node began look as if it had come on air). A steady or periodic emitter that stops and
+returns is a new activity. Alone, neither forms a hypothesis here: its detector already
 follows it.
 
 **More than one receiver, more than one clock.** Every time told to one correlator is on
@@ -72,6 +103,10 @@ receiver 0, known exactly).
   else. One steady emitter heard by two receivers gives two pairings, each on its own
   receiver's times, and is counted once where a pairing asks how many there are; two
   spans one receiver tells apart are two.
+- A periodic emitter another receiver measured comes in with `periodic_placed`, on the
+  same statement and the same conditions. Two receivers measured one periodic emitter
+  only if their periods agree within the tolerance for packet intervals (50 µs); the
+  period held for a span is the one last measured.
 
 **Limits.** A bound is the caller's statement: a clock further off than its bound gives a
 wrong pairing and nothing here can tell. `receivers` is the count when the hypothesis was
@@ -87,5 +122,8 @@ A steady emitter's first sighting is good to one window of its detector, and one
 seen within a second of the start of watching is treated as having been there before. A
 control transmitter is often switched on well before the aircraft it controls, so links of
 one system need not come on air together; the lower confidence for that case is a guess
-like the others. A periodic emitter is not taken in: only a steady one is paired with a link. Tested on
-synthetic detections and synthetic spectra only.
+like the others. A period is good to one frame of the receiver that measured it, so two
+receivers with frames longer than the tolerance can measure one emitter and count it
+twice; the error is towards less confidence. Which of several emitters beside a link
+belongs to it, if any, is not decided here: each is proposed, and says by its confidence
+that there were others. Tested on synthetic detections and synthetic spectra only.

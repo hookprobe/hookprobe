@@ -307,7 +307,7 @@ mod tests {
             plan: None,
         };
         let detection = PeriodicDetection { found, evidence: rf_evidence::from_periodic(&found, provenance(&stamp)) };
-        Event::Periodic(KeepsAPeriod { boot: 1, detection, stamp })
+        Event::Periodic(KeepsAPeriod { boot: 1, detection, stamp, first_seen: stamp, whole_since: stamp })
     }
 
     /// Two sensors on the 5.8 GHz band. Sensor 1 has been there since the start and
