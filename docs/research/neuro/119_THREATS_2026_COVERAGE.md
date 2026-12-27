@@ -124,6 +124,17 @@ Order by use for the owner and by effort. All are "see and tell", none blocks un
 For the owner today: use WPA3, not the mixed mode, where all devices allow it (`security=wpa3` exists). Update every OpenSSH on
 Alpine, OpenWrt or Buildroot to a fixed package.
 
+### 5.1 A fixed test for the four points under way (2026-12-27)
+
+HomePods reports that the operator approved four event-only points in their session: rule 127 for the device's own addresses, rule 117 with ports 23, 2323 and 5555, rule 118 for IPv6, and a new rule 151
+for public names answered with inside addresses (rows 1, 2, 4 and 8). They are written there and not on main yet.
+
+`tools/neuro-research/lab/gap_cases.py` holds 19 made-up cases, 11 attacks and 8 harmless look-alikes, with the expected answer of each fixed before the new code was seen. Replayed through the kernel's own code in
+QEMU **without** the four points: **0 of 11 attacks seen, 8 of 8 look-alikes quiet.** With ports that rule 117 watched before (22, 445, 3389) in place of the new ones, it fires at 6 inside devices and not at
+5, so the cases for it are sound. The other three rules' cases are proven only by a kernel that has them.
+
+"Quiet" speaks for the rule under test: 20 tries of one port at an even pace raise rule 116, as before.
+
 ## 6. What we should say openly
 
 heqk cannot see an account that is linked by a QR code, a password typed into a false page on a new name, an add-on that
