@@ -17,12 +17,26 @@ reads the same frames.
 
 | Event | What it states |
 |---|---|
-| `Window` | What was measured in one window of time: mean level, noise floor, bursts found, bursts lost |
+| `Window` | What was measured in one window of time: mean level, noise floor, bursts found, bursts lost, bursts set aside for their width |
 | `Detection` | A rule fired on that window's bursts: the rule, its confidence, and the window it fired on |
 | `Span` | A stretch of the band was occupied over one of the steady path's windows, steady or not: centre, width, level, share of time on air |
 | `Steady` | The rule for a span that never pauses fired; the record names no protocol |
 | `Periodic` | The rule for a span that switches on and off at a fixed period fired; the record carries the period and names no protocol |
 | `ReceptionDegraded` / `ReceptionRestored` | The band's noise floor left, or returned to, the range it was calibrated for |
+
+**A burst far wider than its group's others is not shown to the rules.** The sorter and
+the rules take a burst as a time and a frequency. A packet that overlaps a wide
+transmission is measured as one wide burst, centred wherever the two together are, and
+stands in a group as a packet on a frequency the link never used. So the pipeline keeps
+each burst's measured width beside it, and once the sorter has made its groups, a burst
+more than `width_outlier` times as wide as the middle one of its group is set aside before
+the group goes to the rules. The factor is 4 by default, chosen by hand, and 0 turns the
+step off. The measure is the group's own, so a link of wide packets keeps them; at least
+half of a group is always shown; a burst of no known width is never set aside. A
+detection's `group` is the sorter's account and still counts the bursts set aside. The
+sorter and the list see every burst, so a wide emitter can still take a place on a lattice
+or fill the list. `classify_window_wide` is the step with widths, and `classify_window`
+the same for bursts of no known width.
 
 It raises no alert and writes no record; those belong to the kernel's rule path. It does
 not follow a hopping emitter from one window to the next: one that stays on air fires once
@@ -89,24 +103,24 @@ groups a window, each rule firing with its own interval, at 20 and 20 dB, 20 and
 five windows as an unknown hopper.
 
 **A wide emitter that comes and goes**: 20 MHz in the middle of the band, 6 dB above a
-link at 20 dB, on air in transmissions of 0.2 to 2.2 ms.
+link at 20 dB, on air in transmissions of 0.2 to 2.2 ms. Windows of five the ExpressLRS
+rule fired in, with no burst set aside (how it was) and with the default factor of 4:
 
-| On air | Windows of five the ExpressLRS rule fired in | Unknown-hopper firings |
-|---|---|---|
-| 10 % | 5 | 0 |
-| 20 % | 4 | 1 |
-| 30 % | 1 | 4 |
-| 40 % | 0 | 5 |
-| 60 % | 0 | the list fills; one window of five runs its length |
+| On air | No burst set aside | Wide bursts set aside | Bursts set aside |
+|---|---|---|---|
+| 10 % | 5 | 5 | 13 |
+| 20 % | 4, and 1 as an unknown hopper | 5 | 36 |
+| 30 % | 1, and 4 as an unknown hopper | 5 | 43 |
+| 40 % | 0, and 5 as an unknown hopper | 5 | 51 |
+| 60 % | the list fills; one window of five runs its length, as an unknown hopper | the list fills; the one window fires | 22 |
 
-Alone it fires nothing: it does not hop. Beside the link it does not hide the link, which
-is still found in every window as a hopper at 4 ms, but it takes the ExpressLRS rule away
-from one transmission in five upward. The cause is measured, not guessed: the rule asks
-that nine in ten of a group's bursts lie within 100 kHz of a channel of the plan, and a
-packet that overlaps a wide transmission is measured as one wide burst centred elsewhere.
-With every frequency counted as on the plan, the rule fires in all five windows at 30 %.
-A burst reaches the sorter and the rules as a time and a frequency, without its width, so
-nothing downstream can set such a burst aside. That is not changed here.
+Alone the wide emitter fires nothing: it does not hop. Beside the link it never hid the
+link, which was found in every window as a hopper at 4 ms, but it took the ExpressLRS rule
+away from one transmission in five upward: the rule asks that nine in ten of a group's
+bursts lie within 100 kHz of a channel of the plan, and a packet that overlaps a wide
+transmission is measured as one wide burst centred elsewhere. With those set aside the
+rule fires in every window that runs its length. What is left at 60 % is the list of 256
+filling before a window is over.
 
 **Limits.** Tested on synthetic spectra and synthetic samples only. A reception event lags
 a sudden change by a window or more. `finish` does not report the steady path's window in
