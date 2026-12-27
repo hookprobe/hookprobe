@@ -189,7 +189,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   against two, so the reason is not shown. Still not measured: a mobile link, a first run after a format. A node that stalls for a second at a time is sent about three times the
   bytes (HSP specification 3a, "A slow node"); not seen on the CM5.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
-- Enrolment, device revocation, isolation between namespaces under real capabilities.
+- Enrolment, device revocation, isolation between namespaces under real capabilities. (Revocation, as it stands 2026-12-27: the protocol command `REMOVE_DEVICE`, the link from a roster member to the node's number for it, the node's check of that link and the shell's `revoke` that asks the node first are built and tested in loopback, `docs/storage/revoked-device-access.md`. Not there: the kernel's service passing the request on, and a paired device with the owner's right; both HomePods' and the operator's. `hsp-sync members` shows beforehand which devices the node can be asked to remove.)
 - Physical power-loss qualification, which is a release gate of its own.
 - The command core's stack on the kernel's own builds: the host builds are measured (aarch64 20 KiB, x86-64
   40 KiB, 2026-12-24, `hsp-core/tests/core.rs`, bounded at 32 and 48 in every CI run); what the storage

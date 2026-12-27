@@ -625,6 +625,10 @@ pub struct Listed {
     pub this_device: bool,
     /// The newest root generation it signed that it saw, if it stored anything since it was enrolled.
     pub saw: Option<u64>,
+    /// The number the node knows it by, as far as this device has read: what a `revoke` here would ask the
+    /// node to remove. `None`: no link read for it, or one that cannot be used (a number two members name),
+    /// and for the recovery key, which is no device. A `revoke` would then send the owner to Mission Control.
+    pub at_node: Option<u64>,
 }
 
 /// The members now.
@@ -638,9 +642,17 @@ pub fn list(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Vec<Listed>, 
     let roster = current(shell, cfg, &mut client, &index)?;
     let (all, _) = marks(shell, cfg, &mut client, &index, &roster)?;
     let marks: Vec<_> = all.chunks(CHECKPOINT).filter_map(|c| checkpoint::read(&roster, c).ok()).collect();
+    note_bindings(shell, cfg, &mut client, &index)?;
+    let links = bindings(cfg, &[]);
     Ok(roster
         .members()
-        .map(|(m, recovery)| Listed { fingerprint: print(&fingerprint(&m)), recovery, this_device: m == me, saw: marks.iter().filter(|c| c.signer == m.sign).map(|c| c.root_generation).max() })
+        .map(|(m, recovery)| Listed {
+            fingerprint: print(&fingerprint(&m)),
+            recovery,
+            this_device: m == me,
+            saw: marks.iter().filter(|c| c.signer == m.sign).map(|c| c.root_generation).max(),
+            at_node: if recovery { None } else { numbers(cfg, &roster, &links, &m.sign, None).last().copied() },
+        })
         .collect())
 }
 
@@ -756,6 +768,15 @@ fn bind_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, i
     Ok(Some(number))
 }
 
+/// The numbers the member with the signing key `sign` stated for itself in `links`, oldest first, that can
+/// be used: not `own` (the asking device's), and not one that another member names too. One of the two is
+/// then not telling the truth, and removing the wrong device would leave the right one in.
+fn numbers(cfg: &Config<'_>, roster: &Roster, links: &[u8], sign: &[u8; 32], own: Option<u64>) -> Vec<u64> {
+    let read: Vec<([u8; 32], u64)> = links.chunks(BINDING).filter_map(|b| binding::read(&cfg.node, cfg.namespace, b).ok()).collect();
+    let shared = |n: u64| read.iter().any(|(signer, m)| *m == n && signer != sign && roster.member(signer));
+    read.iter().filter(|(signer, n)| signer == sign && Some(*n) != own && !shared(*n)).map(|b| b.1).collect()
+}
+
 /// A member asks the node to end the access of the device with the fingerprint `shown`: every session of
 /// it closed, its key forgotten, as when the owner removes it in Mission Control. **Run before [`revoke`]**:
 /// a revoked device that still has a session can write over the key records (`key-management.md`, section
@@ -780,11 +801,7 @@ pub fn remove_at_node(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str) 
     note_bindings(shell, cfg, &mut client, &index)?;
     let all = bindings(cfg, &[]);
     let own = my_number(shell, &mut client)?;
-    let read: Vec<([u8; 32], u64)> = all.chunks(BINDING).filter_map(|b| binding::read(&cfg.node, cfg.namespace, b).ok()).collect();
-    // Not this device's own number, and not one that another member names too: one of the two is not
-    // telling the truth, and removing the wrong device would leave the right one in.
-    let shared = |n: u64| read.iter().any(|(signer, m)| *m == n && *signer != gone.sign && roster.member(signer));
-    let numbers: Vec<u64> = read.iter().filter(|(signer, n)| *signer == gone.sign && Some(*n) != own && !shared(*n)).map(|b| b.1).collect();
+    let numbers = numbers(cfg, &roster, &all, &gone.sign, own);
     let mut done = AtNode::NoLink;
     // Every number it ever named: a device paired again has a new one, and the old one is gone already.
     for number in numbers {
