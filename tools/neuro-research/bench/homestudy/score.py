@@ -17,9 +17,12 @@ def upper(n):
 
 def main(d):
     health, seen, lost, bad = [l.rstrip("\n").split("\t") for l in open(d + "/health.tsv")], collections.Counter(), collections.Counter(), {}
+    unlike = checked = 0
     for h in health:
         x = dict(p.split("=", 1) for p in h[1:])
         n = int(x["day"])
+        checked += x.get("filter_agrees", "-") != "-"
+        unlike += x.get("filter_agrees", "-") not in ("-", "yes")
         seen[n] += int(x["frames"])
         if x["lost"] == "unknown": lost[n] = math.inf
         else: lost[n] += int(x["lost"])
@@ -68,6 +71,7 @@ def main(d):
     print(f"with IPv6 counted, 118 would alert on {len(shadow)} device-days, {sum(not v for v in shadow.values())} of them only then")
     print(f"IPv6 upload bytes: {dict(up6)}; devices whose IPv6 was not measured: {len(nov6)}")
     print("highest readings:", dict(best), "; there was to be wrong about:", dict(opp), "; attempts on the ports of 117:", sum(adm.values()))
+    print(f"filter check: {checked} segments compared, {unlike} differ")
     print("second counters, device-days that differ:", dict(differ) if differ else "none" if any(True for _ in differ) else "none or not run")
 
 
