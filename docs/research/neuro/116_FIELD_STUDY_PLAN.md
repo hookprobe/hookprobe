@@ -1,8 +1,8 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: plan and tools passed by intel-data (2026-12-27); no start is approved.** The pass is for the tools of commit 63b8cfd36 with the hashes of §10, tested on made-up traffic
-only, on macOS and 64-bit ARM Linux (§10.2). Nothing runs, and no household traffic has been read for it. On 2026-12-27 the operator chose their own home (§9.1). Every other
-decision of §9 is open.
+**Status: SHELVED by the operator on 2026-12-27, before any start.** Nothing ran, and no household traffic was read for it. intel-data had passed the plan and the tools of commit
+63b8cfd36 with the hashes of §10, tested on made-up traffic only, on macOS and 64-bit ARM Linux (§10.2). The tools stay in the tree. Taking it up again needs a new decision by the
+operator and every open point of §9, consent included. **Until it has run, no text may say that these rules are proven quiet in a lived-in home.**
 
 ## 1. Why
 
@@ -82,7 +82,7 @@ address, and phones change theirs.
 - **Consent:** every adult who lives there agrees before the start. For a child's device a parent agrees, and the child is told; the operator may also leave it off the list.
 - **Never written:** payload, DNS names, web addresses, outside addresses.
 - **In the tree:** counts per rule and type. Types with fewer than 3 devices are joined, so that no line describes one person. If the joined group itself has fewer than 3 devices, no type is shown at all.
-- **Stop at any time.** Anyone in the home can end it; the counts of their devices are then deleted. The result says how many devices were taken out, and below the
+- **Stop at any time.** Anyone in the home can end it; the counts of their devices are then deleted. How is in §10.3. The result says how many devices were taken out, and below the
   minimum of §6 there is no verdict.
 - Numbered devices are still personal data. intel-data's registry gets an own entry before the start: sensitivity high, evaluation only, never training, no copy
   elsewhere, the consent (who and when, without names), the legal basis, where it runs, the deletion date, the tool hashes and this plan's commit.
@@ -248,3 +248,25 @@ second. The machine that would run it is not tested.
 | `slowscan/slowscan.rs` | `37563a0e382a35910e0609acd29117d6a6524116ca8838055460678bdde5683f` |
 | `dropscan/dropscan.rs` | `a246ea4f892492dab522733b0b964b7de2066392cb73f0df43e3b398e04a684f` |
 | `ctlscan/ctlscan.rs` | `9fb0f3813cdafea7a7ab7cd85f0054150ee7086a94c79173a374b2d7c04dfe9d` |
+
+### 10.3 Taking a device out
+
+`takeout.py <device list> <output folder> <device number>` keeps the promise of §4. It is a separate program, so the files that intel-data passed are unchanged. **intel-data has
+not tested it yet; that is needed before a start.**
+
+1. Create the stop file of the capture command and end the capture, so that the runner closes the day so far. The program refuses while a runner is running.
+2. Run it once for each device of the person who stops.
+3. Start again with `--resume` and the shortened list. The runner refuses a list that names the device again.
+
+| What | What happens |
+|---|---|
+| the device's line in the list, with its addresses | deleted |
+| its rows in `counts.tsv` (C, A, V), `questions.tsv` and `start.tsv` | deleted |
+| unfinished rows of `counts.tsv` and `questions.tsv` | deleted, because they could be its own |
+| T and X rows, `health.tsv` | kept: totals of the whole home, without a device number, that cannot be split. People are told this before they agree |
+| `taken-out.tsv` | one line for each device taken out, without its number, for the result |
+
+Deleting here means that the rows are gone from the files. It does not wipe the disk, and copies made elsewhere (backups, snapshots) are not reached.
+
+Tested with the real runner on made-up traffic (`test_takeout.py`, 19 checks): no row of the device is left, every other row is unchanged, the scorer runs before and after, the
+study goes on without the device, and a power cut between two files is repaired by running it again.
