@@ -161,6 +161,16 @@ involved? Every name heard is treated in turn as the owner's. That needs no know
 - **When:** after the thermal run (about 03:45 UTC on 2026-12-26), if the Pi has no other job; once, at the lowest
   priority. A script change after the first run is disclosed as a second look.
 
+**Changed before the run (2026-12-27, no event opened).** The sensor had been converting its old captures again and again.
+HomePods fixed that on the sensor today (#2983) and gave the slot for the count.
+- **Script:** now SHA-256 `afbeff975553a2858273d42eb81024b05f7b37c76191f7af0ff48f8e0e126036`. The sensor's size limit still
+  removes the oldest result about once a minute, so a file that is gone when its turn comes is skipped and counted. Also
+  printed: the number of names per day. Nothing else changed: on 30 made-up folders both versions give the same counts.
+- **The days are not the last seven.** Because of the loop, results from 14 November on are still there, and most of the
+  management files (1,057 of 1,458) are from one day, 2 December. That is known from the file names. All files present are
+  counted, as planned, and the result states the days. It describes those days, not a week.
+- **HomePods keep an archive** of the older results on the sensor. It is not used.
+
 ## 10. The fixed rules as code
 
 [`os/neuro/neuro-ownnet`](../../../os/neuro/neuro-ownnet) decides one heard network: ours, another, R1, R2 or R3. It is
