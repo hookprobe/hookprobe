@@ -28,7 +28,7 @@ Generated from `findings.json`. Fix order follows the kernel session's queue as 
 ## Open hypotheses
 
 - **H07** Excursion syscalls are not filtered (SYS_TASK_EXIT from a resident server). Hypothesis (code path confirmed, consequence unproven)
-- **H10** Rule 126 never sees the SNI when a ClientHello spans two TCP segments. Strong indication (synthetic model: SNI outside the first 1460-byte segment in about 43-47% of Chrome-like post-quantum ClientHello orders); real-browser confirmation pending
+- **H10** (closed) ClientHello over two TCP segments: fixed in #2956, checked on metal 2026-12-26 and 2026-12-27; real browser not tested.
 - **H07b** Scheduler and capability syscalls are not refused during a bounded EL0 excursion. Hypothesis from source; QEMU row needed
 
 ## Informational
