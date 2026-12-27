@@ -432,6 +432,19 @@ fn the_seeds_for_the_path_from_records_hold_the_scenes_they_are_named_for() {
     let late = of("late", 0);
     assert_eq!(windows(&late), [(10, 0), (10, 0), (1, 0)]);
 
+    // Records that did not arrive. The first window is three bursts short and says
+    // so. The second window is whole, but before it ended the unit said it had dropped
+    // nine observations made between the last one it sent before its heartbeat at 0.6 s
+    // and its heartbeat at 1.0 s. The third began after that stretch.
+    let thinned = of("thinned", 0);
+    let gaps = |events: &[Found]| events.iter().filter_map(|e| if let Found::Window(w) = e { Some((w.bursts, w.gaps.records_missing, w.gaps.unit_dropped)) } else { None }).collect::<Vec<_>>();
+    assert_eq!(gaps(&thinned), [(17, 3, false), (20, 0, true), (1, 0, false)]);
+    let reports: Vec<_> = thinned.iter().filter_map(|e| if let Found::Dropped(d) = e { Some((d.from_us, d.until_us, d.observations)) } else { None }).collect();
+    // (the stretch starts at that record's own time; its burst began half a millisecond in)
+    assert_eq!(reports, [(475_500, 1_000_000, 9)]);
+    assert_eq!(windows(&thinned), [(17, 1), (20, 1), (1, 0)], "the rule fires on the thinned list too");
+    assert!(firings(&thinned).iter().all(|f| f.gaps.any()));
+
     // each boot has its window, and the second starts again near zero
     let restart = of("restart", 0);
     assert_eq!(windows(&restart), [(20, 1), (20, 1)]);

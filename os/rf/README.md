@@ -29,19 +29,19 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`sensor-unit/`](sensor-unit/) | — | The telemetry side of a sensor unit's firmware, the part with no hardware in it: a fixed buffer that drops its oldest observation and counts it, record numbering, heartbeat and health cadence, the unit's own rate limit, and the checks before a command from the node is handed to the firmware, the node's time among them; tested end to end against `sensor-ingest` (backlog B-2, the part before the handshake and sealing; not firmware) | An Ethernet sensor unit, which does not exist |
 | [`sensor-command/`](sensor-command/) | — | The six commands a node may send a sensor unit, as bytes: the unit's strict reader, the node's writer and its numbering (the layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-update/`](sensor-update/) | — | Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, a recovery image when neither slot can run (backlog B-3, the part with no cryptography in it; the signature check is the caller's) | An Ethernet sensor unit, which does not exist |
-| [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, each result with the time the unit stated and its bound; with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
+| [`sensor-detect/`](sensor-detect/) | — | What a node does with an observation it has taken from a sensor unit: bursts into windows and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, each result with the time the unit stated and its bound, and with what is known not to have arrived (record numbers passed over, observations the unit says it dropped); with a test that runs the whole chain from synthetic spectra through a simulated unit and a link to a hypothesis (the part of backlog I-1 after a record is taken; not the service) | An Ethernet sensor unit, which does not exist |
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 414 tests, on the host
+cargo test --workspace --release --locked      # 421 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 414 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
-| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first seven also ran in CI with it, 60 s each, and the eighth has not run in CI. Seeds are made up. A pass is not a proof |
+| The code matches the references it was written from | **unit-tested on the host** | 421 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; all eight also ran in CI with it, 60 s each (the last change to the eighth target's check has not). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -138,8 +138,11 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   modelled, and B-3's own acceptance is not met by it.
 - `sensor-detect`: one sensor's path, tested behind a simulated unit on spectra with no
   noise and one stand-in transmitter; a unit allowed fewer records a second than a link sends
-  packets still makes the rule fire, with a packet interval that is not the link's, and
-  nothing ties the unit's count of dropped observations to that firing; it follows no
+  packets still makes the rule fire, with a packet interval that is not the link's; such a
+  firing is marked as resting on a thinned list, from record numbers passed over and from
+  the unit's count of dropped observations, but the mark is wide (it also falls on right
+  firings), it rests on the unit dropping its oldest observation, which the contract does
+  not fix, and what a marked firing is worth is not decided; it follows no
   transmitter (a broadcast record names no sender), finds no reception fault (an aggregate
   carries no noise floor) and has no path for what stays on air; a burst that arrives for a
   window already ended is not used; not called by the kernel.

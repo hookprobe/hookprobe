@@ -40,6 +40,29 @@
 //! mismeasured of that stretch, plus how exactly the unit times a burst at all. A window
 //! in which no record had a set clock gives a [`Stamp`] with no estimate and no bound.
 //!
+//! # What did not arrive
+//!
+//! A rule judges the bursts it is given. When some never arrived, it can still fire, and
+//! state a packet interval that is the thinned list's and not the link's. Two things are
+//! known here about what did not arrive, and both are reported; neither changes what a
+//! rule says.
+//!
+//! - **Records missing.** Records are numbered. A number passed over is a record the
+//!   link lost or the table refused. It is counted for the window whose bursts lie
+//!   either side of it ([`Gaps::records_missing`]), and for both windows when it lies
+//!   between two. What kind of record it was is not known.
+//! - **Observations the unit dropped.** A unit that cannot send as fast as it observes
+//!   drops its oldest observations and states the running count in its heartbeat. When
+//!   the count has risen, [`Event::Dropped`] names the stretch of the unit's clock the
+//!   dropped observations were made in: after the newest observation the unit had sent
+//!   before an earlier heartbeat, and up to this heartbeat. That rests on the unit handing
+//!   over its observations in the order it made them, oldest first, which `sensor-unit`
+//!   does. A window that ends after such a report and overlaps its stretch says so
+//!   itself ([`Gaps::unit_dropped`]); a window that ended before the report came does
+//!   not, and [`Dropped::covers`] is for whoever holds its firings.
+//!
+//! What a unit dropped just before it restarted is in no heartbeat and is not known.
+//!
 //! # What this is not
 //!
 //! - **Not the service, and not called by the kernel.** No record is written here and
@@ -113,6 +136,54 @@ impl Config {
     }
 }
 
+/// What was known, when a window ended, of observations that never reached it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gaps {
+    /// Record numbers passed over between the last burst before this window's first and
+    /// the record that ended it, and not seen since. A lost record of any kind counts;
+    /// one that lies between two windows counts for both.
+    pub records_missing: u32,
+    /// The unit had said, before this window ended, that it dropped observations made in
+    /// a stretch this window overlaps. `false` says only that no such report had come.
+    pub unit_dropped: bool,
+}
+
+impl Gaps {
+    /// Something is known to be missing from the list a rule was given.
+    pub const fn any(&self) -> bool {
+        self.records_missing > 0 || self.unit_dropped
+    }
+}
+
+/// A unit's heartbeat said it has dropped observations since its last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dropped {
+    pub boot: u32,
+    /// The dropped observations were made in `from_us ..= until_us` of the unit's
+    /// monotonic clock: after the newest observation it had sent before an earlier
+    /// heartbeat, and up to this one.
+    pub from_us: u64,
+    pub until_us: u64,
+    /// How many, of any kind.
+    pub observations: u32,
+    /// `until_us` in common time.
+    pub stamp: Stamp,
+}
+
+impl Dropped {
+    /// Whether an observation dropped in this stretch may have belonged to `window` of
+    /// the same boot.
+    pub const fn covers(&self, boot: u32, window: &WindowRef) -> bool {
+        boot == self.boot && overlaps(self.from_us, self.until_us, window.start_us, window.start_us.saturating_add(window.length_us as u64))
+    }
+}
+
+/// Whether the stretch `from ..= until` and the window `start ..< end` share a moment.
+/// A window of no length is taken as its first microsecond.
+const fn overlaps(from: u64, until: u64, start: u64, end: u64) -> bool {
+    start <= until && (from < end || from == start)
+}
+
 /// A rule fired on one group of a window's bursts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fired {
@@ -124,6 +195,9 @@ pub struct Fired {
     pub detection: Detection,
     /// The group's first burst in common time.
     pub stamp: Stamp,
+    /// What was known to be missing from the window's list. With anything missing, the
+    /// packet interval the rule states may be the thinned list's and not the link's.
+    pub gaps: Gaps,
 }
 
 /// A window of bursts ended.
@@ -140,6 +214,7 @@ pub struct WindowSummary {
     pub detections: u8,
     /// The window's start in common time.
     pub stamp: Stamp,
+    pub gaps: Gaps,
 }
 
 /// A broadcast message a unit received, decoded.
@@ -181,6 +256,8 @@ pub enum Event {
     Window(WindowSummary),
     Broadcast(Broadcast),
     Band(Band),
+    /// The unit dropped observations. Sent before anything else its heartbeat completes.
+    Dropped(Dropped),
 }
 
 /// Running counts.
@@ -203,6 +280,12 @@ pub struct Stats {
     pub other_sensor: u64,
     /// Times the unit's boot changed with this path in use.
     pub restarts: u32,
+    /// Record numbers passed over and not seen since. A late record takes one back.
+    pub missing: u64,
+    /// Observations the unit's heartbeats said it dropped.
+    pub unit_dropped: u64,
+    /// Windows that ended with something known to be missing ([`Gaps::any`]).
+    pub short_windows: u64,
 }
 
 /// The record of a window whose time is best known.
@@ -232,6 +315,23 @@ pub struct Path<const M: usize> {
     boot: Option<u32>,
     known: Option<Known>,
     seq: u32,
+    /// The record number after the highest taken in this boot; `None` before the first
+    /// record this path sees, whose number is where its count starts.
+    next_record: Option<u64>,
+    /// Numbers below this were before this path's time: a late one fills no gap it counted.
+    first_record: u64,
+    /// Numbers passed over, not yet set against a window: no burst has come since.
+    gap_pending: u32,
+    /// Numbers passed over, set against the window in progress.
+    gap_open: u32,
+    /// The highest count of dropped observations a heartbeat of this boot has stated.
+    stated_dropped: u32,
+    /// The newest observation taken: its record number and the unit's time on it.
+    newest_observation: Option<(u64, u64)>,
+    /// What the unit drops from its last heartbeat on was observed no earlier than this.
+    drops_from_us: u64,
+    /// The stretch the unit has said it dropped observations in, reports joined.
+    short: Option<(u64, u64)>,
     stats: Stats,
 }
 
@@ -243,7 +343,24 @@ impl<const M: usize> Path<M> {
         if M == 0 || M > burst_sorter::MAX_BURSTS || cfg.window_us == 0 || cfg.drift_ppm > evidence_time::MAX_DRIFT_PPM {
             return None;
         }
-        Some(Path { cfg, window: Window::default(), open: None, closed_until_us: 0, boot: None, known: None, seq: 0, stats: Stats::default() })
+        Some(Path {
+            cfg,
+            window: Window::default(),
+            open: None,
+            closed_until_us: 0,
+            boot: None,
+            known: None,
+            seq: 0,
+            next_record: None,
+            first_record: 0,
+            gap_pending: 0,
+            gap_open: 0,
+            stated_dropped: 0,
+            newest_observation: None,
+            drops_from_us: 0,
+            short: None,
+            stats: Stats::default(),
+        })
     }
 
     pub fn config(&self) -> &Config {
@@ -272,13 +389,24 @@ impl<const M: usize> Path<M> {
             if self.boot.is_some() {
                 self.end_now(&mut sink);
                 self.stats.restarts = self.stats.restarts.saturating_add(1);
+                // a boot numbers its records from zero, and counts what it drops from zero
+                (self.next_record, self.first_record) = (Some(0), 0);
             }
             self.boot = Some(header.boot);
             self.closed_until_us = 0;
+            (self.gap_pending, self.gap_open) = (0, 0);
+            (self.stated_dropped, self.newest_observation, self.drops_from_us, self.short) = (0, None, 0, None);
         }
+        self.numbered(header.seq);
         match accepted.record.body {
-            Body::Observation(o) => self.observation(&header, &o, &mut sink),
+            Body::Observation(o) => {
+                if self.newest_observation.is_none_or(|(seq, _)| header.seq > seq) {
+                    self.newest_observation = Some((header.seq, header.time.mono_us));
+                }
+                self.observation(&header, &o, &mut sink)
+            }
             Body::Heartbeat(h) => {
+                self.stated(&header, h.dropped, &mut sink);
                 // with nothing held back, every burst older than this heartbeat has left the unit
                 let past = self.open.is_some_and(|w| header.time.mono_us >= w.end_us.saturating_add(self.cfg.linger_us as u64));
                 if h.buffered == 0 && past {
@@ -293,6 +421,59 @@ impl<const M: usize> Path<M> {
     /// has gone silent. Nothing is reported if no burst is held.
     pub fn finish(&mut self, mut sink: impl FnMut(Event)) {
         self.end_now(&mut sink);
+    }
+
+    /// Keep count of record numbers: one passed over is a record that did not arrive.
+    fn numbered(&mut self, seq: u64) {
+        let Some(next) = self.next_record else {
+            (self.next_record, self.first_record) = (Some(seq.saturating_add(1)), seq);
+            return;
+        };
+        if seq >= next {
+            let gap = seq - next;
+            self.gap_pending = self.gap_pending.saturating_add(u32::try_from(gap).unwrap_or(u32::MAX));
+            self.stats.missing = self.stats.missing.saturating_add(gap);
+            self.next_record = Some(seq.saturating_add(1));
+        } else if seq >= self.first_record {
+            // a late record: the table takes a number once, so this one was passed over
+            if self.gap_pending > 0 {
+                self.gap_pending -= 1;
+            } else {
+                self.gap_open = self.gap_open.saturating_sub(1);
+            }
+            self.stats.missing = self.stats.missing.saturating_sub(1);
+        }
+    }
+
+    /// A heartbeat's count of dropped observations. The count only rises within a boot,
+    /// so an older heartbeat that arrives late states no more than is known.
+    fn stated(&mut self, header: &Header, dropped: u32, sink: &mut impl FnMut(Event)) {
+        let until_us = header.time.mono_us;
+        if dropped > self.stated_dropped {
+            let observations = dropped - self.stated_dropped;
+            let from_us = self.drops_from_us.min(until_us);
+            self.short = Some(match self.short {
+                Some((from, until)) if from_us <= until => (from.min(from_us), until.max(until_us)),
+                _ => (from_us, until_us),
+            });
+            self.stats.unit_dropped += observations as u64;
+            sink(Event::Dropped(Dropped {
+                boot: header.boot,
+                from_us,
+                until_us,
+                observations,
+                stamp: self.stamp(known_of(header.time), until_us),
+            }));
+            self.stated_dropped = dropped;
+        }
+        // The unit sends its oldest observation first and drops its oldest: whatever it
+        // drops after this heartbeat, it observed after the newest one it had sent before
+        // it. An observation numbered after the heartbeat says nothing of that.
+        if let Some((seq, mono_us)) = self.newest_observation {
+            if seq < header.seq {
+                self.drops_from_us = self.drops_from_us.max(mono_us);
+            }
+        }
     }
 
     fn observation(&mut self, header: &Header, o: &Observation<'_>, sink: &mut impl FnMut(Event)) {
@@ -367,6 +548,8 @@ impl<const M: usize> Path<M> {
         }
         self.window.push(burst);
         self.stats.bursts += 1;
+        // a record lost before this burst may have been a burst of this window
+        self.gap_open = self.gap_open.saturating_add(core::mem::take(&mut self.gap_pending));
         // the record whose time is best known speaks for the window; of two equally well
         // known the earlier, so that the order of arrival changes nothing
         if let Some(new) = known_of(time) {
@@ -399,6 +582,13 @@ impl<const M: usize> Path<M> {
         self.seq = self.seq.wrapping_add(1);
         let boot = self.boot.unwrap_or(0);
         let known = self.known.take();
+        // A record lost since this window's last burst may have been one of its bursts,
+        // or one of the next window's: it stays pending for that one too.
+        let gaps = Gaps {
+            records_missing: core::mem::take(&mut self.gap_open).saturating_add(self.gap_pending),
+            unit_dropped: self.short.is_some_and(|(from, until)| overlaps(from, until, open.start_us, end_us)),
+        };
+        self.stats.short_windows += gaps.any() as u64;
 
         let bursts = self.window.as_slice();
         let rules = Rules { sorter: &self.cfg.sorter, elrs: &self.cfg.elrs, hopper: &self.cfg.hopper };
@@ -408,7 +598,7 @@ impl<const M: usize> Path<M> {
             window,
             &rules,
             |t_us| this.provenance(&this.stamp(known, t_us)),
-            |detection| sink(Event::Detection(Fired { boot, detection, stamp: this.stamp(known, detection.evidence.provenance.rx_time_us) })),
+            |detection| sink(Event::Detection(Fired { boot, detection, stamp: this.stamp(known, detection.evidence.provenance.rx_time_us), gaps })),
         );
         sink(Event::Window(WindowSummary {
             boot,
@@ -418,6 +608,7 @@ impl<const M: usize> Path<M> {
             unassigned: classified.unassigned,
             detections: classified.detections,
             stamp: this.stamp(known, open.start_us),
+            gaps,
         }));
 
         self.stats.windows += 1;

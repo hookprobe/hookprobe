@@ -204,6 +204,10 @@ struct Outcome {
     path: sensor_detect::Stats,
     refused: u64,
     lost_on_link: u64,
+    /// Of those, the ones lost before the first record that arrived and after the last.
+    lost_at_the_start: u64,
+    lost_at_the_end: u64,
+    delivered: u64,
     /// The largest error of a stated time as a share of its bound, per mille, and how
     /// many stated times had a bound.
     worst_pm: u64,
@@ -258,6 +262,9 @@ fn run<const B: usize>(txs: &[Tx], o: Opts) -> Outcome {
         path: sensor_detect::Stats::default(),
         refused: 0,
         lost_on_link: 0,
+        lost_at_the_start: 0,
+        lost_at_the_end: 0,
+        delivered: 0,
         worst_pm: 0,
         bounded: 0,
         unbounded: 0,
@@ -339,8 +346,11 @@ fn run<const B: usize>(txs: &[Tx], o: Opts) -> Outcome {
         while let Poll::Record { len, .. } = unit.poll(clock.at(mono), &mut buf) {
             if o.lose_one_in.is_some_and(|n| link_rng.below(n) == 0) {
                 out.lost_on_link += 1;
+                out.lost_at_the_end += 1;
+                out.lost_at_the_start += (out.delivered == 0) as u64;
                 continue;
             }
+            (out.lost_at_the_end, out.delivered) = (0, out.delivered + 1);
             match node.on_record(0, &buf[..len], f * g.frame_us as u64) {
                 Verdict::Accepted(a) => path.on_accepted(&a, |e| out.ours.push(e)),
                 Verdict::Refused(_) => out.refused += 1,
@@ -367,6 +377,7 @@ fn run<const B: usize>(txs: &[Tx], o: Opts) -> Outcome {
         Event::Window(w) => (w.boot, w.stamp),
         Event::Broadcast(b) => (b.boot, b.stamp),
         Event::Band(b) => (b.boot, b.stamp),
+        Event::Dropped(d) => (d.boot, d.stamp),
     });
     for (boot, s) in stamps {
         let started = truths.iter().find(|t| t.0 == boot).unwrap().1;
@@ -399,6 +410,99 @@ fn windows(events: &[Event]) -> Vec<WindowSummary> {
 fn firings(o: &Outcome) -> (usize, usize) {
     let all = fired(&o.ours);
     (all.len(), all.iter().filter(|f| f.detection.group.interval_us == 4_000).count())
+}
+
+fn dropped(events: &[Event]) -> Vec<sensor_detect::Dropped> {
+    events.iter().filter_map(|e| if let Event::Dropped(d) = e { Some(*d) } else { None }).collect()
+}
+
+/// What is said about the firings that state another packet interval than the link's
+/// 4 ms, and about those that state the link's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Marked {
+    /// Firings with another interval.
+    wrong: usize,
+    /// Of those: said, when the window ended, to rest on a list with something missing.
+    wrong_at_once: usize,
+    /// Of those: said so then, or by a report of the unit that came later.
+    wrong_in_the_end: usize,
+    /// Firings with the link's interval.
+    right: usize,
+    /// Of those: said in the end to rest on a list with something missing.
+    right_in_the_end: usize,
+}
+
+fn marked(o: &Outcome) -> Marked {
+    let reports = dropped(&o.ours);
+    let mut m = Marked { wrong: 0, wrong_at_once: 0, wrong_in_the_end: 0, right: 0, right_in_the_end: 0 };
+    for f in fired(&o.ours) {
+        let in_the_end = f.gaps.any() || reports.iter().any(|d| d.covers(f.boot, &f.detection.window));
+        if f.detection.group.interval_us == 4_000 {
+            m.right += 1;
+            m.right_in_the_end += in_the_end as usize;
+        } else {
+            m.wrong += 1;
+            m.wrong_at_once += f.gaps.any() as usize;
+            m.wrong_in_the_end += in_the_end as usize;
+        }
+    }
+    m
+}
+
+#[test]
+fn a_firing_on_a_thinned_list_is_said_to_be_one() {
+    // the unit is allowed fewer records than the link sends packets, and drops its oldest
+    println!("allowed/s  unit dropped  reports  said dropped  wrong interval  said at once  said in the end  right interval  said in the end");
+    let mut by_rate = Vec::new();
+    for rate in [50u16, 100, 150, 200, 240, 260, 300] {
+        let o = run::<64>(&[hopper(2, 8)], Opts { rate_per_s: rate, burst: 20, ..opts(SUB_GHZ, 8) });
+        let (m, reports) = (marked(&o), dropped(&o.ours));
+        println!(
+            "{rate:>9}  {:>12}  {:>7}  {:>12}  {:>14}  {:>12}  {:>15}  {:>14}  {:>15}",
+            o.unit.dropped, reports.len(), o.path.unit_dropped, m.wrong, m.wrong_at_once, m.wrong_in_the_end, m.right, m.right_in_the_end
+        );
+        // every observation the unit dropped is in a report, and no record went missing
+        assert_eq!((o.path.unit_dropped, o.path.missing), (o.unit.dropped as u64, 0));
+        // every report's stretch holds the moment its heartbeat was made
+        assert!(reports.iter().all(|d| d.from_us <= d.until_us && d.observations > 0));
+        // no firing with another interval than the link's goes unmarked
+        assert_eq!(m.wrong_in_the_end, m.wrong, "at {rate} a second");
+        by_rate.push((rate, reports.len(), m.wrong, m.wrong_at_once, m.wrong_in_the_end, m.right, m.right_in_the_end));
+    }
+    // (allowed, reports, another interval, of those said at once, said in the end, the
+    // link's interval, of those said in the end.) Below the link's rate every firing is
+    // marked, right or wrong. Just under it the marks cost four right firings of twenty.
+    assert_eq!(
+        by_rate,
+        [(50, 8, 19, 14, 19, 2, 2), (100, 8, 36, 28, 36, 2, 2), (150, 8, 9, 9, 9, 17, 17), (200, 7, 0, 0, 0, 20, 18), (240, 1, 0, 0, 0, 20, 4), (260, 0, 0, 0, 0, 20, 0), (300, 0, 0, 0, 0, 20, 0)]
+    );
+
+    // records lost on the link at random
+    println!("lost     missing  wrong interval  said at once  right interval  said at once  missing in a firing's window");
+    let mut by_loss = Vec::new();
+    for one_in in [20u64, 10, 5, 3, 2] {
+        let o = run::<64>(&[hopper(4, 8)], Opts { lose_one_in: Some(one_in), ..opts(SUB_GHZ, 8) });
+        let m = marked(&o);
+        let per_window: Vec<u32> = fired(&o.ours).iter().map(|f| f.gaps.records_missing).collect();
+        let (least, most) = (*per_window.iter().min().unwrap(), *per_window.iter().max().unwrap());
+        println!("1 in {one_in:<2}  {:>7}  {:>14}  {:>12}  {:>14}  {:>12}  {least:>5} to {most}", o.path.missing, m.wrong, m.wrong_at_once, m.right, m.right_in_the_end);
+        // A record lost is a number passed over, whatever it held. One lost before the
+        // first record that arrived or after the last is not known to be missing: the
+        // count starts at the first number seen, and no number followed the last.
+        assert_eq!((o.path.missing, o.path.unit_dropped), (o.lost_on_link - o.lost_at_the_start - o.lost_at_the_end, 0));
+        assert_eq!(m.wrong_at_once, m.wrong, "one in {one_in}");
+        by_loss.push((one_in, o.path.missing, m.wrong, m.wrong_at_once, m.right, m.right_in_the_end, least, most));
+    }
+    // (one in, missing, another interval, of those said at once, the link's interval, of
+    // those said at once, the least and the most missing in a firing's window.) With
+    // loss at random every window misses something, so the mark alone tells a right
+    // firing from a wrong one no longer: the count beside it is what there is to weigh.
+    assert_eq!(by_loss, [(20, 106, 0, 0, 20, 20, 1, 11), (10, 211, 0, 0, 20, 20, 5, 15), (5, 435, 0, 0, 20, 20, 17, 28), (3, 654, 0, 0, 20, 20, 27, 43), (2, 993, 24, 24, 3, 3, 39, 57)]);
+
+    // with nothing lost and nothing dropped, nothing is marked
+    let o = run::<64>(&[hopper(1, 10)], opts(SUB_GHZ, 10));
+    let m = marked(&o);
+    assert_eq!((m.wrong, m.right, m.right_in_the_end, o.path.short_windows, dropped(&o.ours).len()), (0, 25, 0, 0, 0));
 }
 
 #[test]
@@ -581,7 +685,7 @@ fn a_link_and_a_broadcast_through_the_whole_chain_end_as_one_hypothesis() {
                 // the record names no sender: every broadcast is followed under one number
                 correlator.broadcast(b.evidence.source, 0, b.stamp.mono_us, |h| hypotheses.push(h));
             }
-            Event::Window(_) | Event::Band(_) => {}
+            Event::Window(_) | Event::Band(_) | Event::Dropped(_) => {}
         }
     }
     assert_eq!((firings, broadcasts, o.unit.dropped, o.refused, o.path.late), (15, 6, 0, 0, 0));
