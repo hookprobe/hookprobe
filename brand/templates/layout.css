@@ -30,3 +30,4 @@ th, td { text-align: left; vertical-align: top; padding: var(--hp-space-8) var(-
   border: 1px dashed var(--hp-color-border-control); border-radius: var(--hp-radius-lg); text-align: center; padding: var(--hp-space-24); }
 [data-theme="light"] .on-dark, .on-light { display: none; }
 [data-theme="light"] .on-light { display: block; }
+@media print { .on-dark { display: none; } .on-light { display: block; } }

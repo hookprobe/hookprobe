@@ -33,7 +33,7 @@ directly: about two thirds of its artwork falls outside its frame, and it is whi
 ### Signals
 
 <!-- BEGIN GENERATED:signal -->
-| Signal | HEX | RGB | HSL | CMYK (unproofed) | On HookProbe Black | On white | Text on it | Meaning and rule |
+| Signal | HEX | RGB | HSL | CMYK (unproofed) | On the dark canvas | On white | Text on it | Meaning and rule |
 |---|---|---|---|---|---|---|---|---|
 | **cyan** | `#00B4FF` | 0 180 255 | 198 100% 50% | 100 29 0 0 | 8.43:1 | 2.34:1 | ink (8.43:1) | HookProbe Cyan. The brand colour: primary actions, links, focus, information. Carries ink text, never white (white is 2.34:1). |
 | **cyan-bright** | `#5CC3FF` | 92 195 255 | 202 100% 68% | 64 24 0 0 | 10.06:1 | 1.96:1 | ink (10.06:1) | Hover state of HookProbe Cyan on dark surfaces. |
@@ -178,7 +178,7 @@ Grades follow one rule: two colours 50 grades apart always reach 4.5:1, and 40 a
 CMYK values are calculated and have not been proofed. Neon colours lose brightness in print, so ask the printer for a proof.
 
 <!-- BEGIN GENERATED:palette -->
-| Family | Grade | HEX | RGB | HSL | CMYK (unproofed) | On white | On HookProbe Black |
+| Family | Grade | HEX | RGB | HSL | CMYK (unproofed) | On white | On the dark canvas |
 |---|---|---|---|---|---|---|---|
 | white | 0 | `#FFFFFF` | 255 255 255 | 0 0% 100% | 0 0 0 0 | 1.00:1 | 19.75:1 |
 | ink | 2 | `#F7F8FA` | 247 248 250 | 220 23% 97% | 1 1 0 2 | 1.06:1 | 18.58:1 |
