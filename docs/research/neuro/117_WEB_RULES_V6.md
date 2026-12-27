@@ -26,8 +26,8 @@ attack targets that also occur in the logs are used in the rules, the tests and 
 strings and say nothing about a visitor. All other requests in the tests are made up. 
 
 **What the logs can hold.** Request bodies of up to 512 bytes can contain names, mail addresses or passwords. The server is the site for managed customers, so requests of customers or their
-devices are probably among them. Internal jobs and tests were left out of the firewall log; customers were not, and I did not count them. Whether customers gave permission is not known to me.
-Until the operator has settled that, the logs are not read again.
+devices are probably among them. Internal jobs and tests were left out of the firewall log; customers were not, and I did not count them. The operator confirmed on 2026-12-27 that the customers' terms allow
+using their web requests to improve our security rules. I have not read the terms myself. The use stays limited to that: rules, not training.
 
 **Deletion:** undecided, for who and when. The operator decides.
 
@@ -75,5 +75,5 @@ WordPress visitor sends, so v6 stays silent on purpose. The low and slow AI agen
   of `SECRET_FILE` and `ENTRY`. The reader is not the author of v6. The labels are fixed before they are compared with the alerts.
 - **PASS** needs all three: at least 10 attacking sources with 10 or more requests each, else no verdict; at least 80% of those caught; at most 1% of the sources not labelled as attacking
   alerted. Unread sources count as not attacking; none of them has an alert. Results of H4 and H7 are also given apart, because their patterns were written after seeing this server's logs.
-- **Before the week is recorded:** the operator settles customers' requests (section 2), who reads, and who deletes the week's log and when. Undecided today; without it the test does not run.
+- **Before the week is recorded:** the operator settles who reads, and who deletes the week's log and when. Undecided today; without it the test does not run.
 - One run. A miss is reported and not tuned away on the same data.
