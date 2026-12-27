@@ -6,7 +6,7 @@ The goal is not a long list of findings.
 
 | | |
 |---|---|
-| Status | Phase 1 done: reconnaissance and static audit. 11 findings, 3 open hypotheses. **No active tests have been run.** |
+| Status | Static audit done; three live windows on the CM5 (2026-12-25, -26 and -27), all on bench images. 14 findings: 9 fixed on main, 4 open, 1 accepted for now. One design gap (D-01). No open hypotheses. |
 | Source commit | `8aa47b83f4fbbe1812d77be42665b62bdc4f35dd` (origin/main, 2026-12-24) |
 | Started | 2026-12-24 |
 | Kind | Authorized defensive assessment of HookProbe's own code and bench hardware |
@@ -72,14 +72,14 @@ artefact by SHA-256.
 | [environment.md](environment.md) | Workstation, target, network and software versions | Phase 1 |
 | [attack-surface.md](attack-surface.md) | Attack surface (source, shipping features) | Phase 1 |
 | [source-audit.md](source-audit.md) | Static audit findings | Phase 1 |
-| network-assessment.md | Passive and approved active network tests | Not started (bench busy) |
-| protocol-assessment.md | DNS, TLS, TCP, UDP and QUIC | Not started |
+| [network-assessment.md](network-assessment.md) | Layer 2/3 and device policy | Findings merged except D-01 |
+| [protocol-assessment.md](protocol-assessment.md) | DNS, TLS, TCP, UDP and QUIC | Includes the ways around Shield that remain |
 | [trust-chain.md](trust-chain.md) | Boot, identity and crypto | Phase 1 |
 | [service-resilience.md](service-resilience.md) | Watchdog, supervisor and recovery | Phase 1 |
 | [findings.json](findings.json) | Machine-readable finding register | Live |
-| [dynamic-test-plan.md](dynamic-test-plan.md) | Proposed QEMU, passive and active tests | **Awaiting approval** |
-| remediation-plan.md | Prioritized fixes | After findings are reviewed |
-| design-proposals.md | Designs for D-01, F-06, F-02/F-13, F-07; decision on F-08 | Written 2026-12-27 |
-| executive-summary.md | Posture and open risks | At the end |
+| [dynamic-test-plan.md](dynamic-test-plan.md) | Proposed QEMU, passive and active tests | Rows approved one by one; results in metal-results.md |
+| [remediation-plan.md](remediation-plan.md) | Prioritized fixes | Live |
+| [design-proposals.md](design-proposals.md) | Designs for D-01, F-06, F-02/F-13, F-07; decision on F-08 | Written 2026-12-27 |
+| [executive-summary.md](executive-summary.md) | Posture and open risks | Live |
 | [assessment-log.md](assessment-log.md) | Running log of every action taken | Live |
-- `metal-results.md`: live rows on the CM5, 2026-12-25 and 2026-12-26.
+- [metal-results.md](metal-results.md): live rows on the CM5, 2026-12-25 to 2026-12-27.

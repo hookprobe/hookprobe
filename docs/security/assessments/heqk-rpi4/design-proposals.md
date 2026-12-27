@@ -2,8 +2,8 @@
 
 Written 2026-12-27 from source at `894c55edb` (read only; nothing here is built or tested). The kernel session
 read the D-01 and F-06 designs against the code; its five notes are included. On 2026-12-27 the operator chose the
-recommended option for D-01, F-02/F-13, F-06 and F-08 in the assessment session. The kernel session needs that
-decision in its own session before it writes code.
+recommended option for D-01, F-02/F-13, F-06 and F-08 in the assessment session. The operator approved the code
+for F-06, D-01 and F-07 in the kernel session the same day.
 
 ## D-01: an owner setting for new devices
 
@@ -70,8 +70,8 @@ and `Throttled` above it; neither tells a guesser anything about the key. The ex
 
 **What this costs.** The global limit no longer slows an attacker who uses many sources. A factory-made owner key is 24
 random characters (120 bits), so guessing it stays hopeless. A key the owner chooses needs only 16 characters and can be
-weak. With more sources than slots, an attacker who takes turns at four guesses each never gets throttled. A larger
-table (one slot per possible lease) closes that on the LAN; otherwise it is a residual to name in the PR.
+weak. With more sources than slots, an attacker who takes turns at four guesses each never gets throttled. The
+draft therefore uses 256 slots, one per address of a /24. More addresses than that remain a residual.
 One fault to fix with it: there are 16
 slots, and the one with the oldest window is reused even if its source is still throttled, so with 17 or more sources a
 throttled source can get a fresh count. Reuse the oldest slot that is not throttled first; if all
