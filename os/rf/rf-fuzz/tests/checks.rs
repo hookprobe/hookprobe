@@ -414,6 +414,49 @@ fn the_seeds_for_the_sensor_table_hold_the_scenes_they_are_named_for() {
     // the table with the layout's own limit takes the long one
     let bytes = &seeds.iter().find(|s| s.target == "sensor_ingest" && s.name == "lists").unwrap().bytes;
     assert_eq!(sensor_verdicts(bytes, SENSOR_LIMITS[1])[7], Ok(7));
+
+    // a reading of a band's noise floor is taken; one from none of its window or from
+    // more than all of it, one with a reserved byte set and one of another length are not
+    let (verdicts, conditions, happened) = of("floor");
+    let reserved = Err(Refusal::Malformed(sensor_ingest::Field::Reserved));
+    assert_eq!(verdicts, [Ok(0), content, content, reserved, length, length, Ok(6)]);
+    // The table raises nothing for a floor, whatever it reads: whether reception is
+    // degraded is a matter of a range and a time the table does not have.
+    assert_eq!((conditions, happened), (OpSet::EMPTY, OpSet::EMPTY));
+}
+
+#[test]
+fn the_seed_with_a_noise_floor_says_reception_is_degraded_and_restored_once_each() {
+    use sensor_detect::reception::{Change, Side};
+    let seeds = support::seeds();
+    let bytes = &seeds.iter().find(|s| s.target == "sensor_detect" && s.name == "floor").unwrap().bytes;
+    let floors: Vec<_> = path_events(bytes, 0).iter().filter_map(|e| if let sensor_detect::Event::Floor(f) = e { Some((f.stamp.mono_us / 1_000, f.floor_cdb, f.covered_pm)) } else { None }).collect();
+    // every reading the table took is passed on, the thin one, the other band's and the late one too
+    assert_eq!(floors.len(), 13);
+    assert_eq!(floors[6..8], [(600, -10_400, 100), (600, -8_000, 1_000)]);
+    assert_eq!(floors[12], (300, -8_000, 1_000));
+
+    let changes = |setup: usize| {
+        let mut out = Vec::new();
+        let cfg = rf_fuzz::detect_configs()[setup];
+        rf_fuzz::reception_under::<256>(bytes, &cfg, setup, &mut |c| out.push(*c));
+        out
+    };
+    // Outside from 0.2 s; longer than 300 ms with the reading from 0.5 s. The thin
+    // reading and the other band's change nothing. Inside from 0.7 s; longer than
+    // 300 ms with the reading from 1.0 s. The late reading is not used.
+    let usual = changes(0);
+    let [Change::Degraded(d), Change::Restored(r)] = usual[..] else { panic!("{usual:?}") };
+    assert_eq!((d.side, d.since.mono_us, d.at.mono_us, d.floor_cdb), (Side::Above, 200_000, 500_000, -8_000));
+    assert_eq!((r.since.mono_us, r.at.mono_us, r.lasted_us), (700_000, 1_000_000, Some(500_000)));
+    assert_eq!(d.since.wall_us, Some(1_800_000_000_000_000 + 200_000));
+
+    // With a range of one value and no time to wait, the first reading is outside, 4 dB
+    // under it, and says so at once; no reading sure to within 2 dB can be shown inside
+    // a range of one value, so nothing is restored.
+    let wide = changes(1);
+    let [Change::Degraded(d)] = wide[..] else { panic!("{wide:?}") };
+    assert_eq!((d.side, d.since.mono_us, d.at.mono_us), (Side::Below, 0, 0));
 }
 
 #[test]
