@@ -559,7 +559,7 @@ below). No font files are in this repository: adding them is a licensing decisio
 
 ## Charts
 
-Use series colours in order, and stop at eight. Label lines directly where you can. Severity colours are for severity only,
+Use series colours in order, and stop at eight. Keep charts on canvas or raised surfaces: series 7 is too faint on overlay. Label lines directly where you can. Severity colours are for severity only,
 never for a series. Bars start at zero. No pie chart with more than two slices.
 
 <!-- BEGIN GENERATED:charts -->
@@ -588,9 +588,63 @@ never for a series. Bars start at zero. No pie chart with more than two slices.
 | diverging 5 | `#FA8439` | `#7B3C0C` | Diverging step 5 of 5: strongly above the baseline. |
 <!-- END GENERATED:charts -->
 
+## Right and wrong
+
+<!-- BEGIN GENERATED:scenarios-visual -->
+| Situation | Right | Wrong | Reason |
+|---|---|---|---|
+| A badge for something new | The info status tokens. | A new hex value, or signal green because it looks fresh. | Green means healthy, and only healthy. |
+| Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Neon cyan text, or a glow. | Neon is signal. A glow on a number says alert. |
+| A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Status colours, the gradient, or red for the competitor. | Status colours are reserved. A fixed order keeps one colour for one entity. |
+| The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A cyan or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
+| Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows vanish on near-black, and glow is reserved for live state. |
+| Using the cyan-to-green gradient | Once per view at most: a hero rule, the QSecBit orb, one accent line. | Gradient text, gradient buttons, gradient card backgrounds. | A signature used everywhere stops being one. |
+| Keyboard focus | A 2 px focus ring with a 2 px offset on every interactive element. | `outline: none` with a colour change only. | Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7. |
+| Documents, print and bright rooms | The light theme: the same token names with their light values. | A CSS filter that inverts the dark interface, or dark slides sent to a printer. | Light values are chosen per token, not flipped. |
+| An icon | A stroke icon on the 24 px grid that inherits the text colour. | An emoji or a dingbat such as a check mark character. | Text pictographs change shape and colour with the operating system. |
+| Spacing that does not quite fit | The nearest value on the scale: 4, 8, 12, 16, 24, 32. | 5, 7, 10 or 15 px to make it fit. | An off-scale value is the first sign of a one-off. |
+| Cyan text on white | The light-theme link colour from the tokens | HookProbe Cyan #00B4FF | The bright cyan is too light to read on white |
+| Architecture diagram | Boxes with 1px lines, labelled arrows, one cyan focus node | A different colour for every box | Colour that carries no meaning hides the one that does |
+| Network topology | Shape for the device type, colour only for state | Colour for the device type | State must be the first thing seen |
+<!-- END GENERATED:scenarios-visual -->
+
+## Moving Mission Control to these tokens
+
+Load `dist/legacy-bridge.css` after `dist/tokens.css`: today's names keep working with the new values. Then rename.
+
+<!-- BEGIN GENERATED:bridge -->
+| Today | Value today | Becomes | New value (dark) | Change |
+|---|---|---|---|---|
+| `--hp-void` | `#050508` | `--hp-color-surface-sunken` | `#050508` | same |
+| `--hp-canvas` | `#0a0a0f` | `--hp-color-surface-canvas` | `#0A0A0F` | same |
+| `--hp-surface` | `#12121a` | `--hp-color-surface-raised` | `#12121A` | same |
+| `--hp-surface-elevated` | `#16161f` | `--hp-color-surface-overlay` | `#16161F` | same |
+| `--hp-border` | `rgba(255,255,255,0.07)` | `--hp-color-border-subtle` | `rgb(255 255 255 / 0.07)` | same |
+| `--hp-border-accent` | `rgba(0,180,255,0.18)` | `--hp-color-border-accent` | `rgb(0 180 255 / 0.18)` | same |
+| `--hp-cyan` | `#00B4FF` | `--hp-color-brand-primary` | `#00B4FF` | same |
+| `--hp-blue` | `#00B4FF` | `--hp-color-brand-primary` | `#00B4FF` | same; duplicate name, retire |
+| `--hp-green` | `#00FF9D` | `--hp-color-status-ok` | `#00FF9D` | same |
+| `--hp-purple` | `#A855F7` | `--hp-color-status-ai` | `#A855F7` | same |
+| `--hp-amber` | `#ffaa00` | `--hp-color-status-attention` | `#FFAA00` | same |
+| `--hp-red` | `#FF6B6B` | `--hp-color-status-critical` | `#D4003A` | changed: fills become signal red; red text moves to status-critical-fg (#FB7F7B, close to today) |
+| `--hp-orange` | `#ff6b00` | `--hp-color-severity-high` | `#EE6E3F` | changed: re-stepped so high separates from critical and medium |
+| `--hp-grey` | `#5a5a6a` | `--hp-color-text-disabled` | `#615F70` | changed slightly; disabled text only (2.9:1 fails as content) |
+| `--hp-text-primary` | `#e0e0e0` | `--hp-color-text-primary` | `#DCDDE2` | near-identical; neutral now tinted toward the brand hue |
+| `--hp-text-secondary` | `#9a9aab` | `--hp-color-text-secondary` | `#A3A3B0` | near-identical |
+| `--hp-text-muted` | `#8a8a9a` | `--hp-color-text-muted` | `#888B9B` | near-identical |
+| `--hp-text-label` | `#858596` | `--hp-color-text-muted` | `#888B9B` | merged into muted |
+| `--hp-font` | `system stack` | `--hp-font-family-ui` | `-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, "Roboto", sans-serif` | same |
+| `--hp-font-mono` | `JetBrains Mono stack` | `--hp-font-family-mono` | `"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", "Menlo", "Consolas", "Liberation Mono", monospace` | same face; longer fallback list |
+| `--hp-radius` | `8px` | `--hp-radius-md` | `8px` | same |
+| `--hp-gap` | `16px` | `--hp-space-16` | `16px` | same |
+| `--hp-gradient` | `linear-gradient(135deg,#00B4FF,#00FF9D)` | `--hp-gradient-signature` | `linear-gradient(135deg, #00b4ff 0%, #00ff9d 100%)` | same |
+| `--hp-glass` | `rgba(10,10,15,0.7)` | `--hp-color-surface-glass` | `rgb(10 10 15 / 0.7)` | same |
+| `--hp-glow-cyan` | `cyan glow` | `--hp-shadow-glow` | `0 0 24px 0 rgb(0 180 255 / 0.25)` | one glow token replaces three |
+<!-- END GENERATED:bridge -->
+
 ## Icons, pictures and screenshots
 
-- **Icons:** 24px grid, 1.5px stroke, round joins, the text colour, always with a label unless the meaning is universal.
+- **Icons:** 24px grid, 1.7px stroke, round caps and joins, no fill, the text colour, at 16, 20 or 24px, always with a label unless the meaning is universal.
 - **Photography:** real devices and real places, natural light. No hooded figures, padlocks, code rain or glowing globes.
 - **Illustration:** flat, 1px lines on the surface colours, one cyan accent.
 - **Screenshots:** the real product. Write "simulated data" on the picture when it is. Remove names, addresses and keys.

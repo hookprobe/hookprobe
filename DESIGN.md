@@ -114,67 +114,134 @@ components:
 ---
 # HookProbe design system
 
-Read this before you make anything that carries the HookProbe name: a screen, a page, a slide, a diagram or a message.
-The values above are generated from [`tokens.json`](tokens.json). The full guide is in [`brand/`](brand/README.md).
+Read this file before you generate any HookProbe interface, page, chart, slide or picture. The values above are
+generated from `@tokens.json`. The complete set, as CSS variables for both themes, is `@brand/dist/tokens.css`; type
+classes are `@brand/dist/type.css`. Names, wording and messaging are in `@brand/rules.json`. After any change run
+`python3 tools/brand/build.py`, then `python3 tools/brand/lint.py`. The full guide is in [`brand/`](brand/README.md).
+
+If a decision you need is missing here, stop, say what is missing and propose an answer. Never invent a colour, a font, a
+logo or a claim. The operator decides.
 
 ## Overview
 
-HookProbe OS is a security operating system. It should feel precise, calm and open to inspection, like a good instrument.
-The operator may be tired or worried, so the screen stays quiet until something matters.
+HookProbe OS is a security operating system. Its brand looks like an instrument, not an advertisement: a near-black
+canvas, one cyan, a few signal colours that each mean one thing, and numbers set in a mono face. The personality is
+precise, calm, candid and plain.
 
-- **One bold thing per view.** In Mission Control that is the Organism Status orb. Elsewhere it is one cyan action.
-- **Neon is signal, never decoration.** If it glows, something is happening.
-- **Evidence over effect.** Show the real screen, the real number, and where it came from.
-- **Our terminal heritage shows in the data face**, not in making people feel they need a command line.
+Three laws decide most questions:
 
-If a decision you need is missing here, stop, say what is missing and propose an answer. Do not invent a colour, a font, a
-logo or a claim.
+1. **Neon is signal, never decoration.** A bright colour says that something is live, healthy, wrong or selected.
+2. **Use a token, never a value.** Pick from the closed set of names in this file. A raw hex, pixel size or duration
+   in new code is a defect.
+3. **Meaning never rests on colour alone.** Every status and severity carries a word and a glyph.
+
+Dark is the default and the product theme. Light serves documents, print and bright rooms. Both use the same token
+names, so nothing is ever inverted by a filter. Tokens come in three tiers: primitives (`color.palette`,
+`color.signal`), semantic roles (`color.dark`, `color.light`, the scales) and component recipes (`components` above).
+Code uses the last two tiers only.
 
 ## Colors
 
-HookProbe Cyan on HookProbe Black. Colour carries one meaning each: green healthy, blue information, amber needs
-attention, red critical, purple AI, grey inactive.
+- **HookProbe Cyan `#00B4FF`** is the action and focus colour on dark. On light surfaces the action colour is cyan 50,
+  `#007DB3`, because `#00B4FF` reaches only 2.3:1 on white.
+- **HookProbe Black `#0A0A0F`** is the canvas. Depth comes from tonal steps: sunken, canvas, raised, overlay.
+- **One colour language.** Green: healthy. Cyan: information and action. Amber: attention. Red: critical. Violet: AI.
+  Grey: inactive. Each status has a fill, a text colour (`-fg`), a subtle background, a border and an `on-` colour for
+  text placed on the fill. A status colour is never used for anything else.
+- **Between themes,** the meaning of each colour stays the same and so does the critical red. Surfaces, text and the shade
+  of the other signals change, step by step; light is not dark inverted.
+- **Text** has five levels: strong, primary, secondary, muted, disabled. Text reaches 4.5:1 on every surface; large
+  text and interface shapes reach 3:1. The pairs are listed and checked in the contract inside `@tokens.json`.
+- **Text on fills** always uses the matching `on-` token, because the right choice can differ between the themes.
+- **Ramps are named by contrast grade.** Two steps 40 grades apart reach 3:1, 50 apart reach 4.5:1, 70 apart reach 7:1.
+- **Charts** use series 1 to 8 in that order, never cycled and never repainted when a filter changes the count. More
+  than eight series become "Other" or small multiples. Charts sit on canvas or raised surfaces, with a legend or
+  direct labels. Neighbouring series stay apart for every common type of colour blindness, blue-yellow included, only in
+  this order. Sequential data uses the cyan ramp; diverging data uses cyan and orange around a neutral midpoint.
+- **The cyan-to-green gradient** appears at most once per view.
 
-- Use semantic variables such as `var(--hp-color-status-critical)`. Never write a hex value in a component.
-- **What stays the same in both themes:** what each colour means, and the critical red.
-- **What changes:** surfaces, text, and the shade of a signal. Bright cyan, green and amber cannot be read on white, so the
-  light theme uses a darker step of the same hue. Light is chosen step by step; it is not dark inverted.
-- Dark is the default for the product. Print and long documents use light.
-- Never show a state by colour alone. Add the word, and a glyph for severity.
+<!-- BEGIN GENERATED:severity -->
+| Severity | Level glyph | Dark fill | Light fill | Text on fill (dark / light) |
+|---|---|---|---|---|
+| Critical | 4 bars | `#D4003A` (signal red) | `#D4003A` (signal red) | `#FFFFFF` / `#FFFFFF` |
+| High | 3 bars | `#EE6E3F` (signal orange) | `#E26800` (orange 40) | `#0A0A0F` / `#0A0A0F` |
+| Medium | 2 bars | `#FFAA00` (signal amber) | `#825904` (amber 60) | `#0A0A0F` / `#FFFFFF` |
+| Low | 1 bar | `#A3A3B0` (ink 30) | `#373947` (ink 80) | `#0A0A0F` / `#FFFFFF` |
+| Info | 0 bars (outline) | `#757483` (ink 50) | `#888B9B` (ink 40) | `#FFFFFF` / `#0A0A0F` |
+
+| Theme | Smallest distance, normal vision | Smallest distance, colour-vision deficiency |
+|---|---|---|
+| dark | 15.2 (high / medium) | 10.2 (critical / high) |
+| light | 15.3 (critical / high) | 6.6 (critical / medium) |
+<!-- END GENERATED:severity -->
 
 ## Typography
 
-- **Product type** (`product`): fixed sizes, system fonts, so the device ships no font files.
-- **Expressive type** (`expressive`): Inter, sizes that scale with the window. For the website, decks and covers.
-- **JetBrains Mono** is for data: addresses, ports, hashes, code, KPI numbers. Not for paragraphs.
-- Sentence case everywhere. Capitals only for the small `label` and `eyebrow` styles.
-- Do not skip a heading level. Keep prose under 680px wide, aligned left.
+Two faces. The sans face is for reading: Inter on marketing pages, documents and slides, and the system interface
+stack inside the product, so the on-device console ships no font files. JetBrains Mono is for data, code, labels and
+key numbers.
+
+Two type sets. `product` is fixed in pixels on a 14 px base for interfaces and dense documents. `expressive` is fluid
+on an 18 px base for marketing and slides. Rules that hold for both:
+
+- Nothing is smaller than 11 px. Labels are 11 px mono, upper case, tracked 0.08 em.
+- Weights are 400, 500, 600 and 700. Emphasis comes from size and weight, not from colour.
+- Numbers in tables and KPIs are tabular and right-aligned, in the mono face.
+- Sentence case everywhere. Text is left-aligned, never justified; only a marketing hero may be centred.
+- Running text is at most 680 px wide.
 
 ## Layout
 
-A 4px base with the steps listed above. 12 columns on compact, desktop and wide screens. Panels sit on a grid of equal gutters.
-Touch targets are at least 44px. Space separates groups; use a line only where space is not enough.
+The base unit is 4 px and every distance comes from the spacing scale above. The grid has 4 columns on phones and
+tablets, 8 from 1024 px and 12 from 1280 px, with 16 px gutters (12 px on phones). Content stops at 1760 px in the product, 1200 px on marketing pages
+and 680 px for prose. Interactive targets are at least 44 px; controls are 28, 36 or 44 px high. The product is a grid
+of cards 16 px apart: one subject per card, the most important number first.
 
 ## Elevation & Depth
 
-In the dark theme, higher means lighter: sunken, canvas, raised, overlay, with a hairline border. Shadows are for the light
-theme and for things that float. No decorative glow.
+In the dark theme, depth is a tonal step plus a hairline border. Shadows are for things that float: popovers, menus
+and dialogs. Glow is one token and it means live state; it is never elevation. In the light theme the raised, overlay
+and modal shadows carry depth. Stacking order comes from the layer tokens, never from a new `z-index`.
 
 ## Shapes
 
-Small radii: `sm` for badges and diagram nodes, `md` for panels and buttons, `lg` for dialogs, `full` for chips. Icons are 1.5px
-strokes on a 24px grid, in the text colour. No emoji in the interface or the documentation.
+Radii are 4 px for controls and badges, 8 px for cards, 12 px for dialogs, 16 px for large marketing panels, and
+fully round for chips and pills. Borders are 1 px. The focus ring is 2 px in the focus colour with a 2 px offset, on
+every interactive element.
+
+Icons are drawn on a 24 px grid with a 1.7 px stroke, round caps and joins and no fill; they inherit the text colour
+and are used at 16, 20 or 24 px. An emoji or a text pictograph is not an icon.
+
+The logo is the lockup of emblem and wordmark, or the emblem alone below 120 px. It is white on dark and HookProbe
+Black on light: one colour, no gradient, outline, shadow, rotation or stretch. Keep clear space of one cap height on
+every side. The lockup is at least 120 px wide and the emblem at least 20 px. Use only the files listed in
+[`brand/assets.json`](brand/assets.json).
 
 ## Motion & Micro-interaction
 
-Motion shows a change of state, then stops. Nothing important depends on it. With reduced motion set, everything is still.
+Motion explains a change of state and then stops. State changes take 120 ms, surfaces enter in 200 ms and leave in
+120 ms, layout shifts take 320 ms. The 2400 ms pulse belongs to live status only. There is no parallax, no looping
+decoration and no animated gradient. When the reader prefers reduced motion every duration becomes 0 ms; the
+generated CSS does this already.
 
 ## Voice & Content Strategy
 
-Plain words, short sentences, the point first. Say what happened, what it means and what to do. No hype, no fear, no
-promise of perfect security. Names, banned words and approved text are in [`brand/02-voice.md`](brand/02-voice.md).
+<!-- BEGIN GENERATED:traits -->
+| Trait | Means | Do | Don't |
+|---|---|---|---|
+| **Precise** | Numbers, names and mechanisms, not adjectives. | Blocked 214 SYN packets from 203.0.113.7 in 2 s. | Blocked some suspicious traffic. |
+| **Calm** | Steady when the network is not. The worse the news, the plainer the sentence. | Critical: printer-2 is contacting a known command server. Quarantine it? | URGENT!!! Your network is under attack! |
+| **Candid** | Says what is unfinished and what it cannot see, before the reader finds out. | Local retention: 9 days. Older events are gone unless you offload them. | Unlimited history. |
+| **Plain** | Short words, one idea per sentence, no vendor dialect. | Say what you want. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
+<!-- END GENERATED:traits -->
 
-Give each capability its true status:
+- Write names exactly as the terminology table in `@brand/rules.json` gives them: HookProbe OS, Mission Control, heqk,
+  AEGIS, NAPSE, HYDRA, QSecBit, Senzorium.
+- An error says what happened, why, and what to do next. It names the object and says what still works.
+- A button names its action and its object. Sentence case. No exclamation marks.
+- A claim carries a number and a source. The licence is source-available. The product is in pre-release until the
+  release notes say otherwise.
+- Give each capability its true status, in these words:
 
 <!-- BEGIN GENERATED:claims -->
 | Claim status | Write | What it means |
@@ -186,55 +253,48 @@ Give each capability its true status:
 | **Retired** | Do not mention it, except in history | V1 products, protocols and tiers |
 <!-- END GENERATED:claims -->
 
+- Never use an absolute security claim, a superlative, or a word from the banned list in `@brand/rules.json`.
+
 ## Components
 
-The recipes above are the only approved combinations. The rules that go with them are in
-[`brand/04-applications.md`](brand/04-applications.md).
+The recipes above are the closed set. Each maps a part to tokens; build new parts from the same tokens before adding
+a recipe. A view has one primary button. A card holds one subject. A KPI tile shows the label above the number and
+the trend below it. A severity badge always shows glyph, word and fill together. A status banner holds an icon, one
+sentence and one action. Tables use the data face for numbers and a hairline between rows.
 
 ## Do's and Don'ts
-
-### Look
 
 <!-- BEGIN GENERATED:scenarios-visual -->
 | Situation | Right | Wrong | Reason |
 |---|---|---|---|
-| Logo on a light page | The ink logo, or the logo that adapts to the theme | The white logo | White on white cannot be seen |
-| Making a panel stand out | One step up in surface, and space around it | A cyan glow | Neon is a signal, so a decorative glow reads as an event |
+| A badge for something new | The info status tokens. | A new hex value, or signal green because it looks fresh. | Green means healthy, and only healthy. |
+| Making a key number stand out | Size and weight: the KPI type token in the strong text colour. | Neon cyan text, or a glow. | Neon is signal. A glow on a number says alert. |
+| A chart with three series | Series 1 to 3 in order, with a legend or direct labels. | Status colours, the gradient, or red for the competitor. | Status colours are reserved. A fixed order keeps one colour for one entity. |
+| The logo on a background | White on dark, HookProbe Black on light, with clear space of one cap height. | A cyan or gradient logo, an outline, a shadow, or a busy photograph behind it. | One colour keeps the mark legible down to 20 px. |
+| Raising a card in the dark theme | A tonal step, raised on canvas, plus a hairline border. | A drop shadow, or a glow. | Shadows vanish on near-black, and glow is reserved for live state. |
+| Using the cyan-to-green gradient | Once per view at most: a hero rule, the QSecBit orb, one accent line. | Gradient text, gradient buttons, gradient card backgrounds. | A signature used everywhere stops being one. |
+| Keyboard focus | A 2 px focus ring with a 2 px offset on every interactive element. | `outline: none` with a colour change only. | Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7. |
+| Documents, print and bright rooms | The light theme: the same token names with their light values. | A CSS filter that inverts the dark interface, or dark slides sent to a printer. | Light values are chosen per token, not flipped. |
+| An icon | A stroke icon on the 24 px grid that inherits the text colour. | An emoji or a dingbat such as a check mark character. | Text pictographs change shape and colour with the operating system. |
+| Spacing that does not quite fit | The nearest value on the scale: 4, 8, 12, 16, 24, 32. | 5, 7, 10 or 15 px to make it fit. | An off-scale value is the first sign of a one-off. |
 | Cyan text on white | The light-theme link colour from the tokens | HookProbe Cyan #00B4FF | The bright cyan is too light to read on white |
 | Architecture diagram | Boxes with 1px lines, labelled arrows, one cyan focus node | A different colour for every box | Colour that carries no meaning hides the one that does |
 | Network topology | Shape for the device type, colour only for state | Colour for the device type | State must be the first thing seen |
 <!-- END GENERATED:scenarios-visual -->
 
-### Product
-
 <!-- BEGIN GENERATED:scenarios-product -->
 | Situation | Right | Wrong | Reason |
 |---|---|---|---|
-| Showing severity | Level glyph, the word and the colour | A red dot | Some people cannot tell red from orange |
-| Hardware is missing | Grey the control and say what it needs | Hide it with no explanation, or show an error | The capability is absent; nothing is broken |
-| A dangerous action | "Block this device", with what will stop working | "OK" | The button must say what will happen |
-| Critical alert | What happened, to which device, what was done, one next step | A full-screen red flash | Red marks the event; the words get it handled |
+| An update fails its signature check | Update not installed. The image signature does not match the pinned operator key. The device keeps running v0.0-26. Check where the image came from, then try again. | Oops! Something went wrong. | What happened, why, what still works, what to do. No charm during a failure. |
+| A button that cuts a device off the network | Quarantine printer-2, then a confirmation that states the effect: it loses network access until you release it. | OK. Yes. Submit. | The button says what will happen and to what. |
+| Showing a severity | The level glyph, the word Critical, and the critical fill, together. | A red dot, or a coloured emoji, alone. | Colour alone fails for about one man in twelve, and emoji look different on every system. |
+| A view with nothing to show | No alerts in the last 24 hours. Senzorium is capturing on 2 interfaces. | Nothing to see here. | An empty security view must prove that the sensor is alive. |
+| A feature this hardware cannot run | The control is greyed, with the reason: needs a Wi-Fi 7 radio, not present on this device. | Hide it without a word, or show an error after the click. | The interface is driven by the Platform Manifest: render, grey with a reason, or omit. |
+| An AI explanation | Why, confidence as a percentage, the evidence items, the model that produced it, and related events. | AI thinks this is bad. | An explanation the operator cannot check is an opinion. |
+| Numbers in a table | 1,284 flows, 3.2 GB, 14:02:11 UTC, in the data face, right-aligned. | Proportional digits; 3.2 gigs; a time with no zone. | Columns must align, and the unit and the zone are part of the value. |
+| Showing how much history is kept | Local retention: 9 days of events on this device, measured. | Unlimited history. | Retention is bounded by storage, and the real window is shown. |
 | Dashboard panel | One question per panel, and every number opens its evidence | Six gauges that lead nowhere | A number without evidence cannot be acted on |
 <!-- END GENERATED:scenarios-product -->
 
-### Words
-
-<!-- BEGIN GENERATED:scenarios-voice -->
-| Situation | Right | Wrong | Reason |
-|---|---|---|---|
-| Describing AI | "The model explains the alert. Policy decides what is blocked." | "AI-powered autonomous defence" | The model is never in the enforcement path |
-| A feature tested only in QEMU | "Works in QEMU. Not yet run on hardware." | "Supported" | Readers plan around the word "supported" |
-| Save failed | "Settings not saved. The device is still using your last settings. Check the connection and try again." | "Oops! Something went wrong." | The operator needs the state and the next step |
-| A quiet day | "No threats detected in the last 24 hours" | "You are 100% protected" | We can report what we saw, not what is impossible |
-<!-- END GENERATED:scenarios-voice -->
-
-### Marketing
-
-<!-- BEGIN GENERATED:scenarios-marketing -->
-| Situation | Right | Wrong | Reason |
-|---|---|---|---|
-| Screenshot in a deck | A real screen, with "simulated data" when it is | A mock-up shown as the product | Trust is the product |
-| Speaking of competitors | A dated, sourced comparison of one fact | "Unlike legacy vendors" | Readers check |
-| Landing page hero | One headline, one sentence, one cyan button, and a real screen | Three buttons over a glowing globe | One action is easier to take than three |
-| A claim nobody has tested | Leave it out, or label it with its claim status | Write it now and check later | An untrue security claim is the most expensive kind |
-<!-- END GENERATED:scenarios-marketing -->
+More examples for words are in [`brand/02-voice.md`](brand/02-voice.md), and for marketing in
+[`brand/04-applications.md`](brand/04-applications.md).

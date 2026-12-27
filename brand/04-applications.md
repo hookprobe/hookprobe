@@ -96,3 +96,36 @@ One true thing, one link, one picture. Say "we". No threat news used as bait.
 ## Email
 
 600px wide, light theme, system fonts, one button, and a plain-text version.
+
+## Right and wrong
+
+### Product
+
+<!-- BEGIN GENERATED:scenarios-product -->
+| Situation | Right | Wrong | Reason |
+|---|---|---|---|
+| An update fails its signature check | Update not installed. The image signature does not match the pinned operator key. The device keeps running v0.0-26. Check where the image came from, then try again. | Oops! Something went wrong. | What happened, why, what still works, what to do. No charm during a failure. |
+| A button that cuts a device off the network | Quarantine printer-2, then a confirmation that states the effect: it loses network access until you release it. | OK. Yes. Submit. | The button says what will happen and to what. |
+| Showing a severity | The level glyph, the word Critical, and the critical fill, together. | A red dot, or a coloured emoji, alone. | Colour alone fails for about one man in twelve, and emoji look different on every system. |
+| A view with nothing to show | No alerts in the last 24 hours. Senzorium is capturing on 2 interfaces. | Nothing to see here. | An empty security view must prove that the sensor is alive. |
+| A feature this hardware cannot run | The control is greyed, with the reason: needs a Wi-Fi 7 radio, not present on this device. | Hide it without a word, or show an error after the click. | The interface is driven by the Platform Manifest: render, grey with a reason, or omit. |
+| An AI explanation | Why, confidence as a percentage, the evidence items, the model that produced it, and related events. | AI thinks this is bad. | An explanation the operator cannot check is an opinion. |
+| Numbers in a table | 1,284 flows, 3.2 GB, 14:02:11 UTC, in the data face, right-aligned. | Proportional digits; 3.2 gigs; a time with no zone. | Columns must align, and the unit and the zone are part of the value. |
+| Showing how much history is kept | Local retention: 9 days of events on this device, measured. | Unlimited history. | Retention is bounded by storage, and the real window is shown. |
+| Dashboard panel | One question per panel, and every number opens its evidence | Six gauges that lead nowhere | A number without evidence cannot be acted on |
+<!-- END GENERATED:scenarios-product -->
+
+### Marketing
+
+<!-- BEGIN GENERATED:scenarios-marketing -->
+| Situation | Right | Wrong | Reason |
+|---|---|---|---|
+| A hero section | Eyebrow, a headline of 8 words that states the outcome, a lead of 30 words, one primary action, one real screenshot. | Three calls to action, a hooded figure, a spinning globe, a padlock. | One message and one action. Security clichés say generic vendor. |
+| Proving a claim | A number with its source: a 33-row separation matrix blocks every release. | Trusted by thousands. Logos of customers we do not have. | Invented proof is a liability. Show the gate. |
+| A product picture | A real build with lab data and the version visible. | A concept mock-up with features that do not exist. | An evaluator compares the picture with the product in the first minute. |
+| A social card | 1200 by 630 px, one line of 8 words, the lockup bottom left, the canvas colour, one signal colour at most. | A paragraph, four colours, a huge centred logo. | It must read at 400 px wide in a feed. |
+| A case study | The situation, what was deployed, the measured result with its period, and a named quote approved in writing. | A large bank, unnamed, with superlatives. | Specifics or nothing. |
+| Explaining the risk | A consumer router shows nothing about what crosses it. HookProbe OS shows every flow. | Hackers are already inside your network! | Inform; do not frighten. Fear attracts once and repels the practitioners we need. |
+| Stating the price of the licence | The three rows: household free, research free, everyone else a commercial licence. | Free forever. Community edition. | It must match the licensing policy word for word. |
+| A claim nobody has tested | Leave it out, or label it with its claim status | Write it now and check later | An untrue security claim is the most expensive kind |
+<!-- END GENERATED:scenarios-marketing -->

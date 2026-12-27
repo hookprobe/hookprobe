@@ -618,6 +618,23 @@ def r_logos(t, ctx):
     return table(["File", "Use", "Minimum width"], rows)
 
 
+def r_foundation(t, ctx):
+    f = ctx["rules"]["foundation"]
+    rows = [[f"**{k.capitalize()}**", f[k]] for k in ("mission", "vision", "positioning", "promise")]
+    return table(["", "Statement"], rows) + "\n" + table(
+        ["Value", "What it means", "What it looks like"], [[f"**{v['name']}**", v["means"], v["looks_like"]] for v in f["values"]])
+
+
+def r_traits(t, ctx):
+    rows = [[f"**{x['name']}**", x["means"], x["do"], x["dont"]] for x in ctx["rules"]["traits"]]
+    return table(["Trait", "Means", "Do", "Don't"], rows)
+
+
+def r_writing(t, ctx):
+    rows = [[f"**{x['topic']}**", x["rule"], x["right"], x["wrong"]] for x in ctx["rules"]["writing"]]
+    return table(["Topic", "Rule", "Right", "Wrong"], rows)
+
+
 def scenarios(area):
     def render(t, ctx):
         rows = [[s["situation"], s["right"], s["wrong"], s["reason"]] for s in ctx["rules"]["scenarios"] if s["area"] == area]
@@ -631,7 +648,7 @@ REGIONS = {
     "fonts": r_fonts, "space": r_space, "size": r_size, "radius": r_radius, "layer": r_layer, "motion": r_motion, "elevation": r_elevation,
     "grid": r_grid, "charts": r_charts, "severity": r_severity, "status": r_status, "bridge": r_bridge, "components": r_components,
     "terms": r_terms, "banned": r_banned, "taglines": r_taglines, "descriptions": r_descriptions, "personas": r_personas, "pillars": r_pillars,
-    "contexts": r_contexts, "claims": r_claims, "logos": r_logos, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
+    "contexts": r_contexts, "claims": r_claims, "foundation": r_foundation, "traits": r_traits, "writing": r_writing, "logos": r_logos, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
     "scenarios-marketing": scenarios("marketing"),
 }
 
