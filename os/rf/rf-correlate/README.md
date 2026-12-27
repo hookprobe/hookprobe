@@ -54,11 +54,14 @@ counted only against other steady ones).
 
 In one receiver's spectra a fast periodic emitter is also a train of bursts for the path
 that looks for hoppers. In the synthetic scene tried (on for 1.5 ms of every 2.5 ms,
-beside a link of 250 packets a second) the link was then reported as a hopper of unknown
-protocol, which is never a control link here, so nothing was paired; the emitter itself
-was reported as such a hopper too, on its one frequency. With an emitter on for 20 ms of
-every 40 ms the link kept its rule and the pair was proposed. Both are pinned as tests
-(`tests/pipeline.rs`); the first is a limit of the stages below, not of this one.
+beside a link of 250 packets a second) the link keeps its rule and the pair is proposed,
+at 4.4 s with confidence 16, as with an emitter on for 20 ms of every 40 ms. That rests
+on [`burst-sorter`](../burst-sorter/) taking a train on one frequency out before it sorts
+a band by timing: sorted by timing alone the link was reported as a hopper of unknown
+protocol, which is never a control link here, and nothing was paired. Both are tests
+(`tests/pipeline.rs`). The sorter's own limits still apply: a train whose interval is a
+whole multiple of the link's, in step with it, is not told from one of the link's
+channels.
 
 The correlator learns when the node's own watching began from the first thing receiver 0
 is told and from `tick`, so tick it from the start, not only once something is on air.

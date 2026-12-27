@@ -84,10 +84,23 @@ fn link_and_steady(link_from_us: u64, steady_from_us: u64, seconds: u64) -> Vec<
 /// The same, with the 4 MHz emitter on only in the frames `on` says, counted from the
 /// frame it comes on air in.
 fn link_and_emitter(link_from_us: u64, steady_from_us: u64, on: impl Fn(u64) -> bool, seconds: u64) -> Vec<Hypothesis> {
+    link_and_emitter_sorted(link_from_us, steady_from_us, on, seconds, burst_sorter_default_same_freq_hz())
+}
+
+/// What the sorter takes for one frequency unless a test says otherwise.
+fn burst_sorter_default_same_freq_hz() -> u32 {
+    spectrum_ingest::Config::new(burst_extract::Config::new(WIDE_FIRST_HZ, WIDE_BIN_HZ as u32, FRAME_US as u32), 7, 20).sorter.same_freq_hz
+}
+
+/// The same, with the sorter told how far apart two bursts on one frequency may be
+/// (0: it sorts by timing alone).
+fn link_and_emitter_sorted(link_from_us: u64, steady_from_us: u64, on: impl Fn(u64) -> bool, seconds: u64, same_freq_hz: u32) -> Vec<Hypothesis> {
     use elrs_detector::{sim, DOMAINS};
     let dom = DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
     let spectrum = burst_extract::Config::new(WIDE_FIRST_HZ, WIDE_BIN_HZ as u32, FRAME_US as u32);
-    let mut ingest = Ingest::<WIDE, 256>::new(spectrum_ingest::Config::new(spectrum, 7, 20)).unwrap();
+    let mut pipeline = spectrum_ingest::Config::new(spectrum, 7, 20);
+    pipeline.sorter.same_freq_hz = same_freq_hz;
+    let mut ingest = Ingest::<WIDE, 256>::new(pipeline).unwrap();
     let mut correlator = Correlator::<8>::new(Config::default()).unwrap();
     let mut hypotheses: Vec<Hypothesis> = Vec::new();
     let bin_of = |hz: u64| ((hz - WIDE_FIRST_HZ + WIDE_BIN_HZ / 2) / WIDE_BIN_HZ) as usize;
@@ -172,13 +185,20 @@ fn a_link_and_an_emitter_that_keeps_a_period_become_one_hypothesis_from_the_spec
 }
 
 #[test]
-fn a_fast_periodic_emitter_in_the_same_spectra_hides_the_link_from_its_rule_and_nothing_is_paired() {
-    // A limit, pinned so that it is not forgotten. An emitter that is on for 1.5 ms of
-    // every 2.5 ms is, for the path that looks for hoppers, 160 bursts a window beside
-    // the link's 100. In these spectra the link is then reported as a hopper of unknown
-    // protocol, which is never a control link here, and so is the emitter itself, on
-    // its one frequency. The periodic rule fires all the same; there is no link to
-    // pair it with.
-    let got = link_and_emitter(2_000_000, 2_300_000, |frame| frame % 50 < 30, 7);
+fn a_fast_periodic_emitter_in_the_same_spectra_does_not_hide_the_link_from_its_rule() {
+    // An emitter that is on for 1.5 ms of every 2.5 ms is, for the path that looks for
+    // hoppers, 160 bursts a window beside the link's 100, and every 20 ms one of each
+    // begins in the same frame. Sorted by timing alone the two trade those bursts, and
+    // the link is reported as a hopper of unknown protocol, which is never a control
+    // link here. The sorter takes the train on one frequency out first.
+    let fast = |frame: u64| frame % 50 < 30;
+    let got = link_and_emitter(2_000_000, 2_300_000, fast, 7);
+    assert_eq!(got.iter().map(|h| (h.candidate, h.emitter.source)).collect::<Vec<_>>(), [(Candidate::ContinuingEmitter, Source::ElrsSignature), (Candidate::ControlLinkWithPeriodicEmitter, Source::ElrsSignature)]);
+    let h = got[1];
+    assert_eq!((h.confidence_pct, h.at_us, h.periodic.map(|p| (p.source, p.first_seen_us))), (16, 4_400_000, Some((Source::PeriodicEmitter, 2_400_000))));
+    assert_eq!(burst_sorter_default_same_freq_hz(), 200_000);
+
+    // by timing alone, as it was: two hoppers of unknown protocol, and nothing to pair
+    let got = link_and_emitter_sorted(2_000_000, 2_300_000, fast, 7, 0);
     assert_eq!(got.iter().map(|h| (h.candidate, h.emitter.source)).collect::<Vec<_>>(), [(Candidate::ContinuingEmitter, Source::UnknownHopper); 2]);
 }
