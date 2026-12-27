@@ -107,7 +107,9 @@ an independent review.
   - A stolen device with the owner's right can weaken it to the floor: one snapshot a week, two kept, each
     locked 14 days. It cannot turn it off or shorten a lock that exists. Every other device's `check` says
     once that the schedule was set.
-  - What the node answers as its schedule is its word; `snapshots` lists what is there.
+  - What the node answers as its schedule is its word. `check` and `schedule` hold it against the listing:
+    no snapshot of the node's own, the newest older than a period, or locked for less than it says
+    (2026-12-27). Not found: a node that writes false times on its snapshots.
 - No physical power-cut qualification of any drive.
 - No reproducible build or independent review yet.
 

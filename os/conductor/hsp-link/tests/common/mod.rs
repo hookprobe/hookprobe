@@ -132,6 +132,13 @@ impl Node {
         self.core.set_wall_clock(Some(wall));
     }
 
+    /// The storage core's own timer at wall-clock time `wall`: idle transfers, and the node's own snapshots.
+    #[allow(dead_code)]
+    pub fn core_tick(&mut self, wall: u64) {
+        self.core.set_wall_clock(Some(wall));
+        self.core.tick(&mut self.fs, wall).expect("a direct engine never waits");
+    }
+
     pub fn public(&self) -> pair::NodeKeys {
         let public = self.keys.public();
         let mut keys = pair::NodeKeys { x25519: public.x_pk(), mlkem_ek: [0; pair::MLKEM_EK_LEN] };

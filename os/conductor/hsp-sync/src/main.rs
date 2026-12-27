@@ -44,6 +44,11 @@
 //! Snapshots already taken keep their locks. `check` says once when the schedule was set since this device
 //! last looked.
 //!
+//! `schedule` and `check` also look at what is there: they list the node's own snapshots and say when the
+//! newest is older than a period (and a little: an eighth of it, at least two hours), when there is none, or
+//! when it is locked for less than the schedule says. That is a node that was off, has lost the time or has
+//! stopped; `check` then exits 1 every time. The times are the ones the node wrote and this computer's clock.
+//!
 //! Under a limit `push` sends no file whose bytes are more than the room left, and says so.
 //!
 //! `--chunk-kb` (default 256, a multiple of 4, at most 4,096) is the sealed size of a chunk. A node bounds the
@@ -77,12 +82,28 @@ fn checked(c: &Checked) {
     if let Some((seen, answered)) = c.behind {
         println!("FOUND behind: a member signed that it saw root generation {seen}, and the node answers {answered}: an older state of its disk");
     }
+    if let Some((s, k)) = &c.schedule_broken {
+        kept_said(s, k);
+    }
     println!("INDEX {} objects, newest root generation {}", c.objects, c.newest);
+}
+
+/// What the listing shows of the node's schedule.
+fn kept_said(s: &hsp_sync::Sched, k: &hsp_sync::Kept) {
+    match k.newest_age {
+        None => println!("FOUND no snapshot: the node says it takes one every {} and lists none of its own. Its clock may not be set (it takes none without the time), or it has only just started", span(s.every)),
+        Some(age) if k.late => println!("FOUND late snapshot: the node says it takes one every {}, and its newest is {} old by this computer's clock. The node was off, has lost the time, or is not taking them", span(s.every), span(age)),
+        Some(age) => println!("KEPT {} of the node's own snapshots, the newest {} old", k.listed, span(age)),
+    }
+    if k.lock_short > 0 {
+        println!("FOUND short lock: the node's newest snapshot is locked for {} less than the {} its schedule says", span(k.lock_short), span(s.lock));
+    }
 }
 
 /// A length of time in days and hours.
 fn span(seconds: u64) -> String {
     match (seconds / 86_400, seconds % 86_400 / 3600) {
+        (0, 0) => format!("{} min", seconds / 60),
         (0, h) => format!("{h} h"),
         (d, 0) => format!("{d} d"),
         (d, h) => format!("{d} d {h} h"),
@@ -258,7 +279,10 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             if s.skipped {
                 println!("SKIPPED: the last period went without a snapshot, because locked snapshots hold every number. It takes one again when the oldest lock runs out");
             }
-            Ok(!s.skipped)
+            // What the listing shows of it: the schedule above is the node's word.
+            let kept = hsp_sync::kept(&s, &hsp_sync::snapshots(&mut shell, &cfg)?, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "this computer's clock is before 1970")?.as_secs());
+            kept_said(&s, &kept);
+            Ok(!s.skipped && !kept.open())
         }
         "usage" => {
             let u = hsp_sync::usage(&mut shell, &cfg)?;
