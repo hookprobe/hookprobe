@@ -32,8 +32,11 @@ ceiling is the lowest of the four (20), it is halved when the two did not come o
 within three seconds of each other, and halved again when there is more than one
 candidate. Nothing is read from either signal: the pairing rests on times alone.
 
-The correlator learns when watching began from the first thing it is told, so tick it from
-the start, not only once something is on air. A steady emitter that stops and returns is a
+The correlator learns when the node's own watching began from the first thing receiver 0
+is told and from `tick`, so tick it from the start, not only once something is on air.
+What another receiver heard says nothing of when the node began to read spectra (method
+version 4; before it, a sensor unit's earlier firing could make a span that was there when
+the node began look as if it had come on air). A steady emitter that stops and returns is a
 new activity. A steady emitter alone forms no hypothesis here: its detector already
 follows it.
 
@@ -59,12 +62,23 @@ receiver 0, known exactly).
   inside a hypothesis, not a key. Where a pairing asks how many links there are, one link
   heard twice is counted once. Handed over as one receiver's, the same firings are two
   transmitters at once, at half the confidence.
+- A steady emitter another receiver measured comes in with `steady_placed`: its first
+  sighting and its latest window, each placed on the shared timeline with a bound, the
+  run of the receiver's clock its own times are on, and since when the receiver's reports
+  are known to be whole. Whether it was seen to come on air is that receiver's matter and
+  is settled when the span is first told: first seen at least a second after its reports
+  became whole, with its bound against it. With no such statement it is followed and never
+  paired. The detection's own times tell one span from the next and are used for nothing
+  else. One steady emitter heard by two receivers gives two pairings, each on its own
+  receiver's times, and is counted once where a pairing asks how many there are; two
+  spans one receiver tells apart are two.
 
 **Limits.** A bound is the caller's statement: a clock further off than its bound gives a
 wrong pairing and nothing here can tell. `receivers` is the count when the hypothesis was
 formed; a receiver that reports later is not in it, and the hypothesis is not said again.
-A steady emitter is taken as receiver 0's with its times exact, since no record from a
-sensor unit carries one. Bounds apply at both ends of everything, so a link's own length
+"Whole since" is the caller's statement too: it rests on the receiver having measured
+every window since, which nothing here can check, and a span another receiver measured is
+placed once, with the bound it had when it was first told. Bounds apply at both ends of everything, so a link's own length
 is understated by twice its bound although one clock measured both ends. The confidence values and every threshold are placeholders chosen by hand, not
 calibrated. Only an ExpressLRS detection counts as a control link; an unknown hopper does
 not, because that rule also matches Bluetooth. The caller refers to a broadcasting

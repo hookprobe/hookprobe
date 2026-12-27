@@ -71,6 +71,17 @@
 //!   there are.
 //! - **A bound is the caller's statement.** A clock further off than its bound gives a
 //!   wrong pairing, and nothing here can tell.
+//! - **Receiver 0 is the correlator's own**: the node that reads spectra itself. When
+//!   its watching began is learned from what receiver 0 is told and from
+//!   [`tick`](Correlator::tick), never from another receiver's inputs, which say
+//!   nothing of when the node began to read spectra.
+//! - **A steady emitter another receiver measured** comes in with
+//!   [`steady_placed`](Correlator::steady_placed). Whether it was seen to come on air
+//!   is then that receiver's matter: the caller states since when the receiver's
+//!   reports are known to be whole ([`SteadyPlaced::whole_since_us`]). With no such
+//!   statement the emitter is followed and never paired. One steady emitter heard by
+//!   two receivers is two activities and may give two pairings, each on its own
+//!   receiver's times; it is counted once where a pairing asks how many there are.
 //!
 //! **Tested on synthetic detections only.** `no_std`, no heap, integer arithmetic only.
 
@@ -79,7 +90,7 @@ use spectrum_ingest::{Detection, SteadyDetection};
 
 /// The method every hypothesis names, as the schema requires.
 pub const METHOD_NAME: &str = "rf-correlate";
-pub const METHOD_VERSION: u16 = 3;
+pub const METHOD_VERSION: u16 = 4;
 /// The class of every record this crate could give rise to (ADR 0089 D2).
 pub const EVIDENCE_CLASS: &str = "Inferred";
 
@@ -142,6 +153,32 @@ pub struct Placed {
     pub at_us: u64,
     /// How far `at_us` may be from the truth, either way, microseconds.
     pub bound_us: u64,
+}
+
+/// Where a steady emitter that another receiver measured lies on the shared timeline.
+///
+/// The detection's own times are on its receiver's clock and are used only to tell one
+/// span from the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SteadyPlaced {
+    /// The receiver that measured the span: the caller's own number for it.
+    pub receiver: u8,
+    /// Which run of the receiver's clock the detection's own times are on: a sensor
+    /// unit's boot number. A span of another run is another span.
+    pub clock_run: u32,
+    /// The start of the window the span was first seen in, microseconds on the shared
+    /// timeline, and how far that may be from the truth, either way.
+    pub first_seen_us: u64,
+    pub first_bound_us: u64,
+    /// The start of the window the rule fired on, and its bound.
+    pub at_us: u64,
+    pub bound_us: u64,
+    /// The moment, on the shared timeline, by which the receiver was surely measuring
+    /// and from which every report of it is known to have arrived: no restart, no
+    /// report lost on the way, none the receiver says it dropped. `None` if the caller
+    /// cannot say. A span first seen less than [`Config::onset_guard_us`] after it,
+    /// with its bound against it, was not seen to come on air.
+    pub whole_since_us: Option<u64>,
 }
 
 /// What a hypothesis proposes.
@@ -258,7 +295,11 @@ impl Hypothesis {
 enum Kind {
     Emitter { rule: RuleRef, interval_us: u32, hop_interval: u8, low_hz: u64, high_hz: u64 },
     Broadcast { handle: u16 },
-    Steady { rule: RuleRef, low_hz: u64, high_hz: u64 },
+    /// `own_first_us` and `clock_run` tell one span from the next on its receiver's own
+    /// clock. `came_on_air` is the answer for a span another receiver measured, fixed
+    /// when it was first told; `None` for the node's own, which is judged against when
+    /// the node's watching began.
+    Steady { rule: RuleRef, low_hz: u64, high_hz: u64, own_first_us: u64, clock_run: u32, came_on_air: Option<bool> },
 }
 
 #[derive(Clone, Copy)]
@@ -359,6 +400,9 @@ impl Activity {
             (Kind::Emitter { rule, interval_us, hop_interval, low_hz, high_hz }, Kind::Emitter { rule: r, interval_us: i, hop_interval: h, low_hz: l, high_hz: u }) => {
                 self.receiver != o.receiver && self.source == o.source && rule == r && interval_us.abs_diff(i) <= tol_us && hop_interval == h && low_hz <= u && l <= high_hz && self.may_overlap(o)
             }
+            (Kind::Steady { rule, low_hz, high_hz, .. }, Kind::Steady { rule: r, low_hz: l, high_hz: u, .. }) => {
+                self.receiver != o.receiver && rule == r && low_hz <= u && l <= high_hz && self.may_overlap(o)
+            }
             _ => false,
         }
     }
@@ -421,38 +465,70 @@ impl<const A: usize> Correlator<A> {
         self.since_us
     }
 
-    /// Watching had surely begun by the latest moment an input can have spoken of.
-    fn told_of(&mut self, t_us: u64, bound_us: u64) {
+    /// The node's own watching had surely begun by the latest moment one of its own
+    /// inputs can have spoken of. Another receiver's input says nothing of it.
+    fn told_of(&mut self, receiver: u8, t_us: u64, bound_us: u64) {
+        if receiver != 0 {
+            return;
+        }
         let t_us = t_us.saturating_add(bound_us);
         self.since_us = Some(self.since_us.map_or(t_us, |s| core::cmp::min(s, t_us)));
     }
 
-    /// The steady-emitter rule fired on a span. Evidence that describes no emitter, or
-    /// comes from another rule, is ignored. A span that stopped and came back is a new
-    /// activity: its detector gives it a new first sighting. Its times are taken as they
-    /// stand, as receiver 0's: no record from a sensor unit carries a steady emitter, so
-    /// one comes only from spectra the node reads itself.
-    pub fn steady(&mut self, s: &SteadyDetection, mut sink: impl FnMut(Hypothesis)) {
+    /// The steady-emitter rule fired on a span of spectra the node reads itself.
+    /// Evidence that describes no emitter, or comes from another rule, is ignored. A
+    /// span that stopped and came back is a new activity: its detector gives it a new
+    /// first sighting. Its times are taken as they stand, as receiver 0's.
+    pub fn steady(&mut self, s: &SteadyDetection, sink: impl FnMut(Hypothesis)) {
+        let (first_us, now_us) = (s.found.first_seen_us, s.found.window_start_us);
+        self.steady_at(s, 0, 0, (first_us, 0), (now_us, 0), None, sink)
+    }
+
+    /// The steady-emitter rule fired on a span another receiver measured, which `placed`
+    /// puts on the shared timeline. The detection's own times are on that receiver's
+    /// clock and tell one span from the next, no more. Receiver 0 is the node's own and
+    /// is not taken here: for it, [`steady`](Correlator::steady).
+    ///
+    /// Whether the span was seen to come on air is settled when it is first told, from
+    /// [`SteadyPlaced::whole_since_us`]; a later statement does not change it.
+    pub fn steady_placed(&mut self, s: &SteadyDetection, placed: SteadyPlaced, sink: impl FnMut(Hypothesis)) {
+        if placed.receiver == 0 {
+            return;
+        }
+        let guard = self.cfg.onset_guard_us;
+        let came_on_air = placed.whole_since_us.is_some_and(|whole| placed.first_seen_us.saturating_sub(placed.first_bound_us) >= whole.saturating_add(guard));
+        self.steady_at(s, placed.receiver, placed.clock_run, (placed.first_seen_us, placed.first_bound_us), (placed.at_us, placed.bound_us), Some(came_on_air), sink)
+    }
+
+    #[allow(clippy::too_many_arguments)] // one private step behind two entries
+    fn steady_at(&mut self, s: &SteadyDetection, receiver: u8, clock_run: u32, first: (u64, u64), now: (u64, u64), came_on_air: Option<bool>, mut sink: impl FnMut(Hypothesis)) {
         let Some(em) = s.evidence.emitter else { return };
         if s.evidence.source != Source::SteadyEmitter {
             return;
         }
-        let (first_us, now_us) = (s.found.first_seen_us, s.found.window_start_us);
-        self.told_of(first_us, 0);
-        self.expire(now_us, 0);
+        let ((first_us, first_bound_us), (now_us, bound_us)) = (first, now);
+        let own_first_us = s.found.first_seen_us;
+        self.told_of(receiver, first_us, first_bound_us);
+        self.expire(now_us, bound_us);
         let same = |a: &Activity| match a.kind {
-            Kind::Steady { rule, low_hz, high_hz } => rule == em.rule && a.first_us == first_us && low_hz <= em.band_high_hz && em.band_low_hz <= high_hz,
+            Kind::Steady { rule, low_hz, high_hz, own_first_us: f, clock_run: run, .. } => {
+                a.receiver == receiver && rule == em.rule && f == own_first_us && run == clock_run && low_hz <= em.band_high_hz && em.band_low_hz <= high_hz
+            }
             _ => false,
         };
         match self.acts.iter_mut().flatten().find(|a| same(a)) {
             Some(a) => {
                 a.sightings += 1;
-                a.seen_until(now_us, 0);
-                a.kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz };
+                a.seen_until(now_us, bound_us);
+                if let Kind::Steady { low_hz, high_hz, .. } = &mut a.kind {
+                    (*low_hz, *high_hz) = (em.band_low_hz, em.band_high_hz);
+                }
             }
             None => {
-                let kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz };
-                if self.insert(Activity::fresh(Source::SteadyEmitter, kind, 0, first_us, core::cmp::max(first_us, now_us), 0)).is_none() {
+                let kind = Kind::Steady { rule: em.rule, low_hz: em.band_low_hz, high_hz: em.band_high_hz, own_first_us, clock_run, came_on_air };
+                let mut fresh = Activity::fresh(Source::SteadyEmitter, kind, receiver, first_us, first_us, first_bound_us);
+                fresh.seen_until(now_us, bound_us);
+                if self.insert(fresh).is_none() {
                     return;
                 }
             }
@@ -474,7 +550,7 @@ impl<const A: usize> Correlator<A> {
         let Some(em) = d.evidence.emitter else { return };
         let (start_us, bound_us) = (placed.at_us, placed.bound_us);
         let end_us = start_us.saturating_add(d.window.length_us as u64);
-        self.told_of(start_us, bound_us);
+        self.told_of(placed.receiver, start_us, bound_us);
         self.expire(start_us, bound_us);
 
         let tol = self.cfg.interval_tol_us;
@@ -557,7 +633,7 @@ impl<const A: usize> Correlator<A> {
             return;
         }
         let (t_us, bound_us) = (placed.at_us, placed.bound_us);
-        self.told_of(t_us, bound_us);
+        self.told_of(placed.receiver, t_us, bound_us);
         self.expire(t_us, bound_us);
         let same = |a: &Activity| a.source == source && matches!(a.kind, Kind::Broadcast { handle: h } if h == handle);
         match self.acts.iter_mut().flatten().find(|a| same(a)) {
@@ -578,7 +654,7 @@ impl<const A: usize> Correlator<A> {
 
     /// Time has passed with nothing new: drop what has stopped and judge what remains.
     pub fn tick(&mut self, now_us: u64, mut sink: impl FnMut(Hypothesis)) {
-        self.told_of(now_us, 0);
+        self.told_of(0, now_us, 0);
         self.expire(now_us, 0);
         for i in 0..A {
             self.judge(i, now_us, &mut sink);
@@ -669,10 +745,17 @@ impl<const A: usize> Correlator<A> {
                     sink(hypothesis(Candidate::BroadcastWithControlLink, &a, Some(b.support()), confidence));
                 }
             }
-            // a steady emitter that was seen to come on air, on air together with the link
-            // (a steady emitter's own times are exact: it comes from spectra the node reads)
-            let came_on_air = |x: &Activity| x.is_steady() && self.since_us.is_some_and(|s| x.first_us >= s.saturating_add(self.cfg.onset_guard_us));
-            let steadies = self.acts.iter().flatten().filter(|x| came_on_air(x)).count();
+            // a steady emitter that was seen to come on air, on air together with the link:
+            // the node's own against when its watching began, another receiver's as it
+            // was stated; one heard by two receivers is counted once
+            let came_on_air = |x: &Activity| match x.kind {
+                Kind::Steady { came_on_air: Some(stated), .. } => stated,
+                Kind::Steady { came_on_air: None, .. } => self.since_us.is_some_and(|s| x.first_us >= s.saturating_add(self.cfg.onset_guard_us)),
+                _ => false,
+            };
+            let steadies = (0..A)
+                .filter(|&n| self.acts[n].is_some_and(|x| came_on_air(&x) && !self.acts[..n].iter().flatten().any(|y| came_on_air(y) && x.heard_also_as(y, tol))))
+                .count();
             for (j, b) in self.acts.iter().enumerate() {
                 let Some(b) = b else { continue };
                 let overlap = a.sure_overlap_us(b);
@@ -759,7 +842,7 @@ mod tests {
         assert_eq!(got.len(), 1);
         let h = got[0];
         assert_eq!((h.candidate, h.confidence_pct, h.concurrent), (Candidate::ContinuingEmitter, 30, 1));
-        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 3 });
+        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 4 });
         assert!(h.alternatives.contains(&Alternative::SeveralEmittersWithTheSameSettings));
         assert_eq!(
             h.emitter,
@@ -1169,7 +1252,12 @@ mod tests {
         let e = got[0].emitter;
         assert_eq!((e.receiver, e.first_seen_us, e.last_seen_us, e.first_bound_us, e.last_bound_us), (4, 7_000_000, 8_200_000, 250, 250));
         assert_eq!((e.first_window, e.last_window, got[0].receivers, got[0].at_us), (100, 102, 1, 8_200_000));
-        assert_eq!(c.watching_since(), Some(7_000_250), "watching had surely begun by the latest moment the first input can mean");
+        // another receiver's firing says nothing of when the node itself began to watch,
+        // and nor does a broadcast frame another receiver heard
+        c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 3, at_us: 1_000, bound_us: 0 }, |_| {});
+        assert_eq!(c.watching_since(), None);
+        c.detection_placed(&elrs(200, "ISM2G4", 4_000), Placed { receiver: 0, at_us: 9_000_000, bound_us: 250 }, |_| {});
+        assert_eq!(c.watching_since(), Some(9_000_250), "the node's watching had surely begun by the latest moment its first input can mean");
     }
 
     #[test]
@@ -1365,5 +1453,176 @@ mod tests {
         // With no tick, watching is known to have begun only at the first input: 2.4 s is
         // the steady emitter's own first report, so it was not seen to come on air.
         assert_eq!(run(0, false), None);
+    }
+
+    const BAND_5G8: u64 = 5_800_000_000;
+
+    /// A span a sensor unit measured: first seen at 1.0 s of the unit's own clock, which
+    /// the caller places at `first` on the shared timeline, and fired on in the window
+    /// that began at `at_us` there.
+    fn placed(receiver: u8, first: (u64, u64), at_us: u64, bound_us: u64, whole_since_us: Option<u64>) -> (SteadyDetection, SteadyPlaced) {
+        let own = steady_at(1_000_000, 1_000_000 + (at_us - first.0), BAND_5G8);
+        (own, SteadyPlaced { receiver, clock_run: 1, first_seen_us: first.0, first_bound_us: first.1, at_us, bound_us, whole_since_us })
+    }
+
+    fn pairing(got: &[Hypothesis]) -> Option<(u8, u64)> {
+        got.iter().find(|h| h.candidate == Candidate::ControlLinkWithSteadyEmitter).map(|h| (h.confidence_pct, h.at_us))
+    }
+
+    #[test]
+    fn a_steady_emitter_another_receiver_measured_is_paired_only_if_it_was_seen_to_come_on_air() {
+        // The node hears a link from 2.0 s. A sensor unit, receiver 2, measures a span
+        // first seen at 2.4 s give or take `bound`; its rule fires in every window from
+        // 3.6 s. `whole` is what the caller states of the unit's reports at each firing.
+        let run = |bound: u64, whole: &dyn Fn(u32) -> Option<u64>| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.tick(0, |_| {});
+            for seq in 5..24u32 {
+                got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+                if seq >= 9 {
+                    let (s, at) = placed(2, (2_400_000, bound), seq as u64 * WINDOW_US, bound, whole(seq));
+                    c.steady_placed(&s, at, |h| got.push(h));
+                }
+            }
+            got
+        };
+        let got = run(500, &|_| Some(0));
+        assert_eq!(kinds(&got), [Candidate::ContinuingEmitter, Candidate::ControlLinkWithSteadyEmitter]);
+        // two seconds together that 500 µs either way cannot take away: one window later
+        // than for a span the node measured itself
+        let h = got[1];
+        assert_eq!((h.confidence_pct, h.at_us, h.emitter.receiver, h.receivers), (20, 4_800_000, 0, 1));
+        let s = h.steady.unwrap();
+        assert_eq!((s.source, s.rule, s.receiver), (Source::SteadyEmitter, Some(RuleRef { name: "steady-emitter", version: 1 }), 2));
+        // on the shared timeline, with the bounds it was placed with; nothing of the unit's own clock
+        assert_eq!((s.first_seen_us, s.first_bound_us, s.last_seen_us, s.last_bound_us, s.sightings), (2_400_000, 500, 4_800_000, 500, 4));
+        assert!(!h.may_open_alert() && !h.establishes_identity());
+
+        // wider bounds, later: the overlap must be sure
+        assert_eq!(pairing(&run(300 * MS, &|_| Some(0))), Some((20, 5_200_000)));
+        assert_eq!(pairing(&run(1_400 * MS, &|_| Some(0))), Some((20, 7_200_000)));
+        // 2.4 s give or take 1.401 s may be less than a second after the unit's reports began
+        assert_eq!(pairing(&run(1_401 * MS, &|_| Some(0))), None);
+
+        // with nothing said of the unit's reports, the span is followed and never paired
+        assert_eq!(pairing(&run(500, &|_| None)), None);
+        // reports whole since 1.3995 s: the span was first seen a second after, to the microsecond
+        assert_eq!(pairing(&run(500, &|_| Some(1_399_500))), Some((20, 4_800_000)));
+        assert_eq!(pairing(&run(500, &|_| Some(1_399_501))), None);
+        // a report lost just before the span was first seen: it may have been on air all along
+        assert_eq!(pairing(&run(500, &|_| Some(2_000_000))), None);
+        // it is settled when the span is first told: a break after that does not undo it,
+        // and a better statement later does not grant it
+        assert_eq!(pairing(&run(500, &|seq| if seq == 9 { Some(0) } else { None })), Some((20, 4_800_000)));
+        assert_eq!(pairing(&run(500, &|seq| if seq == 9 { None } else { Some(0) })), None);
+    }
+
+    #[test]
+    fn a_placed_span_is_told_from_the_next_by_its_receiver_and_its_own_clock() {
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let nothing = |_: Hypothesis| panic!("a steady emitter alone says nothing");
+        let steadies = |c: &Correlator<8>| c.activities().filter(|a| a.source == Source::SteadyEmitter).map(|a| (a.receiver, a.first_seen_us, a.first_bound_us, a.last_seen_us, a.last_bound_us, a.sightings)).collect::<Vec<_>>();
+        let (s, at) = placed(2, (2_400_000, 500), 3_600_000, 500, Some(0));
+        c.steady_placed(&s, at, nothing);
+        // The next firing on the same span, after the unit's clock was set again: the
+        // first sighting is now placed 300 µs later and better known. It is the span
+        // already followed, and the place it was first given stands.
+        let (s, at) = placed(2, (2_400_300, 100), 4_000_300, 100, Some(0));
+        c.steady_placed(&s, at, nothing);
+        assert_eq!(steadies(&c), [(2, 2_400_000, 500, 4_000_300, 100, 2)]);
+        // the same figures on another run of the unit's clock are another span
+        let (s, at) = placed(2, (2_400_000, 500), 4_400_000, 500, Some(0));
+        c.steady_placed(&s, SteadyPlaced { clock_run: 2, ..at }, nothing);
+        // and so are the same figures from another receiver
+        c.steady_placed(&s, SteadyPlaced { receiver: 3, ..at }, nothing);
+        assert_eq!(steadies(&c), [(2, 2_400_000, 500, 4_000_300, 100, 2), (2, 2_400_000, 500, 4_400_000, 500, 1), (3, 2_400_000, 500, 4_400_000, 500, 1)]);
+        // receiver 0 is the node's own and is not taken here; nor is another rule's evidence
+        c.steady_placed(&s, SteadyPlaced { receiver: 0, ..at }, nothing);
+        let mut other = s;
+        other.evidence.source = Source::UnknownHopper;
+        c.steady_placed(&other, SteadyPlaced { receiver: 4, ..at }, nothing);
+        other = s;
+        other.evidence.emitter = None;
+        c.steady_placed(&other, SteadyPlaced { receiver: 4, ..at }, nothing);
+        assert_eq!((c.live(), c.watching_since()), (3, None), "and none of it says when the node began to watch");
+
+        // A firing placed at 6.5 s give or take a second may have been made at 5.5 s:
+        // it does not say that a span last seen at 4.4 s has stopped.
+        let (s, at) = placed(5, (6_000_000, MS), 6_500_000, 1_000 * MS, None);
+        c.steady_placed(&s, at, nothing);
+        assert_eq!(c.live(), 4);
+        // nothing is dropped until it has surely stopped: last seen at 4.4 s give or take 500 µs
+        c.tick(5_900_500, |_| {});
+        assert_eq!(c.live(), 3, "the first span, last seen at 4.0003 s, has gone");
+        c.tick(5_900_501, |_| {});
+        assert_eq!(c.live(), 1);
+    }
+
+    #[test]
+    fn one_steady_emitter_heard_by_two_receivers_is_counted_once() {
+        // The node hears a link from 2.0 s. Receiver 2 measures a span first seen at
+        // 2.4 s; so does `second`, on `centre`.
+        // Receiver 2's reports are whole since `first_whole`, or nothing is said of them.
+        let run_stated = |centre: u64, second: u8, first_whole: Option<u64>| {
+            let second_first = 2_400_000;
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            c.tick(0, |_| {});
+            for seq in 5..20u32 {
+                got.extend(run(&mut c, &elrs(seq, "ISM2G4", 4_000)));
+                let start = seq as u64 * WINDOW_US;
+                if seq >= 9 {
+                    let (s, at) = placed(2, (2_400_000, 500), start, 500, first_whole);
+                    c.steady_placed(&s, at, |h| got.push(h));
+                }
+                if start >= second_first + 3 * WINDOW_US {
+                    // (on its receiver's own clock it was first seen at 1.4 s)
+                    let (_, at) = placed(second, (second_first, 500), start, 500, Some(0));
+                    c.steady_placed(&steady_at(1_400_000, 1_400_000 + (start - second_first), centre), at, |h| got.push(h));
+                }
+            }
+            got.iter().filter(|h| h.candidate == Candidate::ControlLinkWithSteadyEmitter).map(|h| (h.steady.unwrap().receiver, h.confidence_pct, h.at_us)).collect::<Vec<_>>()
+        };
+        let run = |centre: u64, second: u8| run_stated(centre, second, Some(0));
+        // On one span of the band: two pairings, each on its own receiver's times, and
+        // neither called a guess, since as far as anything here can tell it is one emitter.
+        assert_eq!(run(BAND_5G8, 3), [(2, 20, 4_800_000), (3, 20, 4_800_000)]);
+        // 40 MHz apart they are two, and which of them belongs to the link is a guess
+        assert_eq!(run(BAND_5G8 + 40_000_000, 3), [(2, 10, 4_800_000), (3, 10, 4_800_000)]);
+        // spans that meet by one hertz are one (each is 6 MHz wide)
+        assert_eq!(run(BAND_5G8 + 6_000_000, 3), [(2, 20, 4_800_000), (3, 20, 4_800_000)]);
+        assert_eq!(run(BAND_5G8 + 6_000_001, 3), [(2, 10, 4_800_000), (3, 10, 4_800_000)]);
+        // Two spans one receiver tells apart are two, wherever they lie: its detector
+        // reports one span for one stretch of the band.
+        assert_eq!(run(BAND_5G8, 2), [(2, 10, 4_800_000), (2, 10, 4_800_000)]);
+        // Receiver 2 did not see it come on air and receiver 3 did: one pairing, on
+        // receiver 3's times, and it is the one candidate there is.
+        assert_eq!(run_stated(BAND_5G8, 3, None), [(3, 20, 4_800_000)]);
+    }
+
+    #[test]
+    fn what_another_receiver_heard_does_not_say_when_the_node_began_to_watch() {
+        // A sensor unit, receiver 3, has heard a link since 0. The node begins to read
+        // spectra at 10 s and finds a span in its very first window.
+        let run = |node_watched_from_the_start: bool| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            if node_watched_from_the_start {
+                c.tick(0, |_| {});
+            }
+            for seq in 0..40u32 {
+                heard(&mut c, 3, seq, 0, 200, 4_000, &mut got);
+                if seq >= 28 {
+                    c.steady(&steady_at(10_000_000, seq as u64 * WINDOW_US, BAND_5G8), |h| got.push(h));
+                }
+            }
+            (pairing(&got), c.watching_since())
+        };
+        // The span was there when the node began: it was not seen to come on air, and
+        // the unit's hour of firings does not make it so.
+        assert_eq!(run(false), (None, Some(10_000_000)));
+        // had the node watched from 0, it would have seen it come on air, ten seconds after the link
+        assert_eq!(run(true), (Some((10, 12_000_000)), Some(0)));
     }
 }

@@ -323,6 +323,16 @@ pub struct StaysOnAir {
     pub detection: SteadyDetection,
     /// The start of the window it fired on, in common time.
     pub stamp: Stamp,
+    /// The start of the window the span was first followed from, in common time,
+    /// carried there from the same record's time as `stamp`.
+    pub first_seen: Stamp,
+    /// The moment from which this path's knowledge of the unit is whole: since then, on
+    /// this boot, no record number was passed over, the unit has said of no
+    /// observation that it dropped it, and no span came that could not be followed.
+    /// Before it, a span may have been on air and not followed here. A span first seen
+    /// well after it was seen to come on air, as far as the unit measured every window,
+    /// which no record says.
+    pub whole_since: Stamp,
 }
 
 /// The periodic-emitter rule fired on spans the unit measured.
@@ -443,6 +453,11 @@ pub struct Path<const M: usize> {
     short: Option<(u64, u64)>,
     /// The spans the unit measured, followed from window to window.
     on_air: steady_detector::Follower<{ spectrum_ingest::STEADY_TRACKS }>,
+    /// From this moment of the boot's clock on, nothing is known to be missing: see
+    /// [`StaysOnAir::whole_since`].
+    whole_from_us: u64,
+    /// The latest window start a span record of this boot has stated.
+    newest_span_us: u64,
     stats: Stats,
 }
 
@@ -472,6 +487,8 @@ impl<const M: usize> Path<M> {
             drops_from_us: 0,
             short: None,
             on_air: steady_detector::Follower::new(cfg.steady).ok()?,
+            whole_from_us: 0,
+            newest_span_us: 0,
             stats: Stats::default(),
         })
     }
@@ -512,8 +529,14 @@ impl<const M: usize> Path<M> {
             (self.stated_dropped, self.newest_observation, self.drops_from_us, self.short) = (0, None, 0, None);
             // a span of the boot before is on another clock
             self.on_air.reset();
+            // and what the unit measured before this record is not known here
+            (self.whole_from_us, self.newest_span_us) = (header.time.mono_us, 0);
         }
-        self.numbered(header.seq);
+        if self.numbered(header.seq) {
+            // Records leave a unit oldest first: the one that did not come was made no
+            // later than this one.
+            self.broken_at(header.time.mono_us);
+        }
         match accepted.record.body {
             Body::Observation(o) => {
                 if self.newest_observation.is_none_or(|(seq, _)| header.seq > seq) {
@@ -539,17 +562,24 @@ impl<const M: usize> Path<M> {
         self.end_now(&mut sink);
     }
 
+    /// Something is now known to be missing up to `mono_us` of the boot's clock.
+    fn broken_at(&mut self, mono_us: u64) {
+        self.whole_from_us = self.whole_from_us.max(mono_us);
+    }
+
     /// Keep count of record numbers: one passed over is a record that did not arrive.
-    fn numbered(&mut self, seq: u64) {
+    /// Whether this record passed a number over.
+    fn numbered(&mut self, seq: u64) -> bool {
         let Some(next) = self.next_record else {
             (self.next_record, self.first_record) = (Some(seq.saturating_add(1)), seq);
-            return;
+            return false;
         };
         if seq >= next {
             let gap = seq - next;
             self.gap_pending = self.gap_pending.saturating_add(u32::try_from(gap).unwrap_or(u32::MAX));
             self.stats.missing = self.stats.missing.saturating_add(gap);
             self.next_record = Some(seq.saturating_add(1));
+            return gap > 0;
         } else if seq >= self.first_record {
             // a late record: the table takes a number once, so this one was passed over
             if self.gap_pending > 0 {
@@ -559,6 +589,7 @@ impl<const M: usize> Path<M> {
             }
             self.stats.missing = self.stats.missing.saturating_sub(1);
         }
+        false
     }
 
     /// A heartbeat's count of dropped observations. The count only rises within a boot,
@@ -573,6 +604,8 @@ impl<const M: usize> Path<M> {
                 _ => (from_us, until_us),
             });
             self.stats.unit_dropped += observations as u64;
+            // what it dropped, it had observed before it wrote this heartbeat
+            self.broken_at(until_us);
             sink(Event::Dropped(Dropped {
                 boot: header.boot,
                 from_us,
@@ -640,10 +673,16 @@ impl<const M: usize> Path<M> {
                     rule => fired = Some(rule),
                 });
                 let Some(span) = seen else {
+                    // not followed: its span, if it goes on, begins again at a later window
                     self.stats.late_spans += 1;
+                    self.broken_at(self.newest_span_us);
                     return;
                 };
+                self.newest_span_us = self.newest_span_us.max(header.time.mono_us);
                 let followed = taken != steady_detector::Taken::NoRoom;
+                if !followed {
+                    self.broken_at(header.time.mono_us);
+                }
                 self.stats.spans += 1;
                 self.stats.unfollowed_spans += u64::from(!followed);
                 sink(Event::Span(OnAir {
@@ -661,7 +700,9 @@ impl<const M: usize> Path<M> {
                     Some(steady_detector::Event::Detection(found)) => {
                         self.stats.steady += 1;
                         let detection = SteadyDetection { found, evidence: rf_evidence::from_steady(&found, provenance) };
-                        sink(Event::Steady(StaysOnAir { boot, detection, stamp }));
+                        let first_seen = self.stamp(known_of(header.time), found.first_seen_us);
+                        let whole_since = self.stamp(known_of(header.time), self.whole_from_us);
+                        sink(Event::Steady(StaysOnAir { boot, detection, stamp, first_seen, whole_since }));
                     }
                     Some(steady_detector::Event::Periodic(found)) => {
                         self.stats.periodic += 1;
