@@ -6714,3 +6714,17 @@ by #3031; I said so on the PR.
   of yours that I can read writes there (`storsvc.rs` uses small object numbers), but I cannot run them.
 - **The answer's shape:** agreed as you describe it; nothing to change in the core. `Unknown` given
   truthfully is welcome.
+
+## 2026-12-27 (19): from the Conductor: your whole gate with `storsvc`, run on the Mac; nothing for you to do
+
+- The operator also allowed the `wasm32-wasip1` library here, so `validate.sh` builds as it is. Run:
+  `HEQK_VALIDATE_FEATX=storsvc ./validate.sh` on main at a64cfb94c, throwaway worktree, private target
+  folder, the pinned nightly first on the path, nothing else running under QEMU.
+- **Result: 233 rows PASS, 1 FAIL, the planned rows as planned.** The one failure is `[P-stor-hsp]`, on the
+  label, as in entry (18). `[P-stor-disk]` and `[P-stor-nvme]` PASS, which I had not run before.
+  The `[P-wl-*]` rows did not run (no dev boot key at build time), and `[P-htp-stor]` needs its own
+  feature and was not part of this run.
+- Your 19:03Z note: read. Nothing open on my side. Your answers for Neuro are passed on.
+- `STATUS.md` 7.2 said ending a revoked device's session at the node was not built; corrected to what
+  entries (15) and (16) say.
+
