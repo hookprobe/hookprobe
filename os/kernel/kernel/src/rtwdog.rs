@@ -140,6 +140,31 @@ pub fn pet(now: u64, freq: u64) {
     }
 }
 
+/// Finding F-07 (`rstbackoff`): can the boot-time restart wait pet the PM watchdog? Only after the boot confirm
+/// (`hvc #1`: before it, pets would keep HBoot's boot watchdog alive) and only with an HBoot that serves `hvc #3`.
+#[cfg(feature = "hboot")]
+pub fn boot_wait_can_pet() -> bool {
+    use boot_abi::{BootInfo, BOOTINFO_ADDR, BOOTINFO_MAGIC};
+    let bi = unsafe { &*(BOOTINFO_ADDR as *const BootInfo) };
+    CONFIRMED.load(Relaxed) && should_arm(bi.magic == BOOTINFO_MAGIC, bi.el2_gate, bi.boot_flags)
+}
+
+/// F-07: one pet from the restart wait (the caller checked [`boot_wait_can_pet`]): the PM watchdog is armed for
+/// [`PET_SECS`], so a wait loop that stops resets the unit.
+#[cfg(feature = "hboot")]
+pub fn boot_wait_pet() {
+    hvc_pet();
+}
+
+/// F-07: the restart wait is over: disarm the PM watchdog again (`hvc #1`, as the boot confirm left it), because
+/// nothing pets it between here and [`start`] in the AP loop.
+#[cfg(feature = "hboot")]
+pub fn boot_wait_end() {
+    // SAFETY: hvc #1 is served by HBoot's EL2 gate (checked by `boot_wait_can_pet`); it clears the watchdog's reset
+    // configuration and returns with EL1's registers restored, exactly as in `boot_confirm`.
+    unsafe { core::arch::asm!("hvc #1") };
+}
+
 /// The previous reset was a watchdog-type reset (a hang the runtime watchdog recovered from, a kernel
 /// panic / fatal exception — both reboot through the EL2 gate — or a trial boot that never confirmed).
 pub fn prev_reset_was_watchdog() -> bool {
