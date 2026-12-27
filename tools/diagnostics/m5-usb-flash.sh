@@ -14,11 +14,18 @@
 #
 # The OTG port (upper USB-A socket, DRD0; USB-C is power-only) must be cabled to this host (USB A-A). sudo is needed for the raw write
 # (cached ticket, or SUDO_PASS_FILE = a 0600 file holding the password, as cm5-metal-loop.sh).
+#
+# --remote USER@HOST: the USB cable goes to ANOTHER Linux machine (the bench host had no free USB port, so the
+# M5's cable is on the bench Pi 4). Maskrom entry by relay still happens here; then the loader, MANIFEST, this
+# script and the image are copied to HOST:m5/ and the rest runs there over ssh. HOST needs its own rkdeveloptool
+# (same pinned source, built for its CPU; default path m5/rkdev/rkdeveloptool, or --rkdeveloptool) and the 2207 udev
+# rule (m5-netboot/99-hq-m5-bench.rules.example). If SUDO_PASS_FILE is set here, it is handed to the remote run
+# through a 0600 file that is removed afterwards.
 # docs/design/heqk-nanopi-m5-maskrom-usb-2026-12-13.md
 set -u -o pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FW="$HOME/heqk-m5-bench/fw"
-TARGET="" IMG="" INMASK=0 VERIFY=1 DRY=0 RDEV="${M5_RELAY:-}"
+TARGET="" IMG="" INMASK=0 VERIFY=1 DRY=0 RDEV="${M5_RELAY:-}" REMOTE="" RKD="${M5_RKD:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) TARGET="$2"; shift ;;
@@ -26,6 +33,8 @@ while [ $# -gt 0 ]; do
     --in-maskrom) INMASK=1 ;;
     --relay-dev) RDEV="$2"; shift ;;
     --fw) FW="$2"; shift ;;
+    --remote) REMOTE="$2"; shift ;;
+    --rkdeveloptool) RKD="$2"; shift ;;
     --no-verify) VERIFY=0 ;;
     --dry-run) DRY=1 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
@@ -34,18 +43,49 @@ while [ $# -gt 0 ]; do
 done
 case "$TARGET" in sd|ufs|nvme) ;; *) echo "--target sd|ufs|nvme is required" >&2; exit 2 ;; esac
 [ -f "$IMG" ] || { echo "--image IMG is required" >&2; exit 2; }
-RKD="$FW/rkdeveloptool"
 LDR="$FW/maskrom/m5-maskrom-ums-$TARGET.bin"
-for f in "$RKD" "$LDR"; do [ -e "$f" ] || { echo "missing $f (run tools/build/m5-firmware-build.sh)" >&2; exit 1; }; done
+[ -e "$LDR" ] || { echo "missing $LDR (run tools/build/m5-firmware-build.sh)" >&2; exit 1; }
 ( cd "$FW" && grep " maskrom/m5-maskrom-ums-$TARGET.bin\$" MANIFEST.txt | sha256sum -c --quiet ) \
   || { echo "$LDR does not match $FW/MANIFEST.txt" >&2; exit 1; }
 
-SUDO=(sudo)
-[ -n "${SUDO_PASS_FILE:-}" ] && SUDO=(sudo -S -p '')
-run_sudo() { if [ -n "${SUDO_PASS_FILE:-}" ]; then "${SUDO[@]}" "$@" <"$SUDO_PASS_FILE"; else "${SUDO[@]}" "$@"; fi; }
 say() { echo "[m5-usb-flash] $*"; }
 
-# Block devices whose USB ancestor is vendor 2207 (the board: maskrom ROM and U-Boot's gadget both use 2207:350e).
+if [ -n "$REMOTE" ]; then
+  # ---- remote mode: relay here (if any), everything USB on $REMOTE ----
+  RRKD="${RKD:-m5/rkdev/rkdeveloptool}"
+  SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$REMOTE")
+  say "remote=$REMOTE target=$TARGET image=$(basename "$IMG") loader=$(basename "$LDR")"
+  "${SSH[@]}" "mkdir -p m5/fw/maskrom && test -x $RRKD" || { say "no $RRKD on $REMOTE (build rkdeveloptool there)"; exit 1; }
+  scp -q -o BatchMode=yes "$LDR" "$REMOTE:m5/fw/maskrom/" && scp -q -o BatchMode=yes "$FW/MANIFEST.txt" "$REMOTE:m5/fw/" \
+    && scp -q -o BatchMode=yes "$0" "$REMOTE:m5/m5-usb-flash.sh" || { say "copy to $REMOTE failed"; exit 1; }
+  if [ "$DRY" = 0 ]; then
+    rsz=$("${SSH[@]}" "stat -c %s m5/$(basename "$IMG") 2>/dev/null || echo 0")
+    if [ "$rsz" != "$(stat -c %s "$IMG")" ]; then say "copying the image to $REMOTE"; scp -q -o BatchMode=yes "$IMG" "$REMOTE:m5/" || exit 1; fi
+    if [ "$INMASK" = 0 ] && ! "${SSH[@]}" "$RRKD ld 2>/dev/null | grep -qi maskrom"; then
+      say "relay: maskrom"; python3 "$HERE/m5-relay.py" --dev "$RDEV" maskrom || exit 1
+    fi
+  fi
+  [ "$DRY" = 1 ] && "${SSH[@]}" "test -e m5/$(basename "$IMG") || : > m5/$(basename "$IMG")"   # dry run: a placeholder is enough
+  ropts=(--target "$TARGET" --image "m5/$(basename "$IMG")" --fw m5/fw --rkdeveloptool "$RRKD" --in-maskrom)
+  [ "$VERIFY" = 0 ] && ropts+=(--no-verify)
+  [ "$DRY" = 1 ] && ropts+=(--dry-run)
+  if [ -n "${SUDO_PASS_FILE:-}" ]; then
+    "${SSH[@]}" 'umask 077; cat > m5/.sp' <"$SUDO_PASS_FILE"
+    "${SSH[@]}" "SUDO_PASS_FILE=m5/.sp bash m5/m5-usb-flash.sh ${ropts[*]}; rc=\$?; rm -f m5/.sp; exit \$rc"
+  else
+    "${SSH[@]}" "bash m5/m5-usb-flash.sh ${ropts[*]}"
+  fi
+  exit $?
+fi
+RKD="${RKD:-$FW/rkdeveloptool}"
+[ -x "$RKD" ] || { echo "missing $RKD (run tools/build/m5-firmware-build.sh)" >&2; exit 1; }
+
+SUDO=(sudo)
+# With SUDO_PASS_FILE the ticket is primed once; later sudo calls keep their own stdin (dd reads the image from it).
+sudo_prime() { [ -z "${SUDO_PASS_FILE:-}" ] || sudo -S -p '' -v <"$SUDO_PASS_FILE"; }
+run_sudo() { "${SUDO[@]}" "$@"; }
+
+# Block devices whose USB ancestor is vendor 2207 (the board: the ROM is 2207:350e, U-Boot's ums gadget 2207:0010).
 rk_disks() {
   for b in /sys/block/sd*; do
     [ -e "$b" ] || continue
@@ -71,7 +111,7 @@ if [ "$DRY" = 1 ]; then
   [ "$INMASK" = 1 ] || python3 "$HERE/m5-relay.py" --dry-run maskrom
   exit 0
 fi
-if [ "$INMASK" = 1 ] || in_maskrom; then
+if in_maskrom || [ "$INMASK" = 1 ]; then
   say "1/4 board already in maskrom"
 else
   say "1/4 relay: maskrom"
@@ -100,6 +140,7 @@ case "$IMG" in
   *) CAT=(cat "$IMG") ;;
 esac
 say "3/4 writing (sudo dd)"
+sudo_prime || { say "sudo not available"; exit 1; }
 "${CAT[@]}" | run_sudo dd of="$dev" bs=4M conv=fsync iflag=fullblock status=progress || { say "dd failed"; exit 1; }
 if [ "$VERIFY" = 1 ]; then
   want=$("${CAT[@]}" | tee >(wc -c >"/tmp/m5-usb-flash.$$.len") | sha256sum | cut -d' ' -f1)
