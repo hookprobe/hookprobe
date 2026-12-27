@@ -322,6 +322,28 @@ class TypesD7(unittest.TestCase):
                 self.assertFalse(p.startswith(("/", ".")) or ".." in p.split("/"), p)
                 self.assertTrue(os.path.exists(os.path.join(ROOT, p)), f"{g}: {p} is not in the tree")
 
+    def test_the_brand_gate_is_acceptance_material_no_type_can_reach(self):
+        # ADR 0090 D4/D5: g0 runs the brand lint. What it runs and checks against is protected, and no type's scope
+        # reaches it; a type whose scope did would be refused by `types check`.
+        brand = ("tools/brand/", "brand/", "tokens.json", "DESIGN.md")
+        for p in brand:
+            self.assertIn(p, run.GATE_ACCEPTANCE["g0"])
+            self.assertIn(p, PROTECTED)
+        with open(os.path.join(ROOT, "tools", "ci", "gates.sh"), encoding="utf-8") as f:
+            self.assertIn("tools/brand/lint.py", f.read())
+        good, bad = run.check_types()
+        self.assertEqual(bad, [])
+        for t in good.values():
+            for p in brand:
+                self.assertFalse(run.reachable(run._as_glob(p), t), (t["name"], p))
+        wide = dict(good["docs-fix"], allow=["docs/**", "brand/**"])
+        # refused either way: as a scope the guard rejects wholly, or (were it not protected) as g0's own material
+        self.assertTrue(any("lies wholly inside a protected path" in p
+                            for p in run.type_problems("docs-fix", wide, ROOT, PROTECTED)))
+        unprotected = [p for p in PROTECTED if p != "brand/"]
+        self.assertTrue(any("gate g0 executes or reads brand/" in p
+                            for p in run.type_problems("docs-fix", wide, ROOT, unprotected)))
+
     def test_glob_helpers(self):
         self.assertTrue(run.globs_overlap("os/mission-control/**", "os/mission-control/tests/unit/"))
         self.assertFalse(run.globs_overlap("os/mission-control/src/**", "os/mission-control/tests/unit/"))

@@ -189,7 +189,9 @@ EVAL_FAIL_EXIT = 4               # a fixture's "the patch failed a check"; 1 (or
 # directory and everything under it; anything else is one file. One table; tools/ci/gates.sh is what it follows.
 # Not expressible here: Rust unit tests that live inside the crate they test (g1's `cargo test`).
 GATE_ACCEPTANCE = {
-    "g0": ("tools/ci/", "tools/factory/", "docs/factory/"),
+    # g0 also runs the brand lint and its tests (ADR 0090 D5): the lint, the rules and tokens it checks against,
+    # and the guide whose tables it compares
+    "g0": ("tools/ci/", "tools/factory/", "docs/factory/", "tools/brand/", "brand/", "tokens.json", "DESIGN.md"),
     "g1": ("tools/ci/", "tools/build/httplens-parity/check/", "tools/neuro-research/lab/http_rules.py",
            "tools/neuro-research/lab/http_rules_v5.py", "tools/flash/web/test/"),
     "g2": ("tools/ci/", "os/kernel/validate.sh", "os/kernel/tools/"),
