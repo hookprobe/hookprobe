@@ -1,0 +1,8 @@
+{
+  "kind": "social-card",
+  "request": "brand/04-applications.md, social card template",
+  "eyebrow": "HookProbe OS",
+  "headline": "One node's detection. Everyone's protection.",
+  "lead": "A security operating system that turns one device into a local SOC. No account, no cloud.",
+  "status": "Pre-release"
+}

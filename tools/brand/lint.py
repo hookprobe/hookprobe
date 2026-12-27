@@ -5,6 +5,7 @@
     tools/brand/lint.py                   check everything; exit 1 on any finding
     tools/brand/lint.py --text FILE...    check only the wording of the given files (any page, deck export or draft)
     tools/brand/lint.py --css FILE...     check the style values of the given files, strictly
+    tools/brand/lint.py --drift           list the brand debt that is allowed today: the queue of work. Never fails
     tools/brand/lint.py --update-baseline record LOWER counts for Mission Control (it refuses to raise one)
 
 Standard library only, no network.
@@ -16,6 +17,7 @@ import json
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -23,12 +25,17 @@ if HERE not in sys.path:
 
 import build  # noqa: E402
 import colorlab  # noqa: E402
+import make  # noqa: E402
 import styles  # noqa: E402
 import tokens as tk  # noqa: E402
 
 PUBLIC = ("README.md", "DESIGN.md", "brand/*.md", "brand/templates/*.html", "docs/getting-started/**/*.md")
 UI = "os/mission-control/src"
 BASELINE = "tools/brand/baseline.json"
+UI_TEXT = (".tsx", ".astro", ".ts")
+RECORDS = ("docs/adr/", "docs/factory/", "docs/research/")      # dated records: they keep the words of their day
+PICTURES = ("assets/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
+SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "audio", "video", "animate", "set")
 RAW_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])|\b(?:rgb|hsl)a?\(\s*\d")
 COMMENT = re.compile(r"/\*.*?\*/|<!--.*?-->|(?<![:\"'])//[^\n]*", re.S)
 LOGO_REF = re.compile(r"[\w./-]*hookprobe-(?:logo|emblem|app-tile)[\w-]*\.(?:svg|png)")
@@ -98,9 +105,8 @@ def literal(word: str) -> str:
     return r"(?<![\w./-])" + re.escape(word) + r"(?![\w-]|[./]\w)"
 
 
-def check_text(text: str, rules: dict, where: str) -> list:
-    for pattern in SKIP:
-        text = blank(text, pattern)
+def word_hits(text: str, rules: dict) -> list:
+    """(rule, line, message) for every wrong name and banned word in `text`, as it stands."""
     out = []
 
     def hits(pattern, flags=0):
@@ -108,11 +114,62 @@ def check_text(text: str, rules: dict, where: str) -> list:
             yield text.count("\n", 0, m.start()) + 1, m.group(0)
     for term in rules["terms"]:
         for word in term["never"]:
-            out += [f"V1 {where}:{n}: '{w}' should be '{term['canonical']}'" for n, w in hits(literal(word))]
+            out += [("V1", n, f"'{w}' should be '{term['canonical']}'") for n, w in hits(literal(word))]
     for group in rules["banned"]:
         # mode "never": every example fails. mode "review": the word has honest uses, so only the group's patterns fail.
         for p in group.get("patterns", []) + ([literal(w) for w in group["examples"]] if group["mode"] == "never" else []):
-            out += [f"V2 {where}:{n}: '{w}'. {group['why']} Write instead: {group['instead']}" for n, w in hits(p, re.I)]
+            out += [("V2", n, f"'{w}'. {group['why']} Write instead: {group['instead']}") for n, w in hits(p, re.I)]
+    return out
+
+
+def check_text(text: str, rules: dict, where: str) -> list:
+    for pattern in SKIP:
+        text = blank(text, pattern)
+    return [f"{rule} {where}:{n}: {msg}" for rule, n, msg in word_hits(text, rules)]
+
+
+def check_themes(t) -> list:
+    """Every role exists in every theme, so no screen falls back to another theme's value."""
+    sets = {th: {p.split(".", 2)[2] for p in build.themed_paths(t, th)} for th in tk.THEMES}
+    return [f"T5 {th}: role {rel} is missing (it exists in another theme)"
+            for th in tk.THEMES for rel in sorted(set().union(*sets.values()) - sets[th])]
+
+
+def check_pictures(root) -> list:
+    """An SVG is shown by browsers and by GitHub, so it holds drawing only: nothing that runs, loads or moves."""
+    out = []
+    for g in PICTURES:
+        for path in sorted(glob.glob(os.path.join(root, g), recursive=True)):
+            rel = os.path.relpath(path, root)
+            try:
+                tree = ET.parse(path)
+            except ET.ParseError as e:
+                out.append(f"P1 {rel}: not well-formed XML ({e})")
+                continue
+            for el in tree.iter():
+                tag = el.tag.rsplit("}", 1)[-1]
+                if tag in SVG_ACTIVE:
+                    out.append(f"P1 {rel}: <{tag}> is not allowed in a brand picture")
+                for k, v in el.attrib.items():
+                    k = k.rsplit("}", 1)[-1]
+                    if k.startswith("on") or (k == "href" and not v.startswith("#")) or "url(" in v.replace("url(#", ""):
+                        out.append(f"P1 {rel}: <{tag} {k}> runs code or loads from outside the file")
+    return out
+
+
+def check_briefs(root, rules) -> list:
+    out = []
+    for name, (brief, _sha) in make.load(root).items():
+        rel = f"{make.BRIEFS}/{name}.json"
+        if brief is None:
+            out.append(f"B1 {rel}: not valid JSON")
+            continue
+        out += [f"B1 {make.BRIEFS}/{p}" for p in make.problems(brief, name + ".json")]
+        out += check_text("\n".join(make.strings(brief)), rules, rel)
+    made, wanted = os.path.join(root, make.MADE), build.outputs(root)
+    for f in sorted(os.listdir(made)) if os.path.isdir(made) else []:
+        if f"{make.MADE}/{f}" not in wanted:
+            out.append(f"B1 {make.MADE}/{f}: no valid brief makes this picture. Delete it, or fix its brief")
     return out
 
 
@@ -159,6 +216,33 @@ def check_templates(root, t) -> list:
     return out
 
 
+def ui_words(root, rules) -> dict:
+    """Wrong names and banned words in the interface source, comments left out. Text in quotes counts: it is shown."""
+    found = {}
+    for dirpath, dirs, files in os.walk(os.path.join(root, UI)):
+        dirs.sort()
+        for f in sorted(files):
+            if f.endswith(UI_TEXT):
+                rel = os.path.relpath(os.path.join(dirpath, f), root)
+                hits = word_hits(blank(read(root, rel), COMMENT), rules)
+                if hits:
+                    found[rel] = hits
+    return found
+
+
+def docs_words(root, rules) -> dict:
+    """Report only: the documents gate g0 does not check yet, dated records left out."""
+    found, gated = {}, set(public_files(root))
+    for path in sorted(glob.glob(os.path.join(root, "docs/**/*.md"), recursive=True)):
+        rel = os.path.relpath(path, root)
+        if rel in gated or rel.startswith(RECORDS):
+            continue
+        hits = [e.split(" ", 1) for e in check_text(read(root, rel), rules, rel)]
+        if hits:
+            found[rel] = hits
+    return found
+
+
 def ui_debt(root, t) -> dict:
     """{rule: {file: count}} for Mission Control."""
     counts, allowed = {"D1": raw_colours(root)}, styles.scales(t)
@@ -170,6 +254,9 @@ def ui_debt(root, t) -> dict:
                 for rule, _, _ in styles.scan(blank(read(root, rel), COMMENT), allowed):
                     per = counts.setdefault(rule, {})
                     per[rel] = per.get(rel, 0) + 1
+    words = ui_words(root, json.loads(read(root, "brand/rules.json")))
+    if words:
+        counts["W1"] = {f: len(h) for f, h in words.items()}
     return dict(sorted(counts.items()))
 
 
@@ -195,6 +282,8 @@ def check_debt(root, t, counts=None) -> list:
             allowed = base.get(rule, {}).get(f, 0)
             if n > allowed:
                 hits = [f"line {ln}: {m}" for r, ln, m in style_findings(read(root, f), t) if r == rule] if os.path.isfile(os.path.join(root, f)) else []
+                if rule == "W1":
+                    hits = [f"line {ln}: {m.split('. ')[0]}" for _r, ln, m in ui_words(root, json.loads(read(root, "brand/rules.json"))).get(f, [])]
                 out.append(f"{rule} {f}: {n} finding(s), {allowed} allowed. " + "; ".join(hits[:4]) + ("; ..." if len(hits) > 4 else ""))
     return out
 
@@ -203,7 +292,8 @@ def update_baseline(root) -> int:
     t = tk.Tokens(tk.load(root))
     path, now = os.path.join(root, BASELINE), ui_debt(root, t)
     if os.path.isfile(path):
-        worse = check_debt(root, t, now)
+        known = json.loads(read(root, BASELINE))["debt"]       # a rule the baseline has never held is recorded, not judged
+        worse = check_debt(root, t, {r: f for r, f in now.items() if r in known})
         if worse:
             print("\n".join(worse) + "\nbaseline not changed: a count may only fall")
             return 1
@@ -215,13 +305,31 @@ def update_baseline(root) -> int:
     return 0
 
 
+def drift(root) -> int:
+    """The queue: what the gate tolerates today and a factory run, or a person, can pay down."""
+    t, rules = tk.Tokens(tk.load(root)), json.loads(read(root, "brand/rules.json"))
+    debt, ui, docs = ui_debt(root, t), ui_words(root, rules), docs_words(root, rules)
+    print("# Brand drift\n\n## Mission Control, per rule (gate g0: a count per file may only fall)")
+    for rule, files in debt.items():
+        print(f"{rule}: {sum(files.values())} in {len(files)} files; most in {max(files, key=files.get)} ({max(files.values())})")
+    print(f"\n## Words in Mission Control: {sum(map(len, ui.values()))} in {len(ui)} files (rule W1)")
+    for f, hits in ui.items():
+        for rule, n, msg in hits:
+            print(f"{f}:{n}: {rule} {msg.split('. ')[0]}")
+    print(f"\n## Words in documents: {sum(map(len, docs.values()))} in {len(docs)} files (not gated; dated records left out)")
+    for f, hits in docs.items():
+        for rule, rest in hits:
+            print(f"{rest.split('. ')[0]} ({rule})")
+    return 0
+
+
 def check(root) -> list:
     t, rules = tk.Tokens(tk.load(root)), json.loads(read(root, "brand/rules.json"))
     errs = tk.validate(t)
     if errs:
         return errs         # nothing else can be trusted while the tokens do not resolve
     errs = [f"G1 {rel}: out of date. Run tools/brand/build.py and commit the result" for rel in build.stale(root)]
-    errs += check_contrast(t) + check_separation(t) + check_recipes(t)
+    errs += check_themes(t) + check_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
     for rel in public_files(root):
         errs += check_text(read(root, rel), rules, rel)
     return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t)
@@ -232,11 +340,14 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default=None, help="repository root (default: found from this file)")
     ap.add_argument("--text", nargs="+", metavar="FILE", help="check only the wording of these files")
     ap.add_argument("--css", nargs="+", metavar="FILE", help="check only the style values of these files")
+    ap.add_argument("--drift", action="store_true", help="list the brand debt that is allowed today; exit 0")
     ap.add_argument("--update-baseline", action="store_true", help="record lower counts for Mission Control")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root) if a.root else tk.repo_root()
     if a.update_baseline:
         return update_baseline(root)
+    if a.drift:
+        return drift(root)
     if a.css:
         t, errs = tk.Tokens(tk.load(root)), []
         for f in a.css:
