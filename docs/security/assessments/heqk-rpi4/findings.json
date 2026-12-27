@@ -2,7 +2,7 @@
   "schema": "heqk-rpi4-findings/1",
   "assessment": "heqk-rpi4",
   "commit": "8aa47b83f4fbbe1812d77be42665b62bdc4f35dd",
-  "updated": "2026-12-26",
+  "updated": "2026-12-27",
   "findings": [
     {
       "id": "HQ-RPI4-F01",
@@ -281,8 +281,8 @@
       "regression_test": "Self-test: a blocked name sent as two IP fragments, as a split-prefix TCP query, and as the second of two pipelined TCP queries is refused.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Fixed on main, QEMU (kernel session's gate): UDP fragments and TCP/53 via the AP in #2955 (2f30f8826), fragment drop PASS on metal 2026-12-26; split and pipelined TCP/53 queries in #2961 (a10c567d6), not metal-tested. Residuals are listed in the F-10 comment in shield.rs and counted (tcp_unchecked): segments out of order, more than 16 questions in a segment, idle or evicted parts. Whether to refuse those is with the operator. Refusing TCP/53 to other hosts stays deferred",
-      "metal_verification": "UDP fragment half PASS 2026-12-26 (frag_query 0 -> 1); split/pipelined TCP not tested"
+      "status": "Fixed on main, QEMU (kernel session's gate): UDP fragments and TCP/53 via the AP in #2955 (2f30f8826), fragment drop PASS on metal 2026-12-26; split and pipelined TCP/53 queries in #2961 (a10c567d6), PASS on metal 2026-12-27. Residuals are listed in the F-10 comment in shield.rs and counted (tcp_unchecked): segments out of order, more than 16 questions in a segment, idle or evicted parts. Whether to refuse those is with the operator. Refusing TCP/53 to other hosts stays deferred",
+      "metal_verification": "PASS: UDP fragment half 2026-12-26 (frag_query 0 -> 1); split and pipelined TCP/53 2026-12-27 (tcp_joined 3, three resets). Bench images"
     },
     {
       "id": "HQ-RPI4-F11",
@@ -378,8 +378,8 @@
       "regression_test": "Self-test through client6: blocked name over UDP and TCP refused, allowed name forwarded, Shield-off device untouched, TCP/853 refused under encrypted_dns=block, each logged.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-26 (raised by both sessions)",
-      "status": "Fixed in #2961 (merged as a10c567d6), QEMU (kernel session's gate); not metal-tested. Operator's decision confirmed in the kernel session 2026-12-26. A ShieldPause targets an IPv4 address, so an IPv6-only device cannot be paused",
-      "metal_verification": "Not tested"
+      "status": "Fixed in #2961 (merged as a10c567d6), QEMU (kernel session's gate); UDP/53 and DNS over QUIC PASS on metal 2026-12-27. Operator's decision confirmed in the kernel session 2026-12-26. A ShieldPause targets an IPv4 address, so an IPv6-only device cannot be paused",
+      "metal_verification": "PASS 2026-12-27 for UDP/53 over IPv6 (v6_answered 1) and DNS over QUIC on both families (doq_refused 2). Bench image. TCP/53 and TCP/853 over IPv6 and the CNAME check on IPv6 replies not tested on metal"
     }
   ],
   "open_hypotheses_reported": [
@@ -410,7 +410,7 @@
         "sa03-h10-model.txt",
         "h10_model.py sha256 34ee390078d47eb729dba18b01533173a9fe4309747cfd2f1931e9003ebc29b6"
       ],
-      "status": "Fixed by #2956 (merged as c4d2d1db9), join PASS on metal 2026-12-26, refusal not tested on metal: 8 joins x 2 KiB, 2 s, at most 4 per source, LAN sources only; a joined hello to a blocked name is refused like a single-segment one (operator decision given in the kernel session 2026-12-26), with a 32-entry mark table so retransmissions stay refused. Read-only review 2026-12-26: seven remarks, six applied, one (bench-only) deferred. Not covered by design: out-of-order segments, hellos over 2 KiB or split over several TLS records. /api/tls sni_cut rides with it"
+      "status": "Fixed in #2956 (merged as c4d2d1db9). Metal: a split ClientHello is read with its name (2026-12-26) and refused by name (2026-12-27, built-in DNS-over-HTTPS name). Refusal from the Shield list by rule 126: QEMU only. Real browser not tested"
     },
     {
       "id": "HQ-RPI4-H07b",
