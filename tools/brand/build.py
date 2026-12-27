@@ -17,6 +17,7 @@ Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark 
                             brand/dist/themes.svg         both themes as a picture
                             brand/logo/*.svg              the logo files, framed to the artwork in assets/hookprobe-logo.svg
                             brand/assets.json             every approved asset with its use, limits and SHA-256
+                            brand/dist/figcraft-*.json    scripts for the design tool: the variables alone, and the whole library
                             the YAML front matter of DESIGN.md
                             every region between <!-- BEGIN GENERATED:name --> and <!-- END GENERATED:name --> in
                             DESIGN.md and brand/**/*.md
@@ -777,9 +778,7 @@ def gen_assets(t: tk.Tokens, logos: dict) -> str:
 # ---------------------------------------------------------------- driver
 
 
-def gen_figcraft(t: tk.Tokens) -> str:
-    """A script for the design tool: `figcraft-cli run brand/dist/figcraft-variables.json --out hookprobe.figcraft` makes a
-    file whose variables are these tokens, one mode per theme. One direction only: a value is changed in tokens.json."""
+def figcraft_variables(t: tk.Tokens) -> list:
     steps = [("variable.createCollection", {"name": "HookProbe colour", "modes": list(THEMES)})]
     for path in themed_paths(t, THEMES[0]):
         rel = path.split(".", 2)[2]
@@ -791,7 +790,98 @@ def gen_figcraft(t: tk.Tokens) -> str:
         if path.split(".")[0] in ("space", "radius", "size") and t.type_of(path) == "dimension":
             steps.append(("variable.create", collections.OrderedDict((("collection", "HookProbe size"), ("name", path.replace(".", "/")), ("type", "number"),
                           ("value", t.resolve(path)["value"])))))
+    return steps
+
+
+def figcraft_script(steps: list) -> str:
     return json.dumps([collections.OrderedDict((("command", c), ("params", p))) for c, p in steps], indent=1, ensure_ascii=False) + "\n"
+
+
+def gen_figcraft(t: tk.Tokens) -> str:
+    """A script for the design tool: `figcraft-cli run brand/dist/figcraft-variables.json --in FILE --out FILE` gives a file
+    these tokens as variables, one mode per theme. One direction only: a value is changed in tokens.json."""
+    return figcraft_script(figcraft_variables(t))
+
+
+FACE_STYLES = {400: "Regular", 500: "Medium", 600: "Semi Bold", 700: "Bold"}      # a text style names its face; a weight alone is dropped
+DESIGN_FACES = ("Inter", "JetBrains Mono")     # the named faces of the stacks; a design tool cannot use "system-ui"
+SAMPLES = {"button-primary": "Apply plan", "button-secondary": "Review plan", "button-danger": "Quarantine device", "input": "printer-2", "card": "Card",
+           "kpi-tile": "1,284", "kpi-label": "Flows", "severity-badge": "Critical", "status-banner": "Senzorium is capturing on 2 interfaces",
+           "chip": "Detect", "table-row": "printer-2", "nav-item": "Observe", "tooltip": "Opens the evidence graph", "dialog": "Quarantine printer-2?",
+           "code-block": "tools/brand/lint.py", "hero": "One node's detection. Everyone's protection.", "diagram-node": "NAPSE", "section": "Section"}
+
+
+def recipes(t: tk.Tokens) -> collections.OrderedDict:
+    """Every component recipe with the values of the recipe it is a state of: button-primary-hover is button-primary
+    with another background."""
+    raw = collections.OrderedDict((k, v) for k, v in t.ext["components"].items() if not k.startswith("$"))
+    out = collections.OrderedDict()
+    for name, props in raw.items():
+        base = max((b for b in raw if name.startswith(b + "-")), key=len, default=None)
+        merged = collections.OrderedDict((k, v) for k, v in (raw[base] if base else {}).items() if not k.startswith("$"))
+        merged.update((k, v) for k, v in props.items() if not k.startswith("$"))
+        out[name] = (merged, base)
+    return out
+
+
+def gen_figcraft_library(t: tk.Tokens) -> str:
+    """The whole brand as one design file: `figcraft-cli --no-system-fonts run brand/dist/figcraft-library.json --out
+    hookprobe-library.figcraft`. Variables, a text style per type token, a component per recipe, and every component
+    placed once in a dark and a light frame. Names are the token names. The tool numbers the layers of a new file from 2
+    in the order they are made; the script relies on that, and fails as a whole if it ever stops being true."""
+    steps, next_id = figcraft_variables(t), [2]
+    var = lambda ref: {"$var": tk.ALIAS.match(ref).group(1).split(".", 1)[1].replace(".", "/")}      # noqa: E731
+    px = lambda ref: t.resolve(tk.ALIAS.match(ref).group(1))["value"]                                  # noqa: E731
+
+    def made():
+        next_id[0] += 1
+        return next_id[0] - 1
+
+    def text_props(path):
+        tp = type_parts(t, path)
+        size, face = tp["size_px"], next(n for n in tp["family_names"] if n in DESIGN_FACES)
+        props = collections.OrderedDict((("fontFamily", face), ("fontSize", size), ("fontStyle", FACE_STYLES[int(tp["weight"])]), ("lineHeight", round(size * tp["ratio"]))))
+        if tp["tracking"].endswith("em") and float(tp["tracking"][:-2]):
+            props["letterSpacing"] = round(float(tp["tracking"][:-2]) * size, 2)
+        return props
+
+    steps.append(("page.rename", {"name": "HookProbe library"}))
+    styles = [p for p in t.index if p.startswith("type.") and t.type_of(p) == "typography"]
+    for path in styles:
+        steps.append(("style.create", collections.OrderedDict((("type", "text"), ("name", path.split(".", 1)[1].replace(".", "/")), ("value", text_props(path))))))
+    components, y = collections.OrderedDict(), 0
+    for name, (r, base) in recipes(t).items():
+        path = tk.ALIAS.match(r.get("typography", "{type.product.body}")).group(1)
+        text, pad = text_props(path), px(r["padding"]) if "padding" in r else 0
+        vertical = max(0, (px(r["height"]) - text["lineHeight"]) / 2) if "height" in r else pad
+        props = collections.OrderedDict((("fill", var(r["backgroundColor"]) if tk.ALIAS.match(r.get("backgroundColor", "")) else "none"),))
+        if "borderColor" in r:
+            props.update((("stroke", var(r["borderColor"])), ("strokeWeight", t.resolve("border.width.hairline")["value"])))
+        if "rounded" in r:
+            props["cornerRadius"] = px(r["rounded"])
+        props.update((("layout", "horizontal"), ("padding", [vertical, pad, vertical, pad]), ("sizingH", "hug"), ("sizingV", "hug")))
+        frame = made()
+        steps.append(("frame.create", collections.OrderedDict((("x", 0), ("y", y), ("name", name), ("props", props)))))
+        label = made()
+        steps.append(("text.create", collections.OrderedDict((("text", SAMPLES.get(name) or SAMPLES[base]), ("parent", frame), ("name", "label"),
+                                                              ("props", collections.OrderedDict(list(text.items()) + [("fill", var(r["textColor"]))]))))))
+        steps.append(("style.apply", {"ids": [label], "style": path.split(".", 1)[1].replace(".", "/")}))
+        if "rounded" in r:
+            steps.append(("variable.bind", {"ids": [frame], "field": "cornerRadius", "variable": tk.ALIAS.match(r["rounded"]).group(1).replace(".", "/")}))
+        components[name] = frame
+        y += round(2 * vertical + text["lineHeight"]) + px("{space.48}")
+    previews = collections.OrderedDict()
+    for i, theme in enumerate(THEMES):
+        previews[theme] = made()
+        steps.append(("frame.create", collections.OrderedDict((("x", 1200 + i * 1200), ("y", 0), ("name", f"Every component, {theme}"), ("props", collections.OrderedDict((
+            ("fill", {"$var": "surface/canvas"}), ("layout", "vertical"), ("gap", px("{space.24}")), ("padding", px("{space.48}")), ("sizingH", "hug"), ("sizingV", "hug"))))))))
+    for name, frame in components.items():
+        steps.append(("component.create", {"ids": [frame]}))
+    for theme, frame in previews.items():
+        for name, component in components.items():
+            steps.append(("instance.create", {"component": component, "parent": frame}))
+        steps.append(("variable.setMode", {"ids": [frame], "collection": "HookProbe colour", "mode": theme}))
+    return figcraft_script(steps)
 
 
 def figcraft_colour(t: tk.Tokens, path: str) -> str:
@@ -826,6 +916,7 @@ def outputs(root: str) -> dict:
     out.update(logos)
     out["brand/assets.json"] = gen_assets(t, logos)
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)
+    out["brand/dist/figcraft-library.json"] = gen_figcraft_library(t)
     with open(os.path.join(root, "tokens.json"), "rb") as fh:
         out.update(make.outputs(root, t, logos, type_parts, hashlib.sha256(fh.read()).hexdigest()))
     for rel in markdown_targets(root):

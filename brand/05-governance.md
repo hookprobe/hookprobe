@@ -52,9 +52,12 @@ Brand work runs inside the software factory; there is no second one
   `python3 tools/brand/build.py` renders it in both themes into `dist/made/`. Kinds today: `social-card` and `diagram`. The pages in [`templates/`](templates/) are for work a person lays out by hand.
 - **To see what is off-brand today,** run `python3 tools/brand/lint.py --drift`. Each line is a piece of work that a person can
   file as an issue for the factory's `docs-fix`, `cleanup` or `mc-ui-fix` runs.
-- **To give a designer the tokens,** run the generated script in the design tool:
-  `figcraft-cli run brand/dist/figcraft-variables.json --out hookprobe.figcraft`. Values flow one way. A design comes back as a
-  pull request that changes `tokens.json`, never as a second place to edit a value.
+- **To give a designer the brand as a design file,** run the generated script in the design tool:
+  `figcraft-cli --no-system-fonts run brand/dist/figcraft-library.json --out hookprobe-library.figcraft`. The file holds the
+  tokens as variables with a dark and a light mode, a text style for each type token, a component for each component recipe, and
+  every component placed once in each theme. To add only the variables to a file that exists, run
+  `brand/dist/figcraft-variables.json` with `--in` and `--out`. The built file is not committed: it is rebuilt from the tokens.
+  Values flow one way. A design comes back as a pull request that changes `tokens.json`, never as a second place to edit a value.
 - **No run changes the brand.** This folder, `tokens.json`, `DESIGN.md` and `tools/brand/` are protected paths.
 
 ## Before you publish
