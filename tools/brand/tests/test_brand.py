@@ -59,6 +59,19 @@ class Tokens(unittest.TestCase):
         t.ext["components"]["chip"]["backgroundColor"] = "{color.surface.nope}"
         self.assertEqual(len(lint.check_recipes(t)), 3)     # one raw value, one missing role in each theme
 
+    def test_an_unknown_recipe_key_is_reported_and_does_not_stop_the_build(self):
+        t = tk.Tokens(copy.deepcopy(TREE))
+        t.ext["components"]["card"]["shadow"] = "{shadow.raised}"
+        t.ext["components"]["card"]["$note"] = 1
+        self.assertEqual(rules_hit(lint.check_recipes(t)), {"R1"})
+        self.assertNotIn("shadow", build.gen_components_css(t))
+
+    def test_a_state_recipe_is_also_the_real_state(self):
+        css = build.gen_components_css(tk.Tokens(TREE))
+        for rule in (".hp-button-primary:hover", ".hp-button-primary:active", ".hp-input:focus", '.hp-input[aria-invalid="true"]'):
+            self.assertIn(rule + " {", css)
+        self.assertNotIn(".hp-diagram-node:focus", css)     # a diagram is a picture
+
 
 class Words(unittest.TestCase):
     def check(self, text):
@@ -102,6 +115,14 @@ class Logo(unittest.TestCase):
     def test_unknown_path_command_stops_the_build(self):
         with self.assertRaises(SystemExit):
             build.path_bbox("M 0 0 A 1 1 0 0 0 2 2")
+
+    def test_a_new_canvas_colour_moves_the_palette_picture_and_not_the_logo(self):
+        tree = copy.deepcopy(TREE)
+        tree["color"]["dark"]["surface"]["canvas"]["$value"] = "{color.palette.blue.90}"
+        t, was = tk.Tokens(tree), tk.Tokens(TREE)
+        self.assertEqual(build.gen_logos(ROOT, t), build.gen_logos(ROOT, was))
+        self.assertIn(f'fill="{t.hex("color.palette.blue.90")}"/>', build.gen_palette_svg(t).splitlines()[3])
+        self.assertNotEqual(build.r_signal(t, {}), build.r_signal(was, {}))
 
 
 class FrontMatter(unittest.TestCase):
@@ -197,7 +218,8 @@ class Repository(unittest.TestCase):
         self.assertEqual(lint.check(self.root), [])
 
     def test_a_picture_that_runs_or_loads_is_refused(self):
-        for bad in ('<script>1</script>', '<rect onload="x()"/>', '<use href="https://example.com/a.svg#b"/>', '<rect style="fill:url(https://example.com/p)"/>'):
+        for bad in ('<script>1</script>', '<rect onload="x()"/>', '<use href="https://example.com/a.svg#b"/>', '<rect style="fill:url(https://example.com/p)"/>',
+                    '<animateTransform attributeName="transform"/>', '<style>@import url(https://example.com/t.css);</style>', '<style>a{fill:url(https://example.com/p)}</style>'):
             with open(os.path.join(self.root, "brand/logo/extra.svg"), "w", encoding="utf-8") as fh:
                 fh.write(f'<svg xmlns="http://www.w3.org/2000/svg">{bad}</svg>')
             self.assertEqual(rules_hit(lint.check_pictures(self.root)), {"P1"}, bad)
@@ -253,6 +275,17 @@ class Briefs(unittest.TestCase):
         self.assertTrue(self.diagram(nodes=[dict(n, focus=True) for n in self.NODES]))
         self.assertTrue(self.diagram(nodes=[dict(self.NODES[0], label="x" * 40), self.NODES[1]]))
         self.assertTrue(self.diagram(colour="#FF0000"))        # a brief says what to show, never how it looks
+
+    def test_a_wrong_kind_of_value_is_a_problem_and_never_an_error(self):
+        for col in ("1", 1.5, -1, True, None):
+            self.assertTrue(self.diagram(nodes=[self.NODES[0], dict(self.NODES[1], col=col)]), col)
+        self.assertTrue(self.diagram(nodes=[self.NODES[0], dict(self.NODES[1], label=7)]))
+        self.assertTrue(self.diagram(nodes=[self.NODES[0], dict(self.NODES[1], note=["n"])]))
+        self.assertTrue(self.diagram(edges=[{"from": "a", "to": "b", "label": 3}]))
+        self.assertTrue(self.diagram(nodes="a b"))
+        self.assertTrue(self.diagram(title=["T"]))
+        self.assertTrue(self.diagram(title="x" * 60))          # wider than a picture two columns wide
+        self.assertTrue(make.problems({"kind": "social-card", "request": "test", "headline": ["Short"]}, "x"))
 
     def test_card_limits(self):
         card = {"kind": "social-card", "request": "test", "headline": "one two three four five six seven eight nine"}
