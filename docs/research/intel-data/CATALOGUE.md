@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 18, OPEN 98, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 222.
+Sources: COMMERCIAL 18, OPEN 99, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 223.
 
 ## attack_simulation
 
@@ -139,6 +139,7 @@ Sources: COMMERCIAL 18, OPEN 98, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `unsw-iotraffic` | [UNSW-IoTraffic (UNSW IoT traffic data with packets, flows, and protocols)](https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b) | UNSW Sydney (Wannigama, Sivanathan, Habi / AU | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `ton-iot` | [TON_IoT datasets](https://research.unsw.edu.au/projects/toniot-datasets) | UNSW Canberra (Cyber Range and IoT Labs) / AU | RESEARCH | — | — | — | public_download | 3 | verified |
 | `bot-iot` | [Bot-IoT](https://research.unsw.edu.au/projects/bot-iot-dataset) | UNSW Canberra (Cyber Range Lab) / AU | RESEARCH | — | — | — | public_download | 2 | verified |
+| `watching-the-watchers-tv-2026` | [Watching the Watchers: network traces of 11 U.S. smart TVs (packet headers, 2026)](https://github.com/IlgarNEU/Watching-the-Watchers) | I. Mammadov, H. R. Joshi, D. J. Dubois,  / US | OPEN | ✅ | ✅ | ✅ | public_download | 1 | verified |
 
 ## malware
 
