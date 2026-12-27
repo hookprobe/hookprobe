@@ -1,8 +1,8 @@
 # 114: Do the new rules stay quiet on phones? (pre-registration, 2026-12-26)
 
 **Status: run and scored once, 2026-12-27 (§6). All seven rules PASS on the counted days, but the Android counted only 2
-of its 7 days, and `slow` passes by one alert. With no day left out it would have failed.** §7 describes the hours of the false alerts. §1 to §5 are the plan as
-merged before the data was opened.
+of its 7 days, and `slow` passes by one alert. With no day left out it would have failed.** §7
+describes the hours of the false alerts. §1 to §5 are the plan as merged before the data was opened.
 
 ## 1. Question
 
@@ -265,7 +265,7 @@ Checked on made-up captures only (`test_answered.py`): 42 mistakes planted in th
 The operator's go: "Yes, counts only". The plan was pushed before the run (`59c0dd428`), and the output hash went to
 intel-data before anything was printed. All 14 hashes and frame counts equal. The 11 alerts are the 9 and 2 known from §6.
 
-**The line was not dead.** On 23 February, from about 08:40 to 15:50 UTC, most new TCP connections of both phones got no
+**The line was not dead.** On 23 February, from about 08:50 to 15:40 UTC, most new TCP connections of both phones got no
 answer at all, while DNS and most UDP flows were answered and open connections still received data.
 
 | By hour table, 23 February (UTC) | TCP attempts answered | Refused | UDP flows replied | DNS answered |
@@ -288,17 +288,17 @@ answer at all, while DNS and most UDP flows were answered and open connections s
 - The iPhone's low UDP share is not special to those hours; it was lower in the night before.
 
 **In words:** for about seven hours most new TCP connections of both phones got no answer, while other traffic went on, and
-`slow` alerted again and again. The line was not down, as §6 had guessed. The counts do not name a cause.
+`slow` alerted again and again. §6 had guessed an outage; the line was not down. The counts do not name a cause.
 
 **What follows.** By the rule set above, this counts neither for nor against an outage guard, and `slow` stays as it is,
 observe-only. It does say what a lab test would have to imitate: a long partial failure, not only a cable pull. The
-Android made up to 99 attempts in 10 seconds.
+Android made up to 135 attempts in 10 seconds that day, and up to 99 in its first alert's window.
 
 **Recount.** intel-data counted the captures again with its own program (`steps.py`, SHA-256 `16735369…`), written from the
 text of §7 after reading the code. 54,140 steps compared: no difference in any of the nine counts, and the same 11 alerts.
 - **Without the flows labelled malicious:** the same 11 alerts. The iPhone's counts do not change. The Android's 23 February
   goes from 6,358 attempts, 2,545 answered, to 6,233 and 2,446.
-- **Order of events:** this recount ran at 09:52:51 UTC, before the operator had agreed to it; messages between the sessions
+- **Order of events:** this recount finished at 09:52:51 UTC, before the operator had agreed to it; messages between the sessions
   had crossed, and "Yes, counts only" was given for Neuro's run. Nobody opened its figures until the operator was told and
   answered "Yes, use it", in both sessions.
 
