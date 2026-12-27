@@ -283,12 +283,15 @@ pub struct Checked {
     /// The node's snapshot schedule was set since this device last looked (now, and what it saw before): by
     /// the owner, from this device or another. Said once. Only `check` looks.
     pub schedule_changed: Option<(Sched, Option<Sched>)>,
+    /// The node has a schedule and its own snapshots are not what it says: none in the last period, or the
+    /// newest locked for less ([`kept`]). Said at every check while it is so. Only `check` looks.
+    pub schedule_broken: Option<(Sched, Kept)>,
 }
 
 impl Checked {
     /// Findings the owner has to look at: an object served older than this device holds, or not listed.
     pub fn open(&self) -> usize {
-        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count() + usize::from(self.behind.is_some()) + self.withheld
+        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count() + usize::from(self.behind.is_some()) + self.withheld + usize::from(self.schedule_broken.is_some())
     }
 }
 
@@ -323,7 +326,9 @@ pub fn check_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool
         let _ = save_schedule(cfg.state, &now);
         changed.then_some((now, before))
     });
-    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld, schedule_changed })
+    // As with the schedule itself: a node that does not answer this is not a reason to fail a check.
+    let schedule_broken = schedule_kept(shell, cfg).ok().flatten().filter(|(_, k)| k.open());
+    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld, schedule_changed, schedule_broken })
 }
 
 /// A snapshot of the volume, as `snapshots` lists it.
@@ -335,6 +340,64 @@ pub struct Shot {
     pub generation: u64,
     /// Wall-clock seconds since 1970 until which no device can delete it (0: not locked).
     pub lock_until: u64,
+    /// When the node says it took it (wall-clock seconds): the node's own snapshots only.
+    pub taken: Option<u64>,
+}
+
+/// Whether the node's own snapshots are what its schedule says ([`kept`]). The schedule is the node's word;
+/// this is what the listing shows of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// The node's own snapshots listed.
+    pub listed: usize,
+    /// The newest was taken this many seconds ago, by this computer's clock. `None`: there is none.
+    pub newest_age: Option<u64>,
+    /// The newest is older than a period and the slack ([`late_after`]), or there is none: the node is not
+    /// taking its snapshots.
+    pub late: bool,
+    /// The newest is locked for this many seconds less than the schedule says (0: as it says, or it was
+    /// taken before the schedule was last set).
+    pub lock_short: u64,
+}
+
+impl Kept {
+    /// The owner has something to look at.
+    pub fn open(&self) -> bool {
+        self.late || self.lock_short > 0
+    }
+}
+
+/// How old the newest of the node's snapshots may be before it is late: a period, and an eighth of one but at
+/// least two hours for the two clocks and for a node that was off for a while.
+pub fn late_after(every: u64) -> u64 {
+    every.saturating_add((every / 8).max(7200))
+}
+
+/// The node's own snapshots in `shots` against the schedule it answers, at this computer's time `now`.
+///
+/// - It reads the times the node wrote on its snapshots. **A node that lies about those is not found here**:
+///   what a snapshot holds is found by restoring from it. This finds a node that stopped, lost its clock,
+///   or locks for less than it says.
+/// - It trusts this computer's clock. A clock that is far ahead reports a late snapshot that is not.
+pub fn kept(sched: &Sched, shots: &[Shot], now: u64) -> Kept {
+    let own = || shots.iter().filter_map(|s| s.taken.map(|t| (t, s.lock_until)));
+    let Some((taken, lock_until)) = own().max() else {
+        return Kept { listed: 0, newest_age: None, late: true, lock_short: 0 };
+    };
+    let age = now.saturating_sub(taken);
+    // A snapshot from before the schedule was last set has the lock of the schedule of its day.
+    let since_set = sched.set.is_none_or(|(at, _)| taken >= at);
+    let lock_short = if since_set { sched.lock.saturating_sub(lock_until.saturating_sub(taken)) } else { 0 };
+    Kept { listed: own().count(), newest_age: Some(age), late: age > late_after(sched.every), lock_short }
+}
+
+/// [`kept`] for the node as it answers now: its schedule and its listing. `None`: it has no schedule, or
+/// does not say.
+pub fn schedule_kept(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Option<(Sched, Kept)>, String> {
+    let Some(sched) = schedule(shell, cfg)? else { return Ok(None) };
+    let shots = snapshots(shell, cfg)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "this computer's clock is before 1970")?.as_secs();
+    Ok(Some((sched, kept(&sched, &shots, now))))
 }
 
 /// The node's refusal of a device without the right (`hsp_core::code::DENIED`).
@@ -387,7 +450,7 @@ pub fn snapshots(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Vec<Shot
     while let Some(len) = list.next(&mut msg).map_err(|e| why("the snapshots are not listed", e))? {
         let (message, _) = ask(shell, &msg[..len], &[])?;
         match list.answer(&shell.answer[..message]) {
-            Ok(page) => out.extend(page.map(|s| Shot { number: s.number, generation: s.generation, lock_until: s.lock_until })),
+            Ok(page) => out.extend(page.map(|s| Shot { number: s.number, generation: s.generation, lock_until: s.lock_until, taken: s.taken() })),
             Err(e) if again(&e, &mut tries) => {}
             Err(e) => return Err(why("the snapshots are not listed", e)),
         }
@@ -795,7 +858,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         }).count();
         if replaced >= cfg.mass {
             done.held_back = replaced;
-            done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
+            done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
             return Ok(done);
         }
     }
@@ -965,7 +1028,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     if !done.stored.is_empty() {
         members::mark(shell, cfg, &mut client, &mut index)?;
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
     Ok(done)
 }
 
@@ -1348,7 +1411,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
     Ok(done)
 }
 
@@ -1483,6 +1546,6 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
             return Err(format!("no object this device can open is the file {name}"));
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
     Ok(done)
 }
