@@ -14,7 +14,7 @@
    would look like too, so heqk must first rule out its own restart and must state only the fact.
 3. A recording cannot show a forced disconnection, because the devices are back within seconds. heqk sees every leave, but
    it does not count them over time. That counter comes first.
-4. Rule 124 would have caught **8 of 24** persistent SSH password guessers on a real public server. Slow ones get past
+4. Counted by failed logins, rule 124 would have caught **8 of 24** persistent SSH password guessers on a real public server. Slow ones get past
    it. A plain lower limit is not the answer, because heqk sees connections, not failed logins.
 
 ## 2. Devices going silent together
@@ -93,15 +93,15 @@ for rule 124. The limits in the table were chosen by us before the script ran, b
 | or 10 in a day | 14 | 14 | 10 | 91% |
 | or 5 in a day | 24 | 24 | 10 | 95% |
 
-**Why this is a best case.** One SSH connection may carry several failed passwords. Rule 124 counts connections, so its
-real catch can be lower than the table and never higher from these failures alone.
+**What the table is not.** It counts failures; rule 124 counts connections. We first wrote that the rule's real catch could
+only be lower. That was wrong: the server's connection records show more connections than failures for these addresses
+(doc 121). By connections, rule 124 caught 3 of the 13 persistent addresses of 1 to 14 December.
 
 **Why we do not ask for "10 in a day".** A backup job or a script signs in by SSH far more often than that. heqk cannot see
 whether a login failed. We have no count of harmless SSH use, so the false alarms are unknown.
 
-**Request 2:** none for the kernel yet. Next we measure whether a failed login can be told from a real one by its length and
-size, with SSH in our own lab: wrong passwords, real sign-ins, file copies and a backup job. If it can, we propose a slow
-limit on **short** connections per day.
+**Request 2:** none. We then measured whether a failed login can be told from a real one by its length and size: not well
+enough (doc 121).
 
 **Who this touches:** a home that opened SSH to the internet, or an infected device inside that guesses slowly. A home with
 no open port is not reached by such attackers. The advice stays: SSH keys, no passwords, no open port.
