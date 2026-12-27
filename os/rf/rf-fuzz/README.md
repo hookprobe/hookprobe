@@ -22,7 +22,7 @@ same way. This crate and
 | `radio_environment` | `radio-environment`: the count of what the scans see, on a sequence of Bluetooth reports and Wi-Fi scan results in passes that end, are given up, or end before they began | One census per pass, after at most one record per class; the census counts the reports fed and never more addresses than reports; a baseline once per class and no change before it; every change starts where the last record left off and is at or over the threshold; hearing every report twice changes no record (run at a threshold of one and at the starting values) |
 | `sensor_ingest` | `sensor-ingest`: the reader of a record from a sensor unit and the table that takes or refuses it, on records through two sensors' channels at times that may jump or go back | A record read, a list of bursts included, is written back byte for byte; a record taken is what its bytes hold, names its own sensor and was never taken before; a refused record changes nothing the table knows; every record is counted once; no more get past the rate than the burst and the rate allow; time passing marks a sensor silent once and changes nothing else (run under ordinary limits and under limits so wide that nearly every readable record reaches the replay rule) |
 | `sensor_command` | `sensor-command` and `sensor-unit`'s `on_command`: a unit's reader of commands from its node, on datagrams that arrive with or without a channel, across restarts, at times that may jump or go back | A command read is written back byte for byte; a command taken was readable, came on an open channel, names this sensor and this boot and has a number above the last one taken; what is handed on is inside the image's tables; a time taken answers the last heartbeat of the channel once, and its bound holds the node's time and the node's time plus the round trip; a refused command changes nothing but a count |
-| `sensor_detect` | `sensor-detect` behind `sensor-ingest`'s table: one sensor's records into windows of bursts and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, on whatever times, offsets, frequencies and message bytes a unit sends | An estimate of common time exactly when there is a bound and a source; windows numbered in order, on the grid, never overlapping within a boot and never longer than one grid step; every firing inside its window and counted in it, an Observation of low confidence whose bound is the window's; a broadcast is a claim with no personal data unless the set-up keeps it; an aggregate passed on as stated; every burst taken, in a record of its own or in a list, is in a window or counted late; the reports of observations a unit dropped add up to its heartbeat's count, and the count of record numbers passed over is exact (run with a list of 256 and windows of 400 ms, and with a list of 4, windows of 50 ms and the widest clock figures) |
+| `sensor_detect` | `sensor-detect` behind `sensor-ingest`'s table: one sensor's records into windows of bursts and the hopping detectors, broadcast messages into the Remote ID and DroneID decoders, on whatever times, offsets, frequencies and message bytes a unit sends | An estimate of common time exactly when there is a bound and a source; windows numbered in order, on the grid, never overlapping within a boot and never longer than one grid step; every firing inside its window and counted in it, an Observation of low confidence whose bound is the window's; a broadcast is a claim with no personal data unless the set-up keeps it; an aggregate passed on as stated; every burst taken, in a record of its own or in a list, is in a window or counted late; the reports of observations a unit dropped add up to its heartbeat's count, and the count of record numbers passed over is exact; a noise floor is passed on as stated, and a watch fed those floors (under two set-ups of ranges and times) says reception is degraded only on a reading shown outside its range that ends a stretch longer than the set time, says it is restored only after it said degraded and on a reading shown inside, says neither twice in a row, and states a length only within one boot (run with a list of 256 and windows of 400 ms, and with a list of 4, windows of 50 ms and the widest clock figures) |
 | `dji_droneid` | `dji-droneid-decoder` and the record made from a frame | Refused only when too short; text within its field; every position given is on the globe; a record exactly when the frame passes the plausibility gate |
 
 Every record made along the way is also checked against the evidence rules: an Observation
@@ -45,20 +45,22 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-109 inputs, written by `examples/seeds.rs` and never stored in the repository:
+111 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
 set, alone and in each transport's wrapping; five DJI DroneID frames, two of them at
 and one unit past the edge of the globe; ten sequences of scan passes (senders that
 stay, arrive, leave, are replaced or change address every pass, a pass given up, senders
-with no address to count, a pass that ends before it began); ten sequences of a sensor
-unit's records (one of them lists of bursts a table takes and lists it refuses) and ten of
-a node's commands; and ten sequences of records for the path to the detectors (a hopping
+with no address to count, a pass that ends before it began); eleven sequences of a sensor
+unit's records (one of them lists of bursts a table takes and lists it refuses, one
+readings of a noise floor it takes and refuses) and ten of
+a node's commands; and eleven sequences of records for the path to the detectors (a hopping
 link, the same link in another arrival order, the same link sent as three lists with one
 late, a list that reaches over three windows, bursts that arrive late, a restart, a unit
 whose clock was never set, a link whose records do not all arrive and whose unit counts
-what it dropped, broadcasts of both protocols, and times at the end of the clock's range).
+what it dropped, a band's noise floor that leaves its range and returns, broadcasts of
+both protocols, and times at the end of the clock's range).
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip or aircraft.
@@ -154,7 +156,17 @@ sensor_ingest:  Done 39846467 runs in 301 second(s)   cov 172 -> 256   0 crashes
 sensor_detect:  Done 15743949 runs in 301 second(s)   cov 433 -> 824   0 crashes
 ```
 
-Neither of the two versions of 2026-12-27 has run in CI: the fuzz job starts on changes
+Later still that day the layout gained an observation for a band's noise floor, and the
+`sensor_detect` check a watch that is fed every floor the path passes on and is held to
+what it may say. Each target got one seed more. Both were run again the same way, while
+other builds used the machine:
+
+```
+sensor_ingest:  Done 41426035 runs in 301 second(s)   cov 181 -> 270   0 crashes
+sensor_detect:  Done 23915657 runs in 301 second(s)   cov 479 -> 881   0 crashes
+```
+
+None of the three versions of 2026-12-27 has run in CI: the fuzz job starts on changes
 under `tools/fuzz/` and the kernel, and these touched neither.
 
 Limits:

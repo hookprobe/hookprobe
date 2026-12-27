@@ -72,7 +72,8 @@ it was handed over; a unit that keeps up sends the same bytes with lists allowed
 without; with four records of rate, thirty waiting bursts all leave where one burst a
 record leaves two; what ends a list (another kind of observation, another gain, unit,
 uncertainty or clock state, a width the list cannot state, a burst that began earlier, a
-stretch too long); and the longest list is exactly the size limit. What lists do to
+stretch too long); a reading of a band's noise floor goes out as it was handed over, in a
+record of its own; and the longest list is exactly the size limit. What lists do to
 detection is measured in [`sensor-detect`](../sensor-detect/README.md): the link there
 needs 17 records a second instead of 260.
 

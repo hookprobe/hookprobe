@@ -381,6 +381,7 @@ fn run<const B: usize>(txs: &[Tx], o: Opts) -> Outcome {
         Event::Window(w) => (w.boot, w.stamp),
         Event::Broadcast(b) => (b.boot, b.stamp),
         Event::Band(b) => (b.boot, b.stamp),
+        Event::Floor(f) => (f.boot, f.stamp),
         Event::Dropped(d) => (d.boot, d.stamp),
     });
     for (boot, s) in stamps {
@@ -797,7 +798,7 @@ fn a_link_and_a_broadcast_through_the_whole_chain_end_as_one_hypothesis() {
                 // the record names no sender: every broadcast is followed under one number
                 correlator.broadcast(b.evidence.source, 0, b.stamp.mono_us, |h| hypotheses.push(h));
             }
-            Event::Window(_) | Event::Band(_) | Event::Dropped(_) => {}
+            Event::Window(_) | Event::Band(_) | Event::Floor(_) | Event::Dropped(_) => {}
         }
     }
     assert_eq!((firings, broadcasts, o.unit.dropped, o.refused, o.path.late), (15, 6, 0, 0, 0));

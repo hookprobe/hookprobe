@@ -1115,6 +1115,15 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
                 assert_eq!((b.centre_khz, b.width_khz, b.window_us, b.mean_cdb), (o.centre_khz, o.width_khz, o.window_us, o.value_cdb));
                 assert!(b.occupancy_pm <= 1_000 && b.stamp.mono_us == record.header.time.mono_us);
             }
+            Found::Floor(f) => {
+                stamp_holds(&f.stamp);
+                let record = record.expect("a floor with no record behind it");
+                let Body::Observation(o) = record.body else { panic!("a floor from a record that is no observation") };
+                assert_eq!(o.detail, Detail::Floor { covered_pm: f.covered_pm });
+                assert_eq!((f.centre_khz, f.width_khz, f.window_us, f.floor_cdb), (o.centre_khz, o.width_khz, o.window_us, o.value_cdb));
+                assert_eq!((f.gain, f.unit, f.uncertainty_cdb, f.boot), (o.gain, o.unit, o.uncertainty_cdb, record.header.boot));
+                assert!((1..=1_000).contains(&f.covered_pm) && f.stamp.mono_us == record.header.time.mono_us);
+            }
             Found::Dropped(d) => {
                 stamp_holds(&d.stamp);
                 let record = record.expect("dropped observations with no record behind them");
@@ -1182,6 +1191,87 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
     assert_eq!((s.windows, s.detections), (seen_windows, seen_firings));
 }
 
+/// The times and the ranges the check of [`sensor_detect()`] watches noise floors with:
+/// a band at one gain state with a range 15 dB wide, held and cleared over 300 ms with
+/// readings at most 150 ms apart and from at least half their window; and the same band
+/// with a range of one value, no times at all, any gap and any share, beside a second
+/// band nothing reports.
+pub fn reception_setups() -> [(sensor_detect::reception::Config, [sensor_detect::reception::Range; 2]); 2] {
+    use sensor_detect::reception::{Config, Range};
+    let band = Range { centre_khz: 868_300, width_khz: 600, gain: 1, unit: sensor_detect::Unit::CentiDbfs, low_cdb: -11_000, high_cdb: -9_500 };
+    let other = Range { centre_khz: 2_441_750, width_khz: 83_500, ..band };
+    [
+        (Config { hold_us: 300_000, clear_us: 300_000, max_gap_us: 150_000, min_covered_pm: 500 }, [band, other]),
+        (Config { hold_us: 0, clear_us: 0, max_gap_us: u64::MAX, min_covered_pm: 0 }, [Range { low_cdb: -10_000, high_cdb: -10_000, ..band }, other]),
+    ]
+}
+
+/// [`sensor_events_under`], with every noise-floor reading the path passes on handed to
+/// a watch of `setup` ([`reception_setups`]). Checks what must hold of the watch and
+/// hands each change it reports to `each`.
+pub fn reception_under<const M: usize>(
+    data: &[u8],
+    cfg: &sensor_detect::Config,
+    setup: usize,
+    each: &mut dyn FnMut(&sensor_detect::reception::Change),
+) {
+    use sensor_detect::reception::{Change, Side, Watch};
+    let (times, ranges) = reception_setups()[setup];
+    let mut watch: Watch<2> = Watch::new(times, &ranges).expect("a set-up this check chose");
+    let mut floors = 0u64;
+    // per range: whether reception is said to be degraded, and in which boot it was said
+    let mut said = [None::<u32>; 2];
+    let (mut degraded, mut restored) = (0u64, 0u64);
+    sensor_events_under::<M>(data, cfg, &mut |e| {
+        let sensor_detect::Event::Floor(f) = e else { return };
+        floors += 1;
+        let mut changes = 0;
+        watch.on_floor(f, |c| {
+            changes += 1;
+            let (range, at) = match &c {
+                Change::Degraded(d) => (d.range, d.at),
+                Change::Restored(r) => (r.range, r.at),
+            };
+            let i = ranges.iter().position(|r| *r == range).expect("a change of a range the watch was not given");
+            assert_eq!((range.centre_khz, range.width_khz, range.gain, range.unit), (f.centre_khz, f.width_khz, f.gain, f.unit), "a change from another band's reading");
+            assert_eq!(at, f.stamp, "a change at another moment than its reading's");
+            let (floor, by) = (f.floor_cdb as i32, f.uncertainty_cdb as i32);
+            match c {
+                Change::Degraded(d) => {
+                    assert!(said[i].is_none(), "said to be degraded twice");
+                    assert_eq!((d.boot, d.floor_cdb, d.uncertainty_cdb), (f.boot, f.floor_cdb, f.uncertainty_cdb));
+                    match d.side {
+                        Side::Above => assert!(floor - by > range.high_cdb as i32, "not shown above its range"),
+                        Side::Below => assert!(floor + by < range.low_cdb as i32, "not shown below its range"),
+                    }
+                    let length = (f.stamp.mono_us.saturating_add(f.window_us as u64)).checked_sub(d.since.mono_us).expect("a stretch that starts after it ends");
+                    assert!(length > times.hold_us, "said after {length} µs outside");
+                    assert!(f.covered_pm >= times.min_covered_pm);
+                    said[i] = Some(f.boot);
+                    degraded += 1;
+                }
+                Change::Restored(r) => {
+                    let boot = said[i].take().expect("said to be restored and never said to be degraded");
+                    assert!(floor - by >= range.low_cdb as i32 && floor + by <= range.high_cdb as i32, "not shown inside its range");
+                    let length = (f.stamp.mono_us.saturating_add(f.window_us as u64)).checked_sub(r.since.mono_us).expect("a stretch that starts after it ends");
+                    assert!(length > times.clear_us, "said after {length} µs inside");
+                    assert_eq!(r.lasted_us.is_some(), boot == f.boot, "a length across a restart, or none within a boot");
+                    assert_eq!(r.boot, f.boot);
+                    restored += 1;
+                }
+            }
+            each(&c);
+        });
+        assert!(changes <= 1, "one reading changed what is said twice");
+    });
+    let s = watch.stats();
+    assert_eq!((s.readings, s.degraded, s.restored), (floors, degraded, restored));
+    assert!(s.no_range + s.thin + s.out_of_order <= s.readings);
+    for (status, said) in watch.status().zip(said) {
+        assert_eq!(status.degraded_since.map(|(boot, _)| boot), said, "what stands is not what was last said");
+    }
+}
+
 /// The path from a sensor unit's records to events (`sensor-detect`), behind the table
 /// that takes them, on anything a unit can send.
 ///
@@ -1210,8 +1300,13 @@ pub fn sensor_events_under<const M: usize>(data: &[u8], cfg: &sensor_detect::Con
 /// - The count of record numbers passed over is the count of numbers passed over and
 ///   not seen since, from the first record the path saw and from zero in each later
 ///   boot; no window claims more missing than were ever passed over.
+/// - A noise-floor reading is passed on as the record stated it. Under both of
+///   [`reception_setups`], a watch fed those readings says reception is degraded only on
+///   a reading shown outside its range that ends a stretch longer than the set time, says
+///   it is restored only after it said degraded and on a reading shown inside, never
+///   says either twice in a row, and states a length only within one boot.
 pub fn sensor_detect(data: &[u8]) {
     let [usual, wide] = detect_configs();
-    sensor_events_under::<256>(data, &usual, &mut |_| {});
-    sensor_events_under::<4>(data, &wide, &mut |_| {});
+    reception_under::<256>(data, &usual, 0, &mut |_| {});
+    reception_under::<4>(data, &wide, 1, &mut |_| {});
 }
