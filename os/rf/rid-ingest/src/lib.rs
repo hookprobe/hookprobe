@@ -368,6 +368,37 @@ mod tests {
     }
 
     #[test]
+    fn the_network_name_is_read_where_the_driver_reads_it() {
+        let ies = beacon_ies(0, &pack(&[basic_id(b"X")]));
+        let named = |len: u8, name: &[u8]| {
+            let mut bi = bss_info(109, A, 1, -50, &ies);
+            bi[18] = len;
+            bi[19..19 + name.len()].copy_from_slice(name);
+            bi
+        };
+        // the length in byte 18, the bytes from byte 19
+        let bi = named(12, b"harbour-lane");
+        assert_eq!(escan::name_from_bss_info(&bi), Some(&b"harbour-lane"[..]));
+        assert_eq!(escan::name_from_escan_result(&escan_result(1, &bi)), Some(&b"harbour-lane"[..]));
+        assert_eq!(escan::name_from_bss_info(&named(7, b"harbour-lane")), Some(&b"harbour"[..]));
+        // a network that hides its name
+        assert_eq!(escan::name_from_bss_info(&named(0, b"harbour-lane")), Some(&b""[..]));
+        // the full 32 bytes, and a length beyond them cut to 32 as the driver cuts it
+        let long: Vec<u8> = (0..40u8).map(|n| b'a' + n % 26).collect();
+        assert_eq!(escan::name_from_bss_info(&named(32, &long)), Some(&long[..32]));
+        assert_eq!(escan::name_from_bss_info(&named(33, &long)), Some(&long[..32]));
+        assert_eq!(escan::name_from_bss_info(&named(255, &long)), Some(&long[..32]));
+        // nothing from a record the reader refuses
+        assert_eq!(escan::name_from_bss_info(&bss_info(108, A, 1, -50, &ies)), None);
+        assert_eq!(escan::name_from_bss_info(&bi[..60]), None);
+        assert_eq!(escan::name_from_escan_result(&escan_result(0, &bi)), None, "no BSS announced");
+        assert_eq!(escan::name_from_escan_result(&[0u8; 11]), None);
+        let mut short = escan_result(1, &bi);
+        short.truncate(short.len() - 1);
+        assert_eq!(escan::name_from_escan_result(&short), None);
+    }
+
+    #[test]
     fn escan_result_refuses_what_it_cannot_trust() {
         let ies = beacon_ies(0, &pack(&[basic_id(b"X")]));
         let good = bss_info(109, A, 1, -50, &ies);
