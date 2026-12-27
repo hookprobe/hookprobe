@@ -83,3 +83,14 @@ check. Days for the new-place rule are hours / 24 here and were started days in 
 
 A pass says "quiet on six scripted laboratory TVs", with no word about homes, about detection, or about a TV that is itself a relay. No training: the
 files are used to set and test limits only.
+
+## 6. First look at the format, before any count
+
+2026-12-27, 20:46:11 UTC, after the seal was on main (`dd139741a`). One file, Hisense: column names, the first 2,097,152 rows for sizes and answer codes, the first eight
+answers, the time format.
+
+- **Header:** the smallest packet with a port has 54 bytes, which is 14 + 20 + 20. So **14 bytes are taken off each packet**.
+- **Repeats:** no column numbers frames or streams, and the time has six digits after the point. Equal rows are therefore real repeats.
+- **DNS answers** are written as the tool expects: one name, a list of addresses with commas, the code as `0.0`.
+- **A warning:** all 36,540 answers in this part have code 0. If failed lookups were removed from the files, the missing-names rule would pass for no reason. So, fixed now:
+  **the missing-names rule is judged only on files that hold at least one answer with code 3.** If fewer than 21.4 days remain in such files, the result is "not settled".
