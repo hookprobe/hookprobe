@@ -34,6 +34,7 @@ secrets, and the propose job re-runs THIS guard from a clean default-branch chec
 """
 import argparse
 import fnmatch
+import json
 import os
 import re
 import subprocess
@@ -96,6 +97,43 @@ def is_protected(path, protected):
     return False
 
 
+# A1's second exception (ADR 0084 Amendment A2). The Mission Control unit tests are protected because g3 runs
+# them: a run that could EDIT one could make its own gate pass. A NEW test file cannot do that. `node --test` runs
+# each file in its own process, and no existing test reads this directory's listing, so a new file adds checks
+# and changes none. The exception is therefore: a file that does not exist at the base (git's `new file mode
+# 100644`, nothing removed, text), directly inside one of the directories below, with the stated suffix. It applies
+# only when the caller passes --type-file and that trusted type file states `new_files_only: true` and lists the
+# same pattern in `allow`. Heal never passes --type-file. The list is here, in gate machinery, so a type file
+# cannot widen it. `DIR/*SUFFIX`: the `*` does not cross `/` (fixtures and sub-directories stay protected).
+NEW_FILE_EXCEPTIONS = ("os/mission-control/tests/unit/*.test.ts",)
+NEW_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
+
+
+def new_file_globs(type_file) -> list:
+    """The NEW_FILE_EXCEPTIONS a trusted type file asks for: none unless it states `new_files_only: true`."""
+    if not type_file:
+        return []
+    with open(type_file, encoding="utf-8") as f:
+        doc = json.load(f)
+    if not isinstance(doc, dict) or doc.get("new_files_only") is not True or not isinstance(doc.get("allow"), list):
+        return []
+    return [g for g in doc["allow"] if g in NEW_FILE_EXCEPTIONS]
+
+
+def new_file_ok(path, ch, globs) -> bool:
+    """Is this a newly added text file that one of `globs` (each a NEW_FILE_EXCEPTIONS entry) covers?"""
+    if not ch.get("new") or ch["del"] or ch.get("flags"):
+        return False
+    for g in globs:
+        if g not in NEW_FILE_EXCEPTIONS:
+            continue
+        d, suffix = g.split("*", 1)
+        name = path[len(d):]
+        if path.startswith(d) and name.endswith(suffix) and NEW_FILE_NAME.fullmatch(name):
+            return True
+    return False
+
+
 UNPARSED = "<unparseable diff header>"
 
 # A1's one exception. A vulnerable transitive npm dependency is fixed by a version pin in package.json
@@ -143,6 +181,8 @@ def parse_diff(diff_text):
             continue
         if cur is not None and BAD_MODE.match(line):
             files[cur]["flags"].add("symlink/submodule")
+        if cur is not None and line == "new file mode 100644":
+            files[cur]["new"] = True        # a header line: content lines never reach here (see above)
         if cur is not None and line.startswith(("Binary files", "GIT binary patch")):
             files[cur]["flags"].add("binary")
         if line.startswith("diff --git "):
@@ -182,7 +222,7 @@ def edited_assertions(files):
     return out
 
 
-def evaluate(files, protected, branch=None, require_branch=False):
+def evaluate(files, protected, branch=None, require_branch=False, new_ok=()):
     """→ list of violations (empty = pass). Pure — unit-tested."""
     v = []
     if require_branch and not (branch or "").startswith("autofix/"):
@@ -193,7 +233,7 @@ def evaluate(files, protected, branch=None, require_branch=False):
         if path == UNPARSED:
             v.append("A1 a diff header could not be parsed (quoted/odd path) — fail-closed")
             continue
-        if is_protected(path, protected) and not pin_only(path, ch):
+        if is_protected(path, protected) and not pin_only(path, ch) and not new_file_ok(path, ch, new_ok):
             v.append(f"A1 touches protected path {path}")
         for fl in sorted(ch.get("flags", ())):
             v.append(f"A7 {path}: {fl} change — not reviewable as text")
@@ -225,7 +265,14 @@ def main() -> int:
     ap.add_argument("--protected", default=os.path.join(HERE, "protected-paths.txt"),
                     help="TRUSTED protected-path list. Callers must pass the copy from the base "
                          "branch / operator checkout, never the one inside the change under review.")
+    ap.add_argument("--type-file", help="TRUSTED factory task type file (the copy taken before the change was "
+                                        "applied). Only its `new_files_only` and `allow` are read: see NEW_FILE_EXCEPTIONS.")
     a = ap.parse_args()
+    try:
+        new_ok = new_file_globs(a.type_file)
+    except (OSError, ValueError) as e:
+        print(f"FAIL: the type file could not be read (fail-closed): {type(e).__name__}")
+        return 1
     if a.diff:
         text = open(a.diff).read()
         branch = a.branch
@@ -256,7 +303,7 @@ def main() -> int:
     if not files:
         print("FAIL: empty diff — an autofix must change something (fail-closed)")
         return 1
-    v = evaluate(files, load_protected(a.protected), branch, a.require_branch)
+    v = evaluate(files, load_protected(a.protected), branch, a.require_branch, new_ok)
     n = sum(len(c["add"]) + len(c["del"]) for c in files.values())
     print(f"autofix guard: {len(files)} file(s), {n} changed line(s), branch={branch}")
     for x in v:

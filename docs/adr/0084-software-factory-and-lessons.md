@@ -314,8 +314,8 @@ there; the merge of this change is the operator's acceptance.
 
 ## Amendment A1 · GitHub auto-merge for a `cleanup` proposal (proposed 2026-12-27)
 
-**Status: proposed.** The operator accepts it by merging the pull request that adds this section, and puts it in
-force with a repository variable. Until both, nothing changes.
+**Status: accepted 2026-12-27** (the operator merged the pull request that added this section, #3005). **Not in
+force:** the repository variable below is not set, so every proposal is still a draft.
 
 ### Why
 D1 says a named person merges every change. For the smallest factory proposals that became a formality with a
@@ -366,3 +366,60 @@ A wrong fix is reverted like any other change, and D9 counts reverts of factory-
 `gh variable set FACTORY_AUTO_MERGE --body on`; `gh variable delete FACTORY_AUTO_MERGE` withdraws it at once.
 CLAUDE.md's line "Red = commits, releases, flashing: never autonomous" is the operator's to reword if this is
 accepted; this amendment does not edit it.
+
+## Amendment A2 · A fifth task type, `mc-ui-test`: one new unit test file (proposed 2026-12-27)
+
+**Status: proposed.** The operator accepts it by merging the pull request that adds this section. A live run
+also needs the label and one first run in report mode (below).
+
+### Why
+D3 lists four task types. None may write a test: D7 made the Mission Control specs and unit tests protected
+paths, because a run that can edit the check that judges it can make its own gate pass. That reason covers
+editing, deleting and renaming a test. It does not cover adding one. A missing unit test is also the smallest
+honest piece of test work: the behaviour exists, the store logic is pure, and gate g3 runs the result.
+
+### What changes
+A type file may state `new_files_only: true`. For such a type:
+
+1. **Every changed file must be new.** The scope check refuses a change to, removal of or rename of any existing
+   file (`S5`), and anything that is not a plain file.
+2. **Only in listed places.** The type's `allow` may name only patterns from one list in trusted code
+   (`tools/factory/run.py NEW_FILES_ONLY_GLOBS`, the same list as the guard's `NEW_FILE_EXCEPTIONS`; a test
+   keeps the two equal). Today the list has one entry: `os/mission-control/tests/unit/*.test.ts`, directly in
+   that directory. Fixtures and sub-directories stay out of reach, because an existing test may read them.
+3. **The guard's A1 gains one exception.** A new plain text file that the list covers is not a protected-path
+   violation, when the caller passes the trusted type file and it states `new_files_only`. Everything else
+   about the guard holds for that file: an assertion that cannot fail, a suppression, the size limits. Heal
+   never passes a type file, so heal gains nothing.
+4. **Bounds a type file cannot widen:** at most 150 lines in 1 file, and no `auto_merge`. A person merges.
+
+The type `mc-ui-test` uses this: gates `g0 g3`, toolchain `heqk`, and an evaluation fixture
+(`tools/factory/eval/mc_ui_test.py`) with five checks: `scope`, `new`, `imports` (only `node:test`,
+`node:assert`, and existing modules of the UI source), `asserts` (a test and an assertion; nothing skipped) and
+`inert` (no `process`, global object, network, `eval` or `Function`).
+
+### Why a new file cannot weaken the gate
+`node --test` runs each test file in its own process, and the test script names `tests/unit/*.test.ts`. A new
+file therefore adds checks and changes none: it cannot make an existing test pass. The `inert` check and the
+import list keep it from reaching the process or the file system, where it could end the run early or change
+what a later step of g3 reads. g3 then runs the new test against the unchanged source, so a test that does not
+pass is refused.
+
+### What this does not do
+- It does not judge whether the assertions are the right ones. A test can pin behaviour that is wrong. The
+  prompt tells the author to declare `manual` in that case, the reviewer reads the test, and a person merges.
+- It grants no write to any existing test, spec, fixture, the UI source, `package.json`, or any other protected
+  path. D5's table is unchanged for everything that exists.
+- It adds no type for tools or scripts. `tools/ci/` and `tools/factory/` are gate machinery, and no gate judges
+  the rest of `tools/`, so a run there could not be verified. That needs its own decision.
+
+### What it costs
+Each new test is code that people maintain, and g3 gets slower by the tests added. The limits are one file of
+at most 150 lines per run, inside the monthly run cap.
+
+### To use it
+1. `gh label create factory:mc-ui-test`.
+2. Readiness refuses a type with no evidence of its own (`FACTORY_READINESS=enforce`), and the evidence is a
+   live run. So the first run is made with `gh variable set FACTORY_READINESS --body report`, and the variable
+   is set back to `enforce` after the weekly archive holds that run.
+3. To withdraw: delete `tools/factory/types/mc-ui-test.json` (the label then starts nothing).
