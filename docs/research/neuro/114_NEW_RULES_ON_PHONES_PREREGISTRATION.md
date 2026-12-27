@@ -221,12 +221,14 @@ carry a rule that fine.
   (6,741 and 3,063, at most 351 on other days); and that all uncompleted connections before the Android's alert are
   labelled benign.
 - To intel-data: also the connection states of all port-443 flows in the 10 minutes before each alert, so roughly what
-  share was answered there. It said so, passed on no figure, and gave no advice where its cases touched that share.
+  share was answered there. It said so and passed on no figure. It gave advice once where it could not claim to be blind
+  (the sign of life); that count is still in, but decides nothing.
 
 **What is counted,** per phone and 10-second step, by `phones/answered.rs`. No address is written.
 - **Attempt:** a SYN to a public address. A repeat (same address, ports and sequence number) within 3 minutes counts
   once, at the first.
 - **Answered:** its SYN-ACK came within 10 s of the first SYN. **Refused:** RST or ICMP unreachable instead.
+  An attempt ends with the first of the three, so it is never counted twice.
 - **UDP flow:** the first packet to a public address and port after 120 s of silence. **Replied:** a packet came back within
   10 s. Flows that a server starts do not count.
 - **DNS** queries to any server, and answers within 10 s, apart: a gateway can answer in a public server's name.
