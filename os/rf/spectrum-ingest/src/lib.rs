@@ -74,6 +74,9 @@ pub struct Config {
     pub sorter: burst_sorter::Config,
     pub elrs: elrs_detector::Config,
     pub hopper: hop_detector::Config,
+    /// A burst more than this many times as wide as the middle one of its group is set
+    /// aside before the group goes to the rules. 0: none is. See [`classify_window_wide`].
+    pub width_outlier: u8,
     /// The detector for emitters that stay on air, or `None` to leave it out. Its three
     /// geometry fields are overwritten from `spectrum`, so they cannot disagree. Its
     /// window is counted in frames and is its own; by default both are 400 ms.
@@ -96,6 +99,7 @@ impl Config {
             sorter: burst_sorter::Config::default(),
             elrs: elrs_detector::Config::default(),
             hopper: hop_detector::Config::default(),
+            width_outlier: DEFAULT_WIDTH_OUTLIER,
             steady: Some(steady_detector::Config::new(spectrum.first_bin_hz, spectrum.bin_hz, spectrum.frame_us)),
             floor_range_db10: None,
             degraded_after_us: 5_000_000,
@@ -138,6 +142,9 @@ pub struct WindowReport {
     /// Bursts lost, and occupied spans measured but not followed, because a fixed-size
     /// table was full.
     pub lost: u32,
+    /// Bursts of a group that were far wider than the group's others and were not shown
+    /// to the rules.
+    pub set_aside: u16,
     /// Occupied spans the steady detector reported while this window was open; one
     /// [`Event::Span`] was sent for each. Its windows are its own, so this counts the
     /// ones that ended in this window.
@@ -220,7 +227,14 @@ pub struct Rules<'a> {
     pub sorter: &'a burst_sorter::Config,
     pub elrs: &'a elrs_detector::Config,
     pub hopper: &'a hop_detector::Config,
+    /// A burst more than this many times as wide as the middle one of its group is set
+    /// aside before the group goes to the rules. 0: none is.
+    pub width_outlier: u8,
 }
+
+/// The factor [`Config::new`] sets: a packet of 800 kHz among packets of 800 kHz stays, a
+/// transmission of 20 MHz that fell on their lattice does not. Chosen by hand.
+pub const DEFAULT_WIDTH_OUTLIER: u8 = 4;
 
 /// What that step made of one window's bursts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,15 +245,38 @@ pub struct Classified {
     pub unassigned: u16,
     /// Groups a detector recognised; `sink` was called once for each.
     pub detections: u8,
+    /// Bursts of a group that were set aside for their width.
+    pub set_aside: u16,
 }
 
 /// One window's bursts, in time order, through the sorter and the detectors: the step
 /// [`Ingest`] takes when a window ends, for a caller whose bursts do not come from
 /// spectra it read itself (a sensor unit that sends its bursts as records, for one).
 /// `provenance` is asked for the receive time of a group's first burst. At most
-/// [`burst_sorter::MAX_BURSTS`] bursts are examined.
-pub fn classify_window(
+/// [`burst_sorter::MAX_BURSTS`] bursts are examined. No burst's width is known, so none
+/// is set aside for it.
+pub fn classify_window(bursts: &[Burst], window: WindowRef, rules: &Rules<'_>, provenance: impl Fn(u64) -> Provenance, sink: impl FnMut(Detection)) -> Classified {
+    classify_window_wide(bursts, &[], window, rules, provenance, sink)
+}
+
+/// [`classify_window`] for bursts whose bandwidth is known: `widths_hz[i]` is that of
+/// `bursts[i]`, 0 or absent where it is not.
+///
+/// The sorter and the rules take a burst as a time and a frequency. A packet that
+/// overlaps a wide transmission is measured as one wide burst, centred wherever the two
+/// together are, and a wide transmission can begin on a link's lattice by chance. Either
+/// stands in a group as a packet on a frequency the link never used. So, once the sorter
+/// has made its groups, a burst more than [`Rules::width_outlier`] times as wide as the
+/// middle one of its group is set aside, and the rules are shown the rest.
+///
+/// - The measure is the group's own, so a link of wide packets keeps them.
+/// - At least half of a group is always shown.
+/// - [`Detection::group`] is the sorter's account and counts the bursts set aside.
+/// - The sorter itself sees every burst: a wide transmission can still take a place on a
+///   lattice or in the list.
+pub fn classify_window_wide(
     bursts: &[Burst],
+    widths_hz: &[u32],
     window: WindowRef,
     rules: &Rules<'_>,
     provenance: impl Fn(u64) -> Provenance,
@@ -247,14 +284,33 @@ pub fn classify_window(
 ) -> Classified {
     let sorted = burst_sorter::sort(bursts, rules.sorter);
     let mut scratch = [Burst { t_us: 0, freq_hz: 0 }; burst_sorter::MAX_BURSTS];
-    let mut detections = 0u8;
+    let mut known = [0u32; burst_sorter::MAX_BURSTS];
+    let (mut detections, mut set_aside) = (0u8, 0u16);
+    let width = |i: usize| widths_hz.get(i).copied().filter(|w| *w > 0);
     for (g, group) in sorted.groups().iter().enumerate() {
-        let n = sorted.copy_group(bursts, g as u8, &mut scratch);
+        let members = || (0..sorted.examined()).filter(|i| sorted.group_of(*i) == Some(g as u8));
+        // the widest a burst of this group may be: a multiple of its middle width
+        let mut k = 0;
+        for w in members().filter_map(width) {
+            known[k] = w;
+            k += 1;
+        }
+        known[..k].sort_unstable();
+        let limit = (k > 0 && rules.width_outlier > 0).then(|| known[(k - 1) / 2] as u64 * rules.width_outlier as u64);
+        let mut n = 0;
+        for i in members() {
+            if limit.is_some_and(|limit| width(i).is_some_and(|w| w as u64 > limit)) {
+                set_aside += 1;
+            } else {
+                scratch[n] = bursts[i];
+                n += 1;
+            }
+        }
         let Some(found) = hop_detector::classify(&scratch[..n], rules.elrs, rules.hopper) else { continue };
         detections += 1;
         sink(Detection { window, group: *group, evidence: rf_evidence::from_classification(&found, provenance(scratch[0].t_us)) });
     }
-    Classified { groups: sorted.groups().len() as u8, unassigned: sorted.unassigned() as u16, detections }
+    Classified { groups: sorted.groups().len() as u8, unassigned: sorted.unassigned() as u16, detections, set_aside }
 }
 
 /// The pipeline, over spectra of `N` bins and windows of at most `M` bursts.
@@ -329,7 +385,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         self.window_start.get_or_insert(t_us);
 
         let window = &mut self.window;
-        self.extractor.push(t_us, bins, |e| window.push(e.burst()))?;
+        self.extractor.push(t_us, bins, |e| window.push_wide(e.burst(), e.bandwidth_hz))?;
         self.frames += 1;
         self.level_sum += bins.iter().map(|&b| b as i64).sum::<i64>();
         self.last_frame_us = t_us;
@@ -373,7 +429,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
     /// End the capture: close every open burst and report the window in progress.
     pub fn finish(&mut self, mut sink: impl FnMut(Event)) {
         let window = &mut self.window;
-        self.extractor.flush(|e| window.push(e.burst()));
+        self.extractor.flush(|e| window.push_wide(e.burst(), e.bandwidth_hz));
         if self.window_start.is_some() && self.frames > 0 {
             self.close(self.last_frame_us + self.cfg.spectrum.frame_us as u64, &mut sink);
         }
@@ -389,8 +445,8 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         let bursts = self.window.as_slice();
         let uncertainty_us = self.cfg.clock_uncertainty_us.saturating_add(self.cfg.spectrum.frame_us);
         let provenance = |rx_time_us| Provenance { sensor_id: self.cfg.sensor_id, rx_time_us, time_uncertainty_us: uncertainty_us };
-        let rules = Rules { sorter: &self.cfg.sorter, elrs: &self.cfg.elrs, hopper: &self.cfg.hopper };
-        let classified = classify_window(bursts, wref, &rules, provenance, |d| sink(Event::Detection(d)));
+        let rules = Rules { sorter: &self.cfg.sorter, elrs: &self.cfg.elrs, hopper: &self.cfg.hopper, width_outlier: self.cfg.width_outlier };
+        let classified = classify_window_wide(bursts, self.window.widths(), wref, &rules, provenance, |d| sink(Event::Detection(d)));
 
         // what was measured
         let now = self.extractor.stats();
@@ -409,6 +465,7 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
             too_short: now.too_short - then.too_short,
             carriers: now.carriers - then.carriers,
             lost: (now.dropped - then.dropped) + (self.window.dropped() - self.window_dropped_at_open) + self.steady_lost,
+            set_aside: classified.set_aside,
             occupied_spans: self.steady_spans,
             steady: self.steady_fired,
             periodic: self.periodic_fired,
@@ -740,5 +797,83 @@ mod tests {
         assert_eq!(ing.push_frame(0, &[0; 3], |_| n += 1), Err(FrameError::WrongLength));
         ing.finish(|_| n += 1);
         assert_eq!(n, 0);
+    }
+
+    /// A hundred packets of a link on the ExpressLRS 2.4 GHz plan, one every 4 ms, each
+    /// 800 kHz wide; every eighth, thirteen in all, was measured together with a wide
+    /// transmission: `merged_hz` wide and centred off the plan.
+    fn link_under_a_wide_emitter(merged_hz: u32) -> (Vec<Burst>, Vec<u32>) {
+        let dom = elrs_detector::DOMAINS.iter().find(|d| d.name == "ISM2G4").unwrap();
+        (0..100u64)
+            .map(|n| {
+                let merged = n % 8 == 3;
+                // between two channels of the plan
+                let freq_hz = if merged { 2_440_900_000 } else { dom.channel_hz(elrs_detector::sim::hop_channel(0x00C0_FFEE, n / 4, dom.channels)) };
+                (Burst { t_us: 1_000 + n * 4_000, freq_hz }, if merged { merged_hz } else { 800_000 })
+            })
+            .unzip()
+    }
+
+    fn classified(bursts: &[Burst], widths: &[u32], width_outlier: u8) -> (Classified, Vec<Source>) {
+        let c = cfg();
+        let rules = Rules { sorter: &c.sorter, elrs: &c.elrs, hopper: &c.hopper, width_outlier };
+        let window = WindowRef { seq: 0, start_us: 0, length_us: 400_000 };
+        let mut fired = Vec::new();
+        let got = classify_window_wide(bursts, widths, window, &rules, |t| Provenance { sensor_id: 7, rx_time_us: t, time_uncertainty_us: 70 }, |d| fired.push(d.evidence.source));
+        (got, fired)
+    }
+
+    #[test]
+    fn a_burst_far_wider_than_its_groups_others_is_not_shown_to_the_rules() {
+        let (bursts, widths) = link_under_a_wide_emitter(20_000_000);
+        let said = |set_aside: u16, source: Source| (Classified { groups: 1, unassigned: 0, detections: 1, set_aside }, vec![source]);
+        // thirteen in a hundred off the plan are more than the ExpressLRS rule allows
+        assert_eq!(classified(&bursts, &[], DEFAULT_WIDTH_OUTLIER), said(0, Source::UnknownHopper));
+        assert_eq!(classified(&bursts, &widths, 0), said(0, Source::UnknownHopper));
+        // set aside, the rest is what the rule was written for
+        assert_eq!(classified(&bursts, &widths, DEFAULT_WIDTH_OUTLIER), said(13, Source::ElrsSignature));
+        // the call for bursts of no known width is the same as handing over no widths
+        let c = cfg();
+        let rules = Rules { sorter: &c.sorter, elrs: &c.elrs, hopper: &c.hopper, width_outlier: DEFAULT_WIDTH_OUTLIER };
+        let window = WindowRef { seq: 0, start_us: 0, length_us: 400_000 };
+        let plain = classify_window(&bursts, window, &rules, |t| Provenance { sensor_id: 7, rx_time_us: t, time_uncertainty_us: 70 }, |_| {});
+        assert_eq!(plain, classified(&bursts, &[], DEFAULT_WIDTH_OUTLIER).0);
+
+        // four times the middle width is still one of the group; a hertz more is not
+        let (bursts, widths) = link_under_a_wide_emitter(3_200_000);
+        assert_eq!(classified(&bursts, &widths, 4), said(0, Source::UnknownHopper));
+        let (bursts, widths) = link_under_a_wide_emitter(3_200_001);
+        assert_eq!(classified(&bursts, &widths, 4), said(13, Source::ElrsSignature));
+        assert_eq!(classified(&bursts, &widths, 5), said(0, Source::UnknownHopper), "the factor is the setting");
+
+        // a width that is not known sets nothing aside, for that burst
+        let (bursts, mut widths) = link_under_a_wide_emitter(20_000_000);
+        for w in widths.iter_mut().filter(|w| **w == 20_000_000).take(5) {
+            *w = 0;
+        }
+        assert_eq!(classified(&bursts, &widths, 4).0.set_aside, 8);
+        // widths for the first sixty bursts only: the rest are not known
+        assert_eq!(classified(&bursts, &widths[..60], 4).0.set_aside, 3);
+        // Known for forty of a hundred: the middle width is the middle of the forty, and
+        // the sixty that are not known neither count toward it nor are set aside.
+        let (bursts, mut widths) = link_under_a_wide_emitter(20_000_000);
+        widths[40..].fill(0);
+        // (eight off the plan among the ninety-five shown are fewer than one in ten)
+        assert_eq!(classified(&bursts, &widths, 4), said(5, Source::ElrsSignature));
+    }
+
+    #[test]
+    fn the_measure_is_the_groups_own_and_at_least_half_of_a_group_is_shown() {
+        // a link whose every packet is 20 MHz wide keeps them all
+        let (bursts, _) = link_under_a_wide_emitter(20_000_000);
+        assert_eq!(classified(&bursts, &[20_000_000; 100], 4).0.set_aside, 0);
+        // Half narrow and half wide: the middle one is narrow, and the wide half goes.
+        let half: Vec<u32> = (0..100).map(|n| if n % 2 == 0 { 800_000 } else { 20_000_000 }).collect();
+        assert_eq!(classified(&bursts, &half, 4).0.set_aside, 50);
+        // One more wide than narrow: the middle one is wide, and none goes.
+        let more: Vec<u32> = (0..100).map(|n| if n % 2 == 0 && n != 0 { 800_000 } else { 20_000_000 }).collect();
+        assert_eq!(classified(&bursts, &more, 4).0.set_aside, 0);
+        // nothing in no group, and no group, is no trouble
+        assert_eq!(classified(&[], &[], 4), (Classified { groups: 0, unassigned: 0, detections: 0, set_aside: 0 }, vec![]));
     }
 }

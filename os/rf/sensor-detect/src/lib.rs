@@ -96,7 +96,7 @@ pub mod reception;
 use burst_extract::Window;
 use rf_evidence::Provenance;
 use sensor_ingest::{Accepted, Body, Detail, Header, Observation, UnitTime};
-use spectrum_ingest::{classify_window, Rules};
+use spectrum_ingest::{classify_window_wide, Rules};
 
 pub use evidence_time::{Source, Stamp, UNBOUNDED};
 pub use rf_evidence::RfEvidence;
@@ -123,6 +123,9 @@ pub struct Config {
     pub sorter: burst_sorter::Config,
     pub elrs: elrs_detector::Config,
     pub hopper: hop_detector::Config,
+    /// A burst more than this many times as wide as the middle one of its group is set
+    /// aside before the group goes to the rules; 0: none is.
+    pub width_outlier: u8,
     /// Pass on what a broadcast claimed about a person or one aircraft: identifiers, and
     /// the operator's and the take-off positions. Off unless the site has a legal basis
     /// for it; the aircraft's own position is passed on either way.
@@ -142,6 +145,7 @@ impl Config {
             sorter: burst_sorter::Config::default(),
             elrs: elrs_detector::Config::default(),
             hopper: hop_detector::Config::default(),
+            width_outlier: spectrum_ingest::DEFAULT_WIDTH_OUTLIER,
             keep_identifying: false,
         }
     }
@@ -223,6 +227,9 @@ pub struct WindowSummary {
     pub unassigned: u16,
     /// Groups a detector recognised; one [`Event::Detection`] was sent for each.
     pub detections: u8,
+    /// Bursts of a group that were far wider than the group's others, by the widths the
+    /// unit reported, and were not shown to the rules.
+    pub set_aside: u16,
     /// The window's start in common time.
     pub stamp: Stamp,
     pub gaps: Gaps,
@@ -516,7 +523,7 @@ impl<const M: usize> Path<M> {
         match o.detail {
             Detail::Burst { offset_us, .. } => {
                 let t_us = header.time.mono_us.saturating_add(offset_us as u64);
-                self.burst(header.time, Burst { t_us, freq_hz: o.centre_khz as u64 * 1_000 }, sink);
+                self.burst(header.time, Burst { t_us, freq_hz: o.centre_khz as u64 * 1_000 }, o.width_khz, sink);
             }
             // A list is its bursts, each as if it had come in a record of its own with
             // the list's time: the detectors cannot tell the two apart.
@@ -524,7 +531,7 @@ impl<const M: usize> Path<M> {
                 self.stats.lists += 1;
                 for b in list.iter() {
                     let t_us = header.time.mono_us.saturating_add(b.offset_us as u64);
-                    self.burst(header.time, Burst { t_us, freq_hz: b.centre_khz as u64 * 1_000 }, sink);
+                    self.burst(header.time, Burst { t_us, freq_hz: b.centre_khz as u64 * 1_000 }, b.width_khz as u32, sink);
                 }
             }
             Detail::Message { protocol, bytes } => {
@@ -582,7 +589,7 @@ impl<const M: usize> Path<M> {
         }
     }
 
-    fn burst(&mut self, time: UnitTime, burst: Burst, sink: &mut impl FnMut(Event)) {
+    fn burst(&mut self, time: UnitTime, burst: Burst, width_khz: u32, sink: &mut impl FnMut(Event)) {
         if burst.t_us < self.closed_until_us {
             self.stats.late += 1;
             return;
@@ -605,7 +612,7 @@ impl<const M: usize> Path<M> {
             self.stats.late += 1;
             return;
         }
-        self.window.push(burst);
+        self.window.push_wide(burst, width_khz.saturating_mul(1_000));
         self.stats.bursts += 1;
         // a record lost before this burst may have been a burst of this window
         self.gap_open = self.gap_open.saturating_add(core::mem::take(&mut self.gap_pending));
@@ -650,10 +657,11 @@ impl<const M: usize> Path<M> {
         self.stats.short_windows += gaps.any() as u64;
 
         let bursts = self.window.as_slice();
-        let rules = Rules { sorter: &self.cfg.sorter, elrs: &self.cfg.elrs, hopper: &self.cfg.hopper };
+        let rules = Rules { sorter: &self.cfg.sorter, elrs: &self.cfg.elrs, hopper: &self.cfg.hopper, width_outlier: self.cfg.width_outlier };
         let this = &*self;
-        let classified = classify_window(
+        let classified = classify_window_wide(
             bursts,
+            self.window.widths(),
             window,
             &rules,
             |t_us| this.provenance(&this.stamp(known, t_us)),
@@ -666,6 +674,7 @@ impl<const M: usize> Path<M> {
             groups: classified.groups,
             unassigned: classified.unassigned,
             detections: classified.detections,
+            set_aside: classified.set_aside,
             stamp: this.stamp(known, open.start_us),
             gaps,
         }));
