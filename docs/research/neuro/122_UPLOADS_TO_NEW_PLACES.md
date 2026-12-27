@@ -182,3 +182,36 @@ The eleven wrong-clock minutes lie on eleven different made-up days, all before 
   development part and in "all days" (at most 1.1% of 1,049 and 0.7% of 1,497). Rates there may be that much too low. **No verdict
   comes near to changing.** The second halves hold no such frame.
 - Doc 120 counts only minutes with at least three watchable devices, so single stray minutes do not enter.
+
+## 12. The bench version: small tables, restarts
+
+Asked by the kernel's answer on hookprobe/hookprobe#1815 (2026-12-27, 19:46 UTC): the memory is small, but nothing of this kind survives
+a restart today. HomePods suggest a version in RAM only for the bench first, if the operator wants it. Would the rule still be quiet?
+
+**How:** `bench/newplace/newplace.rs` (SHA-256 `ded9b902c29e3b27069b6a6c6ca7b18568aa78e83fb6c5a881842ec5c839046e`) is a model with fixed tables: 64 devices, 256 names each, 4,096 answers in
+sets of 4, 512 new places at once. `feed.py` (`36f081294be62f4c1298e0e498dcfe881f99d76de17caccb20771e4caa2e3224`) feeds it all 27 devices together, as one home.
+**Development days only; the set-aside part was not used.** The choices were compared on these days, so this is a design count, not a test.
+
+| Form | Alerts | Device-days on guard | Per device-day |
+|---|---|---|---|
+| **no restart, answers kept until their set is full** | **2** | 959 | 0.0021 |
+| the same, but answers dropped after 24 hours | 4 | 959 | 0.0042 |
+| dropped after 24 hours without use | 3 | 959 | 0.0031 |
+| without the check "was this /24 used before, without a name" | 3 | 959 | 0.0031 |
+| places forgotten after 30 days without use | 5 | 959 | 0.0052 |
+| a restart every 30 days (mean of 30 starting days) | 2.2 | 823 | 0.0027 |
+| a restart every 14 days (mean of 14) | 2.5 | 704 | 0.0035 |
+| a restart every 7 days (mean of 7) | 2.9 | 498 | 0.0057 |
+
+- The first row equals the count of §8, made by separate code. So the fixed tables cost nothing here: at most 39 of
+  256 names per device and 11 of 512 new places were in use, and no table for names or devices was ever full.
+- **Restarts cost watching time more than false alarms.** With one a week the rule is on guard for only half of the days.
+- With restarts a single device can pass the bar of 0.14 in some starting days (up to 0.208, on few counted days).
+- **An answer must not be dropped by age.** A device that keeps using a place after its answer has gone seems to use a new, nameless place.
+
+**For a kernel version:** a restart starts three learning days; names are kept until the restart; a full names table is quiet and counted; the
+/24 (or /48) stands in where there is no name; the report carries the name. `newplace --cases` prints 17 made-up sequences with the
+result each must give. The model's tables take 411 kB as written; hashes alone, as HomePods estimate, about 160 KiB.
+
+**Limits beside §5:** a device that first contacts 256 places fills its table and is not judged any more, so the "full" count must be
+visible. 8.2% of the bytes went to places without a name.
