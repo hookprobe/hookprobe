@@ -94,3 +94,32 @@ answers, the time format.
 - **DNS answers** are written as the tool expects: one name, a list of addresses with commas, the code as `0.0`.
 - **A warning:** all 36,540 answers in this part have code 0. If failed lookups were removed from the files, the missing-names rule would pass for no reason. So, fixed now:
   **the missing-names rule is judged only on files that hold at least one answer with code 3.** If fewer than 21.4 days remain in such files, the result is "not settled".
+
+## 7. Development count, and the answer to question B
+
+Read on 2026-12-27, 20:46:24 UTC, with plan `ff981afd2` and tool `d30adecc4` (SHA-256 `72bcc05cb7fa88f4d85243432542a1849bcaf91403f1e11a5530d875bed74a25`).
+
+| TV | Hours with a frame, of the span | Full names in a full 24 hours | Addresses in a full 24 hours | Bytes without a name |
+|---|---|---|---|---|
+| Fire | 197 of 485 | 185 to 232 | 677 to 890 | 0% |
+| Hisense | 170 of 193 | 160 to 233 | 419 to 596 | 58% |
+| Sony | 121 of 121 | 163 to 235 | 409 to 528 | 70% |
+| Sony non ACR | 216 of 247 | 49 to 282 | 109 to 600 | 82% |
+| TCL non ACR | 150 of 169 | 154 to 250 | 343 to 579 | 0% |
+
+**Question B: no limit for TVs.** Twice the highest reading is 564 names or 1,780 addresses; both are above the useful ends of 145 and 206, so both kinds are dropped
+by the rule of §4. A normal TV in this laboratory talks to about as many places as the quieter relay (290 names, 412 addresses a day). **Counting places cannot tell the two apart.**
+
+| Question A, development part | Alerts | Days | Per day |
+|---|---|---|---|
+| New place, 1 MB | 12 | 22.6 | 0.53 |
+| Missing names | 0 | 35.6 | 0; highest reading 2 |
+| Many places, 48 a day | 438 | 35.6 | 12.3 |
+
+- **Names are often not visible.** On three of the four Google TV sets 58% to 82% of the bytes go to addresses for which no DNS answer was seen. Encrypted DNS would explain it; we have not
+  checked. There the count by name is mostly a count of /24 networks and not to be trusted (§2).
+- All five files hold answers with code 3 (2 to 969), so the missing-names rule is judged. Two answers in one file are thin evidence that failed lookups were kept.
+- Exact repeats left out: 13.0 million rows in the Fire file, 5.7 million in the Sony file, under 63,000 in the others.
+- A second hardware address sends 36% of the outside bytes in the Fire file and 42% in the Sony file. By the plan it is not counted; the readings of these two TVs may be too low.
+
+**For the single run on the six files:** question A unchanged, question B none.
