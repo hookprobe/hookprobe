@@ -18,6 +18,7 @@ import { severityLabel, formatTime, mitreLabel, mitreTactic, type DetectionRow }
 import { startDetectLive, detections, detectStatus, detectError, engines } from '../store/detectLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref } from '../store/routes';
+import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
 
 type Tab = 'feed' | 'rules' | 'mitre';
@@ -124,6 +125,7 @@ const DetectApp: Component = () => {
                         <a class="hp-btn" href={sample() ? '/investigate/incident/?id=INC-0142' : storyFor(d)}>Graph</a>
                       </Show>
                     </span>
+                    <Show when={!sample() && d.id.startsWith('det:heqk:')}><OwnerLabel compact target={d.id} label={(d as unknown as { label?: unknown }).label} /></Show>
                   </article>
                 )}</For>
               </div>

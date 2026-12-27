@@ -67,4 +67,41 @@ export default async function (t) {
 
   await device(['graph_labels'], { verdict: 'wrong', reason: '<img src=x onerror=alert(1)>', at: 1 });
   ok(await seen(card.locator('button', { hasText: 'Not sure' }), 5000) && !(await vis(card.locator('text=You marked this'))) && (await card.locator('img').count()) === 0, 'a label off the lists is not shown and never becomes markup');
+
+  await detectRows(t);
+}
+
+// The same control on a detection's card in the Detect feed, compact: one button until it is pressed.
+async function detectRows(t) {
+  const { page, ok, go, vis, seen } = t;
+  const json = (b, s = 200) => ({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
+  const det = (n, extra = {}) => ({ id: `det:heqk:${n}`, ts: 1795000000 + n, rule_id: 150, rule_msg: `Slow address sweep ${n}`, category: 'scan', severity: 3, mitre: '', src_ip: '10.0.0.7', dst_ip: '203.0.113.9', dst_port: 8443, confidence: 0.8, ...extra });
+  let posts = [];
+  const device = async (grant) => {
+    posts = [];
+    await page.unroute('**/api/**').catch(() => {});
+    await page.route('**/api/**', (r) => {
+      const p = new URL(r.request().url()).pathname;
+      if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: ['ids'] }));
+      if (p === '/api/capabilities') return r.fulfill(json({ source: 'manifest', schema: 2, granted: ['ids'], ...(grant ? { graph_labels: true } : {}), denied: {} }));
+      if (p === '/api/session') return r.fulfill(json({ csrf: 'tok-9', next_seq: 2 }));
+      if (p === '/api/detections') return r.fulfill(json({ count: 2, detections: [det(256, { label: { verdict: 'wrong', reason: 'own_device', at: 1795000300, clock: true } }), det(255)] }));
+      if (p === '/api/graph/label' && r.request().method() === 'POST') { posts.push(Object.fromEntries(new URLSearchParams(r.request().postData() || ''))); return r.fulfill(json({ ok: true, kept: 'until restart' })); }
+      return r.fulfill(json({}, 404));
+    });
+    await go('/detect/feed', 1800);
+  };
+  const row = (n) => page.locator('article', { hasText: `Slow address sweep ${n}` });
+
+  await device(false);
+  ok(await seen(row(255), 5000) && (await page.locator('[data-owner-label]').count()) === 0, 'Detect, no grant: the cards carry no control');
+
+  await device(true);
+  ok(await seen(row(256).locator('text=You marked this as a false alarm: it is my own device.'), 5000), 'Detect: a detection the owner already judged says so on its card');
+  const c = row(255).locator('[data-owner-label]');
+  ok(await vis(c.locator('button', { hasText: 'Was this right?' })) && (await c.locator('button').count()) === 1, 'Detect: an unjudged detection shows one small button, not three');
+  await c.locator('button', { hasText: 'Was this right?' }).click();
+  await c.locator('button', { hasText: 'Yes, it was right' }).click();
+  await c.locator('button', { hasText: 'A real attack' }).click();
+  ok(await seen(c.locator('text=You marked this as right: a real attack.'), 5000) && posts.length === 1 && posts[0].target === 'det:heqk:255' && posts[0].verdict === 'right' && posts[0].reason === 'real_attack', 'Detect: three taps store it for that detection');
 }
