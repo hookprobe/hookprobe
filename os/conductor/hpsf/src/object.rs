@@ -846,6 +846,12 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Remove snapshot `number`'s record, and say which snapshot is the newest after it.
     fn unset_snapshot(&mut self, number: u64) -> Result<(), FsError> {
+        // Counted, and no memory for the numbers was given: it is not counted from here on, as for any change
+        // (`load_use`). Looking for the next newest snapshot without that memory would read every snapshot
+        // again after each wait.
+        if self.count.c.on && !self.counted() {
+            self.uncount();
+        }
         let newest = match self.count.c.on && u64::from(self.count.c.newest) == number + 1 {
             true => Some(self.newest_snapshot(Some(number))?),
             false => None,
@@ -1014,25 +1020,38 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             self.snapshot_live();
         }
         let (limits_at, limits) = self.limits_ptr()?;
+        let (schedule_at, schedule) = self.schedule_ptr()?;
         // The current snapshot table, carried over into the restored tree unchanged; and which of its entries
         // differ there. Everything is read before the working tree changes, so a read error changes nothing.
         let now = self.tree()?;
-        let mut snaps = [Ptr::NONE; MAX_SNAPSHOTS as usize];
-        let mut differs = [false; MAX_SNAPSHOTS as usize];
-        for ((n, s), d) in (0..MAX_SNAPSHOTS).zip(snaps.iter_mut()).zip(differs.iter_mut()) {
-            *s = tree::lookup(&mut self.dev, self.node, now, key(SNAPSHOTS, n))?;
-            *d = tree::lookup(&mut self.dev, self.node, old, key(SNAPSHOTS, n))? != *s;
+        let mut snaps = [tree::Change::default(); MAX_SNAPSHOTS as usize];
+        let mut differ = 0;
+        for n in 0..MAX_SNAPSHOTS {
+            let s = tree::lookup(&mut self.dev, self.node, now, key(SNAPSHOTS, n))?;
+            if tree::lookup(&mut self.dev, self.node, old, key(SNAPSHOTS, n))? != s {
+                if let Some(c) = snaps.get_mut(differ) {
+                    *c = tree::Change { key: key(SNAPSHOTS, n), value: s };
+                    differ += 1;
+                }
+            }
         }
         self.set_tree(old);
         self.space.ledger_off();
-        for ((n, s), d) in (0..MAX_SNAPSHOTS).zip(snaps).zip(differs) {
-            if d {
-                self.set(key(SNAPSHOTS, n), s)?;
+        // Written as one path, not one for every snapshot that differs: with the node's thirty snapshots that
+        // was hundreds of blocks in one operation, more than an event loop's queue takes, and it never ended.
+        self.set_group(snaps.get(..differ).unwrap_or(&[]))?;
+        // The limits and the schedule are the volume's too: a restore does not bring older ones back.
+        let mut own = [tree::Change::default(); 2];
+        let mut n = 0;
+        for (at, p) in [(schedule_at, schedule), (limits_at, limits)] {
+            if self.find(at)? != p {
+                if let Some(c) = own.get_mut(n) {
+                    *c = tree::Change { key: at, value: p };
+                    n += 1;
+                }
             }
         }
-        if self.find(limits_at)? != limits {
-            self.set(limits_at, limits)?;
-        }
+        self.set_group(own.get(..n).unwrap_or(&[]))?;
         self.count_restored(generation);
         self.dirty = true;
         Ok(())

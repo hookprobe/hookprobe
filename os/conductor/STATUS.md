@@ -222,9 +222,13 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
    from the accepted text and are marked there). Open: a commitment exchange if pairing is to use a short code.
 9. A cryptographic review of `seal` and, since 2026-12-24, `keys`. The brief for it is
    `docs/storage/security-validation.md` section 3 (eleven questions).
-10. An owner command to change the snapshot schedule (a new stored field). Proposal for the operator's
-    decision since 2026-12-27: `docs/storage/snapshot-schedule.md` (four questions; a floor the command cannot
-    go below; three faults in today's schedule that a change of period would expose). Not built.
+10. An owner command to change the snapshot schedule: approved by the operator 2026-12-27 and **built**
+    (ADR 0079 amendment 3; `docs/storage/snapshot-schedule.md`, "As built"). `hsp-sync schedule` shows and
+    sets it; the node refuses anything below the floor and it cannot be turned off. Two engine faults found
+    and fixed on the way (removing the newest snapshot, and a restore, never finished through an event loop
+    with thirty snapshots on the volume). Tested on the Mac only. Open: the kernel's storage service starts
+    the schedule (HomePods); the same in Mission Control (waits for the operator); below the floor or off
+    (not approved; belongs with the recovery key).
 14. A quota for each namespace: approved by the operator 2026-12-26 and **built** (ADR 0079 amendment 2;
     `docs/storage/namespace-quota.md`, "As built"). Root version 3. Open: the kernel's storage service gives
     the engine the memory for the numbers (`Fs::keep_use`; without it nothing is counted or refused); the same

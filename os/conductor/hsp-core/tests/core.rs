@@ -151,6 +151,9 @@ trait Node {
     fn damage(&mut self, block: &[u8]);
     fn staged(&self) -> (usize, u64);
     fn recount_wait(&self) -> u64;
+    /// The core as after a restart of the node: a new one, on the same volume.
+    fn restart(&mut self);
+    fn snapshot_skipped(&self) -> bool;
 }
 
 fn flip(disk: &mut Ram, block: &[u8]) {
@@ -218,8 +221,18 @@ impl Node for Direct {
     fn recount_wait(&self) -> u64 {
         self.core.recount_wait()
     }
+    fn restart(&mut self) {
+        self.core = Core::new([7; 32], Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice()));
+    }
+    fn snapshot_skipped(&self) -> bool {
+        self.core.snapshot_skipped()
+    }
     fn schedule(&mut self, s: Option<Schedule>) {
         self.core.set_schedule(s);
+        // These tests' periods are seconds long, and they walk once a period, as a day's schedule does.
+        if let Some(s) = s {
+            self.core.set_walk_every(s.every);
+        }
     }
 }
 
@@ -332,8 +345,18 @@ impl Node for Looped {
     fn recount_wait(&self) -> u64 {
         self.core.recount_wait()
     }
+    fn restart(&mut self) {
+        self.core = Core::new([7; 32], Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice()));
+    }
+    fn snapshot_skipped(&self) -> bool {
+        self.core.snapshot_skipped()
+    }
     fn schedule(&mut self, s: Option<Schedule>) {
         self.core.set_schedule(s);
+        // These tests' periods are seconds long, and they walk once a period, as a day's schedule does.
+        if let Some(s) = s {
+            self.core.set_walk_every(s.every);
+        }
     }
     fn damage(&mut self, block: &[u8]) {
         self.serve();
@@ -932,7 +955,8 @@ fn scheduled(n: &mut dyn Node) -> Vec<Ans> {
     let sch = Schedule { every: 100, keep: 3, lock: 300 };
     let mut log = vec![];
     let list = |n: &mut dyn Node, r: u64| n.call(&me, 0, &req(msg::LIST_SNAPSHOTS, r, 1, &[]), &[]).0;
-    let mark = |period: u64| -> String { b"hp-sched".iter().copied().chain(period.to_le_bytes()).map(|b| format!("{b:02x}")).collect() };
+    // A label is the mark and the time the snapshot was taken at: here the start of its period.
+    let mark = |period: u64| -> String { b"hp-schd2".iter().copied().chain((period * 100).to_le_bytes()).map(|b| format!("{b:02x}")).collect() };
     // Off until it is set: a tick takes nothing.
     assert_eq!(upload(n, &me, 1, 1, 0, &[chunk(2, 1)], b"v1").error, 0);
     n.tick(1000);
@@ -943,7 +967,7 @@ fn scheduled(n: &mut dyn Node) -> Vec<Ans> {
     n.tick(1000);
     assert_eq!(list(n, 1).raw(0), "[]");
     NO_CLOCK.with(|c| c.set(false));
-    // Period 10: its snapshot, number 32 + 10, locked until 1300, labelled with the period.
+    // Period 10: its snapshot, number 32 + 10, locked until 1300, labelled with the time.
     n.tick(1000);
     let l = list(n, 2);
     let first = l.raw(0);
@@ -1057,9 +1081,17 @@ fn quota(n: &mut dyn Node) -> Vec<Ans> {
     // The refusals above had the node walk at time 0, and it walks for a namespace at its limit once in a
     // quarter of an hour (`RECOUNT_EVERY`). A snapshot a device removed ends that wait: the fourth upload has
     // the node walk at once, and is taken.
-    assert_eq!(n.recount_wait(), 0);
+    // The wait is not gone altogether: one such walk a minute at most (`RECOUNT_FLOOR`), so a device that
+    // takes and removes snapshots in a loop does not keep the node walking.
+    assert_eq!(n.recount_wait(), hsp_core::RECOUNT_FLOOR);
+    AT.with(|a| a.set(hsp_core::RECOUNT_FLOOR - 1));
+    for id in 40..43u64 {
+        assert_eq!(upload(n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m").error, 0);
+    }
+    let soon = upload_or_abort_at(n, &filler, 1, 43, &[chunk(64, 43)], hsp_core::RECOUNT_FLOOR - 1);
+    assert_eq!(soon.error, code::QUOTA, "within the minute it is refused on the count as it is");
     AT.with(|a| a.set(hsp_core::RECOUNT_EVERY - 1));
-    for id in 40..44u64 {
+    for id in 43..44u64 {
         let a = upload(n, &filler, 1, id, 0, &[chunk(64, id as u8)], b"m");
         assert_eq!(a.error, 0, "object {id}: {a:?}");
     }
@@ -1075,6 +1107,156 @@ fn quota(n: &mut dyn Node) -> Vec<Ans> {
     AT.with(|a| a.set(0));
     log.extend([s0, denied, ok, fifth, tight, emptied, again, freed, early]);
     log
+}
+
+/// The owner's snapshot schedule (ADR 0079 amendment 3): set within the ranges and above the floor, kept on
+/// the volume, followed after a restart; a change of period with locked snapshots in place.
+fn owner_schedule(n: &mut dyn Node) -> Vec<Ans> {
+    const D: u64 = 86_400;
+    const H: u64 = 3600;
+    let t0 = 20_000 * D;
+    let me = dev(1);
+    let owner = Who { device: 9, rights: ALL, volume: Volume { snapshot: true, owner: true } };
+    let status = |n: &mut dyn Node, now: u64, r: u64| n.call(&me, now, &req(msg::GET_STORAGE_STATUS, r, 1, &[]), &[]).0;
+    let set = |n: &mut dyn Node, who: &Who, now: u64, r: u64, s: (u64, u64, u64)| n.call(who, now, &req(msg::SET_SCHEDULE, r, 1, &[(0, V::U(s.0)), (1, V::U(s.1)), (2, V::U(s.2))]), &[]).0;
+    let sched = |a: &Ans| (a.u(7), a.u(8), a.u(9));
+    let has = |a: &Ans, k: u64| a.fields.iter().any(|f| f.0 == k);
+    // Every snapshot of the node's: (number, locked until, taken at).
+    let listed = |n: &mut dyn Node, now: u64, r: u64| -> Vec<(u64, u64, u64)> {
+        let (mut all, mut cursor) = (vec![], 0u64);
+        loop {
+            let l = n.call(&me, now, &req(msg::LIST_SNAPSHOTS, r, 1, &[(0, V::U(cursor))]), &[]).0;
+            let text = l.raw(0);
+            for e in text.trim_matches(|c| c == '[' || c == ']').split("],[").filter(|e| !e.is_empty()) {
+                let f: Vec<&str> = e.split(',').collect();
+                let label: Vec<u8> = (0..f[3].len()).step_by(2).map(|i| u8::from_str_radix(&f[3][i..i + 2], 16).unwrap()).collect();
+                if label.len() == 16 && &label[..8] == b"hp-schd2" {
+                    all.push((f[0].parse().unwrap(), f[2].parse().unwrap(), u64::from_le_bytes(label[8..].try_into().unwrap())));
+                }
+                cursor = f[0].parse::<u64>().unwrap() + 1;
+            }
+            if l.fields.iter().find(|f| f.0 == 1).is_none_or(|f| f.1 == "true") || text == "[]" {
+                return all;
+            }
+        }
+    };
+    let mut log = vec![];
+
+    // The service's schedule holds, and the status says that the owner never set one.
+    n.schedule(Some(Schedule::DEFAULT));
+    let s0 = status(n, t0, 1);
+    assert_eq!(sched(&s0), (D, 30, 30 * D));
+    assert!(!has(&s0, 10) && !has(&s0, 11) && !has(&s0, 12));
+    for day in 0..5 {
+        n.tick(t0 + day * D);
+    }
+    let daily = listed(n, t0 + 4 * D, 2);
+    assert_eq!(daily.iter().map(|s| (s.1, s.2)).collect::<Vec<_>>(), (0..5).map(|d| (t0 + d * D + 30 * D, t0 + d * D)).collect::<Vec<_>>());
+
+    // Not the owner; and what the owner may not set either. The floor: a lock of a period and seven days.
+    let at = t0 + 4 * D + 100;
+    assert_eq!(set(n, &me, at, 3, (D, 14, 14 * D)).error, code::DENIED);
+    for (bad, why) in [
+        ((0, 30, 30 * D), "off"),
+        ((H, 31, 8 * D), "a period under six hours"),
+        ((8 * D, 4, 30 * D), "a period over seven days"),
+        ((D, 1, D), "one kept"),
+        ((D, 32, 30 * D), "more kept than the numbers hold"),
+        ((D, 30, 0), "no lock"),
+        ((D, 30, 8 * D - 1), "a lock under the floor"),
+        ((D, 31, 31 * D), "a lock over 30 days"),
+        ((D, 8, 9 * D), "locked for longer than kept"),
+        ((6 * H, 31, 8 * D), "more locked snapshots than numbers"),
+    ] {
+        let a = set(n, &owner, at, 4, bad);
+        assert_eq!(a.error, code::BAD_SCHEDULE, "{why}: {a:?}");
+    }
+    let low = set(n, &owner, at, 4, (D, 30, 7 * D));
+    assert_eq!((low.error, low.detail), (code::BAD_SCHEDULE, Some(8 * D)), "the detail is the least lock for that period");
+    NO_CLOCK.with(|c| c.set(true));
+    let blind = set(n, &owner, at, 5, (D, 14, 14 * D));
+    NO_CLOCK.with(|c| c.set(false));
+    assert_eq!(blind.error, code::NO_CLOCK);
+    assert_eq!(sched(&status(n, at, 6)), (D, 30, 30 * D), "nothing refused changed anything");
+
+    // The owner sets a snapshot every six hours, 31 kept, each locked for a period and seven days.
+    let six = (6 * H, 31, 7 * D + 6 * H);
+    let ok = set(n, &owner, at, 7, six);
+    assert_eq!(ok.error, 0, "{ok:?}");
+    let s1 = status(n, at, 8);
+    assert_eq!((sched(&s1), s1.u(10), s1.u(11)), (six, at, 1));
+    // The day's snapshot is this six hours' too. From the next period on there is one every six hours, under
+    // the numbers the locked daily ones leave free; those keep their locks.
+    let t = |i: u64| t0 + 4 * D + i * 6 * H;
+    n.tick(at + 1);
+    assert_eq!(listed(n, at + 1, 9).len(), 5);
+    for i in 1..=27 {
+        n.tick(t(i));
+        assert!(!n.snapshot_skipped(), "period {i}");
+    }
+    let full = listed(n, t(27), 10);
+    assert_eq!(full.len(), 32);
+    assert!(daily.iter().all(|d| full.contains(d)), "the daily snapshots and their locks are as they were");
+    assert!((1..=27).all(|i| full.iter().any(|s| (s.1, s.2) == (t(i) + six.2, t(i)))), "{full:?}");
+    // Every number is held by a locked snapshot: four periods go without, and the status says so. The newest
+    // snapshot is then at most a day old, locked for more than six days still.
+    for i in 28..=31 {
+        n.tick(t(i));
+        assert!(n.snapshot_skipped(), "period {i}");
+    }
+    let s2 = status(n, t(31), 11);
+    assert_eq!(s2.u(12), 1);
+    assert_eq!(listed(n, t(31), 12), full);
+    // The first of the six-hourly ones is 31 periods old and its lock has run out: it goes, and the period has
+    // its snapshot again.
+    n.tick(t(32));
+    assert!(!n.snapshot_skipped());
+    let turned = listed(n, t(32), 13);
+    assert!(turned.len() == 32 && !turned.iter().any(|s| s.2 == t(1)) && turned.iter().any(|s| s.2 == t(32)), "{turned:?}");
+    assert!(!has(&status(n, t(32), 14), 12));
+
+    // A restart: the service gives its default again, and the node follows the owner's.
+    n.restart();
+    n.schedule(Some(Schedule::DEFAULT));
+    assert_eq!(sched(&status(n, t(32) + 1, 15)), six, "read from the volume before the first tick");
+    n.tick(t(33));
+    let after = listed(n, t(33), 16);
+    assert!(after.iter().any(|s| (s.1, s.2) == (t(33) + six.2, t(33))) && !after.iter().any(|s| s.2 == t(2)), "{after:?}");
+
+    // Back to a longer period: one a week, 26 kept, locked for 30 days. Nothing taken before is touched, and
+    // this week has its snapshot already.
+    let week = (7 * D, 26, 30 * D);
+    let w = set(n, &owner, t(33) + 10, 17, week);
+    assert_eq!(w.error, 0, "{w:?}");
+    let s3 = status(n, t(33) + 10, 18);
+    assert_eq!((sched(&s3), s3.u(10), s3.u(11)), (week, t(33) + 10, 2));
+    n.tick(t(34));
+    assert_eq!(listed(n, t(34), 19), after);
+
+    // The reclaim walk is once a day whatever the period. A device's snapshot is removed; what it held of a
+    // deleted object stays counted through the same day's ticks, and is counted off by the next day's walk,
+    // with no new period and no write at a limit.
+    let day = t(34) + D - (t(34) % D);
+    assert_eq!(upload(n, &me, 1, 5, 0, &[chunk(8, 5)], b"m").error, 0);
+    let (c, _) = n.call(&me, t(34) + 60, &req(msg::CREATE_SNAPSHOT, 30, 1, &[(0, V::U(3)), (1, V::U(0)), (2, V::B(b"x".to_vec()))]), &[]);
+    let (d, _) = n.call(&me, t(34) + 60, &req(msg::DELETE_OBJECT, 31, 1, &[(0, V::U(5)), (1, V::U(1))]), &[]);
+    let (ds, _) = n.call(&me, t(34) + 60, &req(msg::DELETE_SNAPSHOT, 32, 1, &[(0, V::U(3))]), &[]);
+    assert_eq!((c.error, d.error, ds.error), (0, 0, 0));
+    assert_eq!(status(n, t(34) + 60, 33).u(5), 10);
+    n.tick(day - 1);
+    assert_eq!(status(n, day - 1, 34).u(5), 10, "no second walk in a day");
+    n.tick(day + H);
+    let walked = status(n, day + H, 35);
+    assert_eq!(walked.u(5), 0, "the next day's walk");
+    log.extend([s0, low, blind, ok, s1, s2, w, s3, walked]);
+    log
+}
+
+#[test]
+fn the_owner_sets_the_snapshot_schedule_above_a_floor_and_a_change_of_period_keeps_every_lock() {
+    let a = owner_schedule(&mut direct());
+    let b = owner_schedule(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
 }
 
 #[test]
@@ -1093,7 +1275,12 @@ fn the_node_takes_its_own_snapshots_on_a_schedule_and_removes_expired_ones() {
 
 /// An upload as a careful client makes it: one that fails part-way gives its transfer up.
 fn upload_or_abort(n: &mut dyn Node, who: &Who, ns: u64, id: u64, chunks: &[Vec<u8>]) -> Ans {
-    let (a, _) = n.call(who, 0, &req(msg::BEGIN_PUT, 1, ns, &[(0, V::U(id)), (1, V::U(chunks.len() as u64)), (2, V::U(0))]), &[]);
+    upload_or_abort_at(n, who, ns, id, chunks, 0)
+}
+
+/// [`upload_or_abort`] at the node's time `now`.
+fn upload_or_abort_at(n: &mut dyn Node, who: &Who, ns: u64, id: u64, chunks: &[Vec<u8>], now: u64) -> Ans {
+    let (a, _) = n.call(who, now, &req(msg::BEGIN_PUT, 1, ns, &[(0, V::U(id)), (1, V::U(chunks.len() as u64)), (2, V::U(0))]), &[]);
     if a.error != 0 {
         return a;
     }
@@ -1344,6 +1531,7 @@ fn on_a_stack_of(kb: usize, which: &'static str) {
                 "snapshots" => drop(snapshots(n)),
                 "abort" => drop(aborted(n)),
                 "quota" => drop(quota(n)),
+                "owner" => drop(owner_schedule(n)),
                 _ => drop(script(n)),
             }
         })
@@ -1364,7 +1552,7 @@ fn on_a_stack_of(kb: usize, which: &'static str) {
 #[test]
 #[cfg(all(not(debug_assertions), target_arch = "aarch64"))]
 fn the_core_runs_on_a_small_stack() {
-    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort", "quota"] {
+    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort", "quota", "owner"] {
         on_a_stack_of(32, which);
     }
     // The `Core` itself is the caller's to place (a static in the service); it is returned by value once.
@@ -1415,7 +1603,7 @@ fn the_stack_each_script_needs_is_found() {
     };
     let mut line = format!("STACK {}:", std::env::consts::ARCH);
     let mut worst = 0;
-    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort", "quota"] {
+    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort", "quota", "owner"] {
         let need = LADDER.into_iter().find(|kb| passes(*kb, which));
         line.push_str(&format!(" {which} {}", need.map_or("more than 128".into(), |k| k.to_string())));
         worst = worst.max(need.unwrap_or(usize::MAX));
@@ -1444,6 +1632,12 @@ fn a_core_is_started_in_place() {
         }
         fn recount_wait(&self) -> u64 {
             self.0.recount_wait()
+        }
+        fn restart(&mut self) {
+            self.0.restart()
+        }
+        fn snapshot_skipped(&self) -> bool {
+            self.0.snapshot_skipped()
         }
         fn schedule(&mut self, s: Option<Schedule>) {
             self.0.schedule(s)
@@ -1710,4 +1904,43 @@ fn a_device_that_fills_the_volume_is_seen_and_a_locked_snapshot_keeps_what_it_wr
     let (d, _) = n.call(&filler, 2000, &req(msg::DELETE_SNAPSHOT, 300, 1, &[(0, V::U(SCHEDULED + 10))]), &[]);
     assert_eq!((d.error, d.detail), (code::LOCKED, Some(11_000)));
     assert_eq!(upload(&mut n, &other, 2, 5000, 0, &[chunk(64, 9)], b"m").error, code::FULL);
+}
+
+/// With the node's thirty daily snapshots on the volume: a device takes a snapshot and removes it again, and
+/// after the owner restored an old one an object is deleted. Each has the engine look at every snapshot, which
+/// is more blocks than the event loop's cache holds: the look must get on across the waits.
+fn many_snapshots(n: &mut dyn Node) -> Vec<Ans> {
+    const D: u64 = 86_400;
+    let me = dev(1);
+    let owner = Who { device: 9, rights: ALL, volume: Volume { snapshot: true, owner: true } };
+    assert_eq!(upload(n, &me, 1, 1, 0, &[chunk(4, 1)], b"m").error, 0);
+    n.schedule(Some(Schedule::DEFAULT));
+    for day in 0..31 {
+        n.tick(20_000 * D + day * D);
+    }
+    let now = 20_030 * D + 60;
+    let (c, _) = n.call(&me, now, &req(msg::CREATE_SNAPSHOT, 1, 1, &[(0, V::U(3)), (1, V::U(0)), (2, V::B(b"x".to_vec()))]), &[]);
+    let (d, _) = n.call(&me, now, &req(msg::DELETE_SNAPSHOT, 2, 1, &[(0, V::U(3))]), &[]);
+    assert_eq!((c.error, d.error), (0, 0));
+    // The snapshot of day 5 has number 32 + 20,005 mod 32.
+    let (r, _) = n.call(&owner, now, &req(msg::RESTORE_SNAPSHOT, 3, 1, &[(0, V::U(SCHEDULED + 20_005 % 32))]), &[]);
+    assert_eq!(r.error, 0, "{r:?}");
+    let (x, _) = n.call(&me, now, &req(msg::DELETE_OBJECT, 4, 1, &[(0, V::U(1)), (1, V::U(1))]), &[]);
+    assert_eq!(x.error, 0, "{x:?}");
+    let s = n.call(&me, now, &req(msg::GET_STORAGE_STATUS, 5, 1, &[]), &[]).0;
+    // Gone from the tree, and held by the snapshots: six blocks, or more until a walk (a restore counts what
+    // it replaced as held).
+    assert!(s.u(4) == 0 && s.u(5) >= 6, "{s:?}");
+    // A second snapshot taken and removed, now with a restore behind it.
+    let (c2, _) = n.call(&me, now, &req(msg::CREATE_SNAPSHOT, 6, 1, &[(0, V::U(4)), (1, V::U(0)), (2, V::B(b"y".to_vec()))]), &[]);
+    let (d2, _) = n.call(&me, now, &req(msg::DELETE_SNAPSHOT, 7, 1, &[(0, V::U(4))]), &[]);
+    assert_eq!((c2.error, d2.error), (0, 0));
+    vec![c, d, r, x, s, c2, d2]
+}
+
+#[test]
+fn every_snapshot_is_looked_at_through_the_event_loop_with_thirty_on_the_volume() {
+    let a = many_snapshots(&mut direct());
+    let b = many_snapshots(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
 }

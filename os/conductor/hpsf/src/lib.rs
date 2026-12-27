@@ -997,6 +997,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 let ok = match sv.goal {
                     Goal::Mount { strict, .. } => {
                         (self.committed, self.work, self.nheld, self.ngroups, self.newest, self.id) = (best, best.tree, 0, 0, newest, best.id);
+                        self.snapshots_changed(None);
                         (self.count, self.newest_stale, self.count_fresh) = (quota::Count { c: best.counts, loaded: false, foreign: false }, false, false);
                         !strict || best.generation == newest
                     }
@@ -1168,6 +1169,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         // What the change does to the namespace's count is worked out first (it reads), and made once the tree
         // has changed (it cannot fail): the two never differ.
         let plan = self.count_plan(key, p)?;
+        if key >> object::TABLE_SHIFT == object::SNAPSHOTS {
+            self.snapshots_changed(Some(key & ((1 << object::TABLE_SHIFT) - 1)));
+        }
         let r = self.set_inner(key, p);
         match (&r, plan) {
             (Ok(()), Some(plan)) => self.count_apply(plan),
@@ -1176,6 +1180,32 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             _ => {}
         }
         r
+    }
+
+    /// Several changes at once, in the order of their keys, to keys the count does not follow (snapshots, the
+    /// engine's own records): the changes under one bottom node are written as one path. One [`Fs::set`] for
+    /// each would write a path for each, twelve blocks, and an operation that changes many keys would write
+    /// more blocks than an event loop's queue takes.
+    pub(crate) fn set_group(&mut self, changes: &[tree::Change]) -> Result<(), FsError> {
+        // Held changes are grouped already, and the ledger follows each change by itself.
+        if self.holds() || self.space.ledger_on() {
+            for c in changes {
+                self.set(c.key, c.value)?;
+            }
+            return Ok(());
+        }
+        let mut rest = changes;
+        while let Some(first) = rest.first() {
+            let n = rest.iter().take_while(|c| c.key >> tree::BITS == first.key >> tree::BITS).count();
+            let (group, after) = rest.split_at(n);
+            for c in group.iter().filter(|c| c.key >> object::TABLE_SHIFT == object::SNAPSHOTS) {
+                self.snapshots_changed(Some(c.key & ((1 << object::TABLE_SHIFT) - 1)));
+            }
+            self.work = tree::update_group(&mut self.dev, self.node, &mut self.space, self.work, group, None)?;
+            self.dirty = true;
+            rest = after;
+        }
+        Ok(())
     }
 
     fn set_inner(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
@@ -1308,6 +1338,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             (self.nheld, self.ngroups) = (0, 0);
             self.space.ledger_off();
         }
+        self.snapshots_changed(None);
         self.work = top;
     }
 

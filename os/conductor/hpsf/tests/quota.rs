@@ -365,3 +365,30 @@ fn random_histories_keep_the_count_right_through_restarts() {
         }
     }
 }
+
+/// The owner's snapshot schedule is the volume's: kept across a restart, and not taken back by a restore.
+#[test]
+fn the_schedule_is_kept_and_a_restore_does_not_bring_an_older_one_back() {
+    use hpsf::quota::Stored;
+    let first = Stored { every: 86_400, keep: 14, lock: 14 * 86_400, at: 1_800_000_000, by: 7, changes: 1 };
+    let second = Stored { every: 21_600, keep: 31, lock: 7 * 86_400 + 21_600, at: 1_800_000_500, by: 7, changes: 2 };
+    let ((), d) = with_fs(formatted(), true, |fs| {
+        assert_eq!(fs.schedule().unwrap(), None);
+        fs.set_schedule(&first).unwrap();
+        fs.commit().unwrap();
+        fs.create_snapshot(3, 0, b"then").unwrap();
+        fs.commit().unwrap();
+        fs.set_schedule(&second).unwrap();
+        fs.set_limit(1, 500).unwrap();
+        fs.commit().unwrap();
+        // A change not committed is gone with the restart.
+        fs.set_schedule(&Stored::default()).unwrap();
+    });
+    let ((), d) = with_fs(d, true, |fs| {
+        assert_eq!(fs.schedule().unwrap(), Some(second));
+        fs.restore_snapshot(3).unwrap();
+        fs.commit().unwrap();
+        assert_eq!((fs.schedule().unwrap(), fs.limit(1).unwrap()), (Some(second), 500));
+    });
+    with_fs(d, true, |fs| assert_eq!(fs.schedule().unwrap(), Some(second)));
+}
