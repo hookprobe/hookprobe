@@ -7,7 +7,9 @@
 //!   The sender is the hardware address on the link, or the IP address where the capture has none.
 //! Build: rustc --edition 2021 -O quietports.rs. Usage: quietports <label> < capture
 //! Lines (addresses stay in the local output):
-//!   A label sender ts ports
+//!   A label sender ts ports addresses own_ports   addresses: inside IPv4 addresses that sent from the sender's hardware address so far;
+//!     own_ports: how many of the ports the named sender tried last
+//!     a try is one wait of 3 s: a SYN repeated within it is the same try, a later one is a new try of the same port
 //!   D label day sender slots frames up_bytes tries tries_without_answer max_30min max_day   one device and UTC day
 //!   H label hardware_address sender frames
 //!   S label frames= cut= copies= v6_tries= v6_lost=
@@ -32,7 +34,7 @@ fn inside6(s: &[u8], d: &[u8]) -> bool { d[0] == 0xfe && d[1] & 0xc0 == 0x80 || 
 #[derive(Default)]
 struct Day { slots: HashSet<u64>, frames: u64, up: u64, tries: u64, quiet: u64, m30: usize, mday: usize }
 #[derive(Default)]
-struct Pair { ports: HashMap<u16, f64>, said: f64, day: u64, today: HashSet<u16> }
+struct Pair { ports: HashMap<u16, (f64, u32)>, said: f64, day: u64, today: HashSet<u16> }
 struct Try { at: f64, dev: [u8; 16], who: u32, answered: bool }
 #[derive(Default)]
 struct All { day: HashMap<(u64, u32), Day>, n: [u64; 5], last: VecDeque<Vec<u8>>, name: HashMap<[u8; 6], u32>, from: HashMap<([u8; 6], u32), u64>,
@@ -58,13 +60,17 @@ impl All {
             if answered { continue; }
             d.quiet += 1;
             let p = self.pair.entry((dev, k.1)).or_insert(Pair { said: f64::MIN, ..Default::default() });
-            p.ports.insert(k.2, at);
-            p.ports.retain(|_, x| at - *x < WINDOW);
+            p.ports.insert(k.2, (at, who));
+            p.ports.retain(|_, x| at - x.0 < WINDOW);
             if p.day != (at / 86400.0) as u64 { p.day = (at / 86400.0) as u64; p.today.clear(); }
             p.today.insert(k.2);
             d.m30 = d.m30.max(p.ports.len());
             d.mday = d.mday.max(p.today.len());
-            if p.ports.len() >= LIMIT && at - p.said >= WINDOW { p.said = at; println!("A\t{label}\t{}\t{at:.3}\t{}", ip(who), p.ports.len()); }
+            if p.ports.len() >= LIMIT && at - p.said >= WINDOW { 
+                p.said = at;
+                let (own, same) = (p.ports.values().filter(|x| x.1 == who).count(), self.from.keys().filter(|x| dev[0] == 1 && dev[10..] == x.0).count().max(1));
+                println!("A\t{label}\t{}\t{at:.3}\t{}\t{same}\t{own}", ip(who), p.ports.len());
+            }
         }
     }
     fn tcp(&mut self, s: [u8; 16], d: [u8; 16], l4: &[u8], mac: Option<([u8; 6], u32)>, own: u32, ts: f64) {
@@ -78,8 +84,9 @@ impl All {
         }
         if fl & 0x04 != 0 || fl & 0x12 == 0x12 {
             // an answer: s is the target, sp the port that was tried
+            // it settles a waiting try, and takes off the port if an earlier try of it was counted
             if let Some(t) = self.open.get_mut(&(d, s, sp)) { t.answered = true; }
-            else if let Some(p) = self.dev.get(&d).and_then(|v| self.pair.get_mut(&(*v, s))) { p.ports.remove(&sp); p.today.remove(&sp); }
+            if let Some(p) = self.dev.get(&d).and_then(|v| self.pair.get_mut(&(*v, s))) { p.ports.remove(&sp); p.today.remove(&sp); }
         }
     }
 }

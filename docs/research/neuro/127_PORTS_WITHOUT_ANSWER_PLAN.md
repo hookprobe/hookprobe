@@ -19,11 +19,17 @@ one-sided or spoofed traffic never counts."
 ## 2. What is counted
 
 - **A try** is a TCP SYN from one device to an inside address. It has no answer if neither a SYN-ACK nor a RST from that address and port comes back within
-  3 s. If one comes later, the port is taken off again, but an alert already given stays.
+  3 s. If one comes later, or on a second try, the port is taken off again, but an alert already given stays.
+- **Tries are waits, not ports:** a SYN repeated within 3 s is the same try, a later one is a new try of the same port. One silent port asked at 0, 1, 3 and 7 s
+  gives 3 tries without an answer, and one port. The share of tries in the result must be read that way.
 - **An alert:** 40 different ports of one target without an answer, within 1,800 s, sliding. At most one per sender and target in 1,800 s.
 - **40 and 1,800 s are rule 113's own slow limit.** They were not chosen on any data here, and no other limit is tried. The fast limits of rule 113
   (50 and 100 ports in 10 s) need no count of their own: whoever reaches them has passed 40 in 30 minutes.
-- An ICMP refusal is not taken as an answer. IPv6 inside the home counts the same way.
+- An ICMP refusal is not taken as an answer. Many firewalls refuse that way, so their devices count as silent; this can only add alerts.
+- IPv6 inside the home counts the same way.
+- **The sender is a hardware address.** Behind a router or repeater all senders share one: their ports add up, and the alert names the one who tried last. A
+  kernel rule keyed on hardware addresses would do the same, so such an alert counts. Each is printed with the number of inside addresses behind that
+  hardware address and with how many of the ports came from the one named.
 - The score counts one alert per device and UTC day. Time is counted in 10-minute slots with traffic, as in doc 115.
 
 ## 3. Data and gates
@@ -37,8 +43,10 @@ one-sided or spoofed traffic never counts."
   the iPhone. The office's published attack schedule says that a machine taken over on Thursday scanned the others.
 - Who counts and which machine-days are left out are doc 115 §4, unchanged. Alerts by taken-over machines and by other senders are printed apart.
 - **PASS** needs the rate within the bar and enough days; with fewer days even no alert cannot show the bar. The upper 95% end is printed beside each rate.
-- **A group in which no inside try stayed without an answer is "not tested".** The share of such tries is stated before the verdict, per set. If
-  a set has only a handful, its 0 says little, and the result must say so.
+- **A set in which no inside try stayed without an answer is "not tested"** and adds neither days nor alerts to its group. The share of such tries is stated
+  before the verdict, per set.
+- **A set with such tries on fewer than 10 device-days is "hardly tested"**: named so beside the verdict, and no rule is proposed on it.
+- **The office alone cannot settle its group:** it has 19.94 device-days and 21.4 are needed. If the phones turn out not tested, the group is "not settled". The 21.4 is not lowered for it.
 - Both groups must pass before a rule is proposed. **No limit is changed after the look.**
 - Not used: the TV files (no TCP flags), IoT-23, CTU-13, CC25, CICIoT2023, and everything sealed.
 
@@ -49,14 +57,18 @@ one-sided or spoofed traffic never counts."
 3. The owner's own scanner app or a security product that checks the network. It would alert, and rightly.
 4. A capture that shows only one direction. Then every try looks unanswered. The share of tries without an answer shows this.
 
-**Prediction.** Homes: 0 alerts, but perhaps few tries without an answer (pass 65%, not tested 30%). Office: 0 alerts on machines that count (75%). Phones: hardly any inside try.
+**Prediction.** Homes: 0 alerts, but perhaps few tries without an answer (pass 65%, not tested 30%). Office: 0 alerts on machines that count (75%). Phones: hardly any inside
+try, so "not tested" or "hardly tested", and the second group most likely **not settled** (70%). Then no rule is proposed from this count alone.
 
 ## 5. What it cannot show
 
 - **No detection rate.** The attack side is only the lab replay of our own made-up scans (`lab/slow_ports.py`).
 - Homes with computers and games consoles: none is in these sets. The office is from 2017.
 - A scan slower than 40 ports in 30 minutes, or spread over several targets, stays unseen.
+- **Only TCP SYN.** UDP scans, and scans with FIN, NULL or Xmas packets, are not seen.
+- The window starts empty with each file, so a scan that runs across the change from one file to the next can be missed.
 - The kernel's limited memory: the tool gives each pair of devices its own counter.
+- Phone days are added up over files, so a ten-minute slot shared by two files counts twice (9.04 instead of 9.01 days in doc 115). It changes no verdict.
 
 ## 6. The run
 
@@ -64,14 +76,18 @@ one-sided or spoofed traffic never counts."
 
 | File | SHA-256 |
 |---|---|
-| `quietports/quietports.rs` | `8317a9aee46992ef2204b4c80ccb5265437d2f8829bf0b7505e2f29afa8b2bd6` |
-| `quietports/score.py` | `c02e7a0fbbcd1d00027317da36129e2b6948d6cbe793d47497fbd6b55c848f70` |
-| `quietports/test_quietports.py` | `7a75990ae62d71400b1dfee2be193e216b3075d9d6c00553d4336ff35f181615` |
-| `quietports/test_score.py` | `5a8cf749f38a36a293315a5c15a52bf87b0a1dd6a70825c295f42570f432f606` |
+| `quietports/quietports.rs` | `5450da745051ab058f3fb25d310ed4c4ce24f439527abd7bb5071dcd1207c7dd` |
+| `quietports/score.py` | `e082b5133b723cf1f46c5aaad56f3560a21355de1f83db5865c3c48b4c03df03` |
+| `quietports/test_quietports.py` | `28792f9cb1292014563b3cb83a7f37539813b1f40389662279bd258c1e6b1027` |
+| `quietports/test_score.py` | `a5f1c222ca9722ee909dcef5a4465a24c50f69fe19ddddc06eb02c8eea318de5` |
 
-- **Checked on made-up captures only:** each limit just below and just above, late answers, two senders behind one hardware address, IPv6, and 200 random captures where a
+- **Checked on made-up captures only:** each limit just below and just above, late answers, answers on a second try, two senders behind one hardware address, IPv6, and 200 random captures where a
   second counter written apart gives the same alerts.
 - **Order:** this plan is committed; intel-data reads plan and tool and changes its register; the operator connects the drive with the home and office files; the run; the hash of the
   outputs to intel-data; the score, once; intel-data's recount.
 - A crash or a drive drop before the score: repeated from the start and disclosed. After the score there is no second run.
-- The 14 phone captures must be on the Mac. If they have to be unpacked again, intel-data does it, by exact name.
+- The 14 phone captures were deleted after doc 115. With the operator's yes, intel-data unpacks them again from the archives on the Mac, by exact name, and deletes
+  them after the recount. The MacBook archive stays closed.
+- **intel-data's review of the first version** (552f850e1) found two errors before any data was read: the counter kept a port whose second try was answered, and
+  untested phone days could have turned "not settled" into a pass. Both are corrected here, each with a test. For the recount intel-data writes its own
+  counter from this text, finished before the score.

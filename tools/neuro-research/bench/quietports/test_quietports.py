@@ -25,6 +25,10 @@ assert a(scan(30, 1) + scan(30, 1, 60, d=W)) == 0 and a(scan(30, 1) * 1 + scan(3
 assert a(scan(20, 1) + scan(20, 1, 60, s="192.168.1.6", p0=300)) == 0 and a(scan(20, 1) + scan(20, 1, 60, s="192.168.1.6", p0=300, m=mac(H))) == 1   # the hardware address decides
 assert a(scan(100, 1, d="45.1.0.7")) == 0 and a([(t, f[14:]) for t, f in scan(40, 1)], link=101) == 1
 late = scan(40, 1) + [(39.5 + 4, frame(V, H, 100, 50000, 0x14))]; assert a(late) == 1 and a(scan(39, 1) + [(50, frame(V, H, 100, 50000, 0x12)), (60, frame(H, V, 50000, 999, 2))]) == 0
+again = scan(39, 1) + scan(39, 1, 100, how="rst") + scan(1, 1, 200, p0=900); x = run(again); assert not x[0] and x[1][0, H][5:] == [39, 39], x   # answered on a second try (intel-data's case)
+assert a(scan(39, 1) + scan(39, 1, 100) + scan(1, 1, 200, p0=900)) == 1
+x = run(scan(20, 1) + scan(20, 1, 60, s="192.168.1.6", p0=300, m=mac(H)))[0]; assert len(x) == 1 and x[0][0] == "192.168.1.6" and x[0][2:] == ["40", "2", "20"], x
+assert run(scan(1, 1) + scan(1, 1, 1) + scan(1, 1, 3) + scan(1, 1, 7))[1][0, H][3:5] == [3, 3]                            # waits, not ports
 L, M = "fe80" + "00" * 13 + "05", "fe80" + "00" * 13 + "09"; v6 = [(i, six(L, M, 50000, 100 + i, 2, mac(H))) for i in range(40)]
 x = run(v6 + [(0, frame(H, "45.1.0.7", 1, 2, 2))]); assert len(x[0]) == 1 and x[0][0][0] == H and x[2]["v6_tries"] == "40"
 d = run(scan(39, 1) + [(5, frame(H, V, 50001, 100, 2))] + [(100 + i, x[1]) for i in range(1) for x in [scan(1, 1, how="rst")[1]]])[1][0, H]; assert d[3:5] == [40, 40], d
@@ -45,7 +49,7 @@ for _ in range(200):                                                            
         ev = sorted([(t + 3, 0, t, p, b) for t, p, b in q] + [(t + .001, 1, t, p, None) for t, x2, p, ans in tries if x2 == s and ans]); live = {}
         for when, kind, t, p, b in ev:
             if kind == 1:
-                if not any(x3 <= when < x3 + 3 for x3, p3, _ in q if p3 == p): live.pop(p, None)
+                live.pop(p, None)
                 continue
             if b[1]: continue
             live[p] = t; live = {k: v for k, v in live.items() if t - v < 1800}

@@ -16,7 +16,7 @@ def main(d, frames, left):
     LEFT = {(l.split()[1], (datetime.date.fromisoformat(l.split()[2]) - datetime.date(1970, 1, 1)).days) for l in open(left) if l.strip() and l.split()[0] == "gate"}
     labels = sorted(f[:-4] for f in os.listdir(d) if f.endswith(".tsv"))
     if set(labels) != set(F): sys.exit("STOP, the files read are not the files listed")
-    C = collections.Counter; time, tries, quiet, alerts, apart, info = C(), C(), C(), collections.defaultdict(set), C(), C(); top = collections.defaultdict(list); full = [C(), set()]; busy = collections.defaultdict(set)
+    C = collections.Counter; time, tries, quiet, alerts, apart, info = C(), C(), C(), collections.defaultdict(set), C(), C(); top = collections.defaultdict(list); shared = []; full = [C(), set()]; busy = collections.defaultdict(set)
     for l in labels:
         rows = [x.rstrip("\n").split("\t") for x in open(f"{d}/{l}.tsv")]
         s = [dict(x.split("=") for x in r[2].split()) for r in rows if r[0] == "S"]
@@ -47,7 +47,7 @@ def main(d, frames, left):
             elif r[0] == "A":
                 day = int(float(r[3]) // 86400); p = place(r[2], day); who = r[2] if kind == "office" else dev
                 if kind == "phone" and r[2] in own: full[1].add((dev, day))
-                if p == "yes": alerts[kind].add((who, day))
+                if p == "yes": alerts[kind].add((who, day)); shared.append((kind, int(r[4]), int(r[5]), int(r[6])))
                 else: apart[kind, p, "alerts"] += 1
     days = C()
     for (k, _, _), x in time.items(): days[k] += x / 144
@@ -56,15 +56,18 @@ def main(d, frames, left):
         for _ in range(100):
             x = (lo + hi) / 2; q = sum(math.exp(-x + i * math.log(x) - math.lgamma(i + 1)) for i in range(n + 1)); lo, hi = (x, hi) if q > 0.05 else (lo, x)
         return hi
-    out = {}
+    out = {}; HARDLY = 10     # a set with unanswered tries on fewer device-days than this: no rule is proposed on it
     for k in ("home", "office", "phone"):
         h = sorted((a for a, _ in top[k]), reverse=True)[:5]; h2 = sorted((b for _, b in top[k]), reverse=True)[:3]
         print(f"{k}: {days[k]:.2f} device-days; inside tries {tries[k]}, without any answer {quiet[k]} ({100 * quiet[k] / max(tries[k], 1):.1f}%), on {len(busy[k])} device-days; highest in 30 min {h}, in a day {h2}; alerts {len(alerts[k])}")
+        out[k] = "not tested" if not quiet[k] else "hardly tested" if len(busy[k]) < HARDLY else "tested"; print(f"  {k}: {out[k]}")
     for g, ks in (("home", ["home"]), ("office and phones", ["office", "phone"])):
-        t, n, q = sum(days[k] for k in ks), sum(len(alerts[k]) for k in ks), sum(quiet[k] for k in ks); u = upper(n) / t if t else 0
-        v = "NOT TESTED (no inside try without an answer)" if not q else "FAIL" if n / t > BAR[g] else "NOT SETTLED (too few days)" if t < ENOUGH[g] else "PASS"
-        out[g] = v; print(f"{g}: {n} alerts (device and day) in {t:.2f} device-days, {n / t if t else 0:.4f} a day, upper end {u:.4f}, bar {BAR[g]}: {v}")
+        ks = [k for k in ks if quiet[k]]     # a set without any unanswered try adds neither days nor alerts
+        t, n = sum(days[k] for k in ks), sum(len(alerts[k]) for k in ks); u = upper(n) / t if t else 0
+        v = "NOT TESTED (no inside try without an answer)" if not ks else "FAIL" if n / t > BAR[g] else "NOT SETTLED (too few days)" if t < ENOUGH[g] else "PASS"
+        out["group " + g] = v; print(f"{g} (counted: {', '.join(ks) or 'none'}): {n} alerts (device and day) in {t:.2f} device-days, {n / t if t else 0:.4f} a day, upper end {u:.4f}, bar {BAR[g]}: {v}")
     print(f"phones with no day left out (reported): {len(full[1])} alerts in {sum(full[0].values()) / 144:.2f} device-days")
+    print("alerts that count (set, ports, addresses behind the hardware address, ports of the named one):", sorted(shared)[:40])
     print("apart:", {" ".join(k): v for k, v in sorted(apart.items())}); print("captures:", {" ".join(k): v for k, v in sorted(info.items())}); return out
 
 
