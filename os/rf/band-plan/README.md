@@ -51,9 +51,11 @@ alert. The fixed wording for a raised noise floor stays "reception degraded in b
 this crate only supplies X.
 
 The duty-cycle limits are the plan's figures for one device, over an observation
-period the plan defines; that definition was not read here. So a limit is context for a
-person reading a report, not a threshold: nothing in this crate compares a measured
-share of air time against it, and nothing should without a design of its own.
+period the plan defines: a continuous hour (Appendix 5 of the recommendation). A limit
+is context for a person reading a report: nothing in this crate compares a measured
+share of air time against it. [`slice-airtime`](../slice-airtime/) sets the time on air
+in a slice over an hour beside the limit, and says why that is not a finding against
+any one device.
 
 ## What is left out, and why
 

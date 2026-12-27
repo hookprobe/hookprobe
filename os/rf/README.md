@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: twenty-three
+Drone detection in three layers, joined by one evidence record. Written for heqk: twenty-eight
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -20,6 +20,11 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`iq-spectrum/`](iq-spectrum/) | 3 | Turns complex baseband samples into power spectra with an integer FFT: a software model of the step that feeds `burst-extract` | None needed |
 | [`capture-replay/`](capture-replay/) | 3 | A recording of complex baseband samples through `iq-spectrum` and `spectrum-ingest` on a host: raw I/Q bytes in four stated formats in, the pipeline's events out, with what the samples show (offset, level, clipping, I against Q) and a score against what was said to be on air. No recording from a receiver has been through it | None needed |
 | [`band-plan/`](band-plan/) | — | The bands of the use-case matrix as data: edges, what each is for, where the figure was read; says which published band a span or a noise floor lies in. A label, never evidence. The reference page [`RF_FREQUENCY_COVERAGE.md`](../../docs/hardware/RF_FREQUENCY_COVERAGE.md) is printed from it | Band plans read at their publishers; gaps named |
+| [`slice-airtime/`](slice-airtime/) | 3 | Adds up, for each alarm slice of the 863 to 870 MHz band, the time a detector found something on air there within one hour, counted so that it is never too high, and reports when that is more than a set number of times what the plan allows one device. It names no device and no cause; several devices that each keep their limit can be over it together. Short transmissions far apart are not counted |
+| [`emitter-position/`](emitter-position/) | — | The area an emitter lies in, from the times several receivers heard one burst. The area holds the emitter if the stated bounds on times and antenna places hold; when no such area can be given, none is. Needs clocks good to nanoseconds, which no node or unit has been shown to have. Levels are not used |
+| [`ais-decoder/`](ais-decoder/) | 1 | Reads the position reports ships broadcast from the lines of text a receiver hands over (large vessels and small craft), with every "not available" value kept apart from a measurement, and hands two reports of one sender to `track-check`. Layout read at the United States Coast Guard's pages and the gpsd project's document; no receiver was connected |
+| [`adsb-decoder/`](adsb-decoder/) | 1 | Reads the position and velocity reports aircraft broadcast on 1090 MHz from the 14 bytes of a frame: the parity, the altitude, velocity east and north, and the place from an even and an odd report or from one report beside a place known to be near, in whole numbers. The identification message is not read. Layout read in copies of Annex 10 and an open-access book; the documents that define the current format were not read; no receiver was connected |
+| [`track-check/`](track-check/) | 1 | Whether two position reports of one sender can both be true: a distance they are at least apart, every rounding toward the smaller, the least speed that joins them, and over the caller's limit an "implausible track", never more |
 | [`rf-evidence/`](rf-evidence/) | — | Maps every layer's output into one `RfEvidence` value | — |
 | [`rid-ingest/`](rid-ingest/) | 1, front end | Reads Bluetooth LE advertising reports, Broadcom Wi-Fi scan results and Wi-Fi NAN action frames, extracts Remote ID, joins fragmented Bluetooth 5 reports under limits no sender can push back, and joins one transmitter's frames and authentication pages into a track | Linux and Zephyr headers, cross-checked against heqk's own CYW43455 drivers |
 | [`spectrum-ingest/`](spectrum-ingest/) | 3 | The Layer-3 crates as one pipeline, with one path for bursts and one for what stays on air: spectra in; per-window measurements, occupied spans, rule firings and reception-quality facts out | None needed |
@@ -35,15 +40,15 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 547 tests, on the host
+cargo test --workspace --release --locked      # 627 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 547 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
-| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and eight libFuzzer targets run for 300 s each on a development machine without the address sanitizer; all eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not). Seeds are made up. A pass is not a proof |
+| The code matches the references it was written from | **unit-tested on the host** | 627 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; two defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and ten libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not, nor have the ninth and tenth targets, `ais_line` and `adsb_frame`). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed. [`capture-replay`](capture-replay/) is the way a recording gets in, and has read only recordings its own tests made |
 | It runs on a device | **not tested** | Not wired into the kernel; no hardware run of any kind |
@@ -162,7 +167,7 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   time, knows nothing of where a sensor stands or what it could have heard, compares
   firings only, and was run on hand-written records of one link; not called by the kernel.
 - `rf-fuzz`: checks only the properties it states, on made-up seeds; covers the code that
-  reads bytes from the air (Layers 1 and 2), the count of the scans and the sensor unit's records and commands, not the Layer-3 crates on their own; the libFuzzer run
+  reads bytes from the air (Layers 1 and 2), the count of the scans, the sensor unit's records and commands, the lines from a receiver of ships' broadcasts and the frames aircraft broadcast, not the Layer-3 crates on their own; the libFuzzer run
   recorded there had no address sanitizer, and the CI fuzz job does not start on a change
   to `os/rf` alone.
 - `dji-droneid-decoder`: the CRC algorithm is unknown, so integrity is not checked (a

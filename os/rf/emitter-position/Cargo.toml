@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "emitter-position"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Receive-only: the area an emitter lies in, from the times several receivers heard one burst, with a bound that holds or no answer"
+
+[lib]
+path = "src/lib.rs"
