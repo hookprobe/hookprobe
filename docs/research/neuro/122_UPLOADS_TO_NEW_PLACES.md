@@ -205,6 +205,10 @@ sets of 4, 512 new places at once. `feed.py` (`36f081294be62f4c1298e0e498dcfe881
 
 - The first row equals the count of §8, made by separate code. So the fixed tables cost nothing here: at most 39 of
   256 names per device and 11 of 512 new places were in use, and no table for names or devices was ever full.
+- **The answers table did overflow:** in the first row 2,606 answers were pushed out of their sets of 4, with 27 smart-home devices only. It
+  cost no alert here. Phones and computers ask for far more names and would share the same places, and a lost answer makes a
+  known place look nameless. So a kernel version should keep answers only for the devices it judges, and count what is pushed out
+  (found by the intel-data session).
 - **Restarts cost watching time more than false alarms.** With one a week the rule is on guard for only half of the days.
 - With restarts a single device can pass the bar of 0.14 in some starting days (up to 0.208, on few counted days).
 - **An answer must not be dropped by age.** A device that keeps using a place after its answer has gone seems to use a new, nameless place.
