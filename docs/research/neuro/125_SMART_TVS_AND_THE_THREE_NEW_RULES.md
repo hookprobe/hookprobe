@@ -21,13 +21,14 @@
 
 | Part | Systems | Files |
 |---|---|---|
-| Development, 7 files | webOS, Roku OS, Google TV | LG; Roku, TCL; Sony, Sony non ACR, Hisense, TCL non ACR |
-| Set aside, 4 files, folder locked | Tizen, Fire OS, SmartCast, Xumo | Samsung, Fire, Vizio, Xumo |
+| Development, 5 files | Google TV, Fire OS | Sony, Sony non ACR, Hisense, TCL non ACR; Fire |
+| Set aside, 6 files, folder locked | Tizen, webOS, Roku OS, SmartCast, Xumo | Samsung; LG; Roku, TCL; Vizio; Xumo |
 
-The split is by operating system, so the test is on four systems the limits never saw. It is the intel-data session's; it replaced a first split
-(`1ad1e5231`, six files set aside) before any file was opened. LG, Roku and TCL left the locked folder and Fire entered it at 20:38:13 UTC.
+The split is by operating system, so the test is on five systems the limits never saw. The intel-data session proposed it. While messages crossed, the
+plan named another split for a few minutes (`de6643706`, four files set aside), and files were moved between the two folders, last at 20:38:24 UTC.
+No file was opened as data by then.
 
-**Known beforehand:** TVs pass 48 places in published counts, and one of these is a count of Fire TV apps (doc 124 §10). Fire is in the set-aside part.
+**Known beforehand:** TVs pass 48 places in published counts, and one of these is a count of Fire TV apps (doc 124 §10). Fire is in the development part.
 
 ## 2. The counts
 
@@ -46,8 +47,8 @@ The split is by operating system, so the test is on four systems the limits neve
 | Many places (doc 124) | 16 in 10 minutes, 28 in 1 hour, 48 in 24 hours, registered domain |
 
 Each is run on the development part, then once on the set-aside part whatever the first run says. **Bar: at most 0.14 alerts per device-day** (one a week
-for each TV, as for phones and computers), on the set-aside part. The four set-aside files span 55 days from first to last
-packet, fewer with the gaps. The bar of 0.01 for small devices cannot be shown on that: with no alert at all the rate is only below about 0.05 (95%). If fewer than
+for each TV, as for phones and computers), on the set-aside part. The six set-aside files span 80 days from first to last
+packet, fewer with the gaps. The bar of 0.01 for small devices cannot be shown on that: with no alert at all the rate is only below about 0.04 (95%). If fewer than
 21.4 device-days remain, even no alert does not show 0.14, and the result is "not settled".
 
 ## 4. Question B: a limit for TVs
@@ -65,5 +66,5 @@ a TV limit by name exists and passes (50%).
 
 ## 5. What a result would allow
 
-A pass says "quiet on four scripted laboratory TVs", with no word about homes, about detection, or about a TV that is itself a relay. No training: the
+A pass says "quiet on six scripted laboratory TVs", with no word about homes, about detection, or about a TV that is itself a relay. No training: the
 files are used to set and test limits only.
