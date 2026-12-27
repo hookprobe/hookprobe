@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """ADR 0084 Amendment A1: which proposals are opened ready with GitHub auto-merge, and what they say."""
+import re
 import json
 import os
 import sys
@@ -37,6 +38,26 @@ class TypeRule(unittest.TestCase):
     def test_types_check_applies_the_rule(self):
         mc = dict(run.load_type("mc-ui-fix"), auto_merge=True)
         self.assertTrue([p for p in run.type_problems("mc-ui-fix", mc) if "auto_merge" in p])
+
+
+class IssueLine(unittest.TestCase):
+    """A proposal that merges by itself closes its issue; one a person merges never does."""
+
+    def body(self, auto_merge, notes="n"):
+        return run.pr_body(cleanup(), {"notes": notes, "paths": ["docs/a.md"], "lines": 2}, [], 7, "a" * 40,
+                           auto_merge=auto_merge)
+
+    def test_closes_only_when_it_merges_by_itself(self):
+        rx = re.compile(r"(?i)\b(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed))\s*:?\s*#\d")
+        mine, draft = self.body(True).splitlines(), self.body(False).splitlines()
+        self.assertEqual(([ln for ln in mine if rx.search(ln)], [ln for ln in draft if rx.search(ln)]), (["Closes #7"], []))
+        self.assertEqual((mine.count("Refs #7"), draft.count("Refs #7")), (0, 1))
+
+    def test_the_agents_notes_still_cannot_close_anything(self):
+        for auto in (True, False):
+            lines = self.body(auto, notes="done. Closes #9 and fixes #7").splitlines()
+            self.assertEqual([ln for ln in lines if re.search(r"(?i)\b(closes|fixes)\s*#\d", ln)],
+                             ["Closes #7"] if auto else [])
 
 
 class Eligible(unittest.TestCase):

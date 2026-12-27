@@ -26,7 +26,9 @@ references under `docs/`. It is implemented by `.github/workflows/factory.yml` a
 4. The run leaves exactly one comment on the issue with its final state and, when a model was started, what
    the model reported it cost. On `success` it links a **draft** pull request on a
    `factory/docs-fix-<issue>-<run>` branch. A person reviews and merges it, and a person closes the issue: the
-   pull request says `Refs #N`, never `Closes`.
+   pull request says `Refs #N`, never `Closes`. The one exception is a proposal that merges by itself (ADR 0084
+   A1): nobody is at that merge, so its text says `Closes #N` and GitHub closes the issue with it. If GitHub
+   refuses the auto-merge request, the text goes back to `Refs #N` with the draft.
 
 The label has to exist before it can be applied: `gh label create factory:docs-fix`.
 
