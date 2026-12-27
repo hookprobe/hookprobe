@@ -83,7 +83,8 @@
     {"canonical": "FORENSICS SRL", "is": "The company that owns HookProbe. Capitals as registered.", "never": ["Forensics SRL", "Forensics S.R.L.", "FORENSICS S.R.L."]},
     {"canonical": "HookProbe Home and Research License 1.0", "is": "The licence of all HookProbe software. Short form HRL-1.0. The proper name keeps its own spelling.", "never": ["HookProbe Home and Research Licence"]},
     {"canonical": "source-available", "is": "How the licence is described: the source can be read and audited; use is licensed.", "never": []},
-    {"canonical": "HookProbe Cyan, HookProbe Black", "is": "The two brand colours by name: `#00B4FF` and `#0A0A0F`.", "never": []}
+    {"canonical": "Jet Black, Emerald Depths, Emerald, Sunlit Clay, Raspberry", "is": "The five brand colours by name. Their values live in `tokens.json`; never write one from memory.", "never": []},
+    {"canonical": "HookProbe Black", "is": "The ink of the logo on a light background, until the logo colours are decided. Not a page or text colour.", "never": []}
   ],
   "banned": [
     {"mode": "never", "examples": ["unhackable", "hack-proof", "bulletproof", "impenetrable", "100% secure", "fully secure", "military-grade", "bank-grade", "zero risk", "guaranteed protection"], "why": "No system is. One absolute costs the trust of every reader who knows that.", "instead": "Name the mechanism and how it is verified: what is signed, what is checked, and what happens when the check fails."},
@@ -147,8 +148,9 @@
     {"area": "visual", "situation": "A badge for something new", "right": "The info status tokens.", "wrong": "A new hex value, or Emerald because it looks fresh.", "reason": "Green means healthy, and only healthy."},
     {"area": "visual", "situation": "Making a key number stand out", "right": "Size and weight: the KPI type token in the strong text colour.", "wrong": "Coloured text, or a glow.", "reason": "Colour is signal. A glow on a number says alert."},
     {"area": "visual", "situation": "A chart with three series", "right": "Series 1 to 3 in order, with a legend or direct labels.", "wrong": "Raspberry, or red for the competitor.", "reason": "Raspberry means critical and nothing else. A fixed order keeps one colour for one entity."},
+    {"area": "visual", "situation": "A chart with more than three series", "right": "Direct labels on the lines or bars, small multiples, or the smallest series merged into Other.", "wrong": "A fourth and fifth colour, or greys that differ only a little.", "reason": "The palette tells three series apart and no more. A label never needs a legend."},
     {"area": "visual", "situation": "The logo on a background", "right": "White on dark, HookProbe Black on light, with clear space of one cap height.", "wrong": "A coloured or gradient logo, an outline, a shadow, or a busy photograph behind it.", "reason": "One colour keeps the mark legible down to 20 px."},
-    {"area": "visual", "situation": "Raising a card in the dark theme", "right": "A tonal step, raised on canvas, plus a hairline border.", "wrong": "A drop shadow, or a glow.", "reason": "Shadows vanish on near-black, and glow is reserved for live state."},
+    {"area": "visual", "situation": "Raising a card in the dark theme", "right": "A tonal step, raised on canvas, plus a hairline border.", "wrong": "A drop shadow, or a glow.", "reason": "Shadows barely show on a dark page, and a glow says alert."},
     {"area": "visual", "situation": "Showing the QSecBit score", "right": "The status colour of the score: Emerald, Sunlit Clay or Raspberry, with the number.", "wrong": "A gradient, a glow, or a colour of its own.", "reason": "The score is a status, so it wears the status colour. There is no gradient in the brand."},
     {"area": "visual", "situation": "Keyboard focus", "right": "A 2 px focus ring with a 2 px offset on every interactive element.", "wrong": "`outline: none` with a colour change only.", "reason": "Operators use keyboards, and a focus that cannot be seen fails WCAG 2.4.7."},
     {"area": "visual", "situation": "Documents, print and bright rooms", "right": "The light theme: the same token names with their light values.", "wrong": "A CSS filter that inverts the dark interface, or dark slides sent to a printer.", "reason": "Light values are chosen per token, not flipped."},
@@ -167,7 +169,7 @@
     {"area": "visual", "situation": "A link", "right": "The text colour with an underline, and a thicker underline under the pointer.", "wrong": "A green or coloured link, or a link shown by colour alone.", "reason": "Green means healthy. The underline marks the link for every reader, colour-blind readers included."},
     {"area": "marketing", "situation": "A claim nobody has tested", "right": "Leave it out, or label it with its claim status", "wrong": "Write it now and check later", "reason": "An untrue security claim is the most expensive kind"},
     {"area": "product", "situation": "Dashboard panel", "right": "One question per panel, and every number opens its evidence", "wrong": "Six gauges that lead nowhere", "reason": "A number without evidence cannot be acted on"},
-    {"area": "visual", "situation": "Architecture diagram", "right": "Boxes with 1px lines, labelled arrows, one cyan focus node", "wrong": "A different colour for every box", "reason": "Colour that carries no meaning hides the one that does"},
+    {"area": "visual", "situation": "Architecture diagram", "right": "Boxes with 1px lines, labelled arrows, one focus node with a heavier line", "wrong": "A different colour for every box", "reason": "Colour that carries no meaning hides the one that does"},
     {"area": "visual", "situation": "Network topology", "right": "Shape for the device type, colour only for state", "wrong": "Colour for the device type", "reason": "State must be the first thing seen"}
   ],
   "claims": [
