@@ -88,7 +88,7 @@ files are used to set and test limits only.
 
 ## 6. First look at the format, before any count
 
-2026-12-27, 20:46:11 UTC, after the seal was on main (`dd139741a`). One file, Hisense: column names, the first 2,097,152 rows for sizes and answer codes, the first eight
+2026-12-27, 20:46:11 UTC, after the seal was on main (pull request 3076). One file, Hisense: column names, the first 2,097,152 rows for sizes and answer codes, the first eight
 answers, the time format.
 
 - **Header:** the smallest packet with a port has 54 bytes, which is 14 + 20 + 20. So **14 bytes are taken off each packet**.
@@ -180,3 +180,6 @@ figures; the folder has been locked again since 21:02:39 UTC.
    and not suggest that all is well.
 4. **A hijacked TV box is still not found by any of the three.** An idea for a next study: a TV mostly receives, while a relay also sends on much of what it receives. Not measured here; these files
    show normal TVs only, and the six are now read once for missing names and unread for anything else. It also needs a measurement of a real relay, and we have none.
+
+*Commit ids in this text are those of the working branch. Main was rewritten on the same evening to remove a private address, so they are not found there; the order of the commits is in the
+pull request.*
