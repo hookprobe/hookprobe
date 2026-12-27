@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth, a seventh and an eighth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a tenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -156,3 +156,30 @@ sensor_detect:  Done 37958496 runs in 301 second(s)   0 crashes
 
 None of the four versions of 2026-12-27 has run in CI: the fuzz job starts on changes under `tools/fuzz/` and the
 kernel, and these changes touched neither.
+
+A ninth target, `ais_line`, was added on 2026-12-27 (backlog U-3: the reader of the lines of text a receiver of
+ships' position broadcasts hands over, the two position reports in them, and the check on two places in a row,
+`os/rf/ais-decoder`). A line is read or refused and nothing else, a line read has the checksum it states, a report
+comes only from one line of the stated length with every field inside its width, and a place is given exactly when
+it is on the globe. Run by hand on the same development machine, 300 s from its nine seeds (built from the layout,
+no recording), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+ais_line:  Done 28382950 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A tenth target, `adsb_frame`, was added later on 2026-12-27 (backlog U-4: the reader of the 14-byte frames aircraft
+broadcast on 1090 MHz, the position and velocity reports in them, and the place from two reports or from one beside
+a known place, `os/rf/adsb-decoder`). A fuzzer cannot find a 24-bit parity, so the check reads each frame as
+received and again with the right parity put in: read that way, one bit changed is refused, every field is inside
+its range, and a pair of reports gives a place on the globe or none. Run by hand on the same development machine,
+300 s from its sixteen seeds (built from the layout, no recording), under a memory limit of 2048 MB, **without the
+address sanitizer**:
+
+```
+adsb_frame:  Done 18359419 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.

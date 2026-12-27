@@ -3,6 +3,20 @@
 version = 4
 
 [[package]]
+name = "adsb-decoder"
+version = "0.0.26"
+dependencies = [
+ "track-check",
+]
+
+[[package]]
+name = "ais-decoder"
+version = "0.0.26"
+dependencies = [
+ "track-check",
+]
+
+[[package]]
 name = "band-plan"
 version = "0.0.26"
 
@@ -44,6 +58,10 @@ dependencies = [
 
 [[package]]
 name = "elrs-detector"
+version = "0.0.26"
+
+[[package]]
+name = "emitter-position"
 version = "0.0.26"
 
 [[package]]
@@ -113,6 +131,8 @@ dependencies = [
 name = "rf-fuzz"
 version = "0.0.26"
 dependencies = [
+ "adsb-decoder",
+ "ais-decoder",
  "dji-droneid-decoder",
  "radio-environment",
  "remoteid-decoder",
@@ -182,6 +202,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "slice-airtime"
+version = "0.0.26"
+dependencies = [
+ "band-plan",
+ "steady-detector",
+]
+
+[[package]]
 name = "spectrum-ingest"
 version = "0.0.26"
 dependencies = [
@@ -199,3 +227,7 @@ version = "0.0.26"
 dependencies = [
  "band-plan",
 ]
+
+[[package]]
+name = "track-check"
+version = "0.0.26"

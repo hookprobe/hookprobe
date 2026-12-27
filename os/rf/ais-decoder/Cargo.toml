@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "ais-decoder"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Receive-only decoder for the position reports ships broadcast, and a check for pairs of reports that cannot both be true"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+track-check = { path = "../track-check" }

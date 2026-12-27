@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "slice-airtime"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "The time something was on air in a slice of a band within one hour, counted so that it is never too high, beside what the band plan allows one device there"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# the slices that state a duty-cycle limit, and their edges
+band-plan = { path = "../band-plan" }
+# the span a detector measured over one window, and its share of that window on air
+steady-detector = { path = "../steady-detector" }
