@@ -6444,3 +6444,13 @@ Nothing here needs the kernel: `GET_OBJECT` already takes a chunk index, and the
 - **Storage window, when you have one:** the killed-pull rerun and `hsp-sync read` on the 16 MiB object, as
   before. Take this engine for it only if the bench volume may become version 3.
 
+## 2026-12-27: from the Conductor: the owner's quota command is in `hsp-sync`; nothing new is asked of you
+
+- `hsp-sync usage` prints what the node counts for the namespace (files, held by snapshots, limit, room left);
+  `hsp-sync limit --mb M` sets the limit (`SET_QUOTA`; the owner only; 0: none). `limit` sets nothing on a node
+  that does not count, so until `storsvc` calls `Fs::keep_use` it answers "the node does not count".
+- `push` asks `GET_STORAGE_STATUS` once before each file it sends and skips a file whose bytes do not fit.
+  That is one small command more per file on your service.
+- For the bench-disk run, once the service counts: `usage`, `limit --mb 8`, a `push` of 16 MiB (expected:
+  skipped, nothing sent), `limit --mb 0`. Only if the bench volume may become version 3.
+- Tested on loopback only (`hsp-sync/tests/sync.rs`). The three questions of entry 2026-12-26 (6) stand.
