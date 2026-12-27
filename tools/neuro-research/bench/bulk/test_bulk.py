@@ -56,12 +56,16 @@ check("slow at 100 MB", rules(slow(10)), [])          # the pair window starts w
 check("slow over", rules(slow(10) + up(612, 0) + up(9 * 61 + 5, 1)), ["118s"])
 check("slow, two servers", rules(slow(14, lambda i: W if i % 2 else W2)), [])
 check("slow window ends", rules([x for i in range(10) for x in up(i * 110, 201)]), [])
+edge = lambda t: up(0, 1) + up(1, 900) + up(61, 1) + up(62, 900) + up(900, 1) + up(t, 300)
+check("slow window at 900 s", rules(edge(901)), [])
+check("slow window just before", rules(edge(900.9)), ["118s"])
 check("camera, 1 Mbit/s", rules(up(0, 2400, step=0.375, size=50000)), ["118s"])
 check("camera, 0.8 Mbit/s", rules(up(0, 1800, step=0.5, size=50000)), [])
 # 117: more than 5 inside addresses on an admin port in 300 s
 check("5 peers", rules([x for i in range(5) for x in syn(i, 10 + i)]), [])
 check("6 peers", rules([x for i in range(6) for x in syn(i, 10 + i)]), ["117"])
 check("6 peers, mixed ports", rules([x for i, p in enumerate((22, 445, 3389, 5900, 5985, 5986)) for x in syn(i, 10 + i, p)]), ["117"])
+check("itself is no peer", rules([x for i in range(5) for x in syn(i, 10 + i)] + syn(9, 5)), [])
 check("port 80", rules([x for i in range(9) for x in syn(i, 10 + i, 80)]), [])
 check("same peer", rules([x for i in range(9) for x in syn(i, 10)]), [])
 check("syn-ack", rules([x for i in range(9) for x in syn(i, 10 + i, flags=0x12)]), [])
@@ -69,10 +73,39 @@ check("300 s", rules([x for i in range(6) for x in syn(i * 60, 10 + i)]), [])
 check("299 s", rules([x for i in range(6) for x in syn(i * 59.8, 10 + i)]), ["117"])
 # the day table
 a, d, s = run(up(5, 3) + up(86400 + 5, 2) + syn(1300, 9))
-check("days", [l[2:] for l in d], [[str(T0 // 86400), H, "2", "4", "150000", "150000", "100000", "1", "1"], [str(T0 // 86400 + 1), H, "1", "2", "100000", "100000", "50000", "0", "0"]])
+check("days", [l[2:] for l in d], [[str(T0 // 86400), H, "2", "4", "150000", "150000", "100000", "1", "1", "0"], [str(T0 // 86400 + 1), H, "1", "2", "100000", "100000", "50000", "0", "0", "0"]])
 check("frames", (s["frames"], s["cut"], s["len0"]), ("6", "0", "0"))
-v6 = b"\2" * 12 + b"\x86\xdd" + struct.pack(">IHBB", 0x60000000, 1000, 6, 64) + b"\x20" + b"\1" * 15 + b"\x2a" + b"\2" * 15 + b"\0" * 20
-check("ipv6 bytes", run([(T0, v6)] * 2)[2]["ipv6_up_bytes"], "2080")
+# events: one per rule and device in 300 s while it fires (intel-data's two cases)
+events = lambda rows: sum(l.startswith("E\t") for l in subprocess.run([B, "x"], input=pcap(rows), capture_output=True, check=True).stdout.decode().splitlines())
+check("3 Mbit/s for 2 h", (len(rules(up(0, 45000, step=0.16, size=60000))), events(up(0, 45000, step=0.16, size=60000))), (8, 24))
+check("8 Mbit/s for 30 min", events(up(0, 30000, step=0.06, size=60000)), 6)
+# bytes to multicast, broadcast and 169.254 are the internet to the kernel, and named apart
+check("multicast", rules(up(0, 1001, "239.1.1.1")), ["118ml"])
+check("169.254", rules(up(0, 1001, "169.254.1.1")), ["118ml"])
+check("mixed", rules(up(0, 600) + up(1, 401, "255.255.255.255")), ["118ml"])
+check("mostly the internet", rules(up(0, 10, "239.1.1.1") + up(1, 1001)), ["118m"])
+check("two multicast minutes", rules(up(0, 1001, "239.1.1.1") + up(61, 1001, "239.1.1.1")), ["118ml", "118ml"])
+check("slow multicast", rules(up(0, 2400, "239.1.1.1", step=0.375)), ["118sl"])
+check("local bytes apart", [(l[6], l[11]) for l in run(up(0, 3) + up(1, 2, "239.1.1.1"))[1]], [("150000", "100000")])
+# IPv6: the direction by hardware address, and rule 117 by both ends' hardware addresses
+M = lambda i: bytes([2, 0, 0, 0, 0, i])
+def six(t, sm, dm, sa, da, port=443, flags=0x10, body=980):
+    return (T0 + t, dm + sm + b"\x86\xdd" + struct.pack(">IHBB", 0x60000000, 20 + body, 6, 64) + sa + da + struct.pack(">HHIIBBHHH", 40000, port, next(S), 0, 0x50, flags, 0, 0, 0) + b"\0" * min(body, 40))
+G, G2, LL = b"\x20" + b"\1" * 15, b"\x2a" + b"\2" * 15, b"\xfe\x80" + b"\0" * 14
+four = lambda t, i, dst=W: (T0 + t, M(99) + M(i) + frame(f"192.168.1.{i}", dst, size=100, seq=next(S))[12:])
+s6 = lambda rows: {k: int(v) for k, v in run(rows)[2].items() if k.startswith("v6")}
+check("ipv6 upload", s6([four(0, 5), six(1, M(5), M(99), G, G2)])["v6_up"], 1040)
+check("ipv6 download", (lambda x: (x["v6_up"], x["v6_down"]))(s6([four(0, 5), six(1, M(99), M(5), G2, G)])), (0, 1040))
+check("ipv6 unclear", s6([six(1, M(5), M(99), G, G2)])["v6_unclear"], 1040)
+sweep6 = lambda n, port=445, flags=2, same=False: [four(0, 5)] + [six(1 + i, M(5), M(10 if same else 10 + i), LL, LL, port, flags, 0) for i in range(n)]
+check("117 over ipv6", run(sweep6(9))[0], [("117", H, 6.0)])
+check("117 over ipv6, 5 peers", run(sweep6(5))[0], [])
+check("117 over ipv6, one peer", run(sweep6(9, same=True))[0], [])
+check("117 over ipv6, port 80", run(sweep6(9, 80))[0], [])
+check("117 over ipv6, syn-ack", run(sweep6(9, flags=0x12))[0], [])
+check("117, one device over both", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(5)])[0]], [])
+check("117, both together", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(6)])[0]], ["117"])
+check("ipv6 without hardware addresses", (lambda x: (x["v6_admin"], x["v6_admin_lost"]))({k: int(v) for k, v in run([(t, f[14:]) for t, f in sweep6(9)], link=101)[2].items()}), (9, 9))
 check("length 0", run(up(0, 2, length=0))[2]["len0"], "2")
 
 
