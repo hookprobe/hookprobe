@@ -16,17 +16,17 @@ colors:
     text: {strong: "#FFFFFF", primary: "#F3F3F3", secondary: "#CAD2D8", muted: "#9EA6AB", disabled: "#787F85", inverse: "#1B2B36", on-brand: "#FFFFFF", on-brand-secondary: "#CAD2D8", link: "#F3F3F3", link-hover: "#FFFFFF"}
     border: {subtle: "#303030", default: "#444A4F", control: "#787F85", strong: "#CAD2D8", focus: "#EEB868"}
     brand: {primary: "#F3F3F3", primary-hover: "#FFFFFF", primary-pressed: "#CAD2D8", on-primary: "#1B2B36"}
-    status: {ok: "#7EBC89", ok-fg: "#7EBC89", on-ok: "#1B2B36", info: "#5C9BC5", info-fg: "#5C9BC5", on-info: "#1B2B36", attention: "#EEB868", attention-fg: "#EEB868", on-attention: "#1B2B36", critical: "#D33F49", critical-fg: "#F3F3F3", on-critical: "#FFFFFF", ai: "#C9AAEE", ai-fg: "#C9AAEE", on-ai: "#1B2B36", inactive: "#DDE5EB", inactive-fg: "#CAD2D8", on-inactive: "#1B2B36"}
-    severity: {critical: "#D33F49", high: "#D37E00", medium: "#EEB868", low: "#9EA6AB", info: "#6F767C", on-critical: "#FFFFFF", on-high: "#1B2B36", on-medium: "#1B2B36", on-low: "#1B2B36", on-info: "#FFFFFF"}
-    data: {series-1: "#5C9BC5", series-2: "#EEB868", series-3: "#D37E00", series-4: "#C9AAEE", series-5: "#2B9095", series-6: "#CAD2D8", series-7: "#7EBC89", series-8: "#FFFFFF"}
+    status: {ok: "#7EBC89", ok-fg: "#7EBC89", on-ok: "#1B2B36", info: "#F3F3F3", info-fg: "#F3F3F3", on-info: "#1B2B36", attention: "#EEB868", attention-fg: "#EEB868", on-attention: "#1B2B36", critical: "#D33F49", critical-fg: "#F3F3F3", on-critical: "#FFFFFF", ai: "#F3F3F3", ai-fg: "#F3F3F3", on-ai: "#1B2B36", inactive: "#6F767C", inactive-fg: "#CAD2D8", on-inactive: "#FFFFFF"}
+    severity: {critical: "#D33F49", high: "#D33F49", medium: "#EEB868", low: "#9EA6AB", info: "#6F767C", on-critical: "#FFFFFF", on-high: "#FFFFFF", on-medium: "#1B2B36", on-low: "#1B2B36", on-info: "#FFFFFF"}
+    data: {series-1: "#FFFFFF", series-2: "#EEB868", series-3: "#6F767C", series-4: "#9EA6AB", series-5: "#D33F49", series-6: "#7EBC89", series-7: "#DDE5EB", series-8: "#787F85"}
   light:
     surface: {sunken: "#EBEBEB", canvas: "#F3F3F3", raised: "#FFFFFF", overlay: "#FFFFFF", brand: "#1B2B36", inverse: "#1B2B36"}
     text: {strong: "#1B2B36", primary: "#1B2B36", secondary: "#444A4F", muted: "#5B6267", disabled: "#787F85", inverse: "#FFFFFF", on-brand: "#FFFFFF", on-brand-secondary: "#CAD2D8", link: "#1B2B36", link-hover: "#1B2B36"}
     border: {subtle: "#DDE5EB", default: "#CAD2D8", control: "#787F85", strong: "#5B6267", focus: "#1B2B36"}
     brand: {primary: "#1B2B36", primary-hover: "#444A4F", primary-pressed: "#5B6267", on-primary: "#FFFFFF"}
-    status: {ok: "#7EBC89", ok-fg: "#04624E", on-ok: "#1B2B36", info: "#005781", info-fg: "#005781", on-info: "#FFFFFF", attention: "#EEB868", attention-fg: "#1B2B36", on-attention: "#1B2B36", critical: "#D33F49", critical-fg: "#1B2B36", on-critical: "#FFFFFF", ai: "#472268", ai-fg: "#472268", on-ai: "#FFFFFF", inactive: "#6F767C", inactive-fg: "#5B6267", on-inactive: "#FFFFFF"}
-    severity: {critical: "#D33F49", high: "#873D00", medium: "#EEB868", low: "#1B2B36", info: "#6F767C", on-critical: "#FFFFFF", on-high: "#FFFFFF", on-medium: "#1B2B36", on-low: "#FFFFFF", on-info: "#FFFFFF"}
-    data: {series-1: "#005781", series-2: "#AC7C2E", series-3: "#873D00", series-4: "#472268", series-5: "#006569", series-6: "#1B2B36", series-7: "#04624E", series-8: "#787F85"}
+    status: {ok: "#7EBC89", ok-fg: "#04624E", on-ok: "#1B2B36", info: "#1B2B36", info-fg: "#1B2B36", on-info: "#FFFFFF", attention: "#EEB868", attention-fg: "#1B2B36", on-attention: "#1B2B36", critical: "#D33F49", critical-fg: "#1B2B36", on-critical: "#FFFFFF", ai: "#1B2B36", ai-fg: "#1B2B36", on-ai: "#FFFFFF", inactive: "#6F767C", inactive-fg: "#5B6267", on-inactive: "#FFFFFF"}
+    severity: {critical: "#D33F49", high: "#D33F49", medium: "#EEB868", low: "#1B2B36", info: "#6F767C", on-critical: "#FFFFFF", on-high: "#FFFFFF", on-medium: "#1B2B36", on-low: "#FFFFFF", on-info: "#FFFFFF"}
+    data: {series-1: "#1B2B36", series-2: "#04624E", series-3: "#787F85", series-4: "#444A4F", series-5: "#6F767C", series-6: "#D33F49", series-7: "#1A1A1A", series-8: "#5B6267"}
 typography:
   product:
     display: {fontFamily: "system-ui", fontSize: 24px, fontWeight: 600, lineHeight: 1.3333, letterSpacing: -0.01em}
@@ -99,7 +99,7 @@ components:
   kpi-tile: {backgroundColor: "{colors.dark.surface.raised}", textColor: "{colors.dark.text.strong}", borderColor: "{colors.dark.border.default}", typography: "{typography.product.kpi}", rounded: "{rounded.md}", padding: "{spacing.16}"}
   kpi-label: {textColor: "{colors.dark.text.muted}", typography: "{typography.product.label}"}
   severity-badge: {backgroundColor: "{colors.dark.severity.critical}", textColor: "{colors.dark.severity.on-critical}", typography: "{typography.product.label}", rounded: "{rounded.sm}", height: "{spacing.20}", padding: "{spacing.8}"}
-  status-banner: {backgroundColor: "#2C2C2C", textColor: "{colors.dark.text.primary}", borderColor: "#5C9BC5", typography: "{typography.product.body}", rounded: "{rounded.md}", padding: "{spacing.12}"}
+  status-banner: {backgroundColor: "#2C2C2C", textColor: "{colors.dark.text.primary}", borderColor: "#F3F3F3", typography: "{typography.product.body}", rounded: "{rounded.md}", padding: "{spacing.12}"}
   chip: {backgroundColor: "{colors.dark.surface.overlay}", textColor: "{colors.dark.text.secondary}", borderColor: "{colors.dark.border.default}", typography: "{typography.product.caption}", rounded: "{rounded.full}", height: "{spacing.24}", padding: "{spacing.8}"}
   table-row: {textColor: "{colors.dark.text.primary}", borderColor: "{colors.dark.border.subtle}", typography: "{typography.product.body-sm}", height: "36px", padding: "{spacing.12}"}
   nav-item: {textColor: "{colors.dark.text.secondary}", typography: "{typography.product.body}", rounded: "{rounded.sm}", height: "36px", padding: "{spacing.12}"}
@@ -157,8 +157,8 @@ Five base brand colours, fixed by the operator. Use each one exactly, never a li
 - **Five base colours, fixed.** Jet Black, Emerald Depths, Emerald, Sunlit Clay and Raspberry are used exactly as
   given, never lighter or darker. Greys are the only additions.
 - **The page is light grey**; the dark theme uses the system dark grey. Depth comes from tonal steps: sunken, canvas, raised, overlay.
-- **One colour language.** Emerald: healthy. Sunlit Clay: attention. Raspberry: critical. Blue: information. Violet: AI.
-  Grey: inactive. Each status has a fill, a text colour (`-fg`), a subtle background, a border and an `on-` colour for
+- **One colour language.** Emerald: healthy. Sunlit Clay: attention. Raspberry: critical. Grey: inactive.
+  Information and AI have no colour of their own: they take the text colour, and the icon and the label tell them apart. Each status has a fill, a text colour (`-fg`), a subtle background, a border and an `on-` colour for
   text placed on the fill. A status colour is never used for anything else.
 - **Between themes,** the meaning of each colour stays the same and so does the critical red. Surfaces, text and the shade
   of the other signals change, step by step; light is not dark inverted.
@@ -169,7 +169,9 @@ Five base brand colours, fixed by the operator. Use each one exactly, never a li
 - **Charts** use series 1 to 8 in that order, never cycled and never repainted when a filter changes the count. More
   than eight series become "Other" or small multiples. Charts sit on canvas or raised surfaces, with a legend or
   direct labels. Neighbouring series stay apart for every common type of colour blindness, blue-yellow included, only in
-  this order. Sequential data uses the greys; diverging data uses blue and rust around a grey midpoint.
+  this order. Sequential data uses the greys; diverging data runs from the text colour through a grey midpoint to Sunlit Clay and
+  Raspberry. Five colours do not make eight series: only the first three on a light page and the first five on a dark
+  page are all told apart from each other, so label the series directly beyond that.
 - **Brand blocks** use `surface.brand`: Jet Black in both themes, with `text.on-brand` for words and `brand.accent` for the one thing to notice. It is never a status background.
 - **The QSecBit score** takes its status colour. There is no gradient.
 
@@ -177,15 +179,15 @@ Five base brand colours, fixed by the operator. Use each one exactly, never a li
 | Severity | Level glyph | Dark fill | Light fill | Text on fill (dark / light) |
 |---|---|---|---|---|
 | Critical | 4 bars | `#D33F49` (signal raspberry) | `#D33F49` (signal raspberry) | `#FFFFFF` / `#FFFFFF` |
-| High | 3 bars | `#D37E00` (rust 37) | `#873D00` (rust 67) | `#1B2B36` / `#FFFFFF` |
+| High | 3 bars | `#D33F49` (signal raspberry) | `#D33F49` (signal raspberry) | `#FFFFFF` / `#FFFFFF` |
 | Medium | 2 bars | `#EEB868` (signal sunlit-clay) | `#EEB868` (signal sunlit-clay) | `#1B2B36` / `#1B2B36` |
 | Low | 1 bar | `#9EA6AB` (grey 30) | `#1B2B36` (signal jet-black) | `#1B2B36` / `#FFFFFF` |
 | Info | 0 bars (outline) | `#6F767C` (grey 50) | `#6F767C` (grey 50) | `#FFFFFF` / `#FFFFFF` |
 
 | Theme | Smallest distance, normal vision | Smallest distance, colour-vision deficiency |
 |---|---|---|
-| dark | 15.2 (high / medium) | 8.8 (critical / info) |
-| light | 16.8 (critical / high) | 8.8 (critical / info) |
+| dark | 0.0 (critical / high) | 0.0 (critical / high) |
+| light | 0.0 (critical / high) | 0.0 (critical / high) |
 <!-- END GENERATED:severity -->
 
 ## Typography

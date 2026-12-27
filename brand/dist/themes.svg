@@ -21,10 +21,10 @@
 <text x="64" y="245" text-anchor="middle" fill="#1B2B36">ok</text>
 <rect x="24" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#7EBC89"/>
 <text x="64" y="275" text-anchor="middle" fill="#7EBC89">ok</text>
-<rect x="110" y="228" width="80" height="26" rx="4" fill="#5C9BC5" stroke="#5C9BC5"/>
+<rect x="110" y="228" width="80" height="26" rx="4" fill="#F3F3F3" stroke="#F3F3F3"/>
 <text x="150" y="245" text-anchor="middle" fill="#1B2B36">info</text>
-<rect x="110" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#5C9BC5"/>
-<text x="150" y="275" text-anchor="middle" fill="#5C9BC5">info</text>
+<rect x="110" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#F3F3F3"/>
+<text x="150" y="275" text-anchor="middle" fill="#F3F3F3">info</text>
 <rect x="196" y="228" width="80" height="26" rx="4" fill="#EEB868" stroke="#EEB868"/>
 <text x="236" y="245" text-anchor="middle" fill="#1B2B36">attention</text>
 <rect x="196" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#EEB868"/>
@@ -33,19 +33,19 @@
 <text x="322" y="245" text-anchor="middle" fill="#FFFFFF">critical</text>
 <rect x="282" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#D33F49"/>
 <text x="322" y="275" text-anchor="middle" fill="#F3F3F3">critical</text>
-<rect x="368" y="228" width="80" height="26" rx="4" fill="#C9AAEE" stroke="#C9AAEE"/>
+<rect x="368" y="228" width="80" height="26" rx="4" fill="#F3F3F3" stroke="#F3F3F3"/>
 <text x="408" y="245" text-anchor="middle" fill="#1B2B36">ai</text>
-<rect x="368" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#C9AAEE"/>
-<text x="408" y="275" text-anchor="middle" fill="#C9AAEE">ai</text>
-<rect x="454" y="228" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#444A4F"/>
-<text x="494" y="245" text-anchor="middle" fill="#1B2B36">inactive</text>
+<rect x="368" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#F3F3F3"/>
+<text x="408" y="275" text-anchor="middle" fill="#F3F3F3">ai</text>
+<rect x="454" y="228" width="80" height="26" rx="4" fill="#6F767C" stroke="#444A4F"/>
+<text x="494" y="245" text-anchor="middle" fill="#FFFFFF">inactive</text>
 <rect x="454" y="258" width="80" height="26" rx="4" fill="#2C2C2C" stroke="#444A4F"/>
 <text x="494" y="275" text-anchor="middle" fill="#CAD2D8">inactive</text>
 <text x="24" y="308" fill="#9EA6AB" letter-spacing="1">SEVERITY</text>
 <rect x="24" y="318" width="97" height="26" rx="4" fill="#D33F49"/>
 <text x="72" y="335" text-anchor="middle" fill="#FFFFFF">critical</text>
-<rect x="127" y="318" width="97" height="26" rx="4" fill="#D37E00"/>
-<text x="175" y="335" text-anchor="middle" fill="#1B2B36">high</text>
+<rect x="127" y="318" width="97" height="26" rx="4" fill="#D33F49"/>
+<text x="175" y="335" text-anchor="middle" fill="#FFFFFF">high</text>
 <rect x="230" y="318" width="97" height="26" rx="4" fill="#EEB868" stroke="#EEB868"/>
 <text x="278" y="335" text-anchor="middle" fill="#1B2B36">medium</text>
 <rect x="333" y="318" width="97" height="26" rx="4" fill="#9EA6AB"/>
@@ -53,14 +53,14 @@
 <rect x="436" y="318" width="97" height="26" rx="4" fill="#6F767C"/>
 <text x="484" y="335" text-anchor="middle" fill="#FFFFFF">info</text>
 <text x="24" y="368" fill="#9EA6AB" letter-spacing="1">CHART SERIES 1 TO 8</text>
-<rect x="24" y="378" width="58" height="22" rx="4" fill="#5C9BC5"/>
+<rect x="24" y="378" width="58" height="22" rx="4" fill="#FFFFFF"/>
 <rect x="88" y="378" width="58" height="22" rx="4" fill="#EEB868"/>
-<rect x="152" y="378" width="58" height="22" rx="4" fill="#D37E00"/>
-<rect x="216" y="378" width="58" height="22" rx="4" fill="#C9AAEE"/>
-<rect x="280" y="378" width="58" height="22" rx="4" fill="#2B9095"/>
-<rect x="344" y="378" width="58" height="22" rx="4" fill="#CAD2D8"/>
-<rect x="408" y="378" width="58" height="22" rx="4" fill="#7EBC89"/>
-<rect x="472" y="378" width="58" height="22" rx="4" fill="#FFFFFF"/>
+<rect x="152" y="378" width="58" height="22" rx="4" fill="#6F767C"/>
+<rect x="216" y="378" width="58" height="22" rx="4" fill="#9EA6AB"/>
+<rect x="280" y="378" width="58" height="22" rx="4" fill="#D33F49"/>
+<rect x="344" y="378" width="58" height="22" rx="4" fill="#7EBC89"/>
+<rect x="408" y="378" width="58" height="22" rx="4" fill="#DDE5EB"/>
+<rect x="472" y="378" width="58" height="22" rx="4" fill="#787F85"/>
 </g>
 <g transform="translate(560 0)" font-family="JetBrains Mono, ui-monospace, Menlo, Consolas, monospace" font-size="10">
 <rect width="560" height="420" fill="#F3F3F3"/>
@@ -82,10 +82,10 @@
 <text x="64" y="245" text-anchor="middle" fill="#1B2B36">ok</text>
 <rect x="24" y="258" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#04624E"/>
 <text x="64" y="275" text-anchor="middle" fill="#04624E">ok</text>
-<rect x="110" y="228" width="80" height="26" rx="4" fill="#005781" stroke="#005781"/>
+<rect x="110" y="228" width="80" height="26" rx="4" fill="#1B2B36" stroke="#1B2B36"/>
 <text x="150" y="245" text-anchor="middle" fill="#FFFFFF">info</text>
-<rect x="110" y="258" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#005781"/>
-<text x="150" y="275" text-anchor="middle" fill="#005781">info</text>
+<rect x="110" y="258" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#1B2B36"/>
+<text x="150" y="275" text-anchor="middle" fill="#1B2B36">info</text>
 <rect x="196" y="228" width="80" height="26" rx="4" fill="#EEB868" stroke="#787F85"/>
 <text x="236" y="245" text-anchor="middle" fill="#1B2B36">attention</text>
 <rect x="196" y="258" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#787F85"/>
@@ -94,10 +94,10 @@
 <text x="322" y="245" text-anchor="middle" fill="#FFFFFF">critical</text>
 <rect x="282" y="258" width="80" height="26" rx="4" fill="#FFFFFF" stroke="#D33F49"/>
 <text x="322" y="275" text-anchor="middle" fill="#1B2B36">critical</text>
-<rect x="368" y="228" width="80" height="26" rx="4" fill="#472268" stroke="#472268"/>
+<rect x="368" y="228" width="80" height="26" rx="4" fill="#1B2B36" stroke="#1B2B36"/>
 <text x="408" y="245" text-anchor="middle" fill="#FFFFFF">ai</text>
-<rect x="368" y="258" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#472268"/>
-<text x="408" y="275" text-anchor="middle" fill="#472268">ai</text>
+<rect x="368" y="258" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#1B2B36"/>
+<text x="408" y="275" text-anchor="middle" fill="#1B2B36">ai</text>
 <rect x="454" y="228" width="80" height="26" rx="4" fill="#6F767C" stroke="#CAD2D8"/>
 <text x="494" y="245" text-anchor="middle" fill="#FFFFFF">inactive</text>
 <rect x="454" y="258" width="80" height="26" rx="4" fill="#DDE5EB" stroke="#CAD2D8"/>
@@ -105,7 +105,7 @@
 <text x="24" y="308" fill="#5B6267" letter-spacing="1">SEVERITY</text>
 <rect x="24" y="318" width="97" height="26" rx="4" fill="#D33F49"/>
 <text x="72" y="335" text-anchor="middle" fill="#FFFFFF">critical</text>
-<rect x="127" y="318" width="97" height="26" rx="4" fill="#873D00"/>
+<rect x="127" y="318" width="97" height="26" rx="4" fill="#D33F49"/>
 <text x="175" y="335" text-anchor="middle" fill="#FFFFFF">high</text>
 <rect x="230" y="318" width="97" height="26" rx="4" fill="#EEB868" stroke="#787F85"/>
 <text x="278" y="335" text-anchor="middle" fill="#1B2B36">medium</text>
@@ -114,13 +114,13 @@
 <rect x="436" y="318" width="97" height="26" rx="4" fill="#6F767C"/>
 <text x="484" y="335" text-anchor="middle" fill="#FFFFFF">info</text>
 <text x="24" y="368" fill="#5B6267" letter-spacing="1">CHART SERIES 1 TO 8</text>
-<rect x="24" y="378" width="58" height="22" rx="4" fill="#005781"/>
-<rect x="88" y="378" width="58" height="22" rx="4" fill="#AC7C2E"/>
-<rect x="152" y="378" width="58" height="22" rx="4" fill="#873D00"/>
-<rect x="216" y="378" width="58" height="22" rx="4" fill="#472268"/>
-<rect x="280" y="378" width="58" height="22" rx="4" fill="#006569"/>
-<rect x="344" y="378" width="58" height="22" rx="4" fill="#1B2B36"/>
-<rect x="408" y="378" width="58" height="22" rx="4" fill="#04624E"/>
-<rect x="472" y="378" width="58" height="22" rx="4" fill="#787F85"/>
+<rect x="24" y="378" width="58" height="22" rx="4" fill="#1B2B36"/>
+<rect x="88" y="378" width="58" height="22" rx="4" fill="#04624E"/>
+<rect x="152" y="378" width="58" height="22" rx="4" fill="#787F85"/>
+<rect x="216" y="378" width="58" height="22" rx="4" fill="#444A4F"/>
+<rect x="280" y="378" width="58" height="22" rx="4" fill="#6F767C"/>
+<rect x="344" y="378" width="58" height="22" rx="4" fill="#D33F49"/>
+<rect x="408" y="378" width="58" height="22" rx="4" fill="#1A1A1A"/>
+<rect x="472" y="378" width="58" height="22" rx="4" fill="#5B6267"/>
 </g>
 </svg>
