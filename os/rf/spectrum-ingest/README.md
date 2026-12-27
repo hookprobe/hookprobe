@@ -37,6 +37,77 @@ in frames and are its own; a window's report counts the spans and firings that e
 it was open. It follows eight spans at once (`STEADY_TRACKS`); more are still measured and
 are counted as lost. With it, `Ingest<N, M>` holds another 8 bytes per bin.
 
+## Where the thresholds stand
+
+`tests/operating_points.rs` puts the pipeline on a model of noisy spectra and reads off
+where its thresholds lie. **Every figure is the model's.** A bin of a frame is one reading
+of an un-averaged FFT: complex noise of a set mean power with a rectangular signal added as
+an amplitude, 400 bins of 200 kHz, a frame every 64 µs. No receiver is in it: no filter
+shape, no leakage between bins, no gain steps, no spurs, no fading of the path. The noise
+is made with integers, so the figures are the same on every machine; a test pins its mean
+and its tail (the 1 % point is 1.5 % out, the 0.01 % point exact, over a million
+readings). They are operating points to hold a bench measurement against, not a statement
+about any receiver.
+
+**How strong a link has to be.** One link on the ExpressLRS 2.4 GHz plan, 250 packets a
+second, ten windows, the default threshold of 12 dB above a bin's floor. The level is the
+signal's power in a bin against the mean noise power in a bin.
+
+| Level | Windows of ten the ExpressLRS rule fired in | Unknown-hopper firings | Bursts (1,000 sent) |
+|---|---|---|---|
+| 8 dB | 0 | 0 | 288 |
+| 9 dB | 0 | 11 | 555 |
+| 10 dB | 0 | 10 | 851 |
+| 11 dB | 0 | 10 | 1,026 |
+| 12 dB | 0 | 10 | 1,016 |
+| 13 dB and above, to 30 dB | 10 | 0 | 1,001 or 1,002 |
+
+There is no slope to speak of: one decibel takes the rule from never to always. Below it
+lies a band of four decibels in which the link is found in every window as something that
+hops at the right packet interval, and not as ExpressLRS.
+
+**Noise alone**, ten windows:
+
+| Threshold | Stray bursts | Bursts lost | Rules fired |
+|---|---|---|---|
+| 9 dB | the list of 256 fills every 95 ms; no window runs its length | | none |
+| 10 dB | 1,150 | 366 | none |
+| 11 dB | 68 | 0 | none |
+| 12 dB (default) | 3 | 0 | none |
+| 13 dB | 1 | 0 | none |
+
+Noise made no group and fired no rule at any threshold. What a lower threshold costs is
+the list and the tables, not false firings.
+
+**A lower threshold** moves the point at which the ExpressLRS rule fires in every window
+from 13 dB to 12 dB (threshold 11 dB) or 11 dB (threshold 10 dB). At 10 dB that is paid
+for with about 120 stray bursts a window and bursts lost to a full table.
+
+**Two links at once**, the second with another hop sequence and 150 packets a second: two
+groups a window, each rule firing with its own interval, at 20 and 20 dB, 20 and 14,
+14 and 20, 26 and 13. With the first link at 13 dB beside one at 26 dB it came out once in
+five windows as an unknown hopper.
+
+**A wide emitter that comes and goes**: 20 MHz in the middle of the band, 6 dB above a
+link at 20 dB, on air in transmissions of 0.2 to 2.2 ms.
+
+| On air | Windows of five the ExpressLRS rule fired in | Unknown-hopper firings |
+|---|---|---|
+| 10 % | 5 | 0 |
+| 20 % | 4 | 1 |
+| 30 % | 1 | 4 |
+| 40 % | 0 | 5 |
+| 60 % | 0 | the list fills; one window of five runs its length |
+
+Alone it fires nothing: it does not hop. Beside the link it does not hide the link, which
+is still found in every window as a hopper at 4 ms, but it takes the ExpressLRS rule away
+from one transmission in five upward. The cause is measured, not guessed: the rule asks
+that nine in ten of a group's bursts lie within 100 kHz of a channel of the plan, and a
+packet that overlaps a wide transmission is measured as one wide burst centred elsewhere.
+With every frequency counted as on the plan, the rule fires in all five windows at 30 %.
+A burst reaches the sorter and the rules as a time and a frequency, without its width, so
+nothing downstream can set such a burst aside. That is not changed here.
+
 **Limits.** Tested on synthetic spectra and synthetic samples only. A reception event lags
 a sudden change by a window or more. `finish` does not report the steady path's window in
 progress. A burst within the extractor's merge margin of a steady emitter, or under it, is
