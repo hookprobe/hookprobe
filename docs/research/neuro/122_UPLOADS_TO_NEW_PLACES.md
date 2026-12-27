@@ -4,8 +4,9 @@
 - **Status:** done, **PASS** on data already used for other questions (§9). No rule exists yet. §1 to §5 were written before any
   count and changed once, after a first development count and a review by the intel-data session (§7 says what and why).
 - **Order of the commits:** main holds this work as one commit (`1527c6c05`). The ten commits that show the plan before the counts, and
-  the numbers before the test, are on the branch `agent/neuro-small-thefts` (`0ef38033d` to `4872426cf`) and, as copies, in
-  `refs/pull/3064/head`. The commit ids in this document refer to that branch.
+  the numbers before the test, are kept on GitHub in `refs/pull/3064/head`, with the same changes and author times (compared one by
+  one). This document uses the original ids; the copies are: `0ef38033d` = `31b38ee6d` (first plan), `ab5d768dd` = `628d99fd6`
+  (plan and tool after the review), `9efbbf5d7` = `b967c9d84` (numbers for the test), `4872426cf` = `51b79c9cc` (last).
 - **Why:** gap 7 of doc 119. Rule 118 reports 50 MB in a minute or 100 MB in 15 minutes. In our lab it missed thefts of
   8 and 50 MB. A lower limit for every upload would report cameras and photo backups all day.
 - **Idea:** judge only uploads to a **new** destination. The kernel already remembers which destinations a device used
