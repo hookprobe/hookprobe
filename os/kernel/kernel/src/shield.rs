@@ -1386,14 +1386,16 @@ fn tmark_hit(fl: &TFlow, seq: u32, now: u64) -> bool {
     hit
 }
 
-/// The decision for one whole question read from a TCP stream. True = blocked for this device (logged
-/// `tcp53-refused`); otherwise logged with its verdict.
+/// The decision for one whole question read from a TCP stream. True = refused for this device (logged
+/// `tcp53-refused`, or with its own verdict when the name is a bypass signal); otherwise logged with its verdict.
 fn tcp_verdict(q: &Q, s: &Seg, now: u64) -> bool {
     // audit E7: the same tests over TCP. Both families: `packet6` counts no IPv6 TCP data segment.
     crate::dnswatch::query(s.client, &q.name[..q.nl], q.qtype);
     let v = decide_for_dev(&q.name[..q.nl], s.client, &s.mac);
     if v.answered() {
-        record(now, s.client, q.qtype, &q.name[..q.nl], Verdict::Tcp53Refused);
+        // A bypass-class name (DDR, canary, relay, DoH resolver) keeps its own verdict, as on UDP: it is a bypass
+        // signal in the totals, not a blocked site. Every other refused name is logged `tcp53-refused`.
+        record(now, s.client, q.qtype, &q.name[..q.nl], if v.bypass() { v } else { Verdict::Tcp53Refused });
         return true;
     }
     record(now, s.client, q.qtype, &q.name[..q.nl], v);
@@ -2618,6 +2620,15 @@ pub fn selftest() -> bool {
     two[..b0].copy_from_slice(&strm[..b0]);
     two[b0..2 * b0].copy_from_slice(&strm[..b0]);
     let tcp_pipe_ok = !feed(&two[..2 * b0], 41000, 300, t1) && open() == 0;
+    // a DoH resolver name asked over TCP is refused and keeps its own verdict: a bypass signal in the totals, as on
+    // UDP, not a blocked site (one whole segment: nothing is kept and no mark is needed)
+    let (d0, r0, m0) = (counter(Verdict::DohBlocked), counter(Verdict::Tcp53Refused), marks());
+    let mut qd = [0u8; 128];
+    let nd = test_query(b"dns.google", 1, false, [1, 1, 1, 1], &mut qd);
+    let mut one = [0u8; 80];
+    one[..2].copy_from_slice(&((nd - 42) as u16).to_be_bytes());
+    one[2..2 + nd - 42].copy_from_slice(&qd[42..nd]);
+    let tcp_pipe_ok = tcp_pipe_ok && feed(&one[..2 + nd - 42], 41030, 100, t1) && counter(Verdict::DohBlocked) == d0 + 1 && counter(Verdict::Tcp53Refused) == r0 && marks() == m0 && open() == 0;
     // cut right after the 2-byte length: the first segment waits, the second completes a blocked name and is
     // refused; the flow is marked, so the second segment sent again is refused too; a bare ACK passes; another
     // flow of the same device is not touched
