@@ -212,6 +212,35 @@ fn the_node_fires_what_the_unit_would_have_fired() {
 }
 
 #[test]
+fn every_span_and_every_firing_can_be_given_the_band_it_lies_in() {
+    let o = play(&Scene::usual());
+    let (mut spans, mut steady, mut periodic) = (0, 0, 0);
+    for event in &o.events {
+        let place = sensor_detect::place::place(event);
+        let (centre_hz, width_hz) = match event {
+            Event::Span(s) => (s.span.centre_hz, s.span.width_hz),
+            Event::Steady(s) => (s.detection.found.centre_hz, s.detection.found.width_hz),
+            Event::Periodic(p) => (p.detection.found.centre_hz, p.detection.found.width_hz),
+            _ => continue,
+        };
+        match event {
+            Event::Span(_) => spans += 1,
+            Event::Steady(_) => steady += 1,
+            _ => periodic += 1,
+        }
+        let place = place.expect("an event with a frequency");
+        assert_eq!((place.extent.centre_hz, place.extent.width_hz), (centre_hz, width_hz as u64));
+        // the made-up spectra start at 5.790 GHz: the one row of the table round them
+        let within = place.within.expect("a row holds it");
+        assert!(within.low_hz <= FIRST_HZ && FIRST_HZ + BINS as u64 * BIN_HZ as u64 <= within.high_hz, "{within}");
+        assert_eq!((place.holding, place.over_an_edge()), (1, false));
+    }
+    assert!(spans == 24 && steady >= 8 && periodic >= 8, "{spans} {steady} {periodic}");
+    // asking for places changed nothing: the same scene again gives the same events
+    assert_eq!(play(&Scene::usual()).events, o.events);
+}
+
+#[test]
 fn what_the_node_fires_is_a_detection_that_names_no_one_and_alerts_nothing() {
     let o = play(&Scene::usual());
     let mut seen = 0;
