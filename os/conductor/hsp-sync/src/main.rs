@@ -9,6 +9,8 @@
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
 //! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
+//! hsp-sync snapshot-files --number N                                   (what a snapshot holds against now; reads no file)
+//! hsp-sync verify --number N [--name FILE | --sample N]                (reads a snapshot's files back and checks them)
 //! hsp-sync check … [--accept-gone] [--accept-restored]
 //! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
 //! hsp-sync verify --node IP:7654 --key-file F --state DIR [--name FILE | --sample N]   (reads back and checks, writes nothing)
@@ -43,6 +45,9 @@
 //! file, or one deleted since, without rolling the whole volume back as `restore` does. The folder must be
 //! new or empty. Nothing on the node changes. To put an old file back, copy it into the folder you `push`.
 //! Any device that reads the namespace can do it; it needs the key the file was stored under.
+//! `snapshot-files` says which files a snapshot holds and which of them are older than the file now or
+//! deleted since, from the listings alone. `verify --number N` reads a snapshot's files back and checks
+//! every chunk, writing nothing: the check that a snapshot can bring the files back, before it is needed.
 //!
 //! `schedule` prints how often the node takes its own snapshot, how many it keeps and for how long each is
 //! locked. With the three numbers the owner sets it. The node refuses a lock shorter than the period and seven
@@ -344,6 +349,39 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("READ {name}: {} bytes from byte {from} of {}, object {}, generation {}; {} of {} chunks fetched. A part, not checked as a whole file", p.bytes.len(), p.len, p.object, p.generation, p.fetched, p.chunks);
             Ok(true)
         }
+        "snapshot-files" => {
+            let number = u8::try_from(number.ok_or("--number N is needed")?).map_err(|_| "--number is 0 to 63")?;
+            let f = hsp_sync::snapshot_files(&mut shell, &cfg, number)?;
+            let (mut older, mut deleted) = (0, 0);
+            for h in &f.files {
+                let since = match h.since {
+                    hsp_sync::Since::Same => "the same now",
+                    hsp_sync::Since::Changed => {
+                        older += 1;
+                        "OLDER than the file now"
+                    }
+                    hsp_sync::Since::Deleted => {
+                        deleted += 1;
+                        "DELETED since"
+                    }
+                };
+                println!("HELD {}: {} bytes, object {}, generation {}, {since}", h.name, h.bytes, h.object, h.generation);
+            }
+            for (object, reason) in &f.refused {
+                println!("REFUSED object {object}: {reason}");
+            }
+            println!("SNAPSHOT {number} holds {} files: {older} in an older version, {deleted} deleted since, {} the same now; {} files on the node now are not in it; {} not opened. `pull-snapshot --number {number} --to NEWDIR [--name FILE]` fetches them", f.files.len(), f.files.len() - older - deleted, f.newer, f.refused.len());
+            Ok(f.refused.is_empty())
+        }
+        "verify" if number.is_some() => {
+            let number = u8::try_from(number.ok_or("--number N is needed")?).map_err(|_| "--number is 0 to 63")?;
+            let v = hsp_sync::verify_snapshot(&mut shell, &cfg, number, name.as_deref(), sample.map(|n| (n, &mut entropy as &mut dyn EntropySource)))?;
+            for (object, reason) in &v.refused {
+                println!("REFUSED object {object}: {reason}");
+            }
+            println!("VERIFY snapshot {number}: {} whole of {} files{} ({} bytes), {} refused. Nothing was written, nothing was restored", v.files.len(), v.of, if sample.is_some() && name.is_none() { ", a sample: the others were not read" } else { "" }, v.bytes, v.refused.len());
+            Ok(v.refused.is_empty())
+        }
         "verify" => {
             let v = hsp_sync::verify(&mut shell, &cfg, name.as_deref(), sample.map(|n| (n, &mut entropy as &mut dyn EntropySource)))?;
             checked(&v.checked);
@@ -412,7 +450,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, pull-snapshot, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, pull-snapshot, snapshot-files, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
     }
 }
 
