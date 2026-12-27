@@ -8,6 +8,7 @@
 //! hsp-sync read  --node IP:7654 --key-file F --state DIR --name FILE --out FILE [--from BYTE] [--len BYTES]
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
+//! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
 //! hsp-sync check … [--accept-gone] [--accept-restored]
 //! hsp-sync pull  --node IP:7654 --key-file F --state DIR --to DIR
 //! hsp-sync verify --node IP:7654 --key-file F --state DIR [--name FILE | --sample N]   (reads back and checks, writes nothing)
@@ -37,6 +38,11 @@
 //! deleted or replaced, and its limit. `limit` sets the limit for the two together; the node refuses a write
 //! past it, and deleting frees room only once no snapshot holds what was deleted. A megabyte here is
 //! 1,048,576 bytes, 256 blocks.
+//!
+//! `pull-snapshot` fetches the files a snapshot holds into a folder of their own: yesterday's version of a
+//! file, or one deleted since, without rolling the whole volume back as `restore` does. The folder must be
+//! new or empty. Nothing on the node changes. To put an old file back, copy it into the folder you `push`.
+//! Any device that reads the namespace can do it; it needs the key the file was stored under.
 //!
 //! `schedule` prints how often the node takes its own snapshot, how many it keeps and for how long each is
 //! locked. With the three numbers the owner sets it. The node refuses a lock shorter than the period and seven
@@ -239,6 +245,18 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("PULL {} written ({} taken up again), {} already there, {} refused", p.files.len(), p.resumed, p.same, p.refused.len());
             Ok(p.refused.is_empty() && p.checked.open() == 0)
         }
+        "pull-snapshot" => {
+            let number = u8::try_from(number.ok_or("--number N is needed")?).map_err(|_| "--number is 0 to 63")?;
+            let p = hsp_sync::pull_snapshot(&mut shell, &cfg, number, &to.ok_or("--to DIR is needed (a new or empty folder)")?, name.as_deref())?;
+            for (name, object, generation, bytes) in &p.files {
+                println!("WROTE {name}: object {object}, generation {generation}, {bytes} bytes, as snapshot {number} holds it");
+            }
+            for (object, reason) in &p.refused {
+                println!("REFUSED object {object}: {reason}");
+            }
+            println!("PULL-SNAPSHOT {} written, {} refused. Nothing was restored: the volume is as it was", p.files.len(), p.refused.len());
+            Ok(p.refused.is_empty())
+        }
         "snapshot" | "drop-snapshot" | "restore" => {
             let number = u8::try_from(number.ok_or("--number N is needed")?).map_err(|_| "--number is 0 to 63")?;
             match command.as_str() {
@@ -394,7 +412,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("JOINED: this device holds the namespace key. The roster has {devices} devices");
             Ok(true)
         }
-        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
+        _ => Err(format!("unknown command {command}: init, request, enrol, admit, join, members, revoke, recover, new-recovery, repair, check, push, pull, pull-snapshot, read, verify, remove, snapshot, snapshots, drop-snapshot, restore, usage, limit or schedule")),
     }
 }
 

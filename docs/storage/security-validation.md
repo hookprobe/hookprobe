@@ -103,6 +103,11 @@ an independent review.
   - the kernel's storage service does not yet give the engine the memory for the numbers, and without it a
     volume is not counted and nothing is refused;
   - a limit bounds one namespace. The limits of all namespaces can add up to more than the volume.
+- **A snapshot's objects can be read by any device with the read right** (2026-12-27), not only brought back
+  by the owner's restore. So a file a member deleted stays readable to the other members of the namespace
+  for as long as a snapshot holds it: for 30 days under the default schedule. It was stored under a key they
+  hold, and a restore would have shown it to them too; a device revoked into a new key epoch has no session.
+  A snapshot is not signed: that an old file is from the snapshot's date rests on the node.
 - **The owner can change the node's snapshot schedule** (2026-12-27; `snapshot-schedule.md`, "As built").
   - A stolen device with the owner's right can weaken it to the floor: one snapshot a week, two kept, each
     locked 14 days. It cannot turn it off or shorten a lock that exists. Every other device's `check` says
