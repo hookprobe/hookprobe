@@ -43,3 +43,29 @@ The Shield query counter matched the queries sent (6 before isolation, 7 after: 
 Still NOT TESTED on metal: split or pipelined TCP/53 queries (rest of F-10), F-14 and DNS over QUIC (all fixed in #2961 after this window), AC-7, AC-8.
 
 Evidence: `live-20261226.tgz`, `rows2.py`, `listen2.py` (hashes in `evidence/README.md`).
+
+# Third window (2026-12-27)
+
+**Window:** 08:59–09:01Z, opened by the kernel session after a flash approved by the operator there. The four rows were approved by the operator on 2026-12-27.
+**Image:** main at `14a69326c` (contains #2961 and #2973) plus one bench diagnostics commit and the features `soctemp,mboxdiag,thermlog,wifi-diag,graphsrv,quictap,svcdeps`. Kernel session: image file sha256 `85a2665da91a5ede87130b86728a311f0c74599bb8ccf9936311b68808d941aa`. A bench image, not the shipping payload.
+**Bench state:** no Shield list (`list=0`, `allow=0`), `encrypted_dns=block` (the default), Pi 4 on the default Shield profile, no pause. The refused name is `dns.google`, one of Shield's built-in DNS-over-HTTPS names. Two temporary host routes on the Pi, removed afterwards.
+**Counters** were read by the kernel session on the CM5 console after each row, all from a zero baseline.
+
+| Row | Finding | What was done | Result | Origin |
+|---|---|---|---|---|
+| V6 | F-14 | UDP/53 over IPv6 to the test host, where nothing listens: an ordinary name, then the refused name | **PASS**: the ordinary name was forwarded ("connection refused" from the host); the refused name was answered NXDOMAIN by the AP. `v6_answered` 1, bypass signal `doh` 1 | metal |
+| DOQ | F-14 | One packet to UDP/853 on IPv4 and on IPv6; UDP/854 as control | **PASS**: controls reached the host; 853 refused with an ICMP error on both. `doq_refused` 2, `v6_refused` 1 | metal |
+| TCP | F-10 | TCP/53 to the AP: an ordinary name split in two; the refused name split mid-message, split after the length prefix, and pipelined behind an ordinary query | **PASS**: the ordinary name was answered; the refused name was reset all three times. `tcp_joined` 3, `tcp` refusals 3, `tcp_unchecked` 0 | metal |
+| DOH | H-10, #2973 | TLS ClientHello to the test host: ordinary names whole (179 B) and split (1,200 + 444 B); the refused name whole and split | **PASS**: both ordinary hellos arrived with their names. Refused name: nothing of the whole hello arrived; of the split one only the first 1,200 B, without the name. `doh_tls_refused` 9 for two connections, because each retransmission counts | metal |
+
+This is also the first metal proof that a split ClientHello is refused by name (open since the second window). It used the built-in DNS-over-HTTPS names; a refusal by rule 126 from the Shield list stays QEMU only.
+
+**Observations, not findings:**
+
+- The same refused name counts as bypass signal `doh` over UDP, but as `blocked`/`tcp` over TCP. What is refused is right; the statistics differ by path.
+- Two DNS-over-QUIC refusals gave one `dot` bypass signal. Cause not checked; probably the per-device log bound.
+- A refused hello is fingerprinted and listed in `/api/tls` on every retransmission (count 9).
+
+Still NOT TESTED on metal: the reset of a TCP DNS reply with a blocked CNAME and the CNAME check on IPv6 replies (both need a list and a zone we control), TCP/53 and TCP/853 over IPv6, names from a Shield list, a real phone or browser, AC-7, AC-8.
+
+Evidence: `live-20261227.tgz`, `rows3.py`, `rows2b.py`, `listen3.py`, `win3.sh` (hashes in `evidence/README.md`).
