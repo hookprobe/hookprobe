@@ -85,7 +85,7 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "status": "Merged 2026-12-25; QEMU-verified, PASS on metal",
       "metal_verification": "AC-1 2026-12-25: PASS on metal (isolated device's IPv4 and IPv6 both refused; baseline 204)"
     },
     {
@@ -113,7 +113,7 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
       "fix_pr": "#2874 (merged as 4f02787db)",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "status": "Merged 2026-12-25; QEMU-verified, PASS on metal",
       "metal_verification": "PASS 2026-12-26 on c4d2d1db9 bench image (AC-2 rerun: device-policy counter 0 -> 3, AP DNS still answers)"
     },
     {
@@ -169,7 +169,7 @@
       "regression_test": "mcauth unit test: global budget exhausted by other sources, owner token still accepted; wrong tokens still throttled.",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Operator chose the fix 2026-12-27: verify the key before applying the global limit; see design-proposals.md. Waiting for the operator's go in the kernel session",
+      "status": "Fix approved by the operator 2026-12-27, written and reviewed (key checked before the global limit, 256 source slots); QEMU gate and merge pending",
       "impact_note": "Mission Control traffic from Wi-Fi passes client4's lease binding (source IP must be the sending MAC's lease), so the 60 failures need about 12 leased sources (about 12 associated stations or MACs). One Pi 4 radio cannot reproduce it live; the host test stands.",
       "metal_verification": "AC-8: NOT TESTED by design (single association, lease binding)"
     },
@@ -197,7 +197,7 @@
       "regression_test": "Pure-function test of the decision over crash-record histories (as self_heal_allowed_after).",
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Policy proposed in design-proposals.md (backoff after three quick crashes); waiting for the operator"
+      "status": "Operator agreed the rule 2026-12-27: three quick restarts, then waits of 1, 5 and at most 15 minutes; see design-proposals.md. Approved in the kernel session; no code yet"
     },
     {
       "id": "HQ-RPI4-F08",
@@ -253,7 +253,7 @@
       "regression_test": "tlshello unit test: a 63-char label + blocked suffix gives Blocked; the KAT still passes.",
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Merged 2026-12-25; QEMU-verified, not yet metal-verified",
+      "status": "Merged 2026-12-25; QEMU-verified; on metal only the kept end of a long name was checked, not a block decision",
       "fix_pr": "#2904 (merged as 2d1d6fe57)",
       "metal_verification": "AC-4 2026-12-25: PASS on metal for 'end kept' (75-char name recorded as example.org); no cut mark in /api/tls; block decision not testable (no list)"
     },
@@ -282,7 +282,8 @@
       "priority": "P2",
       "reported_to_kernel_session": "2026-12-24",
       "status": "Fixed on main, QEMU (kernel session's gate): UDP fragments and TCP/53 via the AP in #2955 (2f30f8826), fragment drop PASS on metal 2026-12-26; split and pipelined TCP/53 queries in #2961 (a10c567d6), PASS on metal 2026-12-27. Residuals are listed in the F-10 comment in shield.rs and counted (tcp_unchecked): segments out of order, more than 16 questions in a segment, idle or evicted parts. Whether to refuse those is with the operator. Refusing TCP/53 to other hosts stays deferred",
-      "metal_verification": "PASS: UDP fragment half 2026-12-26 (frag_query 0 -> 1); split and pipelined TCP/53 2026-12-27 (tcp_joined 3, three resets). Bench images"
+      "metal_verification": "PASS: UDP fragment half 2026-12-26 (frag_query 0 -> 1); split and pipelined TCP/53 2026-12-27 (tcp_joined 3, three resets). Bench images",
+      "fix_pr": "#2955 (merged as 2f30f8826), #2961 (merged as a10c567d6)"
     },
     {
       "id": "HQ-RPI4-F11",
@@ -332,7 +333,7 @@
       "regression_test": "A P-row: forged-sender ARP to the AP's address does not change the node's neighbour entry; a genuine one does.",
       "status": "Merged; QEMU-verified, not metal-tested",
       "metal_verification": "AC-7: NOT TESTED (needs a second station); fix #2910 is in the tested image",
-      "fix_pr": "#2910 (merged; in main at 5a19b63ab)"
+      "fix_pr": "#2910 (merged as 69d620a42)"
     },
     {
       "id": "HQ-RPI4-F13",
@@ -379,7 +380,8 @@
       "priority": "P1",
       "reported_to_kernel_session": "2026-12-26 (raised by both sessions)",
       "status": "Fixed in #2961 (merged as a10c567d6), QEMU (kernel session's gate); UDP/53 and DNS over QUIC PASS on metal 2026-12-27. Operator's decision confirmed in the kernel session 2026-12-26. A ShieldPause targets an IPv4 address, so an IPv6-only device cannot be paused",
-      "metal_verification": "PASS 2026-12-27 for UDP/53 over IPv6 (v6_answered 1) and DNS over QUIC on both families (doq_refused 2). Bench image. TCP/53 and TCP/853 over IPv6 and the CNAME check on IPv6 replies not tested on metal"
+      "metal_verification": "PASS 2026-12-27 for UDP/53 over IPv6 (v6_answered 1) and DNS over QUIC on both families (doq_refused 2). Bench image. TCP/53 and TCP/853 over IPv6 and the CNAME check on IPv6 replies not tested on metal",
+      "fix_pr": "#2961 (merged as a10c567d6)"
     }
   ],
   "open_hypotheses_reported": [
@@ -393,7 +395,8 @@
       ],
       "question": "Can a compromised EL0 excursion server (e.g. el0-tlshost) corrupt the kernel's tid-0 scheduler state through p12_task_exit?",
       "validation": "QEMU: an EL0 fixture issues SYS_TASK_EXIT inside a bounded excursion; check scheduler state and the next excursion.",
-      "reported_to_kernel_session": "2026-12-24"
+      "reported_to_kernel_session": "2026-12-24",
+      "status": "Closed by #2902 (merged as d3a767d89): exit, wait, call and receive from inside an excursion are refused and counted; QEMU"
     },
     {
       "id": "HQ-RPI4-H10",
@@ -419,26 +422,17 @@
       "confidence": "Hypothesis from source; QEMU row needed",
       "suggested_fix": "While an excursion is active (EXC_WD_ACTIVE), allow only SYS_EXIT_USER and the excursion ABI; refuse the rest with an error and count them.",
       "fix_pr": "#2902 (merged as d3a767d89)",
-      "status": "Refusal plus QEMU row merged 2026-12-25"
+      "status": "Closed by #2902 (merged as d3a767d89): exit, wait, call and receive from inside an excursion are refused and counted; QEMU"
     }
   ],
-  "pending_hypotheses": [
-    "H2 boot trust root is the dev key pair; release gate is an env var and mkimage-hboot.sh bypasses it",
-    "H3 anti-rollback ineffective between releases (SVN 1 everywhere) — folded into F02 evidence; separate finding pending",
-    "H5 software attestation key public on blank-OTP units",
-    "H7 cntpct-derived DHCP xid on WAN/mgmt; unauthenticated SNTP",
-    "H8 plaintext :80 login when TLS is unavailable",
-    "H9 config anchor record unauthenticated; floor reset on double corruption",
-    "H11 replayed Noise msg1 evicts sessions",
-    "H12 PSKs compiled into images; zero pseudonym key on blank-OTP units"
-  ],
+  "pending_hypotheses": [],
   "design_notes": [
     {
       "id": "HQ-RPI4-D01",
       "title": "MAC-keyed quarantine is evadable by changing MAC",
       "detail": "devpolicy is keyed on MAC and unlisted MACs get the full policy (os/kernel/kernel/src/devpolicy.rs:10), so a quarantined device that changes its MAC (wired, or Wi-Fi with the network key) gets a fresh lease with full access. Possible control: an owner option that starts new devices as lan_only or quarantine until approved (allowlist mode).",
       "reported_to_kernel_session": "2026-12-24",
-      "status": "Operator chose an opt-in setting 2026-12-27; see design-proposals.md. Waiting for the operator's go in the kernel session"
+      "status": "Operator chose an opt-in setting 2026-12-27; see design-proposals.md. Approved in the kernel session; no code yet"
     }
   ],
   "informational": [
@@ -485,7 +479,18 @@
     {
       "id": "HQ-RPI4-O01",
       "title": "No DNS over TCP to the AP resolver",
-      "detail": "Live 2026-12-25: TCP/53 to the AP times out for a non-isolated client (53/tcp filtered), so truncated answers cannot fall back to TCP. Functional, not a security finding."
+      "detail": "Live 2026-12-25: TCP/53 to the AP times out for a non-isolated client (53/tcp filtered), so truncated answers cannot fall back to TCP. Functional, not a security finding.",
+      "status": "Closed: #2955 forwards TCP/53 to the AP; PASS on metal 2026-12-26"
     }
+  ],
+  "closed_hypotheses": [
+    "H2 -> I-01",
+    "H3 -> evidence for F-02",
+    "H5 -> F-13",
+    "H7 -> I-04",
+    "H8 -> I-02",
+    "H9 -> I-05",
+    "H11 -> I-06",
+    "H12 -> I-03"
   ]
 }
