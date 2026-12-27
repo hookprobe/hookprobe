@@ -151,8 +151,10 @@ hashes and packet counts equal. The hash of the outputs went to intel-data befor
 | 118, bulk upload | 0 alerts in 1,497.03 full days | 0 in 19.94 | 0 in 9.01 | **U1 PASS** |
 | 117, lateral movement | 0, **not tested** | 0 in 19.94, pass | 0, **not tested** | **U2 not settled** |
 
-- **With no day left out** the phones have 0 alerts too, in about 14 full days. An owner would have got no event.
-- **117 in homes and phones:** not one connection attempt to another inside device on the six ports, so by §4 the 0 says nothing.
+- **With no day left out** the phones have 0 alerts too, in 14.01 full days. An owner would have got no event.
+- **117 in homes and phones:** the counted devices opened no connection to another inside device on the six ports, so by §4 the 0
+  says nothing. Other addresses did, and the counter saw them: 60 attempts towards the phones in six files, 37 in three home files, never
+  more than one neighbour in a window. They cannot be judged, since a file shows only part of what those senders did.
   In the office there were 5,315 attempts, on 44 of 58 device-days, and never more than 2 neighbours in a window
   (the rule alerts above 5).
 - **The prediction for 118 was wrong.** §4 expected it to fail, with about 75% certainty.
@@ -178,8 +180,8 @@ hashes and packet counts equal. The hash of the outputs went to intel-data befor
   capture point. The iPhone's 69% is after their removal; without it, that day could have come near the limit or over it. The
   kernel sees a packet once.
 - **IPv6 uploads are untested, not shown harmless.** Rule 118 does not measure IPv6 at all, and no set holds an IPv6 upload or an
-  IPv6 attempt on the six ports. **The phone files hold no IPv6 packet of any kind** (intel-data, with tcpdump). A phone on Wi-Fi
-  normally sends some, so they were probably recorded for the phone's IPv4 address only (an inference). An upload over
+  IPv6 attempt on the six ports. **The phone files hold no IPv6 packet of any kind**, and every packet in them carries the phone's own IPv4
+  address (intel-data, with tcpdump): the files were cut to that address, so IPv6 was left out, not shown absent. An upload over
   IPv6 could have happened unseen, which also limits the PASS on phones. In the homes and the office the zero comes from Neuro's counter alone.
 - **The home devices are an older generation.** The Canary camera's peak is 0.57 Mbit/s; the rule alerts above 0.89. Nothing is shown for
   today's cameras with higher rates. That a phone made a photo backup is not shown either.
@@ -189,13 +191,13 @@ hashes and packet counts equal. The hash of the outputs went to intel-data befor
   cannot change a verdict: the closest home reading is 35.6 MB below the limit.
 
 **Recount.** intel-data counted the 14 phone captures with its own counter, finished before it saw a score: alerts, events, day tables and
-totals equal in all 14. It then scored the output files of all three sets with a scorer written from §4: the same alerts and verdicts.
+totals equal in all 14. tcpdump, which shares no code with either counter, confirms the IPv6 zero and the attempts on the six ports there. It then scored the output files of all three sets with a scorer written from §4: the same alerts and verdicts.
 For homes and office the captures themselves were read by Neuro's counter only; there the two counters were compared on made-up
 captures.
 - **One difference, a fault in `score.py`:** it printed 9.04 full days for the phones. Most daily phone files run a few minutes past
   midnight into the next file's day; five ten-minute slots were counted twice. 9.01, with days joined, is given above. The phone row
   of the U3 table counts 16 file-days, which are 11 days. The 14.06 days it printed with no
-  day left out have the same fault (about 14.01). No verdict changes, and the script was not changed after the score.
+  day left out have the same fault (14.01 joined). No verdict changes, and the script was not changed after the score.
 
 **What follows.** Rule 118 stays as it is, now with a measured figure beside it. The IPv6 gap goes to HomePods as a finding. Rule 117
 needs a home where devices do use these ports among themselves, such as computers with file sharing: the field study (M6). Homes,
