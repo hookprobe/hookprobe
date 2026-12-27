@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""Brand gate: does the repository follow tokens.json and brand/rules.json? Rules are listed in brand/05-governance.md.
+
+    tools/brand/lint.py                   check everything; exit 1 on any finding
+    tools/brand/lint.py --text FILE...    check only the wording of the given files (any page, deck export or draft)
+    tools/brand/lint.py --update-baseline record a LOWER count of hard-coded colours (it refuses to raise it)
+
+Standard library only, no network.
+"""
+import argparse
+import glob
+import hashlib
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import build  # noqa: E402
+import colorlab  # noqa: E402
+import tokens as tk  # noqa: E402
+
+PUBLIC = ("README.md", "DESIGN.md", "brand/*.md", "docs/getting-started/**/*.md")
+UI = "os/mission-control/src"
+BASELINE = "tools/brand/baseline.json"
+RAW_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])|\b(?:rgb|hsl)a?\(\s*\d")
+COMMENT = re.compile(r"/\*.*?\*/|<!--.*?-->|(?<![:\"'])//[^\n]*", re.S)
+LOGO_REF = re.compile(r"[\w./-]*hookprobe-(?:logo|emblem|app-tile)[\w-]*\.(?:svg|png)")
+# Text that names a thing instead of using it: generated tables, code, links, quotations, front matter.
+SKIP = [re.compile(p, re.S | re.M) for p in (
+    r"\A---\n.*?\n---\n", r"<!-- BEGIN GENERATED:([a-z0-9-]+) -->.*?<!-- END GENERATED:\1 -->", r"^```.*?^```", r"<!--.*?-->",
+    r"`[^`\n]*`", r"\]\([^)\n]*\)", r"https?://\S+", r"\"[^\"\n]{1,200}\"", r"“[^”]{1,200}”")]
+
+
+def read(root, rel):
+    with open(os.path.join(root, rel), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def blank(text: str, pattern) -> str:
+    """Remove matches but keep every newline, so line numbers stay true."""
+    return pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def check_contrast(t) -> list:
+    out = []
+    for rule in t.ext["contrast"]:
+        for theme in tk.THEMES:
+            for fg in rule["foreground"]:
+                for bg in rule["background"]:
+                    c = colorlab.contrast(t.opaque(theme, fg), t.opaque(theme, bg))
+                    if c < rule["min"]:
+                        out.append(f"C1 {theme}: {fg} on {bg} is {c:.2f}:1, needs {rule['min']}:1 ({rule['why']})")
+    return out
+
+
+def check_separation(t) -> list:
+    out = []
+    for rule in t.ext["separation"]:
+        for theme in tk.THEMES:
+            for a, b, normal, cvd in build._separation(t, rule["tokens"], theme, rule["pairs"]):
+                if normal < rule["minNormal"] or cvd < rule["minCvd"]:
+                    out.append(f"C2 {theme}: {a} and {b} are too close ({normal:.1f} normal, {cvd:.1f} colour-blind; "
+                               f"need {rule['minNormal']} and {rule['minCvd']})")
+    return out
+
+
+def check_recipes(t) -> list:
+    out = []
+    for name, props in t.ext["components"].items():
+        for key, value in props.items():
+            if key.startswith("$"):
+                continue
+            m = tk.ALIAS.match(value) if isinstance(value, str) else None
+            if not m:
+                if isinstance(value, str) and RAW_COLOUR.search(value):
+                    out.append(f"R1 component {name}.{key}: raw colour {value}")
+                continue
+            path = m.group(1)
+            parts = path.split(".")
+            if parts[0] in tk.THEMED_ROOTS and parts[1] not in tk.THEMES + ("palette", "signal"):
+                wanted = [t.themed(th, ".".join(parts[1:])) for th in tk.THEMES] if parts[0] == "color" else \
+                    [".".join([parts[0], th] + parts[1:]) for th in tk.THEMES]
+            else:
+                wanted = [path]
+            out += [f"R1 component {name}.{key}: {w} does not exist" for w in wanted if w not in t.index]
+    return out
+
+
+def check_text(text: str, rules: dict, where: str) -> list:
+    for pattern in SKIP:
+        text = blank(text, pattern)
+    out = []
+
+    def hits(pattern, flags=0):
+        for m in re.finditer(pattern, text, flags):
+            yield text.count("\n", 0, m.start()) + 1, m.group(0)
+    for term in rules["terms"]:
+        for p in term["patterns"]:
+            out += [f"V1 {where}:{n}: '{w}' should be '{term['canonical']}'" for n, w in hits(p)]
+    for group in rules["banned"]:
+        for p in group["patterns"]:
+            out += [f"V2 {where}:{n}: '{w}'. {group['why']}. Write instead: {group['instead']}" for n, w in hits(p, re.I)]
+    return out
+
+
+def public_files(root) -> list:
+    found = set()
+    for g in PUBLIC:
+        found.update(os.path.relpath(p, root) for p in glob.glob(os.path.join(root, g), recursive=True))
+    return sorted(found)
+
+
+def check_logos(root) -> list:
+    assets = json.loads(read(root, "brand/assets.json"))["assets"]
+    out, approved = [], {a["path"] for a in assets}
+    for a in assets:
+        path = os.path.join(root, a["path"])
+        if not os.path.isfile(path):
+            out.append(f"L1 {a['path']}: listed as an approved asset but missing")
+            continue
+        with open(path, "rb") as fh:
+            if hashlib.sha256(fh.read()).hexdigest() != a["sha256"]:
+                out.append(f"L1 {a['path']}: checksum does not match brand/assets.json")
+    for rel in public_files(root):
+        text = re.sub(r"`[^`\n]*`", " ", read(root, rel))
+        for m in LOGO_REF.finditer(text):
+            target = os.path.normpath(os.path.join(os.path.dirname(rel), m.group(0)))
+            if target not in approved:
+                out.append(f"L1 {rel}: uses {m.group(0)}, which is not in brand/assets.json")
+    return out
+
+
+def raw_colours(root) -> dict:
+    counts = {}
+    for dirpath, dirs, files in os.walk(os.path.join(root, UI)):
+        dirs.sort()
+        for f in sorted(files):
+            if f.endswith((".css", ".tsx", ".ts", ".astro")):
+                rel = os.path.relpath(os.path.join(dirpath, f), root)
+                n = len(RAW_COLOUR.findall(COMMENT.sub(" ", read(root, rel))))
+                if n:
+                    counts[rel] = n
+    return counts
+
+
+def check_debt(root, counts=None) -> list:
+    """Per file, so that a clean-up in one file cannot pay for new debt in another."""
+    counts = raw_colours(root) if counts is None else counts
+    base = json.loads(read(root, BASELINE))["rawColours"]
+    return [f"D1 {f}: {n} hard-coded colours, {base.get(f, 0)} allowed. Use var(--hp-...) from the tokens"
+            for f, n in sorted(counts.items()) if n > base.get(f, 0)]
+
+
+def update_baseline(root) -> int:
+    path, now = os.path.join(root, BASELINE), raw_colours(root)
+    if os.path.isfile(path):
+        worse = check_debt(root, now)
+        if worse:
+            print("\n".join(worse) + "\nbaseline not changed: a count may only fall")
+            return 1
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({"$comment": "Hard-coded colours left in Mission Control. Lower with tools/brand/lint.py --update-baseline; never raise.",
+                   "rawColours": now}, fh, indent=2)
+        fh.write("\n")
+    print(f"baseline: {sum(now.values())} hard-coded colours in {len(now)} files")
+    return 0
+
+
+def check(root) -> list:
+    t, rules = tk.Tokens(tk.load(root)), json.loads(read(root, "brand/rules.json"))
+    errs = tk.validate(t)
+    if errs:
+        return errs         # nothing else can be trusted while the tokens do not resolve
+    errs = [f"G1 {rel}: out of date. Run tools/brand/build.py and commit the result" for rel in build.stale(root)]
+    errs += check_contrast(t) + check_separation(t) + check_recipes(t)
+    for rel in public_files(root):
+        errs += check_text(read(root, rel), rules, rel)
+    return errs + check_logos(root) + check_debt(root)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--root", default=None, help="repository root (default: found from this file)")
+    ap.add_argument("--text", nargs="+", metavar="FILE", help="check only the wording of these files")
+    ap.add_argument("--update-baseline", action="store_true", help="record a lower count of hard-coded colours")
+    a = ap.parse_args(argv)
+    root = os.path.abspath(a.root) if a.root else tk.repo_root()
+    if a.update_baseline:
+        return update_baseline(root)
+    if a.text:
+        rules, errs = json.loads(read(root, "brand/rules.json")), []
+        for f in a.text:
+            with open(f, encoding="utf-8") as fh:
+                errs += check_text(fh.read(), rules, f)
+    else:
+        errs = check(root)
+    for e in errs:
+        print(e)
+    print(f"brand lint: {'FAIL' if errs else 'ok'} ({len(errs)} finding(s))")
+    return 1 if errs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

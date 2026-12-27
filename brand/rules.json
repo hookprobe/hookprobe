@@ -1,0 +1,537 @@
+{
+  "$comment": "SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. Hand-maintained. tools/brand/build.py renders it into brand/*.md; tools/brand/lint.py enforces the patterns.",
+  "terms": [
+    {
+      "canonical": "HookProbe",
+      "is": "The brand, and the short name of the company's work",
+      "never": [
+        "Hookprobe",
+        "HOOKPROBE",
+        "Hook Probe",
+        "HP in public text"
+      ],
+      "patterns": [
+        "\\bHookprobe\\b",
+        "\\bHOOKPROBE\\b",
+        "\\bHook Probe\\b"
+      ]
+    },
+    {
+      "canonical": "HookProbe OS",
+      "is": "The software, on every platform",
+      "never": [
+        "HookprobeOS",
+        "HookProbeOS",
+        "Guardian OS",
+        "Fortress OS"
+      ],
+      "patterns": [
+        "\\b[Hh]ook[Pp]robeOS\\b",
+        "\\b(?:Guardian|Fortress) OS\\b"
+      ]
+    },
+    {
+      "canonical": "Mission Control",
+      "is": "The web interface the device serves",
+      "never": [
+        "the dashboard (as a name)",
+        "MissionControl",
+        "the portal"
+      ],
+      "patterns": [
+        "\\bMissionControl\\b(?!\\.md)"
+      ]
+    },
+    {
+      "canonical": "AEGIS",
+      "is": "Turns approved intent into system state; an optional AI planner helps, and never enforces",
+      "never": [
+        "Aegis",
+        "the AEGIS AI"
+      ],
+      "patterns": [
+        "\\bAegis\\b"
+      ]
+    },
+    {
+      "canonical": "NAPSE",
+      "is": "Network threat detection",
+      "never": [
+        "Napse"
+      ],
+      "patterns": [
+        "\\bNapse\\b"
+      ]
+    },
+    {
+      "canonical": "HYDRA",
+      "is": "Threat intelligence and enrichment",
+      "never": [
+        "Hydra"
+      ],
+      "patterns": [
+        "\\bHydra\\b"
+      ]
+    },
+    {
+      "canonical": "QSecBit",
+      "is": "The security score",
+      "never": [
+        "Qsecbit",
+        "QSECBIT"
+      ],
+      "patterns": [
+        "\\bQsecbit\\b",
+        "\\bQSECBIT\\b"
+      ]
+    },
+    {
+      "canonical": "Senzorium",
+      "is": "Observation and telemetry",
+      "never": [
+        "Sensorium",
+        "SENZORIUM"
+      ],
+      "patterns": [
+        "\\bSensorium\\b",
+        "\\bSENZORIUM\\b"
+      ]
+    },
+    {
+      "canonical": "heqk",
+      "is": "The kernel. Lower case, also at the start of a sentence",
+      "never": [
+        "HEQK",
+        "Heqk"
+      ],
+      "patterns": [
+        "\\bHEQK\\b",
+        "\\bHeqk\\b"
+      ]
+    },
+    {
+      "canonical": "source-available",
+      "is": "How the software is licensed (HookProbe Home and Research License)",
+      "never": [
+        "open source",
+        "open-source",
+        "free software"
+      ],
+      "patterns": []
+    }
+  ],
+  "banned": [
+    {
+      "id": "hype",
+      "examples": [
+        "revolutionary",
+        "next-generation",
+        "cutting-edge",
+        "game-changing",
+        "world-class"
+      ],
+      "patterns": [
+        "\\brevolutionary\\b",
+        "\\bnext[- ]gen(?:eration)?\\b",
+        "\\bcutting[- ]edge\\b",
+        "\\bgame[- ]chang(?:ing|er)\\b",
+        "\\bworld[- ]class\\b",
+        "\\bbest[- ]in[- ]class\\b"
+      ],
+      "why": "They say nothing a buyer can check",
+      "instead": "The specific thing it does, and where it was tested"
+    },
+    {
+      "id": "absolute",
+      "examples": [
+        "unhackable",
+        "100% secure",
+        "military-grade",
+        "bulletproof",
+        "guaranteed protection"
+      ],
+      "patterns": [
+        "\\bunhackable\\b",
+        "\\b100 ?% (?:secure|protect(?:ed|ion))",
+        "\\bmilitary[- ]grade\\b",
+        "\\bbulletproof\\b",
+        "\\bguaranteed protection\\b"
+      ],
+      "why": "No security product can promise this",
+      "instead": "What it detects or blocks, and the known limits"
+    },
+    {
+      "id": "fear",
+      "examples": [
+        "hackers are coming for you",
+        "before it's too late",
+        "cyber war"
+      ],
+      "patterns": [
+        "\\bbefore it['’]s too late\\b",
+        "\\bhackers are coming\\b",
+        "\\bcyber ?war\\b"
+      ],
+      "why": "Fear sells once and costs trust",
+      "instead": "What happened, what it means, what to do"
+    },
+    {
+      "id": "filler",
+      "examples": [
+        "seamless",
+        "leverage",
+        "unlock the power of",
+        "effortless",
+        "AI-powered"
+      ],
+      "patterns": [
+        "\\bseamless(?:ly)?\\b",
+        "\\bleverag(?:e|es|ing)\\b",
+        "\\bunlock the power\\b",
+        "\\beffortless(?:ly)?\\b",
+        "\\bAI[- ]powered\\b"
+      ],
+      "why": "It takes up space and hides the mechanism",
+      "instead": "\"Use\"; or name what the model does and what it does not"
+    },
+    {
+      "id": "licence",
+      "examples": [
+        "open source (about HookProbe OS)"
+      ],
+      "patterns": [
+        "\\bHookProbe(?: OS)? is (?:an? )?(?:free and )?open[- ]source\\b"
+      ],
+      "why": "The licence is source-available, and saying otherwise is untrue",
+      "instead": "Source-available: free for home users and non-commercial university research"
+    }
+  ],
+  "taglines": [
+    {
+      "role": "Primary",
+      "text": "One node's detection. Everyone's protection.",
+      "use": "Brand line: site hero, event stand, closing slide. It states the vision, so never put it beside a claim that global sharing is live today"
+    },
+    {
+      "role": "Positioning",
+      "text": "One security operating system. One shared evidence model. Many workspaces.",
+      "use": "Under the logo, README, first slide"
+    },
+    {
+      "role": "Product",
+      "text": "Your network, watched from inside your own walls.",
+      "use": "Home and small-office pages. Speaks to local-first"
+    },
+    {
+      "role": "Operator",
+      "text": "See it. Understand it. Decide.",
+      "use": "Mission Control pages and demos"
+    }
+  ],
+  "descriptions": [
+    {
+      "name": "One line",
+      "length": "15 words",
+      "text": "HookProbe OS is a local-first security operating system that watches, explains and protects your network."
+    },
+    {
+      "name": "Elevator pitch",
+      "length": "about 60 words",
+      "text": "HookProbe OS is a security operating system that runs on a device you own. It observes your network, detects suspicious activity and shows the evidence behind every finding in one place, Mission Control. It works without an account or a cloud connection. AI can explain and suggest; the decision stays with you, and fixed rules enforce it."
+    },
+    {
+      "name": "Full description",
+      "length": "about 130 words",
+      "text": "Good security is often priced for large companies and hard to see into. HookProbe OS is built for everyone else. It is one operating system, with its own kernel, that runs on a device in your home or office.\n\nIt links each detection to the flows, devices and events behind it, so you can go from \"something happened\" to \"this is why it matters\" without switching tools. By default it observes; blocking is a separate decision, made by policy, that protects legitimate traffic. Configuration is signed with your own key, and a change that breaks your connection undoes itself.\n\nStart with one device and no account. Add a control plane when you have several to run.\n\nHookProbe OS is a pre-release. The current state of each feature is published in the repository."
+    },
+    {
+      "name": "One page",
+      "length": "about 300 words",
+      "text": "Security tools tend to come in two kinds. Some are simple and show you almost nothing. Others show everything, cost a great deal and need a team to run them. Homes and small offices face the same attacks as large companies, and neither kind is made for them.\n\nHookProbe OS is a security operating system that runs on a device you own. It has its own kernel, heqk, written for this one purpose. It watches the network, detects suspicious activity and keeps the evidence, on the device, with no account and no cloud.\n\nMission Control is where you see it. The device serves it to your browser. Each finding opens to the flows, devices and events behind it, with the reason and the confidence. Observe, Detect, Investigate and Protect are views of the same facts, so nothing has to be copied between tools.\n\nControl stays with you. The system observes by default, and blocking is a separate decision made by policy. AI can explain a finding or draft a plan, and it is optional. It never enforces anything. You sign configuration with your own key, and a change that cuts off the internet undoes itself.\n\nHardware only unlocks capabilities. The same system is meant to run on every supported board, and Mission Control shows what your device can do. Start with one. Add a control plane, ours or your own, when you run several.\n\nThe long-term aim is in our brand line: one node's detection, everyone's protection. Sharing validated threat knowledge between devices will be a choice, and it is a goal, not a feature you can switch on today.\n\nHookProbe OS is a pre-release. It is source-available: free for home users protecting their own household and for non-commercial university research, with a commercial licence for everyone else. What works, where it was tested and what is missing are all published in the repository."
+    }
+  ],
+  "personas": [
+    {
+      "name": "The home protector",
+      "who": "Looks after a household network; not a security professional",
+      "pain": "Cannot tell a real alert from noise, and does not want data sent away",
+      "value": "It runs at home and tells you in plain words what happened",
+      "proof": "The device works with no account; one finding opened to its evidence"
+    },
+    {
+      "name": "The small-office owner",
+      "who": "Runs a business of 5 to 50 people, with no security team",
+      "pain": "Security tools assume staff and a budget they do not have",
+      "value": "One box and one screen, with a clear next step",
+      "proof": "First-boot setup, then a change that reverts itself"
+    },
+    {
+      "name": "The security operator",
+      "who": "Works alerts all day",
+      "pain": "Many consoles, and findings with no evidence",
+      "value": "Each finding carries its evidence, confidence and related events",
+      "proof": "Detection to flow to device, in Mission Control"
+    },
+    {
+      "name": "The service provider",
+      "who": "Runs security for many customers",
+      "pain": "Per-customer tools and unclear separation of data",
+      "value": "One system per site, coordinated when you choose",
+      "proof": "Hosted demo, always labelled as simulated data"
+    },
+    {
+      "name": "The kernel engineer",
+      "who": "Reads the code before the website",
+      "pain": "Security claims with no way to check them",
+      "value": "The source, the tests and the known gaps are public",
+      "proof": "Readiness score, gap register, QEMU validation"
+    }
+  ],
+  "pillars": [
+    {
+      "name": "Local first",
+      "claim": "It protects on the device, with no account and no cloud",
+      "proof": "Standalone is the default mode; Mission Control is served by the device",
+      "never": "That nothing ever leaves the device when a cloud link has been added"
+    },
+    {
+      "name": "Evidence, not alarms",
+      "claim": "Every finding shows why it exists",
+      "proof": "The evidence graph; why, confidence, evidence, model and related events on each explanation",
+      "never": "Zero false positives"
+    },
+    {
+      "name": "You decide",
+      "claim": "AI proposes; policy and people decide",
+      "proof": "Observe by default; a plan is shown as a diff; owner-signed configuration",
+      "never": "Autonomous AI defence"
+    },
+    {
+      "name": "Built to be checked",
+      "claim": "We publish what works, what was tested where, and what is missing",
+      "proof": "Readiness score, gap register, separate QEMU and hardware evidence",
+      "never": "\"Production-ready\", until the release gate says so"
+    }
+  ],
+  "contexts": [
+    {
+      "name": "Website",
+      "reader": "Someone deciding in a minute",
+      "goal": "Understand what it is and take one step",
+      "person": "You; present tense",
+      "length": "Headline up to 10 words, paragraph up to 3 sentences",
+      "rules": "Benefit, then mechanism, then proof. One call to action per section"
+    },
+    {
+      "name": "Sales deck",
+      "reader": "A buyer with a budget question",
+      "goal": "Agree on the problem and the next step",
+      "person": "You and we",
+      "length": "One idea a slide, up to 30 words",
+      "rules": "The title states the conclusion. Label roadmap items as planned"
+    },
+    {
+      "name": "Technical docs",
+      "reader": "Someone with a terminal open",
+      "goal": "Finish a task",
+      "person": "You; imperative steps",
+      "length": "Sentences up to 25 words",
+      "rules": "Say what was tested, where and when. Commands can be copied as they are"
+    },
+    {
+      "name": "Mission Control",
+      "reader": "An operator, perhaps under stress",
+      "goal": "Know the state and the next action",
+      "person": "You for the operator; the device by name",
+      "length": "Labels 1 to 3 words, help up to 2 sentences",
+      "rules": "Buttons start with a verb. Never show colour without a word or icon"
+    },
+    {
+      "name": "Error message",
+      "reader": "Someone who is blocked",
+      "goal": "Get unblocked",
+      "person": "Neutral; never blame",
+      "length": "Up to 3 short sentences",
+      "rules": "What happened, what still works, what to do. No apology, no exclamation mark"
+    },
+    {
+      "name": "Command line",
+      "reader": "An engineer or a script",
+      "goal": "Read it at a glance, or parse it",
+      "person": "None",
+      "length": "One line per fact",
+      "rules": "Lower case, no emoji, meaning never by colour alone, non-zero exit on failure"
+    },
+    {
+      "name": "Security notice",
+      "reader": "Everyone affected",
+      "goal": "Know whether to act",
+      "person": "We for our mistakes; you for actions",
+      "length": "Impact in the first sentence",
+      "rules": "Who is affected, what to do, what we know, what we do not know yet"
+    },
+    {
+      "name": "Social post",
+      "reader": "Someone scrolling",
+      "goal": "Learn one true thing",
+      "person": "We",
+      "length": "Up to 280 characters",
+      "rules": "One fact and one link. No threat news used as bait"
+    }
+  ],
+  "scenarios": [
+    {
+      "area": "voice",
+      "situation": "Describing AI",
+      "right": "\"The model explains the alert. Policy decides what is blocked.\"",
+      "wrong": "\"AI-powered autonomous defence\"",
+      "reason": "The model is never in the enforcement path"
+    },
+    {
+      "area": "voice",
+      "situation": "A feature tested only in QEMU",
+      "right": "\"Works in QEMU. Not yet run on hardware.\"",
+      "wrong": "\"Supported\"",
+      "reason": "Readers plan around the word \"supported\""
+    },
+    {
+      "area": "voice",
+      "situation": "Save failed",
+      "right": "\"Settings not saved. The device is still using your last settings. Check the connection and try again.\"",
+      "wrong": "\"Oops! Something went wrong.\"",
+      "reason": "The operator needs the state and the next step"
+    },
+    {
+      "area": "voice",
+      "situation": "A quiet day",
+      "right": "\"No threats detected in the last 24 hours\"",
+      "wrong": "\"You are 100% protected\"",
+      "reason": "We can report what we saw, not what is impossible"
+    },
+    {
+      "area": "visual",
+      "situation": "Logo on a light page",
+      "right": "The ink logo, or the logo that adapts to the theme",
+      "wrong": "The white logo",
+      "reason": "White on white cannot be seen"
+    },
+    {
+      "area": "visual",
+      "situation": "Making a panel stand out",
+      "right": "One step up in surface, and space around it",
+      "wrong": "A cyan glow",
+      "reason": "Neon is a signal, so a decorative glow reads as an event"
+    },
+    {
+      "area": "visual",
+      "situation": "Cyan text on white",
+      "right": "The light-theme link colour from the tokens",
+      "wrong": "HookProbe Cyan #00B4FF",
+      "reason": "The bright cyan is too light to read on white"
+    },
+    {
+      "area": "product",
+      "situation": "Showing severity",
+      "right": "Level glyph, the word and the colour",
+      "wrong": "A red dot",
+      "reason": "Some people cannot tell red from orange"
+    },
+    {
+      "area": "product",
+      "situation": "Hardware is missing",
+      "right": "Grey the control and say what it needs",
+      "wrong": "Hide it with no explanation, or show an error",
+      "reason": "The capability is absent; nothing is broken"
+    },
+    {
+      "area": "product",
+      "situation": "A dangerous action",
+      "right": "\"Block this device\", with what will stop working",
+      "wrong": "\"OK\"",
+      "reason": "The button must say what will happen"
+    },
+    {
+      "area": "marketing",
+      "situation": "Screenshot in a deck",
+      "right": "A real screen, with \"simulated data\" when it is",
+      "wrong": "A mock-up shown as the product",
+      "reason": "Trust is the product"
+    },
+    {
+      "area": "marketing",
+      "situation": "Speaking of competitors",
+      "right": "A dated, sourced comparison of one fact",
+      "wrong": "\"Unlike legacy vendors\"",
+      "reason": "Readers check"
+    },
+    {
+      "area": "marketing",
+      "situation": "Landing page hero",
+      "right": "One headline, one sentence, one cyan button, and a real screen",
+      "wrong": "Three buttons over a glowing globe",
+      "reason": "One action is easier to take than three"
+    },
+    {
+      "area": "marketing",
+      "situation": "A claim nobody has tested",
+      "right": "Leave it out, or label it with its claim status",
+      "wrong": "Write it now and check later",
+      "reason": "An untrue security claim is the most expensive kind"
+    },
+    {
+      "area": "product",
+      "situation": "Critical alert",
+      "right": "What happened, to which device, what was done, one next step",
+      "wrong": "A full-screen red flash",
+      "reason": "Red marks the event; the words get it handled"
+    },
+    {
+      "area": "product",
+      "situation": "Dashboard panel",
+      "right": "One question per panel, and every number opens its evidence",
+      "wrong": "Six gauges that lead nowhere",
+      "reason": "A number without evidence cannot be acted on"
+    },
+    {
+      "area": "visual",
+      "situation": "Architecture diagram",
+      "right": "Boxes with 1px lines, labelled arrows, one cyan focus node",
+      "wrong": "A different colour for every box",
+      "reason": "Colour that carries no meaning hides the one that does"
+    },
+    {
+      "area": "visual",
+      "situation": "Network topology",
+      "right": "Shape for the device type, colour only for state",
+      "wrong": "Colour for the device type",
+      "reason": "State must be the first thing seen"
+    }
+  ],
+  "claims": [
+    {
+      "status": "Proven on hardware",
+      "say": "\"Works on CM5\", with the date or the evidence link",
+      "means": "A recorded test passed on the real device"
+    },
+    {
+      "status": "Tested in QEMU",
+      "say": "\"Works in QEMU. Not yet run on hardware.\"",
+      "means": "The gate is green in emulation only"
+    },
+    {
+      "status": "Built, not proven",
+      "say": "\"Built. Not yet tested end to end.\"",
+      "means": "Code exists; nobody may plan around it"
+    },
+    {
+      "status": "Planned",
+      "say": "\"Planned\"",
+      "means": "A roadmap item. Never in the present tense"
+    },
+    {
+      "status": "Retired",
+      "say": "Do not mention it, except in history",
+      "means": "V1 products, protocols and tiers"
+    }
+  ]
+}

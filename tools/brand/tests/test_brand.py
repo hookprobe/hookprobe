@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""The brand gate must fail when it should. Each test breaks one thing and expects its rule to say so."""
+import copy
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import build  # noqa: E402
+import colorlab  # noqa: E402
+import lint  # noqa: E402
+import tokens as tk  # noqa: E402
+
+ROOT = tk.repo_root()
+TREE = tk.load(ROOT)
+with open(os.path.join(ROOT, "brand/rules.json"), encoding="utf-8") as _fh:
+    RULES = json.load(_fh)
+
+
+def rules_hit(errs):
+    return {e.split()[0] for e in errs}
+
+
+class Colour(unittest.TestCase):
+    def test_contrast_reference_values(self):
+        self.assertAlmostEqual(colorlab.contrast("#000000", "#FFFFFF"), 21.0, places=2)
+        self.assertAlmostEqual(colorlab.contrast("#767676", "#FFFFFF"), 4.54, places=2)
+
+    def test_low_contrast_is_reported(self):
+        t = tk.Tokens(copy.deepcopy(TREE))
+        t.ext["contrast"] = [{"foreground": ["surface.raised"], "background": ["surface.canvas"], "min": 4.5, "why": "test"}]
+        self.assertEqual(rules_hit(lint.check_contrast(t)), {"C1"})
+
+    def test_close_colours_are_reported(self):
+        t = tk.Tokens(copy.deepcopy(TREE))
+        t.ext["separation"] = [{"tokens": ["surface.canvas", "surface.raised"], "pairs": "all", "minNormal": 15, "minCvd": 6}]
+        self.assertEqual(rules_hit(lint.check_separation(t)), {"C2"})
+
+
+class Tokens(unittest.TestCase):
+    def test_shipped_tokens_are_valid(self):
+        self.assertEqual(tk.validate(tk.Tokens(TREE)), [])
+
+    def test_broken_alias_is_reported(self):
+        tree = copy.deepcopy(TREE)
+        tree["color"]["dark"]["text"]["primary"]["$value"] = "{color.palette.nope.10}"
+        self.assertTrue(any(e.startswith("T3") for e in tk.validate(tk.Tokens(tree))))
+
+    def test_recipe_problems_are_reported(self):
+        t = tk.Tokens(copy.deepcopy(TREE))
+        t.ext["components"]["card"]["textColor"] = "#123456"
+        t.ext["components"]["chip"]["backgroundColor"] = "{color.surface.nope}"
+        self.assertEqual(len(lint.check_recipes(t)), 3)     # one raw value, one missing role in each theme
+
+
+class Words(unittest.TestCase):
+    def check(self, text):
+        return rules_hit(lint.check_text(text, RULES, "x.md"))
+
+    def test_wrong_name_and_banned_word(self):
+        self.assertEqual(self.check("Hookprobe is here"), {"V1"})
+        self.assertEqual(self.check("A Seamless, military-grade system"), {"V2"})
+
+    def test_good_text_passes(self):
+        self.assertEqual(self.check("HookProbe OS runs heqk. AEGIS plans; NAPSE detects."), set())
+
+    def test_naming_a_word_is_allowed(self):
+        self.assertEqual(self.check('Do not write `Hookprobe` or "seamless".\n```\nHEQK\n```\n'), set())
+
+    def test_line_numbers_survive_skipped_blocks(self):
+        self.assertIn("x.md:5", lint.check_text("```\na\nb\n```\nHookprobe\n", RULES, "x.md")[0])
+
+    def test_every_pattern_compiles_and_every_group_catches_an_example(self):
+        for g in RULES["banned"]:
+            if g["id"] != "licence":
+                for e in g["examples"]:
+                    self.assertEqual(self.check(e), {"V2"}, e)
+        self.assertEqual(self.check("HookProbe OS is open source"), {"V2"})
+
+
+class Logo(unittest.TestCase):
+    def test_curve_bounds_use_the_true_extreme(self):
+        x0, y0, x1, y1 = build.path_bbox("M 0 0 C 0 10 10 10 10 0 Z")
+        self.assertEqual((x0, y0, x1), (0, 0, 10))
+        self.assertAlmostEqual(y1, 7.5)
+
+    def test_unknown_path_command_stops_the_build(self):
+        with self.assertRaises(SystemExit):
+            build.path_bbox("M 0 0 A 1 1 0 0 0 2 2")
+
+
+class FrontMatter(unittest.TestCase):
+    def test_every_reference_resolves(self):
+        """DESIGN.md is read without tokens.json, so a recipe may only point at a name defined in the same block."""
+        text = build.gen_front_matter(tk.Tokens(TREE))
+        names, stack = set(), []
+        for line in text.splitlines():
+            m = re.match(r'( *)"?([\w-]+)"?:(.*)', line)
+            if not m:
+                continue
+            depth = len(m.group(1)) // 2
+            stack[depth:] = [m.group(2)]
+            names.add(".".join(stack))
+            if m.group(3).strip().startswith("{"):
+                names.update(".".join(stack + [k]) for k in re.findall(r"[{,] ?([\w-]+):", m.group(3)))
+        refs = set(re.findall(r"\{([a-z][\w.-]+)\}", text))
+        self.assertGreater(len(refs), 20)
+        self.assertEqual(sorted(refs - names), [])
+
+
+class Repository(unittest.TestCase):
+    """Rules that read files, on a small copy so the repository is never written to."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        for d in ("brand", "tools/brand", "os/mission-control/src/styles"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(os.path.join(self.root, "assets"))
+        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg"):
+            shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
+
+    def append(self, rel, text):
+        with open(os.path.join(self.root, rel), "a", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def test_clean_copy_passes(self):
+        self.assertEqual(lint.check(self.root), [])
+
+    def test_edited_output_is_stale(self):
+        self.append("brand/dist/tokens.css", "/* edit */\n")
+        self.assertEqual(rules_hit(lint.check(self.root)), {"G1"})
+
+    def test_edited_and_unapproved_logo(self):
+        self.append("brand/logo/hookprobe-logo-ink.svg", " ")
+        self.append("README.md", '\n<img src="assets/hookprobe-logo.svg">\n')
+        self.assertEqual(rules_hit(lint.check(self.root)), {"G1", "L1"})
+
+    def test_new_hard_coded_colour_and_ratchet(self):
+        self.append("os/mission-control/src/styles/global.css", "\n.x { color: #123456; }\n")
+        self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})
+        self.assertEqual(lint.update_baseline(self.root), 1)
+
+    def test_colour_in_a_comment_is_not_debt(self):
+        self.append("os/mission-control/src/styles/global.css", "\n/* was #123456 */\n")
+        self.assertEqual(lint.check(self.root), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

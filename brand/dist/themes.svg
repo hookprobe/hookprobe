@@ -57,10 +57,10 @@
 <rect x="88" y="378" width="58" height="22" rx="4" fill="#B98102"/>
 <rect x="152" y="378" width="58" height="22" rx="4" fill="#9D48ED"/>
 <rect x="216" y="378" width="58" height="22" rx="4" fill="#02A063"/>
-<rect x="280" y="378" width="58" height="22" rx="4" fill="#4888FD"/>
-<rect x="344" y="378" width="58" height="22" rx="4" fill="#029C96"/>
+<rect x="280" y="378" width="58" height="22" rx="4" fill="#ED4DA6"/>
+<rect x="344" y="378" width="58" height="22" rx="4" fill="#4888FD"/>
 <rect x="408" y="378" width="58" height="22" rx="4" fill="#9E4804"/>
-<rect x="472" y="378" width="58" height="22" rx="4" fill="#ED4DA6"/>
+<rect x="472" y="378" width="58" height="22" rx="4" fill="#029C96"/>
 </g>
 <g transform="translate(560 0)" font-family="JetBrains Mono, ui-monospace, Menlo, Consolas, monospace" font-size="10">
 <rect width="560" height="420" fill="#FFFFFF"/>
@@ -109,7 +109,7 @@
 <text x="175" y="335" text-anchor="middle" fill="#0A0A0F">high</text>
 <rect x="230" y="318" width="97" height="26" rx="4" fill="#825904"/>
 <text x="278" y="335" text-anchor="middle" fill="#FFFFFF">medium</text>
-<rect x="333" y="318" width="97" height="26" rx="4" fill="#615F70"/>
+<rect x="333" y="318" width="97" height="26" rx="4" fill="#373947"/>
 <text x="381" y="335" text-anchor="middle" fill="#FFFFFF">low</text>
 <rect x="436" y="318" width="97" height="26" rx="4" fill="#888B9B"/>
 <text x="484" y="335" text-anchor="middle" fill="#0A0A0F">info</text>
@@ -118,9 +118,9 @@
 <rect x="88" y="378" width="58" height="22" rx="4" fill="#B98102"/>
 <rect x="152" y="378" width="58" height="22" rx="4" fill="#9D48ED"/>
 <rect x="216" y="378" width="58" height="22" rx="4" fill="#02A063"/>
-<rect x="280" y="378" width="58" height="22" rx="4" fill="#0B44B3"/>
-<rect x="344" y="378" width="58" height="22" rx="4" fill="#029C96"/>
+<rect x="280" y="378" width="58" height="22" rx="4" fill="#ED4DA6"/>
+<rect x="344" y="378" width="58" height="22" rx="4" fill="#0B44B3"/>
 <rect x="408" y="378" width="58" height="22" rx="4" fill="#7B3C0C"/>
-<rect x="472" y="378" width="58" height="22" rx="4" fill="#ED4DA6"/>
+<rect x="472" y="378" width="58" height="22" rx="4" fill="#029C96"/>
 </g>
 </svg>
