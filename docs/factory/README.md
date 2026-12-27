@@ -1541,10 +1541,11 @@ chain intact). Refusals, each writing nothing:
 **In the weekly archive** (`archive.py collect --decisions`), when an ADR changed in the window and its
 `record.json` changed in the window too, emit runs on the reconstructed trace before it is archived, with the
 deny-list from `FACTORY_DENYLIST_FILE`. Unset, the index line says `"emit": {"status": "skipped", "reason":
-"no deny-list: emit skipped"}` and only the reconstruction is archived. The workflow does not set it yet. The
-operator's change to `.github/workflows/factory-archive.yml`, step `collect`: a secret `FACTORY_DENYLIST` (one
-keyword per line) mapped in the step's `env:` as `DENYLIST: ${{ secrets.FACTORY_DENYLIST }}`, and one line before
-`archive.py collect` that writes it to the runner's temporary directory, never the workspace:
+"no deny-list: emit skipped"}` and only the reconstruction is archived. The workflow sets it when the secret
+`FACTORY_DENYLIST` exists (one keyword per line; the operator creates it, and it is not set yet):
+`.github/workflows/factory-archive.yml`, step `collect`, maps it in `env:` as
+`DENYLIST: ${{ secrets.FACTORY_DENYLIST }}` and, before `archive.py collect`, writes it to the runner's temporary
+directory, never the workspace and never the uploaded archive:
 
     if [ -n "${DENYLIST:-}" ]; then (umask 077; printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/deny.txt"); export FACTORY_DENYLIST_FILE="$RUNNER_TEMP/deny.txt"; fi
 
