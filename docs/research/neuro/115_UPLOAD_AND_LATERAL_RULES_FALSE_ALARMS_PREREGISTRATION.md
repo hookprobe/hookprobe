@@ -69,7 +69,8 @@ them, and no data here was used to.
 - **Multicast, broadcast and 169.254/16** count, as in the kernel's test. An alert that they alone cause is named apart.
 - **Time:** the 10-minute slots in which the device sent anything, as in docs 112 and 114.
 - **Who counts.** All addresses of one device are one device.
-  - Homes: the file's own device, known by the hardware address in its file name. Other addresses in the file are other
+  - Homes: the file's own device, known by the hardware address in its file name
+    (compared in lower case; a file without its device stops the score). Other addresses in the file are other
     devices with files of their own, or the router: their alerts are named apart and not counted twice.
   - Office: the 13 listed machines, without the 7 machine-days an attacker controlled (doc 112 §3). The servers .50 and .51
     were attacked on some days, not controlled: they count, and an alert on them is named apart.
@@ -113,17 +114,17 @@ in intel-data's records.
 |---|---|
 | `bulk/bulk.rs` | `b3ec846c03d6befbee0c892ec6bdb8e3e1aa7e0ca18aa5a105b7b63fd80980e3` |
 | `bulk/run.sh` | `d6ab41a03fbcd38a37f9d3523d71832ad31e6f2f3b1a8d3dec14d87e0e5b523c` |
-| `bulk/score.py` | `7bcb89c9b8f6bbfb224ea892e69344efd8a7b6200c08f870fe94fae344148008` |
+| `bulk/score.py` | `3e39a710d355da7834645bc384520fc36c2756b500904c171a4cf660b339122c` |
 | `bulk/test_bulk.py` | `722e6e11c809836457025f45db9bd603219e981de3ba4e68727427ab926985e0` |
-| `bulk/test_score.py` | `7df3bd2139833f1e388028cdbd43fd29b16b1ae0aaf2448af2d2e41059cca2b6` |
+| `bulk/test_score.py` | `60007028fa239ffaff70c20cbf0995905488e328baf9638ba4e4551de7349dfe` |
 | binary, `nightly-2026-07-20`, `-O` (the hash depends on the build path) | `ce99b170bd6ff8ab9f922f6bd9adea839626b21de5df1c13f79bbeb63386b0b3` |
 
 - **Checked on made-up captures only:** each limit just below and just above, both capture formats, copies, and 150 random
-  captures with 470 alerts where a second counter written apart gives the same alerts. 41 of 41 mistakes
+  captures with 470 alerts where a second counter written apart gives the same alerts. 42 of 42 mistakes
   planted in the counter and the scorer are noticed.
 - **intel-data's review of the first version:** its own counter, written from the kernel source, gave the same alerts and day
   tables on 1,000 random captures. Its corrections (five on
-  the first version, three on the second) are in this one.
+  the first version, three on the second, one on the third) are in this one.
 - **Order:** intel-data's review and registry entries; the go; the run; the hash of the outputs to intel-data; the score, once;
   intel-data's recount, from the phone captures with its own counter and from the output files for homes and office.
 - A crash or a drive drop before the score: repeated from the start and disclosed. After the score there is no second run.

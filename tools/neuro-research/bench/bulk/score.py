@@ -17,7 +17,7 @@ for l in open(sys.argv[3]):
 labels = sorted(f[:-4] for f in os.listdir(d) if f.endswith(".tsv"))
 if set(labels) != set(FRAMES): sys.exit("STOP, the files read are not the files listed")
 C = collections.Counter
-absent, time_all, near, time, alerts, windows, apart, top, ports, info, devs = [], C(), {}, C(), collections.defaultdict(set), C(), C(), C(), C(), C(), collections.defaultdict(set)
+time_all, near, time, alerts, windows, apart, top, ports, info, devs = C(), {}, C(), collections.defaultdict(set), C(), C(), C(), C(), C(), collections.defaultdict(set)
 for l in labels:
     rows = [x.rstrip("\n").split("\t") for x in open(f"{d}/{l}.tsv")]
     s = [dict(x.split("=") for x in r[2].split()) for r in rows if r[0] == "S"]
@@ -34,8 +34,8 @@ for l in labels:
     for r in rows:
         if r[0] == "H": sent[r[2]].add(r[3])
     if kind == "home":
-        own = sent.get(l.rsplit("_", 1)[1], set())
-        if not own: info["home", "files without the device's hardware address"] += 1; absent.append(l)
+        own = sent.get(l.rsplit("_", 1)[1].lower(), set())
+        if not own: sys.exit("STOP, the device's hardware address is not in its file: " + l)
     else:
         top1 = up.most_common(1)[0][0] if up else None
         own = {top1}.union(*(v for v in sent.values() if top1 in v and len(v) <= 3))
@@ -93,7 +93,6 @@ for rule, kind in sorted({(k[1], k[0]) for k in near}):
     print(f"  {rule} {kind:7}", [sum(a <= x < b for x in v) for a, b in ((0, .1), (.1, .25), (.25, .5), (.5, 1), (1, 1e9))])
 print("events the owner would get:", {k[0] + " " + k[1][7:]: v for k, v in sorted(info.items()) if k[1].startswith("events")})
 print("which home devices:", sorted((rule, a[0][5:].split("_")[0]) for (k, rule), s in alerts.items() if k == "home" for a in {(x[0],) for x in s}))
-if absent: print("home files without the device, not counted:", [l[5:].split("_")[0] for l in absent])
 print("ports of 118:", {k: dict(C({p: n for (q, p), n in ports.items() if q == k}).most_common(5)) for k in ("home", "office", "phone")})
 print("highest readings:", {" ".join(k): v for k, v in sorted(top.items())})
 print("apart (taken over or left out; other addresses, which may be another file's device; servers):", {" ".join(k): v for k, v in sorted(apart.items())})

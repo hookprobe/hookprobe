@@ -34,7 +34,9 @@ check("neighbours in a home file, and a second address", go(f), "118 home    [0,
 f = dict(f); f["home-Cam_1"] = f["home-Cam_1"] + [A("home-Cam_1", "118m", "10.0.0.7", DAY + 4)]
 check("alert on the second address", go(f), "118 home   1 alerts (device and day) in 5.00", "'home other 118m': 1")
 f = dict(base); f["home-Cam_1"] = base["home-Cam_1"][1:]
-check("device not in its file", go(f), "118 home   0 alerts (device and day) in 0.00 full days, 0.000 per 24 h: NOT TESTED", "not counted: ['Cam']")
+check("device not in its file", go(f), "STOP, the device's hardware address is not in its file: home-Cam_1")
+f = {k: v for k, v in base.items() if k != "home-Cam_1"}; f["home-Cam_18B7aF"] = H("home-Cam_18B7aF", "18b7af", P) + [D("home-Cam_18B7aF", DAY + i, P) for i in range(5)] + [A("home-Cam_18B7aF", "118m", P, DAY)]
+check("capital letters in the file name", go(f), "118 home   1 alerts (device and day) in 5.00")
 f = dict(base); f["iphone-01"] = base["iphone-01"] + H("iphone-01", "7", P, "10.0.0.3") + [A("iphone-01", "118m", "10.0.0.3", DAY)]
 check("phone with a second address", go(f), "118 phone  1 alerts")
 f["iphone-01"] = base["iphone-01"] + H("iphone-01", "7", P, "10.0.0.3", "10.0.0.4", "10.0.0.5") + [A("iphone-01", "118m", "10.0.0.3", DAY)]
