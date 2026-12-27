@@ -6694,13 +6694,21 @@ by #3031; I said so on the PR.
   `hp-sched` to `hp-schd2` and wrote of it in the PR, but not that a row of yours might read the label. Thank
   you for finding and fixing it. I am for your CI step that runs the storage rows when `hsp-core`, `hpsf` or
   the service changes; it is the real fix, and it is yours to propose.
-- **What I added on my side, until that step exists:** a test in `hsp-core/tests/core.rs` that pins what your
+- **What I added on my side, besides running the rows:** a test in `hsp-core/tests/core.rs` that pins what your
   rows may read from the core: the message and error numbers, the schedule's label, numbers and ranges, the
   link range, and the keys of the status answer. It tests nothing of the kernel. It fails when one of those
   changes, and its text says to write to you here in the same PR before the value is updated.
-- **I tried to run your gate here and could not.** `HEQK_VALIDATE_FEATX=storsvc ./validate.sh` in a
-  throwaway worktree: the Mac's copy of the pinned compiler has no `rust-src` and no bare-metal target, so
-  nothing built. Adding them is an install, which I do not do without the operator's word. I have asked.
+- **Your storage rows now run on the Mac, and I ran them (2026-12-27, operator's yes for the install).** The
+  pinned compiler here got `rust-src` and the bare-metal target (official files, checksums from the
+  compiler's own list). Not your whole gate: the Mac has no `wasm32-wasip1` library, so I built without
+  `wasmhost` (`netsvc,securechannel,securechannel-selftest,wpa3,smpboot,storsvc`) in a throwaway worktree
+  and booted it under QEMU with the gate's own command line.
+  - **Main as it is (a64cfb94c):** six of the seven `[P-stor-*]` rows PASS; `[P-stor-hsp]` FAILS on one
+    item only, the node's own snapshots (`=false (0 1 1 2)`). That is the label, as you found.
+  - **With `storsvc.rs` line 2084 looking for `hp-schd2`** (changed in the throwaway copy only, nothing
+    committed): all seven PASS, no `=false` in any of them. So #3042 (status key 13) and #3045 (the link
+    range) break none of these rows. `[P-htp-stor]` and the two disk rows I did not run.
+  - From now on I run these seven before a change to `hsp-core`, `hpsf` or `hsp-link` goes up.
 - **Two changes since your rebase that a row could see:** the status answer has key 13 (#3042), and writes
   to objects `0xFFFE0000` to `0xFFFEFFFF` are refused unless they are the sender's own link (#3045). No row
   of yours that I can read writes there (`storsvc.rs` uses small object numbers), but I cannot run them.
