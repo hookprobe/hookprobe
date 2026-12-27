@@ -239,6 +239,27 @@ compared.
 
 Every firing is a detection that names no one and cannot raise an alert alone.
 
+**To the stage after this one.** A "stays on air" firing carries, beside the time of its
+window, when the span was first followed (`first_seen`) and since when what the path knows
+of the unit is whole (`whole_since`): since then, on this boot, no record number was passed
+over, the unit's heartbeats count no dropped observation, and no span came that could not
+be followed. `rf-correlate` pairs a steady emitter with a control link only if it was seen
+to come on air, and for a unit's span that is: first seen a second or more after
+`whole_since`. The same test file hands the path's firings to the correlator beside a link
+the node hears from 2.0 s:
+
+| Scene, 20 windows | Paired with the link |
+|---|---|
+| The carrier comes on air at 2.0 s; no record lost | At 4.4 s, confidence 20, resting on the unit's times in common time with their bounds |
+| The carrier was on air before the unit started | Never |
+| The carrier was on air all along and its record of one window is lost | Never. The node counts from one again, which looks like something that came on air; `whole_since` moves to the next record. With that statement overwritten, the pair is proposed |
+| The carrier comes on air at 2.0 s; another emitter's record is lost at 0 s | At 4.4 s |
+| The same, lost at 1.6 s | Never: the lost record may have been the carrier's own first |
+| The unit restarts while the carrier is on air | The new boot's span was first seen before its first record: not seen to come on air |
+
+A unit that stops measuring for a while and says nothing would not be noticed: no record
+states that every window was measured.
+
 **Time on air in a slice** (`tests/airtime.rs`). A unit-side meter
 ([`slice-airtime`](../slice-airtime/)) counts, in each window of 400 ms, the share of the
 window anything was on air in each of four alarm slices of made-up spectra, and sends it
@@ -464,6 +485,37 @@ A second link at the same time with a packet every 5 ms is not a match: both sen
 `NothingMatching` in the other, which is why the answer is not called "nothing". With one
 window kept a sensor, the same scene gives `NotKept` instead.
 
+**What stays on air.** The two rules for it fire on a span of the band a unit measured,
+not on a window of bursts, so the question for the other sensors is whether they measured
+anything there. `Compare` takes the path's `Span`, `Steady` and `Periodic` events through
+the same `on_event`, keeps the newest 32 spans of each sensor, and `tick_on_air` gives one
+`OnAirCompared` for each firing once its window is surely over and the settle time has
+passed. For each other sensor:
+
+| Answer | Meaning |
+|---|---|
+| `Fired` | The same rule fired there on a span that meets this one in frequency, in a window that may have shared time |
+| `Measured` | It measured a span that meets this one in such a window and that rule had not fired on it; what did fire there, if anything, is said |
+| `NothingThere` | It measures spans, it was there for the whole stretch, all it had arrived, its floor was in range, and it reported no span there |
+| `NoSpans` | The same, but it has never sent a span: nothing says it measures what stays on air |
+| the rest | As above: `ReceptionDegraded`, `RecordsMissing`, `NotReceiving`, `NotCovered`, `NoCommonTime`, `NotKept` |
+
+A window that surely shared time is taken before a neighbouring one that only may have,
+and within each, a span the rule fired on before one it did not.
+
+Three simulated units on one band (`tests/on_air.rs`), 20 windows, clocks set alike:
+
+| Unit | What it has for each window unit 0's steady rule fired on |
+|---|---|
+| 1 measures the same carrier; its record of the window at 2.4 s is lost | `Fired` × 3; for the lost window `Fired` in a neighbouring window that may have shared time; `Measured` × 2 while its node counts from one again; `Fired` × 11 |
+| 2 measures only another emitter, elsewhere in the band | `NothingThere` × 14, then `RecordsMissing` × 3: for the last windows it had not yet said it held nothing back |
+
+`NothingThere` rests on the unit having measured every window of the stretch, which no
+record states: a unit sends no span for a window with nothing in it, and one that stopped
+measuring would look the same. Two spans that meet in frequency at one time are not
+thereby one emitter. Clocks, spectra and records in that scene are made up, and the three
+units' clocks agree exactly, which real ones do not.
+
 ## Limits
 
 - **Every part is this workspace's code** and the spectra are a model. The figures say how
@@ -479,9 +531,14 @@ window kept a sensor, the same scene gives `NotKept` instead.
   not in the record, by choice: the node rules on what it was handed.
 - **Frequencies of a span are good to a kilohertz**, and the node follows at most eight
   spans a sensor; a ninth is passed on unfollowed.
-- **A steady or periodic firing from a unit is not yet given to `rf-correlate`**, whose
-  steady input still takes one receiver with exact times. `compare::Compare` does not
-  compare these firings between sensors either.
+- **A steady firing from a unit can be given to `rf-correlate`** (above), placed by the
+  caller: the path states the times and the caller numbers the receiver. `whole_since`
+  rests on record numbers, the unit's own count of what it dropped and the spans the path
+  could not follow; it cannot know of a window the unit never measured. A break moves it
+  for every span of the unit, since a lost record does not say which span it was. A
+  periodic firing is not taken by `rf-correlate`. `compare::Compare` lays both kinds side
+  by side between sensors (above, "What stays on air"), and `rf-correlate` takes none of
+  its answers.
 - **One transmitter, clean spectra.** No noise, no second emitter, one packet rate. The
   rate table is for a link of 250 packets a second and would move with the link.
 - **It follows no transmitter.** A broadcast record names no sender, so two messages cannot
@@ -534,7 +591,8 @@ window kept a sensor, the same scene gives `NotKept` instead.
 - **The comparison was run on hand-written records**, not behind `sensor-unit` and a link
   as the chain test is, on one link of one rate, with made-up clock errors. Its figures
   are the scene's.
-- **It compares firings only.** Broadcasts and band aggregates are not laid side by side.
+- **It compares firings, and for what stays on air the spans beside them.** Broadcasts
+  and band aggregates are not laid side by side.
   `rf-correlate` takes each sensor's firings placed in common time with their bound
   (`tests/compare.rs` hands it the three-sensor scene: one hypothesis a sensor, the second
   saying two receivers heard it), and does not take the comparison's answers.

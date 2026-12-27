@@ -5,6 +5,7 @@
 //! Every byte here is made up: the fixed replay sequence of `rid-ingest`, and events
 //! laid out below the way its readers walk them. Nothing is a recording.
 
+use radio_environment::own_name::{self, Sighting, Watch};
 use radio_environment::{Census, Change, Class, Config, Environment, Event, Key, BT_ADDR_PUBLIC, BT_ADDR_RANDOM};
 use rid_ingest::replay::{Source, STEPS};
 use rid_ingest::{escan, hci};
@@ -121,4 +122,52 @@ fn new_neighbours_are_reported_from_the_bytes_up() {
     // phones were six all along, under other addresses every time.
     let got: Vec<_> = found.iter().map(|(pass, c)| (*pass, c.class, c.before, c.now, c.appeared, c.vanished)).collect();
     assert_eq!(got, [(8, Class::BtPublic, 4, 11, Some(7), Some(0))]);
+}
+
+/// [`scan_result`] with a network name, at the offsets `rid_ingest::escan` reads it.
+fn named_scan_result(n: u8, chanspec: u16, name: &[u8]) -> Vec<u8> {
+    let (mut r, bss) = (scan_result(n, chanspec), escan::ESCAN_FIXED);
+    r[bss + 18] = name.len() as u8;
+    r[bss + 19..bss + 19 + name.len()].copy_from_slice(name);
+    r
+}
+
+#[test]
+fn our_name_on_an_address_outside_our_set_is_found_from_the_bytes_up() {
+    const NAME: &[u8] = b"harbour-lane";
+    // the node serves its name from the addresses of networks 0 and 1
+    let ours = [[0x02, 0x00, 0x5E, 0xED, 0x01, 0], [0x02, 0x00, 0x5E, 0xED, 0x01, 1]];
+    let mut watch: Watch<1, 2> = Watch::new(own_name::Config::default(), Key::new(0x5ca9_0000_0000_0003, 0x5ca9_0000_0000_0004), &[NAME], &ours).unwrap();
+    let mut env = environment();
+    let mut said = Vec::new();
+    for pass in 0..14u64 {
+        // our two, three neighbours under their own names, one network that hides its
+        // name, and from pass 4 to pass 8 a network 7 that carries our name
+        let mut results = vec![named_scan_result(0, 0x1006, NAME), named_scan_result(1, 0xD024, NAME)];
+        results.extend((2..5).map(|n| named_scan_result(n, 0x100B, format!("neighbour-{n}").as_bytes())));
+        results.push(named_scan_result(5, 0x100B, b""));
+        if (4..=8).contains(&pass) {
+            results.push(named_scan_result(7, 0xD024, NAME));
+        }
+        let mut sightings = Vec::new();
+        for result in &results {
+            let bss = escan::bss_from_escan_result(result).expect("a scan result the reader takes");
+            let name = escan::name_from_escan_result(result).expect("and its name");
+            sightings.push(watch.on_network(name, &bss.bssid, bss.chanspec));
+            // the count by kind goes on beside it, and does not read the name
+            env.on_bss(&bss);
+        }
+        let ours_seen = sightings.iter().filter(|s| **s == Sighting::Ours { name: 0 }).count();
+        let outside = sightings.iter().filter(|s| **s == Sighting::Outside { name: 0 }).count();
+        assert_eq!((ours_seen, outside), (2, (4..=8).contains(&pass) as usize), "pass {pass}");
+        watch.close(|c| said.push((pass, c)));
+        let (_, census) = close(&mut env, pass);
+        assert_eq!(census.reports as usize, results.len());
+    }
+    // said at the third pass it was there, on 5 GHz, and taken back four passes after
+    // the last one it was seen in
+    let outside = own_name::Outside { name: 0, seen_in: 3, of_passes: 4, places_held: 1, places_now: 1, on_2g4: false, on_5g: true, on_other: false };
+    assert_eq!(said, [(6, own_name::Change::Outside(outside)), (12, own_name::Change::NoLonger(own_name::NoLonger { name: 0, of_passes: 4 }))]);
+    let stats = watch.stats();
+    assert_eq!((stats.passes, stats.networks, stats.ours, stats.outside), (14, 14 * 6 + 5, 28, 5));
 }

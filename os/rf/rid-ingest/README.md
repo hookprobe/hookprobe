@@ -8,7 +8,7 @@ scope, verification status and boundaries.
 | Module | Input | Output |
 |---|---|---|
 | `hci` | An HCI LE Meta event (legacy or extended advertising report) | Each report's address, RSSI, PHY, advertising set and data; `ExtAssembler` joins a fragmented extended report |
-| `escan` | A Broadcom FullMAC scan result (`brcmf_escan_result_le`) | The BSS's BSSID, chanspec, RSSI and information elements |
+| `escan` | A Broadcom FullMAC scan result (`brcmf_escan_result_le`) | The BSS's BSSID, chanspec, RSSI and information elements; by a function of its own, the network name |
 | `nan` | A Wi-Fi NAN service discovery frame (an action frame) | The sender and the Remote ID service info |
 | `track` | Remote ID payloads keyed by transmitter | One merged `RfEvidence` per transmitter, in a fixed-size table |
 | `Ingest` | Any of these events | Calls back with the merged track |

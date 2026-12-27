@@ -29,7 +29,9 @@ Wi-Fi scan results ────────────┘    512 places       �
 | Wi-Fi network, 2.4 GHz / 5 GHz / other | The band field of the scan result's chanspec | Stay |
 
 A class is a kind of address or a band. There is no class for a maker, a device model, a
-name or a person, and the advertising data and the network name are not read.
+name or a person, and the count reads neither the advertising data nor the network name.
+The one place a network name is read is the `own_name` module below, which compares it
+with the node's own names and drops it.
 
 ## What is kept
 
@@ -76,6 +78,51 @@ terms of the [evidence schema](../../../docs/architecture/RF_EVIDENCE_AND_ALERT_
 kind "environment change": it names no device, no person and no cause, and opens no alert
 on its own. Whether anything follows from it is for the kernel's rule path.
 
+## Our own name on an address outside our set (`own_name`)
+
+Backlog item U-6, for row H-1 of the use-case matrix: "our network name on an address
+outside our own set", "reported after it holds for several scan passes; no foreign
+address stored". This module is that item at its first validation level (host tests).
+
+A node knows the names of the networks it serves and the addresses it serves them from.
+`own_name::Watch` takes each network of a Wi-Fi scan (name, address, chanspec) and says
+what it is to this node:
+
+| Sighting | |
+|---|---|
+| Not our name | Compared and dropped. Nothing of it is kept or counted by name |
+| Ours | One of our names from one of our addresses |
+| Outside | One of our names from an address outside our set |
+
+An outside sighting marks one of 64 places, worked out with the keyed hash from the
+name's number and the address; the address is then dropped. "Held" is: one place marked
+in three of the last four passes (`Config`, starting values). Then `Change::Outside` is
+said once, with the passes, the places held, the places marked in that pass and the
+Wi-Fi classes seen. When no place was marked in any of the last four passes,
+`Change::NoLonger` is said once. A pass that did not run to its end is given up
+(`discard`) and neither counts nor breaks what held.
+
+What it does not mean:
+
+- **Outside our set is all it says.** A range extender the owner added and did not
+  enter, a second access point, a neighbour whose network has the same common name:
+  each is outside our set. Nothing says who runs the other network or why. It is a
+  candidate detection at low confidence, raises nothing by itself and names no one.
+- **A network that copies our address as well as our name is taken for ours.** An
+  address can be set freely, and no channel, security setting or level is compared.
+- **Names are compared byte for byte.** A name that only looks like ours is another
+  name. A network that hides its name is not matched.
+- **Only a place is kept**, so another outside address on the same place is taken for
+  the same one: about one address in 64 (a test finds such a pair and shows the two
+  read alike). With a new outside address in every pass and none that stays, 4,000
+  made-up passes said "outside" at most a dozen times by that chance.
+- The marks are personal data for as long as they are held, as the sets above are:
+  with the key and the marks someone can test one address they already have.
+
+`rid_ingest::escan::name_from_bss_info` reads the name out of a scan result at the
+offsets heqk's own `cyw43.rs` reads it (length in byte 18, cut at 32; bytes from 19). A
+test goes from made-up scan-result bytes to the two changes.
+
 ## Limits
 
 - **Addresses, not devices.** A device that changes its address is counted once per
@@ -93,7 +140,7 @@ on its own. Whether anything follows from it is for the kernel's rule path.
 - **Not called by the kernel.** After a scan, `bt.rs` holds each advertiser's address type
   and address and `cyw43.rs` each network's BSSID and chanspec, which is all this needs.
   Handing them over, and drawing the key, are kernel changes that have not been made.
-- Tested on the host with made-up addresses only (30 tests, and a fuzz check in
+- Tested on the host with made-up addresses and names only (42 tests, and a fuzz check in
   [`rf-fuzz`](../rf-fuzz/)). Never run on a device or against a real scan.
 
 ## Sources

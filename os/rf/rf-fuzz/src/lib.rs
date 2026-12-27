@@ -40,7 +40,7 @@ use remoteid_decoder::{
     Auth, AuthAssembler, AuthPush, Error, Message, MessageType, AUTH_MAX_DATA, AUTH_MAX_PAGES, MESSAGE_SIZE,
     PACK_MAX_MESSAGES,
 };
-use radio_environment::{estimate, Census, Class, Config as CountConfig, Environment, Event as Counted, Key, CLASSES, POSITIONS};
+use radio_environment::{estimate, own_name, Census, Class, Config as CountConfig, Environment, Event as Counted, Key, CLASSES, POSITIONS};
 use rf_evidence::{Confidence, GeoE7, PrivacyClass, Provenance, RfEvidence, Source, Stage};
 use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 
@@ -342,10 +342,30 @@ pub fn rid_framing(data: &[u8]) {
         }
     }
 
-    for (bss, fixed) in [(escan::bss_from_escan_result(data), escan::ESCAN_FIXED), (escan::bss_from_bss_info(data), 0)] {
-        let Some(bss) = bss else { continue };
+    for (bss, name, fixed) in [
+        (escan::bss_from_escan_result(data), escan::name_from_escan_result(data), escan::ESCAN_FIXED),
+        (escan::bss_from_bss_info(data), escan::name_from_bss_info(data), 0),
+    ] {
+        assert_eq!(bss.is_some(), name.is_some(), "a record has a name, if an empty one, exactly when it is taken");
+        let (Some(bss), Some(name)) = (bss, name) else { continue };
         assert_eq!(bss.bssid, data[fixed + 8..fixed + 14]);
         offset_in(&data[fixed..], bss.ies);
+        // the name: where the driver reads it, never more than 32 bytes
+        assert_eq!(name.len(), (data[fixed + 18] as usize).min(32));
+        assert_eq!(name, &data[fixed + 19..fixed + 19 + name.len()]);
+        // and what a node that serves the name "x" from the address of all zeros makes
+        // of the network
+        let mut watch: own_name::Watch<1, 1> = own_name::Watch::new(own_name::Config { passes: 1, needed: 1 }, Key::new(1, 2), &[b"x"], &[[0; 6]]).expect("a watch that can work");
+        let sighting = watch.on_network(name, &bss.bssid, bss.chanspec);
+        let want = match (name == b"x", bss.bssid == [0; 6]) {
+            (false, _) => own_name::Sighting::NotOurName,
+            (true, true) => own_name::Sighting::Ours { name: 0 },
+            (true, false) => own_name::Sighting::Outside { name: 0 },
+        };
+        assert_eq!(sighting, want);
+        let mut said = 0;
+        watch.close(|_| said += 1);
+        assert_eq!(said, (want == own_name::Sighting::Outside { name: 0 }) as u32);
         if let Some(f) = rid_ingest::remote_id_from_bss(&bss) {
             offset_in(bss.ies, f.payload);
             payload_holds(f.payload);
