@@ -6522,3 +6522,12 @@ After the two faults of entry (3) I looked for more of the same kind. Tests only
   no snapshot, and the owner's next `check` says so and exits 1. That is intended.
 - The cache in my event-loop tests is the size of yours (`el0-stor/src/engine.rs`: 32 slots, 64 queued),
   which I read to be sure. If you change it, say so: the faults of entry (3) depended on it.
+
+## 2026-12-27 (6): from the Conductor: replication with every snapshot, through the event loop; nothing asked of you
+
+- The gap I named in entry (4) is closed. A primary with all 64 snapshots, each of another tree: a first pass,
+  a second after a month of the schedule's work (ten removed, ten taken, a restore between), and a recovery
+  onto a replacement primary. Each as a `Pass` through two event loops of 32 cache blocks and 32 requests.
+  Objects, snapshots and locks are the same on all three volumes. **No fault found**; no engine change.
+- `hsp-sync` keeps the roots it has seen with their times and reports a snapshot of yours that is dated two
+  hours or more after one of them and holds an older root. Client only. An honest node never meets it.

@@ -109,7 +109,8 @@ an independent review.
     once that the schedule was set.
   - What the node answers as its schedule is its word. `check` and `schedule` hold it against the listing:
     no snapshot of the node's own, the newest older than a period, or locked for less than it says
-    (2026-12-27). Not found: a node that writes false times on its snapshots.
+    (2026-12-27). A snapshot dated after this device saw a root and holding an older one is found too. Not
+    found: a node that writes a false time and a false generation on a snapshot.
 - No physical power-cut qualification of any drive.
 - No reproducible build or independent review yet.
 

@@ -255,10 +255,19 @@ device can create, so a device's snapshot with the node's label does not stand i
 
 What it does not find:
 
-- A node that writes a false time on a snapshot, or lists a snapshot that holds nothing. What a snapshot
-  holds is found by restoring from it.
+- A node that writes a false time and a false generation on a snapshot, or lists a snapshot that holds
+  nothing. What a snapshot holds is found by restoring from it. (A false time alone is found since the same
+  day: next paragraph.)
 - A computer whose own clock is wrong reports a late snapshot that is not, or misses one.
 - It looks only when the owner runs `check` or `schedule`. Nothing runs by itself on a device yet.
 
 Tested on loopback (`a_node_that_does_not_take_its_snapshots_is_found_by_check`). No change to the node, the
 protocol or the format.
+
+**A new date on an old state (2026-12-27).** A snapshot holds the root generation of the commit it was taken
+at, and root generations only grow. The shell keeps the newest root it has seen with the time it first saw
+it (the state's `roots` file, the last 64). `check` and `schedule` hold each of the node's snapshots to it:
+one dated two hours or more after this device saw a root must hold that root or a newer one, or it is
+reported as stale and `check` exits 1. The two hours are what the two clocks may be apart. Nothing is known
+of the time before the device first looked. Tested as a rule and against a real node on loopback, where it
+is quiet; no test has a node that lies.
