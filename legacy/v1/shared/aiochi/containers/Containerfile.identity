@@ -14,7 +14,7 @@
 
 FROM docker.io/library/python:3.11-slim-bookworm
 
-LABEL maintainer="HookProbe Team <contact@example.com>"
+LABEL maintainer="HookProbe"
 LABEL version="1.0.0"
 LABEL description="AIOCHI Identity Engine - Device fingerprinting and labeling"
 

@@ -555,7 +555,7 @@ systemctl restart hookprobe-webserver
 ## 🤝 Support
 
 - **GitHub Issues**: https://github.com/hookprobe/hookprobe/issues
-- **Email**: contact@example.com
+- **Contact**: https://github.com/hookprobe
 - **Documentation**: See `/opt/hookprobe/src/web/SETUP_GUIDE.md`
 
 ## 📝 License

@@ -28,7 +28,7 @@ If you discover a **critical security vulnerability** that could compromise Hook
 
 Instead, please report it privately:
 
-📧 **Email**: contact@example.com  
+📧 **Report privately**: https://github.com/hookprobe/hookprobe/security/advisories/new  
 🔐 **PGP Key**: Available at upon request 
 ⏱️ **Response Time**: Within 24 hours for critical issues
 
@@ -331,7 +331,7 @@ RETENTION_NETWORK_FLOWS_DAYS=30      # Default: 30 days (minimal)
 # Automated breach detection and notification
 BREACH_DETECTION_ENABLED=true
 BREACH_NOTIFICATION_DEADLINE_HOURS=72  # GDPR requirement
-BREACH_NOTIFICATION_EMAIL="contact@example.com"
+BREACH_NOTIFICATION_EMAIL="security@example.com"
 
 # Response timeline:
 # T+0: Breach detected (automated)
@@ -424,8 +424,8 @@ cat /var/log/hookprobe/compliance-reports/compliance-report-$(date +%Y-%m-%d).tx
 #### Contact
 
 - **GDPR Documentation**: [GDPR.md](../../legacy/v1/docs/GDPR.md)
-- **Data Protection Officer**: contact@example.com
-- **Security Contact**: contact@example.com
+- **Data Protection Officer**: https://github.com/hookprobe
+- **Security Contact**: https://github.com/hookprobe/hookprobe/security/advisories/new
 
 **Note**: HookProbe provides GDPR-compliant tools and defaults. Final compliance is the operator's responsibility and may require legal review specific to your jurisdiction and use case.
 
@@ -456,10 +456,10 @@ cat /var/log/hookprobe/compliance-reports/compliance-report-$(date +%Y-%m-%d).tx
 
 | Purpose | Contact | Response Time |
 |---------|---------|---------------|
-| **Security Vulnerabilities** | contact@example.com | < 24 hours |
-| **Security Questions** | contact@example.com | < 48 hours |
-| **Incident Response** | contact@example.com | < 1 hour |
-| **General Inquiries** | contact@example.com | < 72 hours |
+| **Security Vulnerabilities** | https://github.com/hookprobe/hookprobe/security/advisories/new | < 24 hours |
+| **Security Questions** | https://github.com/hookprobe/hookprobe/security/advisories/new | < 48 hours |
+| **Incident Response** | https://github.com/hookprobe/hookprobe/security/advisories/new | < 1 hour |
+| **General Inquiries** | https://github.com/hookprobe | < 72 hours |
 
 ### PGP Keys
 

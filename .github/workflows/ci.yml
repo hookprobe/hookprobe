@@ -171,7 +171,7 @@ jobs:
   identity:
     name: "commit identity (noreply emails only)"
     # PR commits only: a personal / contact email in author, committer or Co-authored-by fails the PR before
-    # merge (the contact@example.com leak of 2026-11-21, tools/ci/commit_identity.py)
+    # merge (the contact-address leak of 2026-11-21, tools/ci/commit_identity.py)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:

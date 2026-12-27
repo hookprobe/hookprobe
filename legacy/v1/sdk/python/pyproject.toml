@@ -9,7 +9,7 @@ description = "HookProbe SDK — AI-Native Edge Security Platform"
 readme = "README.md"
 license = {text = "LicenseRef-HookProbe-HRL-1.0"}
 requires-python = ">=3.9"
-authors = [{name = "HookProbe Team", email = "contact@example.com"}]
+authors = [{name = "HookProbe Team"}]
 keywords = ["security", "ids", "npu", "edge-ai", "cybersecurity"]
 classifiers = [
     "Development Status :: 3 - Alpha",

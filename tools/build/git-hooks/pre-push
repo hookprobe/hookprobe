@@ -94,7 +94,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   check_range "$range" "personal email address"    '@(hotmail|gmail|outlook|yahoo|icloud|proton(mail)?|aol)[.][a-z]{2,}'
 
   # Commit IDENTITIES (author / committer / Co-authored-by) must be GitHub noreply addresses: the
-  # contact@example.com leak of 2026-11-21 came from a commit made with a copied contact email.
+  # contact-address leak of 2026-11-21 came from a commit made with a copied contact email.
   if [ "$remote_sha" = "$ZERO_SHA" ]; then
     id_args=(--not-remotes "$local_sha")
   else

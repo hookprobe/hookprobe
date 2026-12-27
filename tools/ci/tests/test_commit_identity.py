@@ -22,16 +22,16 @@ class Identity(unittest.TestCase):
                                      rec(ae="homepods@users.noreply.github.com")]), [])
 
     def test_contact_email_as_author_or_committer_fails(self):
-        self.assertEqual(len(c.problems([rec(ae="contact@example.com")])), 1)       # the 2026-11-21 leak
+        self.assertEqual(len(c.problems([rec(ae="contact@hookprobe.com")])), 1)       # the 2026-11-21 leak
         self.assertEqual(len(c.problems([rec(ce="hookprobe@hookprobe.com")])), 1)
         self.assertEqual(len(c.problems([rec(ae="someone@example.com", ce="someone@example.com")])), 2)
 
     def test_coauthor_trailers(self):
-        leak = rec(body="subject\n\nCo-authored-by: homepods <contact@example.com>\n")
+        leak = rec(body="subject\n\nCo-authored-by: homepods <contact@hookprobe.com>\n")
         self.assertEqual(len(c.problems([leak])), 1)
         role = rec(body="subject\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n")
         self.assertEqual(c.problems([role]), [])          # a role noreply exposes nobody
-        mention = rec(body="docs: the security contact is contact@example.com\n")
+        mention = rec(body="docs: the security contact is contact@hookprobe.com\n")
         self.assertEqual(c.problems([mention]), [])       # the contact address in prose is not an identity
 
     def test_lookalike_domain_rejected(self):

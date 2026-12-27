@@ -181,8 +181,8 @@ Send a test email to:
 
 1. **Create Email Aliases** (on internal mail server):
 ```
-dmarc-reports@hookprobe.com  →  contact@example.com
-dmarc-failures@hookprobe.com  →  contact@example.com
+dmarc-reports@hookprobe.com  →  security@example.com
+dmarc-failures@hookprobe.com  →  security@example.com
 ```
 
 2. **Use DMARC Analyzer** (Optional):

@@ -176,13 +176,13 @@ cloudflared tunnel info hookprobe-mail
 podman exec -it hookprobe-internal-mail bash
 
 # Add user
-setup email add contact@example.com SecurePassword123
+setup email add admin@example.com SecurePassword123
 
 # List users
 setup email list
 
 # Set quota
-setup quota set contact@example.com 10G
+setup quota set admin@example.com 10G
 ```
 
 ### 9. Configure Django Integration
@@ -401,4 +401,4 @@ podman exec hookprobe-dmz-mail-gateway postfix status
 
 - Documentation: /infrastructure/pod-009-email/README.md
 - Logs: /var/log/mail/
-- Issues: contact@example.com
+- Issues: https://github.com/hookprobe

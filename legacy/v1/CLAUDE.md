@@ -144,7 +144,7 @@ HookProbe is a **federated cybersecurity mesh**: a $75 Raspberry Pi running Hook
 ## Licensing
 
 All of `legacy/v1/` is **HRL-1.0**, with a commercial license available (the former proprietary modules were
-relicensed to HRL-1.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`). Contact: contact@example.com.
+relicensed to HRL-1.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`). Contact: https://github.com/hookprobe.
 
 ---
 
@@ -363,7 +363,7 @@ Commit format: `type(scope): brief description` + body + `Fixes: #123`. Types: `
 4. **AVOID command injection**
 5. **CHECK for secrets** before commit (`make security`; `deploy/*/config.sh` and `.env` files must never be committed with real values)
 
-Getting help: `docs/DOCUMENTATION-INDEX.md`, `shared/mesh/ARCHITECTURE.md`, GitHub Issues; security contact contact@example.com.
+Getting help: `docs/DOCUMENTATION-INDEX.md`, `shared/mesh/ARCHITECTURE.md`, GitHub Issues; security contact https://github.com/hookprobe/hookprobe/security/advisories/new.
 
 ---
 

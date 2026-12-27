@@ -2,7 +2,7 @@
 # Base image: Python 3.11 slim
 FROM python:3.11-slim
 
-LABEL maintainer="HookProbe Team <contact@example.com>"
+LABEL maintainer="HookProbe"
 LABEL description="HookProbe Django Web Application"
 LABEL version="5.0"
 

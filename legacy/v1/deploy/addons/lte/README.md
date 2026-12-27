@@ -1326,4 +1326,4 @@ LOGGING = {
 **Author**: HookProbe Team  
 **License**: MIT
 
-For questions or issues, open a GitHub issue or contact: contact@example.com
+For questions or issues, open a GitHub issue or contact: https://github.com/hookprobe

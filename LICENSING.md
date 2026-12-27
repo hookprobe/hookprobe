@@ -74,4 +74,5 @@ Component datasheets and the Radxa ROCK 5B reference schematic are not redistrib
 
 ## Contact
 
-Commercial licences, the CLA, compliance questions: **contact@example.com**
+Commercial licences, the CLA, compliance questions: contact FORENSICS SRL through
+**[the HookProbe organisation on GitHub](https://github.com/hookprobe)**.

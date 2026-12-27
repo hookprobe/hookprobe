@@ -28,7 +28,7 @@ the generated `.kicad_*` files, and include a regenerated `VALIDATION.md`.
 Dual-licensed (ADR 0064 D6):
 - **CERN-OHL-S-2.0** ([`LICENSE-CERN-OHL-S-2.0.txt`](LICENSE-CERN-OHL-S-2.0.txt)), or
 - **a commercial hardware licence** from HookProbe, for closed derivatives or white-label units.
-  Contact contact@example.com.
+  Contact: [HookProbe on GitHub](https://github.com/hookprobe).
 
 The **"HookProbe" name and any "HookProbe Certified" mark are not licensed** by either. A board you build
 from these files is not a HookProbe product unless HookProbe certifies it.

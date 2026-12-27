@@ -68,7 +68,7 @@ ADMINS = [
     ('HookProbe Admin', email.strip())
     for email in os.getenv(
         'ADMIN_EMAILS',
-        'contact@example.com'
+        'admin@example.com'
     ).split(',')
 ]
 
@@ -111,7 +111,7 @@ DEFAULT_FROM_EMAIL=HookProbe <noreply@hookprobe.com>
 SERVER_EMAIL=server@hookprobe.com
 SECURITY_TEAM_EMAILS=security@hookprobe.com,soc@hookprobe.com
 SOC_TEAM_EMAILS=soc@hookprobe.com
-ADMIN_EMAILS=contact@example.com
+ADMIN_EMAILS=admin@example.com
 
 # Company Info
 COMPANY_ADDRESS=123 Main St, City, State 12345

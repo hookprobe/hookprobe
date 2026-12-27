@@ -532,4 +532,4 @@ curl -u hookprobe:PASSWORD http://10.200.5.15:8123/?query=SELECT%201
 **Quick Support**:
 - ClickHouse Docs: https://clickhouse.com/docs
 - HookProbe Issues: https://github.com/hookprobe/hookprobe/issues
-- Email: contact@example.com
+- Contact: https://github.com/hookprobe

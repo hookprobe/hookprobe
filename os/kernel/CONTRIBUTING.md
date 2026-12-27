@@ -333,7 +333,7 @@ For security-related changes:
 **DO NOT** create public issues for security vulnerabilities.
 
 Instead:
-1. Email: contact@example.com
+1. Report privately: https://github.com/hookprobe/hookprobe/security/advisories/new
 2. Include detailed report (see SECURITY.md)
 3. Allow time for fix before disclosure
 
@@ -530,7 +530,7 @@ We pledge to make participation in HookProbe a harassment-free experience for ev
 
 ### Enforcement
 
-Violations can be reported to: contact@example.com
+Violations can be reported to: https://github.com/hookprobe
 
 Maintainers may:
 - Remove inappropriate content
@@ -544,7 +544,7 @@ Maintainers may:
 **Questions?**
 - Open a [Discussion](https://github.com/hookprobe/heqk/discussions)
 - Join our community chat (link TBD)
-- Email: contact@example.com
+- Contact: https://github.com/hookprobe
 
 **Stuck?**
 - Check [README.md](README.md) first
@@ -583,7 +583,7 @@ CERN-OHL-S-2.0 keep that licence. The policy of record is the repository root's 
 and the contribution terms (an inbound licence to FORENSICS SRL) are in the root
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#licensing-of-contributions).
 
-**Contact:** contact@example.com
+**Contact:** https://github.com/hookprobe
 
 ---
 
@@ -593,7 +593,7 @@ Every contribution, no matter how small, makes HookProbe better. We appreciate y
 
 ---
 
-**Questions?** Open a discussion or email contact@example.com
+**Questions?** Open a discussion or contact us through https://github.com/hookprobe
 
 **Ready to contribute?** Fork the repo and submit your first PR!
 

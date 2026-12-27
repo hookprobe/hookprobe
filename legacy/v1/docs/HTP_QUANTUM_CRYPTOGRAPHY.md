@@ -699,10 +699,10 @@ Conclusion:
 
 ## Business Contact
 
-- **Partnerships**: contact@example.com
-- **Enterprise Sales**: contact@example.com
-- **Technical Support**: contact@example.com
-- **Security Research**: contact@example.com
+- **Partnerships**: https://github.com/hookprobe
+- **Enterprise Sales**: https://github.com/hookprobe
+- **Technical Support**: https://github.com/hookprobe
+- **Security Research**: https://github.com/hookprobe/hookprobe/security/advisories/new
 
 ---
 
