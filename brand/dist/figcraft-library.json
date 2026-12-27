@@ -472,8 +472,8 @@
    "name": "status/info",
    "type": "color",
    "values": {
-    "dark": "#5C9BC5",
-    "light": "#005781"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -484,8 +484,8 @@
    "name": "status/info-fg",
    "type": "color",
    "values": {
-    "dark": "#5C9BC5",
-    "light": "#005781"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -508,8 +508,8 @@
    "name": "status/info-border",
    "type": "color",
    "values": {
-    "dark": "#5C9BC5",
-    "light": "#005781"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -652,8 +652,8 @@
    "name": "status/ai",
    "type": "color",
    "values": {
-    "dark": "#C9AAEE",
-    "light": "#472268"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -664,8 +664,8 @@
    "name": "status/ai-fg",
    "type": "color",
    "values": {
-    "dark": "#C9AAEE",
-    "light": "#472268"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -688,8 +688,8 @@
    "name": "status/ai-border",
    "type": "color",
    "values": {
-    "dark": "#C9AAEE",
-    "light": "#472268"
+    "dark": "#F3F3F3",
+    "light": "#1B2B36"
    }
   }
  },
@@ -712,7 +712,7 @@
    "name": "status/inactive",
    "type": "color",
    "values": {
-    "dark": "#DDE5EB",
+    "dark": "#6F767C",
     "light": "#6F767C"
    }
   }
@@ -760,7 +760,7 @@
    "name": "status/on-inactive",
    "type": "color",
    "values": {
-    "dark": "#1B2B36",
+    "dark": "#FFFFFF",
     "light": "#FFFFFF"
    }
   }
@@ -784,8 +784,8 @@
    "name": "severity/high",
    "type": "color",
    "values": {
-    "dark": "#D37E00",
-    "light": "#873D00"
+    "dark": "#D33F49",
+    "light": "#D33F49"
    }
   }
  },
@@ -856,7 +856,7 @@
    "name": "severity/on-high",
    "type": "color",
    "values": {
-    "dark": "#1B2B36",
+    "dark": "#FFFFFF",
     "light": "#FFFFFF"
    }
   }
@@ -904,8 +904,8 @@
    "name": "data/series-1",
    "type": "color",
    "values": {
-    "dark": "#5C9BC5",
-    "light": "#005781"
+    "dark": "#FFFFFF",
+    "light": "#1B2B36"
    }
   }
  },
@@ -917,7 +917,7 @@
    "type": "color",
    "values": {
     "dark": "#EEB868",
-    "light": "#AC7C2E"
+    "light": "#04624E"
    }
   }
  },
@@ -928,8 +928,8 @@
    "name": "data/series-3",
    "type": "color",
    "values": {
-    "dark": "#D37E00",
-    "light": "#873D00"
+    "dark": "#6F767C",
+    "light": "#787F85"
    }
   }
  },
@@ -940,8 +940,8 @@
    "name": "data/series-4",
    "type": "color",
    "values": {
-    "dark": "#C9AAEE",
-    "light": "#472268"
+    "dark": "#9EA6AB",
+    "light": "#444A4F"
    }
   }
  },
@@ -952,8 +952,8 @@
    "name": "data/series-5",
    "type": "color",
    "values": {
-    "dark": "#2B9095",
-    "light": "#006569"
+    "dark": "#D33F49",
+    "light": "#6F767C"
    }
   }
  },
@@ -964,8 +964,8 @@
    "name": "data/series-6",
    "type": "color",
    "values": {
-    "dark": "#CAD2D8",
-    "light": "#1B2B36"
+    "dark": "#7EBC89",
+    "light": "#D33F49"
    }
   }
  },
@@ -976,8 +976,8 @@
    "name": "data/series-7",
    "type": "color",
    "values": {
-    "dark": "#7EBC89",
-    "light": "#04624E"
+    "dark": "#DDE5EB",
+    "light": "#1A1A1A"
    }
   }
  },
@@ -988,8 +988,8 @@
    "name": "data/series-8",
    "type": "color",
    "values": {
-    "dark": "#FFFFFF",
-    "light": "#787F85"
+    "dark": "#787F85",
+    "light": "#5B6267"
    }
   }
  },
@@ -1060,8 +1060,8 @@
    "name": "data/diverging-1",
    "type": "color",
    "values": {
-    "dark": "#5C9BC5",
-    "light": "#005781"
+    "dark": "#FFFFFF",
+    "light": "#1B2B36"
    }
   }
  },
@@ -1072,8 +1072,8 @@
    "name": "data/diverging-2",
    "type": "color",
    "values": {
-    "dark": "#005781",
-    "light": "#5C9BC5"
+    "dark": "#9EA6AB",
+    "light": "#787F85"
    }
   }
  },
@@ -1096,8 +1096,8 @@
    "name": "data/diverging-4",
    "type": "color",
    "values": {
-    "dark": "#873D00",
-    "light": "#D37E00"
+    "dark": "#EEB868",
+    "light": "#EEB868"
    }
   }
  },
@@ -1108,8 +1108,8 @@
    "name": "data/diverging-5",
    "type": "color",
    "values": {
-    "dark": "#D37E00",
-    "light": "#873D00"
+    "dark": "#D33F49",
+    "light": "#D33F49"
    }
   }
  },
