@@ -120,6 +120,9 @@ as they are, with this result added. Three limits:
    definition the rule would alert on that.
 3. **Simulated users of 2017,** with no file sharing, games or phones (§4). The field study (M6) is still needed.
 
+**No blind spot of a known kind** (counted afterwards, 2026-12-26): the scanners cannot see a client with a public IPv6
+address, a frame with IP length 0 or odd VLAN tags. None of the 56,370,702 frames is one, and none was cut short.
+
 **Recount.** intel-data recounted from the output files, not from the captures: 0 alerts of any rule on any day, 58
 machine-days, 19.94 days, and every packet count equal to `FRAMES`. They also raised limit 2.
 
