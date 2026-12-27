@@ -5023,6 +5023,59 @@
    "notes": "The events hold neighbours' network names and access point addresses, and client addresses in other frames: possibly personal data, so sensitivity is high; personal_data says unknown because the field has no value for radio identifiers. training_use and redistribution are no by policy. The gate answers for the licence only; the limits in recommended_use are what allows a count. No legal review. ONE LOOK, 2026-12-27, 11:34:20Z to 11:35:02Z, by Neuro on the Pi (doc 109 section 9.1, https://github.com/hookprobe/hookprobe/pull/2999). Approved by the operator in the Neuro session: \"Yes, all days\", to \"Run the Pi count once on all stored Wi-Fi results back to 14 November, not just the last 7 days?\". Script ownnet_count.py, SHA-256 afbeff975553a2858273d42eb81024b05f7b37c76191f7af0ff48f8e0e126036, changed from the registered 254165f7... to skip files removed while it runs and to print names per day. intel-data read the change and tested it on 200 made-up folders before the run, but updated this entry only after it. Result: no verdict, 7 names where 20 are needed; no name with a second address in 38 name-days, 13 hours with beacons. The zeros are not a pass. Output SHA-256 6db699c0be33a36f1d34f3dd20a1f52101e09dd0e067dd1474d723e9a34b34c2, counts only, compared with the write-up by intel-data; the events themselves were not seen by intel-data. Limit: the bench's own networks may be among the 7."
   },
   {
+   "id": "hookprobe-server-exports-2026-12",
+   "name": "HookProbe public server, investigation report and detection tables (December 2026)",
+   "organisation": "HookProbe",
+   "country": "RO",
+   "geographic_coverage": "one public web server; visitors from anywhere",
+   "source_url": "https://github.com/hookprobe/hookprobe",
+   "download_url": null,
+   "api_endpoint": null,
+   "description": "Two folders exported from HookProbe's own public server on 2026-12-27: an investigation report with evidence files (failed SSH logins, SSH labels, web access and firewall logs), and 17 detection tables for all sites on the server, with real addresses. Not a public dataset. The files stay on the operator's machine; intel-data has not opened them and holds no copy.",
+   "category": "network_intrusion",
+   "subcategories": [
+    "ssh",
+    "alerts",
+    "field"
+   ],
+   "data_format": [
+    "tsv",
+    "parquet",
+    "log"
+   ],
+   "machine_readable": true,
+   "records": "failed SSH logins: 1,883 from 96 sources (counted by Neuro); the tables are not counted",
+   "collection_period": "not checked; exported 2026-12-27",
+   "publication_date": null,
+   "last_update": "2026-12-27",
+   "update_frequency": "one export",
+   "labels_available": false,
+   "label_quality": "The report has SSH labels made in the investigation; not checked by intel-data.",
+   "known_limitations": "One server. The tables hold data of all sites on it, customers included, and cannot be assumed to be separable.",
+   "license_id": "hookprobe-hrl-1.0",
+   "license_class": "COMMERCIAL",
+   "commercial_use": "yes",
+   "training_use": "no",
+   "redistribution": "no",
+   "attribution": null,
+   "personal_data": "raw_ips",
+   "sensitivity": "high",
+   "access": "eligibility_restricted",
+   "collaboration_route": null,
+   "recommended_use": "ON HOLD: the tables, the web access log and the firewall log are not opened until the operator has settled customers' data and a deletion date for them. The failed-login file is development data for kernel rule 124: totals only, no address and no user name. Never training, never a prompt, no copy, no row in the tree.",
+   "collections": [
+    "none"
+   ],
+   "priority": 2,
+   "acquisition": null,
+   "verified_on": "2026-12-27",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://github.com/hookprobe/hookprobe/blob/main/docs/research/intel-data/HEQK-DATA-GOVERNANCE.md"
+   ],
+   "notes": "READ 2026-12-27 by Neuro at the operator's word, without a pre-registration: the READMEs, the review notes, three report files, the failed-login file with one script (totals), column names and the first row of the SSH label file, two rows each of the two failed-login files, addresses hidden. NOT opened: the 17 tables, the web access log, the firewall log. Failed-login lists can hold passwords typed as user names. The operator's answer on customers' terms (see hookprobe-web-server-logs) was about web requests only. training_use and redistribution are no by policy, not by licence. No legal review. Retention: undecided; the operator decides."
+  },
+  {
    "id": "hookprobe-synthetic-soc",
    "name": "HookProbe synthetic SOC triage templates",
    "organisation": "HookProbe",
