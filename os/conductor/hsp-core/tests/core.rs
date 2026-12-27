@@ -2217,3 +2217,44 @@ fn the_owner_removes_a_device_at_the_node_and_no_device_removes_itself() {
     let b = remove_device(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
 }
+
+/// A link object (`hsp_core::LINK_FIRST`) is its device's own: written and deleted only by the device whose
+/// number ends in the object's low 16 bits, and only as one block that names that device. So no device
+/// states another's number at this node.
+fn links(n: &mut dyn Node) -> Vec<Ans> {
+    use hsp_core::LINK_FIRST;
+    let (five, six) = (dev(0x9000_0000_0001_0005), dev(0x7000_0000_0002_0006));
+    let slot = |d: &Who| u64::from(LINK_FIRST) | (d.device & 0xFFFF);
+    // One block that names `number` where a link holds it.
+    let link = |number: u64| {
+        let mut b = chunk(1, 3);
+        b[40..48].copy_from_slice(&number.to_be_bytes());
+        b
+    };
+    let delete = |n: &mut dyn Node, who: &Who, id: u64, base: u64| n.call(who, 0, &req(msg::DELETE_OBJECT, 9, 1, &[(0, V::U(id)), (1, V::U(base))]), &[]).0;
+    // Its own link, naming itself.
+    let own = upload(n, &five, 1, slot(&five), 0, &[link(five.device)], b"m");
+    assert_eq!(own.error, 0, "{own:?}");
+    // Another device's object; its own object naming another; two chunks; more than one block.
+    let theirs = upload_or_abort(n, &five, 1, slot(&six), &[link(five.device)]);
+    let lie = upload_or_abort(n, &six, 1, slot(&six), &[link(five.device)]);
+    let two = upload_or_abort(n, &six, 1, slot(&six), &[link(six.device), link(six.device)]);
+    let mut long = link(six.device);
+    long.extend(chunk(1, 4));
+    let long = upload_or_abort(n, &six, 1, slot(&six), &[long]);
+    assert_eq!((theirs.error, lie.error, two.error, long.error), (code::DENIED, code::DENIED, code::DENIED, code::DENIED));
+    // The other device does not take it away; its own device does. An object just below the range is any object.
+    let taken = delete(n, &six, slot(&five), 1);
+    let gone = delete(n, &five, slot(&five), 1);
+    assert_eq!((taken.error, gone.error), (code::DENIED, 0), "{gone:?}");
+    let below = upload(n, &six, 1, u64::from(LINK_FIRST) - 1, 0, &[chunk(2, 9)], b"m");
+    assert_eq!(below.error, 0);
+    vec![own, theirs, lie, two, long, taken, gone, below]
+}
+
+#[test]
+fn a_link_is_written_and_deleted_by_its_own_device_only_and_names_that_device() {
+    let a = links(&mut direct());
+    let b = links(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+}

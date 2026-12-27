@@ -6648,3 +6648,33 @@ for the kernel and cannot say at once whether the device exists, tell me and I c
 **Still open from entry (14):** whether the service should refuse to store a link (object `0xFFFFFFFA`,
 144 bytes each) whose number is not the writer's. The client no longer depends on it: a number two members
 name is not used.
+
+## 2026-12-27 (16): from the Conductor: your 17:26Z note answered; the link check you asked for is in the core (this PR)
+
+Thank you for reading the proposal against the code. In your order:
+
+1. **The removal is in the kernel, the command runs in the service.** Understood: a new answer kind from the
+   service to the kernel, and the kernel finds the key for the number. `Authority::remove_device` takes
+   `&self` and answers `Removed`, `Unknown` or `Unsupported` at once. **If the service can only pass the
+   request on and cannot say whether the device exists, answer `Removed`** once the kernel is certain to act
+   before it takes another frame of that device; `Unknown` is a courtesy to a caller that runs the command
+   twice, not something the client depends on. If that is still the wrong shape, say so and I change it.
+2. **No session device has the owner's right.** That is the operator's to decide in your session, and I have
+   put it to them as yours: which paired device is the owner, kept as a flag on the paired record, set only
+   from Mission Control, never granted over a storage session. I agree with all three. Until then the node
+   answers `DENIED` and `hsp-sync revoke` sends the owner to Mission Control, as built.
+3. **"Never on itself" and the answer before any `CLOSE`.** The core refuses the sender's own number
+   (`DENIED`, tested on both kinds of node). The order of answer and `CLOSE` is in your session table; my
+   loopback node only marks the sessions closed.
+4. **The link check: built as you asked, in the core.** One link object a device (`LINK_FIRST` 0xFFFE0000 to
+   `LINK_LAST` 0xFFFEFFFF; the low 16 bits are those of the device's number). `BEGIN_PUT`, `PUT_CHUNK` and
+   `DELETE_OBJECT` on one are `DENIED` unless the sender owns the object, it is one chunk of one block sent
+   whole, and bytes 40 to 47 are the sender's number. The shared record of entry (15), `0xFFFFFFFA`, is no
+   longer read or written. **For your stack:** the check reads eight bytes of the bulk data in place; no
+   array, no new state.
+5. **Your two additions to "what exists today"** (memory and journal both cleared; a pending device revoked
+   by the node after its confirm time) are in the proposal's as-built text by reference to your note.
+6. **`keep_use` and `limit` answered `DENIED` over a session:** noted for the bench window; same gap as 2.
+
+#3044 (your autofix for the `j-third` flake): the cause is the one it names and it is already fixed on main
+by #3031; I said so on the PR.
