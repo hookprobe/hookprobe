@@ -751,7 +751,39 @@ pub fn overwrite(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, object: u32, bytes
 
 /// Every device is lost: a new device (after `request`) is signed in by the recovery key the owner typed, and
 /// takes every epoch's key. Returns the devices on the roster and the epochs it holds.
+///
+/// **Not checked against anything the owner holds but the recovery key**, and that is not enough: the
+/// recovery key's public half is in the roster the node stores, so a node can make up a roster of its own
+/// that names it, and wrap a key it knows to it. The new device would take that key and seal its files under
+/// it. [`recover_checked`] closes it and is what the shell's `recover` does unless told otherwise.
 pub fn recover(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
+    recover_with(shell, cfg, typed, None, entropy)
+}
+
+/// [`recover`], and the node's roster must pass through `head`: a `ROSTER` line the owner kept with the
+/// recovery key (`enrol` shows the first; any later one from `admit` or `members` does as well, since the
+/// chain only grows). A roster the node made up does not pass, and nothing is taken or written.
+pub fn recover_checked(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, head: &str, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
+    let head = head_of(head)?;
+    recover_with(shell, cfg, typed, Some(head), entropy).map_err(not_shown)
+}
+
+/// A `ROSTER` line as the person carried it: the number of entries, a dash, the hash of the last.
+fn head_of(text: &str) -> Result<(u32, [u8; 32]), String> {
+    let parsed = text.trim().split_once('-').and_then(|(len, h)| Some((len.parse::<u32>().ok().filter(|l| *l > 0)?, unhex32(h)?)));
+    parsed.ok_or_else(|| "--roster is a ROSTER line an enrolled device showed (`enrol`, `admit`, `members`): a number, a dash, 64 hex digits".to_string())
+}
+
+/// What a roster that does not pass through the carried head is called.
+fn not_shown(e: String) -> String {
+    if e.contains("does not pass through") {
+        "the node's roster is not the one the enrolled device showed: it does not pass through that head. The node serves another household's roster, an older one, or one it made up. Nothing was taken from it".to_string()
+    } else {
+        e
+    }
+}
+
+fn recover_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, shown: Option<(u32, [u8; 32])>, entropy: &mut dyn EntropySource) -> Result<(usize, usize), String> {
     let me = device(cfg.state)?;
     if cfg.state.join("key").exists() {
         return Err("this state holds a namespace key already".into());
@@ -764,7 +796,7 @@ pub fn recover(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, entropy
     let mut client = Client::new(cfg.namespace);
     refresh(shell, &mut client, &mut index)?;
     let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster for this namespace")?;
-    let mut roster = roster_of(cfg, &chain, known(cfg.state))?;
+    let mut roster = roster_of(cfg, &chain, shown.or(known(cfg.state)))?;
     if !roster.member(&recovery.public().sign) {
         return Err("the roster does not name this recovery key: it was replaced, or it is another namespace's".into());
     }
@@ -807,9 +839,8 @@ pub fn join(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<usize, String
 /// or an older or other household's, does not pass, and nothing is taken from it. A roster that has grown
 /// since the head was shown does pass.
 pub fn join_checked(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, head: &str) -> Result<usize, String> {
-    let parsed = head.trim().split_once('-').and_then(|(len, h)| Some((len.parse::<u32>().ok().filter(|l| *l > 0)?, unhex32(h)?)));
-    let head = parsed.ok_or("--roster is the ROSTER line an enrolled device shows after `admit`: a number, a dash, 64 hex digits")?;
-    join_with(shell, cfg, Some(head)).map_err(|e| if e.contains("does not pass through") { "the node's roster is not the one the enrolled device showed: it does not pass through that head. The node serves another household's roster, an older one, or one it made up. Nothing was taken from it".to_string() } else { e })
+    let head = head_of(head)?;
+    join_with(shell, cfg, Some(head)).map_err(not_shown)
 }
 
 fn join_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: Option<(u32, [u8; 32])>) -> Result<usize, String> {

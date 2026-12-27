@@ -1650,3 +1650,59 @@ fn a_roster_the_node_made_up_is_refused_by_a_join_that_checks_the_head_the_owner
         assert!(!fresh.0.join("key").exists());
     }
 }
+
+/// Every device is lost and the owner has the recovery key. Its public half is in the roster the node
+/// stores, so a node can make up a roster that names it and wrap a key of its own to it. A recovery that
+/// checks nothing but the key takes that; one that also has a ROSTER line the owner kept refuses it.
+#[test]
+fn a_roster_the_node_made_up_around_the_recovery_key_is_refused_when_the_owner_kept_a_head() {
+    use hsp_sync::members::{recover_checked, roster_head};
+    let (honest, forging) = (Served::start(), Served::start());
+    let (owner, intruder) = (Dir::new("r-owner"), Dir::new("r-intruder"));
+    init(&owner.0, &mut entropy()).unwrap();
+    let recovery = honest.run(|s| enrol(s, &cfg(&owner.0), &mut entropy())).ok().unwrap().recovery;
+    let head = roster_head(&owner.0).unwrap();
+    assert!(head.starts_with("2-"), "the head `enrol` shows: the first device and the recovery key");
+    // The roster grows after the owner wrote the head down.
+    let second = Dir::new("r-second");
+    let (keys, fingerprint) = request(&second.0, &mut entropy()).unwrap();
+    honest.run(|s| admit(s, &cfg(&owner.0), &keys, &fingerprint, &mut entropy())).unwrap();
+
+    // The other disk: a household of the intruder's, to which it adds the owner's recovery key (public, read
+    // from the roster) and wraps its own namespace key to it.
+    init(&intruder.0, &mut entropy()).unwrap();
+    forging.run(|s| enrol(s, &cfg(&intruder.0), &mut entropy())).ok().unwrap();
+    let key_of = |d: &Dir| std::fs::read_to_string(d.0.join("key")).unwrap().split_whitespace().last().unwrap().to_string();
+    let target = Keys::recovery(&hsp_client::keys::recovery_from_text(recovery.as_bytes()).unwrap()).public();
+    let mut made_up = roster_in(&intruder);
+    let entry = Entry::sign(&made_up, Kind::Recovery, &target, &device_of(&intruder));
+    made_up.take(&entry).unwrap();
+    let mut chain = std::fs::read(intruder.0.join("chain")).unwrap();
+    chain.extend_from_slice(&entry);
+    let theirs: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&key_of(&intruder)[2 * i..2 * i + 2], 16).unwrap()).collect();
+    let wrapped = envelope::seal(&made_up, &device_of(&intruder), &target, 1, &Key::new(theirs.try_into().unwrap()), &[9; 32]).unwrap();
+    forging.run(|s| overwrite(s, &cfg(&intruder.0), ROSTER, &chain)).unwrap();
+    forging.run(|s| overwrite(s, &cfg(&intruder.0), KEYRING, &wrapped)).unwrap();
+
+    let fresh = |name: &str| {
+        let d = Dir::new(name);
+        request(&d.0, &mut entropy()).unwrap();
+        d
+    };
+    // With the recovery key alone, the new device takes the intruder's key.
+    let fooled = fresh("r-fooled");
+    forging.run(|s| recover(s, &cfg(&fooled.0), &recovery, &mut entropy())).unwrap();
+    assert_eq!(key_of(&fooled), key_of(&intruder));
+    // With the head the owner kept, it is refused, and nothing is taken or written.
+    let careful = fresh("r-careful");
+    let e = forging.run(|s| recover_checked(s, &cfg(&careful.0), &recovery, &head, &mut entropy())).unwrap_err();
+    assert!(e.contains("not the one the enrolled device showed"), "{e}");
+    assert!(!careful.0.join("key").exists() && !careful.0.join("chain").exists());
+    // The same state recovers on the household's node with the same head, old as it is.
+    assert_eq!(honest.run(|s| recover_checked(s, &cfg(&careful.0), &recovery, &head, &mut entropy())), Ok((3, 1)));
+    assert_eq!(key_of(&careful), key_of(&owner));
+    // A head that is not one is refused before anything is asked.
+    let other = fresh("r-other");
+    assert!(honest.run(|s| recover_checked(s, &cfg(&other.0), &recovery, "2-zz", &mut entropy())).is_err());
+    assert!(!other.0.join("key").exists());
+}

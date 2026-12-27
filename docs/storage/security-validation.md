@@ -70,6 +70,11 @@ an independent review.
   with a key it knows. Closed in the reference shell 2026-12-27 by a head the person carries
   (`hsp-sync join --roster`; `key-management.md` section 5a, "A new device's first contact"). Not audited.
   Not built: the same in the client application and in Mission Control's pairing.
+- **Recovery's first contact**: the recovery key alone did not tell a new device which household the node
+  serves (its public half is in the roster; a node could build a roster around it). Closed in the reference
+  shell 2026-12-27 by a roster head kept with the key (`hsp-sync recover --roster`; `key-management.md`
+  section 5a). Not audited. **For the review and the operator:** whether the recovery key should itself
+  bind the roster (sign its first entry, or carry its hash), so that the owner keeps one thing.
 - **Checkpoints that reach a device by a way the node does not control**: built in the reference shell
   2026-12-27 as text one device writes and another takes (`hsp-sync carry-checkpoints`, `take-checkpoints`;
   `key-management.md` section 5a, "Checkpoints carried by hand"). Not audited. Not built: any way that

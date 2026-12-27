@@ -9,6 +9,7 @@
 //! hsp-sync snapshot --node … --key-file F --state DIR --number N [--lock-days D]   (N 0 to 31, D at most 30)
 //! hsp-sync snapshots | drop-snapshot --number N | restore --number N   (restore: the owner only)
 //! hsp-sync pull-snapshot --number N --to NEWDIR [--name FILE]          (files as a snapshot holds them; restores nothing)
+//! hsp-sync recover --roster HEAD                                      (HEAD: a ROSTER line kept with the recovery key)
 //! hsp-sync join --roster HEAD                                         (HEAD: the ROSTER line `admit` showed on the enrolled device)
 //! hsp-sync carry-checkpoints --key-file F --state DIR [--out FILE]     (no node: what this device saw, signed, as text)
 //! hsp-sync take-checkpoints --key-file F --state DIR --file FILE       (no node: take another device's; `check` compares)
@@ -462,6 +463,10 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("ENROLLED this device: {}", e.fingerprint);
             println!("RECOVERY KEY, shown this once. Write it down and keep it away from this device:");
             println!("{}", e.recovery);
+            if let Some(head) = hsp_sync::members::roster_head(&state) {
+                println!("ROSTER {head}");
+                println!("Keep the ROSTER line with the recovery key. `recover` on a new device asks for both: the key alone does not tell it which household the node is serving");
+            }
             Ok(true)
         }
         "admit" => {
@@ -505,8 +510,12 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             println!("Type the recovery key and press Enter:");
             let mut typed = String::new();
             std::io::stdin().read_line(&mut typed).map_err(|e| format!("the recovery key is not read: {e}"))?;
-            let (devices, epochs) = hsp_sync::members::recover(&mut shell, &cfg, typed.trim(), &mut entropy)?;
-            println!("RECOVERED: this device holds the keys of {epochs} epochs. The roster has {devices} devices");
+            let (devices, epochs) = match (&roster, unchecked_roster) {
+                (Some(head), _) => hsp_sync::members::recover_checked(&mut shell, &cfg, typed.trim(), head, &mut entropy)?,
+                (None, true) => hsp_sync::members::recover(&mut shell, &cfg, typed.trim(), &mut entropy)?,
+                (None, false) => return Err("--roster HEAD is needed: a ROSTER line kept with the recovery key (`enrol`, `admit` and `members` show one). Without it this device would take whatever roster the node serves that names the recovery key; --unchecked-roster does that, for a bench".into()),
+            };
+            println!("RECOVERED: this device holds the keys of {epochs} epochs. The roster has {devices} devices{}", if roster.is_some() { ", and it is the one the ROSTER line names" } else { ". NOT CHECKED: the node chose the roster" });
             Ok(true)
         }
         "join" => {
