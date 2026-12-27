@@ -10,7 +10,7 @@ use hsp_client::keys::{checkpoint, envelope, Entry, Keys, Kind, Roster, CHECKPOI
 use hsp_client::seal::Key;
 use hsp_sync::members::{admit, enrol, join, list, new_recovery, overwrite, recover, repair, request, revoke, CHECKPOINTS, KEYRING, LINKS, ROSTER};
 use hsp_core::Volume;
-use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, pull_snapshot, push, snapshot_files, verify_snapshot, Since, read, remove, restore, schedule, schedule_kept, set_limit, stale, Stale, CLOCKS_APART, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
+use hsp_sync::{check, check_with, drop_snapshot, init, kept, late_after, pull, pull_snapshot, push, snapshot_files, verify_snapshot, Since, put_back, read, remove, restore, schedule, schedule_kept, set_limit, stale, Stale, CLOCKS_APART, set_schedule, snapshot, snapshots, usage, verify, Config, Kept, Restored, Sched, Shot};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1501,4 +1501,64 @@ fn what_a_snapshot_holds_is_listed_against_now_and_read_back_whole_without_writi
     // Once the snapshot is deleted there is nothing to list or read.
     node.run(|s| drop_snapshot(s, &cfg(&state.0), 4)).unwrap();
     assert!(node.run(|s| verify_snapshot(s, &cfg(&state.0), 4, None, None)).is_err());
+}
+
+#[test]
+fn one_old_file_is_put_back_from_a_snapshot_and_unsaved_changes_are_not_written_over() {
+    let node = Served::start_with(Volume { snapshot: true, owner: false }, Some(1_800_000_000));
+    let (state, folder) = (Dir::new("pb-state"), Dir::new("pb-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    folder.write("report.txt", b"the first wording");
+    folder.write("other.txt", b"another file");
+    folder.write("photos/one.bin", &big());
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| snapshot(s, &cfg(&state.0), 6, 0)).unwrap();
+    folder.write("report.txt", b"a second wording, longer than the first");
+    folder.write("other.txt", b"another file, changed and stored");
+    std::fs::remove_file(folder.0.join("photos/one.bin")).unwrap();
+    std::fs::remove_dir(folder.0.join("photos")).unwrap();
+    node.run(|s| remove(s, &cfg(&state.0), "photos/one.bin")).unwrap();
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+
+    // A changed file: the old bytes are in the folder and are the node's newest version.
+    let p = node.run(|s| put_back(s, &cfg(&state.0), 6, "report.txt", &folder.0, &mut entropy())).unwrap();
+    assert!(!p.same && p.from.3 == 17, "{p:?}");
+    assert_eq!(p.pushed.stored.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["report.txt"], "that file and no other");
+    assert_eq!(folder.read("report.txt"), b"the first wording");
+    assert_eq!(folder.read("other.txt"), b"another file, changed and stored", "no other file is rolled back");
+    // A deleted file comes back where it was.
+    let p = node.run(|s| put_back(s, &cfg(&state.0), 6, "photos/one.bin", &folder.0, &mut entropy())).unwrap();
+    assert_eq!(p.pushed.stored.len(), 1);
+    assert_eq!(folder.read("photos/one.bin"), big());
+    // Another device takes both as any new version.
+    let (b_state, b_folder) = (Dir::new("pb-b-state"), Dir::new("pb-b-folder"));
+    std::fs::copy(state.0.join("key"), b_state.0.join("key")).unwrap();
+    let got = node.run(|s| pull(s, &cfg(&b_state.0), &b_folder.0)).unwrap();
+    assert!(got.refused.is_empty(), "{:?}", got.refused);
+    assert_eq!(b_folder.read("report.txt"), b"the first wording");
+    assert_eq!(b_folder.read("photos/one.bin"), big());
+    assert_eq!(b_folder.read("other.txt"), b"another file, changed and stored");
+
+    // Already those bytes: nothing is stored.
+    let p = node.run(|s| put_back(s, &cfg(&state.0), 6, "report.txt", &folder.0, &mut entropy())).unwrap();
+    assert!(p.same && p.pushed.stored.is_empty());
+
+    // A file with changes this device has not stored is not written over, and nothing is fetched.
+    folder.write("other.txt", b"typed this morning, not stored yet");
+    let e = node.run(|s| put_back(s, &cfg(&state.0), 6, "other.txt", &folder.0, &mut entropy())).unwrap_err();
+    assert!(e.contains("has changes this device has not stored"), "{e}");
+    assert_eq!(folder.read("other.txt"), b"typed this morning, not stored yet");
+    // Once it is stored, the old version goes back over it; the morning's version stays in no snapshot, as said.
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    node.run(|s| put_back(s, &cfg(&state.0), 6, "other.txt", &folder.0, &mut entropy())).unwrap();
+    assert_eq!(folder.read("other.txt"), b"another file");
+
+    // A name the snapshot does not hold, a name that is no name, a snapshot that is not there: nothing changes.
+    for (number, name) in [(6, "never.txt"), (6, "../outside"), (9, "report.txt")] {
+        assert!(node.run(|s| put_back(s, &cfg(&state.0), number, name, &folder.0, &mut entropy())).is_err(), "{number} {name}");
+    }
+    assert_eq!(folder.read("report.txt"), b"the first wording");
+    assert!(!state.0.join("putback").exists(), "the side folder is gone");
+    let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
 }
