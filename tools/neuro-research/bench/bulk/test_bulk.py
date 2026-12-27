@@ -106,6 +106,7 @@ check("117 over ipv6, syn-ack", run(sweep6(9, flags=0x12))[0], [])
 check("117, one device over both", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(5)])[0]], [])
 check("117, both together", [a[0] for a in run([four(0, 5)] + [four(0, 10)] + syn(1, 10) + [six(2 + i, M(5), M(10 + i), LL, LL, 445, 2, 0) for i in range(6)])[0]], ["117"])
 check("ipv6 without hardware addresses", (lambda x: (x["v6_admin"], x["v6_admin_lost"]))({k: int(v) for k, v in run([(t, f[14:]) for t, f in sweep6(9)], link=101)[2].items()}), (9, 9))
+check("hardware addresses", sorted(tuple(l.split("\t")[2:]) for l in subprocess.run([B, "x"], input=pcap([four(0, 5), four(1, 5), four(2, 6)]), capture_output=True).stdout.decode().splitlines() if l[0] == "H"), [("020000000005", H, "2"), ("020000000006", "192.168.1.6", "1")])
 check("length 0", run(up(0, 2, length=0))[2]["len0"], "2")
 
 
