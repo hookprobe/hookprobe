@@ -191,13 +191,28 @@ node as behind until it is revoked, which it can also do through the node; it sa
 not which files. The text holds root generations, members' public keys and signatures: no key and nothing of
 a file. Listed for the review with the rest of section 5a.
 
+**A new device's first contact (`hsp-sync`, 2026-12-27).** A device that has seen no roster had nothing to
+compare the node's with. It checked that the chain is whole, is for the node it paired with and names
+itself, and a node can make all of that up: a first entry of its own, the new device added (its public keys
+pass through the node when the owner admits it), and a namespace key the node knows wrapped to it. The
+device would then seal its files under a key the node holds. Shown in a test: an unchecked `join` takes such
+a roster and that key. Since 2026-12-27 `admit` and `members` show the roster's head (`ROSTER 2-…`, the
+number of entries and the hash of the last, 66 characters, nothing secret), the person carries it to the new
+device, and `join --roster` takes the node's roster only if its chain passes through that head. A roster
+that grew since still passes; a made-up, older or other household's does not, and nothing is taken from it.
+`join` without it stops and says so; `--unchecked-roster` is the old behaviour, for a bench. What is left:
+the head is long to type (the two devices are side by side when one admits the other, so a QR or a paste is
+the intended way, and the client application has to do the same); and the new device still trusts the
+enrolled device's screen, as it does for the fingerprint.
+
 **What a revocation here does not do:** it does not end the device's session at the node. That is done
 where the device was paired (Mission Control), and until then the node still serves it and takes its
 writes; the other devices would read a file it stores under an old epoch's key.
 
 **Limits.** Every member may add and revoke; there is no owner apart from the members. A device on first
-contact has nothing to compare the roster with: it checks that the chain is whole, is for the node it paired
-with, and names itself. A device keeps the checkpoints it has read (`hsp-sync`, the state's `marks`,
+contact has nothing of its own to compare the roster with: it checks that the chain is whole, is for the node
+it paired with, and names itself, and since 2026-12-27 that it passes through the head the person carried
+from an enrolled device ("A new device's first contact" above). A device keeps the checkpoints it has read (`hsp-sync`, the state's `marks`,
 2026-12-25): for every member the one that names the newest root generation, from the node or from its own
 copy. So a node that once showed a device that it is behind what a member stored cannot take that back by
 serving older checkpoints or none; `check` then also says how many members' checkpoints are served older than
