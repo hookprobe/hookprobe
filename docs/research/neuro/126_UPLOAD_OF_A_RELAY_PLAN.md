@@ -68,7 +68,7 @@ built and tried for one minute (38 orders, 38 pages back); its upload was not lo
 
 ## 7. Result: not useful, the idea ends
 
-One count on 2026-12-27, 21:16 UTC, with plan and tool at `207101a56`; tool SHA-256 `3317097c255dbfeb78c52a4da0e9733fa2b2442e14188006a0c95e99b7c17c1a`. The recount by the intel-data session is open.
+One count on 2026-12-27, 21:16 UTC, with plan and tool at `207101a56`; tool SHA-256 `3317097c255dbfeb78c52a4da0e9733fa2b2442e14188006a0c95e99b7c17c1a`. The recount by the intel-data session gave the same figures.
 
 | TV | Hours with a frame | Upload | Download | Upload / download | Busiest 24 hours | Busiest hour |
 |---|---|---|---|---|---|---|
@@ -81,7 +81,7 @@ One count on 2026-12-27, 21:16 UTC, with plan and tool at `207101a56`; tool SHA-
 **Limit: twice 331 MB = 662 MB in 24 hours, against at most 100 MB to be useful.** It would reach 2 of the 7 published relays. The result does not hang on the one busy Sony: with the quietest TV
 alone the limit would be 199 MB, also too high.
 
-- **What is different is the balance, not the amount.** A normal TV uploads 0.6 to 2 MB for 100 MB it receives, a relay about as much as it receives. This was printed only and nothing is chosen from it. It is no
+- **What is different is the balance, not the amount.** A normal TV uploads 0.6 to 2 MB for 100 MB it receives, a relay, as we assume (§1), about as much as it receives. This was printed only and nothing is chosen from it. It is no
   rule yet: the same TV streams 5 to 14 GB a day, and that hides a relay of some hundred MB in any daily balance. Whether quiet hours show it is a new question with its own plan. The five TVs have now been
   looked at for upload, so only the six sealed ones could test it.
 - **For heqk:** no rule from this. A hijacked TV box that behaves like a quiet relay stays unseen by our rules on places, names and upload. What remains against it is what does not need its traffic pattern: known
