@@ -154,6 +154,46 @@ def check_themes(t) -> list:
             for th in tk.THEMES for rel in sorted(set().union(*sets.values()) - sets[th])]
 
 
+GREY_CHROMA = 0.02      # OKLCH chroma. The greys measure 0.013 at most; Jet Black, the least colourful brand colour, measures 0.030.
+
+
+def _hexes(v):
+    """Every colour written inside a resolved token value."""
+    if isinstance(v, dict):
+        if isinstance(v.get("hex"), str):
+            yield v["hex"].upper()
+        for x in v.values():
+            yield from _hexes(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _hexes(x)
+
+
+def check_palette(t) -> list:
+    """The palette is the named brand colours and greys. No other token may hold a colour of its own."""
+    out = []
+    named = sorted(str(c.get("token")) for c in t.ext.get("palette", []))
+    signals = sorted(p for p in t.index if p.startswith("color.signal."))
+    if named != signals:
+        out.append(f"T6 color.signal: it must hold exactly the named brand colours ({', '.join(named)}); it holds {', '.join(signals)}")
+    for p in t.index:
+        if p.startswith("color.palette.") and colorlab.oklch(t.hex(p))[1] > GREY_CHROMA:
+            out.append(f"T6 {p}: {t.hex(p)} is not a grey. Only greys may be added to the five brand colours")
+    allowed = {t.hex(p) for p in t.index if p.startswith(("color.palette.", "color.signal."))}
+    exempt = []
+    for e in t.ext.get("outsidePalette", []):
+        if not isinstance(e, dict) or not e.get("token") or not e.get("why"):
+            out.append(f"T6 outsidePalette {e}: it needs a token and why")
+        else:
+            exempt.append(e["token"])
+    for p in t.index:
+        if p.startswith(("color.palette.", "color.signal.")) or any(p == x or p.startswith(x + ".") for x in exempt):
+            continue
+        for hx in sorted(set(_hexes(t.resolve(p))) - allowed):
+            out.append(f"T6 {p}: {hx} is not a palette colour. Use one of the five or a grey")
+    return out
+
+
 def check_pictures(root) -> list:
     """An SVG is shown by browsers and by GitHub, so it holds drawing only: nothing that runs, loads or moves."""
     out = []
@@ -350,7 +390,7 @@ def check(root) -> list:
     if errs:
         return errs         # nothing else can be trusted while the tokens do not resolve
     errs = [f"G1 {rel}: out of date. Run tools/brand/build.py and commit the result" for rel in build.stale(root)]
-    errs += check_themes(t) + check_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
+    errs += check_themes(t) + check_palette(t) + check_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
     for rel in public_files(root):
         errs += check_text(read(root, rel), rules, rel)
     return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t)

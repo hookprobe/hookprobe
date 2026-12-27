@@ -84,22 +84,47 @@ Source: the published package `@atlaskit/tokens` v20.17.0 and the design system'
 | Errors | Minimal and instructive: only what is needed now, then the next step. Delight is for success, never for errors. | P |
 | Colour, spacing | Not obtained for this document. | none |
 
+### Colour rules in eight published guides
+
+Read on 2026-12-27 to check the five-colour palette against common practice. Sources: IBM Design Language and Carbon,
+Deutsche Telekom Scale, Orange Boosted, the Mastercard brand centre, the Dropbox brand site, PatternFly chart
+guidelines and Uber Base Web, each read on the brand's own site (**P**). Vodafone and the Red Hat brand standards were
+reached only through secondary sources (**S**): Vodafone's own guide could not be opened.
+
+| Rule most guides share | Found in | HookProbe |
+|---|---|---|
+| A small core, a set of neutrals, and everything else subordinate | 7 of 8 | Met: five colours and the greys. |
+| The other colours never dominate, said in words. No guide gives a numeric ratio | 6 of 8 | Met since this reading: "Neutrals carry the page" in `DESIGN.md`. |
+| No free tints: fixed steps or named variants only | 7 of 8 | Met: each colour is used exactly; rule T6 fails any other value. |
+| Status colours are a separate set of roles | 5 of the 5 that cover interfaces | Met in roles. Different in colour: those guides add a hue for information; HookProbe gives information the text colour. |
+| Colour never alone: an icon, a shape or a word goes with it | 3 of 5 | Met: principle 3 in `DESIGN.md`. |
+| Contrast is recorded for each pair, not left to the designer | 3 of 5 | Met: the contract in `tokens.json`, measured by gate g0. |
+| Yellow and orange get a darker value for text | 3 of 5 | Met another way: text on a light page is Jet Black, never Sunlit Clay. |
+| Named colours with exact values and a rule against altering them | 8 of 8 | Met for screen values. Not met for print: no Pantone reference is defined, and none was invented. |
+| Charts keep a fixed order and reserve the danger colour for failure | 2 of the 2 that cover charts | Met: three series in a fixed order; Raspberry is never a chart colour. |
+
+Where a small palette cannot colour-code everything, these guides fall back on shape, symbol and label. Carbon reduces
+severity to three levels of attention (**P**); HookProbe keeps five levels and three colours, with the glyph and the
+word for the rest. For charts they use steps of one hue, a pattern on one part, and direct labels in place of a long
+legend (**P**). None of them caps the number of series: the limit of three is HookProbe's own choice, taken because the
+palette tells three apart and no more.
+
 ## 4. What HookProbe takes, changes and leaves
 
 | From | Adopted | Changed for HookProbe | Left out |
 |---|---|---|---|
 | General practice | One hero colour used with restraint. Every semantic token exists in both themes. State colours as overlays. | Overlays are tokens (6 %, 10 %, 14 %), not computed in each stylesheet. The focus ring is 2 px with a 2 px offset. | Light weights for large headings: thin strokes blur on a black canvas. |
-| IBM Carbon | Ramps named by grade. Identical role names across themes. Two type sets. A fixed categorical order. Sentence case. A token file as the source. | Grades are defined by luminance, so the distance rule holds for every pair: 5,151 pairs were checked, none fail. Carbon's own grade table has exceptions. | Four themes (two are enough). A 14-colour chart palette (eight). Hundreds of component tokens (24 recipes). |
+| IBM Carbon | Ramps named by grade. Identical role names across themes. Two type sets. A fixed categorical order. Sentence case. A token file as the source. | Grades are defined by luminance, so the distance rule holds for every pair: 5,151 pairs were checked, none fail. Carbon's own grade table has exceptions. | Four themes (two are enough). A 14-colour chart palette (three). Hundreds of component tokens (24 recipes). |
 | Atlassian | Line heights on the 4 px grid. Fixed personality with tone by context. The error pattern. | Tone is a table of eight contexts, each with reader, goal, length and rules. | A separate brand portal: the repository is the portal. |
 
 Three choices were measured rather than borrowed:
 
-- **Severity ladder.** Every pair is at least 15 apart for normal vision in both themes. With a colour-vision deficiency the
-  closest light pair is only 6.6, so the glyph and the word are mandatory, as they are everywhere. The measured values are
+- **Severity ladder.** Every pair is at least 15 apart for normal vision in both themes, except critical and high, which
+  share Raspberry by decision 16. The glyph and the word are mandatory, as they are everywhere. The measured values are
   in chapter 03.
-- **Chart series.** Slots 5 to 8 were reordered. In the first order, two neighbouring pairs in the dark theme fell to 5.6 and
-  4.2 for blue-yellow colour blindness, which the reference palette validator reports but does not fail. Our check does
-  fail it, at 8.
+- **Chart series.** The palette was searched for colours that are all told apart on a chart, at 15 for normal vision and 8
+  with a colour-vision deficiency, and that reach 3:1 on the page. It holds three in each theme and no more, so there are
+  three series (decision 16).
 - **Contracts.** `tokens.json` lists the pairs that need a minimum contrast and the pairs that need a minimum distance. Gate g0
   measures all of them.
 
@@ -139,4 +164,4 @@ stack, so a machine that has it shows it.
 | 13 | The open roles are filled. Information is a blue on Jet Black's hue (`#5C9BC5` dark, `#005781` light), AI a violet (`#C9AAEE`, `#472268`), severity high a rust (`#D37E00`, `#873D00`). Severity medium is Sunlit Clay, drawn with its border on a light page. Charts use the brand colours first, never Raspberry, with a teal and one ochre of their own. The severity ladder now passes at the full distance, so the near miss of decision 12 is withdrawn. | Chosen by the operator on 2026-12-27. Still open: the sequential and diverging ramps, the signature gradient, the logo colours and the default theme. |
 | 14 | A link is the text colour with an underline, so green means healthy and nothing else; eyebrows use the muted text colour. The primary button on a dark page is a light fill with Jet Black text, the mirror of the light page, so it no longer matches the attention colour. | Chosen by the operator on 2026-12-27. Sunlit Clay stays the accent on brand blocks and the focus ring on dark. |
 | 15 | Less is more. The light theme is the default. The gradient is retired: the QSecBit score takes its status colour. Sequential charts use the greys, diverging charts the existing blue and rust. The old cyan-era ramps are removed from the palette; one logo ink remains until the logo colours are decided. No colour was added. | Chosen by the operator on 2026-12-27. |
-| 16 | The palette is strict: the five colours and the greys, and nothing else. The supporting blue, violet, rust, teal and ochre of decision 13 are withdrawn. Information and AI take the text colour and are told apart by icon and label. Severity high takes Raspberry, the same as critical; the level glyph and the label carry the difference. Chart series use white or Jet Black first, then the brand colours and the greys, with Raspberry only from series 5 on dark and series 6 on light; this replaces "never Raspberry" in decision 13. Diverging charts run from the text colour through grey to Sunlit Clay and Raspberry. | Chosen by the operator on 2026-12-27 (five colours and greys only). Which grey takes each role, and the order of the chart series, are proposals in this change and are open to review. Known cost: only three series on a light page and five on a dark page are all told apart from each other. |
+| 16 | The palette is strict: the five colours and the greys, and nothing else. The supporting blue, violet, rust, teal and ochre of decision 13 are withdrawn. Information and AI take the text colour and are told apart by icon and label. Severity high takes Raspberry, the same as critical; the level glyph and the label carry the difference. Charts have three series, all told apart: the text colour, a grey, and one accent (Sunlit Clay on dark, Emerald Depths on light). More series become direct labels, small multiples or "Other". Raspberry and Emerald are never chart colours. The diverging ramp is removed: diverging data uses series 1 and 3 around the grey of series 2. Shadows, the scrim and the glow use palette colours; pure black stays for shadows on a dark page, and the logo keeps its ink until the logo is decided. Rule T6 fails the gate on any colour outside the palette. | Chosen by the operator on 2026-12-27 (five colours and greys only). Which grey takes each role, the number of chart series and the two accents in charts are proposals in this change and are open to review. |

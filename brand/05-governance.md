@@ -21,6 +21,7 @@ down what is missing, propose an answer, and wait.
 | **G1** | A generated file is out of date |
 | **T1 to T4** | `tokens.json` is not valid or points to a missing token |
 | **T5** | A role exists in one theme and not in the other |
+| **T6** | A colour outside the palette: a brand colour that is not one of the five named ones, a `color.palette` entry that is not a grey, or any other token with a colour of its own |
 | **C1** | A text, button or status pair is below its WCAG 2.2 contrast |
 | **C2** | Two colours that must be told apart are too close, including for colour-blind readers |
 | **R1** | A component recipe uses a raw value where a token belongs |

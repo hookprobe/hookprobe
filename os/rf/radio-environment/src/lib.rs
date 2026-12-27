@@ -76,6 +76,8 @@
 use rf_evidence::{PrivacyClass, Provenance, Stage};
 use rid_ingest::{AdvReport, Bss};
 
+pub mod own_name;
+
 /// Places in one set. An address marks one of them.
 pub const POSITIONS: usize = 512;
 const WORDS: usize = POSITIONS / 64;

@@ -68,6 +68,22 @@ pub fn bss_from_bss_info(bi: &[u8]) -> Option<Bss<'_>> {
     })
 }
 
+/// The network name in one `brcmf_bss_info_le`: its length in byte 18, taken as at most
+/// 32, and its bytes from byte 19. Those are the offsets, and the cut at 32, of heqk's
+/// own `arch-aarch64/src/cyw43.rs` on CM5. `None` for a record [`bss_from_bss_info`]
+/// refuses. A network that hides its name gives an empty one.
+pub fn name_from_bss_info(bi: &[u8]) -> Option<&[u8]> {
+    bss_from_bss_info(bi)?;
+    let len = bi[18].min(32) as usize;
+    Some(&bi[19..19 + len])
+}
+
+/// [`name_from_bss_info`] for the first BSS of a `brcmf_escan_result_le`.
+pub fn name_from_escan_result(er: &[u8]) -> Option<&[u8]> {
+    bss_from_escan_result(er)?;
+    name_from_bss_info(&er[ESCAN_FIXED..])
+}
+
 /// Parse the first BSS of a `brcmf_escan_result_le` — the payload of a partial
 /// `WLC_E_ESCAN_RESULT` event, after the event header. `er` must hold only bytes that
 /// were actually received. A result that announces no BSS yields nothing.

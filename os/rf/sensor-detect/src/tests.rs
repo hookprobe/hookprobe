@@ -837,3 +837,124 @@ fn a_record_missing_before_a_list_is_set_against_the_window_of_the_lists_first_b
     assert_eq!(summaries(&out).iter().map(|w| (w.bursts, w.gaps.records_missing)).collect::<Vec<_>>(), [(80, 1)]);
 }
 
+
+// ---- since when what is known of the unit is whole
+
+/// A span 6 MHz wide, on air for the whole of the window of 400 ms that began at
+/// `mono_us`, as record `seq`.
+fn span(boot: u32, seq: u64, time: UnitTime, centre_khz: u32) -> Accepted<'static> {
+    let detail = Detail::Span { above_floor_cdb: 2_000, on_air_pm: Some(1_000), clipped: false, starts: 0, period_us: None };
+    let o = Observation { gain: 1, uncertainty_cdb: 150, centre_khz, width_khz: 6_000, window_us: WINDOW as u32, value_cdb: -6_200, unit: Unit::CentiDbm, detail };
+    number(seq, taken(boot, time, Body::Observation(o)))
+}
+
+/// What the path said of a span that stays on air: (boot, window it fired on, first
+/// seen, whole since), on the unit's clock.
+fn stays(events: &[Event]) -> Vec<(u32, u64, u64, u64)> {
+    events.iter().filter_map(|e| if let Event::Steady(s) = e { Some((s.boot, s.stamp.mono_us, s.first_seen.mono_us, s.whole_since.mono_us)) } else { None }).collect()
+}
+
+const CARRIER: u32 = 5_800_000;
+
+fn send(p: &mut Path<64>, a: Accepted<'_>) -> Vec<Event> {
+    let mut events = Vec::new();
+    p.on_accepted(&a, |e| events.push(e));
+    events
+}
+
+/// The carrier's record of the window that began at `k` windows, under the next number.
+fn carrier_window(p: &mut Path<64>, boot: u32, seq: &mut u64, k: u64) -> Vec<Event> {
+    *seq += 1;
+    send(p, span(boot, *seq, set(k * WINDOW), CARRIER))
+}
+
+#[test]
+fn what_is_known_of_a_unit_is_whole_only_since_the_last_thing_that_went_missing() {
+    let mut p = path::<64>();
+    // The first record this path sees is the unit's 40th, made at 0.1 s: what the unit
+    // measured before it is not known here.
+    send(&mut p, beat(1, 40, 100_000, 0, 0));
+    let stays_at = |p: &mut Path<64>, seq: &mut u64, k: u64| stays(&carrier_window(p, 1, seq, k));
+    // a carrier in the windows from 0.4 s on, a record each
+    let mut seq = 40;
+    assert_eq!(stays_at(&mut p, &mut seq, 1), []);
+    assert_eq!(stays_at(&mut p, &mut seq, 2), []);
+    // the third window in a row: first seen at 0.4 s, and whole since the first record
+    let events = carrier_window(&mut p, 1, &mut seq, 3);
+    assert_eq!(stays(&events), [(1, 3 * WINDOW, WINDOW, 100_000)]);
+    // both carried from this record's time, 0.8 s and 1.1 s back: the bound grows by what an
+    // oscillator 100 ppm slow can have mismeasured of that, rounded up
+    let Some(Event::Steady(s)) = events.last() else { panic!() };
+    assert_eq!((s.stamp.wall_us, s.stamp.uncertainty_us), (Some(WALL + 3 * WINDOW), 4_000 + 64));
+    assert_eq!((s.first_seen.wall_us, s.first_seen.uncertainty_us, s.first_seen.source), (Some(WALL + WINDOW), 4_000 + 81 + 64, Source::Sntp));
+    assert_eq!((s.whole_since.wall_us, s.whole_since.uncertainty_us), (Some(WALL + 100_000), 4_000 + 111 + 64));
+    assert_eq!(s.detection.found.first_seen_us, WINDOW, "the detection keeps the unit's own clock");
+
+    // The record of the window at 1.6 s never comes: the next one passes its number over.
+    // The node counts from one again, and nothing before 2.0 s is whole.
+    seq += 1;
+    for k in [5, 6] {
+        assert_eq!(stays_at(&mut p, &mut seq, k), []);
+    }
+    assert_eq!(stays_at(&mut p, &mut seq, 7), [(1, 7 * WINDOW, 5 * WINDOW, 5 * WINDOW)]);
+    assert_eq!(p.stats().missing, 1);
+
+    // A heartbeat made at 3.1 s says the unit dropped three observations. Which, it
+    // does not say: the span goes on being followed, and nothing before 3.1 s is whole.
+    seq += 1;
+    send(&mut p, beat(1, seq, 3_100_000, 3, 0));
+    assert_eq!(stays_at(&mut p, &mut seq, 8), [(1, 8 * WINDOW, 5 * WINDOW, 3_100_000)]);
+    // a heartbeat that states the same count again changes nothing
+    seq += 1;
+    send(&mut p, beat(1, seq, 3_500_000, 3, 0));
+    assert_eq!(stays_at(&mut p, &mut seq, 9), [(1, 9 * WINDOW, 5 * WINDOW, 3_100_000)]);
+
+    // Eight more spans in one window: the path follows eight in all, so the last of
+    // them is passed on unfollowed. Had it been there before, nobody followed it.
+    for n in 0..8u32 {
+        seq += 1;
+        send(&mut p, span(1, seq, set(10 * WINDOW), 5_820_000 + n * 20_000));
+    }
+    assert_eq!(p.stats().unfollowed_spans, 1);
+    assert_eq!(stays_at(&mut p, &mut seq, 10), [(1, 10 * WINDOW, 5 * WINDOW, 10 * WINDOW)]);
+
+    assert_eq!(stays_at(&mut p, &mut seq, 11), [(1, 11 * WINDOW, 5 * WINDOW, 10 * WINDOW)]);
+    // A span for a window before one already taken is counted and not followed: what
+    // is known is whole only since the newest window that had been taken, at 4.4 s.
+    seq += 1;
+    send(&mut p, span(1, seq, set(4 * WINDOW), 5_700_000));
+    assert_eq!(p.stats().late_spans, 1);
+    assert_eq!(stays_at(&mut p, &mut seq, 12), [(1, 12 * WINDOW, 5 * WINDOW, 11 * WINDOW)]);
+
+    // A heartbeat made at 5.5 s counts two more dropped. The record of the window at
+    // 5.2 s comes after it, a number passed over before it: that record was made
+    // earlier than the heartbeat, and what is known does not become whole any sooner.
+    seq += 1;
+    send(&mut p, beat(1, seq, 5_500_000, 5, 0));
+    seq += 1;
+    assert_eq!(stays_at(&mut p, &mut seq, 13), [(1, 13 * WINDOW, 5 * WINDOW, 5_500_000)]);
+
+    // The unit restarts. Its new boot's first record was made at 2 ms of a new clock;
+    // the carrier is in its first whole window, and was not seen to come on air.
+    send(&mut p, beat(2, 0, 2_000, 0, 0));
+    let mut seq2 = 0;
+    let mut fired = Vec::new();
+    for k in 1..=3u64 {
+        seq2 += 1;
+        fired.extend(stays(&send(&mut p, span(2, seq2, set(k * WINDOW), CARRIER))));
+    }
+    assert_eq!(fired, [(2, 3 * WINDOW, WINDOW, 2_000)]);
+
+    // A unit whose clock was never set: the same figures on its own clock, and no
+    // estimate of common time for any of the three.
+    let mut p = path::<64>();
+    let mut events = Vec::new();
+    for k in 0..3u64 {
+        p.on_accepted(&span(1, k, unset(k * WINDOW), CARRIER), |e| events.push(e));
+    }
+    let Some(Event::Steady(s)) = events.last() else { panic!("the rule fires whatever the clock") };
+    assert_eq!((s.first_seen.mono_us, s.whole_since.mono_us), (0, 0));
+    for stamp in [s.stamp, s.first_seen, s.whole_since] {
+        assert_eq!((stamp.wall_us, stamp.uncertainty_us, stamp.source), (None, UNBOUNDED, Source::None));
+    }
+}
