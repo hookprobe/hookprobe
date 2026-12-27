@@ -1,6 +1,6 @@
 # 116: Field study in a lived-in home (M6): plan (2026-12-27)
 
-**Status: draft plan, version 2, after intel-data's first review. Nothing is approved, built or running, and no household traffic has been read
+**Status: draft plan, version 3, after two reviews by intel-data. Nothing is approved, built or running, and no household traffic has been read
 for it.** The operator's decisions are in §9.
 
 ## 1. Why
@@ -31,14 +31,17 @@ A stored capture would not do: `elf_http` and the Mirai protocol need the first 
 
 **What is a device.** A hardware address is not enough here: in DET-01 the home router forwards for four of its Wi-Fi clients, so their frames carry its
 address, and phones change theirs.
-- The operator writes a **device list** before the start: number, type, IPv4 address (fixed for the 14 days) and hardware address. **Only listed devices are
-  counted.** Every other frame is dropped at once; only the number of dropped frames is kept. Guests and new private addresses fall out this way.
-- A frame belongs to a device by its IPv4 address. IPv6 is placed by the hardware address, and only if it is the device's own. IPv6 behind
+- The operator writes a **device list** before the start: number, type, IPv4 address (reserved on the home's router for the 14 days) and hardware address.
+  **Only listed devices get days and alerts.** New private addresses fall out this way.
+- **A frame is kept when a listed device is at either end,** and dropped at once otherwise. Rule 117 needs unlisted neighbours as targets, and `slow` needs the
+  answers from outside. So a guest's frame to a listed device is seen in memory; nothing of it is written, except as one neighbour in a count.
+- **A frame belongs to a device when the IPv4 address is the device's and the hardware address is the device's own or the router's.** With any other
+  hardware address it is dropped and counted: another device may have taken the address. IPv6 is placed by the hardware address, and only if it is the device's own. IPv6 behind
   the router's address cannot be placed: its bytes are one total, and those devices are named as "IPv6 not measured".
 - **An identity check of one hour comes first,** with its own yes. It reports only counts: listed devices seen, listed devices whose IPv4 and hardware
   address do not match, frames not placed. The study does not start until every listed device is placed or taken off the list.
 
-**What each counter sees** (tried on made-up packets on 2026-12-27; `bulk` as in doc 115):
+**What each counter sees** (tried on made-up packets on 2026-12-27, the second copy with the same TTL and with one lower; `bulk` as in doc 115):
 
 | Rule | IPv6 today | A packet delivered twice | Lost at the daily restart |
 |---|---|---|---|
@@ -54,8 +57,15 @@ address, and phones change theirs.
 2. "Inside" for `elf_http` and the Mirai protocol comes from the device list, so public IPv6 addresses count.
 3. A **shadow meter for IPv6:** what rule 118 would say if it counted IPv6 bytes. Reported, no gate.
 4. Presence in 10-minute slots, held in memory; only the day's total is written, since slots would show when people are at home.
-5. A count of frames lost by `tcpdump`. A day with more than 1% lost is left out and named.
-6. **Tests on made-up traffic:** no address, name or payload in any written file, also after a crash; twice-delivered packets; a load test on the Mac at the line rate.
+5. A count of frames lost by `tcpdump`; days with more than 1% lost are handled as in §6.
+6. **Two counters side by side.** Each kept frame goes to Neuro's counters and to counters written apart by intel-data, both in memory. Written per day: for each rule,
+   equal or not, and how many alerts differ. For `bulk` the second one exists; for the others it is checked or written. The shared filter has its own check: a second count
+   of kept and dropped frames, by separate code.
+7. **A live test each day at 04:00,** before counting starts: a short made-up capture with one known alert per rule goes through the same path under a test number.
+   Written: how many of 5 were seen. A zero after 14 days then means quiet, not a dead counter. A day whose test fails is not counted, and is named.
+8. **How much there was to be wrong about,** per day: plain HTTP answers, new connections to the outside, connections on the six ports of 117.
+9. **Tests on made-up traffic:** no address, name or payload in any written file, also after a crash; twice-delivered packets; a load test on the Mac at the line rate
+   with both sets of counters.
 
 ## 4. What is written, who sees it, when it goes
 
@@ -63,14 +73,16 @@ address, and phones change theirs.
 |---|---|---|---|
 | Device list | number, type, addresses | the runner and the operator | at the end |
 | Alert questions | rule, device number, 10-minute slot, port, size | **the operator only** | at the end |
-| Day counts | per rule and device number: alerts, full hours present, highest reading | nobody before day 14 | after the recount |
-| Health | running, frames lost, frames dropped, disk | Neuro, daily | at the end |
+| Day counts | per rule and device number: alerts, full hours present, highest reading, what §3.8 lists; whether the two counters agree | nobody before day 14 | after the recount |
+| Health | running, daily live test, frames lost, frames dropped, disk | Neuro, daily | at the end |
 
-- **Neuro sees only health until day 14.** The other files belong to an account that Neuro's session does not use.
+- **Neuro sees only health until day 14.** This is an **agreement, not a barrier**: a session with root on that host
+  could open the other files. They belong to another account so that nobody opens them by accident.
 - **Consent:** every adult who lives there agrees before the start. For a child's device a parent agrees, and the child is told; the operator may also leave it off the list.
 - **Never written:** payload, DNS names, web addresses, outside addresses.
 - **In the tree:** counts per rule and type. Types with fewer than 3 devices are joined, so that no line describes one person.
-- **Stop at any time.** Anyone in the home can end it; the counts of their devices are then deleted.
+- **Stop at any time.** Anyone in the home can end it; the counts of their devices are then deleted. The result says how many devices were taken out, and below the
+  minimum of §6 there is no verdict.
 - Numbered devices are still personal data. intel-data's registry gets an own entry before the start: sensitivity high, evaluation only, never training, no copy
   elsewhere, the consent (who and when, without names), the legal basis, where it runs, the deletion date, the tool hashes and this plan's commit.
 
@@ -101,6 +113,8 @@ DET-01 already met this: a bench script's SSH polls set off a rule.
 | 140 (10 devices, all day, 14 days) | 19 | 12 |
 | 100 (the minimum) | 14 | 7 |
 
+- **Days with more than 1% of frames lost** are left out of the days, but a large upload is just what makes `tcpdump` lose frames. So their alerts are counted and
+  shown, and **a gate passes only if it also passes with those days and alerts put back.** With more than 2 such days there is no verdict for rule 118.
 - Alerts cluster on one device or one evening, so these limits are the best case.
 - **Rule 117 is tested** only if listed devices connect to each other on its six ports and the mirror shows it. Traffic between two Wi-Fi devices may stay inside the access
   point, unseen. Before the start the operator makes one harmless connection for each pair of paths (cable to cable, cable to Wi-Fi, Wi-Fi to Wi-Fi), and the runner says
@@ -110,8 +124,9 @@ DET-01 already met this: a bench script's SSH polls set off a rule.
 
 ## 7. After day 14
 
-The runner stops and the day counts are hashed. Neuro scores once. The recount uses the day counts, on the capture host. It checks the scoring, not the counting:
-no traffic is kept, so **the counting itself cannot be repeated**. That is the price of storing nothing, and the result will say so.
+The runner stops and the day counts are hashed. Neuro scores once. The recount uses the day counts, on the capture host. It checks the scoring.
+No traffic is kept, so **the counting cannot be repeated**; the second counters of §3 stand in for that. If the two disagree, the difference is reported and decides
+nothing by itself.
 
 ## 8. Prediction
 
@@ -122,7 +137,8 @@ Rule 118 is the one most likely to fail (about 50%), through photo backups and c
 
 1. **Whose home, and who agrees.** The plan assumes the household of DET-01, where a mirror exists.
 2. **Where it runs.** The mirror is on fortress001, HomePods' box and the home's router. A program there needs the operator's yes and HomePods'
-   agreement on load and time. Without it: a second small computer on a mirror port.
+   agreement on load and time; two sets of counters need about twice the computing time. **The fixed addresses are a change on that router,** so they need both as well.
+   Without it: a second small computer on a mirror port.
 3. **An optional first step without new capture:** one count of uploads on the stored DET-01 day. It would show how many devices that home has, whether they can be told
    apart, and whether the two uploads came from one device. It is household data, so it needs its own yes, and the runner's filter first. Output: numbers only.
 4. **When.** After HomePods' 24-hour run, and not while the network is being rebuilt.
