@@ -167,8 +167,16 @@ HomePods fixed that on the sensor today (#2983) and gave the slot for the count.
   removes the oldest result about once a minute, so a file that is gone when its turn comes is skipped and counted. Also
   printed: the number of names per day. Nothing else changed: on 30 made-up folders both versions give the same counts.
 - **The days are not the last seven.** Because of the loop, results from 14 November on are still there, and most of the
-  management files (1,057 of 1,458) are from one day, 2 December. That is known from the file names. All files present are
-  counted, as planned, and the result states the days. It describes those days, not a week.
+  management files (1,057 of 1,458) are from one day, 2 December. That is known from the file names. The plan
+  said "at most 7 days", and the operator's go of 25 December was given for that. **Counting the older days needs a new go.**
+  The result states the days.
+- **Limits that go with any result** (from intel-data's review):
+  - The verdict is mostly about 2 December at this one bench, not about a week. "R2 usable" is only said with that.
+  - The share is over names, all days together. A name heard on more days has more chances to show a weaker second
+    address, so more days can only raise it for that name. The name-day figures are quoted beside it.
+  - Our own bench networks are in it. One that changed its security, or a name used by two of our access points, counts
+    like a neighbour's. The script cannot tell and prints no name; HomePods are asked whether test networks ran on
+    those days.
 - **HomePods keep an archive** of the older results on the sensor. It is not used.
 
 ## 10. The fixed rules as code
