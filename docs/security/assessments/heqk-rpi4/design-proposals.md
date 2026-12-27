@@ -68,8 +68,11 @@ sources together: it is checked before the key, so others can use it up and lock
 wrong keys. A correct key is accepted. A wrong key is counted, also above 60, and gets `BadToken` below the global limit
 and `Throttled` above it; neither tells a guesser anything about the key. The extra work is one SHA-256 per attempt.
 
-**What this costs.** The global limit no longer slows an attacker who uses many sources. That is acceptable, because a
-factory-made owner key is long and random (the image builder refuses a chosen key under 16 characters) and each source still gets only 5 tries a minute. One fault to fix with it: there are 16
+**What this costs.** The global limit no longer slows an attacker who uses many sources. A factory-made owner key is 24
+random characters (120 bits), so guessing it stays hopeless. A key the owner chooses needs only 16 characters and can be
+weak. With more sources than slots, an attacker who takes turns at four guesses each never gets throttled. A larger
+table (one slot per possible lease) closes that on the LAN; otherwise it is a residual to name in the PR.
+One fault to fix with it: there are 16
 slots, and the one with the oldest window is reused even if its source is still throttled, so with 17 or more sources a
 throttled source can get a fresh count. Reuse the oldest slot that is not throttled first; if all
 16 are throttled, reuse the oldest, so a new source can always present a correct key.
