@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 124: A smart device that talks to very many places. A sign that it rents out the line? (2026-12-27)
 
-- **Status:** plan, written before any count of this kind.
+- **Status:** done. **Quiet enough on 27 smart-home devices (PASS, §8)**, on data already used for other rules. That it shows a real relay is
+  computed from one published measurement, not tested. No rule exists yet. §1 to §5 were written before any count of this kind.
 - **Why:** cheap TV boxes and "earn money" apps turn a home into a relay for strangers' traffic (a residential proxy). The Kimwolf botnet,
   over two million devices, entered homes through such devices (doc 119 §2). To the world, the household is the sender.
 - **The gap:** rules 133 and 150 count addresses that do **not** answer, and drop each one that does. A relay's contacts are
@@ -94,3 +95,29 @@ The intel-data session repeated §6 with its own program and got the same readin
    So a pass speaks for these 27 devices, not for a new kind of device. A smart TV may well be louder.
 5. The rule of §4 picks the quietest kind of place, not the one that shows a relay best: by registered domain all of `amazonaws.com` or
    `cloudfront.net` is one place.
+
+## 8. The test: PASS
+
+One run on 2026-12-27, 20:18:45 UTC, with the numbers of `dbbf53332` and the notes of `73b469055` committed before, tool unchanged.
+
+| 27 smart-home devices, set-aside part | 10 min | 1 hour | 24 hours |
+|---|---|---|---|
+| Highest reading, registered domains | 8 | 13 | 22 |
+| Limit | 16 | 28 | 48 |
+
+**0 alerts in 769.5 device-days** (bar 0.01 per device-day; the true rate is below about 0.004 with 95% confidence).
+
+- Against §1: the quieter relay service averages at least 290 full names in 24 hours. Even if six names shared one registered domain, it would
+  pass 48. That is an estimate from one node, not a detection test.
+- **Not supported:** a word about smart TVs, computers or phones; how many relays are found; "proxy" or "malware" in the message.
+
+## 9. What a rule would need
+
+1. **The 24-hour count is the useful one.** The new-place rule of doc 122 already needs the names each device has used. With the day of last use
+   beside each name, "how many today" is a count over the same table. The 10-minute and 1-hour windows add little and could be left out.
+2. That table must keep registered domains for this count, or count them apart: 48 is a limit for registered domains.
+3. Count places that answered. A place without a name counts as its /24 (/48).
+4. A relay may look up its names over encrypted DNS. Then every place counts as a /24, and the count rises faster, not slower.
+5. **First a TV.** Before the limit is used outside the bench, at least one smart TV or streaming box should be counted in the 14-day test (doc 118):
+   the highest daily count per device, as a total without names.
+6. The operator's yes in the HomePods session.
