@@ -356,6 +356,36 @@ early and never of a floor that was inside.
 level, which is absolute. The fact said in the first boot stands, is not said twice, and
 is restored in the second with no length stated.
 
+## The band an event lies in (`place`)
+
+The path passes frequencies on as numbers. `place::place(&event)` says where those
+numbers lie in the table of [`band-plan`](../band-plan/): the narrowest published band
+that holds the whole stretch the event states, how many bands hold it, how many it
+meets, and how many of the table's stated frequencies it covers. So a person reading an
+event sees the band's purpose and edges beside 869 275 kHz.
+
+| Event | The stretch it states |
+|---|---|
+| A rule fired on bursts | the band its record says the emitter occupies; for a hopping link, the whole plan it hops over |
+| A broadcast | the one frequency the unit received it on |
+| A band aggregate, a noise floor | its centre and width |
+| A span, and either rule firing on spans | the span's centre and width |
+| A window's summary, dropped observations | none |
+
+- **A label, not evidence.** It raises no confidence and opens nothing, no rule reads
+  it, and nothing hands it back to the path. A test plays one scene twice, asks for
+  every place the first time, and gets the same events.
+- **A band's purpose is what the plan says the band is for, not what was heard.**
+  Something in the alarms band is not thereby an alarm.
+- **No band is not a finding.** The table has gaps. A stretch that reaches over a
+  band's edge is in no band either; `over_an_edge` says when that is why.
+- **A duty-cycle limit in the band found is the plan's figure for one device over an
+  hour**, and is not set beside a window's share here.
+
+Tested against the table as it stands, row by row, and in the two end-to-end tests:
+every span and rule firing of the made-up 5.8 GHz scene, and every slice aggregate that
+crosses the link, gets the row round it.
+
 ## Several sensors
 
 A path is one sensor's. `compare::Compare` is given the reports of every sensor of a site

@@ -56,6 +56,56 @@ nothing below the highest version ever kept; no trial more than its three starts
 unconfirmed; the floor never went down; and the recovery image only when the kept slot
 could not run.
 
+## Keeping the state through a power loss (`store`)
+
+The rules ask that what is stored "be written whole or not at all". No store does that
+by itself: power can go while a write is under way. `store` keeps the state twice, 24
+bytes a copy. Each copy carries the number of its write, at both ends, and a CRC-32. A
+write goes only to the copy that does not hold the newest state, so the newest state
+stays untouched until its successor is whole. The module holds no storage and does no
+input or output: it gives the bytes of a copy (`encode`), says what two copies hold
+(`load`), and says which copy to write next and with what (`next`).
+
+- A copy is whole only when it is, byte for byte, what `encode` gives for the number and
+  state read from it. A store of all zeros, or erased to all ones, holds nothing.
+- Two whole copies whose numbers are not neighbours, or where the newer has the lower
+  floor, were not both written by this code. Nothing is taken from either.
+- `next` refuses a state with a lower floor than the one the store holds.
+
+**Promised**, if a write changes no byte outside its copy and a copy is written from its
+first byte to its last, over a whole copy or over erased bytes: after a write cut at any
+byte, `load` gives the state before the write or the state being written, and nothing
+else. Tested at every cut point of 3,000 made-up writes in three kinds of store.
+
+**Not promised**: anything against a writer. The checksum is against accidents; whoever
+can write the store can write a lower floor with a right checksum, and putting back
+both copies as they were before an image was kept brings the old floor back (a test
+shows it). For a copy that holds anything else after a cut (a cut over an earlier cut,
+an erase that stopped half way, decayed bytes) only the checksum stands in the way, and
+random bytes pass it about once in 2³² times.
+
+**One copy lost** takes the state back one write, and the floor with it if that write
+kept an image, until the state has been written a second time and both copies hold it.
+After that either copy can be lost. A test shows both.
+
+One run of a unit that updates through this store and loses power during one write in
+five, at a random byte, over old bytes, erased bytes or made-up ones:
+
+| | |
+|---|---|
+| Power-ons | 200,000 |
+| Writes | 299,941 |
+| Writes cut | 59,866 |
+| Cut writes that left the new state whole | 16 |
+| Power losses before anything was started | 40,110 |
+| Images kept | 10,586 |
+| Starts of the recovery image | 12,640 |
+
+and at every power-on: the store held a state; that state was the one before the last
+write or the one being written; the floor read was never lower than one read before;
+nothing was started that the stand-in verifier had not accepted or that was under the
+floor; no trial ran more than its three starts.
+
 ## Limits
 
 - **Not a verifier.** Whether an image is signed, by whom and with which schemes is the
@@ -63,9 +113,11 @@ could not run.
   signing identity for sensor firmware is not decided, and the cost of the post-quantum
   signature check on a unit's processor is not measured.
 - **Not a first stage, and not firmware.** No processor is chosen. Nothing calls this.
-- **What is stored must survive a restart and be written whole or not at all.** A torn write
-  is not modelled. Storage that does not read as something this code wrote starts the
-  recovery image.
+- **What is stored must survive a restart and be written whole or not at all.** `store`
+  does that on the conditions above, on arrays in a test. No flash, EEPROM or FRAM part
+  was written; how a real part behaves when power goes during a write or an erase is
+  not measured, and neither is its wear: the run above writes at every start. Storage
+  that does not read as something this code wrote starts the recovery image.
 - **The floor must be kept where a running image cannot lower it.** Here it is a number the
   caller stores.
 - **The recovery image is a name here.** What it contains, how it is protected and how it

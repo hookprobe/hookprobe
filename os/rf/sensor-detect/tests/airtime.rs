@@ -174,6 +174,10 @@ fn play(scene: &Scene<'_>) -> Outcome {
             path.on_accepted(&a, |e| {
                 if let Event::Band(b) = e {
                     out.bands += 1;
+                    // the label the node can put beside the record: the row of the band
+                    // table the slice was taken from, limit and all
+                    let within = sensor_detect::place::place(&e).and_then(|p| p.within).expect("a slice lies in its own row");
+                    assert!(slices().any(|s| (s.low_hz, s.high_hz, Some(s.limit_pm)) == (within.low_hz, within.high_hz, within.duty_limit_pm)), "{within}");
                     let r = Reading::of_aggregate(b.boot, b.stamp.mono_us, b.window_us, b.centre_khz, b.width_khz, b.occupancy_pm);
                     out.node.on_reading(&r, |c| out.said_at_node.push((window, c)));
                 }
