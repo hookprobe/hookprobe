@@ -17,7 +17,7 @@ for l in open(sys.argv[3]):
 labels = sorted(f[:-4] for f in os.listdir(d) if f.endswith(".tsv"))
 if set(labels) != set(FRAMES): sys.exit("STOP, the files read are not the files listed")
 C = collections.Counter
-time, alerts, windows, apart, top, ports, info, devs = C(), collections.defaultdict(set), C(), C(), C(), C(), C(), collections.defaultdict(set)
+near, time, alerts, windows, apart, top, ports, info, devs = collections.defaultdict(list), C(), collections.defaultdict(set), C(), C(), C(), C(), C(), collections.defaultdict(set)
 for l in labels:
     rows = [x.rstrip("\n").split("\t") for x in open(f"{d}/{l}.tsv")]
     s = [dict(x.split("=") for x in r[2].split()) for r in rows if r[0] == "S"]
@@ -41,6 +41,10 @@ for l in labels:
             if kind != "home" or r[3] == main: time[kind] += int(r[4]) / 144; devs[kind].add(l if kind == "home" else l.split("-")[0] if kind == "phone" else r[3])
             for k, v in zip(("60 s, MB", "900 s to one address, MB", "peers"), (int(r[7]) / 1e6, int(r[8]) / 1e6, int(r[9]))): top[kind, k] = max(top[kind, k], round(v, 1))
             info[kind, "admin_syns"] += int(r[10])
+            info[kind, "device_days"] += 1
+            info[kind, "device_days_with_admin_syns"] += int(r[10]) > 0
+            near[kind, "118"].append(max(int(r[7]) / 50e6, int(r[8]) / 100e6))
+            near[kind, "117"].append(int(r[9]) / 6)
         elif r[0] == "A":
             day, p, rule = int(float(r[4]) // 86400), place(r[3], int(float(r[4]) // 86400)), r[2][:3]
             if p != "yes": apart[kind, p, r[2]] += 1; continue
@@ -57,6 +61,9 @@ for rule in ("117", "118"):
         print(f"{rule} {kind:7}{n} alerts (device and day) in {t:.2f} full days, {n / t if t else 0:.3f} per 24 h: {v}; devices with one: {len({a[:2] for a in alerts[kind, rule]})} of {len(devs[kind])}; "
               f"windows {({k[1]: w for k, w in windows.items() if k[0] == kind and k[1].startswith(rule)})}")
     print(f"{rule} overall:", "FAIL" if "FAIL" in ok else "PASS" if ok == ["PASS"] * 3 else "NOT SETTLED")
+print("device-days by highest reading, as a share of what alerts: under 10%, 10-25, 25-50, 50-100, 100% and more")
+for (kind, rule), v in sorted(near.items(), key=lambda x: (x[0][1], x[0][0])):
+    print(f"  {rule} {kind:7}", [sum(a <= x < b for x in v) for a, b in ((0, .1), (.1, .25), (.25, .5), (.5, 1), (1, 1e9))])
 print("which home devices:", sorted((rule, a[0][5:].split("_")[0]) for (k, rule), s in alerts.items() if k == "home" for a in {(x[0],) for x in s}))
 print("ports of 118:", {k: dict(C({p: n for (q, p), n in ports.items() if q == k}).most_common(5)) for k in ("home", "office", "phone")})
 print("highest readings:", {" ".join(k): v for k, v in sorted(top.items())})
