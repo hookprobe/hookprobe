@@ -828,10 +828,11 @@ A run brings the rest of the repository into line, through the types that exist:
 
 | Drift | Type | Found by |
 |---|---|---|
-| A wrong name or a banned word in `docs/` | `docs-fix` (or `cleanup` for a dead reference) | `python3 tools/brand/lint.py --drift`; `--next` writes the issue |
-| A hard-coded colour, an off-scale size, a text symbol or a wrong word in Mission Control | `mc-ui-fix` | the same report. Gate g0 stops each count rising: rule D1 for colours, S1 to S7 for sizes, E1 for symbols, W1 for words |
+| A hard-coded colour, an off-scale size, a text symbol or a wrong word in Mission Control | `mc-ui-fix` | `python3 tools/brand/lint.py --drift`; `--next` writes the issue. Gate g0 stops each count rising: rule D1 for colours, S1 to S7 for sizes, E1 for symbols, W1 for words |
 
-Two rules of the same gate have no allowance at all: N1 (a `--hp-*` name that nothing defines) and C3 (text in a
+A wrong name or a banned word in a document is not drift any more: gate g0 fails on it in every document we write
+(rules V1 and V2; the dated records, `legacy/` and copied files are left out). Two more rules of the same gate have no
+allowance at all: N1 (a `--hp-*` name that nothing defines) and C3 (text in a
 colour too faint to read).
 
 The steps, the routes and the instructions for an agent and a reviewer are in
@@ -844,7 +845,7 @@ A person files one item as an issue and labels it. The first one is issue #3026 
 person who merges the run then runs `python3 tools/brand/lint.py --update-baseline` and commits it. Until then the
 old, higher count is still allowed, and `--drift` lists the entry under "Baseline above the count".
 
-Gate g0 does not judge wrong words in `docs/` (the lint reports them), so the type's evaluation fixture does: the
+The type's evaluation fixture judges the words of a run as well, before a pull request exists: the
 `brand` check of `docs-fix` and `cleanup` fails a run that adds a wrong name or a banned word to a document it
 changes. It counts per word over the whole document at base and at head, so a run may leave or remove an old
 spelling and may not add one. It reads `brand/rules.json` from the base commit, and copies the lint's word
@@ -1067,6 +1068,7 @@ marks `not_recorded` are not counted.
 | Repeat-signature rate | heal runs whose failure signature was seen in an earlier traced run; and those after a lesson naming the signature existed |
 | Model spend per merged change | `model.result` costs; **not measured** while any run is `free_unmetered` or `unreported` (ADR 0085 D5) |
 | Reverts and follow-up fixes | per merged factory PR: commits on `main` that revert its merge commit, and commits touching its files within 14 days (candidates a person judges) |
+| The reviewer and people (section 9) | of the pull requests the independent review let through: merged as they were, merged after another commit (a merge of `main` is not one), or closed. Read each of the last two: a low share can mean that the review misses what people see. What the review stopped was never proposed, so it is counted and not rated |
 | Lessons (decided 2026-12-15, ADR 0084 D9) | runs given at least one lesson, per lesson id (from `context.assembled`); and the month's net lesson lifecycle changes on `main` (`tools/factory/lessons.py` events between the last commit before the month and the last in it, e.g. `candidate -> active`). Read-only `git`; `--offline` says "not checked" |
 
 A rate over fewer than 5 runs is printed with its counts and marked as not a rate to act on. A PR's own merge and

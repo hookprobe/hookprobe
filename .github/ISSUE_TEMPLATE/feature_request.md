@@ -63,7 +63,7 @@ assignees: ''
 
 **What area does this affect?**
 - [ ] Deployment automation (`setup.sh`, `network-config.sh`)
-- [ ] Security features (WAF, IDS/IPS, Qsecbit)
+- [ ] Security features (WAF, IDS/IPS, QSecBit)
 - [ ] Networking (VXLAN, OVS, OpenFlow)
 - [ ] Monitoring (Grafana, VictoriaMetrics)
 - [ ] n8n automation (POD 008)

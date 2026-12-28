@@ -100,6 +100,35 @@ def merged_pr(files=("docs/x.md",)):
             "files": [{"path": f} for f in files]}
 
 
+def run_of(pr, review="ok"):
+    return {"pr": pr, "review": review}
+
+
+class Reviewer(unittest.TestCase):
+    def lines(self, runs, prs, checked=True):
+        gh = FakeGh(prs=prs)
+        facts = {n: metrics.pr_facts(n, REPO, gh) for n in prs}
+        return "\n".join(metrics.reviewer_section(runs, facts, checked))
+
+    def test_what_people_did_with_what_the_review_let_through(self):
+        def pr(state, *headlines):
+            return {**merged_pr(), "state": state, "commits": [{"messageHeadline": h} for h in headlines]}
+        prs = {1: pr("MERGED", "docs: x"), 2: pr("MERGED", "docs: x", "Merge branch 'main' into factory/x"),
+               3: pr("MERGED", "docs: x", "fix the table"), 4: pr("CLOSED", "docs: x"), 5: pr("OPEN", "docs: x")}
+        text = self.lines([run_of(n) for n in prs] + [run_of(None, "failed"), run_of(None, None)], prs)
+        self.assertIn("reviews that ended: 6; let through to a pull request: 5; stopped (no person saw them): 1", text)
+        self.assertIn("merged as they were: 2 of 4 (50%); fewer than", text)
+        self.assertIn("merged after another commit: 1 (#3)", text)
+        self.assertIn("closed without a merge: 1 (#4)", text)
+        self.assertIn("not decided yet or unknown: 1", text)
+
+    def test_what_github_did_not_say_is_not_agreement(self):
+        text = self.lines([run_of(7)], {7: merged_pr()})             # no commit list
+        self.assertIn("merged as they were: 0 of 1", text)
+        self.assertIn("not decided yet or unknown: 1", text)
+        self.assertIn("not checked (--offline)", self.lines([run_of(7)], {}, checked=False))
+
+
 class Summaries(unittest.TestCase):
     def test_the_live_trace(self):
         found, bad = metrics.load([T2])
@@ -107,6 +136,7 @@ class Summaries(unittest.TestCase):
         (s,) = found.values()
         self.assertEqual((s["kind"], s["type"], s["state"], s["pr"]), ("factory", "docs-fix", "success", 2405))
         self.assertEqual(s["gates"], [("g0", "ok")])
+        self.assertEqual(s["review"], "ok")
         self.assertEqual([c["status"] for c in s["costs"]], ["free_unmetered", "free_unmetered"])
         self.assertTrue(s["complete"])
         self.assertFalse(s["reconstructed"])

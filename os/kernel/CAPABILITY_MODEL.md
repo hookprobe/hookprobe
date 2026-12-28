@@ -1,4 +1,4 @@
-# HookProbe-OS — The Object-Capability Model
+# HookProbe OS — The Object-Capability Model
 
 **Authority as spatial structure: if a compromised packet-inspection sidecar doesn't hold the token for a resource, that resource does not exist in its universe.**
 
@@ -8,7 +8,7 @@ Status: design document · Companion to `ZEROCOPY_IPC_RING.md` and `ARCHITECTURE
 
 ## 0. The finding you need to hear first
 
-**The object-capability model drafted for HookProbe-OS — 128-bit unforgeable tokens, untyped memory retyped into typed objects, capabilities stored in kernel CNodes and invoked by CSpace index, badges for IPC sender identification, a Grant right for delegation, and a capability-derivation tree for recursive revocation — is, point for point, the seL4 capability model.** That is not a criticism; it is the strongest possible validation. You independently converged on the design that a team of formal-methods researchers spent ~15 years proving mathematically correct. The research is unambiguous on this:
+**The object-capability model drafted for HookProbe OS — 128-bit unforgeable tokens, untyped memory retyped into typed objects, capabilities stored in kernel CNodes and invoked by CSpace index, badges for IPC sender identification, a Grant right for delegation, and a capability-derivation tree for recursive revocation — is, point for point, the seL4 capability model.** That is not a criticism; it is the strongest possible validation. You independently converged on the design that a team of formal-methods researchers spent ~15 years proving mathematically correct. The research is unambiguous on this:
 
 | Your drafted design | seL4's actual mechanism | Source |
 |---|---|---|

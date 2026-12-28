@@ -189,6 +189,7 @@ gate_g3() {
   step "Mission Control unit tests (node --test)" bash -c "cd os/mission-control && npm run -s test:unit"
   if [ -d os/kernel/tools/mc-e2e/node_modules/playwright ]; then
     step "Mission Control UI suite (preview, Playwright)" os/mission-control/tests/ui/run.sh
+    step "Mission Control pictures, before and after (a record, never fails)" os/mission-control/tests/ui/pictures.sh
   elif [ "$STRICT" = 1 ]; then
     echo "  [FAIL] Mission Control UI suite: Playwright unavailable (CI_STRICT)"; fail_inc
   else

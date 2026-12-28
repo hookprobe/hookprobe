@@ -1,8 +1,8 @@
-# HEQK — Build, Flash & Validate Plan (CM5) + Gap Ledger + "Ahead-of-Linux" Roadmap
+# The heqk kernel — Build, Flash & Validate Plan (CM5) + Gap Ledger + "Ahead-of-Linux" Roadmap
 
 _As of 2026-07-22. Purpose: one place to build the image, flash the CM5, validate
 every phase on metal, and track the remaining gaps (with the deep-investigation
-findings that resolved them) — plus the research-backed roadmap that keeps HEQK's
+findings that resolved them) — plus the research-backed roadmap that keeps heqk's
 BPF/JIT detection plane ahead of Linux eBPF, seL4, QNX, and FreeBSD._
 
 ---
@@ -31,7 +31,7 @@ QEMU pre-flight (no hardware): `./validate.sh` — all implemented phases must b
 sudo cm5-boot/flash-now.sh        # runs rpiboot mass-storage-gadget, writes eMMC
 ```
 1. **Fit the nRPIBOOT jumper**, power-cycle → rpiboot flashes automatically.
-2. **Remove the jumper** (BOOT → eMMC), power-cycle → HEQK boots.
+2. **Remove the jumper** (BOOT → eMMC), power-cycle → heqk boots.
 3. Watch the FTDI @115200 (`/dev/ttyUSB2`). Restore Linux later:
    `config.txt.heqk-backup → config.txt`.
 
@@ -116,13 +116,13 @@ hardware fault:
 history — CVE-2020-8835 / 2021-3490 / 2021-31440) and Windows (PREVAIL verifier,
 **unverified uBPF JIT, no tnum**) have the plane but not the assurance; FreeBSD
 eBPF (`ubpf`/`generic-ebpf`) has **no verifier at all**; QNX is certified-not-proven
-with no BPF. HEQK can occupy the empty quadrant.
+with no BPF. The heqk kernel can occupy the empty quadrant.
 
 Ranked (leverage-per-effort). **✅ = landed 2026-07-22.**
 
 - ✅ **tnum domain (item 2) — LANDED** (`absdom.rs`): sound-and-optimal tnum
   and/or/xor/lshift/add (CGO'22), Agni-checked in the harness (all SOUND; injected
-  unsound tnum_and caught). HEQK now has the bitwise precision PREVAIL/Windows lack.
+  unsound tnum_and caught). The heqk kernel now has the bitwise precision PREVAIL/Windows lack.
   _Staged next:_ wire tnum into `verify_prevail`'s per-register state to tighten
   AND_K/OR/LSH on the live datapath.
 - ✅ **Mandatory JIT constant blinding (item 5) — LANDED** (`bpf_jit.rs`): every
@@ -149,13 +149,13 @@ Ranked (leverage-per-effort). **✅ = landed 2026-07-22.**
 6. **(Later) K2-style verified superoptimizer** for detection rules — safe-by-
    construction rule optimization; reuse its BPF-in-FOL equivalence spec. _SIGCOMM'21._
 
-Landing items **1–4** lets HEQK claim, with citations, **a provably-sound verifier
+Landing items **1–4** lets heqk claim, with citations, **a provably-sound verifier
 driving a formally-verified JIT with tnum-grade precision in a tiny owned TCB** —
 a combination Linux, Windows, FreeBSD, seL4, and QNX each individually lack.
 
 ## A/B boot — the reliability keystone (fail-safe OTA)
 
-A bad update must never brick a headless edge/farm node. HEQK gets automatic A/B
+A bad update must never brick a headless edge/farm node. The heqk kernel gets automatic A/B
 fallback on THIS silicon with **no mutable persistent store in HBoot** by layering
 three mechanisms that each already have a durable home:
 

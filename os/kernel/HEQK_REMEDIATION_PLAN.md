@@ -3,11 +3,11 @@
 > `heqk-parity-gaps.md` and `heqk-audit-2026-11-10.md` (repository-root design docs) and the release
 > gate `tools/release-gate/` (every item tied to evidence).
 
-# HEQK Remediation Plan — Full Code Audit + Fix Plan (P0–P17)
+# The heqk Remediation Plan — Full Code Audit + Fix Plan (P0–P17)
 
 **Produced:** 2026-07-23, by a 6-agent deep audit + multi-kernel/academic research pass
 (code read in full + web/papers). Companion reference: `HEQK_KERNEL_DOSSIER.md`.
-**Scope:** the whole HEQK microkernel (~33 K LOC Rust) — core (P0–P6b), boot/attestation
+**Scope:** the whole heqk microkernel (~33 K LOC Rust) — core (P0–P6b), boot/attestation
 (P7), BPF threat plane (P8), drivers (P9–P10), automation/residuals (P11–P17).
 
 This is the standing plan. Fix items are tagged `[APPLIED]`, `[READY]` (code written, awaiting
@@ -18,7 +18,7 @@ security appliance), not the current tiny attack surface.
 
 ## 0. Executive summary
 
-HEQK's **architecture is unusually well-aligned with the research frontier** — an seL4-style
+The heqk kernel's **architecture is unusually well-aligned with the research frontier** — an seL4-style
 capability model, isolated/restartable EL0 drivers (MINIX 3 / sDDF / LionsOS), a modular
 tnum BPF verifier with an Agni-aware harness, and conservative hash-based hybrid secure boot
 (FIPS-205 SLH-DSA + ed25519). The risk is concentrated exactly where the literature predicts:
@@ -48,7 +48,7 @@ disagree on a security invariant (core A4, BPF V3, P11 V7).
 609 KB firmware + NVRAM uploaded (block-mode CMD53, `fail_stage=0`), CR4 activated. **F2 never
 went ready** → stuck at `stage-B step 7`.
 
-**Root cause (brcmfmac `brcmf_sdio_bus_init`, confirmed 2 agents):** HEQK only **requested** the HT
+**Root cause (brcmfmac `brcmf_sdio_bus_init`, confirmed 2 agents):** heqk only **requested** the HT
 clock (`SBSDIO_HT_AVAIL_REQ 0x10`); it never **FORCED** it. F2 (the WLAN data function) only becomes
 ready / raises its interrupt when the backplane HT clock is *latched* on. Plus three missing pre-F2
 steps.
@@ -156,7 +156,7 @@ steps.
 
 ## 4. Literature-grounded threat-model boundaries (write these into SECURITY.md)
 
-1. **Capabilities (seL4):** sound design, but HEQK is *unverified* and its guarantees are *designed* not *proven*. The single-core-no-lock simplification is HEQK's version of seL4's "interrupts disabled in-kernel" — treat it as an explicit defended invariant.
+1. **Capabilities (seL4):** sound design, but heqk is *unverified* and its guarantees are *designed* not *proven*. The single-core-no-lock simplification is heqk's version of seL4's "interrupts disabled in-kernel" — treat it as an explicit defended invariant.
 2. **In-kernel BPF over hostile packets** is the highest-risk choice; the verifier is first-class attack surface (Agni CAV'23 found the Linux verifier unsound across many versions). Defensible *because* rules are first-party-signed + the interpreter bounds-checks at runtime; **do not open to third-party rules** until V1 + the P16 Agni-style harness land. Keep the interpreter as the permanent floor.
 3. **Firmware/DMA:** the BCM2712 IOMMU has **no stream/requester IDs** → per-device isolation is architecturally impossible; only whole-bus ceiling containment (P14). The RTL8111 (Thunderclap NDSS'19 class) is the real DMA threat; the CYW43455 is PIO/SDIO (no autonomous bus-master DMA — lower reach) but is an **unverified blob** — measure it into a PCR before upload. Doctrine: untrusted radios attach only via non-DMA transports (SPI/UART/USB-behind-EL0), never as bus-mastering peers.
 4. **Speculation (Cortex-A76):** spatial isolation ≠ micro-architectural isolation. The BPF bounds checks are a Spectre-v1 gadget surface; add `CSDB`/`nospec` after them. Scope the product to single-tenant edge explicitly.
@@ -190,7 +190,7 @@ steps.
 **Phase R5 — assurance:**
 13. Extend the BPF harness (Abs-level `scalar_from_tnum`/`join`, u64-wrap, end-to-end differential).
 14. Property tests for cap invariants (rights monotonicity, revoke completeness, no-reuse-without-zero) on BOTH MMU backends. Add `CSDB` after BPF bounds checks (Spectre-v1).
-15. **Strategic:** `CAPABILITY_MODEL.md` §0's own conclusion stands — adopting the verified seL4 core for the TCB and keeping HEQK's drivers/IDS/boot proprietary above the kernel/user line is the strongest long-term de-risking of the whole system.
+15. **Strategic:** `CAPABILITY_MODEL.md` §0's own conclusion stands — adopting the verified seL4 core for the TCB and keeping heqk's drivers/IDS/boot proprietary above the kernel/user line is the strongest long-term de-risking of the whole system.
 
 ---
 

@@ -142,7 +142,7 @@ The mechanism from `ZEROCOPY_IPC_RING.md` is correct; the **policy** is now edge
 
 ## Concurrency invariant (SINGLE-CORE, NON-REENTRANT) — a global safety contract
 
-HEQK currently runs on **one core**, and several safety arguments depend on it. This
+The heqk kernel currently runs on **one core**, and several safety arguments depend on it. This
 is a **load-bearing invariant**, stated here so it is explicit and cannot be lifted
 by accident (remediation X2 / gap XC-1):
 

@@ -244,6 +244,9 @@ ms, layout shifts take 320 ms: `var(--hp-motion-transition-surface-enter)` holds
 pulse belongs to live status only. There is no parallax, no looping decoration and no animated gradient. When the
 reader prefers reduced motion every duration becomes 0 ms; the generated CSS does this already.
 
+When the reader asks the system for more contrast, faint text and lines take the next stronger grey; the generated CSS
+does this too. Never show a state by a background alone: Windows contrast themes remove backgrounds.
+
 ## Voice & Content Strategy
 
 <!-- BEGIN GENERATED:traits -->

@@ -1,4 +1,4 @@
-# Hacking HEQK Core (Hardened Edge Quantum-safe Kernel)
+# Hacking heqk core (Hardened Edge Quantum-safe Kernel)
 
 Workspace for the custom Rust aarch64 microkernel (`ARCHITECTURE.md`, `buildPlan.md`).
 

@@ -1,4 +1,4 @@
-# HEQK Production-Readiness Report
+# The heqk Production-Readiness Report
 
 > **PRODUCTION READINESS (2026-12-21): NOT READY — release gate 20 pass, 1 missing, 16 blocked, of 37; weighted
 > readiness 65 %** (the README slider, recomputed nightly by `tools/release-gate/score.py` from the nightly gates).
@@ -271,7 +271,7 @@ buildable step with explicit acceptance criteria, built and validated one at a t
 
 | Phase | Goal | Autonomy |
 |-------|------|----------|
-| **PH1** | Production service profile — HEQK boots into the *running sensor*, not the self-test | ✅ software |
+| **PH1** | Production service profile — heqk boots into the *running sensor*, not the self-test | ✅ software |
 | **PH2** | Real root of trust — SRK from OTP (closes V3/SEC-2); EL1 cannot read OTP | ✅ software, metal-gated |
 | **PH3** | Anti-rollback advancement + attest-key TRNG liveness (SEC-6/SEC-7) | ✅ software |
 | **PH4** | Production signing + release pipeline (dev keys → key custody) | ⚠️ needs key-custody decision |
@@ -402,7 +402,7 @@ OPERATOR DECISION or a METAL bring-up loop (agreed: not built blind).
 ### Migration continuation (governed, in MIGRATION-heqk.md — Track C)
 PH8/M1 landed. **M2** (detection parity), **M3** (storage/OTA), **M4** (control-plane net stack +
 PQC-hybrid Noise secure channel + enrollment + secure-edge kill-switch) are all **QEMU-green
-(2026-07-29)** — the 0.7 enforcement-separation matrix + the whole catalogue at parity ON HEQK
+(2026-07-29)** — the 0.7 enforcement-separation matrix + the whole catalogue at parity ON heqk
 METAL remain Gate R. → **M5** loader+Wasm host (in progress — the R1 IPC beachhead; the multi-year
 app-host weight per ADR 0044 D4/D5) → **M6** app-tier **native-on-heqk OR hosted off-device — NO
 Linux guest** (the Linux-guest app tier is SUPERSEDED by ADR 0044 D1/D3, B2 = off-device default)

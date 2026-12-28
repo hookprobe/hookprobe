@@ -58,6 +58,15 @@ class Colour(unittest.TestCase):
         tree["$extensions"]["com.hookprobe.brand"]["outsidePalette"].append({"token": "color.dark"})
         self.assertEqual(rules_hit(lint.check_palette(tk.Tokens(tree))), {"T6"})
 
+    def test_more_contrast_must_be_more(self):
+        self.assertEqual(lint.check_more_contrast(tk.Tokens(TREE)), [])
+        tree = copy.deepcopy(TREE)
+        pairs = tree["$extensions"][tk.NS]["moreContrast"]
+        pairs["text.muted"], pairs["border.control"] = "text.disabled", "border.subtle"      # weaker, not stronger
+        found = "\n".join(lint.check_more_contrast(tk.Tokens(tree)))
+        self.assertIn("with more contrast text.muted takes text.disabled", found)
+        self.assertIn("with more contrast border.control takes border.subtle", found)
+
     def test_low_contrast_is_reported(self):
         t = tk.Tokens(copy.deepcopy(TREE))
         t.ext["contrast"] = [{"foreground": ["surface.raised"], "background": ["surface.canvas"], "min": 4.5, "why": "test"}]
@@ -427,6 +436,14 @@ class Repository(unittest.TestCase):
             self.assertEqual(lint.drift(self.root), 0)
         self.assertIn("D1: 0\n", out.getvalue())
 
+    def test_every_document_of_ours_is_read(self):
+        ours = ("docs/design/new.md", "os/kernel/NEW.md", ".github/PULL_REQUEST_TEMPLATE.md")
+        others = ("docs/adr/0001-old.md", "legacy/v1/README.md", "os/drivers/firmware/x/LICENSE.md", "os/ui/node_modules/a/README.md")
+        for rel in ours + others:
+            os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
+            self.append(rel, "Hookprobe runs on `HEQK`.\n")
+        self.assertEqual(sorted(e.split(":")[0] for e in lint.check(self.root)), sorted(f"V1 {rel}" for rel in ours))
+
     def test_a_template_gets_no_allowance(self):
         self.append("brand/templates/layout.css", ".x { padding: 7px; color: #123456; }\n")
         self.assertEqual(rules_hit(lint.check(self.root)), {"S3", "D1"})
@@ -649,10 +666,6 @@ class Guidance(unittest.TestCase):
         self.assertIn("lines 2 to 9", text)
         self.assertNotIn("red`", text)
         self.assertEqual(work.next_ui({"a/x.css": source.Source("a{color:red}", "x.css")}, t), "")
-        found = {"docs/a.md": [e.split(" ", 1) for e in lint.check_text("Hookprobe is unhackable.\n", RULES, "docs/a.md")]}
-        self.assertIn("| 1 | `Hookprobe` | `HookProbe` |", work.next_doc(found))
-        self.assertIn("| 1 | `unhackable` | Name the mechanism", work.next_doc(found))
-        self.assertEqual(work.next_doc({}), "")
 
 
 class Themes(unittest.TestCase):

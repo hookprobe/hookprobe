@@ -1,4 +1,4 @@
-# HookProbe-OS — Zero-Copy IPC Packet Ring: Structural Map
+# HookProbe OS — Zero-Copy IPC Packet Ring: Structural Map
 
 **The single most performance-critical structure in the whole OS: how a NIC driver hands 100 Gbps of packets to an IDS/IPS engine in another address space without a copy, without a syscall per packet, and without the kernel touching the data at all.**
 
@@ -209,7 +209,7 @@ This is what a capability microkernel adds over "just DPDK on Linux": **the ring
 5. IDS writes `verdict` into the descriptor. IDS mode: recycle frame via **FILL**. IPS mode: PASS→**TX ring**, DROP→**FILL** (never sent).
 6. Kernel involvement across the whole path at line rate: **none**, except a rare `seL4_Signal` if a core had parked.
 
-That is the structure. Everything else in HookProbe-OS — the capability model, the PMD sidecars, the VFS, the VM/container tier — exists to protect and feed this ring.
+That is the structure. Everything else in HookProbe OS — the capability model, the PMD sidecars, the VFS, the VM/container tier — exists to protect and feed this ring.
 
 ---
 

@@ -58,7 +58,7 @@
 .shell-rail-pro { justify-content: flex-start; }
 .shell-rail-pro .hp-switch { margin-left: auto; }
 .shell-rail-qcard { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: var(--hp-radius-lg); border: 1px solid var(--hp-color-status-ok-border); background: var(--hp-color-status-ok-subtle); text-decoration: none; }
-.shell-rail-qlabel { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--hp-text-secondary); }
+.shell-rail-qlabel { font-size: 11px; letter-spacing: .04em; color: var(--hp-text-secondary); }
 .shell-rail-qscore { font: 700 24px/1.1 var(--hp-font-mono); color: var(--hp-green); }
 .shell-rail-tenant { margin: 0; padding: 0 4px; display: flex; flex-direction: column; font-size: 13px; color: var(--hp-text-primary); }
 .shell-rail-tenant em { font-style: normal; font-size: 11px; color: var(--hp-text-muted); }
@@ -206,3 +206,12 @@ button, input, select, textarea { font: inherit; }
 
 /* An icon inside a line of text */
 .icon-inline { vertical-align: -0.125em; }
+
+/* Forced colours (Windows contrast themes). The system drops our backgrounds, so a mark that is only a background keeps
+   its colour, a track gets a line, and what is selected gets an outline. */
+@media (forced-colors: active) {
+  :is([class*="-dot"], [class*="-fill"], .story-line, .hp-switch > span) { forced-color-adjust: none; }
+  :is([class*="-track"], .shield-cat-bar) { outline: 1px solid CanvasText; }
+  :is([aria-current="page"], [aria-selected="true"], [aria-pressed="true"], [aria-checked="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .tab:not([aria-current="page"], [aria-selected="true"]) { border-bottom-color: Canvas; }
+}

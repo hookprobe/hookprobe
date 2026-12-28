@@ -1,6 +1,6 @@
-# HEQK Core — CM5 (BCM2712) First-Boot Bring-up
+# The heqk core — CM5 (BCM2712) First-Boot Bring-up
 
-**Goal of this first image: prove HEQK Core boots and prints on real silicon over the serial console.** Nothing more — MMU/GIC/timer/RP1-network come *after* we have a console to iterate against.
+**Goal of this first image: prove heqk core boots and prints on real silicon over the serial console.** Nothing more — MMU/GIC/timer/RP1-network come *after* we have a console to iterate against.
 
 ## What's here
 - `heqk8.img` — the flat kernel binary (linked at `0x80000`, entry = boot stub). HEQK-specific name so it never clobbers an existing kernel; `config.txt` `kernel=` and `flash-cm5.sh` both use this exact name (a mismatch here silently boots the Linux image's leftover kernel instead).
@@ -58,7 +58,7 @@ HK2
 | total silence | firmware never entered the image, OR RP1 access hung (`pciex4_reset=0` missing/ignored) | pogo-probe TP35/36 on the module for `HK1`: `HK1` present = RP1 path is the problem; absent = load/format problem |
 | Linux boots instead | `config.txt` not applied / wrong `kernel=` | check FAT partition contents |
 
-## ✅ RESOLVED — 2026-07-21, tryboot 17: HEQK boots and prints on real silicon
+## ✅ RESOLVED — 2026-07-21, tryboot 17: heqk boots and prints on real silicon
 
 Full banner + `RUST OK` + `[CM5-BOOT] PASS` captured over the FTDI. Root causes, in
 the order they were unmasked (17 tryboots):

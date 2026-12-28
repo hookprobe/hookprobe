@@ -151,7 +151,7 @@ COMPLETE recipe (all four required, matching mainline macb exactly):
    mode (this PTP-capable GEM registers a gem-ptp-timer, so macb uses it).
 2. **6-word (24-byte) descriptors** — {addr_lo, ctrl} + {addr_hi, resvd} + {ts_1,
    ts_2}. Extended-BD widens the descriptor; the ring stride MUST match.
-3. **Non-cacheable descriptor ring** — matches macb's dma_alloc_coherent. HEQK maps
+3. **Non-cacheable descriptor ring** — matches macb's dma_alloc_coherent. The heqk kernel maps
    a Normal-NC alias (mmu_cm5 GB257, MAIR attr2=0x44) and touches descriptors ONLY
    through it, so the GEM's status writeback is coherent (no cache-clean clobber).
 4. **NCFGR DBW128 (bits22:21=2)** — the RP1 GEM is a 128-bit AXI4 master;

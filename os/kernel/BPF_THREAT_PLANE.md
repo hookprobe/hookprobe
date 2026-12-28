@@ -1,4 +1,4 @@
-# HookProbe-OS — The BPF Threat Plane (RFC 9669 VM · JIT · Verifier)
+# HookProbe OS — The BPF Threat Plane (RFC 9669 VM · JIT · Verifier)
 
 **The detection logic itself: a clean, standards-pure BPF virtual machine, JIT-compiled and sandbox-verified, living entirely inside the unprivileged IDS sidecar — the microkernel never sees a packet or a rule.**
 

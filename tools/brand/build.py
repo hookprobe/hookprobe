@@ -121,6 +121,11 @@ def block(selector: str, decls: list, indent: str = "") -> str:
 # ---------------------------------------------------------------- CSS files
 
 
+def more_contrast(t: tk.Tokens) -> list:
+    """[(role, the stronger role it takes)] for prefers-contrast: more."""
+    return [(role, to) for role, to in t.ext["moreContrast"].items() if not role.startswith("$")]
+
+
 def gen_tokens_css(t: tk.Tokens) -> str:
     dark = [(t.css_var(p), css_value(t, p)) for p in themed_paths(t, "dark")]
     light = [(t.css_var(p), css_value(t, p)) for p in themed_paths(t, "light")]
@@ -134,12 +139,17 @@ def gen_tokens_css(t: tk.Tokens) -> str:
     first = t.ext.get("defaultTheme", "dark")
     other = "light" if first == "dark" else "dark"
     themed = {"dark": dark + [("color-scheme", "dark")], "light": light + [("color-scheme", "light")]}
+
+    def more(theme, also="") -> str:
+        """A stronger role's value for a reader who asks for more contrast."""
+        return block(f'{also}[data-theme="{theme}"]', [(t.css_var(f"color.{theme}.{role}"), css_value(t, f"color.{theme}.{to}")) for role, to in more_contrast(t)], "  ")
     out = [f"/* {BANNER} */\n",
            f"/* HookProbe brand tokens. {first.capitalize()} is the default; add data-theme=\"{other}\" to any element for the {other} theme.\n"
            "   Print always uses the light theme. Use these variables; never copy their values. */\n\n",
            block(":root", base), "\n",
            block(f':root,\n[data-theme="{first}"]', themed[first]), "\n",
            block(f'[data-theme="{other}"]', themed[other]), "\n",
+           "@media (prefers-contrast: more) {\n", more(first, ":root,\n  "), more(other), "}\n\n",
            "@media print {\n", block(":root,\n  [data-theme]", light + [("color-scheme", "light")], "  "), "}\n\n",
            "@media (prefers-reduced-motion: reduce) {\n",
            block(":root", [(t.css_var(p), "0ms") for p in t.index if p.startswith("motion.duration.") and p != "motion.duration.instant"], "  "),

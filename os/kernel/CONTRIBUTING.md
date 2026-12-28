@@ -1,6 +1,6 @@
-# Contributing to HEQK
+# Contributing to heqk
 
-> HEQK is the Hardened Edge Quantum-safe Kernel of the HookProbe project. This guide covers project-wide contribution rules; for HEQK-specific build and development instructions see [HACKING.md](HACKING.md).
+> The heqk kernel is the Hardened Edge Quantum-safe Kernel of the HookProbe project. This guide covers project-wide contribution rules; for HEQK-specific build and development instructions see [HACKING.md](HACKING.md).
 
 > **"One node's detection → Everyone's protection"**
 

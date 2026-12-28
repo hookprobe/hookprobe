@@ -1,7 +1,7 @@
 # P12 — Notification objects + capability pub-sub — frozen design
 
 Status: **DESIGNED, not yet implemented.** This document is the implementable spec.
-Researched against seL4 and validated against the existing HEQK code.
+Researched against seL4 and validated against the existing heqk code.
 
 ## Why
 

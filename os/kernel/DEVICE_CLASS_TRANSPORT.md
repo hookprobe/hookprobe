@@ -1,11 +1,11 @@
 # P11 — Device-Class Transport (the sDDF borrow) — frozen design
 
 Status: **DESIGNED, not yet implemented.** This document is the implementable spec.
-Researched against seL4's sDDF and validated against the existing HEQK code.
+Researched against seL4's sDDF and validated against the existing heqk code.
 
 ## Why
 
-Today HEQK has the *same* SPSC ring protocol written twice (`kernel/src/packet.rs`
+Today heqk has the *same* SPSC ring protocol written twice (`kernel/src/packet.rs`
 and `kernel/src/events.rs`), plus two hardware descriptor rings with opposite
 ownership polarity (`gem.rs` `RXD_USED` bit0 = SW-owns; `rtl8111.rs` `OWN` bit31 =
 NIC-owns), and the entire EL0 driver "transport" is a single `AtomicU32`
@@ -14,22 +14,22 @@ queue ABI shared by every EL0 driver of a device class.
 
 ## The delta vs sDDF (this is the whole point)
 
-sDDF assumes **drivers are trusted** (design doc §9.1). HEQK's threat model says an
+sDDF assumes **drivers are trusted** (design doc §9.1). The heqk kernel's threat model says an
 EL0 driver is **UNTRUSTED**. So we take sDDF's structure and add four hardenings:
 
 | # | Hardening | Why |
 |---|---|---|
 | H1 | Queue geometry (`capacity`) lives **only** in kernel-private memory | else the driver forges capacity -> OOB indexing |
-| H2 | Kernel keeps a **private buffer-ownership table**; a descriptor is accepted only if the kernel believes the driver owns that buffer | sDDF's "a buffer is in at most one queue" is *cooperative*; HEQK must *enforce* it |
+| H2 | Kernel keeps a **private buffer-ownership table**; a descriptor is accepted only if the kernel believes the driver owns that buffer | sDDF's "a buffer is in at most one queue" is *cooperative*; heqk must *enforce* it |
 | H3 | **Copy-then-validate**: snapshot the 16-byte descriptor into kernel memory, then validate the copy | Cortex-A76 is Armv8.2-A with **no FEAT_LSE2** -> a 16-byte LDP is *not* single-copy atomic -> descriptors **can tear** |
 | H4 | **DMA-address authority stays in the kernel**: the driver's HW-ring grant is **read-only**; only the kernel writes buffer bus addresses | BCM2712's IOMMU has **no stream IDs**, so a driver that can write descriptor address fields could DMA anywhere |
 
 H4 is the strongest result: a fully compromised EL0 net driver **cannot redirect a
 single byte of NIC DMA** — materially better than sDDF achieves without an IOMMU.
 
-## Regions (sDDF §4.2.1 mapped onto HEQK)
+## Regions (sDDF §4.2.1 mapped onto heqk)
 
-| sDDF region | HEQK | EL0 grant | Notes |
+| sDDF region | heqk | EL0 grant | Notes |
 |---|---|---|---|
 | Device control | GEM MMIO / RTL BAR2 | `map_user_device` @ +0x2000 | Device-nGnRnE RW |
 | Device metadata (HW rings) | `gem::RXRING.desc`, `rtl8111::RX.desc` | **`map_user_nc_ro`** @ +0x3000/+0x4000 | **read-only** (H4) |
@@ -37,7 +37,7 @@ single byte of NIC DMA** — materially better than sDDF achieves without an IOM
 | Data region (payloads) | `NetPool` | **NOT MAPPED** | sDDF §4.2.1: the driver never needs the data |
 
 Both sides reach the queue page through **Normal-NC** aliases of the same frame
-(HEQK's `NC_ALIAS_VA` GB257), so it is coherent with zero cache maintenance — HEQK
+(heqk's `NC_ALIAS_VA` GB257), so it is coherent with zero cache maintenance — heqk
 had independently converged on sDDF's mapping policy.
 
 ## The ABI (freeze this)

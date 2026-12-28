@@ -1,11 +1,11 @@
-# HEQK Kernel Dossier — Microkernels, Drivers, SDIO-WiFi, aarch64, Reverse Engineering
+# The heqk Kernel Dossier — Microkernels, Drivers, SDIO-WiFi, aarch64, Reverse Engineering
 
 Durable reference to convert guessing into engineering. Companion: `HEQK_REMEDIATION_PLAN.md`.
 Produced 2026-07-23 from a deep multi-kernel + academic research pass. Citations inline.
 
 ---
 
-## Part 1 — Microkernels, compared (what HEQK should adopt)
+## Part 1 — Microkernels, compared (what heqk should adopt)
 
 | Kernel | TCB | Capabilities | IPC | Drivers | Verified |
 |---|---|---|---|---|---|
@@ -15,13 +15,13 @@ Produced 2026-07-23 from a deep multi-kernel + academic research pass. Citations
 | **Zircon/Fuchsia** | C++ | **handles** (process-local) with **rights** bitmasks | channels (msg+handle passing) | userspace, DFv2 | No |
 | **Redox** | **Rust** | moving to caps; today "everything is a URL" (schemes) | scheme messages | userspace scheme providers | No |
 
-**seL4 (the model HEQK is closest to):**
+**seL4 (the model heqk is closest to):**
 - **Capabilities in CNodes** — threads name capability *slots*, never addresses; no ambient authority.
 - **Untyped memory = the whole allocator.** No kernel heap after boot. All RAM handed to userspace as
   `Untyped` caps, `Retype`d into typed objects; each Untyped keeps a **watermark**; free = `Revoke` on
   the parent via the **capability derivation tree (CDT)**. Result: kernel memory is bounded + accountable,
   a client can only exhaust its *own* Untyped → whole class of DoS killed, and there's no `kmalloc` to get
-  wrong. **Highest-leverage thing for HEQK to adopt.**
+  wrong. **Highest-leverage thing for heqk to adopt.**
 - **IPC fastpath:** when a `Call` hits an Endpoint with a waiting receiver, matching badge/rights, a small
   register-only message, and no scheduling decision → **direct context switch** to the receiver, bypassing
   the run-queue. ~10× faster than prior microkernels. Make the fastpath a *specialization* of the slowpath.
@@ -38,9 +38,9 @@ from RAM on crash/hang (most driver bugs are transient). Lesson: **design driver
 (state reconstructable, caps re-grantable) — directly relevant to the WiFi "wedged until power-cycle" trap.
 
 **Zircon** = rights-on-the-reference: kernel objects hold no security state; two handles to the same
-object can carry different rights. Lets HEQK hand a driver a read-only / no-DMA view cheaply.
+object can carry different rights. Lets heqk hand a driver a read-only / no-DMA view cheaply.
 
-**Redox** = proof a Rust `no_std` microkernel is viable at OS scale; validates HEQK's language choice.
+**Redox** = proof a Rust `no_std` microkernel is viable at OS scale; validates heqk's language choice.
 
 **Synthesis — adopt:** (1) seL4 Untyped+CNode+no-kernel-heap backbone; (2) register-only sync IPC
 fastpath + uniform tagged driver ABI (QNX); (3) rights-on-the-cap (Zircon); (4) restartable drivers
@@ -48,7 +48,7 @@ under a supervisor (MINIX); (5) minimal single-threaded event-based kernel in Ru
 
 ---
 
-## Part 2 — Isolated drivers, done right (HEQK P7)
+## Part 2 — Isolated drivers, done right (heqk P7)
 
 Universal recipe: give a driver exactly **(a) an MMIO window, (b) an IRQ, (c) bounded DMA**, nothing else.
 
@@ -63,7 +63,7 @@ Universal recipe: give a driver exactly **(a) an MMIO window, (b) an IRQ, (c) bo
 - **sDDF** (seL4 Device Driver Framework): drivers are plain EL0 processes; datapath = **shared-memory
   SPSC ring buffers**, zero-copy, RX/TX separate, device sharing via *virtualisers* (which do
   VA↔IOVA + cache mgmt). An Ethernet driver in <600 LOC saturates 1 Gb/s at ~65% CPU — beats Linux.
-  **This is the blueprint for HEQK P7.**
+  **This is the blueprint for heqk P7.**
 
 **Linux VFIO** = the productized "MMIO + IRQ + IOMMU-enforced DMA to userspace" model; the IOMMU
 translates device IOVA→PA so a malicious device can't touch arbitrary RAM. **UIO** = the weaker cousin
@@ -99,7 +99,7 @@ RAM; **take the ARM core out of reset**.
 (control/iovar) on top; enable host mailbox interrupts (`hostintmask`); BCDC handshake (`ver`, `cur_etheraddr`).
 **Phase F — regulatory:** `country` iovar (real ccode+regrev, not 00/99), then `up`.
 
-### The F2-ready microscope (why HEQK was stuck)
+### The F2-ready microscope (why heqk was stuck)
 After releasing the ARM core, `brcmf_sdio_firmware_callback` / `brcmf_sdio_bus_init` does, in order:
 1. **FORCE the HT clock:** `saveclk = read CHIPCLKCSR; write saveclk | SBSDIO_FORCE_HT (0x02)` (RMW).
    **Make-or-break** — F2 only becomes ready + raises its interrupt when HT is *latched* on. (43455 is
@@ -181,7 +181,7 @@ DSP μcode? — load under candidates, pick the one that yields clean functions)
 flash/SRAM memory blocks so xrefs resolve); **map registers** (CMSIS-SVD via SVD-Loader labels MMIO);
 find the entry (Cortex-M vector table: [SP, reset, …]); large "code-like but won't disassemble" regions
 are usually copied data or another arch's code — don't force it; **corroborate dynamically** — diff your
-code's MMIO writes against a known-good register dump from a working driver, use bus traces. **For HEQK's
+code's MMIO writes against a known-good register dump from a working driver, use bus traces. **For heqk's
 WiFi:** you rarely RE the WiFi firmware (black box you download) — you RE the *host-side protocol* by reading
 brcmfmac/bwfm/cyw43-driver source + capturing the exact SDIO sequence a working system emits, then matching it.
 

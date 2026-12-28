@@ -86,7 +86,7 @@ compromise of one tier's key must not sign the other tier's artifacts.
   evidence survive reboot.
 - The **Storage Root Key is derived from OTP inside HBoot at EL2 (SEC-2 / V3)**; the
   EL1 kernel can neither re-read OTP nor bypass the EL2 mailbox proxy (`hvc #2`
-  6-tag whitelist refusing OTP/serial; the mailbox page is INVALID to EL1 via the
+  6-tag allowlist refusing OTP/serial; the mailbox page is INVALID to EL1 via the
   stage-2 carve). So a compromised EL1 kernel cannot recover the SRK — the sealed
   store and attestation are tamper-proof on-device (metal-proven 2026-09-10,
   `[P-sec2-carve]`, `[P15-BOUND]`).

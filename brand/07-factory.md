@@ -24,7 +24,7 @@ repository into line. A run follows the brand. It never changes it.
 
 | What has to change | Route | Who approves |
 |---|---|---|
-| A wrong name or a banned word in `docs/` | Issue, `factory:docs-fix` | The reviewer |
+| A wrong name or a banned word in a document | Nowhere: gate g0 stops it in the pull request that adds it | The reviewer |
 | A colour, size, symbol or word in Mission Control | Issue, `factory:mc-ui-fix` | The reviewer |
 | A social card or a diagram | A brief in [`briefs/`](briefs/), by pull request | The reviewer |
 | A new text in `rules.json`, a rule, a recipe, a template | A pull request by a person | The reviewer |

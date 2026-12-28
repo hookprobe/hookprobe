@@ -32,8 +32,8 @@ down what is missing, propose an answer, and wait.
 | **C2** | Two colours that must be told apart are too close, also for colour-blind readers | Two states would look the same | Choose another of the five, or tell them apart by shape and word | A named pair in `separation`, with who decided it and why. It is itself a limit |
 | **C3** | Mission Control sets text in a colour that is below 4.5:1 on a dark surface | A fill is made for areas; as text it is too faint | Take the `-fg` name of the status, or a `--hp-color-text-` name | A disabled control may use `--hp-color-text-disabled` |
 | **R1** | A component recipe uses a raw value, an unknown property or a missing token | A recipe is how a token reaches a component | Name a token | None |
-| **V1** | Public text uses a wrong name | One thing has one name | Take the spelling from `terms` in `brand/rules.json` | A word in backticks or quotation marks is named, not used |
-| **V2** | Public text uses a banned word | An empty or false claim costs trust | Say what it does and how that is checked | A word in backticks or quotation marks is named, not used |
+| **V1** | A document uses a wrong name | One thing has one name | Take the spelling from `terms` in `brand/rules.json` | A word in backticks or quotation marks is named, not used. A dated record keeps its words |
+| **V2** | A document uses a banned word | An empty or false claim costs trust | Say what it does and how that is checked | A word in backticks or quotation marks is named, not used. A dated record keeps its words |
 | **L1** | A logo is used, or lies in `brand/logo/`, that is not an approved asset; or the emblem drawn in Mission Control differs from it | A wrong logo is the most visible fault a brand can have | Use a file from `brand/assets.json`. Copy the emblem's path exactly | None |
 | **P1** | A brand picture runs, moves or loads something, or a template loads from another host | A picture is opened by strangers, and a device may have no network | Draw it with plain shapes and keep every part in the file | None |
 | **B1** | A brief is malformed, too long for its layout, claims an unknown status or asks for a look; or a made picture has no brief | A brief says what to show; the build decides how | Shorten the text, or remove the field | None |
@@ -77,9 +77,15 @@ An example of each rule that judges written work. The tests run every one of the
 D1, S1 to S7, E1 and W1 count findings per file against `tools/brand/baseline.json`. A count may fall and never rise, and a new file
 starts at zero. A rule stays in the file at zero, so a debt that was paid cannot be recorded again. After a clean-up run `python3 tools/brand/lint.py --update-baseline`; `--drift` lists a baseline that is above its count. N1 and C3 have no allowance. Files in `brand/templates/` get no allowance.
 
+Two checks run with Mission Control's own tests in gate g3. `every-page` fails when a page is wider than the screen,
+when a fixed control is covered, or when a mark disappears under forced colours. `pictures.sh` compares every page with
+the base commit and shows both side by side in the job summary and the `gates-g3` artifact. It never fails: a person says whether a
+change was meant.
+
 To check a draft: `python3 tools/brand/lint.py --css page.css` for styles, `--text page.md` for wording.
 
-Public text means `README.md`, `DESIGN.md`, `brand/` and `docs/getting-started/`. Words in backticks, straight or curly quotation
+The word rules (V1, V2) read every document we write, wherever it is. They leave out the dated records that
+`RECORDS` in `tools/brand/lint.py` lists, `legacy/`, copied files and licence notices. Words in backticks, straight or curly quotation
 marks, code blocks and generated tables are not checked, so that a rule can name what it bans.
 
 ## How brand work runs
@@ -110,8 +116,6 @@ For contractors: send this folder, ask for the source files, and run the check o
 
 ## Not built yet
 
-- A gate on the words in `docs/` beyond `docs/getting-started/`. They are reported by `--drift`, not checked.
-- A comparison of rendered pictures.
 - Filing drift without a person. `--next` writes the issue; a person files and labels it.
 - The first run of briefs A to C of the [golden tests](golden-tests.md).
 
