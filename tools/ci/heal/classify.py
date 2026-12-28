@@ -166,6 +166,46 @@ def classify_text(text: str, gate_hint: str = None) -> dict:
             "ids": [], "evidence": [normalize(l)[:300] for l in tail[-12:]], "hits": 0}
 
 
+# What the agent is shown of a red log (heal.render_prompt). The last lines alone often hold only the fallout: the
+# cause is where the patterns above matched, which can be hundreds of lines earlier.
+LOG_TAIL_LINES = 80                    # the last lines, always
+LOG_MAX_LINES = 2 * LOG_TAIL_LINES     # windows and tail together (the "left out" markers come on top)
+LOG_BEFORE, LOG_AFTER = 5, 10          # context of a match; compiler and panic messages follow their first line
+LOG_LINE_CAP = 500                     # characters of a line shown only for its window
+
+
+def log_excerpt(text: str) -> str:
+    """Pure: the windows around the lines RULES match, merged and in log order, then the last lines; a marker says
+    how much was left out between them. When not everything fits, the first match of every rule (in RULES' order of
+    severity) goes before any second one. With no match outside the last lines, the last lines alone."""
+    lines = text.splitlines()
+    start = max(0, len(lines) - LOG_TAIL_LINES)
+    tail = lines[start:]
+    if not start:
+        return "\n".join(tail)
+    stripped = [strip_gh_prefix(l) for l in lines]
+    found = []   # (which match of its rule, the rule's rank, line)
+    for rank, (_, _, _, pats) in enumerate(RULES):
+        rxs = [re.compile(p, re.M) for p in pats]
+        hits = (i for i, l in enumerate(stripped) if any(r.search(l) for r in rxs))
+        found += [(k, rank, i) for k, i in enumerate(hits)]
+    keep, room = set(), LOG_MAX_LINES - LOG_TAIL_LINES
+    for _, _, i in sorted(found):
+        new = set(range(max(0, i - LOG_BEFORE), min(start, i + LOG_AFTER + 1))) - keep
+        if len(keep) + len(new) <= room:
+            keep |= new
+    if not keep:
+        return "\n".join(tail)
+    out, after = [], 0
+    for i in sorted(keep) + [start]:
+        if i > after:
+            out.append(f"[... {i - after} lines left out ...]")
+        if i < start:
+            out.append(lines[i][:LOG_LINE_CAP])
+        after = i + 1
+    return "\n".join(out + tail)
+
+
 def classify_results(path: str) -> list:
     with open(path) as f:
         doc = json.load(f)

@@ -52,6 +52,7 @@ WORKFLOW = os.path.join(ROOT, ".github", "workflows", "autoheal.yml")
 REPO, RUN_ID = drill.REPO, drill.RUN_ID
 FAILED_RUN_ID = 555
 ISSUE_NO = 12
+BASE_RUN_ID = 700     # a ci push run of main newer than the failed one (scenario already-fixed)
 FAKE_KEY = drill.FAKE_KEY
 PR_URL = f"https://github.com/{REPO}/pull/{drill.PR_NUMBER}"
 JOBS_Q = '[.jobs[] | select(.conclusion=="failure") | {id, name}]'   # triage_run.py's filter, verbatim
@@ -283,6 +284,16 @@ def stub_gh(state: str, argv: list) -> int:
                 if jq not in drill.JQ:
                     return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
                 return end(0, "".join(json.dumps(o) + "\n" for o in drill.JQ[jq](canned["agent_runs"].get(m.group(1), {}))))
+            # is the gate already green on the default branch (run.main_fixed): its newest ci push runs, one's commit
+            base = canned.get("base") or {}
+            if path == f"repos/{REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=5":
+                need("actions read")
+                if jq not in drill.JQ:
+                    return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+                return end(0, "".join(json.dumps(o) + "\n" for o in drill.JQ[jq](base.get("runs", {}))))
+            if base and re.fullmatch(rf"repos/{r}/actions/runs/{BASE_RUN_ID}", path) and jq == "{head_sha}":
+                need("actions read")
+                return end(0, json.dumps({"head_sha": base["sha"]}))
             m = re.fullmatch(rf"repos/{r}/actions/runs/(\d+)/jobs\?per_page=100", path)
             if m and m.group(1) != str(FAILED_RUN_ID):
                 need("actions read")
@@ -365,7 +376,7 @@ EVAL_PASS = {"scope": "pass", "oracle": "pass", "fixed": "pass"}
 SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "already-green", "trace-upload-lost", "review-rejects", "already-proposed",
              "key-leak", "gate-tampers", "concurrency", "canary", "canary-off",
              "canary-extra-file", "kill-switch-in-flight", "kill-switch-before-propose",
-             "heal-fixture", "heal-fixture-oracle")
+             "heal-fixture", "heal-fixture-oracle", "already-fixed")
 # The heal canary (VAE v1 phase 15, docs/factory/live-proofs.md): main is clean; the branch adds the failing test.
 CANARY_BRANCH = "canary/heal-20261216"
 
@@ -425,6 +436,13 @@ def scenario(name: str) -> dict:
         # ADR 0084 P1: the gate re-ran green, and the independent review refuses: nothing is pushed or opened
         s.update(review=REFUSE, verdict="refuse", ran={"triage", "agent", "judge", "regate", "review", "record"}, proposed=False,
                  state="review_rejected")
+    elif name == "already-fixed":
+        # a newer ci push run of main has g1 green: no agent, no model, no attempt
+        s.update(base={"runs": {"workflow_runs": [{"id": BASE_RUN_ID, "status": "completed"}]}, "sha": "b" * 40},
+                 agent_run_jobs={str(BASE_RUN_ID): {"jobs": [{"name": "g1 · clippy ratchet + unit tests",
+                                                              "conclusion": "success"}]}},
+                 ran={"triage", "record"}, comment=False, route="main_fixed", patched=False, proposed=False,
+                 verdict=None, state="escalated", blocked_attrs={"stopped_at": "triage"})
     elif name == "already-proposed":
         # ADR 0084 D3 before any model: a heal for this signature is already open as autofix/<signature>-r<id>.
         # A fork's branch of the same name and a branch that only starts the same way do not count.
@@ -547,6 +565,8 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         run = {"id": FAILED_RUN_ID, "name": s["workflow"], "event": ev_name, "head_branch": branch,
                "head_sha": wf.head_sha, "run_attempt": 1, "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
                "repository": {"default_branch": "main"}}
+        if "base" in s:
+            gh_extra["base"] = s["base"]
         for fn, d in (("gh.json", dict({"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": s["pulls"],
                                         "agent_runs": s["agent_runs"], "agent_run_jobs": s["agent_run_jobs"]},
                                        **gh_extra)),

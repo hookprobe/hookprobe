@@ -14,7 +14,7 @@ Evidence (normalized):
 {{EVIDENCE}}
 ```
 
-Log tail:
+Log (around each line the classifier's patterns match, then the last lines):
 ```
 {{LOG_TAIL}}
 ```
