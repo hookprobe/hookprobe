@@ -195,7 +195,8 @@ draws words as written.
 
 - Filing drift as issues automatically. Today a person files them.
 - A comparison of rendered pictures of the website, Mission Control and a diagram. No tool for it runs in CI.
-- Mission Control loading the tokens. Until then rule D1 only stops new debt.
+- Removing the colour literals left in Mission Control. It loads the tokens since 2026-12-28; rule D1 stops new debt and
+  the drift report counts what is left.
 - A high-contrast theme.
 - A gate on the 73 wrong words in 35 documents. They are reported, not checked.
 - Briefs for the other templates: web page, slides, one-pager. Those are HTML pages in `brand/templates/`, laid out by hand.
