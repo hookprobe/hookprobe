@@ -338,13 +338,17 @@ def jobs_filter(doc):
     return [{"name": j.get("name"), "status": j.get("status")} for j in (doc or {}).get("jobs", [])]
 
 
+def base_jobs_filter(doc):
+    return [{"name": j.get("name"), "conclusion": j.get("conclusion")} for j in (doc or {}).get("jobs", [])]
+
+
 def probe_runs_filter(doc):
     return [{"id": r.get("id"), "created_at": r.get("created_at")} for r in (doc or {}).get("workflow_runs", [])]
 
 
 JQ = {run.COMMENTS_JQ: comments_filter, run.PULLS_JQ: pulls_filter, run.PULL_FILES_JQ: files_filter,
       find.ISSUES_JQ: issues_filter, run.RUNS_JQ: runs_filter, run.JOBS_JQ: jobs_filter,
-      run.PROBE_RUNS_JQ: probe_runs_filter}
+      run.PROBE_RUNS_JQ: probe_runs_filter, run.BASE_JOBS_JQ: base_jobs_filter}
 # What a call needs from the job's `permissions:` block. A model of GitHub's rule, not GitHub.
 NEEDS_PERMISSION = {"comments": ("issues", ("read", "write")), "issues": ("issues", ("read", "write")),
                     "issue create": ("issues", ("write",)), "pulls": ("pull-requests", ("read", "write")),
@@ -406,6 +410,9 @@ def stub_gh(state: str, argv: list) -> int:
                 ("comments", rf"repos/{re.escape(REPO)}/issues/({ISSUE})/comments\?per_page=100", "issue_comments"),
                 ("actions", rf"repos/{re.escape(REPO)}/actions/workflows/([\w.-]+)/runs\?status=in_progress&per_page=100",
                  "runs"),
+                # the default branch's own ci runs (the claim's last check)
+                ("actions", rf"repos/{re.escape(REPO)}/actions/workflows/(ci\.yml)/runs\?branch=main&event=push"
+                            r"&status=completed&per_page=5", "runs"),
                 # the tool-permission probe's runs, every one counted at its cap by the dollar caps (VAE v1 M6)
                 ("actions", rf"repos/{re.escape(REPO)}/actions/workflows/([\w.-]+)/runs\?per_page=100", "runs"),
                 ("actions", rf"repos/{re.escape(REPO)}/actions/runs/(\d+)/jobs\?per_page=100", "run_jobs"),
@@ -1080,6 +1087,13 @@ AGENT_RUN_JOBS = {
     "601": {"jobs": [{"name": "triage", "status": "completed"}, {"name": "agent", "status": "completed"},
                      {"name": "regate", "status": "in_progress"}, {"name": "review", "status": "queued"}]},
     "602": {"jobs": [{"name": "triage", "status": "in_progress"}, {"name": "agent", "status": "queued"}]}}
+# main's finished ci runs, newest first: 703 was cancelled, 702 failed g0, 701 was green
+BASE_RUNS = {"ci.yml": {"workflow_runs": [{"id": n, "status": "completed"} for n in (703, 702, 701)]}}
+BASE_RUN_JOBS = {
+    "703": {"jobs": [{"name": "g0 · hygiene + CI wiring", "status": "completed", "conclusion": "cancelled"}]},
+    "702": {"jobs": [{"name": "g0 · hygiene + CI wiring", "status": "completed", "conclusion": "failure"},
+                     {"name": "g3 · Mission Control e2e", "status": "completed", "conclusion": "success"}]},
+    "701": {"jobs": [{"name": "g0 · hygiene + CI wiring", "status": "completed", "conclusion": "success"}]}}
 # The record comment of a run that stopped at its turn limit, as run.py writes it.
 EXHAUSTED_RECORD = bot_comment(run.record_comment(
     "blocked", "turn limit (25): the agent used its 25 turns without finishing; nothing it produced was kept",
@@ -1205,6 +1219,13 @@ def scenario(name: str, work: str) -> dict:
         s.update(state="blocked", counted=False, models=0, runs=AGENT_RUNS, run_jobs=AGENT_RUN_JOBS,
                  reason=["concurrency limit reached: 2", "factory.yml#501", "autoheal.yml#601", "no model was started"],
                  blocked_attrs={"stopped_at": "concurrency", "agent_runs_busy": ["factory.yml#501", "autoheal.yml#601"]})
+    elif name == "blocked-base-red":
+        # the gate the type needs already fails on main (the newest finished ci run; the one above it was cancelled
+        # before g0 said anything): no patch could pass it, so no model is started and nothing is counted
+        s.update(state="blocked", counted=False, models=0, runs=BASE_RUNS, run_jobs=BASE_RUN_JOBS,
+                 reason=["gate(s) g0 fail on `main` itself", "actions/runs/702", "No model was started"],
+                 claimed={"base_check": "red"},
+                 blocked_attrs={"stopped_at": "base_gates", "base_red": ["g0"], "base_ci_run": 702})
     elif name == "blocked-exhausted":
         # VAE v1 M6: the issue's last run stopped at its turn limit; re-applying the label does not restart it
         s.update(state="blocked", counted=False, models=0, issue_comments=[EXHAUSTED_RECORD],
@@ -1409,7 +1430,7 @@ def scenario(name: str, work: str) -> dict:
 
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "brand-word-added", "gate-tampers-fixture",
              "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap", "blocked-kill-switch",
-             "blocked-readiness", "blocked-spend", "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted", "exhausted-override",
+             "blocked-readiness", "blocked-spend", "blocked-daily-cap", "blocked-concurrency", "blocked-base-red", "blocked-exhausted", "exhausted-override",
              "kill-switch-in-flight", "kill-switch-before-review", "kill-switch-before-propose", "blocked-probe-spend",
              "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "claim-overlap", "claim-overlap-unreadable", "claim-no-paths", "second-run-same-issue",
@@ -2395,6 +2416,8 @@ SOURCE_MUTATIONS = {
         "        over = day_cap_reason(today)\n", "        over = \"\"\n"), "model stand-in call(s), expected 0"),
     "the claim ignores the runs in progress": ("blocked-concurrency", "tools/factory/run.py", _swap(
         "    over = concurrency_reason(busy)\n", "    over = \"\"\n"), "model stand-in call(s), expected 0"),
+    "the claim ignores a gate that is red on main": ("blocked-base-red", "tools/factory/run.py", _swap(
+        "        over = base_red_reason(repo, base, branch)\n", "        over = \"\"\n"), "model stand-in call(s), expected 0"),
     "the tally ignores the probe's runs": ("blocked-probe-spend", "tools/factory/run.py", _swap(
         '    out["probe"] = {"runs": n, "usd_capped": n * PROBE_RUN_USD}\n',
         '    out["probe"] = {"runs": n, "usd_capped": 0.0}\n'), "model stand-in call(s), expected 0"),

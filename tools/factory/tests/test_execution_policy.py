@@ -195,6 +195,7 @@ class Gh:
         self.comments, self.issue_comments = list(comments), list(issue_comments)
         self.runs, self.jobs, self.fail, self.calls = runs or {}, jobs or {}, fail, []
         self.probes = list(probes)
+        self.base = []      # [(ci run id on main, {job name: conclusion})], newest first
 
     def __call__(self, *args):
         self.calls.append(args)
@@ -213,7 +214,11 @@ class Gh:
             return lines({"id": i, "status": "in_progress"} for i in self.runs.get(m.group(1), []))
         if path.endswith(f"/actions/workflows/{run.PROBE_WORKFLOW}/runs?per_page=100"):
             return lines(self.probes)
+        if "/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed" in path:
+            return lines({"id": i, "status": "completed"} for i, _ in self.base)
         m = re.search(r"/actions/runs/(\d+)/jobs", path)
+        if m and int(m.group(1)) in dict(self.base):
+            return lines({"name": n, "conclusion": c} for n, c in dict(self.base)[int(m.group(1))].items())
         if m:
             return lines({"name": n, "status": st} for n, st in self.jobs.get(int(m.group(1)), {}).items())
         if "/pulls?state=open" in path:
@@ -292,6 +297,42 @@ class Concurrency(unittest.TestCase):
         res, facts = claim(BadShape(runs=self.RUNS, jobs=self.JOBS))
         self.assertEqual((res["proceed"], facts["stopped_at"]), ("false", "concurrency"))
         self.assertIn("not in the expected shape", res["reason"])
+
+
+class BaseGates(unittest.TestCase):
+    """A gate that is red on the default branch fails with any patch: the claim starts no model for it."""
+    G0, G1 = "g0 · hygiene + CI wiring", "g1 · clippy ratchet"
+
+    def go(self, base, **kv):
+        gh = Gh(**kv)
+        gh.base = base
+        return claim(gh)
+
+    def test_a_red_gate_of_the_type_stops_the_claim_uncounted(self):
+        res, facts = self.go([(9, {self.G0: "failure", self.G1: "success"}), (8, {self.G0: "success"})])
+        self.assertEqual((res["proceed"], res["state"], facts["stopped_at"]), ("false", "blocked", "base_gates"))
+        self.assertEqual((facts["base_check"], facts["base_red"], facts["base_ci_run"]), ("red", ["g0"], 9))
+        for word in ("g0 fail on `main` itself", "https://github.com/o/r/actions/runs/9", "No model was started"):
+            self.assertIn(word, res["reason"])
+
+    def test_the_newest_run_with_a_verdict_decides(self):
+        for base, want in (([(9, {self.G0: "success"}), (8, {self.G0: "failure"})], "green"),    # fixed since
+                           ([(9, {self.G0: "cancelled"}), (8, {self.G0: "failure"})], "red"),     # 9 says nothing
+                           ([(9, {self.G0: None}), (8, {self.G0: "success"})], "green"),
+                           ([(9, {self.G1: "failure", self.G0: "success"})], "green"),            # not this type's gate
+                           ([], "none")):
+            res, facts = self.go(base)
+            self.assertEqual((facts["base_check"], res["proceed"]), (want, "false" if want == "red" else "true"), base)
+
+    def test_an_answer_that_cannot_be_read_does_not_refuse_and_says_so(self):
+        res, facts = self.go([], fail="ci.yml")
+        self.assertEqual((res["proceed"], facts["base_check"]), ("true", "unreadable"))
+
+    def test_the_jobs_of_ci_are_named_after_their_gates(self):
+        with open(os.path.join(ROOT, ".github", "workflows", run.BASE_WORKFLOW), encoding="utf-8") as f:
+            names = re.findall(r'^    name: "(g\d) ·', f.read(), re.M)
+        for t in [run.load_type(n) for n in ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test")]:
+            self.assertLessEqual(set(t["gates"]), set(names), t["name"])
 
 
 class Exhausted(unittest.TestCase):

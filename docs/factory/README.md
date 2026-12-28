@@ -615,6 +615,7 @@ nothing leaves the machine.
 | `kill-switch-in-flight` | `blocked` | `vars.FACTORY_AGENTS` turned `off` after the claim: the agent job reads it again and stops (`run.blocked` from `agent`, `stopped_at: kill_switch`), no model call, no `model.request`, no branch, no pull request, not counted |
 | `kill-switch-before-review` | `blocked` | turned `off` after the gates: the author ran and is counted, the review job starts no reviewer (`run.blocked` from `review`), nothing proposed |
 | `kill-switch-before-propose` | `blocked` | turned `off` after the review: the propose job reads it before `git am` and stops (`run.blocked` from `propose`), nothing pushed, no pull request; both model calls counted |
+| `blocked-base-red` | `blocked` | the gate the type needs already fails in the newest finished ci run of `main` (a cancelled run above it says nothing): stopped at `base_gates`, no model, not counted |
 | `blocked-exhausted` | `blocked` | the issue's last counted run stopped at its turn limit: re-applying the label is refused at `claim` (`stopped_at: exhausted`), the comment names the override label `factory-rerun-exhausted`, no model call |
 | `exhausted-override` | `success` | the same issue with `factory-rerun-exhausted` added by a person: the run proceeds as `success` does |
 | `blocked-unauthorised` | `blocked` | a labeller with `read`: no model call |

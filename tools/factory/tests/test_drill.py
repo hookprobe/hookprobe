@@ -36,7 +36,7 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "eval-fails": "flawed", "brand-word-added": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-readiness": "blocked", "cleanup-auto-merge": "success",
             "cleanup-auto-merge-refused": "success", "auto-merge-not-this-type": "success", "blocked-spend": "blocked",
-            "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-exhausted": "blocked",
+            "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-base-red": "blocked", "blocked-exhausted": "blocked",
             "exhausted-override": "success", "kill-switch-in-flight": "blocked", "kill-switch-before-review": "blocked",
             "kill-switch-before-propose": "blocked", "blocked-probe-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
@@ -258,7 +258,7 @@ class StandIns(unittest.TestCase):
 
     def test_the_stand_in_answers_exactly_the_filters_run_py_asks(self):
         self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ, drill.find.ISSUES_JQ,
-                                         run.RUNS_JQ, run.JOBS_JQ, run.PROBE_RUNS_JQ})
+                                         run.RUNS_JQ, run.JOBS_JQ, run.PROBE_RUNS_JQ, run.BASE_JOBS_JQ})
         self.assertEqual(drill.runs_filter(self.RAW_RUNS), [{"id": 5, "status": "in_progress"}])
         self.assertEqual(drill.probe_runs_filter(self.RAW_RUNS), [{"id": 5, "created_at": None}])
         self.assertEqual(drill.jobs_filter(self.RAW_JOBS), [{"name": "agent", "status": "queued"}])
