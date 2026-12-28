@@ -2,7 +2,7 @@
 # The brand brain
 
 What HookProbe knows about itself, in a form that a person can read and a program can check. The decision behind it is
-[ADR 0091](../docs/adr/0091-brand-brain.md) (proposed). **The records described here are planned.** What exists today is marked.
+[ADR 0091](../docs/adr/0091-brand-brain.md). **The claims exist. The other records described here are planned.**
 
 ## Where to look
 
@@ -11,7 +11,7 @@ What HookProbe knows about itself, in a form that a person can read and a progra
 | Mission, audience, messages, approved descriptions | [Strategy](01-strategy.md), from `rules.json` | Exists |
 | How to say it, names, banned words | [Voice](02-voice.md), from `rules.json` | Exists |
 | How it looks | [`DESIGN.md`](../DESIGN.md), from `tokens.json` | Exists |
-| Whether it is true | `records/claims/` | Planned |
+| Whether it is true | [`records/claims/`](records/claims/), as a table in [Voice](02-voice.md) | Exists |
 | Whether we may use this file | `records/assets/`; the logo files are in [`assets.json`](assets.json) now | Planned |
 | Where we speak in public | [`channels.json`](channels.json) | Exists |
 | Who made it, with whom and when | Production records, in the website's private repository | Planned |
@@ -51,7 +51,7 @@ A claim is one sentence that we may say in public.
   "state": "review",
   "claim": "HookProbe OS notices repeated login attempts on a service.",
   "status": "Proven on hardware",
-  "evidence": [{"file": "docs/design/heqk-parity-gaps.md", "ref": "G36", "shows": "hardware"}],
+  "evidence": [{"file": "docs/design/metal-evidence/20261108-lan-client-ja4.md", "ref": "rule 124 brute force: 30 attempts", "shows": "hardware"}],
   "checked": "2026-12-28",
   "never": ["stops every brute-force attack"],
   "about": "HookProbe OS"
@@ -60,15 +60,27 @@ A claim is one sentence that we may say in public.
 
 | Field | Rule |
 |---|---|
-| `claim` | One sentence, in our words, true today. It may not hold a banned word |
+| `claim` | One sentence of at most 25 words, in our words, true today. It may not hold a banned word |
 | `status` | One of the five in the [claim table](02-voice.md) |
-| `evidence` | At least one file in this repository, with a heading, a row or a rule number in it. `shows` is `code`, `qemu` or `hardware` |
-| `checked` | The day a person last compared the claim with its evidence. After 90 days it is listed as due |
-| `never` | Stronger wordings that people reach for and that are not true |
+| `evidence` | At least one file in this repository. `ref` is text that stands on one line of it. `shows` is `code`, `qemu`, `hardware` or `plan` |
+| `checked` | The day somebody last compared the claim with its evidence. After 90 days it is listed as due. It is no approval |
+| `never` | Stronger wordings that people reach for and that are not true. At least one |
 | `about` | A name from `terms` in `rules.json` |
 
-"Proven on hardware" needs evidence that shows `hardware`. "Tested in QEMU" needs `qemu` or `hardware`. A claim about a competitor
-also needs a public link and is due after 30 days.
+What each kind of proof is, and which status it carries:
+
+| `shows` | Where it is | Enough for |
+|---|---|---|
+| `hardware` | The written record of a run on the device, in `docs/design/metal-evidence/` | Proven on hardware |
+| `qemu` | A test that runs, in `os/kernel/validate.sh` or `os/kernel/tools/` | Tested in QEMU |
+| `code` | A line in `os/` | Built, not proven |
+| `plan` | The README or a document in `docs/` | Planned. The sentence then says "planned" |
+
+A self-test that runs on the device with made-up input is no run on the device: real traffic, or a real operation, must have passed. A person checks that.
+
+`python3 tools/brand/records.py` checks the records, and gate g0 runs the same check (rules K2 and K3). It fails when a proof is moved, renamed or
+reports a failure, so whoever changes a test learns which public sentence stood on it. `--due` lists the claims to look at again. A claim about a
+competitor also needs a public `link` and is due after 30 days.
 
 ## Assets
 

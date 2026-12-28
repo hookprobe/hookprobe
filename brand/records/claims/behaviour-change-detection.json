@@ -1,0 +1,12 @@
+{
+  "id": "behaviour-change-detection",
+  "state": "review",
+  "claim": "HookProbe OS notices when a single-purpose device, such as a camera or a printer, starts to use a new kind of service.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-devbase] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["detects every compromised camera"],
+  "about": "NAPSE"
+}

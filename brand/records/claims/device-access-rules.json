@@ -1,0 +1,12 @@
+{
+  "id": "device-access-rules",
+  "state": "review",
+  "claim": "In HookProbe OS you can give each device its own access: full, internet only, local only or quarantine.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-devpolicy] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["protects devices that cannot protect themselves"],
+  "about": "HookProbe OS"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "port-scan-detection",
+  "state": "review",
+  "claim": "HookProbe OS notices port scans, including NULL, FIN, Xmas and SYN-FIN probes.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261203-gate-r-ap-full-rows.txt", "ref": "confirmed SYN scan -> Quarantine", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261209-osi-inspection-metal.md", "ref": "raw TCP NULL / FIN / Xmas / SYN-FIN probes", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["stops every scan", "no scan goes unseen"],
+  "about": "NAPSE"
+}

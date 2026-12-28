@@ -1,0 +1,13 @@
+{
+  "id": "bulk-uploads-and-dns-tunnels",
+  "state": "review",
+  "claim": "HookProbe OS notices bulk uploads and data hidden in DNS names.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P8-l7b] PASS", "shows": "qemu"},
+    {"file": "os/kernel/validate.sh", "ref": "[P-dga] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["prevents data theft", "stops data leaks"],
+  "about": "NAPSE"
+}

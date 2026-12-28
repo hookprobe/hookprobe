@@ -99,10 +99,11 @@ ABI), and one component inside the kernel, **`cfgd`**, is the only thing that wr
   or goes back to the last good settings by itself (proven on CM5 after a reboot,
   [batch 59–63](docs/design/metal-evidence/20261111-batch59-63.md)). Changes to how you reach the
   device must be confirmed by the owner, with a request signed by the owner's key.
-- Built on main 2026-11-12, **QEMU-tested only, not yet run on CM5**: stored configuration (including
-  the Wi-Fi and PPPoE passwords) encrypted at rest with a device-bound key, and firewall, internet and
-  Wi-Fi changes applied live, without a reboot, with the same trial and automatic revert
-  ([design and status](docs/design/heqk-sealed-config-live-apply.md)).
+- Stored configuration (including the Wi-Fi and PPPoE passwords) is encrypted at rest with a device-bound
+  key, and firewall, internet and Wi-Fi changes apply live, without a reboot, with the same trial and
+  automatic revert. Proven on CM5 ([2026-11-13](docs/design/metal-evidence/20261113-mb14.md),
+  [2026-11-28](docs/design/metal-evidence/20261128-postsoak-r0-setup-w04-j5.md);
+  [design](docs/design/heqk-sealed-config-live-apply.md)).
 - Still to come: passkey signing.
 
 Details: [ADR 0058](docs/adr/0058-owner-signed-runtime-config.md) (owner-signed configuration),

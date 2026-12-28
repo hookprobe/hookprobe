@@ -1,0 +1,13 @@
+{
+  "id": "device-names",
+  "state": "review",
+  "claim": "HookProbe OS names the devices on your network from what they announce and the maker of their network card.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261108-batch2-detection.md", "ref": "discovery D2", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261124-presoak-e2e-cand-e478bca62.md", "ref": "OUI vendor naming", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["identifies every device"],
+  "about": "Senzorium"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "planned-other-hardware",
+  "state": "review",
+  "claim": "Support for RK3588 boards, x86 mini PCs and cloud images is planned.",
+  "status": "Planned",
+  "evidence": [
+    {"file": "README.md", "ref": "HookProbe OS proven on an off-the-shelf RK3588 board", "shows": "plan"},
+    {"file": "docs/design/heqk-everywhere-report-2026-10-09.md", "ref": "x86_64 / N100: a new", "shows": "plan"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["runs on any hardware", "runs in every cloud"],
+  "about": "HookProbe OS"
+}

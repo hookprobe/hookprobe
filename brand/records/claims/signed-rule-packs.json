@@ -1,0 +1,13 @@
+{
+  "id": "signed-rule-packs",
+  "state": "review",
+  "claim": "HookProbe OS loads new detection rules as a signed pack, without a restart.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261129-det02-health-counters.md", "ref": "DET-02: rule-pack reloads", "shows": "hardware"},
+    {"file": "os/kernel/validate.sh", "ref": "[P-rulepack] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["updates its rules automatically"],
+  "about": "NAPSE"
+}

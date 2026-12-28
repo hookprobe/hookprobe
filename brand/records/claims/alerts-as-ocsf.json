@@ -1,0 +1,12 @@
+{
+  "id": "alerts-as-ocsf",
+  "state": "review",
+  "claim": "HookProbe OS can send its alerts as JSON in the open OCSF schema.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-siem] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["integrates with every SIEM"],
+  "about": "HookProbe OS"
+}

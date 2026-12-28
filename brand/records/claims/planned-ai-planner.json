@@ -1,0 +1,12 @@
+{
+  "id": "planned-ai-planner",
+  "state": "review",
+  "claim": "An AI planner that proposes changes for you to approve is planned; it will never enforce.",
+  "status": "Planned",
+  "evidence": [
+    {"file": "README.md", "ref": "an optional AI planner can help turn", "shows": "plan"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["our AI stops attacks", "the AI configures your network"],
+  "about": "AEGIS"
+}

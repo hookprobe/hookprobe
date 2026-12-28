@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # How the software factory takes in the brand factory: build plan
 
-**Status:** proposed 2026-12-28, for the operator. Nothing here is built. It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
+**Status:** accepted by the operator 2026-12-28. Built: BF-1, BF-2 (the claims wait in `review`) and BF-10. It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
 are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md).
 
 **In one line:** the factory keeps its queue, judge, reviewer, traces and limits. It gains one folder of records, one check, and later two task types.
@@ -57,11 +57,13 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 `brand/rules.json`. Standard library only, like the rest of `tools/brand/`.
 *Build:* read `brand/records/<kind>/*.json`; check fields, ids, states, links between records, that evidence files hold their `ref`, and that the evidence fits the
 status. `--root` reads another repository. `--due` lists claims past their date and exits 0.
+*Built 2026-12-28:* rules K2 (the record) and K3 (the proof). The list of texts that still use a retired claim comes with the first records that name claims (BF-4).
 *Done when* each rule has a wrong example that fails and a right one that passes; an empty folder passes; a claim of "Proven on hardware" with only
 QEMU evidence fails; the check takes under one second for 200 records.
 
 **BF-2. The first claims.** After BF-1. Files: `brand/records/claims/*.json`, a generated table in `brand/02-voice.md`.
 *Build:* about 25 claims, from the detectors in `os/kernel/kernel/src/rulecat.rs`, the gap register and the README. State `review`.
+*Built 2026-12-28:* 39 claims: 25 proven on hardware, 9 tested in QEMU, 1 built, 4 planned. Left: the operator approves or refuses each one.
 *Done when* every sentence on the new website that states a capability has a record, and the operator has approved or refused each one.
 
 ### P1 · Core

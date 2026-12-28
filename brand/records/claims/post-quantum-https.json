@@ -1,0 +1,12 @@
+{
+  "id": "post-quantum-https",
+  "state": "review",
+  "claim": "Mission Control accepts HTTPS with a hybrid post-quantum key exchange (X25519MLKEM768).",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261129-sec03-mc-e2e.md", "ref": "X25519MLKEM768 only: handshake OK", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["quantum-proof", "quantum-safe"],
+  "about": "Mission Control"
+}
