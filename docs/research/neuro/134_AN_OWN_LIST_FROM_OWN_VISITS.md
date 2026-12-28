@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 134. An ad and tracker list from our own visits
 
-**Status: plan, written before any visit (2026-12-28). Result: section 6.**
+**Status: NOT SETTLED by its own plan (2026-12-28): too few names. The test half was not opened. No list is proposed; section 6 says why the rule must not block by itself.**
 
 ## 1. The question
 
@@ -42,9 +42,24 @@ All four: PASS, and the names go to the operator as a proposal. Otherwise FAIL. 
 
 Many websites in Europe load trackers only after the visitor agrees. The browser never agrees, so it sees fewer trackers than people do. Sign-in, payment and video are not tried. Scripts that both track and serve the page are not found by rule 2 unless their cookie follows the visitor. The reference is itself made by people and is not the truth.
 
-## 6. Result
+## 6. Result (2026-12-28)
 
-Open.
+All 149 websites of the setting half were visited, 25 of them still loading after 15 seconds; 143 called names outside their own. 889 outside names, 9,007 requests, 2,488 of them to names in the reference.
+
+| K | names proposed | in the reference | new to the free list | the free list stops | free and own stop |
+|---|---|---|---|---|---|
+| 2 | 46 | 39 (84.8%) | 18 | 68.4% | 77.6% |
+| 3 | 25 | 23 (92.0%) | 7 | 68.4% | 70.5% |
+| **4** | **20** | **19 (95.0%)** | 5 | 68.4% | 70.3% |
+| 5 | 14 | 13 (92.9%) | 3 | 68.4% | 69.7% |
+
+K = 4 is the lowest that reaches 95%. It gives 20 names, and mark P1 asks for 30: **not settled**. The test half stays unopened. Even if it had been enough, the gain on the setting half is 1.9 points where P3 asks for 5.
+
+**Why the rule must not block by itself.** The names outside the reference were looked at by hand. With K = 4 the only one is `www.google.ro`: websites fetch a tiny counting picture from it, and it is also the search page people in Romania open. With K = 2 there are seven; among them is `www.recaptcha.net`, the "I am not a robot" check many sign-in pages need. Both behave like trackers when a website calls them, and blocking either would break something people use. A block by name cannot tell the two uses apart, and a DNS filter has nothing but the name.
+
+**What is worth keeping.** With K = 2 the rule found, without anyone's list, 18 names the free list lacks and that would lift what is stopped by 9.2 points on these websites. As a finder of candidates that a person then checks it is useful; as a judge it is not. Of the names the reference has and neither of ours, 135 of 180 were called by one website only, so more websites, not a finer rule, would find more.
+
+Sum of the visit: `1bcb19f85cff571470bf9dec86a633d001702b471ca2724eecbd51f201fa69dd`.
 
 ## 7. Sums before the first visit
 
