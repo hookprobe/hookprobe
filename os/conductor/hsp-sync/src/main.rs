@@ -46,6 +46,10 @@
 //! in the folder: it says so and ends with `RESULT attention`. `--accept-mass-change` is the owner saying
 //! the change is theirs. The number is a first value, not a measured one.
 //!
+//! `push` and `pull` do not read a file whose size, date, change time and number are what they were when it was
+//! last read, on a disk that records a date set back. Each file is read again after 30 days, at most 16 GiB a run;
+//! `--full` reads all. A file whose bytes changed and nothing else did is named and not stored.
+//!
 //! `usage` prints the blocks the namespace's files take, the blocks only snapshots still hold of what it
 //! deleted or replaced, and its limit. `limit` sets the limit for the two together; the node refuses a write
 //! past it, and deleting frees room only once no snapshot holds what was deleted. A megabyte here is
@@ -167,6 +171,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let mut megabytes: Option<u64> = None;
     let (mut every_hours, mut keep, mut lock_hours): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
     let mut mass = hsp_sync::MASS;
+    let mut full = false;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -202,6 +207,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             "--accept-mass-change" => mass = 0,
             "--sample" => sample = Some(num(val()?)? as usize),
             "--accept-gone" => accept_gone = true,
+            "--full" => full = true,
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -231,7 +237,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let (seed, x, ek) = key_file(&key.ok_or("--key-file F is needed")?)?;
     // Two commands ask no node: what one device signs is carried to another by hand.
     if command == "carry-checkpoints" || command == "take-checkpoints" {
-        let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window, mass };
+        let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window, mass, full };
         if command == "carry-checkpoints" {
             let c = hsp_sync::members::carry(&cfg)?;
             match &out {
@@ -253,7 +259,7 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
     let node = node.ok_or("--node IP:PORT is needed")?;
     let pair = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
     let keys = ResponderPub::from_provisioned(x, &ek).ok_or("the key file's node keys do not decode")?;
-    let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window, mass };
+    let cfg = Config { state: &state, namespace, node: x, chunk_blocks: (chunk_kb / 4) as u32, window, mass, full };
     let mut link = Udp::open(node)?;
     let mut device = Device::new(&pair, &keys);
     let mut session_entropy = OsEntropy::open()?;
@@ -288,6 +294,9 @@ fn main_inner(argv: &[String]) -> Result<bool, String> {
             }
             for (name, reason) in &p.skipped {
                 println!("SKIPPED {name}: {reason}");
+            }
+            if p.unread > 0 {
+                println!("NOT READ {} files whose size, dates and number are as they were when they were last read, at most {} days ago. `--full` reads them all", p.unread, p.oldest.unwrap_or(0));
             }
             println!("PUSH {} stored ({} taken up again), {} as they were, {} skipped", p.stored.len(), p.resumed, p.same, p.skipped.len());
             Ok(p.skipped.is_empty() && p.checked.open() == 0)

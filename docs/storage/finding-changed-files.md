@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# Finding the changed files without reading them all (proposed 2026-12-28)
+# Finding the changed files without reading them all (proposed and approved 2026-12-28)
 
-Status: **proposed, nothing is built.** It asks the operator for four decisions. Only the client on the owner's
-computer (`hsp-sync`) would change: nothing on the node, on the wire, or in what is stored.
+Status: **approved by the operator on 2026-12-28, all four decisions, and built in `hsp-sync`.** Tested on the Mac
+only, against a node played on loopback. Nothing changed on the node, on the wire, or in what is stored. The text
+from here to "As built" is the proposal as it was decided.
 
 ## The decisions asked for
 
@@ -93,3 +94,32 @@ for the node's copy, or saves it again, which gives it a new date and makes it a
 - Tests: every row of the table above on this Mac; the state cut off in every change; a damaged file named and not
   stored; a lost or old `read` file; each safeguard taken out once.
 - Not part of it: a real node, Linux, network shares.
+
+## As built (2026-12-29)
+
+`hsp-sync/src/reading.rs`, tests in `hsp-sync/tests/unread.rs`. As proposed, with these points:
+
+- **The notes (`read`) are one file with its own hash,** written after each GiB read and at the end of the reading,
+  not through the journal. A run cut off reads at most about that much again. Notes that are lost, cut short or
+  damaged are not used, and every file is read.
+- **A file is taken as unchanged only if the hash in the notes is also the one last stored or fetched.** Every other
+  file is read.
+- **Only files on the folder's own disk.** The trial is made in the folder; a disk mounted below it is read in full.
+- **`pull` never writes over a file on the word of the notes.** It reads the file first.
+- **A damaged file is named by every run** until it is moved away or saved again.
+- **The trial looks at the change time alone.** The first version looked at the file number too and trusted exFAT:
+  emptying a file there changed its number. The test on a real exFAT image found it before anything was merged.
+
+Tested: each row of the table above but the memory map; a file just written; the 30 days and `--full`; a damaged file
+with both ways on; a folder rewritten as a whole; lost and damaged notes; the whole older test suite of `hsp-sync` with
+skipping on, its kills and power losses included. The two exFAT cases need a disk image and are run by hand. Of ten
+safeguards taken out once each, tests noticed nine. The tenth, the file number, is covered by the change time on this
+Mac's disk, and exFAT is never trusted.
+
+Measured on the Mac, a push where nothing had changed, 24 files of 1 MB on a memory disk, three runs each: 89 to
+93 ms reading them all, 39 to 41 ms not reading them. About 2 ms for each MB is saved; what is left does not grow with
+the size of the files (25 ms of it is the pause in the trial of the disk). For 100 GB that would be some three and a
+half minutes of reading, which is worked out from this and not measured.
+
+Not tested: a real node, Linux by hand, network shares, a folder of hundreds of gigabytes, the bound of 16 GiB with real
+files (its choice of files is tested).

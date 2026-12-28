@@ -216,7 +216,10 @@ pub const NODE: [u8; 32] = [7; 32];
 
 /// Chunks of 64 blocks (256 kB sealed), 16 blocks a command.
 pub fn cfg(state: &Path) -> Config<'_> {
-    Config { state, namespace: 1, node: NODE, chunk_blocks: 64, window: 16, mass: 0 }
+    // A file just written is read by the next run too; a minute later it need not be. So every test here runs with
+    // files that are not read again.
+    hsp_sync::reading::clock_ahead(60);
+    Config { state, namespace: 1, node: NODE, chunk_blocks: 64, window: 16, mass: 0, full: false }
 }
 
 pub fn entropy() -> OsEntropy {

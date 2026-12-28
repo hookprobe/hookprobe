@@ -353,7 +353,7 @@ node. A client shell uses the platform's own interfaces because the system loads
   - **Power lost at the node, or the program killed** (2026-12-28, `hsp-sync/tests/power.rs` and `killed.rs`,
     loopback, a disk in memory whose write cache is lost, single writes torn in half):
     - The node loses power in each of 283 writes and flushes, or after each of 575 datagrams, while files are
-      stored, replaced and removed. The program is killed in each of 253 changes it makes to a file. After every
+      stored, replaced and removed. The program is killed in each of 257 changes it makes to a file. After every
       one: what a command said was stored is there, the node is not taken for one on an older disk, no key is
       lost, and the same commands again finish the work.
     - **An upload the node stored, with the answer lost, is known for this device's own**: its record opens to
@@ -364,7 +364,7 @@ node. A client shell uses the platform's own interfaces because the system loads
     - An upload under way when the node restarted is begun again by the same run.
     - Every file of the state is written beside its place, synced and renamed. `init` wrote the key in place:
       ended there, an empty key file was left that no command got past.
-    - **The computer the program runs on loses its power too** (2026-12-28, the same 253 places and once after the
+    - **The computer the program runs on loses its power too** (2026-12-28, the same 257 places and once after the
       command is done; three ways each: every name changed since its folder was last synced is as before, or some
       of them, drawn). Before, a renamed file's folder was not synced: a key, a table or a fetched file that a
       command had reported could be the old one again, and an old file under a table that named the new one was
@@ -396,7 +396,7 @@ node. A client shell uses the platform's own interfaces because the system loads
       (`check --accept-gone`, which says so). It has to be deleted there first.
     - Names this disk takes for one (`Photo.txt` and `photo.txt`, or two spellings of an accent) are both written,
       one of them as `name (object N)`.
-    - A run cut off in each of 78 places of a rename or of two files of one name, as a kill and as a loss of power,
+    - A run cut off in each of 80 places of a rename or of two files of one name, as a kill and as a loss of power,
       is finished by the next runs with each file there once.
     - Two files that change names with each other can take a second `pull`. Empty folders are not stored.
   - **A folder of many files** (2026-12-28, `hsp-sync/tests/large.rs`, loopback): each file stored or fetched wrote
@@ -407,8 +407,7 @@ node. A client shell uses the platform's own interfaces because the system loads
     cut off, the next command does. A last record cut short is left out; a damaged one with whole ones after it
     ends the command, and nothing is guessed. The shell's index holds 1,048,576 objects (65,536 before).
     - Not measured: more than 2,500 files, a real node. The test node's disk is full before 4,000.
-    - Every `push` still reads every file of the folder for its hash. For a folder of hundreds of gigabytes that
-      is what a run takes longest for.
+    - Files that nothing says have changed are not read, since 2026-12-29 (`finding-changed-files.md`).
   - **A state folder from an old backup** (same test as two devices and one file): nothing newer is written over, on the node or here. Run
     `pull` into the folder first, then `push`. The other way round, files first stored after the backup are
     stored once more under another number, and `pull` names the older ones from then on.
