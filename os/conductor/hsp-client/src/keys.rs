@@ -337,6 +337,12 @@ impl Entry {
         e[172..].copy_from_slice(&signature);
         e
     }
+
+    /// What an entry of a chain that was taken says, and of whom. Nothing is checked here.
+    pub fn subject(entry: &[u8; ENTRY]) -> Option<(Kind, Public)> {
+        let kind = [Kind::Add, Kind::Revoke, Kind::Recovery].into_iter().find(|k| *k as u8 == entry[6])?;
+        Some((kind, Public { sign: core::array::from_fn(|i| entry[76 + i]), kex: core::array::from_fn(|i| entry[108 + i]) }))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -353,19 +359,28 @@ pub struct Roster {
     len: u32,
     head: [u8; 32],
     members: [Option<Member>; MEMBERS],
+    /// Entries that took a member's place away.
+    left: u32,
 }
 
 impl Roster {
     /// An empty roster for `namespace` of the node whose identity key has the fingerprint `node` (what the
     /// pairing code showed).
     pub fn new(node: [u8; 32], namespace: u8) -> Self {
-        Self { node, namespace, len: 0, head: [0; 32], members: [None; MEMBERS] }
+        Self { node, namespace, len: 0, head: [0; 32], members: [None; MEMBERS], left: 0 }
     }
 
     /// The number of entries taken and the hash of the last (zero for none). A device keeps both between
     /// sessions; a chain that does not pass through them has been cut or replaced ([`Roster::passes`]).
     pub fn head(&self) -> (u32, [u8; 32]) {
         (self.len, self.head)
+    }
+
+    /// The epoch this chain asks for, at least: the first, and one for every entry that took a member's place
+    /// away. A device whose newest key is of an earlier epoch looks at a revocation that was not finished, or
+    /// at a node that holds the new key back: it seals nothing, since who left has the key it holds.
+    pub fn epochs(&self) -> u32 {
+        self.left.saturating_add(1)
     }
 
     /// Whether this chain, taken as far as `known.0` entries, has the head a device remembered. Call it after
@@ -443,6 +458,8 @@ impl Roster {
                 }
             }
         }
+        // The first recovery key is named by the entry after the first device's, and replaces nobody.
+        self.left += u32::from(kind == Kind::Revoke || (kind == Kind::Recovery && self.len > 1));
         self.members = members;
         self.head = Sha256::digest(e).into();
         self.len += 1;

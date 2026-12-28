@@ -381,9 +381,7 @@ pub(crate) fn mark(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cli
     }
     for race in 0..RACES {
         if race > 0 {
-            // Devices that met once do not meet again at the same distance: each waits its own time.
-            let own = device(cfg.state)?.public().sign[0];
-            std::thread::sleep(std::time::Duration::from_millis(u64::from(race) * (5 + u64::from(own % 16))));
+            pause(cfg, race)?;
             refresh(shell, client, index)?;
             save_index(cfg, index)?;
         }
@@ -420,6 +418,10 @@ pub(crate) fn behind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut C
     // Every member's number, read while it is there to read: a device that turns later takes its own away.
     note_bindings(shell, cfg, client, index)?;
     let (roster, wrong) = standing(shell, cfg, client, index)?;
+    let wrong = match wrong {
+        Some(wrong) => Some(wrong),
+        None => (newest_of(&keys(cfg.state)?) < roster.epochs()).then(|| "a member was taken off the roster and its new key was not made, or the node holds it back: `repair` makes one".to_string()),
+    };
     let (all, withheld) = marks(shell, cfg, client, index, &roster)?;
     // With what other devices handed this one directly ([`take_carried`]): the node never held those, so
     // they do not count as withheld, and a node on an older disk cannot leave them out.
@@ -630,8 +632,22 @@ pub fn enrol(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn Entr
     let mut client = Client::new(cfg.namespace);
     refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
+    if index.floor(ROSTER) != 0 && known(cfg.state).is_none() {
+        // An `enrol` cut off after the roster was stored: its recovery key was shown to nobody. The roster is this
+        // device's own if it names no other, and a new recovery key takes the place of that one.
+        if let Some(chain) = get(shell, cfg, &mut client, &index, ROSTER)? {
+            if let Ok(roster) = roster_of(cfg, &chain, None) {
+                if roster.members().filter(|m| !m.1).map(|m| m.0).eq([me.public()]) {
+                    save_known(cfg.state, &roster, &chain, &index)?;
+                    let (recovery, _) = new_recovery(shell, cfg, entropy)?;
+                    bind(shell, cfg)?;
+                    return Ok(Enrolled { recovery, fingerprint: print(&fingerprint(&me.public())) });
+                }
+            }
+        }
+    }
     if index.floor(ROSTER) != 0 || known(cfg.state).is_some() {
-        return Err("this namespace has a roster already: a new device is added with `request`, `admit` and `join`".into());
+        return Err("this namespace has a roster already: a new device is added with `request`, `admit` and `join`. If this device made it and showed no recovery key, `new-recovery` makes one".into());
     }
     let mut secret = entropy.fill_32().map_err(|_| "no random numbers")?;
     let recovery = Keys::recovery(&secret);
@@ -683,23 +699,43 @@ pub fn admit(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, public: &str, shown: &
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
-    refresh(shell, &mut client, &mut index)?;
-    save_index(cfg, &index)?;
-    // What another member did since is seen first: the device is given the newest epoch's key.
-    keep_up(shell, cfg, &mut client, &mut index)?;
-    let (epoch, namespace_key) = newest_key(cfg.state)?;
-    let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
-    let mut roster = current(shell, cfg, &mut client, &index)?;
-    let entry = Entry::sign(&roster, Kind::Add, &new, &me);
-    roster.take(&entry).map_err(|e| format!("the roster refuses the device ({e:?}): it is a member already, this device is one no longer, or there is no room"))?;
-    chain.extend_from_slice(&entry);
-    let mut ring = whole(get(shell, cfg, &mut client, &index, KEYRING)?.unwrap_or_default());
-    let ephemeral = entropy.fill_32().map_err(|_| "no random numbers")?;
-    ring.extend_from_slice(&envelope::seal(&roster, &me, &new, epoch, &namespace_key, &ephemeral).ok_or("the key does not wrap to that device's key")?);
-    put(shell, cfg, &mut client, &mut index, ROSTER, &chain)?;
-    put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
-    save_known(cfg.state, &roster, &chain, &index)?;
-    Ok(roster.members().filter(|m| !m.1).count())
+    let mut added = false;
+    for race in 0..RACES {
+        pause(cfg, race)?;
+        refresh(shell, &mut client, &mut index)?;
+        save_index(cfg, &index)?;
+        // What another member did since is seen first: the device is given the newest epoch's key.
+        keep_up(shell, cfg, &mut client, &mut index)?;
+        settled(shell, cfg, &mut client, &mut index)?;
+        let (epoch, namespace_key) = newest_key(cfg.state)?;
+        let mut ring = whole(get(shell, cfg, &mut client, &index, KEYRING)?.unwrap_or_default());
+        // The roster is read after the key: a revocation that came with this key is on it.
+        let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
+        let mut roster = roster_of(cfg, &chain, known(cfg.state))?;
+        let given = ring.as_chunks::<ENVELOPE>().0.iter().any(|e| envelope::of(e.as_slice()) == Some((epoch, new.kex)));
+        // This run added it, and a member that revoked another meanwhile gave it the new key.
+        if given && added && roster.members().any(|m| m == (new, false)) {
+            save_known(cfg.state, &roster, &chain, &index)?;
+            return Ok(roster.members().filter(|m| !m.1).count());
+        }
+        // A member with no key of this epoch: its `admit` was cut off, and this one goes on.
+        if given || !roster.members().any(|m| m == (new, false)) {
+            let entry = Entry::sign(&roster, Kind::Add, &new, &me);
+            roster.take(&entry).map_err(|e| format!("the roster refuses the device ({e:?}): it is a member already, this device is one no longer, or there is no room"))?;
+            chain.extend_from_slice(&entry);
+            if !put_over(shell, cfg, &mut client, &mut index, ROSTER, &chain)? {
+                continue;
+            }
+            added = true;
+        }
+        let ephemeral = entropy.fill_32().map_err(|_| "no random numbers")?;
+        ring.extend_from_slice(&envelope::seal(&roster, &me, &new, epoch, &namespace_key, &ephemeral).ok_or("the key does not wrap to that device's key")?);
+        if put_over(shell, cfg, &mut client, &mut index, KEYRING, &ring)? {
+            save_known(cfg.state, &roster, &chain, &index)?;
+            return Ok(roster.members().filter(|m| !m.1).count());
+        }
+    }
+    Err(BUSY.into())
 }
 
 /// A member as `members` lists it.
@@ -754,20 +790,38 @@ pub fn revoke(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str, entropy:
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
-    refresh(shell, &mut client, &mut index)?;
-    save_index(cfg, &index)?;
-    keep_up(shell, cfg, &mut client, &mut index)?;
-    let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
-    let mut roster = current(shell, cfg, &mut client, &index)?;
-    let gone = roster.members().find(|(m, recovery)| !recovery && print(&fingerprint(m)).eq_ignore_ascii_case(shown.trim())).ok_or("no device on the roster has that fingerprint (`hsp-sync members` lists them)")?.0;
-    let entry = Entry::sign(&roster, Kind::Revoke, &gone, &me);
-    roster.take(&entry).map_err(|e| format!("the roster refuses it ({e:?}): the last device cannot be revoked"))?;
-    chain.extend_from_slice(&entry);
-    if !roster.member(&me.public().sign) {
-        return Err("a device does not revoke itself here: revoke it from another device, so that one holds the new key".into());
+    let named = |p: &Public| print(&fingerprint(p)).eq_ignore_ascii_case(shown.trim());
+    for race in 0..RACES {
+        pause(cfg, race)?;
+        refresh(shell, &mut client, &mut index)?;
+        save_index(cfg, &index)?;
+        keep_up(shell, cfg, &mut client, &mut index)?;
+        let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
+        let mut roster = roster_of(cfg, &chain, known(cfg.state))?;
+        let (epoch, _) = newest_key(cfg.state)?;
+        let gone = roster.members().find(|(m, recovery)| !recovery && named(m)).map(|m| m.0);
+        let Some(gone) = gone else {
+            // Off the roster already, by a run that was cut off or by another member: what is left is the key.
+            if !chain.as_chunks::<ENTRY>().0.iter().any(|e| Entry::subject(e).is_some_and(|(kind, p)| kind == Kind::Revoke && named(&p))) {
+                return Err("no device on the roster has that fingerprint (`hsp-sync members` lists them)".into());
+            }
+            let next = wrap_epochs(shell, cfg, &mut client, &mut index, &me, 0, entropy)?;
+            return Ok((roster.members().filter(|m| !m.1).count(), next));
+        };
+        let entry = Entry::sign(&roster, Kind::Revoke, &gone, &me);
+        roster.take(&entry).map_err(|e| format!("the roster refuses it ({e:?}): the last device cannot be revoked"))?;
+        chain.extend_from_slice(&entry);
+        if !roster.member(&me.public().sign) {
+            return Err("a device does not revoke itself here: revoke it from another device, so that one holds the new key".into());
+        }
+        // The roster first: from then on nothing is wrapped to who left, and every device sees that a new
+        // key is due ([`Roster::epochs`]). Then the key for the rest.
+        if put_over(shell, cfg, &mut client, &mut index, ROSTER, &chain)? {
+            let next = wrap_epochs(shell, cfg, &mut client, &mut index, &me, epoch.checked_add(1).ok_or("no epoch is left")?, entropy)?;
+            return Ok((roster.members().filter(|m| !m.1).count(), next));
+        }
     }
-    let next = begin_epoch(shell, cfg, &mut client, &mut index, &roster, &me, &chain, entropy)?;
-    Ok((roster.members().filter(|m| !m.1).count(), next))
+    Err(BUSY.into())
 }
 
 /// What the node did when a member asked it to end a device's access ([`remove_at_node`]).
@@ -915,29 +969,131 @@ pub fn remove_at_node(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str) 
     Ok(done)
 }
 
-/// Store `chain`, the roster with a new entry that took a member's place away, and begin the next epoch: a
-/// new namespace key wrapped to every member of `roster`, and a link from it back to the key before.
-#[allow(clippy::too_many_arguments)]
-fn begin_epoch(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>, roster: &Roster, me: &Keys, chain: &[u8], entropy: &mut dyn EntropySource) -> Result<u32, String> {
-    let mut held = keys(cfg.state)?;
-    let (epoch, _) = newest_key(cfg.state)?;
-    let newer = Key::new(entropy.fill_32().map_err(|_| "no random numbers")?);
-    let next = epoch.checked_add(1).ok_or("no epoch is left")?;
-    let mut ring = whole(get(shell, cfg, client, index, KEYRING)?.unwrap_or_default());
-    for (to, _) in roster.members() {
-        let ephemeral = entropy.fill_32().map_err(|_| "no random numbers")?;
-        ring.extend_from_slice(&envelope::seal(roster, me, &to, next, &newer, &ephemeral).ok_or("the key does not wrap")?);
+const BUSY: &str = "not done: other members keep changing the member list. Run again";
+
+/// Before try number `race`: devices that met once do not meet again at the same distance, each waits its own
+/// time.
+fn pause(cfg: &Config<'_>, race: u32) -> Result<(), String> {
+    if race > 0 {
+        let own = device(cfg.state)?.public().sign[0];
+        std::thread::sleep(std::time::Duration::from_millis(u64::from(race) * (5 + u64::from(own % 16))));
     }
-    // This device keeps the new key before anything names it: a run that stops here loses nothing.
-    held.insert(next, newer);
-    save_keys(cfg.state, &held)?;
-    let links = links_of(cfg, &held);
-    // The roster first: from then on nothing is wrapped to who left. Then the keys for the rest.
-    put(shell, cfg, client, index, ROSTER, chain)?;
-    put(shell, cfg, client, index, LINKS, &links)?;
-    put(shell, cfg, client, index, KEYRING, &ring)?;
-    save_known(cfg.state, roster, chain, index)?;
-    Ok(next)
+    Ok(())
+}
+
+fn newest_of(held: &BTreeMap<u32, Key>) -> u32 {
+    held.keys().next_back().copied().unwrap_or(0)
+}
+
+/// What is wrong when the roster this device last read asks for a newer key than it holds.
+fn unfinished(cfg: &Config<'_>) -> Result<Option<String>, String> {
+    if known(cfg.state).is_none() {
+        return Ok(None);
+    }
+    let (wanted, newest) = (kept_roster(cfg)?.epochs(), newest_of(&keys(cfg.state)?));
+    Ok((newest < wanted).then(|| format!("a member was taken off the roster and its new key is not here: this device holds epoch {newest} and the roster asks for {wanted}. The run that revoked was cut off, or the node holds the key back. Nothing is stored under the old key, which that member has. `repair` on a member makes the new one")))
+}
+
+/// Nothing is sealed, and no key given, while a revocation is under way: it is waited for, a bounded time,
+/// and then refused.
+pub(crate) fn settled(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(), String> {
+    for race in 1..=RACES {
+        if unfinished(cfg)?.is_none() {
+            return Ok(());
+        }
+        pause(cfg, race)?;
+        refresh(shell, client, index)?;
+        save_index(cfg, index)?;
+        keep_up(shell, cfg, client, index)?;
+    }
+    unfinished(cfg)?.map_or(Ok(()), Err)
+}
+
+/// Whether the node holds a newer roster than the index knows: one request, for the roster's generation alone.
+pub(crate) fn list_moved(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, index: &Index<'_>) -> Result<bool, String> {
+    if known(cfg.state).is_none() {
+        return Ok(false);
+    }
+    let (mut msg, held) = (vec![0u8; MSG_MAX], index.floor(ROSTER));
+    let mut download = Download::new(Client::new(cfg.namespace), ROSTER, cfg.window).at_least(held);
+    let mut tries = 0;
+    loop {
+        let Some(s) = download.next(&mut msg).map_err(|e| why("the roster is not read", e))? else { return Ok(false) };
+        let (message, _) = ask(shell, &msg[..s.msg], &[])?;
+        match download.answer(&shell.answer[..message], &[]) {
+            Ok(Got::Info { generation, .. }) => return Ok(generation > held),
+            Ok(_) => {}
+            Err(e) if again(&e, &mut tries) => {}
+            Err(e) => return Err(why("the roster is not read", e)),
+        }
+    }
+}
+
+/// The links the node holds that this device cannot make (at most the last [`FOREIGN`]), then every one it
+/// can: two members that begin an epoch at once do not take each other's away.
+fn links_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, held: &BTreeMap<u32, Key>) -> Result<Vec<u8>, String> {
+    let mine = links_of(cfg, held);
+    let theirs = get(shell, cfg, client, index, LINKS).ok().flatten().unwrap_or_default();
+    let foreign: Vec<&[u8; LINK]> = theirs.as_chunks::<LINK>().0.iter().filter(|l| !mine.as_chunks::<LINK>().0.contains(l)).collect();
+    Ok(foreign[foreign.len().saturating_sub(FOREIGN)..].iter().copied().flatten().copied().chain(mine.iter().copied()).collect())
+}
+
+const FOREIGN: usize = 16;
+
+/// The new namespace keys the roster asks for ([`Roster::epochs`]), and `at_least` that epoch: drawn, wrapped to
+/// every member, with a link from each back to the one before. Returns the newest epoch, which may be one
+/// another member made meanwhile.
+///
+/// **This device keeps a new key only once the node holds it for every member.** A run cut off before that
+/// leaves no key behind that only this device has; the next `revoke` or `repair` draws another.
+fn wrap_epochs(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>, me: &Keys, at_least: u32, entropy: &mut dyn EntropySource) -> Result<u32, String> {
+    let mut drawn: BTreeMap<u32, Key> = BTreeMap::new();
+    for race in 0..RACES {
+        if race > 0 {
+            pause(cfg, race)?;
+            refresh(shell, client, index)?;
+            save_index(cfg, index)?;
+        }
+        let chain = get(shell, cfg, client, index, ROSTER)?.ok_or("the node holds no roster")?;
+        let roster = roster_of(cfg, &chain, known(cfg.state))?;
+        if !roster.member(&me.public().sign) {
+            return Err("this device is on the roster no longer: a member revoked it".into());
+        }
+        let mut held = keys(cfg.state)?;
+        if take_keys(shell, cfg, client, index, &roster, me, &mut held)? {
+            save_keys(cfg.state, &held)?;
+        }
+        let newest = newest_of(&held);
+        let mut ring = whole(get(shell, cfg, client, index, KEYRING)?.unwrap_or_default());
+        // A key another member made is enough, unless it was wrapped to somebody who has left since.
+        let leaked = ring.as_chunks::<ENVELOPE>().0.iter().filter_map(|e| envelope::of(e.as_slice())).any(|(e, to)| e == newest && !roster.members().any(|m| m.0.kex == to));
+        let wanted = at_least.max(roster.epochs()).max(if race > 0 && leaked { newest.saturating_add(1) } else { 0 });
+        if newest >= wanted {
+            save_known(cfg.state, &roster, &chain, index)?;
+            return Ok(newest);
+        }
+        for epoch in newest + 1..=wanted {
+            let key = match drawn.get(&epoch) {
+                Some(key) => key.clone(),
+                None => Key::new(entropy.fill_32().map_err(|_| "no random numbers")?),
+            };
+            drawn.insert(epoch, key.clone());
+            held.insert(epoch, key);
+        }
+        let key = &held[&wanted];
+        for (to, _) in roster.members() {
+            let ephemeral = entropy.fill_32().map_err(|_| "no random numbers")?;
+            ring.extend_from_slice(&envelope::seal(&roster, me, &to, wanted, key, &ephemeral).ok_or("the key does not wrap")?);
+        }
+        let links = links_with(shell, cfg, client, index, &held)?;
+        // The links first: who opens the new key can then come to every one before it.
+        if put_over(shell, cfg, client, index, LINKS, &links)? && put_over(shell, cfg, client, index, KEYRING, &ring)? {
+            save_keys(cfg.state, &held)?;
+            save_known(cfg.state, &roster, &chain, index)?;
+            return Ok(wanted);
+        }
+    }
+    Err(BUSY.into())
 }
 
 /// A member names a new recovery key and begins a new epoch, so that the old recovery key reads nothing
@@ -948,24 +1104,30 @@ pub fn new_recovery(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut d
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
-    refresh(shell, &mut client, &mut index)?;
-    save_index(cfg, &index)?;
-    keep_up(shell, cfg, &mut client, &mut index)?;
-    let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
-    let mut roster = current(shell, cfg, &mut client, &index)?;
     let mut secret = entropy.fill_32().map_err(|_| "no random numbers")?;
     let recovery = Keys::recovery(&secret);
     let text = print(&recovery_text(&secret));
     secret.fill(0);
-    let entry = Entry::sign(&roster, Kind::Recovery, &recovery.public(), &me);
-    roster.take(&entry).map_err(|e| format!("the roster refuses it ({e:?}): this device is a member no longer"))?;
-    chain.extend_from_slice(&entry);
-    // Signed before anything is stored, while the key is held; stored last. The record of the key before
-    // goes: that key is a member no longer.
-    let record = anchor::sign(&roster, &recovery);
-    let next = begin_epoch(shell, cfg, &mut client, &mut index, &roster, &me, &chain, entropy)?;
-    put(shell, cfg, &mut client, &mut index, ANCHORS, &record)?;
-    Ok((text, next))
+    for race in 0..RACES {
+        pause(cfg, race)?;
+        refresh(shell, &mut client, &mut index)?;
+        save_index(cfg, &index)?;
+        keep_up(shell, cfg, &mut client, &mut index)?;
+        let (epoch, _) = newest_key(cfg.state)?;
+        let mut chain = get(shell, cfg, &mut client, &index, ROSTER)?.ok_or("the node holds no roster")?;
+        let mut roster = roster_of(cfg, &chain, known(cfg.state))?;
+        let entry = Entry::sign(&roster, Kind::Recovery, &recovery.public(), &me);
+        roster.take(&entry).map_err(|e| format!("the roster refuses it ({e:?}): this device is a member no longer"))?;
+        chain.extend_from_slice(&entry);
+        if !put_over(shell, cfg, &mut client, &mut index, ROSTER, &chain)? {
+            continue;
+        }
+        let next = wrap_epochs(shell, cfg, &mut client, &mut index, &me, epoch.checked_add(1).ok_or("no epoch is left")?, entropy)?;
+        // Stored last. The record of the key before goes: that key is a member no longer.
+        put(shell, cfg, &mut client, &mut index, ANCHORS, &anchor::sign(&roster, &recovery))?;
+        return Ok((text, next));
+    }
+    Err(BUSY.into())
 }
 
 /// A member puts the records back as it knows them: the roster from the copy this device keeps, if the node's
@@ -1001,6 +1163,8 @@ pub fn repair(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn Ent
     if put_back {
         put(shell, cfg, &mut client, &mut index, ROSTER, &chain)?;
     }
+    // A revocation that was cut off is finished here: the key it was for is made.
+    wrap_epochs(shell, cfg, &mut client, &mut index, &me, 0, entropy)?;
     let mut held = keys(cfg.state)?;
     take_keys(shell, cfg, &mut client, &index, &roster, &me, &mut held)?;
     save_keys(cfg.state, &held)?;
@@ -1012,7 +1176,8 @@ pub fn repair(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn Ent
         ring.extend_from_slice(&envelope::seal(&roster, &me, &to, epoch, &key, &ephemeral).ok_or("the key does not wrap")?);
         given += 1;
     }
-    put(shell, cfg, &mut client, &mut index, LINKS, &links_of(cfg, &held))?;
+    let links = links_with(shell, cfg, &mut client, &index, &held)?;
+    put(shell, cfg, &mut client, &mut index, LINKS, &links)?;
     put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
     // The checkpoints too, if the node's are older than the ones this device read.
     let (all, withheld) = marks(shell, cfg, &mut client, &index, &roster)?;
@@ -1157,10 +1322,14 @@ fn recover_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, typed: &str, shown:
     let mut ring = whole(get(shell, cfg, &mut client, &index, KEYRING)?.unwrap_or_default());
     let ephemeral = entropy.fill_32().map_err(|_| "no random numbers")?;
     ring.extend_from_slice(&envelope::seal(&roster, &recovery, &me.public(), *epoch, newest, &ephemeral).ok_or("the key does not wrap")?);
-    save_keys(cfg.state, &held)?;
     put(shell, cfg, &mut client, &mut index, ROSTER, &chain)?;
     put(shell, cfg, &mut client, &mut index, KEYRING, &ring)?;
+    // Kept once the node holds both: a run cut off before this is run again from the start.
     save_known(cfg.state, &roster, &chain, &index)?;
+    save_keys(cfg.state, &held)?;
+    if newest_of(&held) < roster.epochs() {
+        wrap_epochs(shell, cfg, &mut client, &mut index, &me, 0, entropy)?;
+    }
     bind_with(shell, cfg, &mut client, &mut index, &me)?;
     Ok((roster.members().filter(|m| !m.1).count(), held.len()))
 }

@@ -916,7 +916,8 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     save_index(cfg, &index)?;
     // A newer epoch's key, if a member made one; a device that was revoked stops here.
     members::keep_up(shell, cfg, &mut client, &mut index)?;
-    let (epoch, namespace_key) = newest_key(cfg.state)?;
+    members::settled(shell, cfg, &mut client, &mut index)?;
+    let (mut epoch, mut namespace_key) = newest_key(cfg.state)?;
     if let Some((epoch, who)) = members::doubt(cfg.state) {
         return Err(format!("two different keys were handed out for epoch {epoch}, and nothing is stored under either. The envelope that differs from the key this device took is signed by the member {who}. A member finds which device handed out the wrong one (`hsp-sync members` on another device) and revokes it: the epoch that begins settles which key is kept"));
     }
@@ -1051,6 +1052,23 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                         gave_up = true;
                         continue;
                     };
+                    // A member may have been revoked since this run began: from then on nothing is sealed under a
+                    // key that member has. Asked before every commit, one small request.
+                    if members::list_moved(shell, cfg, &index)? {
+                        let mut asks = Client::new(cfg.namespace);
+                        for f in refresh(shell, &mut asks, &mut index)? {
+                            if !findings.contains(&f) {
+                                findings.push(f);
+                            }
+                        }
+                        save_index(cfg, &index)?;
+                        members::keep_up(shell, cfg, &mut asks, &mut index)?;
+                        members::settled(shell, cfg, &mut asks, &mut index)?;
+                        if members::doubt(cfg.state).is_some() {
+                            return Err("two different keys were handed out for the newest epoch while files were being stored: run again, which says by whom".into());
+                        }
+                        (epoch, namespace_key) = newest_key(cfg.state)?;
+                    }
                     let mut manifest = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
                     if seal_manifest(&Wrap { namespace_key: &namespace_key, epoch, salt: &salt }, &object_key, &place, &content, &plain, &mut manifest).is_err() {
                         return Err("the manifest does not seal".into());
