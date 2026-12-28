@@ -144,9 +144,18 @@ What a breach of the database or the connector must not achieve, and what preven
 
 **Open before real users:**
 
-- Where the encryption key comes from when a cloud machine starts. It has no security chip. Proposed: a device of the operator's hands it
-  over, with a second one in reserve; with both offline, a restarted server lets nobody in but the owner key.
-- After a restart heqk has forgotten the highest change number. The same device can keep it.
+- Where the encryption key comes from when a cloud machine starts, and who remembers the highest change number for it. The machine has no
+  security chip (checked 2026-12-29: the provider offers none for this type, and none to a system image of our own).
+
+| Choice | A stolen copy of the disk | The cloud provider | Restart with nobody there |
+|---|---|---|---|
+| On the machine's disk | Opens everything | Can read it | Works |
+| The provider's key vault | Opens nothing by itself | Can read it, and so can whoever takes over our account there | Works, once heqk has a TLS client |
+| **Proposed: a HookProbe device of the operator's hands it over** | Opens nothing without the operator's touch | Would have to read the running machine's memory | Waits for a touch. Until then only the owner key signs in |
+
+  The device gives the key over heqk's own channel, to a machine key it knows, after a touch for each start, and keeps the highest change
+  number as well, so both questions have one answer. A second device is the reserve. A request nobody expects is itself an alarm: somebody
+  runs a copy of the machine. The price is that a restart at night waits for a person.
 
 ## State of the work, 2026-12-29
 
