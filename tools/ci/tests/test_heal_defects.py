@@ -153,7 +153,7 @@ class TriageGate(unittest.TestCase):
         with open(os.path.join(ROOT, ".github", "workflows", "build-heqk.yml")) as f:
             jobs = yaml.safe_load(f)["jobs"]
         got = {jid: triage_run.gate_for("build-heqk", j.get("name", jid)) for jid, j in jobs.items()}
-        self.assertEqual(got, {"heqk-qemu-gate": "g2", "heqk-fuzz": "?", "heqk-mc-e2e": "g3"})
+        self.assertEqual(got, {"scope": "?", "heqk-qemu-gate": "g2", "heqk-fuzz": "?", "heqk-mc-e2e": "g3"})   # `scope`: no gate, it only picks
 
     def test_mc_e2e_failure_in_build_heqk_is_healed_against_g3(self):
         log = "  PASS  rule plane armed\n  FAIL  browser over https failed\nMC-E2E: FAIL (1)"

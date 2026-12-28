@@ -27,32 +27,71 @@ class Scope(unittest.TestCase):
         return " ".join(a for a in s.AREAS if a in s.scope(ROOT, list(paths))) or "none"
 
     def test_real_files(self):
-        for path, want in (("docs/design/heqk-parity-gaps.md", "none"),
+        for path, want in (("docs/design/heqk-gate-status.md", "none"),
+                           ("docs/design/heqk-parity-gaps.md", "tools"),      # a factory test reads it
                            ("docs/research/neuro/data/attack-ids.json", "conductor"),
                            ("docs/hardware/RF_FREQUENCY_COVERAGE.md", "rf"),
-                           ("os/rf/band-plan/src/tests.rs", "rf"),
-                           ("os/mission-control/src/store/capabilities.ts", "ui"),
-                           ("brand/dist/tokens.css", "ui"),
-                           ("tools/factory/find.py", "factory")):
+                           ("os/rf/band-plan/src/tests.rs", "rf fuzz"),
+                           ("os/mission-control/src/store/capabilities.ts", "ui device"),
+                           ("os/mission-control/src/styles/shell.css", "ui brand"),
+                           ("brand/dist/tokens.css", "ui brand"),
+                           ("brand/02-voice.md", "brand"),
+                           ("docs/factory/traces/archive/2026-12/index-2026-12-27.jsonl", "tools"),
+                           ("os/kernel/heqk-validation.html", "none"),
+                           (".github/workflows/factory-plan.yml", "tools"),
+                           ("tools/factory/find.py", "factory tools")):
             self.assertEqual(self.scope(path), want, path)
 
     def test_a_crate_needs_the_areas_of_everything_that_links_it(self):
-        self.assertLessEqual({"kernel", "conductor", "ui"}, s.scope(ROOT, ["os/kernel/htp-noise/src/lib.rs"]))
-        self.assertLessEqual({"kernel", "ui"}, s.scope(ROOT, ["os/kernel/kernel/src/main.rs"]))
-        users = [c for c, deps in self.graph.items() if c.startswith("os/kernel/") and any(d.startswith("os/conductor/") for d in deps)]
-        self.assertTrue(users)                       # the kernel links Conductor crates: changing one tests the kernel
-        dep = next(d for d in self.graph[users[0]] if d.startswith("os/conductor/"))
-        self.assertLessEqual({"kernel", "conductor", "ui"}, s.scope(ROOT, [dep + "/src/anything.rs"]))
+        self.assertLessEqual({"kernel", "conductor", "device", "qemu"}, s.scope(ROOT, ["os/kernel/htp-noise/src/lib.rs"]))
+        self.assertLessEqual({"kernel", "device", "qemu"}, s.scope(ROOT, ["os/kernel/kernel/src/main.rs"]))
+        # the QEMU builds link the Conductor's core: changing it tests the kernel
+        self.assertLessEqual({"conductor", "qemu"}, s.scope(ROOT, ["os/conductor/conductor-core/src/anything.rs"]))
+        # the shipped flavours build Neuro, and the fuzzers compile the kernel's own parsers
+        self.assertIn("qemu", s.scope(ROOT, ["os/neuro/el0-neuro/src/main.rs"]))
+        self.assertIn("fuzz", s.scope(ROOT, ["os/kernel/kernel/src/dnswire.rs"]))
+        self.assertIn("fuzz", s.scope(ROOT, ["os/kernel/hal/src/lib.rs"]))
 
     def test_every_path_dependency_is_followed(self):
         for c, deps in self.graph.items():
             for d in deps:
-                self.assertLessEqual(next((a for p, a in s.CRATE_AREAS if (c + "/").startswith(p)), s.ALL),
-                                     s.crate_areas(d, self.graph), (c, d))
+                self.assertLessEqual(set(s.own_areas(c)), s.crate_areas(d, self.graph), (c, d))
+
+    def test_an_optional_dependency_counts_where_a_build_switches_it_on(self):
+        unused = s.unused_edges(ROOT)
+        self.assertEqual(set(unused), set(s.BUILDS))
+        link, core = (s.KERNEL, "os/conductor/hsp-link"), (s.KERNEL, "os/conductor/conductor-core")
+        self.assertTrue(all(link in unused[a] for a in s.BUILDS))        # storage: behind `storsvc`, which no check builds
+        self.assertNotIn(core, unused["qemu"])                           # validate.sh builds `smpboot`
+        self.assertEqual(s.scope(ROOT, ["os/conductor/hsp-link/src/lib.rs"]), {"conductor"})
+        doc = {"features": {"default": ["a"], "a": ["dep:x", "b"], "b": ["y/feat", "z?/feat"], "c": ["dep:w"]}}
+        on, deps = s.switched_on(doc, ["a"])
+        self.assertLessEqual({"x", "y"}, deps)
+        self.assertFalse({"z", "w"} & deps)
+
+    def test_features_that_cannot_be_read_switch_everything_on(self):
+        with tempfile.TemporaryDirectory() as t:
+            for rel in {f for fs in s.BUILDS.values() for f in fs} | {s.KERNEL + "/Cargo.toml"}:
+                os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True)
+                with open(os.path.join(t, rel), "w") as f:
+                    f.write('[dependencies]\nx = { path = "../x", optional = true }\n' if rel.endswith(".toml") else "# nothing here\n")
+            self.assertEqual(s.unused_edges(t)["device"], set())
+
+    def test_a_name_in_a_comment_is_not_a_reader(self):
+        for line, comment in (("// see docs/a.md", True), ("  /// brand/x.html", True), (" * a.md", True), ("# a.md", True),
+                              ('#[path = "a.rs"]', False), ('let a = "a.md"; // x', False)):
+            self.assertEqual(bool(s.COMMENT.match(line)), comment, line)
+
+    def test_a_manifest_or_lock_file_needs_the_supply_chain_gate(self):
+        for path in ("os/kernel/Cargo.lock", "os/mission-control/package-lock.json", "os/conductor/hsp-link/Cargo.toml"):
+            self.assertIn("deps", s.scope(ROOT, [path]), path)
+        with open(os.path.join(ROOT, "tools", "ci", "lockfiles.txt")) as f:
+            names = {"Cargo.lock" if ln.startswith("cargo") else "package-lock.json" for ln in f if ln.strip() and ln[0] != "#"}
+        self.assertLessEqual(names, set(s.DEPS))
 
     def test_what_is_not_known_needs_everything(self):
         for path in ("tools/ci/gates.sh", ".github/workflows/ci.yml", "os/kernel/rust-toolchain.toml", "deny.toml", "new/thing.x"):
-            self.assertLessEqual({"kernel", "conductor", "ui"}, s.scope(ROOT, [path]), path)
+            self.assertLessEqual({"kernel", "conductor", "device"}, s.scope(ROOT, [path]), path)
         self.assertEqual(s.scope(ROOT, ["tools/ci/gates.sh"]), set(s.ALL))
         self.assertEqual(s.scope(ROOT, ["docs/a.md", "new/thing.x"]), set(s.ALL))     # one unknown file is enough
         self.assertEqual(s.scope(ROOT, []), set(s.ALL))
@@ -94,6 +133,7 @@ class Wiring(unittest.TestCase):
 
     def test_every_area_is_used_by_a_gate_and_no_other(self):
         used = set(re.findall(r"in_scope ([a-z]+) ", read("tools", "ci", "gates.sh")))
+        used |= set(re.search(r"for area in ([a-z ]+);", read(".github", "workflows", "build-heqk.yml"))[1].split())
         self.assertEqual(used, set(s.AREAS))
 
     def test_only_a_pull_request_that_is_not_a_proposal_skips(self):
@@ -101,8 +141,18 @@ class Wiring(unittest.TestCase):
         line = next(ln for ln in ci.splitlines() if ln.strip().startswith("CI_SCOPE_BASE:"))
         self.assertIn("github.event_name == 'pull_request' && !startsWith(github.head_ref, 'autofix/')", line)
         self.assertTrue(line.rstrip().endswith("|| '' }}"))
-        for wf in ("nightly.yml", "build-heqk.yml", "factory.yml", "autoheal.yml", "arm-gates.yml", "release.yml"):
+        for wf in ("nightly.yml", "factory.yml", "autoheal.yml", "arm-gates.yml", "release.yml"):
             self.assertNotIn("CI_SCOPE_BASE", read(".github", "workflows", wf), wf)
+
+    def test_the_kernel_checks_skip_only_on_a_pull_request_that_got_an_answer(self):
+        wf = read(".github", "workflows", "build-heqk.yml")
+        self.assertIn("if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'autofix/')\n", wf)
+        for area in ("qemu", "fuzz"):
+            self.assertIn("if: ${{ !cancelled() && !contains(needs.scope.outputs.skip, '%s') }}" % area, wf)
+        # each scope step: no answer fails the step, and a failed step has no `skip`
+        steps = wf + read(".github", "workflows", "ci.yml")
+        self.assertEqual(steps.count('got="$(python3 -I tools/ci/pr_scope.py'), 3)
+        self.assertEqual(steps.count('[ -n "$got" ] || exit 1'), 3)
 
     def test_a_closed_pull_request_stops_the_runs_that_carry_its_number(self):
         closed = read(".github", "workflows", "pr-closed.yml")

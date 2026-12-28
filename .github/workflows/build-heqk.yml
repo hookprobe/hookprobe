@@ -43,9 +43,13 @@ on:
       - "tools/ci/shipping_guard.py"
       - "tools/detbench/**"   # run by the QEMU gate job
       - "tools/fuzz/**"       # run by the heqk-fuzz job
+  # On a pull request these paths only start the `scope` job; tools/ci/pr_scope.py then says whether the change can
+  # reach the QEMU gate or a fuzzed parser. A page or a script under os/kernel used to run both.
   pull_request:
     paths:
       - "os/kernel/**"
+      - "os/neuro/**"         # the shipped flavours link it
+      - "os/conductor/**"     # so do the QEMU ones
       - "os/build/**"
       # not os/mission-control: ci.yml g3 boots the kernel with the UI and tests it in a browser
       - ".github/workflows/build-heqk.yml"
@@ -71,6 +75,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What the change can reach. Everything but a pull request runs both jobs, and so does an answer that fails.
+  scope:
+    name: "which kernel checks apply"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.areas.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with: { fetch-depth: 0 }
+      - id: areas
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'autofix/')
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          got="$(python3 -I tools/ci/pr_scope.py --base "origin/$BASE_REF" --why)"; [ -n "$got" ] || exit 1   # no answer: both run
+          skip=""
+          for area in qemu fuzz; do case " $got " in *" $area "*) ;; *) skip="$skip $area" ;; esac; done
+          echo "not needed:${skip:- nothing}"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
   # ---------------------------------------------------------------------------
   # heqk-qemu-gate — THE primary, must-work M1 job. Builds heqk (--features
   # netsvc, matching validate.sh's own build invocation), boots it under QEMU
@@ -81,6 +108,8 @@ jobs:
   # ---------------------------------------------------------------------------
   heqk-qemu-gate:
     name: "heqk QEMU gate (validate.sh — NOT a metal gate)"
+    needs: scope
+    if: ${{ !cancelled() && !contains(needs.scope.outputs.skip, 'qemu') }}
     runs-on: ubuntu-24.04
     # D-d (2026-11-16): the overall job bound, separate from validate.sh's per-boot 600 s hang bound (7 boots worst
     # case + the build). A hang can no longer hold a runner for GitHub's 6-hour default.
@@ -194,6 +223,8 @@ jobs:
   # frame facts / VLAN tags, SDIO glom). 60 s per target per run; any crash fails the job.
   heqk-fuzz:
     name: "heqk parser fuzzing (libFuzzer, hal)"
+    needs: scope
+    if: ${{ !cancelled() && !contains(needs.scope.outputs.skip, 'fuzz') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
