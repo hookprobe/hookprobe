@@ -625,6 +625,84 @@ pub fn profile_selftest() -> bool {
     pass
 }
 
+/// The alias rows of `[P-shield-levels]`: an answer that CNAMEs into a listed name gets the decision a direct query
+/// gets. `t(device, asked, target)` = the reply was rewritten (UDP over IPv4, UDP over IPv6 and TCP agree).
+/// Rows: each device's level; a pause lets ads through and neither malware nor phishing; the owner's allow of the asked
+/// name, or the signed list's, lets ads through and not malware or phishing, unless the alias itself is allowed; the owner's block of the target holds, with an
+/// empty signed list too.
+///
+/// Fifth: the switch itself, at the frame a device sends and the answer it gets. With the device set to `off`, and
+/// during a pause, a listed ad name is forwarded and its answer delivered unchanged; malware and phishing names are
+/// still answered here; without either, and again when the pause ends, the ad name is blocked.
+fn alias_selftest(list: &[u8]) -> [bool; 5] {
+    use crate::ownerjournal::{clear, test_rule, Kind};
+    const IP: u32 = 0x0a63_000a; // 10.99.0.10, the client of the test replies
+    let (r, b, s, o) = ([0x02, 0, 0, 0, 0, 0x11], [0x02, 0, 0, 0, 0, 0x22], [0x02, 0, 0, 0, 0, 0x33], [0x02, 0, 0, 0, 0, 0x44]);
+    let mut port = 43000u16;
+    let mut t = |m: &[u8; 6], q: &[u8], c: &[u8]| -> Option<bool> {
+        let (mut f, mut f6, mut sg, mut pay) = ([0u8; 600], [0u8; 900], [0u8; 900], [0u8; 400]);
+        let n = test_cname_reply(q, c, &mut f);
+        f[..6].copy_from_slice(m);
+        let n6 = test_v6_of(&f[..n], &mut f6);
+        let d = n - 42;
+        pay[..2].copy_from_slice(&(d as u16).to_be_bytes());
+        pay[2..2 + d].copy_from_slice(&f[42..n]);
+        port += 1;
+        let nt = test_tcp53_reply(&pay[..2 + d], port, 1000, &mut sg);
+        sg[..6].copy_from_slice(m);
+        let v4 = on_reply_frame(&mut f, n, 1) != n;
+        let v6 = on_reply_frame6(&mut f6, n6, IP, 1) != n6;
+        let tcp = on_reply_frame(&mut sg, nt, 1) != nt;
+        (v4 == v6 && v4 == tcp).then_some(v4)
+    };
+    // a query from device `m`: Some(true) = answered here (blocked), Some(false) = forwarded; IPv4 and IPv6 agree
+    let ask = |m: &[u8; 6], q: &[u8]| -> Option<bool> {
+        let (me, mut f, mut f6, mut out) = ([2u8, 0, 0, 0, 0, 1], [0u8; 400], [0u8; 700], [0u8; 600]);
+        let n = test_query(q, 1, true, [8, 8, 8, 8], &mut f);
+        f[6..12].copy_from_slice(m);
+        let n6 = test_v6_of(&f[..n], &mut f6);
+        let v4 = match on_client_frame(&f[..n], &me, &mut out, 1) { Act::Answer(_) => true, Act::Pass => false, _ => return None };
+        let v6 = match on_client_frame6(&f6[..n6], IP, &me, &mut out, 1) { Act::Answer(_) => true, Act::Pass => false, _ => return None };
+        (v4 == v6).then_some(v4)
+    };
+    let shop: &[u8] = b"shop.fine.example";
+    let (yes, no) = (Some(true), Some(false));
+    reset_flows();
+    load_text(list, b"");
+    let mut lv = t(&r, shop, b"ads.example") == no && t(&b, shop, b"ads.example") == yes && t(&s, shop, b"ads.example") == yes && t(&o, shop, b"ads.example") == no;
+    lv &= [r, b, s, o].iter().all(|m| t(m, shop, b"c2.example") == yes && t(m, shop, b"phish.example") == yes && t(m, shop, b"cdn.fine.example") == no);
+    // a network at `relaxed`: a strict device still gets its own level
+    load_text(b"#! level=relaxed\n#! category=ads\nads.example\n", b"");
+    lv &= t(&s, shop, b"ads.example") == yes && t(&r, shop, b"ads.example") == no && t(&[2, 0, 0, 0, 0, 0x55], shop, b"ads.example") == no;
+    load_text(list, b"");
+    let bad = |m: &[u8; 6]| ask(m, b"c2.example") == yes && ask(m, b"phish.example") == yes;
+    let mut sw = ask(&b, b"ads.example") == yes && bad(&b) && ask(&o, b"ads.example") == no && bad(&o) && t(&o, b"ads.example", b"cdn.fine.example") == no;
+    let id = crate::actions::add(crate::actions::Kind::ShieldPause, crate::actions::Target::Ip(IP), 60);
+    let paused = id.is_some() && [r, b, s, o].iter().all(|m| t(m, shop, b"ads.example") == no && t(m, shop, b"c2.example") == yes && t(m, shop, b"phish.example") == yes);
+    sw &= ask(&b, b"ads.example") == no && t(&b, b"ads.example", b"cdn.fine.example") == no && bad(&b) && bad(&o);
+    if let Some(id) = id {
+        crate::actions::revoke(id);
+    }
+    let after = t(&b, shop, b"ads.example") == yes; // the pause ended
+    sw &= ask(&b, b"ads.example") == yes;
+    clear();
+    test_rule(Kind::ShieldAllow, shop, Some(1));
+    let mut own = t(&b, shop, b"ads.example") == no && t(&b, shop, b"c2.example") == yes && t(&b, b"other.fine.example", b"ads.example") == yes;
+    clear();
+    load_text(list, b"shop.fine.example\n");
+    own &= t(&b, shop, b"ads.example") == no && t(&b, shop, b"c2.example") == yes && t(&b, shop, b"phish.example") == yes;
+    load_text(list, b"shop.fine.example\nc2.example\n"); // the alias itself allowed by the signed list
+    own &= t(&b, shop, b"c2.example") == no && t(&b, shop, b"phish.example") == yes;
+    load_text(list, b"");
+    test_rule(Kind::ShieldBlock, b"cdn.fine.example", Some(1));
+    let mut blk = t(&b, shop, b"cdn.fine.example") == yes && t(&r, shop, b"cdn.fine.example") == yes;
+    load_text(b"", b"");
+    blk &= t(&b, shop, b"cdn.fine.example") == yes && t(&b, shop, b"www.fine.example") == no;
+    clear();
+    reset_flows();
+    [lv, paused && after, own, blk, sw]
+}
+
 /// `[P-shield-levels]` — ADR 0057: categories from the signed list, fixed level tables, D4 floor.
 pub fn levels_selftest() -> bool {
     use crate::devpolicy::load_text as dev;
@@ -678,13 +756,15 @@ pub fn levels_selftest() -> bool {
     let explained = true; // no /api/dns in this build
     // memory: one u64 per name — the category costs no table space
     let one_per_name = block_len() == 7;
+    let al = alias_selftest(list);
+    let alias = al == [true; 5];
     reset_stats();
     dev(b"");
     load_text(b"", b"");
-    let pass = parsed && cats && relaxed && balanced && strict_no_adult && strict_adult && off && netdef && explained && one_per_name;
+    let pass = parsed && cats && relaxed && balanced && strict_no_adult && strict_adult && off && netdef && explained && one_per_name && alias;
     arch_aarch64::_print(format_args!(
-        " [P-shield-levels] {} — ADR 0057 transparent protection levels (categories from the signed list, fixed tables): categories parsed (unknown -> general)={} relaxed blocks only malware/phishing={} balanced (default) adds general/ads/trackers={} strict w/o opt-in leaves adult={} strict_adult=block blocks adult on strict only={} off never relaxes malware/phishing={} #! level= sets the network default={} query log carries category+level={} one u64 per name={}\n",
-        if pass { "PASS" } else { "FAIL" }, cats && parsed, relaxed, balanced, strict_no_adult, strict_adult, off, netdef, explained, one_per_name
+        " [P-shield-levels] {} — ADR 0057 transparent protection levels (categories from the signed list, fixed tables): categories parsed (unknown -> general)={} relaxed blocks only malware/phishing={} balanced (default) adds general/ads/trackers={} strict w/o opt-in leaves adult={} strict_adult=block blocks adult on strict only={} off never relaxes malware/phishing={} #! level= sets the network default={} query log carries category+level={} one u64 per name={} | an answer behind an alias (CNAME) gets the same decision, over UDP, IPv6 and TCP: device level={} a pause never lets malware/phishing through={} an allow by owner or signed list, not for malware/phishing={} owner block={} | off and pause reach the DNS answer: ads forwarded and answered, malware/phishing not={}\n",
+        if pass { "PASS" } else { "FAIL" }, cats && parsed, relaxed, balanced, strict_no_adult, strict_adult, off, netdef, explained, one_per_name, al[0], al[1], al[2], al[3], al[4]
     ));
     pass
 }
@@ -1526,8 +1606,8 @@ fn tcp53(s: &Seg, now: u64) -> Dec {
 }
 
 /// A DNS reply on its way back to a client (`buf[..len]`, Ethernet/IPv4/UDP src 53, already un-NATed).
-/// If its answer chain CNAMEs into a blocked name (and the queried name itself is not allowed by a rule
-/// or the floor), it is rewritten in place to NXDOMAIN. Returns the (possibly shorter) frame length.
+/// If its answer chain CNAMEs into a name blocked for that device (`reply_blocked`), it is rewritten in place to
+/// NXDOMAIN. Returns the (possibly shorter) frame length.
 pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
     if buf.get(23) == Some(&6) {
         return reply_tcp4(buf, len, now); // DNS over TCP: reset, never rewritten (see `tcp53_reply`)
@@ -1546,7 +1626,7 @@ pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
     }
     let dns = &f[42..34 + ulen];
     let client = u32::from_be_bytes([f[30], f[31], f[32], f[33]]);
-    let Some(qend) = reply_blocked(dns, client, now) else { return len };
+    let Some(qend) = reply_blocked(dns, client, &dst_mac(f), now) else { return len };
     // rewrite: header flags RCODE=3, counts 0/0/0, truncate after the question
     let d = &mut buf[42..];
     d[3] = (d[3] & 0xf0) | 3;
@@ -1558,18 +1638,26 @@ pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
     34 + nul
 }
 
+/// The device a reply frame is delivered to: the frame's destination address, set by the un-NAT (IPv4) or the router
+/// (IPv6). A frame shorter than that has no device.
+fn dst_mac(f: &[u8]) -> [u8; 6] {
+    f.get(..6).and_then(|m| m.try_into().ok()).unwrap_or([0; 6])
+}
+
 /// The reply check both families share. `dns` = the DNS message of a UDP reply on its way to `client`. Some(end of
-/// the question) = its answer chain CNAMEs into a blocked name and the queried name is not allowed by a rule or the
-/// floor: the caller rewrites the reply to NXDOMAIN (already logged `blocked-cname` here).
-fn reply_blocked(dns: &[u8], client: u32, now: u64) -> Option<usize> {
+/// the question) = its answer chain CNAMEs into a name that is blocked for this device: the caller rewrites the reply
+/// to NXDOMAIN (already logged `blocked-cname` here). `mac` = the device the reply is delivered to.
+///
+/// Both names get `decide_for_dev`, the decision a direct query gets: the device's level, the owner's allow and block,
+/// and a session pause, which lets ordinary categories through and never malware or phishing (ADR 0057 D4). A queried
+/// name on the floor is not checked further. One that an allow (the signed list's, the owner's) or a session let
+/// through still loses an answer that leads into malware or phishing (operator 2026-12-28); ordinary categories pass.
+/// The way to repair a wrong malware entry behind an alias is to allow the alias itself.
+fn reply_blocked(dns: &[u8], client: u32, mac: &[u8; 6], now: u64) -> Option<usize> {
     crate::dnswatch::reply(dns, client); // rule 151: a public name answered with an inside address (event only)
     let h = dns.get(..12)?;
-    // a paused client gets its answers untouched (no CNAME-cloak rewrite either)
-    if crate::actions::shield_paused(client) {
-        return None;
-    }
     // the job issuer's DNS log: an upstream NXDOMAIN (rcode 3) for this client and name (observe-only)
-    if h[2] & 0x80 != 0 && h[3] & 0x0f == 3 && u16::from_be_bytes([h[4], h[5]]) == 1 {
+    if h[2] & 0x80 != 0 && h[3] & 0x0f == 3 && u16::from_be_bytes([h[4], h[5]]) == 1 && !crate::actions::shield_paused(client) {
         let mut name = [0u8; 256];
         if let Some((nl, _)) = crate::dnswire::read_name(dns, 12, &mut name, false) {
             crate::dnslog::note_nx(client, &name[..nl], now);
@@ -1579,20 +1667,24 @@ fn reply_blocked(dns: &[u8], client: u32, now: u64) -> Option<usize> {
         return None; // not a successful response with one question
     }
     let an = u16::from_be_bytes([h[6], h[7]]) as usize;
-    if an == 0 || block_table().is_empty() {
-        return None;
+    if an == 0 || (block_table().is_empty() && crate::ownerjournal::rule_count() == 0) {
+        return None; // nothing can block a name
     }
     // ADR 0050 D4 step 2: the answer walk runs in the EL0 LAN-services server (in-kernel only if it is not loaded)
     let w = unsafe { &mut *core::ptr::addr_of_mut!(WALK) };
     crate::lansvc::dns_walk(dns, w)?;
     let (qn, qnl, qend) = (&w.qname, w.qnl, w.qend);
-    let qv = decide(qn.get(..qnl)?);
-    if matches!(qv, Verdict::Floor | Verdict::AllowRule) {
+    let qname = qn.get(..qnl)?;
+    let qv = decide_for_dev(qname, client, mac);
+    if qv == Verdict::Floor {
         return None;
     }
+    // the owner's allow counts for a name no list blocks too: `decide_for_dev` calls that one `Allowed`, not `AllowRule`
+    let allowed = qv == Verdict::AllowRule || crate::ownerjournal::shield_allowed(qname);
     let mut hit = false;
     for k in 0..w.ncname.min(crate::dnswire::MAX_CNAMES) {
-        if decide(&w.cnames[k][..w.cnl[k].min(256)]) == Verdict::Blocked {
+        let cn = &w.cnames[k][..w.cnl[k].min(256)];
+        if decide_for_dev(cn, client, mac) == Verdict::Blocked && (!allowed || cat_malicious(category_of(cn)) || crate::ioc::domain_listed(cn)) {
             hit = true;
             break;
         }
@@ -1608,8 +1700,7 @@ fn reply_blocked(dns: &[u8], client: u32, now: u64) -> Option<usize> {
 // ---- DNS over TCP replies: the CNAME check (operator 2026-12-26) ----------------------------------------------
 //
 // A reply on a TCP connection (source port 53, to a LAN client) gets the check a UDP reply gets (`reply_blocked`:
-// the same exemptions: a paused client, a queried name on the floor or under an allow rule; the same log entry,
-// `blocked-cname`). Every whole length-prefixed message in a segment is judged from the segment itself, whatever
+// the same decision for the device, the same log entry, `blocked-cname`). Every whole length-prefixed message in a segment is judged from the segment itself, whatever
 // its length. A message cut over segments is joined in `RJOINS` with the query reader's helpers and rules (in-order
 // bytes only, a repeated segment changes nothing, an overlapping one gives only its new bytes, `TJ_PER_SRC` parts per
 // client, `TJ_S` seconds, wrapping sequence compares); a message that has only its 2-byte length in an earlier
@@ -1647,7 +1738,7 @@ fn reply_blocked(dns: &[u8], client: u32, now: u64) -> Option<usize> {
 
 /// One message of a reply stream: as `part_feed`, for the reply direction. The 2-byte length, then the message: judged
 /// from the segment when all of it is here and only the length was kept, else from the bytes kept once they are all here.
-fn reply_feed(p: &mut Part, pay: &[u8], o: &mut usize, client: u32, now: u64, b: &mut Budget) -> Fed {
+fn reply_feed(p: &mut Part, pay: &[u8], o: &mut usize, client: u32, mac: &[u8; 6], now: u64, b: &mut Budget) -> Fed {
     for _ in 0..2 {
         if p.have >= 2 {
             break;
@@ -1691,7 +1782,7 @@ fn reply_feed(p: &mut Part, pay: &[u8], o: &mut usize, client: u32, now: u64, b:
         return Fed::Done;
     }
     b.left -= 1;
-    if reply_blocked(dns, client, now).is_some() { Fed::Refuse } else { Fed::Done }
+    if reply_blocked(dns, client, mac, now).is_some() { Fed::Refuse } else { Fed::Done }
 }
 
 /// One TCP segment from a resolver (`tcp` = its TCP header and data, cut at the IP length; source port 53) on its way
@@ -1699,7 +1790,7 @@ fn reply_feed(p: &mut Part, pay: &[u8], o: &mut usize, client: u32, now: u64, b:
 /// marked) with the segment's sequence number plus `k`. `k` is the number of the segment's first bytes the reader had
 /// taken before (an overlapping segment that continues a kept part): the client holds those bytes already, so the
 /// sequence number it accepts is the reader's next byte, not the segment's first. 0 for every other segment.
-fn tcp53_reply(tcp: &[u8], fl: &TFlow, now: u64) -> Option<u32> {
+fn tcp53_reply(tcp: &[u8], fl: &TFlow, mac: &[u8; 6], now: u64) -> Option<u32> {
     let (Some(&offb), Some(&flags), Some(sq)) = (tcp.get(12), tcp.get(13), tcp.get(4..8)) else { return None };
     // the resolver's SYN (SYN-ACK): a new connection on this port. What was kept for the old one is given up, and so
     // is its mark (the query side drops a kept part on the client's SYN in the same way).
@@ -1734,7 +1825,7 @@ fn tcp53_reply(tcp: &[u8], fl: &TFlow, now: u64) -> Option<u32> {
         if o >= pay.len() {
             break;
         }
-        match reply_feed(&mut part, pay, &mut o, fl.client, now, &mut b) {
+        match reply_feed(&mut part, pay, &mut o, fl.client, mac, now, &mut b) {
             Fed::More => break,
             Fed::Done => {
                 part = PART0;
@@ -1789,7 +1880,7 @@ fn reply_tcp4(buf: &mut [u8], len: usize, now: u64) -> usize {
     let mut dst = [0u8; 16];
     dst[12..16].copy_from_slice(&ad[..4]);
     let fl = TFlow { client: u32::from_be_bytes([ad[4], ad[5], ad[6], ad[7]]), src6: [0; 16], dst, sport: cport as u16, rx: true };
-    let Some(add) = tcp53_reply(tcp, &fl, now) else { return len };
+    let Some(add) = tcp53_reply(tcp, &fl, &dst_mac(f), now) else { return len };
     // l4 + 20 <= 14 + tot <= len was checked above, so the three `else` arms below are never taken
     let Some(fr) = buf.get_mut(..l4 + 20) else { return len };
     fr[16..18].copy_from_slice(&((ihl + 20) as u16).to_be_bytes());
@@ -1819,7 +1910,7 @@ fn reply_tcp6(buf: &mut [u8], len: usize, client: u32, now: u64) -> usize {
     src6.copy_from_slice(cl);
     dst.copy_from_slice(rs);
     let fl = TFlow { client, src6, dst, sport: cport as u16, rx: true };
-    let Some(add) = tcp53_reply(tcp, &fl, now) else { return len };
+    let Some(add) = tcp53_reply(tcp, &fl, &dst_mac(f), now) else { return len };
     // 74 <= 54 + plen <= len was checked above, so this `else` arm is never taken
     let Some(fr) = buf.get_mut(..74) else { return len };
     fr[18..20].copy_from_slice(&20u16.to_be_bytes());
@@ -1845,7 +1936,7 @@ pub fn on_reply_frame6(buf: &mut [u8], len: usize, client: u32, now: u64) -> usi
     if ulen < 8 + 12 || ulen > plen || 54 + plen > f.len() {
         return len;
     }
-    let Some(qend) = f.get(62..54 + ulen).and_then(|dns| reply_blocked(dns, client, now)) else { return len };
+    let Some(qend) = f.get(62..54 + ulen).and_then(|dns| reply_blocked(dns, client, &dst_mac(f), now)) else { return len };
     // rewrite: RCODE=3, counts 0/0/0, cut after the question; the IPv6 payload length and the UDP length follow
     let nul = 8 + qend;
     let Some(fr) = buf.get_mut(..54 + nul).filter(|_| qend >= 12 && nul <= ulen) else { return len };

@@ -1,0 +1,140 @@
+# How every heqk component is watched (ADR 0092 D7). Checked by tools/ci/component_watch.py in gate g0.
+#
+#   alive      the test that proves the component does its work
+#   normal     an exported number that describes normal use
+#   events     the record of failures or security events that the owner can read later
+#   detection  the rule or alert that reads them
+#   failure    what happens to requests when the component stops (`when_down` says it in words)
+#
+# Evidence is a file and a name in it, and it must be in the shipping build. `gap` says what is missing; every gap is
+# also in tools/ci/baselines/component-gaps.txt, and that list only gets shorter.
+
+[[component]]
+name = "el0-wifi"
+what = "Wi-Fi bus server"
+when_down = "requests go on in the kernel driver"
+alive = { gap = "no probe of its own; only the radio health check sees it indirectly" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "wifi_driver" }
+events = { file = "os/kernel/kernel/src/el0srv.rs", symbol = "server_fault" }
+detection = { gap = "recorded, but nothing alerts the owner" }
+failure = { file = "os/kernel/arch-aarch64/src/cyw43.rs", symbol = "el0_rx_chunked" }
+
+[[component]]
+name = "el0-wpa"
+what = "Wi-Fi key server"
+when_down = "refuses: a new station gets no key, keyed stations go on"
+alive = { file = "os/kernel/kernel/src/el0srv.rs", symbol = "P-probe-wpa" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "pmksa_entries" }
+events = { file = "os/kernel/kernel/src/el0srv.rs", symbol = "server_fault" }
+detection = { gap = "recorded, but nothing alerts the owner" }
+failure = { file = "os/kernel/arch-aarch64/src/cyw43.rs", symbol = "no in-kernel fallback" }
+
+[[component]]
+name = "el0-tlshost"
+what = "HTTPS and request parser"
+when_down = "refuses"
+alive = { file = "os/kernel/kernel/src/tlshost.rs", symbol = "P-tlshost-probe" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "http_parser" }
+events = { file = "os/kernel/kernel/src/tlshost.rs", symbol = "server_probe_failed" }
+detection = { gap = "recorded, but nothing alerts the owner" }
+failure = { file = "os/kernel/kernel/src/tlshost.rs", symbol = "HTTP_EL0_FAULTS" }
+
+[[component]]
+name = "el0-lansvc"
+what = "DNS and DHCP parser"
+when_down = "DNS passes without the filter (the household keeps its internet); DHCP gives no answer"
+alive = { file = "os/kernel/kernel/src/lansvc.rs", symbol = "server_probe_failed" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "dns_parser" }
+events = { file = "os/kernel/kernel/src/lansvc.rs", symbol = "server_fault" }
+detection = { gap = "recorded, but nothing alerts the owner" }
+failure = { file = "os/kernel/kernel/src/shield.rs", symbol = "stat_unparsable" }
+
+[[component]]
+name = "el0-hsh"
+what = "management shell"
+when_down = "refuses"
+alive = { file = "os/kernel/kernel/src/hsh.rs", symbol = "P-probe-hsh" }
+normal = { gap = "no counter of normal use" }
+events = { file = "os/kernel/kernel/src/hsh.rs", symbol = "audit_artifact" }
+detection = { gap = "recorded, but nothing alerts the owner" }
+failure = { file = "os/kernel/kernel/src/hsh.rs", symbol = "Management service unavailable" }
+
+[[component]]
+name = "wifi"
+what = "the radio and its driver"
+when_down = "switched off for this boot after the last repair step; wired ports go on"
+alive = { file = "os/kernel/kernel/src/wifiheal.rs", symbol = "P-wifiheal" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "wifi_heal" }
+events = { file = "os/kernel/kernel/src/superv.rs", symbol = "wifi_heal" }
+detection = { gap = "no rule for a frozen radio or for deauthentication abuse" }
+failure = { file = "os/kernel/kernel/src/wifiheal.rs", symbol = "degrade" }
+
+[[component]]
+name = "el0-neuro"
+what = "behaviour learning, evidence only"
+when_down = "traffic goes on; the events it misses are counted"
+alive = { gap = "no probe; a fault shows only when it is called" }
+normal = { file = "os/kernel/kernel/src/neuro.rs", symbol = "events_fed" }
+events = { file = "os/kernel/kernel/src/neuro.rs", symbol = "server_fault" }
+detection = { gap = "recorded, but nothing alerts the owner" }
+failure = { file = "os/kernel/kernel/src/neuro.rs", symbol = "P-neuro-backpressure" }
+
+[[component]]
+name = "sign-in"
+what = "owner sign-in and sessions"
+when_down = "refuses"
+alive = { gap = "only a test at start; no probe while running" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "live_sessions" }
+events = { gap = "accepted, refused and slowed sign-ins are not recorded (ADR 0092 step 1)" }
+detection = { gap = "no rule for many refused sign-ins (ADR 0092 step 1)" }
+failure = { file = "os/kernel/kernel/src/mcauth.rs", symbol = "NoEntropy" }
+
+[[component]]
+name = "web-server"
+what = "Mission Control pages and API"
+when_down = "refuses"
+alive = { gap = "only its parser is probed, not a whole request" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "http_parser" }
+events = { gap = "refused requests and limited handshakes are not recorded" }
+detection = { gap = "no rule for abuse of the web server itself" }
+failure = { file = "os/kernel/kernel/src/mcserve.rs", symbol = "BAD_REQUEST" }
+
+[[component]]
+name = "detection-engine"
+what = "the detection rules"
+when_down = "traffic goes on; the health page says degraded"
+alive = { gap = "the check that traffic reaches the rules exists in the bench build only" }
+normal = { file = "os/kernel/kernel/src/http.rs", symbol = "rules_active" }
+events = { file = "os/kernel/kernel/src/inspshed.rs", symbol = "RULE_INSPECTION_SHED" }
+detection = { file = "os/kernel/kernel/src/rules.rs", symbol = "RULE_INSPECTION_SHED" }
+failure = { file = "os/kernel/kernel/src/http.rs", symbol = "rule plane not armed" }
+
+[[component]]
+name = "storage-service"
+what = "encrypted storage for other devices"
+when_down = "not in the shipping build"
+alive = { gap = "bench build only" }
+normal = { gap = "bench build only" }
+events = { gap = "restarts are counted, not recorded" }
+detection = { gap = "bench build only" }
+failure = { gap = "bench build only" }
+
+[[component]]
+name = "updates"
+what = "signed system and artifact updates"
+when_down = "refuses, or returns to the version before"
+alive = { gap = "the health check runs only during the trial start of a new version" }
+normal = { file = "os/kernel/kernel/src/upload.rs", symbol = "activations" }
+events = { file = "os/kernel/kernel/src/upload.rs", symbol = "audit_artifact" }
+detection = { gap = "no rule for refused images or a return to the old version" }
+failure = { file = "os/kernel/kernel/src/otaimg.rs", symbol = "Gate::Revert" }
+
+[[component]]
+name = "supervisor"
+what = "restarts and probes the others"
+when_down = "refuses calls to a server that is held off; the hardware watchdog restarts the device"
+alive = { gap = "the watchdog proves only that the main loop turns" }
+normal = { file = "os/kernel/kernel/src/superv.rs", symbol = "by_outcome" }
+events = { file = "os/kernel/kernel/src/superv.rs", symbol = "P-superv-persist" }
+detection = { gap = "no rule for repeated restarts" }
+failure = { file = "os/kernel/kernel/src/superv.rs", symbol = "cpu_admit" }
