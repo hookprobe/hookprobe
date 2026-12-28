@@ -1,6 +1,8 @@
 // Mission Control UI suite runner — see run.sh. Usage: node run.mjs <playwright node_modules> <base url> [spec…]
 // Live mode (UI_LIVE_TOKEN set, called by os/kernel/tools/mc-e2e.sh): runs specs/live/*.mjs against a real
 // heqk device, signing in with the owner key first. Live specs must be read-only (the e2e run continues).
+// UI_JOBS=n: n specs at a time, each in a browser context of its own (a spec mostly waits for the page). Default 1. Always
+// 1 against a device: it has one owner session and its specs may depend on the order.
 // Metal mode (UI_SPEC_DIR=specs/metal + UI_LIVE_TOKEN): the change journeys, opt-in, see specs/metal/README.
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -21,7 +23,13 @@ if (unknown.length || !specs.length) { console.log(`UI-SUITE: FAIL — no such s
 
 const browser = await chromium.launch();
 let fails = 0, passes = 0;
-for (const name of specs) {
+const jobs = token ? 1 : Math.max(1, Number(process.env.UI_JOBS) || 1);
+const queue = [...specs];
+await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) await run(queue.shift()); }));
+
+async function run(name) {
+  const lines = [];                               // printed together, so two specs never mix their lines
+  const say = (s) => (jobs === 1 ? console.log(s) : lines.push(s));
   const { default: spec } = await import(pathToFileURL(join(dir, `${name}.mjs`)).href);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ignoreHTTPSErrors: process.env.UI_INSECURE_TLS === '1' });
   // UI_FAKE_NOW=<ISO time>: the browser's clock starts there and runs on (Playwright clock), so a time-of-day case
@@ -33,7 +41,7 @@ for (const name of specs) {
   page.on('pageerror', (e) => errors.push(e.message));
   const t = {
     page, base, at: '',
-    ok(cond, msg) { if (cond) { passes++; console.log(`  PASS  ${name}: ${msg}`); } else { fails++; console.log(`  FAIL  ${name}: ${msg}`); } },
+    ok(cond, msg) { if (cond) { passes++; say(`  PASS  ${name}: ${msg}`); } else { fails++; say(`  FAIL  ${name}: ${msg}`); } },
     async go(path, settle = 900) { await page.goto(base + path, { waitUntil: 'load' }); await page.waitForTimeout(settle); },
     async shot(file, full = false) { if (shots) await page.screenshot({ path: join(shots, `${name}-${file}.png`), fullPage: full }); },
     async vis(loc) { return loc.first().isVisible().catch(() => false); },
@@ -61,12 +69,14 @@ for (const name of specs) {
     await spec(t);
   } catch (e) {
     fails++;
-    console.log(`  FAIL  ${name}: aborted${t.at ? ` at "${t.at}"` : ''} (${page.url()}) — ${String(e.message || e).split('\n')[0]}`);
+    say(`  FAIL  ${name}: aborted${t.at ? ` at "${t.at}"` : ''} (${page.url()}) — ${String(e.message || e).split('\n')[0]}`);
     if (shots) await page.screenshot({ path: join(shots, `${name}-ABORT.png`), fullPage: true }).catch(() => {});
   }
-  if (errors.length) { fails++; console.log(`  FAIL  ${name}: page errors — ${errors.join(' | ')}`); }
+  if (errors.length) { fails++; say(`  FAIL  ${name}: page errors — ${errors.join(' | ')}`); }
   await ctx.close();
+  if (lines.length) console.log(lines.join('\n'));
 }
+
 await browser.close();
 console.log(`UI-SUITE${token ? ' (live device)' : ''}: ${fails === 0 ? 'PASS' : 'FAIL'} — ${passes} passed, ${fails} failed (${specs.join(', ')})`);
 process.exit(Math.min(fails, 100));

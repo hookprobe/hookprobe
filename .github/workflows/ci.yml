@@ -106,19 +106,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }   # tools/ci/pr_scope.py compares with the base branch
+      # Nothing is installed for a pull request that cannot affect Mission Control. gates.sh asks the same question
+      # itself and decides; if this step cannot answer, everything is installed.
+      - id: scope
+        if: env.CI_SCOPE_BASE != ''
+        continue-on-error: true
+        run: |
+          case " $(python3 -I tools/ci/pr_scope.py --base "$CI_SCOPE_BASE") " in *" ui "*) ;; *) echo "skip=true" >> "$GITHUB_OUTPUT";; esac
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
+        if: steps.scope.outputs.skip != 'true'
         with:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools
           targets: aarch64-unknown-none-softfloat, wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.skip != 'true'
         with: { workspaces: "os/kernel -> target/mc" }
       - uses: actions/setup-node@v7
+        if: steps.scope.outputs.skip != 'true'
         with: { node-version: "24" }
       - name: QEMU + disk tooling
+        if: steps.scope.outputs.skip != 'true'
         run: |
           tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler
       - name: Playwright Chromium (browser leg)
+        if: steps.scope.outputs.skip != 'true'
         run: cd os/kernel/tools/mc-e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
       - run: tools/ci/gates.sh g3
       # ADR 0085 A2.2: the gate results as an envelope trace (out/ci/trace/trace.jsonl, uploaded with the rest of
