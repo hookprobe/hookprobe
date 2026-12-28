@@ -77,6 +77,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::clock_under(b);
             run.taken + run.provisional + run.refused.iter().sum::<u32>()
         }
+        "airtime" => {
+            let run = rf_fuzz::airtime_under(b);
+            run.counted + run.again + (run.above + run.no_longer) as u32
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -198,6 +202,8 @@ fn iters_for(target: &str) -> u64 {
         "update_store" => iters() / 20,
         // every kept moment stamped twelve ways and every pair compared, at each step, twice
         "clock_life" => iters() / 50,
+        // three slices counted a second way after every step, twice
+        "airtime" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1402,4 +1408,64 @@ fn the_seeds_for_the_clock_hold_the_lives_they_are_named_for() {
     assert_eq!(life("a-bound-that-is-exactly-the-limit").5, rf_fuzz::CLOCK_LIMIT_US[1]);
     // a bound too large to hold is no bound, from a clock that counts as synchronised
     assert_eq!((life("a-reading-that-states-almost-no-bound").3, life("a-reading-that-states-almost-no-bound").5), (S::Synchronised, u64::MAX));
+}
+
+#[test]
+fn the_seeds_for_time_on_air_hold_the_lives_they_are_named_for() {
+    // (name; windows counted, and readings of a window already counted; readings that
+    // counted for nothing: in no slice, refused, out of order, too old, not measured;
+    // restarts; times a sum went above and came back; each slice's sum at the end in
+    // microseconds; every change folded together)
+    type Air = (&'static str, (u32, u32), [u64; 5], u64, (u64, u64), [u64; 3], u64);
+    let lives: [Air; 18] = [
+        ("a-thousandth-on-air-is-never-above", (70, 0), [0, 0, 0, 0, 0], 0, (0, 0), [0, 3540000, 0], 0xcbf29ce484222325),
+        ("always-on-air-is-above-after-one-window", (1, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 10000000, 0], 0xc1f6ba369b272fe6),
+        ("above-until-the-hour-has-passed", (1, 0), [0, 0, 0, 0, 0], 0, (1, 1), [0, 0, 0], 0xf2e4a46e079fa8a6),
+        ("above-and-the-unit-starts-again", (2, 0), [0, 0, 0, 0, 0], 1, (1, 1), [0, 1000000, 0], 0x11df6b77128ef2c7),
+        ("two-spans-of-one-window-count-once", (1, 3), [0, 0, 0, 0, 0], 0, (0, 0), [29970000, 0, 0], 0xcbf29ce484222325),
+        ("a-window-that-began-inside-the-last", (2, 0), [0, 0, 1, 0, 0], 0, (0, 0), [11000000, 0, 0], 0xcbf29ce484222325),
+        ("a-reading-from-the-boot-before", (1, 0), [0, 0, 1, 0, 0], 0, (0, 0), [1000000, 0, 0], 0xcbf29ce484222325),
+        ("readings-that-count-for-nothing", (1, 0), [2, 3, 0, 0, 1], 0, (0, 0), [1000000, 0, 0], 0xcbf29ce484222325),
+        ("reported-late-and-counted-where-it-began", (2, 0), [0, 0, 1, 0, 0], 0, (0, 0), [2000000, 0, 0], 0xcbf29ce484222325),
+        ("reported-later-than-the-hour-keeps", (2, 0), [0, 0, 0, 1, 0], 0, (0, 0), [1000000, 0, 0], 0xcbf29ce484222325),
+        ("nine-times-the-limit-of-the-widest-slice", (58, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 0, 3480000000], 0x267ddceea590e591),
+        ("half-on-air-in-stretches-cut-to-whole-per-cents", (24, 0), [0, 0, 0, 0, 0], 0, (1, 0), [120000000, 0, 0], 0xa79f94bdf00aaf1a),
+        ("the-time-of-another-boot-changes-nothing", (1, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 10000000, 0], 0xc1f6ba369b272fe6),
+        ("three-slices-a-tenth-of-the-time-on-air", (60, 0), [0, 0, 0, 0, 0], 0, (2, 0), [120000000, 118800000, 120000000], 0xbbc6690b13e56fa2),
+        ("windows-twenty-minutes-apart", (6, 0), [0, 0, 0, 0, 0], 0, (1, 0), [90000000, 0, 0], 0x29079f2a4de3660f),
+        ("windows-that-are-not-whole-milliseconds", (3, 0), [0, 0, 0, 0, 0], 0, (0, 0), [5991, 0, 0], 0xcbf29ce484222325),
+        ("back-to-exactly-the-limit", (37, 0), [0, 0, 0, 0, 0], 0, (1, 1), [0, 3600000, 0], 0xb90241e2f877a5e1),
+        ("between-the-limit-and-twice-the-limit", (8, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 4000000, 0], 0x6f872d58f548da20),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "airtime").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::airtime_under(&seed.bytes);
+        let got: Air = (expected.0, (r.counted, r.again), r.dropped, r.restarts, (r.above, r.no_longer), r.on_air_us, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    // 70 minutes at a thousandth: the sum is the last 59 parts' 60 ms each, and never above
+    assert_eq!((life("a-thousandth-on-air-is-never-above").4, life("a-thousandth-on-air-is-never-above").5), ((0, 0), [0, 59 * 60_000, 0]));
+    assert_eq!(life("always-on-air-is-above-after-one-window").4, (1, 0));
+    for name in ["above-until-the-hour-has-passed", "above-and-the-unit-starts-again"] {
+        assert_eq!(life(name).4, (1, 1), "{name}");
+    }
+    // 10 s cut to a whole per cent, then the same window again in full, over 30 s a
+    // thousandth less, and over 1 s: once, by the largest
+    assert_eq!((life("two-spans-of-one-window-count-once").1, life("two-spans-of-one-window-count-once").5[0]), ((1, 3), 29_970_000));
+    assert_eq!(life("readings-that-count-for-nothing").2, [2, 3, 0, 0, 1]);
+    // every way of counting for nothing is among them, and a restart
+    for (at, why) in ["in no slice", "refused", "out of order", "too old", "not measured"].iter().enumerate() {
+        assert!(lives.iter().any(|l| l.2[at] > 0), "{why}");
+    }
+    assert!(lives.iter().any(|l| l.3 > 0));
+    // the 55th minute passes nine times the limit, and the sum goes on to 58 minutes
+    assert_eq!((life("nine-times-the-limit-of-the-widest-slice").4, life("nine-times-the-limit-of-the-widest-slice").5[2]), ((1, 0), 58 * 60_000_000));
+    assert_eq!(life("the-time-of-another-boot-changes-nothing").4, (1, 0));
+    assert_eq!(life("windows-that-are-not-whole-milliseconds").5[0], 3 * 1_997);
+    // back at the limit itself is no longer above; between the limit and twice the limit
+    // nothing more is said
+    assert_eq!((life("back-to-exactly-the-limit").4, life("back-to-exactly-the-limit").5[1]), ((1, 1), 3_600_000));
+    assert_eq!((life("between-the-limit-and-twice-the-limit").4, life("between-the-limit-and-twice-the-limit").5[1]), ((1, 0), 4_000_000));
 }

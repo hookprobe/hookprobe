@@ -35,6 +35,7 @@ emitter-position = { path = "../emitter-position" }
 sensor-update = { path = "../sensor-update" }
 track-check = { path = "../track-check" }
 evidence-time = { path = "../evidence-time" }
+slice-airtime = { path = "../slice-airtime" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

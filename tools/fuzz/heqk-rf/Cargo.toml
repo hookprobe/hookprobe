@@ -140,3 +140,10 @@ path = "fuzz_targets/clock_life.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "airtime"
+path = "fuzz_targets/airtime.rs"
+test = false
+doc = false
+bench = false

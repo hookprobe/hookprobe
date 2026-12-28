@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 18] = [
+pub const TARGETS: [(&str, Check); 19] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -76,6 +76,7 @@ pub const TARGETS: [(&str, Check); 18] = [
     ("update_store", update_store),
     ("track_pair", track_pair),
     ("clock_life", clock_life),
+    ("airtime", airtime),
 ];
 
 const SENSOR: u32 = 7;
@@ -4050,4 +4051,368 @@ pub fn clock_under(data: &[u8]) -> ClockRun {
 pub fn clock_life(data: &[u8]) {
     let first = clock_under(data);
     assert_eq!(first, clock_under(data), "the same life came out differently");
+}
+
+// ---- time on air in a slice within an hour --------------------------------------------
+
+/// The slices of a life: three of the plan's that state a limit for one device, at 1,
+/// 0.1 and 10 per cent, as `slice-airtime`'s own tests name them.
+pub const AIRTIME_SLICES: [slice_airtime::Slice; 3] = [
+    slice_airtime::Slice { low_hz: 868_600_000, high_hz: 868_700_000, limit_pm: 10 },
+    slice_airtime::Slice { low_hz: 869_250_000, high_hz: 869_300_000, limit_pm: 1 },
+    slice_airtime::Slice { low_hz: 869_650_000, high_hz: 869_700_000, limit_pm: 100 },
+];
+/// How many times one device's limit is reported, by two bits of the set-up.
+pub const AIRTIME_FACTORS: [u16; 4] = [1, 2, 5, 9];
+/// What is truly on air in every slice of a life, by two bits of the set-up: on for the
+/// first so many microseconds of every so many. A thousandth of the time, a tenth, half
+/// of it in stretches of 3.5 s, and all of it.
+pub const AIRTIME_ON_AIR_US: [(u64, u64); 4] = [(1_000, 1_000_000), (100_000, 1_000_000), (3_500_000, 7_000_000), (1, 1)];
+/// The lengths of a window, µs. One is not a whole number of milliseconds, one is a
+/// microsecond longer than a part and one is none.
+pub const AIRTIME_WINDOW_US: [u32; 8] = [1_999, 100_000, 1_000_000, 10_000_000, 30_000_000, 60_000_000, 60_000_001, 0];
+/// The time between the end of one window and the start of the next, µs.
+pub const AIRTIME_GAP_US: [u64; 4] = [0, 1, 60_000_000, 1_200_000_000];
+/// The time that passes with no reading, µs: up to two hours.
+pub const AIRTIME_TICK_US: [u64; 4] = [60_000_000, 600_000_000, 3_540_000_000, 7_200_000_000];
+/// How long ago a window began that is reported late, µs: up to 61 minutes.
+pub const AIRTIME_LATE_US: [u64; 4] = [120_000_000, 1_800_000_000, 3_480_000_000, 3_660_000_000];
+/// The steps of one life.
+pub const AIRTIME_STEPS: usize = 200;
+
+/// What one [`airtime()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AirtimeRun {
+    pub steps: u32,
+    /// Windows counted, and of the readings those that named a window already counted.
+    pub counted: u32,
+    pub again: u32,
+    /// Readings that counted for nothing: of a span in no slice; of a window of no
+    /// length, too long, or with a share above the whole; of an older boot or of a
+    /// window that began before the last one ended; of a window older than the hour;
+    /// with no share measured.
+    pub dropped: [u64; 5],
+    pub restarts: u64,
+    /// Times a slice's sum went above the factor times its limit, and came back.
+    pub above: u64,
+    pub no_longer: u64,
+    /// Each slice's sum at the end, µs.
+    pub on_air_us: [u64; 3],
+    /// Every change reported, folded together.
+    pub digest: u64,
+}
+
+/// What is truly on air from `from_us` to `until_us` on a unit's clock, µs: on for the
+/// first `on.0` of every `on.1`.
+fn airtime_truly(on: (u64, u64), from_us: u64, until_us: u64) -> u64 {
+    let up_to = |t: u64| (t / on.1) * on.0 + (t % on.1).min(on.0);
+    up_to(until_us) - up_to(from_us)
+}
+
+/// One life of one receiver's slices through `slice-airtime`'s tally, in a world this
+/// check keeps: what is truly on air, which the tally is never told. Every reading it
+/// is handed is a true measurement of its window or states less.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the factor ([`AIRTIME_FACTORS`]), bits 2 and 3
+/// what is on air ([`AIRTIME_ON_AIR_US`]). Then two bytes a step, up to
+/// [`AIRTIME_STEPS`]. The first byte names the slice (bits 3 and up, modulo 3) and,
+/// modulo 8, what happens; the second says how:
+///
+/// 0. A window that begins now is measured: its length ([`AIRTIME_WINDOW_US`], bits 0
+///    to 2); the share stated, which is the true one, cut to a whole per cent, a
+///    thousandth less, or none (bits 3 and 4), or not measured (bit 5); and the time
+///    to the next window ([`AIRTIME_GAP_US`], bits 6 and 7).
+/// 1. The window last reported for the slice is reported again, over another length
+///    or with another share: another span of the slice, or the slice as a whole.
+/// 2. A window that began a microsecond after that one did.
+/// 3. Time passes with no reading ([`AIRTIME_TICK_US`], bits 0 and 1) and the tally is
+///    told the time; with bit 2, the time of a boot that is not the unit's.
+/// 4. The unit starts again: a new boot, and its clock near nothing.
+/// 5. A reading from the boot before.
+/// 6. A reading that should count for nothing: a span that reaches over the slice's
+///    edge, a span in no slice, or a share above the whole; or (bits 0 and 1 are 3)
+///    the whole slice as a sensor unit reports it, which counts.
+/// 7. A window reported late: it began [`AIRTIME_LATE_US`] ago (bits 6 and 7).
+///
+/// Panics where a property in [`airtime`] does not hold.
+pub fn airtime_under(data: &[u8]) -> AirtimeRun {
+    use slice_airtime::{Above, Change, Config as AirConfig, NoLonger, Reading as AirReading, Stats as AirStats, Tally, PARTS, PART_US, PERIOD_US};
+    /// What this check keeps of one slice, worked out its own way: every window
+    /// counted, with its start, not a ring of parts.
+    #[derive(Clone, Copy)]
+    struct Kept {
+        boot: Option<u32>,
+        newest: u64,
+        /// The last window counted: its start, its end, its time on air.
+        last: Option<(u64, u64, u32)>,
+        above: bool,
+        windows: [(u64, u32); AIRTIME_STEPS],
+        count: usize,
+        /// The start of the window last reported for the slice, counted or not.
+        reported: Option<u64>,
+    }
+    impl Kept {
+        fn sum(&self) -> u64 {
+            self.windows[..self.count].iter().filter(|w| self.newest.saturating_sub(w.0 / PART_US) < PARTS as u64).map(|w| w.1 as u64).sum()
+        }
+        fn begins_us(&self) -> u64 {
+            self.newest.saturating_sub(PARTS as u64 - 1) * PART_US
+        }
+    }
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    /// What the tally should now say of a slice, if anything changed.
+    fn say(kept: &mut Kept, slice: slice_airtime::Slice, factor: u16, boot: u32, at_us: u64, tally: &mut AirStats) -> Option<Change> {
+        let (on_air_us, limit_us) = (kept.sum(), slice.limit_us());
+        if !kept.above && on_air_us > limit_us * factor as u64 {
+            kept.above = true;
+            tally.above += 1;
+            Some(Change::Above(Above { slice, boot, on_air_us, limit_us, from_us: kept.begins_us(), until_us: kept.last.map_or(at_us, |l| l.1) }))
+        } else if kept.above && on_air_us <= limit_us {
+            kept.above = false;
+            tally.no_longer += 1;
+            Some(Change::NoLonger(NoLonger { slice, boot, on_air_us, at_us, restarted: false }))
+        } else {
+            None
+        }
+    }
+
+    let setup = data.first().copied().unwrap_or(0);
+    let factor = AIRTIME_FACTORS[(setup & 3) as usize];
+    let on = AIRTIME_ON_AIR_US[((setup >> 2) & 3) as usize];
+    // what a tally will not be made of
+    assert!(Tally::<3>::new(AirConfig { factor: 0 }, &AIRTIME_SLICES).is_none() && Tally::<3>::new(AirConfig { factor }, &[]).is_none());
+    assert!(Tally::<2>::new(AirConfig { factor }, &AIRTIME_SLICES).is_none() && Tally::<3>::new(AirConfig { factor: 10 }, &AIRTIME_SLICES).is_none());
+    assert!(Tally::<3>::new(AirConfig { factor }, &[AIRTIME_SLICES[0], AIRTIME_SLICES[0]]).is_none());
+    assert!(AIRTIME_SLICES.iter().all(|s| slice_airtime::slices().any(|of_the_plan| of_the_plan == *s)), "a slice that is not the plan's");
+    let mut tally = Tally::<3>::new(AirConfig { factor }, &AIRTIME_SLICES).expect("three slices of the plan and a factor that can be reached");
+    assert_eq!(tally.config(), AirConfig { factor });
+
+    let (mut boot, mut now) = (1u32, 0u64);
+    let mut kept = [Kept { boot: None, newest: 0, last: None, above: false, windows: [(0, 0); AIRTIME_STEPS], count: 0, reported: None }; 3];
+    let mut counts = AirStats::default();
+    let mut run = AirtimeRun { steps: 0, counted: 0, again: 0, dropped: [0; 5], restarts: 0, above: 0, no_longer: 0, on_air_us: [0; 3], digest: 0xcbf2_9ce4_8422_2325 };
+
+    for &[what, with] in data.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().take(AIRTIME_STEPS) {
+        run.steps += 1;
+        let at = (what >> 3) as usize % 3;
+        let slice = AIRTIME_SLICES[at];
+        let middle = (slice.low_hz + slice.high_hz) / 2;
+        // what the tally says, and what it should
+        let (mut said, mut says) = ([None; 3], 0usize);
+        let (mut expected, mut expects) = ([None; 3], 0usize);
+        // a true measurement of a window, with the share the second byte asks for
+        let measure = |start_us: u64, window_us: u32, cut: u8| {
+            let truly = airtime_truly(on, start_us, start_us + window_us as u64);
+            let share = if window_us == 0 { 0 } else { (truly * 1_000 / window_us as u64) as u16 };
+            match cut & 3 {
+                0 => share,
+                1 => share / 10 * 10,
+                2 => share.saturating_sub(1),
+                _ => 0,
+            }
+        };
+        let reading = match what % 8 {
+            3 => {
+                now += AIRTIME_TICK_US[(with & 3) as usize];
+                let told = if with & 4 != 0 { boot + 1 } else { boot };
+                tally.on_time(told, now, |change| {
+                    said[says.min(2)] = Some(change);
+                    says += 1;
+                });
+                for (kept, slice) in kept.iter_mut().zip(AIRTIME_SLICES).filter(|(kept, _)| kept.boot == Some(told)) {
+                    kept.newest = kept.newest.max(now / PART_US);
+                    if let Some(change) = say(kept, slice, factor, told, now, &mut counts) {
+                        expected[expects] = Some(change);
+                        expects += 1;
+                    }
+                }
+                None
+            }
+            4 => {
+                (boot, now) = (boot + 1, AIRTIME_GAP_US[(with & 3) as usize]);
+                kept.iter_mut().for_each(|kept| kept.reported = None);
+                None
+            }
+            5 => Some(AirReading { boot: boot - 1, start_us: now, window_us: 1_000_000, centre_hz: middle, width_hz: 25_000, on_air_pm: Some(measure(now, 1_000_000, 0)) }),
+            6 => Some(match with & 3 {
+                0 => AirReading { boot, start_us: now, window_us: 1_000_000, centre_hz: slice.high_hz, width_hz: 25_000, on_air_pm: Some(measure(now, 1_000_000, 0)) },
+                1 => AirReading { boot, start_us: now, window_us: 1_000_000, centre_hz: 1_000_000_000, width_hz: 25_000, on_air_pm: Some(measure(now, 1_000_000, 0)) },
+                2 => AirReading { boot, start_us: now, window_us: 1_000_000, centre_hz: middle, width_hz: 25_000, on_air_pm: Some(1_001) },
+                _ => {
+                    let whole = AirReading::of_aggregate(boot, now, 1_000_000, (middle / 1_000) as u32, ((slice.high_hz - slice.low_hz) / 1_000) as u32, measure(now, 1_000_000, 0));
+                    // a band in whole kilohertz is that band in hertz: the slice, edge to edge
+                    assert_eq!((whole.centre_hz - whole.width_hz as u64 / 2, whole.centre_hz + whole.width_hz as u64 / 2), (slice.low_hz, slice.high_hz), "{whole:?}");
+                    assert_eq!((whole.boot, whole.start_us, whole.window_us), (boot, now, 1_000_000));
+                    kept[at].reported = Some(now);
+                    now += 1_000_000;
+                    whole
+                }
+            }),
+            kind => {
+                let window_us = AIRTIME_WINDOW_US[(with & 7) as usize];
+                let start_us = match kind {
+                    1 => kept[at].reported.unwrap_or(now),
+                    2 => kept[at].reported.map_or(now, |start| start + 1),
+                    7 => now.saturating_sub(AIRTIME_LATE_US[((with >> 6) & 3) as usize]),
+                    _ => now,
+                };
+                let on_air_pm = (with & 0x20 == 0).then(|| measure(start_us, window_us, with >> 3));
+                if kind == 0 {
+                    now += window_us as u64 + AIRTIME_GAP_US[((with >> 6) & 3) as usize];
+                }
+                if kind == 0 || kind == 7 {
+                    kept[at].reported = Some(start_us);
+                }
+                Some(AirReading { boot, start_us, window_us, centre_hz: middle, width_hz: 25_000, on_air_pm })
+            }
+        };
+
+        if let Some(r) = reading {
+            tally.on_reading(&r, |change| {
+                said[says.min(2)] = Some(change);
+                says += 1;
+            });
+            // The same reading through the rules as the crate states them, with the
+            // windows kept one by one.
+            counts.readings += 1;
+            let low = r.centre_hz.saturating_sub(r.width_hz as u64 / 2);
+            let high = low.saturating_add(r.width_hz as u64);
+            let within = AIRTIME_SLICES.iter().position(|s| s.low_hz <= low && high <= s.high_hz);
+            'rules: {
+                let Some(at) = within else {
+                    counts.outside += 1;
+                    break 'rules;
+                };
+                let (kept, slice) = (&mut kept[at], AIRTIME_SLICES[at]);
+                if r.window_us == 0 || r.window_us as u64 > PART_US || r.on_air_pm.is_some_and(|pm| pm > 1_000) {
+                    counts.refused += 1;
+                    break 'rules;
+                }
+                match kept.boot {
+                    Some(counted_in) if r.boot < counted_in => {
+                        counts.out_of_order += 1;
+                        break 'rules;
+                    }
+                    Some(counted_in) if r.boot > counted_in => {
+                        // a new clock: nothing counted on the old one can be set beside it
+                        counts.restarts += 1;
+                        if kept.above {
+                            counts.no_longer += 1;
+                            expected[expects] = Some(Change::NoLonger(NoLonger { slice, boot: r.boot, on_air_us: 0, at_us: r.start_us, restarted: true }));
+                            expects += 1;
+                        }
+                        (kept.newest, kept.last, kept.above, kept.count) = (0, None, false, 0);
+                    }
+                    _ => {}
+                }
+                kept.boot = Some(r.boot);
+                let again = kept.last.filter(|last| last.0 == r.start_us);
+                if again.is_none() && kept.last.is_some_and(|last| r.start_us < last.1) {
+                    counts.out_of_order += 1;
+                    break 'rules;
+                }
+                let part = r.start_us / PART_US;
+                if kept.newest.saturating_sub(part) >= PARTS as u64 {
+                    counts.too_old += 1;
+                    break 'rules;
+                }
+                kept.newest = kept.newest.max(part);
+                match r.on_air_pm {
+                    None => counts.not_measured += 1,
+                    Some(share) => {
+                        let on_air_us = (r.window_us as u64 * share as u64 / 1_000) as u32;
+                        let end_us = r.start_us + r.window_us as u64;
+                        match again {
+                            // two readings of one window count once, by the larger
+                            Some(last) => {
+                                run.again += 1;
+                                kept.windows[kept.count - 1].1 = on_air_us.max(last.2);
+                                kept.last = Some((r.start_us, end_us.max(last.1), on_air_us.max(last.2)));
+                            }
+                            None => {
+                                run.counted += 1;
+                                kept.windows[kept.count] = (r.start_us, on_air_us);
+                                kept.count += 1;
+                                kept.last = Some((r.start_us, end_us, on_air_us));
+                            }
+                        }
+                    }
+                }
+                if let Some(change) = say(kept, slice, factor, r.boot, r.start_us, &mut counts) {
+                    expected[expects] = Some(change);
+                    expects += 1;
+                }
+            }
+        }
+
+        assert_eq!((says, said), (expects, expected), "after {reading:?} at {now} in boot {boot}");
+        assert_eq!(tally.stats(), counts);
+        for change in said.iter().flatten() {
+            match change {
+                Change::Above(above) => {
+                    // THE promise: that much was truly on air, inside one continuous hour
+                    let truly = airtime_truly(on, above.from_us, above.until_us.max(above.from_us));
+                    assert!(above.on_air_us <= truly && above.until_us.saturating_sub(above.from_us) <= PERIOD_US, "{above:?}, and {truly} was on air");
+                    assert!(above.on_air_us > above.limit_us * factor as u64 && above.limit_us == PERIOD_US / 1_000 * above.slice.limit_pm as u64, "{above:?}");
+                    fold(&mut run.digest, 1 + above.on_air_us);
+                }
+                Change::NoLonger(no_longer) => {
+                    assert!(no_longer.on_air_us <= no_longer.slice.limit_us() && (!no_longer.restarted || no_longer.on_air_us == 0), "{no_longer:?}");
+                    fold(&mut run.digest, no_longer.on_air_us << 1 | no_longer.restarted as u64);
+                }
+            }
+        }
+        // What the tally knows of each slice.
+        let mut slices = 0;
+        for (status, (kept, slice)) in tally.status().zip(kept.iter().zip(AIRTIME_SLICES)) {
+            slices += 1;
+            assert_eq!(
+                (status.slice, status.boot, status.on_air_us, status.limit_us, status.from_us, status.last_end_us),
+                (slice, kept.boot, kept.sum(), slice.limit_us(), kept.begins_us(), kept.last.map(|last| last.1)),
+                "the slice at {}",
+                slice.low_hz
+            );
+            assert_eq!(status.above_since_us.is_some(), kept.above);
+            // THE promise again, of the sum as it stands: never more than was truly on
+            // air from where the sum begins to the end of the last window counted, and
+            // that stretch is never longer than the hour.
+            let until_us = status.last_end_us.unwrap_or(0).max(status.from_us);
+            let truly = airtime_truly(on, status.from_us, until_us);
+            assert!(status.on_air_us <= truly && until_us - status.from_us <= PERIOD_US, "{status:?} says more than the {truly} that was on air");
+            // while it stands above, it is above one device's limit
+            assert!(!kept.above || status.on_air_us > slice.limit_us(), "{status:?}");
+        }
+        assert_eq!(slices, 3);
+    }
+
+    (run.dropped, run.restarts, run.above, run.no_longer) = ([counts.outside, counts.refused, counts.out_of_order, counts.too_old, counts.not_measured], counts.restarts, counts.above, counts.no_longer);
+    run.on_air_us = [kept[0].sum(), kept[1].sum(), kept[2].sum()];
+    run
+}
+
+/// The time something was on air in a slice within an hour, as `slice-airtime` adds it
+/// up, held to that crate's promise that the sum is never too high. What must hold,
+/// for any life [`airtime_under`] can read:
+///
+/// - **The sum is never more than was truly on air** from where it begins to the end
+///   of the last window counted, and that stretch is never longer than the hour:
+///   whatever the windows' lengths and order, with windows reported twice, late, from
+///   another boot or overlapping, with time passing unreported, and across restarts.
+///   The same holds of every report that a sum is above.
+/// - **The sum is what a second count gives**, kept window by window and not in parts
+///   of the hour: so it is not too low either, by this crate's own rules.
+/// - **What is said changes only when it should**: above when the sum passes the
+///   factor times one device's limit, no longer when it is back at or under the limit
+///   or the unit started again, each once; and the counts are of what happened.
+/// - A reading of a span in no slice, of a window of no length or longer than a part,
+///   with a share above the whole, from an older boot, of a window that began before
+///   the last one ended or older than the hour, counts for nothing.
+/// - The same bytes give the same life.
+pub fn airtime(data: &[u8]) {
+    let first = airtime_under(data);
+    assert_eq!(first, airtime_under(data), "the same life came out differently");
 }

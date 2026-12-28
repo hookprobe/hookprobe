@@ -49,7 +49,7 @@ fuzz_one heqk-kernel quic_initial 8192
 # its state, and the DJI DroneID decoder. The properties are os/rf/rf-fuzz, which os/rf's own tests also run with a
 # fixed seed. The seed corpus is not stored: rf-fuzz's `seeds` example writes it (made-up bytes, no recording).
 if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -- "$FUZZ/heqk-rf/seeds") > /tmp/heqk-fuzz-rf-seeds.log 2>&1; then
-  for t in rid_message rid_framing dji_droneid ais_line adsb_frame burst_list spectra correlate iq_samples emitter_area update_store track_pair clock_life; do
+  for t in rid_message rid_framing dji_droneid ais_line adsb_frame burst_list spectra correlate iq_samples emitter_area update_store track_pair clock_life airtime; do
     fuzz_one heqk-rf "$t" 4096 "seeds/$t"                 # burst_list: a list of bursts before the sorter and the hop detectors;
   done                                                    # spectra: frames of spectra through the whole path to events;
                                                           # correlate: firings, frames and spans through the stage that forms hypotheses;
@@ -57,7 +57,8 @@ if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -
                                                           # emitter_area: stations and bursts through the arithmetic that says where an emitter is;
                                                           # update_store: a sensor unit's life through the update rules and their two-copy store;
                                                           # track_pair: two position reports of one sender through the track check;
-                                                          # clock_life: a sensor's clock through the estimate of common time evidence is stamped with
+                                                          # clock_life: a sensor's clock through the estimate of common time evidence is stamped with;
+                                                          # airtime: a receiver's slices through the tally of time on air within an hour
   for t in rid_ingest radio_environment sensor_ingest sensor_command sensor_detect; do
     fuzz_one heqk-rf "$t" 8192 "seeds/$t"                 # a sequence of events, each with its own bytes
   done

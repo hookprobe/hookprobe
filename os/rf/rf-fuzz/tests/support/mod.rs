@@ -169,6 +169,7 @@ pub fn seeds() -> Vec<Seed> {
     update_seeds(&mut out);
     track_seeds(&mut out);
     clock_seeds(&mut out);
+    airtime_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1588,4 +1589,67 @@ fn clock_seeds(out: &mut Vec<Seed>) {
     // after it counts 8 min 42 s the drift is 58 s and the bound is the limit, not above it
     let to_the_limit = [vec![reading(within_2_s, exact, sntp)], vec![pass(minute, 0); 8], vec![pass(second, 0); 42]].concat();
     life("a-bound-that-is-exactly-the-limit", setup(3, 3, 1, 0), &to_the_limit);
+}
+
+fn airtime_seeds(out: &mut Vec<Seed>) {
+    // lives of one receiver's slices in the form `rf_fuzz::airtime_under` reads: a set-up
+    // byte (how many times one device's limit is reported: 1, 2, 5 or 9; what is truly on
+    // air: a thousandth of the time, a tenth, half in long stretches, all of it), then steps
+    let setup = |factor: u8, on_air: u8| factor | on_air << 2;
+    let (once, twice, nine_times, a_thousandth, a_tenth, half, always) = (0u8, 1u8, 3u8, 0u8, 1u8, 2u8, 3u8);
+    // the slices: one device may be on air 1 %, 0.1 % and 10 % of the hour
+    let (one_percent, tenth_percent, ten_percent) = (0u8, 1u8, 2u8);
+    // a window that begins now: its length (1 s, 10 s, 30 s, 60 s, a microsecond more, none),
+    // how the share is stated (as it is, cut to a whole per cent, a thousandth less), and
+    // the time to the next window (none, 1 µs, a minute, twenty minutes)
+    let window = |slice: u8, length: u8, cut: u8, gap: u8| [slice << 3, length | cut << 3 | gap << 6];
+    let (s_1, s_10, s_30, s_60, too_long, no_length) = (2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    let unmeasured = |slice: u8, length: u8| [slice << 3, length | 0x20];
+    let again = |slice: u8, length: u8, cut: u8| [slice << 3 | 1, length | cut << 3];
+    let inside_the_last = |slice: u8, length: u8| [slice << 3 | 2, length];
+    // time passes unreported: a minute, ten, 59, two hours
+    let tick = |by: u8| [3u8, by];
+    let (tick_of_another_boot, restart) = ([3u8, 4], [4u8, 1]);
+    let from_the_boot_before = |slice: u8| [slice << 3 | 5, 0];
+    // over the slice's edge, in no slice, a share above the whole; and the whole slice as a unit reports it
+    let for_nothing = |slice: u8, kind: u8| [slice << 3 | 6, kind];
+    let whole_slice = |slice: u8| [slice << 3 | 6, 3];
+    // a window that began 2, 30, 58 or 61 minutes ago
+    let late = |slice: u8, length: u8, ago: u8| [slice << 3 | 7, length | ago << 6];
+    let mut life = |name: &str, setup: u8, steps: &[[u8; 2]]| add(out, "airtime", name.into(), &[vec![setup], steps.concat()].concat());
+
+    // a thousandth of 59 minutes is 3.54 s, under the 3.6 s of the tightest slice
+    life("a-thousandth-on-air-is-never-above", setup(once, a_thousandth), &[window(tenth_percent, s_60, 0, 0); 70]);
+    life("always-on-air-is-above-after-one-window", setup(once, always), &[window(tenth_percent, s_10, 0, 0)]);
+    life("above-until-the-hour-has-passed", setup(once, always), &[window(tenth_percent, s_10, 0, 0), tick(2), tick(0), tick(0)]);
+    life("above-and-the-unit-starts-again", setup(once, always), &[window(tenth_percent, s_10, 0, 0), restart, window(tenth_percent, s_1, 0, 0)]);
+    life("two-spans-of-one-window-count-once", setup(once, always), &[window(one_percent, s_10, 1, 0), again(one_percent, s_10, 0), again(one_percent, s_30, 2), again(one_percent, s_1, 0)]);
+    life("a-window-that-began-inside-the-last", setup(once, always), &[window(one_percent, s_10, 0, 0), inside_the_last(one_percent, s_1), window(one_percent, s_1, 0, 0)]);
+    life("a-reading-from-the-boot-before", setup(once, always), &[restart, window(one_percent, s_1, 0, 0), from_the_boot_before(one_percent)]);
+    life(
+        "readings-that-count-for-nothing",
+        setup(once, always),
+        &[for_nothing(one_percent, 0), for_nothing(one_percent, 1), for_nothing(one_percent, 2), window(one_percent, too_long, 0, 0), window(one_percent, no_length, 0, 0), unmeasured(one_percent, s_1), whole_slice(one_percent)],
+    );
+    life("reported-late-and-counted-where-it-began", setup(once, a_tenth), &[window(one_percent, s_10, 0, 0), tick(1), late(one_percent, s_10, 0), late(one_percent, s_10, 1)]);
+    life("reported-later-than-the-hour-keeps", setup(once, a_tenth), &[window(one_percent, s_10, 0, 0), tick(3), late(one_percent, s_10, 3), late(one_percent, s_10, 2)]);
+    // nine times 360 s is 3 240 s: the 55th minute on air passes it
+    life("nine-times-the-limit-of-the-widest-slice", setup(nine_times, always), &[window(ten_percent, s_60, 0, 0); 58]);
+    life("half-on-air-in-stretches-cut-to-whole-per-cents", setup(twice, half), &[window(one_percent, s_10, 1, 1); 24]);
+    life("the-time-of-another-boot-changes-nothing", setup(once, always), &[window(tenth_percent, s_10, 0, 0), tick_of_another_boot, tick(0)]);
+    let three: Vec<[u8; 2]> = (0..20).flat_map(|_| [window(one_percent, s_60, 0, 0), window(tenth_percent, s_60, 2, 0), window(ten_percent, s_60, 0, 0)]).collect();
+    life("three-slices-a-tenth-of-the-time-on-air", setup(once, a_tenth), &three);
+    life("windows-twenty-minutes-apart", setup(once, always), &[window(one_percent, s_30, 0, 3); 6]);
+    // 1 999 µs with a share of 999 in a thousand is 1 997.001 µs: cut to 1 997, not raised to 1 998
+    life("windows-that-are-not-whole-milliseconds", setup(once, always), &[window(one_percent, 0, 2, 0); 3]);
+    // a second on air, and half an hour later 36 windows of 100 ms: 4.6 s, above the 3.6 s
+    // of the tightest slice. When the first second is an hour old the sum is the limit
+    // itself, which is no longer above it.
+    let to_the_limit = [vec![window(tenth_percent, s_1, 0, 0)], vec![tick(1); 3], vec![window(tenth_percent, 1, 0, 0); 36], vec![tick(1); 3]].concat();
+    life("back-to-exactly-the-limit", setup(once, always), &to_the_limit);
+    // reported at twice the limit: 4 s and half an hour later 4 s more are above 7.2 s; with
+    // the first 4 s an hour old the sum is 4 s, under twice the limit and still above the
+    // limit, and nothing is said
+    let between = [vec![window(tenth_percent, s_1, 0, 0); 4], vec![tick(1); 3], vec![window(tenth_percent, s_1, 0, 0); 4], vec![tick(1); 3]].concat();
+    life("between-the-limit-and-twice-the-limit", setup(twice, always), &between);
 }

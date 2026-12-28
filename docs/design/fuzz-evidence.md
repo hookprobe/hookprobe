@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to an eighteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a nineteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -335,6 +335,24 @@ sanitizer**:
 
 ```
 clock_life:  Done 1647898 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A nineteenth target, `airtime`, followed: one life of a receiver's slices through the tally of `os/rf/slice-airtime`,
+which adds up the time something was on air in a slice within one hour and promises that the sum is never too high.
+The check keeps what is truly on air (a repeating pattern the tally is never told) and hands the tally readings that
+are true measurements of their windows or state less: reported twice, late, overlapping, from another boot, with time
+passing unreported and across restarts. It holds each slice's sum under what was truly on air from where the sum
+begins to the end of the last window counted, holds that stretch within the hour, and holds the sum equal to a second
+count kept window by window. It found no defect. Of 45 faults put into the tally one at a time, 44 were stopped, each by a stated
+property, and one changes nothing (`os/rf/rf-fuzz/README.md` has the list and what the first run missed). Run by hand, 300 s from its eighteen seeds
+(lives made up here), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+#19	INITED cov: 175 ft: 469 corp: 18/646b exec/s: 0 rss: 26Mb
+#7506990	DONE   cov: 188 ft: 963 corp: 225/12932b lim: 4096 exec/s: 24940 rss: 28Mb
+Done 7506990 runs in 301 second(s)
 ```
 
 It has not run in CI.

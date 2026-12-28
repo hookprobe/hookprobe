@@ -152,6 +152,7 @@ dependencies = [
  "sensor-ingest",
  "sensor-unit",
  "sensor-update",
+ "slice-airtime",
  "spectrum-ingest",
  "steady-detector",
  "track-check",

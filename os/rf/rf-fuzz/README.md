@@ -1,13 +1,14 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and eight
+Checks for the code in this workspace that reads bytes an unknown sender chose, and nine
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
 several clocks, the arithmetic that says in what area an emitter lies, the rules for
 which image a sensor unit starts with the store their state is kept in, the check on
-two position reports of one sender, and the clock that evidence is timed by. Each check takes any byte string, runs the code on it, and panics when
+two position reports of one sender, the clock that evidence is timed by, and the tally of
+time on air in a slice within an hour. Each check takes any byte string, runs the code on it, and panics when
 something that must hold for every input does not. See the workspace
 [README](../README.md).
 
@@ -40,6 +41,7 @@ same way. This crate and
 | `update_store` | `sensor-update`: the life of one sensor unit. Images are offered, written, staged, kept, given up and damaged; the unit starts again and again; writes to its store of two copies are cut short at any byte; or the store is taken as the 48 bytes found | Nothing stops it. Nothing starts that the verifier refused, nothing below the floor, nothing older than an image that was kept; the floor the store shows never falls. An image on trial starts no more often than it was given starts; it is kept only after its handshake and its self-test, and the floor then rises to its counter; an offer is never taken into the kept slot, during a trial or below the floor; a trial that ends without a start says why. An image is started off trial only if it left the factory in its slot or was kept. The recovery image starts only when the kept image cannot run and the other cannot or was offered and never kept; what the store says of the other slot is what the unit knows of it. The store: a copy is whole only as the one form of its state; a whole write is what the store then holds, in the copy that did not hold the newest state, under the next number; after a write cut at any byte it holds the state before the write or the state being written; it takes no state it could not read back and none with a lower floor; this code's own writes never leave a contradiction or nothing to read. The same steps give the same life twice |
 | `track_pair` | `track-check`: two position reports of one sender, some off the globe, the longest time between them and the caller's limits, in both units a place is carried in | Nothing stops it. There is a distance for two places on the globe and for no others, the same either way round and in either unit; a place is no distance from itself. The distance is never above a way between the two on the low sphere (along a meridian and then the parallel nearer a pole, or over either pole) and never above half the way round. On one meridian and on the equator it is the chord of the angle between them, within rounding of a lower bound of it and not above an upper one; on one meridian a place a step further away is no nearer. The verdict: none without two places on the globe and a time that can have passed; the speed is the distance less both errors over the time, rounded down; an implausible track when that is over the limit and only then; more time or more room for error never makes it faster |
 | `clock_life` | `evidence-time`: one life of a sensor's clock in a world the check keeps and the clock is never told. Time passes on an oscillator that runs true, or as slow or as fast as the stated drift allows; readings come that are true to within what they state, that are not, that are not authenticated, that state no bound or name no source | Nothing stops it. While the drift is within what was stated and the last reading taken with a bound was true, the common time of every moment is inside its stamp's interval, timed exactly or early or late by what the caller says it may be, before the clock was set or after. A true reading and a clock whose bound holds are never found apart; a reading found apart is taken with a bound that holds what the clock said too. The bound only widens away from where the clock was set; nothing without a bound moves a clock that has one; a refused reading changes nothing. Order between two moments is said only where the bounds say it and is then the true order; two things that lasted overlapped for no less than is called certain and no more than is called possible. The time between two counts of one oscillator is their difference to within the drift over it. OP-04 is reported exactly when the clock is not synchronised or its bound is over the limit. The same steps give the same life twice |
+| `airtime` | `slice-airtime`: one life of a receiver's slices in a world the check keeps and the tally is never told. Something is truly on air a thousandth of the time, a tenth, half or always; windows of 2 ms to a minute are measured and reported with their true share or less, some twice, some late, some overlapping, some from another boot; time passes unreported; the unit starts again | Nothing stops it. A slice's sum is never more than was truly on air from where the sum begins to the end of the last window counted, and that stretch is never longer than the hour; the same of every report that a sum is above. The sum is what a second count gives, kept window by window and not in parts of the hour. What is said of a slice changes only when it should: above when the sum passes the factor times one device's limit, no longer when it is back at or under the limit or the unit started again, each once. A reading of a span in no slice, of a window of no length or longer than a part, with a share above the whole, from an older boot, of a window that began before the last one ended or older than the hour counts for nothing; the counts are of what happened. The same steps give the same life twice |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -54,8 +56,9 @@ free of personal data after `minimised()`.
   than a parser's check and gets a fiftieth of those numbers; `spectra`, which runs some
   thousand frames four times over, a two-hundredth; `correlate` a twentieth; `iq_samples`,
   which replays a recording six times, a fiftieth, and so does `emitter_area`, which
-  locates every burst and every group twice, three times over, and `clock_life`, which
-  stamps every kept moment twelve ways and compares every pair at each step;
+  locates every burst and every group twice, three times over, `clock_life`, which
+  stamps every kept moment twelve ways and compares every pair at each step, and
+  `airtime`, which counts three slices a second way after every step;
   `update_store`, which reads its store several times a step, a twentieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
@@ -67,7 +70,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-343 inputs, written by `examples/seeds.rs` and never stored in the repository:
+361 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -157,7 +160,17 @@ taken unnoticed, and found by the next true one; too large a step, and no step a
 the most and the least drift a configuration may state; five microseconds after the
 epoch and up to the last time there is; a reading that states almost no bound and one
 that states none; the limit passed, and a bound of exactly the limit). A test pins what became of each life's readings and
-the clock's state and bound at its end. And twenty-four pairs
+the clock's state and bound at its end. And eighteen lives of a receiver's slices for
+`airtime` (a thousandth of the time on air for 70 minutes, never above; always on air,
+above after one window; above until the hour has passed, and until the unit starts
+again; two spans of one window counted once; a window that began inside the last; a
+reading from the boot before; readings that count for nothing; windows reported late,
+within the hour and beyond it; nine times the limit of the widest slice; half on air in
+long stretches with shares cut to whole per cents; the time of another boot; three
+slices at once; windows twenty minutes apart; windows that are not whole milliseconds;
+a sum that comes back to exactly the limit; a sum between the limit and twice the limit
+when twice is what is reported). A test pins the windows counted, the
+readings dropped, the changes said and each slice's sum. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -538,6 +551,38 @@ clock_life:  Done 1647898 runs in 301 second(s)   cov 139 -> 142   0 crashes
 
 It has not run in CI.
 
+`airtime` followed the same day, with eighteen seeds, and found no defect in
+`slice-airtime`'s tally. Run by hand, 300 s, without the sanitizer, under a memory limit
+of 2048 MB:
+
+```
+#19	INITED cov: 175 ft: 469 corp: 18/646b exec/s: 0 rss: 26Mb
+#7506990	DONE   cov: 188 ft: 963 corp: 225/12932b lim: 4096 exec/s: 24940 rss: 28Mb
+Done 7506990 runs in 301 second(s)
+```
+
+It has not run in CI.
+
+### What the `airtime` check stops
+
+45 faults were put into `slice-airtime`'s tally one at a time (a span read from its centre
+and not its edge; a window of no length, or longer than a part, let in; a share above
+the whole let in; a reading from an older boot counted; a restart that keeps the old
+sum; a window counted twice, or counted though it began inside the last; the hour kept
+in 60 parts; parts not cleared as time passes; a share raised to a whole microsecond
+and not cut; above said at the limit and not past the factor; no longer said too early
+or too late; a count left out), with this crate's tests run after each. 44 were stopped,
+every one of them by a stated property and not only by the pinned figures. One changes
+nothing: a restart taken for any other boot and not only a later one, where the rule
+before it has already taken the earlier ones.
+
+The first run stopped 41, 40 of them by a property. Three got through: no window was
+a length whose share is not a whole microsecond, no life came back to exactly the
+limit, and none stood between the limit and the factor times it. One was stopped only
+by the pinned figures: the whole slice in kilohertz read as hertz. A window of 1 999 µs,
+two seeds and a statement of what a whole slice covers were added, and all 45 were run
+again for the figures above.
+
 ### What the `clock_life` check stops
 
 43 faults were put into `evidence-time`, one at a time: the drift taken over less, rounded
@@ -629,6 +674,13 @@ Limits:
   never goes above that, and on a meridian or the equator that it is the chord. It does
   not say the sphere is the earth, and it says nothing of which reports are paired or of
   what a limit should be.
+- `airtime` keeps three of the plan's slices and one repeating pattern that is truly on
+  air in all of them, so every true share comes from a formula. Its second count follows
+  the rules the crate states for which windows count, so it would agree with a rule that
+  is itself mistaken; the promise that the sum is never too high is checked against the
+  world and not against that count. It hands the tally only readings that are true or
+  state less: what a detector that over-reads does to the sum is outside it, as it is
+  outside the crate's promise. The `meter` module and the detector are not in it.
 - `clock_life` keeps one clock in one made-up world: an oscillator whose rate changes
   only between the steps of a life and never by more than was stated, readings from a
   table of eight bounds, moments from a table of eight advances. It holds the crate to
