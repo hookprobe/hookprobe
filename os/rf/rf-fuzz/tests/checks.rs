@@ -89,6 +89,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::restart_under(b);
             run.taken + run.taken_of_it + run.lives
         }
+        "station_peers" => {
+            let run = rf_fuzz::peers_under(b);
+            run.taken + run.enrolled + run.lives
+        }
         "two_nodes" => {
             let run = rf_fuzz::pair_under(b);
             run.taken[0] + run.taken[1] + run.proposals[0] + run.proposals[1]
@@ -252,6 +256,8 @@ fn iters_for(target: &str) -> u64 {
         "two_nodes" => iters() / 200,
         // up to 128 steps of two nodes, with a store read at every start
         "node_restarts" => iters() / 50,
+        // up to 128 steps of a node and three peers, with a store read at every start
+        "station_peers" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1927,7 +1933,7 @@ fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for()
         ("in-the-other-place", (1, 1, 0), (0, 0), (4, 0), (3, 3, 0), (3, 1), (3, 0, 1, 0, 0, 0), 0xd63938f82e75280c),
         ("an-answer-waits-for-the-store", (1, 1, 0), (0, 0), (4, 0), (2, 2, 0), (2, 0), (2, 0, 1, 0, 0, 0), 0x3ec987d4c95699b2),
         ("the-power-goes-with-a-record-in-no-place", (2, 1, 0), (0, 0), (6, 0), (3, 2, 1), (3, 0), (2, 0, 1, 0, 0, 0), 0xe4bd0c3f8ab7673d),
-        ("the-power-goes-after-the-record-and-before-the-place", (2, 1, 0), (0, 0), (4, 1), (2, 2, 0), (3, 0), (2, 0, 0, 0, 0, 0), 0x0c7ba46734a1fbd3),
+        ("the-power-goes-after-the-record-and-before-the-place", (2, 1, 0), (0, 0), (4, 1), (2, 2, 0), (2, 0), (2, 0, 0, 0, 0, 0), 0x0c7ba46734a1fbd3),
         ("a-write-cut-in-its-middle", (2, 1, 0), (0, 0), (6, 1), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 0), 0xba07a56821eca80e),
         ("a-write-cut-before-its-last-byte", (2, 1, 0), (0, 0), (4, 1), (2, 2, 0), (2, 0), (2, 0, 0, 0, 0, 0), 0x0c7ba46734a1fbd3),
         ("a-start-cut-in-its-first-write", (3, 3, 0), (0, 0), (4, 2), (1, 1, 0), (1, 0), (1, 0, 1, 0, 0, 0), 0x47a657189c831ec6),
@@ -1941,7 +1947,7 @@ fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for()
         ("the-other-copy-lost-to-ones", (2, 1, 0), (0, 0), (7, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 0), 0xae1b4203e5ec0e2e),
         ("the-newer-copy-lost-with-records-kept", (3, 2, 0), (0, 0), (8, 0), (5, 5, 0), (5, 0), (5, 0, 1, 0, 0, 0), 0x309e78dd77537eb6),
         ("a-bit-turned-and-a-write-cut-over-it", (5, 3, 0), (0, 0), (5, 2), (1, 1, 0), (1, 0), (1, 0, 0, 0, 0, 0), 0x85372ef61e0e5241),
-        ("both-copies-lost", (2, 2, 0), (0, 0), (7, 0), (4, 4, 0), (4, 2), (4, 0, 1, 0, 0, 0), 0xb617ca7cc4070f23),
+        ("both-copies-lost", (2, 2, 0), (0, 0), (8, 0), (4, 4, 0), (4, 2), (4, 0, 1, 0, 0, 0), 0x9c68d9e1345ddcec),
         ("both-lost-one-after-the-other", (3, 2, 0), (0, 0), (7, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 0), 0xc470edcc535bcf34),
         ("everything-twice-and-out-of-its-turn", (1, 1, 0), (0, 0), (6, 0), (4, 4, 0), (6, 0), (4, 0, 1, 0, 0, 0), 0x3bde2b681a72dc3d),
         ("the-link-is-down-through-three-lives", (4, 1, 0), (0, 0), (10, 1), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 0), 0x5edb55102437ff82),
@@ -1950,7 +1956,7 @@ fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for()
         ("the-other-starts-again-and-the-power-goes-before-its-first-record", (2, 1, 1), (0, 0), (10, 0), (5, 5, 0), (8, 0), (5, 0, 1, 0, 0, 0), 0xb2ce6cb0e57daac9),
         ("the-same-with-records-overwritten", (2, 1, 1), (0, 0), (10, 0), (6, 6, 0), (10, 0), (6, 0, 1, 0, 0, 0), 0xb87ec90feb784b0d),
         ("the-other-starts-again-while-the-power-is-off", (3, 1, 0), (0, 0), (7, 1), (4, 4, 0), (4, 0), (4, 0, 1, 0, 0, 0), 0x38ddcaa350ab1616),
-        ("both-start-again-with-records-on-their-way", (2, 1, 0), (0, 0), (6, 0), (2, 1, 1), (4, 0), (1, 0, 1, 0, 0, 0), 0xf6f5f7fc8330d466),
+        ("both-start-again-with-records-on-their-way", (2, 1, 0), (0, 0), (6, 0), (2, 1, 1), (2, 0), (1, 0, 1, 0, 0, 0), 0xf6f5f7fc8330d466),
         ("the-other-starts-again-and-the-place-of-its-new-life-is-not-kept", (2, 1, 0), (0, 0), (8, 1), (6, 6, 0), (6, 0), (6, 0, 1, 0, 0, 0), 0x8a971d262468a694),
         ("enrolled-anew-before-it-spoke", (1, 1, 0), (1, 0), (4, 0), (1, 1, 0), (1, 0), (1, 0, 1, 0, 0, 0), 0x27c6ecab9639d787),
         ("enrolled-anew-after-it-spoke", (1, 1, 0), (1, 1), (7, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 1), 0x2d8396050c8cb7ea),
@@ -1966,19 +1972,19 @@ fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for()
         ("a-record-cut-before-its-first-byte", (2, 1, 0), (0, 0), (6, 0), (3, 2, 1), (3, 0), (2, 0, 1, 0, 1, 0), 0xe4bd0c3f8ab7673d),
         ("handed-on-once-both-copies-stand-past-it", (1, 1, 0), (0, 0), (4, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 0), 0x84ec82a53676622d),
         ("handed-on-while-one-copy-stands-at-it", (1, 1, 0), (0, 0), (5, 0), (2, 2, 0), (2, 0), (2, 0, 1, 0, 0, 0), 0x7d7cf7fcf7fdad73),
-        ("handed-on-and-the-power-goes-before-its-place-is-erased", (2, 1, 0), (0, 0), (6, 0), (3, 3, 0), (3, 0), (3, 1, 1, 0, 0, 0), 0x851c8ce3d59eb86f),
-        ("the-same-with-a-copy-lost-then", (3, 1, 0), (0, 0), (6, 0), (3, 3, 0), (3, 0), (3, 1, 1, 0, 0, 0), 0x5642bd4628cdf20e),
+        ("handed-on-and-the-power-goes-before-its-place-is-erased", (2, 1, 0), (0, 0), (8, 0), (3, 3, 0), (3, 0), (3, 1, 2, 0, 0, 0), 0x41de320c062263e1),
+        ("the-same-with-a-copy-lost-then", (3, 1, 0), (0, 0), (8, 0), (3, 3, 0), (3, 0), (3, 1, 2, 0, 0, 0), 0x1304626e59519d80),
         ("no-place-is-left", (1, 1, 0), (0, 0), (8, 0), (11, 11, 0), (11, 0), (11, 0, 2, 3, 0, 0), 0x7106693e4c9d2919),
-        ("enrolled-anew-with-every-place-taken", (2, 1, 0), (1, 1), (10, 0), (10, 10, 0), (10, 0), (10, 0, 2, 1, 0, 1), 0x6b747c6acb00f4e1),
-        ("enrolled-anew-with-records-held-and-the-power-goes", (2, 1, 0), (1, 1), (9, 0), (5, 5, 0), (6, 0), (5, 0, 1, 0, 0, 1), 0x7f3f0b7f1c977bf3),
-        ("both-copies-lost-with-records-held", (2, 2, 0), (0, 0), (7, 0), (5, 5, 0), (5, 0), (5, 0, 1, 0, 0, 0), 0x5c1211e11c80b7da),
-        ("a-copy-lost-after-records-were-handed-on", (2, 1, 0), (0, 0), (6, 0), (5, 5, 0), (5, 0), (5, 0, 1, 0, 0, 0), 0x9a7646e6f512fa2a),
-        ("the-other-copy-lost-after-records-were-handed-on", (2, 1, 0), (0, 0), (6, 0), (5, 5, 0), (5, 0), (5, 0, 1, 0, 0, 0), 0x9a7646e6f512fa2a),
+        ("enrolled-anew-with-every-place-taken", (2, 1, 0), (1, 1), (11, 0), (10, 10, 0), (10, 0), (10, 0, 2, 1, 0, 1), 0x8cc7a9c0aca57d60),
+        ("enrolled-anew-with-records-held-and-the-power-goes", (2, 1, 0), (1, 1), (11, 0), (5, 5, 0), (5, 0), (5, 0, 1, 0, 0, 1), 0x01d82b2ebf495471),
+        ("both-copies-lost-with-records-held", (2, 2, 0), (0, 0), (8, 0), (5, 5, 0), (5, 0), (5, 0, 1, 0, 0, 0), 0xa150e5f5b1fb9415),
+        ("a-copy-lost-after-records-were-handed-on", (2, 1, 0), (0, 0), (8, 0), (5, 5, 0), (5, 0), (5, 0, 2, 0, 0, 0), 0xb58e1fb9a6e78ca4),
+        ("the-other-copy-lost-after-records-were-handed-on", (2, 1, 0), (0, 0), (8, 0), (5, 5, 0), (5, 0), (5, 0, 2, 0, 0, 0), 0xb58e1fb9a6e78ca4),
         ("a-record-in-its-place-and-the-power-goes-before-any-copy", (2, 1, 0), (0, 0), (4, 0), (1, 1, 0), (1, 0), (1, 0, 0, 0, 0, 0), 0x57b2f7c7179561c6),
         ("enrolled-anew-and-the-power-goes-before-the-mark", (2, 1, 0), (1, 1), (7, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 1), 0xba5d962b28f44209),
         ("enrolled-anew-and-the-power-goes-after-the-mark", (2, 1, 0), (1, 1), (7, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 0, 1), 0xba5d962b28f44209),
         ("a-mark-cut-in-its-place", (2, 1, 0), (1, 1), (7, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 1, 1), 0xba5d962b28f44209),
-        ("a-mark-that-is-owed-no-longer", (2, 1, 0), (1, 1), (10, 0), (3, 3, 0), (3, 0), (3, 0, 2, 0, 0, 0), 0x2df8928ed030f73e),
+        ("a-mark-that-is-owed-no-longer", (2, 1, 0), (1, 1), (11, 0), (3, 3, 0), (3, 0), (3, 0, 2, 0, 0, 0), 0x97e9d4a0de96ff3f),
         ("let-go-of-before-a-life-knows-both-copies", (2, 1, 0), (1, 1), (9, 0), (2, 2, 0), (2, 0), (2, 0, 1, 0, 0, 1), 0x7e4b3d816192cd8f),
         ("a-record-does-not-read-back", (1, 1, 0), (0, 0), (4, 0), (1, 1, 0), (1, 0), (1, 0, 1, 0, 1, 0), 0xd8c8d6e38324bf46),
         ("a-mark-does-not-read-back", (1, 1, 0), (1, 1), (7, 0), (3, 3, 0), (3, 0), (3, 0, 1, 0, 1, 1), 0x2d8396050c8cb7ea),
@@ -2036,7 +2042,7 @@ fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for()
     assert_eq!((life("both-copies-lost-with-records-held").1 .1, life("both-copies-lost-with-records-held").6 .0), (2, 5));
     for lost in ["a-copy-lost-after-records-were-handed-on", "the-other-copy-lost-after-records-were-handed-on"] {
         // none had to stay, none was taken again and none came back
-        assert_eq!((life(lost).4 .0, life(lost).4 .1, life(lost).6 .1, life(lost).6 .2), (5, 5, 0, 1), "{lost}");
+        assert_eq!((life(lost).4 .0, life(lost).4 .1, life(lost).6 .1), (5, 5, 0), "{lost}");
     }
     // one thing at a time, and the power gone between any two: nothing is lost that was in a place
     assert_eq!(life("a-record-in-its-place-and-the-power-goes-before-any-copy").4, (1, 1, 0));
@@ -2060,4 +2066,115 @@ fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for()
     assert_eq!((lower.6 .5, lower.6 .1, lower.4), (1, 1, (3, 3, 0)));
     let waits = life("enrolled-anew-with-a-record-in-no-place");
     assert_eq!((waits.2, waits.6 .5, waits.4), ((1, 1), 1, (3, 3, 0)));
+}
+
+#[test]
+fn the_seeds_for_a_node_with_three_peers_hold_the_lives_they_are_named_for() {
+    // (name; lives, and those begun knowing nothing; peers enrolled, withdrawn, either done
+    // again after a start, and marks written; records taken, kept, and lost before they were
+    // kept; records told to wait, and left out for want of a place; records handed on, handed
+    // on a second time, and times the oldest had to stay; places cut or not read back, and
+    // answers that left; everything folded together)
+    type Peers = (&'static str, (u32, u32), (u32, u32, u32, u32), (u32, u32, u32), (u32, u32), (u32, u32, u32), (u32, u32), u64);
+    let lives: [Peers; 44] = [
+        ("nothing-at-all", (1, 1), (0, 0, 0, 0), (0, 0, 0), (0, 0), (0, 0, 0), (0, 0), 0x89cd31291d2aefa4),
+        ("three-peers-take-turns", (1, 1), (3, 0, 0, 0), (5, 5, 0), (5, 0), (5, 0, 1), (0, 5), 0x2ec3f5062462ac3a),
+        ("one-peer-of-three", (1, 1), (1, 0, 0, 0), (2, 2, 0), (2, 0), (2, 0, 1), (0, 2), 0x6565b8a71efa9a80),
+        ("enrolled-after-the-start", (1, 1), (1, 0, 0, 0), (2, 2, 0), (2, 0), (2, 0, 1), (0, 2), 0x5f8cba64d4bda484),
+        ("a-record-while-one-copy-names-the-peer", (1, 1), (2, 0, 0, 0), (1, 1, 0), (1, 0), (1, 0, 1), (0, 1), 0x39b188a65264c26e),
+        ("enrolled-twice-with-nothing-held", (1, 1), (3, 0, 0, 0), (1, 1, 0), (0, 0), (1, 0, 1), (0, 1), 0x92955090fbcef599),
+        ("a-place-changes-hands-with-records-held", (1, 1), (4, 0, 0, 1), (5, 5, 0), (5, 0), (5, 0, 1), (0, 4), 0x2532a0ceff344026),
+        ("a-peer-withdrawn-with-records-held", (1, 1), (3, 1, 0, 1), (4, 4, 0), (4, 0), (4, 0, 1), (0, 3), 0xfe42957b3a59417f),
+        ("withdrawn-and-enrolled-again", (1, 1), (4, 1, 0, 1), (4, 4, 0), (4, 0), (4, 0, 1), (0, 2), 0x61c4de153296c7ae),
+        ("two-places-change-hands-and-records-between", (1, 1), (5, 0, 0, 2), (5, 5, 0), (5, 1), (5, 0, 1), (0, 3), 0x6fb31a0352c694a3),
+        ("the-power-goes-before-an-enrolment-is-kept", (2, 1), (2, 0, 1, 0), (1, 1, 0), (1, 0), (1, 0, 1), (0, 1), 0x1ab6c19d4775784d),
+        ("the-power-goes-with-an-enrolment-in-one-copy", (2, 1), (2, 0, 0, 0), (1, 1, 0), (1, 0), (1, 0, 1), (0, 1), 0x1ab6c19d4775784d),
+        ("an-enrolment-in-one-copy-and-that-copy-lost", (2, 1), (2, 0, 1, 0), (1, 1, 0), (1, 0), (1, 0, 1), (0, 1), 0x1ab6c19d4775784d),
+        ("the-same-with-the-other-copy-lost", (2, 1), (2, 0, 0, 0), (1, 1, 0), (1, 0), (1, 0, 1), (0, 1), 0x1ab6c19d4775784d),
+        ("a-withdrawal-the-power-took", (2, 1), (3, 1, 1, 1), (1, 1, 0), (1, 0), (1, 0, 0), (0, 0), 0x2872ff11d4d39f93),
+        ("a-copy-cut-after-a-place-changed-hands", (2, 1), (3, 0, 1, 0), (1, 1, 0), (1, 0), (1, 0, 1), (0, 1), 0xee25eaad8de717c0),
+        ("a-mark-cut-in-its-place", (2, 1), (4, 0, 1, 1), (3, 3, 0), (3, 0), (3, 0, 1), (1, 2), 0xb82485bb48a1b6e2),
+        ("a-mark-cut-before-its-last-byte", (2, 1), (4, 0, 1, 1), (3, 3, 0), (3, 0), (3, 0, 1), (1, 2), 0xb82485bb48a1b6e2),
+        ("the-power-goes-after-the-mark-and-before-the-copy", (2, 1), (4, 0, 1, 1), (4, 4, 0), (4, 0), (4, 0, 1), (0, 4), 0xfbe7227ff2d2aa04),
+        ("a-mark-does-not-read-back", (1, 1), (4, 0, 0, 1), (2, 2, 0), (2, 0), (2, 0, 1), (1, 1), 0x222e6d40b9a7faef),
+        ("a-record-does-not-read-back", (1, 1), (3, 0, 0, 0), (2, 2, 0), (2, 0), (2, 0, 1), (1, 2), 0x9531a8ae09d8daa4),
+        ("a-record-cut-in-its-place", (2, 1), (3, 0, 0, 0), (4, 3, 1), (4, 0), (3, 0, 1), (1, 3), 0x54e771c9f4d6a552),
+        ("the-power-goes-with-a-record-in-no-place", (2, 1), (3, 0, 0, 0), (3, 2, 1), (3, 0), (2, 0, 1), (0, 3), 0x14d26d1881ea0baf),
+        ("more-records-than-places", (1, 1), (3, 0, 0, 0), (7, 7, 0), (7, 2), (7, 0, 2), (0, 7), 0x9ed4b12d029c8e51),
+        ("a-place-changes-hands-with-every-place-taken", (1, 1), (4, 0, 0, 1), (7, 7, 0), (8, 1), (7, 0, 2), (0, 5), 0x1a6ff6d710ef7247),
+        ("handed-on-across-three-peers", (1, 1), (3, 0, 0, 0), (4, 4, 0), (5, 0), (4, 0, 2), (0, 4), 0x369063a41c6f53d8),
+        ("handed-on-and-the-power-goes", (2, 1), (3, 0, 0, 0), (2, 2, 0), (2, 0), (2, 1, 1), (0, 2), 0x464b02520d776bf1),
+        ("an-erasure-cut-by-the-power", (2, 1), (3, 0, 0, 0), (2, 2, 0), (2, 0), (2, 0, 1), (0, 2), 0x464b02520d776bf1),
+        ("an-erasure-leaves-a-bit", (1, 1), (3, 0, 0, 0), (2, 2, 0), (2, 0), (2, 0, 1), (0, 2), 0xca4c8dbc749bbb04),
+        ("the-oldest-has-to-stay", (1, 1), (3, 0, 0, 0), (2, 2, 0), (2, 0), (2, 0, 2), (0, 2), 0x7e71f9ab2f43cf00),
+        ("a-mark-is-the-oldest-entry", (1, 1), (4, 0, 0, 1), (2, 2, 0), (2, 0), (2, 0, 1), (0, 1), 0x49cac0ab3fb3b604),
+        ("handed-on-while-a-place-changes-hands", (1, 1), (4, 0, 0, 1), (3, 3, 0), (3, 0), (3, 0, 1), (0, 1), 0xabc8f51212fad0e4),
+        ("both-copies-lost-with-records-of-three", (2, 2), (6, 0, 0, 0), (5, 5, 0), (5, 0), (5, 0, 1), (0, 2), 0x25512d4b605830e1),
+        ("both-copies-lost-and-one-peer-withdrawn", (2, 2), (5, 1, 0, 1), (3, 3, 0), (3, 0), (3, 0, 1), (0, 1), 0x35bbf4cc2bf345bf),
+        ("a-copy-lost-and-nothing-else", (2, 1), (3, 0, 0, 0), (4, 4, 0), (4, 0), (4, 0, 1), (0, 6), 0x271bcf3e923722f0),
+        ("a-peer-starts-again", (1, 1), (3, 0, 0, 0), (5, 5, 0), (4, 0), (5, 0, 1), (0, 3), 0x3483e87ed41c3256),
+        ("a-peer-starts-again-while-the-power-is-off", (2, 1), (3, 0, 0, 0), (4, 4, 0), (4, 0), (4, 0, 1), (0, 2), 0xea92ea2c4a3481ff),
+        ("records-out-of-their-turn-of-two-peers", (1, 1), (3, 0, 0, 0), (4, 4, 0), (4, 0), (4, 0, 1), (0, 6), 0xc5efef541a39b3df),
+        ("a-peer-lets-go-of-records-before-they-come", (1, 1), (3, 0, 0, 0), (2, 2, 0), (2, 0), (2, 0, 1), (0, 2), 0xb9381001ef9219e9),
+        ("the-node-answers-three-peers", (1, 1), (3, 0, 0, 0), (3, 3, 0), (3, 0), (3, 0, 1), (0, 6), 0x0b70af7afc9797fb),
+        ("an-answer-waits-though-another-peer-is-further-on", (1, 1), (3, 0, 0, 0), (4, 4, 0), (3, 0), (4, 0, 1), (0, 6), 0x341a2576dc50f5b4),
+        ("withdrawn-with-its-answer-waiting", (1, 1), (3, 1, 0, 1), (1, 1, 0), (1, 0), (1, 0, 0), (0, 0), 0xcb82a9f6b405c130),
+        ("three-lives-and-a-change-of-hands-in-each", (4, 1), (5, 1, 1, 2), (4, 4, 0), (4, 0), (4, 0, 1), (0, 2), 0x405070caa306a668),
+        ("every-place-spent-and-erased-again", (3, 1), (3, 0, 0, 0), (8, 6, 2), (7, 0), (6, 0, 1), (3, 7), 0x8be5b5154d915191),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "station_peers").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, want) in seeds.iter().zip(lives) {
+        let r = rf_fuzz::peers_under(&seed.bytes);
+        let got = ((r.lives, r.fresh), (r.enrolled, r.withdrawn, r.redone, r.marked), (r.taken, r.kept, r.dropped), (r.waited, r.no_room), (r.handed, r.again, r.stayed), (r.spent, r.answers), r.digest);
+        assert_eq!(got, (want.1, want.2, want.3, want.4, want.5, want.6, want.7), "{}", seed.name);
+        assert_eq!(seed.name, want.0);
+        // every record kept was handed on, and none taken was lost but with the power
+        assert_eq!((r.kept, r.taken), (r.handed, r.kept + r.dropped), "{}", seed.name);
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no life named {name}"));
+    // records of three peers go into the same places, and all are taken
+    assert_eq!((life("three-peers-take-turns").2 .0, life("three-peers-take-turns").3), (3, (5, 5, 0)));
+    // of a peer that is not enrolled nothing is taken
+    assert_eq!((life("one-peer-of-three").2 .0, life("one-peer-of-three").3 .0), (1, 2));
+    // a record handed in with the peer in one copy only is told to wait
+    assert_eq!((life("a-record-while-one-copy-names-the-peer").3 .0, life("a-record-while-one-copy-names-the-peer").4 .0), (1, 1));
+    // an enrolment that changes nothing the store holds lets a record straight in
+    assert_eq!((life("enrolled-twice-with-nothing-held").2 .0, life("enrolled-twice-with-nothing-held").4 .0), (3, 0));
+    // a place that changes hands with records held is marked: once for each change
+    for (name, marks) in [("a-place-changes-hands-with-records-held", 1), ("a-peer-withdrawn-with-records-held", 1), ("withdrawn-and-enrolled-again", 1), ("two-places-change-hands-and-records-between", 2), ("a-mark-is-the-oldest-entry", 1)] {
+        assert_eq!((life(name).2 .3, life(name).3 .2), (marks, 0), "{name}");
+    }
+    // a change of hands the power took is done again; one that reached the newer copy is not
+    for (name, again) in [("the-power-goes-before-an-enrolment-is-kept", 1), ("the-power-goes-with-an-enrolment-in-one-copy", 0), ("an-enrolment-in-one-copy-and-that-copy-lost", 1), ("the-same-with-the-other-copy-lost", 0), ("a-withdrawal-the-power-took", 1), ("a-copy-cut-after-a-place-changed-hands", 1)] {
+        assert_eq!((life(name).1, life(name).2 .2), ((2, 1), again), "{name}");
+    }
+    // a mark that was cut, or did not read back, costs a place and is written again
+    for name in ["a-mark-cut-in-its-place", "a-mark-cut-before-its-last-byte", "a-mark-does-not-read-back"] {
+        assert_eq!((life(name).2 .3, life(name).6 .0), (1, 1), "{name}");
+    }
+    // a record lost with the power before its place comes again
+    assert_eq!(life("a-record-cut-in-its-place").3, (4, 3, 1));
+    assert_eq!(life("the-power-goes-with-a-record-in-no-place").3, (3, 2, 1));
+    // seven records for six places: two find none, and all are taken in the end
+    assert_eq!((life("more-records-than-places").3, life("more-records-than-places").4 .1), ((7, 7, 0), 2));
+    // a change of hands waits for a place, and gets its mark
+    assert_eq!((life("a-place-changes-hands-with-every-place-taken").2 .3, life("a-place-changes-hands-with-every-place-taken").3 .1), (1, 7));
+    // handed on twice only where the power went before the place was erased
+    assert_eq!(life("handed-on-and-the-power-goes").5, (2, 1, 1));
+    assert_eq!(lives.iter().filter(|l| l.5 .1 > 0).count(), 1);
+    assert_eq!((life("an-erasure-cut-by-the-power").5 .1, life("an-erasure-leaves-a-bit").5 .1), (0, 0));
+    // the oldest stays until both copies stand past it
+    assert_eq!(life("the-oldest-has-to-stay").5, (2, 0, 2));
+    // with both copies lost it begins knowing nothing, and every peer is enrolled anew
+    assert_eq!((life("both-copies-lost-with-records-of-three").1, life("both-copies-lost-with-records-of-three").2 .0), ((2, 2), 6));
+    assert_eq!((life("both-copies-lost-and-one-peer-withdrawn").1, life("both-copies-lost-and-one-peer-withdrawn").2 .0), ((2, 2), 5));
+    // a lost copy costs nothing
+    assert_eq!((life("a-copy-lost-and-nothing-else").2 .2, life("a-copy-lost-and-nothing-else").3), (0, (4, 4, 0)));
+    // an answer that waits for a peer that is withdrawn never leaves; one that waits for the
+    // store leaves once the store holds that peer's place, wherever it stands with another
+    assert_eq!((life("withdrawn-with-its-answer-waiting").3 .0, life("withdrawn-with-its-answer-waiting").6 .1), (1, 0));
+    assert_eq!((life("an-answer-waits-though-another-peer-is-further-on").3 .0, life("an-answer-waits-though-another-peer-is-further-on").6 .1), (4, 6));
+    assert_eq!(life("three-lives-and-a-change-of-hands-in-each").1 .0, 4);
+    assert_eq!((life("every-place-spent-and-erased-again").6 .0, life("every-place-spent-and-erased-again").3 .2), (3, 2));
 }

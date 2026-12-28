@@ -191,6 +191,12 @@ what was read back.
 - **A place changes hands the same way.** `enroll` and `withdraw` wait while a record or
   a mark is to be written, and while a mark is owed and no place is free for it. An
   enrolment that is refused leaves no mark to write.
+- **Who the peers are is in both copies before a record is taken.** After a start, and
+  after a place changed hands, a record gets `Busy` until both copies of the store hold
+  the same. A peer that is in one copy only, with that copy lost, would leave records in
+  the places for a peer the node no longer knows, and they would be taken again. Several
+  places may change hands before the store is written. An enrolment that changes nothing
+  the store holds asks for no write.
 - **A start reads both and says what is held** (`Begin::read`, `Begin::resume`). A node
   that knows nothing does not begin until what its places held is handed on and let go of
   (`Begin::left`, `Begin::forget`).
@@ -258,15 +264,16 @@ caller that uses the parts.
   more than stated, gives a wrong proposal, and nothing here can tell. A window's length is taken as stated. Its
   thresholds have no default, because nothing has been measured. An emitter that pauses
   for more than about half the time is never proposed, however often both nodes hear it.
-- `station` has run against arrays only, with one peer. It takes one record, writes its
+- `station` has run against arrays only, with up to three peers. It takes one record, writes its
   place, and takes the next: how many records a second that allows on a flash part has not
-  been measured. `withdraw`, and an enrolment refused because no epoch is left, are held
+  been measured. After a start or a change of hands a record waits for up to two writes of
+  the store. An enrolment refused because no epoch is left is held
   by the crate's own tests only. One line cannot be reached and is held by nothing: what
   `todo` does when a mark is owed and no place is free for it, which `enroll` and
   `withdraw` do not let happen.
-- `held` has kept records in arrays only, for one peer. That a spent place is not written,
-  that an erasure of another place than the one named counts for nothing, and that one
-  peer's mark leaves another's records alone are held by the crate's own tests only. The last records a node took stay in their places until its store is
+- `held` has kept records in arrays only. That a spent place is not written, and
+  that an erasure of another place than the one named counts for nothing, are held by the
+  crate's own tests only. The last records a node took stay in their places until its store is
   written once more. If a peer is enrolled anew under a lower epoch than it had, and the
   newer copy of the store is then lost, a record already let go of can be taken again
   once the caller has enrolled the peer again.
@@ -283,8 +290,10 @@ caller that uses the parts.
   flash part behaves when its power goes has not been measured, and a write cut short over
   a damaged copy has only the checksum against it. The checksum is against accidents: who
   can write the store can set an epoch back. Every position kept is a write, and wear is
-  not counted. There is room for eight peers, and the layout is a proposal.
-- `life` has run one life after another against a made-up store and one peer. `withdraw`,
+  not counted. There is room for eight peers, and the layout is a proposal. That an
+  answer the store covers waits while another epoch is in one copy only is held by the
+  crate's own tests: through `station` no record is taken at such a moment.
+- `life` has run one life after another against a made-up store and up to three peers.
   `due_us` and a node with more places than a copy has room for are held by the crate's
   own tests only. While another epoch is being written for one new peer, nothing leaves
   for any peer.

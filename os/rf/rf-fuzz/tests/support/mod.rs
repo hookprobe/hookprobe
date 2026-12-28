@@ -178,6 +178,7 @@ pub fn seeds() -> Vec<Seed> {
     link_seeds(&mut out);
     pair_seeds(&mut out);
     restart_seeds(&mut out);
+    peers_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2180,4 +2181,80 @@ fn restart_seeds(out: &mut Vec<Seed>) {
     // a record handed in, and a peer enrolled anew, while the record before is in no place
     life("enrolled-anew-with-a-record-in-no-place", normal, &[vec![whole], arrive(2), vec![enrolled_anew], arrive(1), vec![whole]]);
     life("nothing-at-all", normal, &[]);
+}
+
+fn peers_seeds(out: &mut Vec<Seed>) {
+    // a node with three peers in the form `rf_fuzz::peers_under` reads: which peers are enrolled
+    // at the start, then steps of two bytes whose second names a peer and a choice
+    let of = |peer: u8, choice: u8| peer + 3 * choice;
+    let measures = |peer: u8| [0u8, peer];
+    // the record so many after the oldest it holds
+    let sends = |peer: u8, which: u8| [1u8, of(peer, which)];
+    let lets_go = |peer: u8| [2u8, peer];
+    let starts_again = |peer: u8| [3u8, peer];
+    let (one_thing, misses, keeps, hands_on) = ([4u8, 0], [5u8, 0], [6u8, 0], [7u8, 0]);
+    let enrolled = |peer: u8| [8u8, of(peer, 0)];
+    let withdrawn = |peer: u8| [9u8, peer];
+    let power_goes = [10u8, 0];
+    // the power goes after so many 256ths of the write
+    let cut = |after: u8| [11u8, after];
+    let copy_lost = |copy: u8, ones: bool| [12u8, copy | (ones as u8) << 1];
+    let both_lost = [12u8, 0b1100];
+    let node_sends = [13u8, 0];
+    let (all, none) = (0b111u8, 0u8);
+    let mut life = |name: &str, at_start: u8, steps: &[Vec<[u8; 2]>]| add(out, "station_peers", name.into(), &[&[at_start][..], steps.concat().as_flattened()].concat());
+    // a peer measures so many records and sends them, and they arrive
+    let arrive = |peer: u8, n: u8| [vec![measures(peer); n as usize], (0..n).map(|k| sends(peer, k)).collect()].concat();
+    // everything due is written: each place, and both copies
+    let all_kept = vec![keeps, keeps, keeps];
+
+    life("nothing-at-all", none, &[]);
+    life("three-peers-take-turns", all, &[vec![measures(0), measures(1), measures(2), sends(0, 0), sends(1, 0), sends(2, 0), measures(2), measures(0), sends(2, 1), sends(0, 1)], all_kept.clone()]);
+    life("one-peer-of-three", 0b010, &[arrive(0, 2), arrive(1, 2), arrive(2, 2), all_kept.clone()]);
+    life("enrolled-after-the-start", none, &[vec![enrolled(2)], arrive(2, 2), all_kept.clone()]);
+    // handed in at once, with the peer in no copy of the store yet
+    life("a-record-while-one-copy-names-the-peer", 0b001, &[all_kept.clone(), vec![enrolled(1), one_thing], arrive(1, 1), all_kept.clone()]);
+    life("enrolled-twice-with-nothing-held", 0b001, &[all_kept.clone(), vec![enrolled(0)], all_kept.clone(), vec![enrolled(0)], arrive(0, 1)]);
+    life("a-place-changes-hands-with-records-held", all, &[arrive(0, 2), arrive(1, 1), all_kept.clone(), vec![enrolled(0)], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("a-peer-withdrawn-with-records-held", all, &[arrive(1, 2), arrive(2, 1), all_kept.clone(), vec![withdrawn(1)], arrive(1, 1), arrive(2, 1), all_kept.clone()]);
+    life("withdrawn-and-enrolled-again", all, &[arrive(1, 2), all_kept.clone(), vec![withdrawn(1)], all_kept.clone(), vec![enrolled(1)], arrive(1, 2), all_kept.clone()]);
+    life("two-places-change-hands-and-records-between", all, &[arrive(0, 1), arrive(2, 1), all_kept.clone(), vec![enrolled(0)], arrive(1, 1), vec![enrolled(2)], arrive(0, 1), arrive(2, 1), all_kept.clone()]);
+    life("the-power-goes-before-an-enrolment-is-kept", 0b001, &[all_kept.clone(), vec![enrolled(1), power_goes], arrive(1, 1), all_kept.clone()]);
+    life("the-power-goes-with-an-enrolment-in-one-copy", 0b001, &[all_kept.clone(), vec![enrolled(1), keeps, power_goes], arrive(1, 1), all_kept.clone()]);
+    life("an-enrolment-in-one-copy-and-that-copy-lost", 0b001, &[all_kept.clone(), vec![enrolled(1), keeps, copy_lost(0, false)], arrive(1, 1), all_kept.clone()]);
+    life("the-same-with-the-other-copy-lost", 0b001, &[all_kept.clone(), vec![enrolled(1), keeps, copy_lost(1, true)], arrive(1, 1), all_kept.clone()]);
+    life("a-withdrawal-the-power-took", all, &[arrive(2, 1), all_kept.clone(), vec![withdrawn(2), power_goes], arrive(2, 1), all_kept.clone()]);
+    life("a-copy-cut-after-a-place-changed-hands", 0b011, &[all_kept.clone(), vec![enrolled(2), cut(128)], arrive(2, 1), all_kept.clone()]);
+    life("a-mark-cut-in-its-place", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![enrolled(0), cut(128)], arrive(0, 1), all_kept.clone()]);
+    life("a-mark-cut-before-its-last-byte", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![enrolled(0), cut(255)], arrive(0, 1), all_kept.clone()]);
+    life("the-power-goes-after-the-mark-and-before-the-copy", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![enrolled(0), one_thing, power_goes], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("a-mark-does-not-read-back", all, &[arrive(0, 1), all_kept.clone(), vec![enrolled(0), misses, misses], arrive(0, 1), all_kept.clone()]);
+    life("a-record-does-not-read-back", all, &[arrive(1, 1), vec![misses, misses], arrive(2, 1), all_kept.clone()]);
+    life("a-record-cut-in-its-place", all, &[arrive(1, 1), vec![cut(100)], arrive(1, 1), arrive(2, 1), all_kept.clone()]);
+    life("the-power-goes-with-a-record-in-no-place", all, &[arrive(0, 1), arrive(2, 1), vec![power_goes, sends(0, 0), sends(2, 0)], all_kept.clone()]);
+    // seven records for six places
+    life("more-records-than-places", all, &[arrive(0, 3), arrive(1, 2), arrive(2, 2), all_kept.clone(), vec![sends(2, 1)]]);
+    life("a-place-changes-hands-with-every-place-taken", all, &[arrive(0, 2), arrive(1, 2), arrive(2, 2), all_kept.clone(), vec![enrolled(1)], arrive(1, 1), all_kept.clone()]);
+    life("handed-on-across-three-peers", all, &[arrive(0, 1), arrive(1, 1), arrive(2, 1), arrive(0, 1), all_kept.clone(), vec![hands_on, one_thing, hands_on, one_thing, hands_on, one_thing, hands_on, one_thing]]);
+    // the first asks for the other copy; with both written the oldest is let go of, and the
+    // power goes before its place is erased
+    life("handed-on-and-the-power-goes", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![hands_on, keeps, hands_on, power_goes, keeps, keeps, hands_on, one_thing, hands_on, one_thing]]);
+    life("an-erasure-cut-by-the-power", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![hands_on, keeps, hands_on, cut(100), keeps, keeps, hands_on, one_thing]]);
+    life("an-erasure-leaves-a-bit", all, &[arrive(2, 1), arrive(1, 1), all_kept.clone(), vec![hands_on, keeps, hands_on, misses, misses, one_thing, hands_on, one_thing]]);
+    life("the-oldest-has-to-stay", all, &[arrive(1, 2), vec![one_thing, hands_on, keeps, hands_on, keeps, hands_on]]);
+    life("a-mark-is-the-oldest-entry", all, &[arrive(0, 1), all_kept.clone(), vec![enrolled(0)], arrive(1, 1), all_kept.clone(), vec![hands_on, one_thing, hands_on, one_thing, hands_on, one_thing]]);
+    life("handed-on-while-a-place-changes-hands", all, &[arrive(0, 2), arrive(1, 1), all_kept.clone(), vec![enrolled(0), hands_on, one_thing, one_thing, hands_on, one_thing, hands_on], all_kept.clone()]);
+    life("both-copies-lost-with-records-of-three", all, &[arrive(0, 1), arrive(1, 1), arrive(2, 1), all_kept.clone(), vec![both_lost], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("both-copies-lost-and-one-peer-withdrawn", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![withdrawn(1)], all_kept.clone(), vec![both_lost], arrive(0, 1), arrive(1, 1)]);
+    life("a-copy-lost-and-nothing-else", all, &[arrive(0, 1), arrive(1, 1), all_kept.clone(), vec![copy_lost(0, true)], arrive(0, 1), arrive(1, 1), all_kept.clone()]);
+    life("a-peer-starts-again", all, &[arrive(1, 2), all_kept.clone(), vec![starts_again(1)], arrive(1, 2), arrive(2, 1), all_kept.clone()]);
+    life("a-peer-starts-again-while-the-power-is-off", all, &[arrive(1, 2), all_kept.clone(), vec![power_goes, starts_again(1)], arrive(1, 1), arrive(0, 1), all_kept.clone()]);
+    life("records-out-of-their-turn-of-two-peers", all, &[vec![measures(0), measures(0), measures(1), measures(1), sends(0, 1), sends(1, 1), sends(0, 0), sends(1, 0), sends(0, 1), sends(0, 0), sends(1, 1)], all_kept.clone()]);
+    life("a-peer-lets-go-of-records-before-they-come", all, &[vec![measures(2), measures(2), measures(2), lets_go(2), lets_go(2), sends(2, 0)], arrive(0, 1), all_kept.clone()]);
+    life("the-node-answers-three-peers", all, &[arrive(0, 1), arrive(1, 1), arrive(2, 1), all_kept.clone(), vec![node_sends, node_sends, node_sends, node_sends]]);
+    // the store stands further on with one peer than the answer to another speaks of
+    life("an-answer-waits-though-another-peer-is-further-on", all, &[arrive(0, 3), all_kept.clone(), arrive(1, 1), vec![one_thing, node_sends, one_thing, node_sends], all_kept.clone(), vec![node_sends]]);
+    life("withdrawn-with-its-answer-waiting", all, &[arrive(2, 1), vec![one_thing, withdrawn(2)], all_kept.clone(), vec![node_sends]]);
+    life("three-lives-and-a-change-of-hands-in-each", all, &[arrive(0, 1), all_kept.clone(), vec![enrolled(0), power_goes], arrive(1, 1), vec![withdrawn(1), keeps, power_goes, enrolled(2), one_thing, power_goes], arrive(0, 1), arrive(2, 1), all_kept.clone()]);
+    life("every-place-spent-and-erased-again", all, &[arrive(0, 1), vec![misses, misses], arrive(1, 1), vec![misses, cut(60)], arrive(2, 1), vec![cut(200)], arrive(0, 1), arrive(1, 1), arrive(2, 1), all_kept.clone()]);
 }

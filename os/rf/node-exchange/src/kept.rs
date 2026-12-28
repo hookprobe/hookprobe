@@ -549,6 +549,37 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_the_store_covers_waits_for_an_epoch_that_is_in_one_copy() {
+        let limits = Limits { rate_per_s: 1_000, burst: 1_000, max_uncertainty_us: 0 };
+        let floor = Summary { receiver: 0, start_us: 0, uncertainty_us: 0, source: TimeSource::None, steady_us: 0, steady_within_us: 0, window_us: 1, centre_khz: 1, width_khz: 1, value_cdb: 0, uncertainty_cdb: 0, unit: Unit::CentiDbm, detail: Detail::Floor { covered_pm: 1 } };
+        let frame = record(&Head { origin: PEER, epoch: 4, number: 0, oldest: 0 }, &floor);
+        let mut store = [[0u8; COPY_LEN]; 2];
+        let mut k = begun(&mut store);
+        k.enrolled(0, PEER);
+        let mut peers = Peers::<1>::new(limits).unwrap();
+        peers.enroll(0, PEER, None, 0);
+        let ack = Frame::of_ack(&Ack { origin: PEER, epoch: 4, next: 1 });
+        let taken = peers.on_record(0, &frame, 0, None);
+        assert_eq!(k.after(0, peers.position(0), taken.ack.map(|a| Frame::of_ack(&a))), None);
+        let w = k.write().unwrap().unwrap();
+        assert!(k.written(&w));
+        assert_eq!(k.release(), Some((0, ack)));
+
+        // Another epoch within this life. The store holds that place, and still a repeat is
+        // not answered: nothing leaves until the epoch is whole in both copies.
+        assert!(k.raise() && !k.may_send());
+        let again = peers.on_record(0, &frame, 0, None);
+        assert_eq!(k.after(0, peers.position(0), again.ack.map(|a| Frame::of_ack(&a))), None);
+        assert!(k.holding(0) && k.release().is_none());
+        let first = k.write().unwrap().unwrap();
+        assert!(k.written(&first) && !k.may_send());
+        assert_eq!(k.release(), None);
+        let second = k.write().unwrap().unwrap();
+        assert!(second.copy != first.copy && k.written(&second) && k.may_send());
+        assert_eq!((k.release(), k.release()), (Some((0, ack)), None));
+    }
+
+    #[test]
     fn what_a_record_still_has_to_say_outlasts_a_restart() {
         let limits = Limits { rate_per_s: 1_000, burst: 1_000, max_uncertainty_us: 0 };
         let floor = Summary { receiver: 0, start_us: 0, uncertainty_us: 0, source: TimeSource::None, steady_us: 0, steady_within_us: 0, window_us: 1, centre_khz: 1, width_khz: 1, value_cdb: 0, uncertainty_cdb: 0, unit: Unit::CentiDbm, detail: Detail::Floor { covered_pm: 1 } };

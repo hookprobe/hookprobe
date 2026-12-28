@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-seventh are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-eighth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -554,3 +554,26 @@ seed 5: 378070 runs in 61 s, cov 1447 to 2063
 
 The same five again, which the fuzzer takes much the same way: 1,935,663 runs, no crash.
 It has not run in CI, and nothing has been written to a store.
+
+A twenty-eighth target, `station_peers`, followed on 2026-12-28: the same module with three peers whose records go into the
+same six places, while places change hands and the power goes in any write. Writing it showed a gap in the module before any
+of it ran: a peer enrolled after the start was in one copy of the store when a record could be taken, and with that copy lost
+the records in the places were of a peer the node no longer knew. `station` now takes no record until both copies hold who
+the peers are. Random lives stopped on the first form of that rule (an enrolment that changes nothing asked for no write, and
+the node waited for one without end), which is corrected. Of 42 faults put into `station`, `held`, `life` and `kept` for what
+several peers add, the first run stopped 40 by a stated property; the check now says that in the end no answer waits, and all
+42 are stopped by one. Of the lists from before, two faults of `kept` can no longer be reached through `station` and are
+stopped by the crate's own tests, one with a test added (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by
+side from its forty-four seeds (made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no
+crash:
+
+```
+seed 1: 383145 runs in 61 s, cov 913 to 1451
+seed 2: 371093 runs in 61 s, cov 913 to 1450
+seed 3: 362616 runs in 61 s, cov 913 to 1455
+seed 4: 374446 runs in 61 s, cov 913 to 1455
+seed 5: 379434 runs in 61 s, cov 913 to 1445
+```
+
+`node_restarts` was run again the same way with the rule in it, from its sixty-four seeds: 1,864,180 runs, no crash. Neither
+has run in CI in this form, and nothing has been written to a store.

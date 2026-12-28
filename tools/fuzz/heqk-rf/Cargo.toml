@@ -203,3 +203,10 @@ path = "fuzz_targets/node_restarts.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "station_peers"
+path = "fuzz_targets/station_peers.rs"
+test = false
+doc = false
+bench = false

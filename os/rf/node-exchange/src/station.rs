@@ -11,6 +11,10 @@
 //! - **A start reads both** ([`Begin::read`]) and says to the life what the places hold
 //!   ([`Begin::resume`]). A node that knows nothing begins only once what its places held
 //!   has been handed on and let go of ([`Begin::left`], [`Begin::forget`], [`Begin::anew`]).
+//! - **Who the peers are is in both copies before a record is taken.** After a start, and
+//!   after a place changed hands, the store is written until both copies hold the same.
+//!   With it in one copy only, losing that copy would leave records of a peer the node
+//!   no longer knows, or knows as it was enrolled before.
 //! - **One record at a time.** A record is handed to the node only when a place is free
 //!   and no record or mark is waiting to be written; otherwise [`Station::on_datagram`] says
 //!   [`NotNow`], takes nothing, and the same datagram can be handed in again.
@@ -80,7 +84,7 @@ impl<const R: usize> Begin<R> {
             self.start.holds(slot, epoch, number);
         }
         let life = self.start.resume(setup, now_us).map_err(NotStarted::Life)?;
-        Ok(Station { life, ring: self.ring, taken: None, mark: None })
+        Ok(Station { life, ring: self.ring, taken: None, mark: None, both: true })
     }
 
     /// The first life of a node that knows nothing, with no peer. `erased` is the two
@@ -91,7 +95,7 @@ impl<const R: usize> Begin<R> {
             return Err(NotStarted::RecordsHeld);
         }
         let life = self.start.anew(setup, erased).map_err(NotStarted::Life)?;
-        Ok(Station { life, ring: self.ring, taken: None, mark: None })
+        Ok(Station { life, ring: self.ring, taken: None, mark: None, both: true })
     }
 }
 
@@ -113,7 +117,8 @@ pub enum Todo {
 /// changed: do what [`Station::todo`] names, or hand records on, and ask again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotNow {
-    /// A record that was taken, or the mark of another enrolment, is waiting to be written.
+    /// A record that was taken, or the mark of another enrolment, is waiting to be
+    /// written; or, for a record, the two copies of the store do not yet hold the same.
     Busy,
     /// No place is free.
     Full,
@@ -135,11 +140,14 @@ pub struct Station<const P: usize, const N: usize, const K: usize, const S: usiz
     taken: Option<(usize, Declared)>,
     /// A peer's place that got another enrolment and is not marked yet.
     mark: Option<usize>,
+    /// Since the start, or since a place changed hands, the two copies of the store have
+    /// not held the same.
+    both: bool,
 }
 
 impl<const P: usize, const N: usize, const K: usize, const S: usize, const W: usize, const R: usize> Station<P, N, K, S, W, R> {
     /// A record or a mark has to be written before a record is taken or a place changes
-    /// hands.
+    /// hands. Several places may change hands before the store is written.
     fn busy(&self) -> bool {
         self.taken.is_some() || self.mark_due().is_some()
     }
@@ -159,8 +167,9 @@ impl<const P: usize, const N: usize, const K: usize, const S: usize, const W: us
     }
 
     /// The one thing to do next: a place to erase, then the record that was taken, then
-    /// the mark of another enrolment, and only then a copy of the node's own store.
-    /// `None` when nothing is due.
+    /// the mark of another enrolment, and only then a copy of the node's own store, and
+    /// the other copy too after a start or when a place changed hands. `None` when
+    /// nothing is due.
     pub fn todo(&self) -> Result<Option<Todo>, Refusal> {
         if let Some(place) = self.ring.to_erase() {
             return Ok(Some(Todo::Erase { place }));
@@ -195,7 +204,14 @@ impl<const P: usize, const N: usize, const K: usize, const S: usize, const W: us
                 }
                 kept
             }
-            Todo::Copy(write) => read_back == write.bytes && self.life.written(write),
+            Todo::Copy(write) => {
+                let whole = read_back == write.bytes && self.life.written(write);
+                if whole && self.both {
+                    // one more write, unless both copies hold where the node stands
+                    self.both = self.life.level();
+                }
+                whole
+            }
         }
     }
 
@@ -205,7 +221,8 @@ impl<const P: usize, const N: usize, const K: usize, const S: usize, const W: us
     pub fn enroll(&mut self, slot: usize, peer: u32, now_us: u64) -> Result<(), Refused> {
         let mark = self.changes_hands(slot).map_err(Refused::Wait)?;
         self.life.enroll(slot, peer, now_us).map_err(Refused::Enrol)?;
-        self.mark = mark;
+        // an enrolment that changes nothing the store holds asks for no write
+        (self.mark, self.both) = (mark, self.life.level());
         Ok(())
     }
 
@@ -214,7 +231,7 @@ impl<const P: usize, const N: usize, const K: usize, const S: usize, const W: us
     pub fn withdraw(&mut self, slot: usize) -> Result<(), NotNow> {
         let mark = self.changes_hands(slot)?;
         self.life.withdraw(slot);
-        self.mark = mark;
+        (self.mark, self.both) = (mark, self.life.level());
         Ok(())
     }
 
@@ -241,7 +258,8 @@ impl<const P: usize, const N: usize, const K: usize, const S: usize, const W: us
     /// for it and no record or mark waits to be written; anything else always is.
     pub fn on_datagram(&mut self, slot: usize, bytes: &[u8], now_us: u64, common: Option<Common>, sink: impl FnMut(HeardByBoth)) -> Result<Option<(Came, Option<Frame>)>, NotNow> {
         if head(bytes).is_some() {
-            if self.busy() {
+            // and both copies of the store hold who the peers are
+            if self.busy() || self.both {
                 return Err(NotNow::Busy);
             }
             if self.ring.free() == 0 {
@@ -401,7 +419,7 @@ mod tests {
         let mut disk = Disk::<3>::new();
         let mut station = disk.started();
         station.enroll(0, PEER, 0).unwrap();
-        assert_eq!(disk.all(&mut station), "c");
+        assert_eq!(disk.all(&mut station), "cc");
         assert_eq!(takes(&mut station, 4, 0), Ok(true));
         // one at a time: the next waits, and is not lost by waiting
         assert_eq!(takes(&mut station, 4, 1), Err(NotNow::Busy));
@@ -617,6 +635,51 @@ mod tests {
         assert_eq!(station.enroll(0, PEER, 0), Err(Refused::Enrol(NotEnrolled::EpochsSpent)));
         assert_eq!((station.todo(), station.ring().holds().count()), (Ok(None), 1));
         assert_eq!(takes(&mut station, 4, 1), Ok(true));
+    }
+
+    #[test]
+    fn who_the_peers_are_is_in_both_copies_before_a_record_is_taken() {
+        let peers = |copy: &[u8; COPY_LEN]| crate::kept::decode(copy).map(|(_, kept)| kept.peers.map(|p| p.map(|known| known.key_ref)));
+        let mut disk = Disk::<3>::new();
+        // a start: no record until both copies hold this life
+        let mut station: St<3> = disk.begin().anew(setup(), [&disk.copies[0], &disk.copies[1]]).unwrap();
+        station.enroll(0, PEER, 0).unwrap();
+        assert_eq!(takes(&mut station, 4, 0), Err(NotNow::Busy));
+        assert!(disk.step(&mut station));
+        assert_eq!(takes(&mut station, 4, 0), Err(NotNow::Busy));
+        assert_eq!(disk.all(&mut station), "c");
+        assert!(peers(&disk.copies[0]).is_some() && peers(&disk.copies[0]) == peers(&disk.copies[1]));
+        // an enrolment that changes nothing the store holds asks for no write, and nothing waits for one
+        station.enroll(0, PEER, 0).unwrap();
+        assert_eq!(station.todo(), Ok(None));
+        assert_eq!(takes(&mut station, 4, 0), Ok(true));
+        assert_eq!(disk.all(&mut station), "pc");
+
+        // two places change hands before the store is written; both are in both copies after two writes
+        station.enroll(1, PEER + 1, 0).unwrap();
+        station.withdraw(1).unwrap();
+        station.enroll(1, PEER + 2, 0).unwrap();
+        assert_eq!(takes(&mut station, 4, 1), Err(NotNow::Busy));
+        assert!(disk.step(&mut station));
+        // with one copy written a record still waits: losing that copy would leave a record of a peer the node does not know
+        assert_eq!(takes(&mut station, 4, 1), Err(NotNow::Busy));
+        assert_ne!(peers(&disk.copies[0]), peers(&disk.copies[1]));
+        assert_eq!(disk.all(&mut station), "c");
+        assert_eq!(peers(&disk.copies[0]), peers(&disk.copies[1]));
+        assert_eq!(peers(&disk.copies[0]).map(|p| (p[0], p[1])), Some((Some(PEER), Some(PEER + 2))));
+        assert_eq!(takes(&mut station, 4, 1), Ok(true));
+        assert_eq!(disk.all(&mut station), "pc");
+
+        // the next life: the same, whichever copy it lost while the power was off
+        for lost in 0..2 {
+            let mut after = Disk::<3> { copies: disk.copies, places: disk.places, log: Vec::new() };
+            after.copies[lost] = [0; COPY_LEN];
+            let mut next: St<3> = after.begin().resume(setup(), 0).unwrap();
+            assert_eq!((next.node().waiting(0), next.node().waiting(1), next.node().position(0).map(|at| at.next)), (Some(0), Some(0), Some(2)), "copy {lost} lost");
+            assert_eq!(takes(&mut next, 4, 2), Err(NotNow::Busy));
+            assert_eq!(after.all(&mut next), "cc");
+            assert_eq!(takes(&mut next, 4, 2), Ok(true));
+        }
     }
 
     #[test]
