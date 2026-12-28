@@ -38,6 +38,10 @@ pub trait Store {
     fn add(&mut self, tenant: &[u8; 16], number: u64, record: &[u8]) -> Result<Added, Down>;
     /// The records from this number on, in order and without a gap, until `take` returns `false`.
     fn read(&mut self, tenant: &[u8; 16], from: u64, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down>;
+    /// `None` deletes the name.
+    fn set_name(&mut self, tenant: &[u8; 16], person: u64, name: Option<&[u8]>) -> Result<(), Down>;
+    /// The names from this person on, by number, until `take` returns `false`. An entry is the person's number and the name.
+    fn names(&mut self, tenant: &[u8; 16], from: u64, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down>;
 }
 
 pub struct OsEntropy;
@@ -114,18 +118,21 @@ fn answer(store: &mut dyn Store, request: &Request, out: &mut [u8]) -> Option<us
             Ok(Added::Gap) => Reply::Gap,
             Err(e) => down(e),
         },
-        Request::Read { tenant, from } => {
+        Request::SetName { tenant, person, name } => store.set_name(&tenant, person, Some(name)).map_or_else(down, |()| Reply::Kept),
+        Request::DropName { tenant, person } => store.set_name(&tenant, person, None).map_or_else(down, |()| Reply::Kept),
+        Request::Read { tenant, from } | Request::Names { tenant, from } => {
             let mut page = PageBuilder::new(out)?;
             let mut added = 0u32;
             let mut stopped = false;
-            let read = store.read(&tenant, from, &mut |r| {
+            let mut take = |r: &[u8]| {
                 stopped = !page.add(r);
                 added += u32::from(!stopped);
                 !stopped
-            });
+            };
+            let read = if matches!(request, Request::Read { .. }) { store.read(&tenant, from, &mut take) } else { store.names(&tenant, from, &mut take) };
             match read {
                 // an empty page would say that there are no more
-                Ok(()) if stopped && added == 0 => down(Down(format!("change {from} is not a record"))),
+                Ok(()) if stopped && added == 0 => down(Down(format!("number {from} is not a record"))),
                 Ok(()) => return Some(page.finish()),
                 Err(e) => down(e),
             }

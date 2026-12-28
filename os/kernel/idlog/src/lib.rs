@@ -14,6 +14,9 @@
 //! * so nobody raises their own role, not even through another person's number;
 //! * an admin has only keys that cannot be synced (as far as the key says so, see `heqk_passkey`);
 //! * people cannot remove the last admin; the owner key can;
+//! * every 90 days an admin confirms who has which role ([`Op::Review`]). Whoever was not confirmed has no role any more
+//!   until an admin gives it again or confirms the list. An admin who was not confirmed can look and confirm, nothing else,
+//!   so a customer who forgot is not locked out;
 //! * a person's number is the number of the change that invited them, so it is never used twice.
 //!
 //! What the CALLER must do, because this crate cannot:
@@ -27,6 +30,8 @@
 //! * give every accepted sign-in's counter to [`Log::seen`], keep it, and give it again after loading;
 //! * make a fresh Ed25519 key for every invitation, give its secret to the invited person only, and store it nowhere;
 //! * refuse a credential id that another customer already uses;
+//! * show an admin the whole list ([`Log::users`]) before asking for the touch of a review, and remind them in time
+//!   ([`Log::confirmed`]);
 //! * report [`Refused::CopiedKey`] as an event of its own;
 //! * raise an event for every change; one signed by the owner key always raises an alert.
 //!
@@ -47,6 +52,8 @@ use sha2::{Digest, Sha256};
 pub const MAX_LEND_SECS: u64 = 4 * 3600;
 /// An invitation is good for at most seven days.
 pub const MAX_INVITE_SECS: u64 = 7 * 24 * 3600;
+/// Roles are confirmed at least this often: 90 days.
+pub const REVIEW_SECS: u64 = 90 * 24 * 3600;
 /// The author number of the owner key.
 pub const OWNER: u64 = 0;
 
@@ -86,6 +93,8 @@ pub enum Op<'a> {
     /// All keys are lost: they stop working at once, and the person enrols again.
     Recover { user: u64, key: [u8; 32], until: u64 },
     RemoveUser { user: u64 },
+    /// The author has looked at the list of people and roles and confirms it as the change before this one left it.
+    Review,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -194,6 +203,8 @@ struct User {
     role: Role,
     lent: Option<(Role, u64)>,
     invite: Option<([u8; 32], u64)>,
+    /// When an admin last gave or confirmed this person's role.
+    confirmed: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -216,11 +227,13 @@ impl Stored {
     }
 }
 
+/// The passkeys that were touched, and their counters.
+type Counted<'a> = [Option<(&'a [u8], u32)>; 2];
+
 struct Examined<'a> {
     change: Change<'a>,
     digest: [u8; 32],
-    /// The passkey that was touched, and its counter.
-    counted: [Option<(&'a [u8], u32)>; 2],
+    counted: Counted<'a>,
 }
 
 /// One customer after all changes so far, with room for `USERS` people and `KEYS` passkeys.
@@ -271,13 +284,14 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.head
     }
 
-    /// The role a person has now. `None`: unknown, removed, not enrolled, or the chain is not current.
+    /// The role a person has now. `None`: unknown, removed, not enrolled, not confirmed for too long, or the chain is not
+    /// current.
     pub fn role(&self, user: u64, now: u64) -> Option<Role> {
         if !self.is_current() {
             return None;
         }
         self.keys_of(user).next()?;
-        self.user(user).map(|u| u.role_at(now))
+        self.user(user).and_then(|u| u.role_at(now))
     }
 
     /// Whose passkey this is, and what to check a sign-in with. `None`: unknown, or the chain is not current.
@@ -299,6 +313,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// People as far as the chain has been read, invited ones included. For showing, not for deciding.
     pub fn users(&self) -> impl Iterator<Item = (u64, Role)> + '_ {
         self.users.iter().flatten().map(|u| (u.number, u.role))
+    }
+
+    /// When a person's role was last given or confirmed. It ends [`REVIEW_SECS`] later.
+    pub fn confirmed(&self, user: u64) -> Option<u64> {
+        self.user(user).map(|u| u.confirmed)
     }
 
     /// The ids of a person's passkeys, as far as the chain has been read.
@@ -399,13 +418,15 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// May this author do this to this person?
     fn allowed(&self, c: &Change) -> Result<(), Refused> {
         let owner = c.author == OWNER;
+        let need = |yes: bool| if yes { Ok(()) } else { Err(Refused::NotAllowed) };
         let (own_role, now_role) = if owner {
             (Role::Admin, Role::Admin)
         } else {
             let u = self.known(c.author)?;
-            (u.role, u.role_at(c.time))
+            // An unconfirmed person can do nothing, an unconfirmed admin only this one thing.
+            need(!u.overdue(c.time) || c.op == Op::Review)?;
+            (u.role, u.role_at(c.time).unwrap_or(Role::Viewer))
         };
-        let need = |yes: bool| if yes { Ok(()) } else { Err(Refused::NotAllowed) };
         // Whoever was lent the admin role takes away only, and only from people who are not admins.
         let gives = need(own_role == Role::Admin);
         let takes = |from: &User| need(now_role == Role::Admin && (from.role != Role::Admin || own_role == Role::Admin));
@@ -475,12 +496,14 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 takes(target)?;
                 self.other_admin(c, user)
             }
+            // The owner key does not: whoever signs on a machine apart from the service does not see the list.
+            Op::Review => need(!owner).and(gives),
         }
     }
 
     fn new_key(&self, c: &Change, key: &Key) -> Result<(), Refused> {
         let u = self.known(c.author)?;
-        if !key.device_bound && (u.role == Role::Admin || u.role_at(c.time) == Role::Admin) {
+        if !key.device_bound && (u.role == Role::Admin || u.role_at(c.time) == Some(Role::Admin)) {
             return Err(Refused::NeedsHardwareKey);
         }
         if self.find(key.id).is_some() {
@@ -510,7 +533,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     }
 
     /// Does the proof belong to this change and this author? Returns the passkeys that were touched and their counters.
-    fn proven<'a>(&self, c: &Change, raw: &[u8], digest: &[u8; 32], proof: &Proof<'a>, site: &Site) -> Result<[Option<(&'a [u8], u32)>; 2], Refused> {
+    fn proven<'a>(&self, c: &Change, raw: &[u8], digest: &[u8; 32], proof: &Proof<'a>, site: &Site) -> Result<Counted<'a>, Refused> {
         let touched = |credential: &Credential, t: &Touch<'a>, device_bound: bool| {
             let expect = Expect { challenge: digest, origin: site.origin, rp_id_hash: site.rp_id_hash, user_verification: true, device_bound };
             verify_sign_in(credential, t.credential_id, t.client_data, t.auth_data, t.signature, &expect)
@@ -553,7 +576,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         match c.op {
             Op::Invite { role, key, until } => {
                 let slot = self.users.iter_mut().find(|u| u.is_none()).ok_or(Refused::Full)?;
-                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)) });
+                *slot = Some(User { number: c.number, role, lent: None, invite: Some((key, until)), confirmed: c.time });
             }
             Op::Enrol { key } => {
                 self.store(c.author, &key)?;
@@ -561,11 +584,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             }
             Op::AddKey { key } => self.store(c.author, &key)?,
             Op::RemoveKey { user, id } => self.drop_keys(|k| k.user == user && k.id() == id),
-            Op::SetRole { user, role } => self.edit(user, |u| (u.role, u.lent) = (role, None)),
+            Op::SetRole { user, role } => self.edit(user, |u| (u.role, u.lent, u.confirmed) = (role, None, c.time)),
             Op::Lend { user, role, until } => self.edit(user, |u| u.lent = Some((role, until))),
             Op::Recover { user, key, until } => {
                 self.drop_keys(|k| k.user == user);
-                self.edit(user, |u| (u.lent, u.invite) = (None, Some((key, until))));
+                self.edit(user, |u| (u.lent, u.invite, u.confirmed) = (None, Some((key, until)), c.time));
             }
             Op::RemoveUser { user } => {
                 self.drop_keys(|k| k.user == user);
@@ -573,15 +596,17 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                     *slot = None;
                 }
             }
+            Op::Review => self.users.iter_mut().flatten().for_each(|u| u.confirmed = c.time),
         }
         Ok(())
     }
 
     /// After the owner key has set a wrong clock right: a loan or an invitation that ends later than any made now could
-    /// would last for years. When time moves forward there is none.
+    /// would last for years, and so would a role confirmed in the future. When time moves forward there is none.
     fn end_the_impossible(&mut self, now: u64) {
         for u in self.users.iter_mut().flatten() {
             u.lent = u.lent.filter(|(_, until)| until.saturating_sub(now) <= MAX_LEND_SECS);
+            u.confirmed = u.confirmed.min(now);
             u.invite = u.invite.filter(|(_, until)| until.saturating_sub(now) <= MAX_INVITE_SECS);
         }
     }
@@ -606,11 +631,17 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 }
 
 impl User {
-    fn role_at(&self, now: u64) -> Role {
+    fn role_at(&self, now: u64) -> Option<Role> {
         match self.lent {
-            Some((role, until)) if now < until => role, // always higher: a new role ends the loan
-            _ => self.role,
+            // an admin can still look, to confirm the list
+            _ if self.overdue(now) => (self.role == Role::Admin).then_some(Role::Viewer),
+            Some((role, until)) if now < until => Some(role), // always higher: a new role ends the loan
+            _ => Some(self.role),
         }
+    }
+
+    fn overdue(&self, now: u64) -> bool {
+        now.saturating_sub(self.confirmed) >= REVIEW_SECS
     }
 }
 

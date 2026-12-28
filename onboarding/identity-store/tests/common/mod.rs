@@ -95,6 +95,25 @@ impl Client {
             Reply::Page(_) => panic!("a page for an added record"),
         }
     }
+    /// `None` deletes it.
+    pub fn name(&mut self, tenant: u8, person: u64, name: Option<&[u8]>) {
+        let tenant = self::tenant(tenant);
+        let r = self.ask(&name.map_or(Request::DropName { tenant, person }, |name| Request::SetName { tenant, person, name }));
+        assert_eq!(Reply::decode(&r), Some(Reply::Kept));
+    }
+    /// Every name of a customer, page by page.
+    pub fn names(&mut self, tenant: u8) -> Vec<(u64, Vec<u8>)> {
+        let mut out: Vec<(u64, Vec<u8>)> = vec![];
+        loop {
+            let r = self.ask(&Request::Names { tenant: self::tenant(tenant), from: out.last().map_or(0, |l| l.0 + 1) });
+            let Some(Reply::Page(p)) = Reply::decode(&r) else { panic!("{r:?}") };
+            let before = out.len();
+            out.extend(p.map(|e| named(e).map(|(n, b)| (n, b.to_vec())).unwrap()));
+            if out.len() == before {
+                return out;
+            }
+        }
+    }
     /// Everything of a customer, page by page. `None`: unavailable.
     pub fn all(&mut self, tenant: u8) -> Option<Vec<Vec<u8>>> {
         let mut out: Vec<Vec<u8>> = vec![];
@@ -143,5 +162,21 @@ pub fn behaves(at: SocketAddr) {
     })).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect();
     assert_eq!(won.iter().filter(|r| **r == Reply::Kept).count(), 1, "{won:?}");
     assert_eq!(won.iter().filter(|r| **r == Reply::Taken).count(), 5, "{won:?}");
+    assert_eq!(c.all(1).map(|a| a.len()), Some(91));
+    // names: set, replaced, deleted, one customer's only, over several pages, and never a change
+    assert_eq!(c.names(1), []);
+    let long: Vec<u8> = (0..MAX_NAME).map(|i| i as u8).collect();
+    for n in (1..=150).rev() {
+        c.name(1, n * 3, Some(&long));
+    }
+    c.name(2, 3, Some(b"of another customer"));
+    c.name(1, 3, Some(b"new"));
+    c.name(1, 3, Some(b"new"));
+    c.name(1, 6, None);
+    c.name(1, 7, None); // there was none
+    let mut want: Vec<(u64, Vec<u8>)> = (3..=150).map(|n| (n * 3, long.clone())).collect();
+    want.insert(0, (3, b"new".to_vec()));
+    assert_eq!(c.names(1), want);
+    assert_eq!(c.names(2), [(3, b"of another customer".to_vec())]);
     assert_eq!(c.all(1).map(|a| a.len()), Some(91));
 }

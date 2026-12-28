@@ -156,6 +156,18 @@ try {
   const readable = ['HQIDCHG1', 'webauthn', HOST].map((t) => Buffer.from(t).toString('hex')).concat(Buffer.from(real.credentialId, 'base64').toString('hex'));
   check(bytes.length > 4000 && readable.every((t) => !bytes.includes(t)), `the database holds ${bytes.length / 2} bytes and nothing readable`);
 
+  // names are kept apart from the chain, so that one can be deleted
+  const text = (s) => Buffer.from(s).toString('hex');
+  await ana.do('post', '/set-name', { name: text('Ana Example') });
+  await bob.do('signIn');
+  await bob.do('post', '/set-name', { name: text('Bob') });
+  await bob.do('post', '/set-name', { name: text('Bob Example') });
+  const names = await ana.do('post', '/names');
+  check(names.person1 === text('Ana Example') && names[`person${invited}`] === text('Bob Example') && Object.keys(names).length === 2, 'an admin reads the names, the newest of each person');
+  await refused(bob.do('post', '/names'), 'not an admin', 'somebody else does not');
+  const sealedNames = (await ana.do('post', '/stored-names')).bytes;
+  check(sealedNames.length > 100 && !sealedNames.includes(text('Example')) && !sealedNames.includes(text('Bob')), 'the database holds no readable name');
+
   // the device starts again
   await stop(os);
   os = await heqk();
@@ -177,14 +189,20 @@ try {
   check((await cid2.do('signIn')).role === 'Admin', 'Cid enrols a new passkey with the recovery and is admin again');
 
   await bob.do('signIn');
+  await refused(bob.do('change', 'review'), 'NotAllowed', 'only an admin confirms the list of people and roles');
+  await ana.do('change', 'review');
+  check(true, 'Ana confirms it with a touch');
   await ana.do('change', 'remove', { user: invited });
   await refused(bob.do('post', '/me'), 'session over: Person', 'Bob is removed: his open session ends at once');
   await refused(bob.do('signIn'), 'Unknown', 'and his passkey opens nothing');
+  await ana.do('post', '/drop-name', { user: N(invited) });
+  const left = await ana.do('post', '/names');
+  check(left.person1 === text('Ana Example') && Object.keys(left).length === 1, 'his name is deleted');
 
   // somebody cuts the last change off the store: the device remembers it. Here the memory is made one change newer.
   await stop(os);
   const kept = readFileSync(memory, 'utf8');
-  writeFileSync(memory, kept.replace(/^13\n/, '14\n'));
+  writeFileSync(memory, kept.replace(/^14\n/, '15\n'));
   os = await heqk();
   check(os.out.includes('not loaded'), `a store that lost a change is noticed (${os.out.split('\n')[0]})`);
   await refused(ana.do('signIn'), 'Unknown', 'and nobody gets in');

@@ -67,7 +67,7 @@ many customers.** D9 says where their data is kept.
 | Check again before a dangerous action | A fresh passkey touch for users, roles, keys and blocking |
 | Stop someone now | Ending a user ends all their sessions at once |
 | Emergency access | The owner key, kept offline in two places, tested every 90 days. **Every use raises an alert** |
-| Review | Every 90 days a list of who can do what, confirmed by an admin; unconfirmed roles end |
+| Review | Every 90 days an admin confirms the list of who can do what, with a touch. Giving a role confirms it as well. Unconfirmed roles end. An unconfirmed admin can still get in, but only to look and to confirm the list, so a customer who forgot is not locked out |
 | Record of what was done | Every change: who, what, before, after |
 
 ### D6. Sessions
@@ -132,8 +132,10 @@ What a breach of the database or the connector must not achieve, and what preven
 | Delete or withhold records | **Not prevented.** Nobody gets in who should not; people may be kept out until the backup is back. It raises an alert |
 
 - **Deleting a customer** destroys their key, which makes every copy unreadable, backups included.
-- **One person cannot be erased from the chain,** because it is never changed. So it holds numbers, roles and keys, and no names or
-  addresses. Where those are kept, so that they can be deleted, is open.
+- **Deleting one person.** The chain is never changed, so it holds numbers, roles and keys, and no names. Names and addresses are kept
+  apart, one sealed record per person, which can be replaced and deleted. The database's backups keep a deleted name until they expire,
+  so how long backups live is the longest time a deletion takes. The connector can delete a name and never a change. A thief of the
+  database can bring an older name back; a name decides nothing.
 - **The database is down:** heqk goes on with the verified copy in its memory. Nobody can be added or removed until it is back. After a
   restart without the database only the owner key signs in.
 - **Records of who did what** are appended, never changed, and go to a second machine as well, so that an intruder on one cannot erase them.
@@ -148,17 +150,27 @@ What a breach of the database or the connector must not achieve, and what preven
 
 ## State of the work, 2026-12-29
 
-Host-side code with its tests. **No image contains it yet and nobody signs in with it.** The kernel side is steps 3 and 4 below.
+Host-side code with its tests. **No image contains it yet and nobody signs in with it.** The kernel side is steps 3 and 4 below. The parts
+enter the component table of D7 with the image that contains them.
 
 | Part | Where | Proof |
 |---|---|---|
 | Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
 | Signed changes of people, roles and keys; two people for the admin role | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
+| Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |
 | Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
-| Records sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
+| Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
 | The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
 | The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand |
-| All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person, a dead connector, a restart, a lost admin and a store that lost a change |
+| All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person and their deleted name, a dead connector, a restart, a lost admin and a store that lost a change |
+
+**What the caller must do,** learned while building the proof:
+
+- Write the change to the store, and apply it only after the store has kept it. Nothing else is answered until then.
+- Keep the last change (`Memory`) before the write as well as after it. Without it, a store that lost its newest change is not noticed.
+- Keep only the hash of a session token, and look at the session again on every request.
+- When a person has just made a passkey, the page asks for exactly that one. Otherwise the browser may offer an older one of theirs.
+- Tell a stranger only "refused". The reason goes to the record.
 
 ## Checked against Keycloak
 
@@ -191,7 +203,9 @@ key for HTTPS.
 
 ## Not checked
 
-- Whether the CM5 has room in its address window for one more isolated server, and how large it would be.
+- Whether the CM5 has room in its address window for one more isolated server. Measured 2026-12-29 for ARM: the sign-in parts
+  together are about 111 KB of code, and 116 KB of memory for 64 people with 192 passkeys and 64 sign-ins under way. The server's own
+  frame comes on top.
 - The parts of Keycloak's guide on brute-force modes and events could not be read in full.
 - NIST's limit on failed attempts was read only in summary.
 

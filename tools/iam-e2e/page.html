@@ -12,7 +12,7 @@ async function post(path, fields = {}) {
   const r = await fetch(path, { method: 'POST', body: Object.entries(fields).map(([k, v]) => `${k}=${v}\n`).join('') });
   const t = await r.text();
   if (!r.ok) throw new Error(t);
-  return Object.fromEntries(t.split(/[\n ]/).map((l) => l.split('=')));
+  return Object.fromEntries(t.split(/[\n ]/).filter(Boolean).map((l) => l.split('=')));
 }
 // `only`: exactly this key. Without it the browser may offer another one of the same person.
 async function touch(challenge, only) {

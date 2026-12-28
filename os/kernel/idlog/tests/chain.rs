@@ -192,7 +192,7 @@ fn every_role_and_every_change() {
     let no = Err(Refused::NotAllowed);
     let two = Err(Refused::SecondPerson); // allowed, with a second admin
     #[rustfmt::skip]
-    let table: [(&str, [Result<(), Refused>; 6]); 16] = [
+    let table: [(&str, [Result<(), Refused>; 6]); 17] = [
         // author:                 owner key, admin, lent admin, responder, analyst, viewer
         ("invite viewer",          [ok, ok, no, no, no, no]),
         ("invite admin",           [ok, two, no, no, no, no]),
@@ -210,6 +210,7 @@ fn every_role_and_every_change() {
         ("raise myself to admin",  [Err(Refused::Unknown), ok, no, no, no, no]), // a permanent admin already is one
         ("lend myself admin",      [Err(Refused::Unknown), no, no, no, no, no]),
         ("add my own key",         [no, ok, ok, ok, ok, ok]),
+        ("confirm all roles",      [no, ok, no, no, no, no]),
     ];
     for (row, (what, wants)) in table.iter().enumerate() {
         for (who, want) in wants.iter().enumerate() {
@@ -247,7 +248,8 @@ fn every_role_and_every_change() {
                 12 => Op::RemoveKey { user: 3, id: &keys[1].id },
                 13 => Op::SetRole { user: me, role: Role::Admin },
                 14 => Op::Lend { user: me, role: Role::Admin, until },
-                _ => Op::AddKey { key: more.key() },
+                15 => Op::AddKey { key: more.key() },
+                _ => Op::Review,
             };
             let mut start = World { log: w.log.clone(), now: w.now, records: vec![] };
             let got = w.go(by, op);
@@ -530,6 +532,13 @@ fn one_form_only() {
     let longest = Change { tenant: T, number: 1, previous: [0; 32], time: 0, author: 1, op: Op::Enrol { key } };
     assert_eq!(encode(&longest, &mut c), Some(MAX_CHANGE));
     assert_eq!(encode(&longest, &mut small), None);
+    // a kind of change that does not exist
+    let mut raw = bytes(&Change { op: Op::Review, ..longest });
+    assert!(decode(&raw).is_some());
+    for kind in (0..=255).filter(|k| *k != 9) {
+        *raw.last_mut().unwrap() = kind;
+        assert_eq!(decode(&raw), None, "{kind}");
+    }
     // a key without an id: the shortest change that would hold one, cut by hand
     let one = Change { op: Op::Enrol { key: Key { id: &[1], ..key } }, ..longest };
     let mut b = bytes(&one);
@@ -569,6 +578,7 @@ fn a_wrong_clock() {
     let by = || By::Key(1, &ana);
     let far = T0 + 10 * 365 * 24 * HOUR;
     w.now = far;
+    w.go(by(), Op::Review).unwrap(); // by that clock nobody was confirmed for years
     w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: far + HOUR }).unwrap();
     w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(91).pk, until: far + HOUR }).unwrap();
     w.now = T0 + 60;
@@ -577,7 +587,7 @@ fn a_wrong_clock() {
     w.go(By::Owner, Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
     assert_eq!(w.role(3), Some(Role::Analyst));
     let dan = pk(43, true);
-    assert_eq!(w.go(By::Enrol(8, 91, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::Enrol(9, 91, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed));
     w.go(by(), Op::RemoveUser { user: 5 }).unwrap();
     w.go(By::Key(3, &bob), Op::AddKey { key: pk(44, false).key() }).unwrap();
     assert!(load(&w.records, w.log.memory()).unwrap().is_current());
@@ -706,9 +716,61 @@ fn the_second_person() {
     // together
     w.go(By::Two(1, &ana, &dan), to_admin).unwrap();
     assert_eq!(w.role(5), Some(Role::Admin));
-    before.go(By::Two(dan_number, &dan, &ana), to_admin).unwrap(); // either may begin
+    // Either may begin. Both keys count, so that a copy of either is noticed later
+    let c = before.change(&By::Key(dan_number, &dan), to_admin);
+    let d = Sha256::digest(bytes(&c));
+    let (a, b) = (dan.touch_counted(&d, "https://hookprobe.example", 5, 31), ana.touch_counted(&d, "https://hookprobe.example", 5, 32));
+    let (a, b): (&'static _, &'static _) = (Box::leak(Box::new(a)), Box::leak(Box::new(b)));
+    let n = record(&bytes(&c), &Proof::Two(t(di, a), t(ai, b)), &mut out).unwrap();
+    before.put(out[..n].to_vec()).unwrap();
+    assert_eq!([di, ai].map(|id| before.log.credential(id).map(|(_, c)| c.counter)), [Some(31), Some(32)]);
     // Ana cannot make herself the only admin and go on alone
     w.go(By::Key(1, &ana), Op::RemoveUser { user: 5 }).unwrap();
     w.go(By::Key(1, &ana), Op::SetRole { user: dan_number, role: Role::Viewer }).unwrap();
     assert_eq!(w.go(By::Key(1, &ana), Op::SetRole { user: dan_number, role: Role::Admin }), Err(Refused::OwnerKey));
+}
+
+/// Every 90 days an admin confirms the list, or the roles end.
+#[test]
+fn roles_that_nobody_confirms() {
+    let (mut w, ana, bob, cid) = office();
+    assert_eq!([1, 3, 5].map(|u| w.log.confirmed(u)), [Some(T0); 3]);
+    let last = T0 + REVIEW_SECS;
+    assert_eq!([1, 3, 5].map(|u| w.log.role(u, last - 1)), [Some(Role::Admin), Some(Role::Analyst), Some(Role::Viewer)]);
+    assert_eq!([1, 3, 5].map(|u| w.log.role(u, last)), [Some(Role::Viewer), None, None]);
+    // given again counts as confirmed, for that person only; a loan does not
+    w.now = last - 10;
+    w.go(By::Key(1, &ana), Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
+    w.go(By::Key(1, &ana), Op::Lend { user: 3, role: Role::Responder, until: last + 60 }).unwrap();
+    assert_eq!([1, 3, 5].map(|u| w.log.role(u, last - 1)), [Some(Role::Admin), Some(Role::Responder), Some(Role::Viewer)]);
+    w.now = last;
+    assert_eq!([1, 3, 5].map(|u| w.role(u)), [Some(Role::Viewer), None, Some(Role::Viewer)]);
+    // too late: nobody unconfirmed does anything, not even to their own keys. An admin confirms, and goes on
+    let more = pk(90, true);
+    assert_eq!(w.go(By::Key(3, &bob), Op::AddKey { key: more.key() }), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::Key(3, &bob), Op::Review), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::Key(5, &cid), Op::Review), Err(Refused::NotAllowed));
+    for op in [Op::AddKey { key: more.key() }, Op::SetRole { user: 1, role: Role::Admin }, Op::SetRole { user: 3, role: Role::Viewer }, Op::RemoveUser { user: 3 }] {
+        assert_eq!(w.go(By::Key(1, &ana), op), Err(Refused::NotAllowed), "{op:?}");
+    }
+    w.go(By::Key(1, &ana), Op::Review).unwrap();
+    assert_eq!([1, 3, 5].map(|u| w.role(u)), [Some(Role::Admin), Some(Role::Responder), Some(Role::Viewer)]);
+    assert_eq!([1, 3, 5].map(|u| w.log.confirmed(u)), [Some(last); 3]);
+    // a recovery is a confirmation as well: an admin has just looked at this person
+    w.now = last + REVIEW_SECS - 1;
+    w.go(By::Key(1, &ana), Op::Recover { user: 5, key: *invite(24).pk, until: w.now + 60 }).unwrap();
+    w.now += 1;
+    let cid2 = pk(16, true);
+    w.go(By::Enrol(5, 24, &cid2), Op::Enrol { key: cid2.key() }).unwrap();
+    assert_eq!(w.role(5), Some(Role::Viewer));
+    // confirmed with a clock years ahead, then the owner key sets the time right: it counts from the right time
+    w.now = last + 10 * REVIEW_SECS;
+    w.go(By::Key(1, &ana), Op::Review).unwrap();
+    w.now = last + REVIEW_SECS + 60;
+    let now = w.now;
+    w.go(By::Owner, Op::SetRole { user: 3, role: Role::Analyst }).unwrap();
+    assert_eq!([1, 3, 5].map(|u| w.log.confirmed(u)), [Some(now); 3]);
+    // and it is the same after loading
+    let l = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!([1, 3, 5].map(|u| l.confirmed(u)), [Some(now); 3]);
 }

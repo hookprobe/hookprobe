@@ -149,6 +149,7 @@ pub fn encode(c: &Change, out: &mut [u8]) -> Option<usize> {
             w.put(&[8])?;
             w.put(&user.to_be_bytes())?;
         }
+        Op::Review => w.put(&[9])?,
     }
     Some(w.len)
 }
@@ -166,6 +167,7 @@ pub fn decode(raw: &[u8]) -> Option<Change<'_>> {
         6 => Op::Lend { user: r.u64()?, role: r.role()?, until: r.u64()? },
         7 => Op::Recover { user: r.u64()?, key: r.array()?, until: r.u64()? },
         8 => Op::RemoveUser { user: r.u64()? },
+        9 => Op::Review,
         _ => return None,
     };
     r.end()?;

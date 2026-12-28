@@ -12,8 +12,8 @@
 //! Rule: one open request per connection. A reply carries no number and belongs to the request before it, so the caller
 //! waits for the reply, or ends the connection, before it asks again.
 //!
-//! There are two requests: add one change, and read a customer's changes from a number on. Nothing can be changed or
-//! deleted. The connector does not understand the changes: whoever takes it over can hide or damage them, which
+//! A customer's changes can be added and read. They can be neither changed nor deleted, so they hold no names. Names have
+//! a place of their own, one per person, where they can be replaced and deleted. The connector does not understand the changes: whoever takes it over can hide or damage them, which
 //! heqk notices when it reads (`os/kernel/idlog`). It sees numbers, sizes and times, and no content.
 //!
 //! `no_std`, no allocation, no panic.
@@ -23,7 +23,7 @@
 
 mod seal;
 
-pub use seal::{CustomerKey, SEAL};
+pub use seal::{CustomerKey, Kind, SEAL};
 
 use htp_noise::{CipherState, Session};
 
@@ -31,6 +31,8 @@ use htp_noise::{CipherState, Session};
 pub const HELLO: &[u8] = b"HQIDST01";
 /// Longest record: a change and its proof, sealed ([`CustomerKey`]).
 pub const MAX_RECORD: usize = 5248;
+/// Longest name (whatever heqk wants to remember a person by), sealed.
+pub const MAX_NAME: usize = 512;
 /// Longest request, before sealing.
 pub const MAX_REQUEST: usize = 1 + 16 + 8 + MAX_RECORD;
 /// Longest reply, before sealing. Three records of full length, or some sixty ordinary ones.
@@ -46,11 +48,17 @@ pub enum Request<'a> {
     Add { tenant: [u8; 16], number: u64, record: &'a [u8] },
     /// The customer's changes from this number on, as many as fit.
     Read { tenant: [u8; 16], from: u64 },
+    /// Keep this name for this person, in place of the one before.
+    SetName { tenant: [u8; 16], person: u64, name: &'a [u8] },
+    /// Delete this person's name. Backups of the database keep it until they are deleted.
+    DropName { tenant: [u8; 16], person: u64 },
+    /// The names of the people from this number on, as many as fit. Each entry of the page is [`named`].
+    Names { tenant: [u8; 16], from: u64 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reply<'a> {
-    /// It is kept. Also the answer when exactly this record was kept before, so heqk may ask again after a lost answer.
+    /// It is done. Also the answer when exactly this record was kept before, so heqk may ask again after a lost answer.
     Kept,
     /// Another record has this number.
     Taken,
@@ -76,6 +84,16 @@ impl<'a> Iterator for Page<'a> {
     }
 }
 
+/// An entry of a page of names: whose it is, and the name.
+pub fn named(entry: &[u8]) -> Option<(u64, &[u8])> {
+    let (person, name) = entry.split_first_chunk::<8>()?;
+    name_fits(name).then_some((u64::from_be_bytes(*person), name))
+}
+
+fn name_fits(name: &[u8]) -> bool {
+    (1..=MAX_NAME).contains(&name.len())
+}
+
 fn fits(record: &[u8]) -> bool {
     (1..=MAX_RECORD).contains(&record.len())
 }
@@ -96,23 +114,18 @@ impl Out<'_> {
 
 impl<'a> Request<'a> {
     pub fn encode(&self, buf: &mut [u8]) -> Option<usize> {
+        let (kind, tenant, number, body): (u8, _, u64, &[u8]) = match *self {
+            Request::Add { tenant, number, record } => (1, tenant, number, Some(record).filter(|r| fits(r))?),
+            Request::Read { tenant, from } => (2, tenant, from, &[]),
+            Request::SetName { tenant, person, name } => (3, tenant, person, Some(name).filter(|n| name_fits(n))?),
+            Request::DropName { tenant, person } => (4, tenant, person, &[]),
+            Request::Names { tenant, from } => (5, tenant, from, &[]),
+        };
         let mut o = Out { buf, len: 0 };
-        match *self {
-            Request::Add { tenant, number, record } => {
-                if !fits(record) {
-                    return None;
-                }
-                o.put(&[1])?;
-                o.put(&tenant)?;
-                o.put(&number.to_be_bytes())?;
-                o.put(record)?;
-            }
-            Request::Read { tenant, from } => {
-                o.put(&[2])?;
-                o.put(&tenant)?;
-                o.put(&from.to_be_bytes())?;
-            }
-        }
+        o.put(&[kind])?;
+        o.put(&tenant)?;
+        o.put(&number.to_be_bytes())?;
+        o.put(body)?;
         Some(o.len)
     }
 
@@ -124,6 +137,9 @@ impl<'a> Request<'a> {
         match kind {
             1 if fits(record) => Some(Request::Add { tenant, number, record }),
             2 if record.is_empty() => Some(Request::Read { tenant, from: number }),
+            3 if name_fits(record) => Some(Request::SetName { tenant, person: number, name: record }),
+            4 if record.is_empty() => Some(Request::DropName { tenant, person: number }),
+            5 if record.is_empty() => Some(Request::Names { tenant, from: number }),
             _ => None,
         }
     }
@@ -225,7 +241,8 @@ mod tests {
     fn there_and_back() {
         let t = [7; 16];
         let mut b = [0; MAX_REQUEST];
-        for q in [Request::Add { tenant: t, number: u64::MAX, record: &[1; MAX_RECORD] }, Request::Add { tenant: t, number: 1, record: &[1] }, Request::Read { tenant: t, from: 9 }] {
+        for q in [Request::Add { tenant: t, number: u64::MAX, record: &[1; MAX_RECORD] }, Request::Add { tenant: t, number: 1, record: &[1] }, Request::Read { tenant: t, from: 9 },
+                  Request::SetName { tenant: t, person: 3, name: &[1; MAX_NAME] }, Request::DropName { tenant: t, person: 3 }, Request::Names { tenant: t, from: 1 }] {
             let n = q.encode(&mut b).unwrap();
             assert_eq!(Request::decode(&b[..n]), Some(q));
             for cut in 0..25.min(n) {
@@ -235,8 +252,19 @@ mod tests {
         assert_eq!(Request::Add { tenant: t, number: 1, record: &[1; MAX_RECORD + 1] }.encode(&mut [0; 9000]), None);
         assert_eq!(Request::Add { tenant: t, number: 1, record: &[] }.encode(&mut b), None);
         assert_eq!(Request::decode(&[&[1][..], &[0; 24], &[1; MAX_RECORD + 1]].concat()), None);
-        assert_eq!(Request::decode(&[&[2][..], &[0; 25]].concat()), None);
-        assert_eq!(Request::decode(&[&[3][..], &[0; 24]].concat()), None);
+        for name in [&[][..], &[1; MAX_NAME + 1]] {
+            assert_eq!(Request::SetName { tenant: t, person: 3, name }.encode(&mut b), None);
+            assert_eq!(Request::decode(&[&[3][..], &[0; 24], name].concat()), None);
+            assert_eq!(named(&[&[0; 8], name].concat()), None);
+        }
+        assert_eq!(named(&[0, 0, 0, 0, 0, 0, 1, 2, 9]), Some((258, &[9][..])));
+        assert_eq!(named(&[0; 7]), None);
+        for kind in [2, 4, 5] {
+            assert_eq!(Request::decode(&[&[kind][..], &[0; 25]].concat()), None);
+        }
+        for kind in [0, 6] {
+            assert_eq!(Request::decode(&[&[kind][..], &[0; 24]].concat()), None);
+        }
         for r in [Reply::Kept, Reply::Taken, Reply::Gap, Reply::Unavailable] {
             assert_eq!(r.encode(&mut b), Some(1));
             assert_eq!(Reply::decode(&b[..1]), Some(r));

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Default)]
 struct Memory {
     rows: Arc<Mutex<BTreeMap<([u8; 16], u64), Vec<u8>>>>,
+    names: Arc<Mutex<BTreeMap<([u8; 16], u64), Vec<u8>>>>,
     calls: Arc<AtomicUsize>,
     down: Arc<AtomicBool>,
 }
@@ -40,6 +41,24 @@ impl Store for Memory {
         self.up()?;
         for (_, r) in self.rows.lock().unwrap().range((*t, from)..=(*t, u64::MAX)) {
             if !take(r) {
+                break;
+            }
+        }
+        Ok(())
+    }
+    fn set_name(&mut self, t: &[u8; 16], person: u64, name: Option<&[u8]>) -> Result<(), Down> {
+        self.up()?;
+        let mut m = self.names.lock().unwrap();
+        match name {
+            Some(name) => m.insert((*t, person), name.to_vec()),
+            None => m.remove(&(*t, person)),
+        };
+        Ok(())
+    }
+    fn names(&mut self, t: &[u8; 16], from: u64, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down> {
+        self.up()?;
+        for ((_, person), name) in self.names.lock().unwrap().range((*t, from)..=(*t, u64::MAX)) {
+            if !take(&[&person.to_be_bytes()[..], name].concat()) {
                 break;
             }
         }

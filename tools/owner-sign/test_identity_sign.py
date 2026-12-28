@@ -44,7 +44,7 @@ class Reading(unittest.TestCase):
             raw = change(op)
             for bad in [raw[:n] for n in range(len(raw))] + [raw + b"\0", b"HQPOL1" + raw, b"X" + raw[1:]]:
                 self.assertRaises(t.Bad, t.read, bad)
-        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9]) + Q(3)),
+        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9])), change(bytes([10]) + Q(3)),
                     change(bytes([5]) + Q(3) + b"\x05"), change(bytes([5]) + Q(3) + b"\0"), change(bytes([4]) + Q(3) + b"\0"),
                     change(bytes([6]) + Q(3) + b"\x03" + Q(2 ** 64 - 1))):
             self.assertRaises(t.Bad, t.read, bad)

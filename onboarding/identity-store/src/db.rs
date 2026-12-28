@@ -100,4 +100,21 @@ impl Store for Mysql {
         }
         Ok(())
     }
+
+    fn set_name(&mut self, tenant: &[u8; 16], person: u64, name: Option<&[u8]>) -> Result<(), Down> {
+        self.with(|c| match name {
+            Some(name) => c.exec_drop("INSERT INTO names (tenant, person, name) VALUES (?, ?, ?) AS new ON DUPLICATE KEY UPDATE name = new.name", (&tenant[..], person, name)),
+            None => c.exec_drop("DELETE FROM names WHERE tenant = ? AND person = ?", (&tenant[..], person)),
+        })
+    }
+
+    fn names(&mut self, tenant: &[u8; 16], from: u64, take: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Down> {
+        let rows: Vec<(u64, Vec<u8>)> = self.with(|c| c.exec("SELECT person, name FROM names WHERE tenant = ? AND person >= ? ORDER BY person LIMIT ?", (&tenant[..], from, ROWS)))?;
+        for (person, name) in rows {
+            if !take(&[&person.to_be_bytes()[..], &name].concat()) {
+                break;
+            }
+        }
+        Ok(())
+    }
 }

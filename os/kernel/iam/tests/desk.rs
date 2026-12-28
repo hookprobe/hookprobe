@@ -526,3 +526,18 @@ fn two_admins() {
     // the second key has counted as well: a copy of it is noticed
     assert_eq!(why(w.sign_in(&Pk { counter: 9, ..dan })), Why::CopiedKey);
 }
+
+/// Nobody has confirmed the roles for 90 days: an admin can still get in to confirm them, and only that.
+#[test]
+fn the_list_is_overdue() {
+    let (mut w, ana, bob, ..) = office();
+    w.up += heqk_idlog::REVIEW_SECS;
+    assert_eq!(why(w.sign_in(&bob)), Why::Unknown);
+    let (mut a, role) = w.sign_in(&ana).unwrap();
+    assert_eq!(role, Role::Viewer);
+    let refused = w.change(&a, &ana, Op::SetRole { user: 3, role: Role::Viewer }).unwrap_err();
+    assert_eq!(refused.why, Why::Change(Refused::NotAllowed));
+    w.change(&a, &ana, Op::Review).unwrap();
+    assert_eq!(w.role(&mut a), Ok(Role::Admin));
+    assert_eq!(w.sign_in(&bob).unwrap().1, Role::Analyst);
+}

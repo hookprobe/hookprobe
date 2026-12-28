@@ -11,11 +11,14 @@ heqk cannot open a TLS connection to a database, so this program stands next to 
 | heqk to the connector | heqk's own channel (`os/kernel/htp-noise`) over TCP. Each knows the other's public key. No password |
 | the connector to MySQL | TLS, always. The certificate and the name of the server are always checked |
 
-**What it can do:** add a change, and read a customer's changes. Its database user has `SELECT` and `INSERT` on one table,
-so it can neither change nor delete anything. The table's primary key keeps two writers from adding the same number.
+**What it can do:** add a change, and read a customer's changes. Its database user has only `SELECT` and `INSERT` on that
+table, so it can neither alter nor delete one. The table's primary key keeps two writers from adding the same number.
+People's names are in a second table, sealed one by one. There it can also replace and delete, because a person may ask
+for that. The database's backups keep a deleted name until they expire.
 
 **What somebody who takes it over gets:** the records, which hold no personal data in clear, and the power to hide or
-withhold them. heqk notices both. It gets no key that signs or decrypts a change.
+withhold them. heqk notices both. It can also delete names or bring back an older one, which changes nobody's rights. It
+gets no key that signs or decrypts anything.
 
 ## Set up
 

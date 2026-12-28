@@ -9,7 +9,7 @@
 //! another: one writer per customer. Fields are `name=hex` lines, so no JSON parser is needed.
 use heqk_iam::{Author, Desk, Refusal, Session, Step, Time, Visitor, Waiting};
 use heqk_idlog::{Head, Log, Memory, Op, Proof, Role, Site, Touch, MAX_RECORD};
-use heqk_idstore::{CustomerKey, Link, Reply, Request, HELLO, MAX_REPLY, MAX_REQUEST, SEAL, TAG};
+use heqk_idstore::{CustomerKey, Kind, Link, Reply, Request, HELLO, MAX_REPLY, MAX_REQUEST, SEAL, TAG};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::{initiator_read_msg2, initiator_write_msg1, InitiatorRandomness, KeyPair, ResponderPub};
 use sha2::{Digest, Sha256};
@@ -84,6 +84,12 @@ impl Store {
         out.truncate(n);
         self.line = Some((s, link));
         Ok(out)
+    }
+    fn kept(&mut self, q: &Request) -> Res<()> {
+        match Reply::decode(&self.ask(q)?) {
+            Some(Reply::Kept) => Ok(()),
+            other => Err(format!("the store says {other:?}")),
+        }
     }
 }
 fn send(s: &mut TcpStream, b: &[u8]) -> Res<()> {
@@ -184,7 +190,7 @@ impl Server {
             let before = self.log.head();
             for sealed in page {
                 let (mut record, number) = ([0; MAX_RECORD], self.log.head().number + 1);
-                let n = self.store.key.open(&TENANT, number, sealed, &mut record).ok_or(format!("change {number} does not open"))?;
+                let n = self.store.key.open(Kind::Change, &TENANT, number, sealed, &mut record).ok_or(format!("change {number} does not open"))?;
                 self.log.apply(&record[..n], &Site { origin: &origin, rp_id_hash: &rp }).map_err(|e| format!("change {}: {e:?}", self.log.head().number + 1))?;
             }
             if self.log.head() == before {
@@ -200,7 +206,7 @@ impl Server {
         let Some(record) = self.waiting.clone() else { return Ok(()) };
         let number = self.log.head().number + 1;
         let mut sealed = [0; heqk_idstore::MAX_RECORD];
-        let n = self.store.key.seal(&TENANT, number, &record, &mut sealed).ok_or("seal")?;
+        let n = self.store.key.seal(Kind::Change, &TENANT, number, &record, &mut sealed).ok_or("seal")?;
         let r = self.store.ask(&Request::Add { tenant: TENANT, number, record: &sealed[..n] })?;
         match Reply::decode(&r) {
             Some(Reply::Kept) => {}
@@ -285,6 +291,7 @@ impl Server {
                     b"lend" => Op::Lend { user: user()?, role: q.role()?, until: until()? },
                     b"recover" => Op::Recover { user: user()?, key: key?, until: until()? },
                     b"remove" => Op::RemoveUser { user: user()? },
+                    b"review" => Op::Review,
                     b"remove-key" => Op::RemoveKey { user: user()?, id: q.get("key")? },
                     _ => return Err("op".into()),
                 };
@@ -309,6 +316,33 @@ impl Server {
                 let (w, mut out) = (self.second.as_ref().ok_or("nothing waits")?, [0; MAX_RECORD]);
                 let step = self.desk.approve_second(&mut self.log, v, w, &q.touch()?, time, &site, &mut out).map_err(no)?;
                 (self.finish(step, &out)?, None)
+            }
+            "/set-name" => {
+                let (s, mut sealed) = (inside?, [0; heqk_idstore::MAX_NAME]);
+                let n = self.store.key.seal(Kind::Name, &TENANT, s.user, q.get("name")?, &mut sealed).ok_or("too long")?;
+                self.store.kept(&Request::SetName { tenant: TENANT, person: s.user, name: &sealed[..n] })?;
+                (String::new(), None)
+            }
+            "/names" | "/drop-name" | "/stored-names" => {
+                if me.is_none_or(|m| m.1 != Role::Admin) {
+                    return Err("not an admin".into());
+                }
+                if q.path == "/drop-name" {
+                    self.store.kept(&Request::DropName { tenant: TENANT, person: q.number("user")? })?;
+                    return Ok((String::new(), None));
+                }
+                let bytes = self.store.ask(&Request::Names { tenant: TENANT, from: 0 })?;
+                if q.path == "/stored-names" {
+                    return Ok((format!("bytes={}", hex(&bytes)), None));
+                }
+                let Some(Reply::Page(page)) = Reply::decode(&bytes) else { return Err("the store has no answer".into()) };
+                let mut text = String::new();
+                for entry in page {
+                    let ((person, sealed), mut name) = (heqk_idstore::named(entry).ok_or("not a name")?, [0; heqk_idstore::MAX_NAME]);
+                    let n = self.store.key.open(Kind::Name, &TENANT, person, sealed, &mut name).ok_or(format!("the name of {person} does not open"))?;
+                    text += &format!("person{person}={}\n", hex(&name[..n]));
+                }
+                (text, None)
             }
             "/stored" => (format!("bytes={}", hex(&self.store.ask(&Request::Read { tenant: TENANT, from: 1 })?)), None),
             "/load" => {

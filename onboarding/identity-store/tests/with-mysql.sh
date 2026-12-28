@@ -19,7 +19,7 @@ mkdir "$tmp/tls" "$tmp/init"
 cp "$tmp/ca.pem" "$tmp/server.pem" "$tmp/server.key" "$tmp/tls/"
 { cat "$here/schema.sql"
   echo "CREATE USER 'connector'@'%' IDENTIFIED BY 'test-only' REQUIRE SSL;"
-  echo "GRANT SELECT, INSERT ON identity.changes TO 'connector'@'%';"; } > "$tmp/init/schema.sql"
+  sed -n 's/^-- GRANT/GRANT/p' "$here/schema.sql"; } > "$tmp/init/schema.sql"
 chmod -R a+rX "$tmp/tls" "$tmp/init"; chmod a+x "$tmp"   # the server in the container is another user; test keys only
 
 "$oci" run -d --name "$name" --memory 700m -p 127.0.0.1::3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes \
@@ -33,5 +33,5 @@ for i in $(seq 1 90); do
   sleep 1
 done
 rights=$("$oci" exec "$name" mysql -h127.0.0.1 -uroot -N -e "SHOW GRANTS FOR 'connector'@'%'")
-[ "$(grep -c GRANT <<<"$rights")" = 2 ] && grep -q 'GRANT SELECT, INSERT ON `identity`.`changes`' <<<"$rights" || { echo "with-mysql: rights: $rights" >&2; exit 1; }
+[ "$(grep -c GRANT <<<"$rights")" = 3 ] && grep -q 'GRANT SELECT, INSERT ON `identity`.`changes`' <<<"$rights" && grep -q 'GRANT SELECT, INSERT, UPDATE, DELETE ON `identity`.`names`' <<<"$rights" || { echo "with-mysql: rights: $rights" >&2; exit 1; }
 IDSTORE_TEST_PORT=$port IDSTORE_TEST_CA=$tmp/ca.pem IDSTORE_TEST_OTHER_CA=$tmp/other.pem "$@"
