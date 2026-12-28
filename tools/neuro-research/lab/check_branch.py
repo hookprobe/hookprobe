@@ -9,7 +9,7 @@ Usage: check_branch.py REF FOLDER [--keep]   FOLDER holds <name>.img and, if the
        check_branch.py --selftest
 A corpus named gap* is also judged by gap_cases.py. Exit 1 if a replay fails, an alert disappears, ordinary traffic (the first label) gets a new
 alert, or a gap case is wrong. A new alert on an attack is printed, not judged. Three replays at a time. Needs qemu-system-aarch64 and the pinned nightly."""
-import concurrent.futures, glob, os, re, shutil, subprocess, sys, tempfile
+import concurrent.futures, glob, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -52,10 +52,13 @@ def selftest():
 def main(ref, folder, keep):
     folder = os.path.abspath(folder); git = ["git", "-C", HERE]
     commit = subprocess.run(git + ["rev-parse", "--short=9", ref + "^{commit}"], check=True, capture_output=True, text=True).stdout.strip()
-    tree = tempfile.mkdtemp(prefix="heqk-check-"); os.rmdir(tree); out = f"{folder}/{commit}"; os.makedirs(out, exist_ok=True)
+    cache = os.path.expanduser("~/.cache/heqk-check"); tree = cache + "/tree"; out = f"{folder}/{commit}"; os.makedirs(out, exist_ok=True)
     chain = glob.glob(os.path.expanduser("~/.rustup/toolchains/nightly-*/bin"))
     env = dict(os.environ, PATH=":".join(sorted(chain, reverse=True)[:1] + [os.environ["PATH"]]))
+    if os.path.exists(tree): sys.exit(f"{tree} exists: another check runs, or one was kept. Remove it with: git worktree remove --force {tree}")
+    os.makedirs(cache + "/target", exist_ok=True)
     subprocess.run(git + ["worktree", "add", "-q", "--detach", tree, commit], check=True)
+    os.symlink(cache + "/target", tree + "/os/kernel/target")                     # same path and same build folder each time: only changes are rebuilt
     bad = False
     try:
         run = tree + "/tools/detbench/run.sh"
