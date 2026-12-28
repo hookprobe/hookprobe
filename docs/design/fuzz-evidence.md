@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twentieth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-first are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -369,6 +369,25 @@ twenty-one seeds (lives made up here), under a memory limit of 2048 MB, **withou
 #22	INITED cov: 180 ft: 401 corp: 16/283b exec/s: 0 rss: 26Mb
 #11480840	DONE   cov: 183 ft: 707 corp: 109/3397b lim: 4096 exec/s: 38142 rss: 27Mb
 Done 11480840 runs in 301 second(s)
+```
+
+It has not run in CI.
+
+A twenty-first target, `graph_ledger`, followed: one life of `os/rf/rf-graph-cost`, the host model that turns RF records
+into graph writes and stores them under the graph's rules. The check keeps a second account of every node and edge and
+of who is charged for them. It found two defects in the ledger: an edge pushed out to make room could take with it a
+node the new edge needed, which came back with a new first-seen time and charged to another writer whatever its quota;
+and a refused write could already have cost another writer an edge. Both are fixed, and the crate has a test for each
+that fails on the ledger as it was. Of 62 faults put into the crate one at a time, all were stopped, each by a stated
+property (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its twenty-two seeds (lives made
+up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 64861 runs in 61 s, cov 588 to 689
+seed 2: 62098 runs in 61 s, cov 588 to 683
+seed 3: 61227 runs in 61 s, cov 588 to 688
+seed 4: 67051 runs in 61 s, cov 588 to 691
+seed 5: 63732 runs in 61 s, cov 588 to 681
 ```
 
 It has not run in CI.

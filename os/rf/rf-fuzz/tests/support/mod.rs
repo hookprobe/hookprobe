@@ -171,6 +171,7 @@ pub fn seeds() -> Vec<Seed> {
     clock_seeds(&mut out);
     airtime_seeds(&mut out);
     meter_seeds(&mut out);
+    ledger_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1712,4 +1713,72 @@ fn meter_seeds(out: &mut Vec<Seed>) {
     life("a-window-of-one-frame", setup(half_a_bin_off, db_6, frames_1), &[window(low, &[0]), window(low, &[frame(lowest, lowest, lowest, at_the_limit)]), window(low, &[frame(lowest, lowest, lowest, just_under)])]);
     let on = window(low | a_minute_after, &[frame(lowest, highest_bin, lowest, well_over); 8]);
     life("a-minute-between-windows-and-the-unit-starts-again", setup(on_the_edges, db_6, frames_8), &[on.clone(), on.clone(), window(low | restart_after, &[frame(lowest, lowest, lowest, well_over); 8]), on.clone(), on]);
+}
+
+fn ledger_seeds(out: &mut Vec<Seed>) {
+    // lives of the graph ledger in the form `rf_fuzz::ledger_under` reads: a set-up byte
+    // (the places for nodes and edges, whose quota is whose, the window), then three bytes
+    // a step: the writer, the record and the time since the last step; then two that name
+    let setup = |places: u8, quotas: u8, window: u8| places | quotas << 2 | window << 4;
+    // 16 places are two buckets or two sets: everything is in reach of everything
+    let (all_16, nodes_16, edges_16, all_64) = (0u8, 1u8, 2u8, 3u8);
+    let (a_second, s_100, an_hour, seven_days) = (0u8, 1u8, 2u8, 3u8);
+    // with the quotas in their own order: 64 of both; 4 nodes; 3 edges; 6 nodes and 5 edges
+    let (free, few_nodes, few_edges, few_of_both) = (0u8, 1u8, 2u8, 3u8);
+    let (every_window, on_use, change, remote_id, detection, hypothesis, operational, other) = (0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    // the time since the last step
+    let (at_once, second, half, second_early, whole, second_late) = (0u8, 2u8, 4u8, 5u8, 6u8, 7u8);
+    let step = |writer: u8, record: u8, after: u8, a: u8, b: u8| [writer | record << 2 | after << 5, a, b];
+    let edge = |writer: u8, after: u8, from: u8, to: u8| [writer | other << 2 | after << 5, from | to << 4, 1];
+    let sweep = |after: u8| [other << 2 | after << 5, 0, 0];
+    // sixteen edges over eight nodes, a second apart: 0 to 3, each to 4 to 7
+    let grid = |i: u8| edge(free, second, i % 4, 4 + i / 4);
+    let mut life = |name: &str, setup: u8, steps: &[[u8; 3]]| add(out, "graph_ledger", name.into(), &[vec![setup], steps.concat()].concat());
+
+    life("every-window-a-node", setup(all_64, 0, s_100), &(0..12).map(|w| step(free, every_window, second, 1, w)).collect::<Vec<_>>());
+    life("on-use-one-standing-edge", setup(all_64, 0, s_100), &(0..12).map(|w| step(free, on_use, second, 1, w)).collect::<Vec<_>>());
+    life(
+        "every-kind-of-record",
+        setup(all_64, 0, an_hour),
+        &[
+            step(free, every_window, at_once, 5, 1),
+            step(free, on_use, second, 5, 2),
+            step(free, change, second, 5, 3),
+            step(free, change, second, 5, 0x84),
+            step(free, remote_id, second, 1, 6),
+            step(free, detection, second, 0x35, 0x21),
+            step(free, hypothesis, second, 0x26, 3),
+            step(free, operational, second, 5, 1),
+            step(free, operational, second, 5, 0x42),
+        ],
+    );
+    life("again-a-second-before-the-window-ends", setup(all_64, 0, s_100), &[step(free, every_window, at_once, 1, 1), step(free, every_window, second_early, 1, 1)]);
+    life("again-when-the-window-has-passed", setup(all_64, 0, s_100), &[step(free, every_window, at_once, 1, 1), step(few_nodes, every_window, whole, 1, 1)]);
+    life("a-sweep-a-second-early-takes-nothing", setup(all_64, 0, seven_days), &[step(free, every_window, at_once, 1, 1), sweep(second_early)]);
+    life("a-sweep-at-the-window-takes-it", setup(all_64, 0, seven_days), &[step(free, every_window, at_once, 1, 1), step(free, every_window, second, 1, 2), sweep(second_early)]);
+    life("a-writer-at-its-node-quota", setup(all_64, 0, s_100), &(0..8).map(|w| step(few_nodes, every_window, second, 1, w)).collect::<Vec<_>>());
+    life("a-writer-at-its-edge-quota-replaces-its-own", setup(edges_16, 0, s_100), &[grid(0), grid(1), edge(few_edges, second, 0, 5), edge(few_edges, second, 1, 5), edge(few_edges, second, 0, 6), edge(few_edges, second, 1, 6)]);
+    life("a-writer-at-its-edge-quota-with-none-in-reach", setup(all_64, 0, s_100), &(0..16).map(|i| edge(few_edges, second, i % 4, 4 + i / 4)).collect::<Vec<_>>());
+    let full: Vec<[u8; 3]> = (0..16).map(grid).collect();
+    life("two-full-sets-lose-the-oldest", setup(all_16, 0, s_100), &[full.clone(), vec![edge(few_nodes, second, 8, 9)]].concat());
+    life("two-full-sets-lose-one-past-the-window", setup(all_16, 0, s_100), &[full.clone(), vec![edge(few_nodes, second_late, 8, 9)]].concat());
+    // the oldest edge is the only one at node 8, and the write needs node 8
+    let needed: Vec<[u8; 3]> = [vec![edge(free, at_once, 8, 9)], full[..15].to_vec(), vec![edge(few_nodes, second, 8, 0)]].concat();
+    life("the-edge-that-makes-room-is-the-last-at-a-node-that-is-needed", setup(all_16, 0, s_100), &needed);
+    // sixteen edges over fifteen nodes, and a record that brings two more
+    let star = [vec![edge(free, at_once, 0, 1), edge(free, second, 1, 0)], (0..14).map(|i| edge(free, second, i, 14)).collect()].concat();
+    life("no-place-for-two-nodes-and-nobody-pays", setup(all_16, 0, s_100), &[star, vec![step(few_nodes, remote_id, second, 1, 1)]].concat());
+    life("a-node-table-that-is-full", setup(nodes_16, 0, s_100), &(0..20).map(|w| step(free, every_window, second, 1 | (w >> 4) << 2, w & 15)).collect::<Vec<_>>());
+    life("an-edge-from-a-node-to-itself", setup(all_64, 0, s_100), &[edge(few_nodes, at_once, 3, 3), edge(few_nodes, second, 3, 3), sweep(whole)]);
+    // the node stays charged to the writer that brought it after that writer's edge is gone
+    life("a-node-outlives-the-edge-that-brought-it", setup(all_64, 0, s_100), &[edge(free, at_once, 1, 2), edge(few_nodes, half, 3, 2), sweep(half)]);
+    let [w, a, _] = edge(few_nodes, second, 1, 2);
+    life("two-kinds-of-edge-between-the-same-nodes", setup(all_16, 0, s_100), &[edge(free, at_once, 1, 2), [w, a, 3], [w, a, 3], sweep(second_early)]);
+    // twelve nodes of another writer's, four of its own: no place for a node, whatever edge could go
+    let no_place = [(0..11).map(|i| step(free, every_window, at_once, 1, i)).collect(), (0..3).map(|i| edge(few_edges, second, i, 3)).collect(), (0..10).map(|i| edge(few_edges, second, 4 + i, i % 4)).collect::<Vec<_>>()].concat();
+    life("no-place-for-a-node-is-said-before-the-edge-quota", setup(nodes_16, 0, s_100), &no_place);
+    life("a-window-of-a-second", setup(all_16, 0, a_second), &[grid(0), grid(0), step(free, on_use, at_once, 1, 1), step(free, on_use, at_once, 1, 1), sweep(second)]);
+    let four: Vec<[u8; 3]> = (0..60u8).map(|i| step(i % 4, i.wrapping_mul(5) % 8, second, i.wrapping_mul(37), i.wrapping_mul(29) | 1)).collect();
+    life("four-writers-over-one-storage", setup(all_16, 1, s_100), &four);
+    life("four-writers-with-room", setup(all_64, few_of_both, an_hour), &four);
 }

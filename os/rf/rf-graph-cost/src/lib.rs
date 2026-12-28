@@ -569,7 +569,6 @@ impl<'a> Ledger<'a> {
         self.nodes[s] = NodeSlot { id: node.id, first_s: ts, refs: 1, by, kind: node.kind as u8 };
         self.node_count += 1;
         self.held[by as usize].nodes = self.held[by as usize].nodes.saturating_add(1);
-        self.c.nodes_created += 1;
         Some(s as u16)
     }
 
@@ -668,7 +667,8 @@ impl<'a> Ledger<'a> {
         }
         let o = owner as usize;
         let new_from = self.node_find(w.from).is_none();
-        let new_to = self.node_find(w.to).is_none();
+        // an edge from a node to itself needs one place, not two
+        let new_to = w.to != w.from && self.node_find(w.to).is_none();
         let needed = u16::from(new_from) + u16::from(new_to);
         if needed > 0 && self.held[o].nodes.saturating_add(needed) > self.quota[o].nodes {
             return self.refuse(owner, Reason::NodeQuota);
@@ -676,14 +676,29 @@ impl<'a> Ledger<'a> {
         if (new_from && !self.has_room(w.from)) || (new_to && !self.has_room(w.to)) {
             return self.refuse(owner, Reason::Bucket);
         }
+        let mut own = None;
         if self.held[o].edges >= self.quota[o].edges {
-            match self.oldest(sets, |e| e.by == owner as u16) {
-                None => return self.refuse(owner, Reason::EdgeQuota),
-                Some(i) => {
-                    self.edge_remove(i);
-                    self.c.quota_replacements += 1;
-                }
+            own = self.oldest(sets, |e| e.by == owner as u16);
+            if own.is_none() {
+                return self.refuse(owner, Reason::EdgeQuota);
             }
+        }
+        // Both nodes are taken hold of before any edge goes. An edge that makes room may
+        // be the last one at a node this write needs: the node would go with it, and come
+        // back with a new first-seen time, charged to this writer whatever its quota. And
+        // a write that finds no place for a node must not have cost anyone an edge.
+        let Some(from) = self.node_ref(w.from, owner, ts_s) else {
+            return self.refuse(owner, Reason::Bucket);
+        };
+        let Some(to) = self.node_ref(w.to, owner, ts_s) else {
+            // Both nodes were new and wanted the last place of one bucket.
+            self.node_unref(from);
+            return self.refuse(owner, Reason::Bucket);
+        };
+        self.c.nodes_created += needed as u64;
+        if let Some(i) = own {
+            self.edge_remove(i);
+            self.c.quota_replacements += 1;
         }
         let mut set = if self.set_len(sets.0) <= self.set_len(sets.1) { sets.0 } else { sets.1 };
         if self.set_len(set) >= WAYS {
@@ -696,14 +711,6 @@ impl<'a> Ledger<'a> {
                 self.edge_remove(v);
             }
         }
-        let Some(from) = self.node_ref(w.from, owner, ts_s) else {
-            return self.refuse(owner, Reason::Bucket);
-        };
-        let Some(to) = self.node_ref(w.to, owner, ts_s) else {
-            // Both nodes were new and wanted the last place of one bucket.
-            self.node_unref(from);
-            return self.refuse(owner, Reason::Bucket);
-        };
         let at = set * WAYS + self.set_len(set);
         self.edges[at] = EdgeSlot {
             last: ts_s,
@@ -1023,5 +1030,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An edge between two nodes that stand for what others hold.
+    fn other(from: u64, to: u64) -> Write {
+        Write { kind: EdgeKind::Other, from: NodeRef::other(from), to: NodeRef::other(to) }
+    }
+
+    #[test]
+    fn making_room_does_not_lose_a_node_the_write_needs() {
+        // two sets, so every edge is in reach of every write
+        let (mut n, mut e) = storage(64, 16);
+        let mut l = Ledger::new(&mut n, &mut e, 1_000).unwrap();
+        l.set_quota(S, Quota { nodes: 64, edges: 64 });
+        l.set_quota(2, Quota { nodes: 0, edges: 64 });
+        for i in 0..16 {
+            assert_eq!(l.write(S, other(i, 100), i as u32), Outcome::Stored);
+        }
+        // Writer 2 may bring no node. Both ends of its edge are there, and the edge that
+        // goes to make room is the only one at the first.
+        assert_eq!(l.write(2, other(0, 1), 50), Outcome::Stored);
+        assert_eq!((l.held(S).nodes, l.held(2)), (17, Quota { nodes: 0, edges: 1 }));
+        assert_eq!((l.first_seen(NodeRef::other(0)), l.counters().nodes_created, l.counters().evictions), (Some(0), 17, 1));
+    }
+
+    #[test]
+    fn a_write_that_finds_no_place_costs_nobody_an_edge() {
+        let (mut n, mut e) = storage(16, 16);
+        let mut l = Ledger::new(&mut n, &mut e, 1_000).unwrap();
+        l.set_quota(S, Quota { nodes: 64, edges: 64 });
+        l.set_quota(2, Quota { nodes: 64, edges: 64 });
+        // 16 edges over 15 nodes; the oldest edge is not the last one at either end
+        let star = (0..14).map(|i| other(i, 14));
+        for (t, w) in [other(0, 1), other(1, 0)].into_iter().chain(star).enumerate() {
+            assert_eq!(l.write(S, w, t as u32), Outcome::Stored);
+        }
+        // one place is left and two nodes are new
+        assert_eq!(l.write(2, other(50, 51), 50), Outcome::Refused(Reason::Bucket));
+        assert_eq!((l.nodes_held(), l.edges_held(), l.held(S), l.held(2)), (15, 16, Quota { nodes: 15, edges: 16 }, Quota::default()));
+        assert_eq!((l.counters().evictions, l.counters().nodes_created, l.refused(2)), (0, 15, 1));
+    }
+
+    #[test]
+    fn an_edge_from_a_node_to_itself_needs_one_place() {
+        let (mut n, mut e) = storage(64, 64);
+        let mut l = Ledger::new(&mut n, &mut e, 1_000).unwrap();
+        l.set_quota(S, Quota { nodes: 1, edges: 4 });
+        assert_eq!(l.write(S, other(5, 5), 0), Outcome::Stored);
+        assert_eq!((l.nodes_held(), l.held(S), l.counters().nodes_created), (1, Quota { nodes: 1, edges: 1 }, 1));
+        l.sweep(1_000);
+        assert_eq!((l.nodes_held(), l.edges_held()), (0, 0));
     }
 }

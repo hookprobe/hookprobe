@@ -154,3 +154,10 @@ path = "fuzz_targets/airtime_meter.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "graph_ledger"
+path = "fuzz_targets/graph_ledger.rs"
+test = false
+doc = false
+bench = false

@@ -146,6 +146,7 @@ dependencies = [
  "remoteid-decoder",
  "rf-correlate",
  "rf-evidence",
+ "rf-graph-cost",
  "rid-ingest",
  "sensor-command",
  "sensor-detect",

@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and ten
+Checks for the code in this workspace that reads bytes an unknown sender chose, and eleven
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
 several clocks, the arithmetic that says in what area an emitter lies, the rules for
 which image a sensor unit starts with the store their state is kept in, the check on
 two position reports of one sender, the clock that evidence is timed by, the tally of time
-on air in a slice within an hour, and the meter that counts that time from spectra. Each
-check takes any byte string, runs the code on it, and panics when something that must
-hold for every input does not. See the workspace [README](../README.md).
+on air in a slice within an hour, the meter that counts that time from spectra, and the
+model of the evidence graph's tables. Each check takes any byte string, runs the code on
+it, and panics when something that must hold for every input does not. See the workspace [README](../README.md).
 
 Backlog item R0-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
@@ -43,6 +43,7 @@ same way. This crate and
 | `clock_life` | `evidence-time`: one life of a sensor's clock in a world the check keeps and the clock is never told. Time passes on an oscillator that runs true, or as slow or as fast as the stated drift allows; readings come that are true to within what they state, that are not, that are not authenticated, that state no bound or name no source | Nothing stops it. While the drift is within what was stated and the last reading taken with a bound was true, the common time of every moment is inside its stamp's interval, timed exactly or early or late by what the caller says it may be, before the clock was set or after. A true reading and a clock whose bound holds are never found apart; a reading found apart is taken with a bound that holds what the clock said too. The bound only widens away from where the clock was set; nothing without a bound moves a clock that has one; a refused reading changes nothing. Order between two moments is said only where the bounds say it and is then the true order; two things that lasted overlapped for no less than is called certain and no more than is called possible. The time between two counts of one oscillator is their difference to within the drift over it. OP-04 is reported exactly when the clock is not synchronised or its bound is over the limit. The same steps give the same life twice |
 | `airtime` | `slice-airtime`: one life of a receiver's slices in a world the check keeps and the tally is never told. Something is truly on air a thousandth of the time, a tenth, half or always; windows of 2 ms to a minute are measured and reported with their true share or less, some twice, some late, some overlapping, some from another boot; time passes unreported; the unit starts again | Nothing stops it. A slice's sum is never more than was truly on air from where the sum begins to the end of the last window counted, and that stretch is never longer than the hour; the same of every report that a sum is above. The sum is what a second count gives, kept window by window and not in parts of the hour. What is said of a slice changes only when it should: above when the sum passes the factor times one device's limit, no longer when it is back at or under the limit or the unit started again, each once. A reading of a span in no slice, of a window of no length or longer than a part, with a share above the whole, from an older boot, of a window that began before the last one ended or older than the hour counts for nothing; the counts are of what happened. The same steps give the same life twice |
 | `airtime_meter` | `slice-airtime`'s meter: up to forty windows of 1 to 40 spectra the check makes, in four sets of bins (on the slices' edges, half a bin off, one bin in the widest slice and none in the others, edges on half hertz), with something on air in the lowest or the highest bin that lies wholly in a slice or in the bin below it, at the limit, a tenth of a decibel under it or far over; floors that move, frames the meter was not given, spectra of another length; the unit starts again; every reading goes to a tally | Nothing stops it. The share is never more than was truly on air in the slice, and is exactly the frames in which a bin wholly in the slice was at or above the limit, of the frames given, cut to a whole thousandth. The limit is the floor of the window before. There is no share before a first floor, when the floor moved, or when the frames were not the ones the detector counted. There is one reading for each slice that holds a whole bin, of the slice edge to edge, and the part the meter says it watches is those bins. The tally takes every reading as one of its slice, and its sum is the shares' and never more than was truly on air. The same bytes give the same life twice |
+| `graph_ledger` | `rf-graph-cost`: up to 160 records of every kind by four writers, turned into graph writes and stored in tables of 16 or 64 places under four quotas and four windows, with sweeps, edges of two kinds between nodes that stand for what others hold, and time that stands still, passes, or reaches the window to the second | Nothing stops it. No writer holds more than its quota, and what a writer is said to hold is what a second account gives. A node lives only while an edge points at it and stays charged to the writer that brought it, with its first-seen time, until its last edge is gone. A refused write stores nothing and takes nothing; a stored one takes at most one edge, the writer's own at its quota and otherwise one of at least sixteen, and where every edge is in reach the least recently seen. A repeated edge changes its count and time and nothing else. A sweep takes every edge not seen for the window and no other. Every refusal has the reason stated for it. A record causes as many writes as stated, of the kinds stated. The same bytes give the same life twice |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -60,7 +61,8 @@ free of personal data after `minimised()`.
   locates every burst and every group twice, three times over, `clock_life`, which
   stamps every kept moment twelve ways and compares every pair at each step,
   `airtime`, which counts three slices a second way after every step, and
-  `airtime_meter`, which makes up to 1 600 spectra;
+  `airtime_meter`, which makes up to 1 600 spectra; a hundredth for `graph_ledger`, which
+  compares every edge held with every one before after each write;
   `update_store`, which reads its store several times a step, a twentieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
@@ -72,7 +74,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-382 inputs, written by `examples/seeds.rs` and never stored in the repository:
+404 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -181,7 +183,17 @@ between; a threshold nothing reaches, one only the loudest reaches, and the floo
 one bin in the widest slice and none in the others; edges on half hertz; one frame in
 three and one in forty; windows of one frame; a minute between windows and a unit that
 starts again). A test pins the windows that gave a share, those that gave none and why,
-the frames counted, the frames truly on air, and what a tally holds at the end. And twenty-four pairs
+the frames counted, the frames truly on air, and what a tally holds at the end. And
+twenty-two lives of the graph model's ledger for `graph_ledger` (a node for every window,
+or one standing edge; every kind of record; a record again a second before the window
+ends and when it has passed; a sweep a second early and in time; a writer at its node
+quota; at its edge quota, with an edge of its own in reach and with none; two full sets
+that lose the oldest edge, inside the window and past it; an edge that goes and is the
+last at a node the write needs; no place for two nodes, or for one; a full node table;
+an edge from a node to itself; two kinds of edge between the same nodes; a node that
+outlives the edge that brought it; a window of a second; four writers at once, crowded
+and with room). A test pins the writes stored, seen and refused, the edges that went and
+why, and what is held at the end. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -588,6 +600,45 @@ Done 11480840 runs in 301 second(s)
 
 It has not run in CI.
 
+`graph_ledger` followed, with twenty-two seeds, and found two defects in `rf-graph-cost`'s
+ledger before it had any. An edge pushed out to make room could be the last one at a node
+the new edge needed: the node went with it and came back with a new first-seen time,
+charged to the writer of the new edge, whatever that writer's quota. And a write refused
+because two new nodes wanted the last place could already have pushed out an edge of
+someone else's. Both are fixed: the ledger takes hold of both nodes before any edge goes.
+It also counted an edge from a node to itself as needing two places; no record makes such
+an edge, and that is corrected too. The crate has a test for each, and all three fail on
+the ledger as it was. The pinned figures of its scenes did not move. The graph's own
+table has the first order of steps still; see the crate's README. Run by hand, five runs of
+60 s side by side, without the sanitizer, each under a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 64861 runs in 61 s, cov 588 to 689
+seed 2: 62098 runs in 61 s, cov 588 to 683
+seed 3: 61227 runs in 61 s, cov 588 to 688
+seed 4: 67051 runs in 61 s, cov 588 to 691
+seed 5: 63732 runs in 61 s, cov 588 to 681
+```
+
+It has not run in CI.
+
+### What the `graph_ledger` check stops
+
+62 faults were put into `rf-graph-cost` one at a time (a quota let past by one, or not
+checked; another's edge taken at a quota; a refusal that is not counted, or has another
+reason; the newest edge pushed out and not the oldest; an edge past its window renewed,
+or one inside it swept; a count or a time not renewed; a reference not counted or not
+given back; a node charged to nobody, or kept without an edge; an edge or a node found by
+half its name; a hole left in a set; the class of a hypothesis; a write left out of a
+record, or of another kind), in scratch copies, with this check's seeds, mutations and
+random bytes run after each. All 62 were stopped, every one by a stated property.
+
+The first run stopped 60. Two got through: no two edges of different kinds were ever
+written between the same nodes, and nothing held that want of a place is said before the
+edge quota. A second kind of edge, two seeds and that statement were added, and all 62
+were run again for the figures above. The statement was too strict at first, and random
+bytes said so: with one place left and two new nodes, each node has room by itself.
+
 ### What the `airtime_meter` check stops
 
 40 faults were put into the meter one at a time (a bin that reaches over a slice's edge
@@ -725,6 +776,10 @@ Limits:
   state less: what a detector that over-reads does to the sum is outside it, as it is
   outside the crate's promise. The detector is not in it, and the meter has a check of
   its own.
+- `graph_ledger` never lets time run backwards, sets each writer's quota once, and uses
+  tables of 16 and 64 places where the graph's have thousands. With 64 it cannot tell
+  which sixteen edges were in reach of a write, so "the least recently seen" is held only
+  with 16. It says nothing about the real table, which is other code.
 - `airtime_meter` hands the meter window reports made here and not by the detector, so
   a floor the detector gets wrong is outside it. At most one bin in each slice is loud in
   a frame, and noise is a flat level 2 dB under the limit. Its four sets of spectra are

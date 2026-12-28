@@ -85,6 +85,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::meter_under(b);
             run.measured + run.on_frames.iter().sum::<u32>()
         }
+        "graph_ledger" => {
+            let run = rf_fuzz::ledger_under(b);
+            run.stored + run.seen + run.replaced + run.evicted + run.expired
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -210,6 +214,8 @@ fn iters_for(target: &str) -> u64 {
         "airtime" => iters() / 50,
         // up to forty windows of forty spectra, twice
         "airtime_meter" => iters() / 50,
+        // every edge held is compared with every one before, after every write, twice
+        "graph_ledger" => iters() / 100,
         _ => iters(),
     }
 }
@@ -1546,4 +1552,65 @@ fn the_seeds_for_the_meter_hold_the_lives_they_are_named_for() {
     assert_eq!(life("a-window-of-one-frame").3, [1, 1, 1]);
     // what was counted before the unit started again is not in the sum
     assert_eq!(life("a-minute-between-windows-and-the-unit-starts-again").5, [160_000, 160_000, 160_000]);
+}
+
+#[test]
+fn the_seeds_for_the_ledger_hold_the_lives_they_are_named_for() {
+    // (name; writes that stored an edge, that found it there, and that were refused for
+    // the node quota, for want of a place, for the edge quota; edges replaced by their own
+    // writer, pushed out, pushed out inside the window, and expired; nodes and edges held
+    // at the end; what they are, folded together)
+    type Kept = (&'static str, (u32, u32, [u32; 3]), (u32, u32, u32, u32), (u32, u32), u64);
+    let lives: [Kept; 22] = [
+        ("every-window-a-node", (12, 0, [0, 0, 0]), (0, 0, 0, 0), (13, 12), 0xf5191eaf94d2c624),
+        ("on-use-one-standing-edge", (1, 11, [0, 0, 0]), (0, 0, 0, 0), (2, 1), 0xc9d4f0a9fd2ff9de),
+        ("every-kind-of-record", (15, 3, [0, 0, 0]), (0, 0, 0, 0), (12, 15), 0x63a9bfe09be03f1c),
+        ("again-a-second-before-the-window-ends", (1, 1, [0, 0, 0]), (0, 0, 0, 0), (2, 1), 0xddcf6a435de8389f),
+        ("again-when-the-window-has-passed", (2, 0, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0xb2834c7a5343a298),
+        ("a-sweep-a-second-early-takes-nothing", (1, 0, [0, 0, 0]), (0, 0, 0, 0), (2, 1), 0x7e584e862a337a4f),
+        ("a-sweep-at-the-window-takes-it", (2, 0, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0x266f49c6e11b3ff8),
+        ("a-writer-at-its-node-quota", (3, 0, [5, 0, 0]), (0, 0, 0, 0), (4, 3), 0xe0aa25d60eeab6f1),
+        ("a-writer-at-its-edge-quota-replaces-its-own", (6, 0, [0, 0, 0]), (1, 0, 0, 0), (5, 5), 0xa21a7d71d237a2d4),
+        ("a-writer-at-its-edge-quota-with-none-in-reach", (11, 0, [0, 0, 5]), (8, 0, 0, 0), (5, 3), 0xa8a76384edc58c36),
+        ("two-full-sets-lose-the-oldest", (17, 0, [0, 0, 0]), (0, 1, 1, 0), (10, 16), 0x0a2993169bfecafb),
+        ("two-full-sets-lose-one-past-the-window", (17, 0, [0, 0, 0]), (0, 1, 0, 0), (10, 16), 0xba1dd6fe8ff21a5f),
+        ("the-edge-that-makes-room-is-the-last-at-a-node-that-is-needed", (17, 0, [0, 0, 0]), (0, 1, 1, 0), (9, 16), 0x1edf4cb30039d80e),
+        ("no-place-for-two-nodes-and-nobody-pays", (16, 0, [0, 1, 0]), (0, 0, 0, 0), (15, 16), 0x1e95508380874d98),
+        ("a-node-table-that-is-full", (15, 0, [0, 5, 0]), (0, 0, 0, 0), (16, 15), 0xdd3ebb319f45083e),
+        ("an-edge-from-a-node-to-itself", (1, 1, [0, 0, 0]), (0, 0, 0, 1), (0, 0), 0xcbf29ce484222325),
+        ("a-node-outlives-the-edge-that-brought-it", (2, 0, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0x38732bfdc2364c1a),
+        ("two-kinds-of-edge-between-the-same-nodes", (2, 1, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0xdf4f4a65cb4c2f29),
+        ("no-place-for-a-node-is-said-before-the-edge-quota", (14, 0, [0, 10, 0]), (0, 0, 0, 0), (16, 14), 0x0add2c3c106dda62),
+        ("a-window-of-a-second", (3, 1, [0, 0, 0]), (0, 0, 0, 3), (0, 0), 0xcbf29ce484222325),
+        ("four-writers-over-one-storage", (11, 20, [25, 42, 0]), (0, 0, 0, 0), (16, 11), 0xf5394eed19cd021d),
+        ("four-writers-with-room", (34, 34, [26, 0, 4]), (7, 0, 0, 0), (27, 27), 0xd1bbcc36578c4db7),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "graph_ledger").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::ledger_under(&seed.bytes);
+        let got: Kept = (expected.0, (r.stored, r.seen, r.refused), (r.replaced, r.evicted, r.premature, r.expired), (r.nodes, r.edges), r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    // twelve windows: a node each and their sensor, or one edge from the band to the sensor
+    assert_eq!((life("every-window-a-node").3, life("on-use-one-standing-edge").3), ((13, 12), (2, 1)));
+    assert_eq!(life("on-use-one-standing-edge").1, (1, 11, [0, 0, 0]));
+    assert_eq!((life("again-a-second-before-the-window-ends").1, life("again-a-second-before-the-window-ends").2), ((1, 1, [0, 0, 0]), (0, 0, 0, 0)));
+    assert_eq!((life("again-when-the-window-has-passed").1, life("again-when-the-window-has-passed").2), ((2, 0, [0, 0, 0]), (0, 0, 0, 1)));
+    assert_eq!((life("a-sweep-a-second-early-takes-nothing").3, life("a-sweep-at-the-window-takes-it").3), ((2, 1), (2, 1)));
+    // four nodes: the sensor and three windows
+    assert_eq!((life("a-writer-at-its-node-quota").1, life("a-writer-at-its-node-quota").3), ((3, 0, [5, 0, 0]), (4, 3)));
+    assert_eq!(life("a-writer-at-its-edge-quota-replaces-its-own").2, (1, 0, 0, 0));
+    assert!(life("a-writer-at-its-edge-quota-with-none-in-reach").1 .2[2] > 0);
+    assert_eq!((life("two-full-sets-lose-the-oldest").2, life("two-full-sets-lose-one-past-the-window").2), ((0, 1, 1, 0), (0, 1, 0, 0)));
+    assert_eq!(life("the-edge-that-makes-room-is-the-last-at-a-node-that-is-needed").2, (0, 1, 1, 0));
+    // refused for want of a place, and all sixteen edges are still there
+    assert_eq!((life("no-place-for-two-nodes-and-nobody-pays").1, life("no-place-for-two-nodes-and-nobody-pays").3), ((16, 0, [0, 1, 0]), (15, 16)));
+    assert_eq!((life("a-node-table-that-is-full").1, life("a-node-table-that-is-full").3), ((15, 0, [0, 5, 0]), (16, 15)));
+    assert_eq!((life("an-edge-from-a-node-to-itself").1, life("an-edge-from-a-node-to-itself").3), ((1, 1, [0, 0, 0]), (0, 0)));
+    assert_eq!(life("a-node-outlives-the-edge-that-brought-it").3, (2, 1));
+    // stored twice, once for each kind, and the first is swept alone
+    assert_eq!((life("two-kinds-of-edge-between-the-same-nodes").1, life("two-kinds-of-edge-between-the-same-nodes").3), ((2, 1, [0, 0, 0]), (2, 1)));
+    assert_eq!(life("no-place-for-a-node-is-said-before-the-edge-quota").1, (14, 0, [0, 10, 0]));
 }

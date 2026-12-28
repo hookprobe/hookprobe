@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 20] = [
+pub const TARGETS: [(&str, Check); 21] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -78,6 +78,7 @@ pub const TARGETS: [(&str, Check); 20] = [
     ("clock_life", clock_life),
     ("airtime", airtime),
     ("airtime_meter", airtime_meter),
+    ("graph_ledger", graph_ledger),
 ];
 
 const SENSOR: u32 = 7;
@@ -4686,4 +4687,361 @@ pub fn meter_under(data: &[u8]) -> MeterRun {
 pub fn airtime_meter(data: &[u8]) {
     let first = meter_under(data);
     assert_eq!(first, meter_under(data), "the same life came out differently");
+}
+
+// ---- what records would cost the evidence graph: the ledger's rules -------------------
+
+/// The storage of a life, by two bits of the set-up: places for nodes and for edges. With
+/// 16 places there are two buckets or two sets, so every entry is within reach of every
+/// other and "the least recently seen" can be checked against all of them.
+pub const LEDGER_PLACES: [(usize, usize); 4] = [(16, 16), (16, 64), (64, 16), (64, 64)];
+/// The most a writer may hold, nodes and edges. Bits 2 and 3 of the set-up say which one
+/// the first writer has; the next writer has the next.
+pub const LEDGER_QUOTA: [(u16, u16); 4] = [(64, 64), (4, 64), (64, 3), (6, 5)];
+/// The window after which an entry not seen is gone, seconds, by bits 4 and 5.
+pub const LEDGER_WINDOW_S: [u32; 4] = [1, 100, 3_600, rf_graph_cost::A2_WINDOW_S];
+/// The writers of a life.
+pub const LEDGER_OWNERS: [u8; 4] = [1, 2, 3, 255];
+/// The steps of one life.
+pub const LEDGER_STEPS: usize = 160;
+
+/// What one [`graph_ledger`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerRun {
+    pub steps: u32,
+    /// Writes that stored an edge, that found it there, and that stored nothing: for the
+    /// writer's node quota, for want of a place for a node, for its edge quota.
+    pub stored: u32,
+    pub seen: u32,
+    pub refused: [u32; 3],
+    /// Edges that made room for another: a writer's own at its quota, and the least
+    /// recently seen of two full sets; of those, the ones still inside the window.
+    pub replaced: u32,
+    pub evicted: u32,
+    pub premature: u32,
+    /// Edges gone because they were not seen for the window.
+    pub expired: u32,
+    /// Nodes and edges held at the end.
+    pub nodes: u32,
+    pub edges: u32,
+    /// What the ledger held at the end, folded together.
+    pub digest: u64,
+}
+
+/// One life of `rf-graph-cost`'s ledger: records turned into graph writes by its `plan`
+/// and stored under the rules it states, beside a second account kept here of who is
+/// charged for what.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the storage ([`LEDGER_PLACES`]), 2 and 3 the quotas
+/// ([`LEDGER_QUOTA`]), 4 and 5 the window ([`LEDGER_WINDOW_S`]). Then three bytes a step,
+/// up to [`LEDGER_STEPS`]. The first: bits 0 and 1 the writer ([`LEDGER_OWNERS`]), bits 2
+/// to 4 the record, bits 5 to 7 the time since the step before (none, a second, half a
+/// window, a second less than a window, a window, a second more). The two others name
+/// sensors, bands, windows and ids, few of each so that they meet again. The records: an
+/// aggregate stored every window, an aggregate stored on use, a change, a Remote ID
+/// sender, a detection on up to three aggregates, a hypothesis on two supports, an
+/// operational condition with or without its aggregate; and last, by the third byte, a
+/// sweep or an edge of one of two kinds between two nodes that stand for what others
+/// hold, which may be one node twice.
+///
+/// Time does not run backwards. Panics where a property in [`graph_ledger`] does not hold.
+pub fn ledger_under(data: &[u8]) -> LedgerRun {
+    use rf_graph_cost::{plan, EdgeKind, EdgeSlot, EdgeView, Form, Item, Ledger, NodeKind, NodeRef, NodeSlot, Outcome, Quota, Reason, Support, Window, Write, ENTRY_BYTES};
+    const PLACES: usize = 64;
+    type Edges = [Option<EdgeView>; PLACES];
+    /// A node as this check accounts for it: who is charged for it, and since when.
+    #[derive(Clone, Copy)]
+    struct Charged {
+        node: NodeRef,
+        by: u8,
+        first_s: u32,
+    }
+    fn list(ledger: &Ledger<'_>) -> Edges {
+        let mut out = [None; PLACES];
+        let mut held = ledger.edges();
+        for place in out.iter_mut() {
+            *place = held.next();
+        }
+        assert!(held.next().is_none(), "more edges than places");
+        out
+    }
+    fn find(edges: &Edges, w: &Write) -> Option<EdgeView> {
+        edges.iter().flatten().find(|e| e.kind == w.kind && e.from == w.from && e.to == w.to).copied()
+    }
+    let touches = |edges: &Edges, node: NodeRef| edges.iter().flatten().any(|e| e.from == node || e.to == node);
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+
+    let setup = data.first().copied().unwrap_or(0);
+    let (node_places, edge_places) = LEDGER_PLACES[(setup & 3) as usize];
+    let window_s = LEDGER_WINDOW_S[((setup >> 4) & 3) as usize];
+    let quota = |at: usize| {
+        let (nodes, edges) = LEDGER_QUOTA[(at + (setup >> 2) as usize) & 3];
+        Quota { nodes, edges }
+    };
+    let (mut node_store, mut edge_store) = ([NodeSlot::EMPTY; PLACES], [EdgeSlot::EMPTY; PLACES]);
+    // what a ledger is not made over
+    assert!(Ledger::new(&mut node_store[..8], &mut edge_store, window_s).is_none() && Ledger::new(&mut node_store, &mut edge_store[..20], window_s).is_none());
+    assert!(Ledger::new(&mut node_store, &mut edge_store, 0).is_none());
+    let mut ledger = Ledger::new(&mut node_store[..node_places], &mut edge_store[..edge_places], window_s).expect("whole buckets and sets");
+    for (at, owner) in LEDGER_OWNERS.iter().enumerate() {
+        ledger.set_quota(*owner, quota(at));
+    }
+
+    let mut run = LedgerRun { steps: 0, stored: 0, seen: 0, refused: [0; 3], replaced: 0, evicted: 0, premature: 0, expired: 0, nodes: 0, edges: 0, digest: 0xcbf2_9ce4_8422_2325 };
+    let mut charged: [Option<Charged>; PLACES] = [None; PLACES];
+    let mut refused_of = [0u32; 4];
+    let mut created = 0u64;
+    let mut now = 0u32;
+
+    for &[what, a, b] in data.get(1..).unwrap_or(&[]).as_chunks::<3>().0.iter().take(LEDGER_STEPS) {
+        run.steps += 1;
+        let at = (what & 3) as usize;
+        let owner = LEDGER_OWNERS[at];
+        now += [0, 0, 1, 1, window_s / 2, window_s - 1, window_s, window_s + 1][(what >> 5) as usize];
+        let window_of = |a: u8, b: u8| Window { sensor: (a & 3) as u32, band: ((a >> 2) & 3) as u32, window: (b & 15) as u64 };
+        let form = if b & 0x80 != 0 { Form::OnUse } else { Form::EveryWindow };
+        let on = [window_of(a, b), window_of(a, b.wrapping_add(1)), window_of(a.wrapping_add(4), b)];
+        let supports = [Support::Detection((b & 7) as u64), Support::RemoteId((a & 7) as u64)];
+        let record = (what >> 2) & 7;
+        let item = match record {
+            0 | 1 => Some(Item::Aggregate(on[0])),
+            2 => Some(Item::Change(on[0])),
+            3 => Some(Item::RemoteId { sensor: (a & 3) as u32, key: (b & 7) as u64 }),
+            4 => Some(Item::Detection { id: ((a >> 4) & 7) as u64, on: &on[..1 + (b >> 4 & 3) as usize % 3] }),
+            5 => Some(Item::Hypothesis { id: ((a >> 4) & 7) as u64, rests_on: &supports }),
+            6 => Some(Item::Operational { sensor: (a & 3) as u32, condition: 1 + ((a >> 2) & 7), since_s: (b & 3) as u32, on: (b & 0x40 != 0).then_some(on[0]) }),
+            _ => None,
+        };
+        let form = match record {
+            0 => Form::EveryWindow,
+            1 => Form::OnUse,
+            _ => form,
+        };
+        // The writes the record causes: as many as stated, and only of the kinds stated.
+        let (mut writes, mut count) = ([None; 8], 0usize);
+        if let Some(item) = &item {
+            let said = plan(item, form, |w| {
+                writes[count.min(7)] = Some(w);
+                count += 1;
+            });
+            let expected = match (*item, form) {
+                (Item::Change(_), Form::OnUse) => 2,
+                (Item::Aggregate(_) | Item::Change(_) | Item::RemoteId { .. }, _) => 1,
+                (Item::Detection { on, .. }, _) => 2 * on.len(),
+                (Item::Hypothesis { rests_on, .. }, _) => rests_on.len(),
+                (Item::Operational { on, .. }, _) => if on.is_some() { 3 } else { 1 },
+            };
+            assert_eq!((said, count), (expected, expected), "{item:?}");
+            for w in writes.iter().flatten() {
+                let kinds = matches!(
+                    (w.kind, w.from.kind, w.to.kind),
+                    (EdgeKind::ObservedBy, NodeKind::Observation | NodeKind::Band | NodeKind::RemoteId, NodeKind::Sensor)
+                        | (EdgeKind::FiredOn, NodeKind::Detection, NodeKind::Observation)
+                        | (EdgeKind::RestsOn, NodeKind::Explanation, NodeKind::Detection | NodeKind::RemoteId)
+                        | (EdgeKind::About, NodeKind::OperationalAlert, NodeKind::Sensor | NodeKind::Observation)
+                );
+                assert!(kinds, "{w:?}");
+            }
+            // an aggregate nothing refers to is a node of its own only in the first form
+            if let Item::Aggregate(_) = item {
+                assert_eq!(writes[0].map(|w| w.from.kind), Some(if form == Form::OnUse { NodeKind::Band } else { NodeKind::Observation }));
+            }
+        } else if b & 1 != 0 {
+            let kind = if b & 2 != 0 { EdgeKind::RestsOn } else { EdgeKind::Other };
+            writes[0] = Some(Write { kind, from: NodeRef::other((a & 15) as u64), to: NodeRef::other((a >> 4) as u64) });
+        } else {
+            // A sweep takes every edge not seen for the window and nothing else.
+            let before = list(&ledger);
+            ledger.sweep(now);
+            let after = list(&ledger);
+            let mut left = before.iter().flatten().filter(|e| now - e.last_s < window_s);
+            for e in after.iter().flatten() {
+                assert_eq!(left.next(), Some(e));
+            }
+            assert!(left.next().is_none(), "a sweep took an edge inside the window");
+            run.expired += (before.iter().flatten().count() - after.iter().flatten().count()) as u32;
+            for place in charged.iter_mut() {
+                if place.is_some_and(|c| !touches(&after, c.node)) {
+                    *place = None;
+                }
+            }
+        }
+
+        for w in writes.iter().flatten() {
+            let before = list(&ledger);
+            let counters = ledger.counters();
+            let outcome = ledger.write(owner, *w, now);
+            let after = list(&ledger);
+            let there = find(&before, w);
+            let stale = there.is_some_and(|e| now - e.last_s >= window_s);
+            // What stands once an entry of the same name that was not seen for a window is gone.
+            let mut standing = before;
+            if stale {
+                run.expired += 1;
+                for place in standing.iter_mut() {
+                    if place.is_some_and(|e| e.kind == w.kind && e.from == w.from && e.to == w.to) {
+                        *place = None;
+                    }
+                }
+                for place in charged.iter_mut() {
+                    if place.is_some_and(|c| !touches(&standing, c.node)) {
+                        *place = None;
+                    }
+                }
+            }
+            let is_charged = |node: NodeRef| charged.iter().flatten().any(|c| c.node == node);
+            let held_nodes = charged.iter().flatten().count();
+            let own_nodes = charged.iter().flatten().filter(|c| c.by == owner).count();
+            let own_edges = standing.iter().flatten().filter(|e| e.by == owner).count();
+            let needed = !is_charged(w.from) as usize + (w.to != w.from && !is_charged(w.to)) as usize;
+            // Of the edges that stood, which went; the rest are as they were.
+            let mut gone: Option<EdgeView> = None;
+            for e in standing.iter().flatten() {
+                let key = Write { kind: e.kind, from: e.from, to: e.to };
+                match find(&after, &key) {
+                    None => {
+                        assert!(gone.is_none(), "one write took two edges: {gone:?} and {e:?}");
+                        gone = Some(*e);
+                    }
+                    Some(now_is) => assert!(now_is == *e || key == *w, "{w:?} changed {e:?} to {now_is:?}"),
+                }
+            }
+            let now_there = find(&after, w);
+            match outcome {
+                Outcome::Seen => {
+                    let was = there.filter(|_| !stale).expect("seen, and it was not there");
+                    assert_eq!(now_there, Some(EdgeView { count: was.count.saturating_add(1), last_s: now, ..was }));
+                    assert!(gone.is_none());
+                    run.seen += 1;
+                }
+                Outcome::Stored => {
+                    assert!(there.is_none() || stale, "{w:?} was there");
+                    assert_eq!(now_there, Some(EdgeView { kind: w.kind, from: w.from, to: w.to, by: owner, class: w.kind.class(), count: 1, last_s: now, first_h: (now / 3_600) as u16 }));
+                    let at_quota = own_edges >= quota(at).edges as usize;
+                    match gone {
+                        None => assert!(!at_quota, "{w:?} was stored above the quota"),
+                        Some(e) if at_quota => {
+                            assert_eq!(e.by, owner, "at its quota a writer took another's edge");
+                            run.replaced += 1;
+                        }
+                        Some(e) => {
+                            assert!(standing.iter().flatten().count() >= 16, "an edge was pushed out of a set that had room");
+                            run.evicted += 1;
+                            run.premature += (now - e.last_s < window_s) as u32;
+                        }
+                    }
+                    // with two sets every edge is in reach, and the one that went was the oldest
+                    if let Some(e) = gone.filter(|_| edge_places == 16) {
+                        assert!(standing.iter().flatten().filter(|o| !at_quota || o.by == owner).all(|o| o.last_s >= e.last_s), "{e:?} went and was not the least recently seen");
+                    }
+                    run.stored += 1;
+                }
+                Outcome::Refused(why) => {
+                    // A refused write stores nothing, and takes nothing from anyone.
+                    assert!(there.is_none() || stale);
+                    assert!(now_there.is_none() && gone.is_none(), "{w:?} was refused ({why:?}) and {gone:?} went for it");
+                    let over = own_nodes + needed > quota(at).nodes as usize;
+                    match why {
+                        Reason::NodeQuota => assert!(needed > 0 && over),
+                        Reason::Bucket => assert!(needed > 0 && !over && held_nodes + needed > 16),
+                        // the last of the three: only when there was a place for a node
+                        Reason::EdgeQuota => assert!(own_edges >= quota(at).edges as usize && edge_places > 16 && !(needed > 0 && (over || node_places == 16 && held_nodes == 16))),
+                    }
+                    run.refused[why as usize] += 1;
+                    refused_of[at] += 1;
+                }
+            }
+            if !matches!(outcome, Outcome::Refused(_)) && !matches!(outcome, Outcome::Seen) {
+                assert!(needed == 0 || own_nodes + needed <= quota(at).nodes as usize, "{w:?} was stored above the node quota");
+            }
+            // Who is charged: a node that was there stays with the writer that brought it; one
+            // that was not is charged to this one; one without an edge is gone.
+            for place in charged.iter_mut() {
+                if place.is_some_and(|c| !touches(&after, c.node)) {
+                    *place = None;
+                }
+            }
+            for node in [w.from, w.to] {
+                if touches(&after, node) && !charged.iter().flatten().any(|c| c.node == node) {
+                    let free = charged.iter_mut().find(|c| c.is_none()).expect("no more nodes than places");
+                    *free = Some(Charged { node, by: owner, first_s: now });
+                    created += 1;
+                }
+            }
+            let c = ledger.counters();
+            assert_eq!((c.nodes_created, c.edges_created), (created, run.stored as u64), "after {w:?}: {outcome:?}");
+            assert_eq!((c.quota_replacements, c.evictions, c.premature), (run.replaced as u64, run.evicted as u64, run.premature as u64), "after {w:?}: {outcome:?}, before {counters:?}");
+            assert_eq!([c.node_quota_drop, c.bucket_drop, c.edge_quota_drop], run.refused.map(u64::from));
+            assert_eq!(ledger.has(w.from), touches(&after, w.from));
+            assert_eq!(ledger.has(w.to), touches(&after, w.to));
+        }
+
+        // The ledger's own account against the one kept here.
+        let held = list(&ledger);
+        let edges = held.iter().flatten().count();
+        let nodes = charged.iter().flatten().count();
+        assert_eq!((ledger.nodes_held() as usize, ledger.edges_held() as usize), (nodes, edges));
+        assert_eq!(ledger.bytes_held(), ((nodes + edges) * ENTRY_BYTES) as u64);
+        for c in charged.iter().flatten() {
+            assert!(touches(&held, c.node) && ledger.has(c.node), "{:?} is held and no edge points at it", c.node);
+            assert_eq!(ledger.first_seen(c.node), Some(c.first_s), "{:?}", c.node);
+        }
+        for e in held.iter().flatten() {
+            assert!(charged.iter().flatten().any(|c| c.node == e.from) && charged.iter().flatten().any(|c| c.node == e.to), "{e:?} points at a node that is not held");
+            assert_eq!(e.class, e.kind.class());
+        }
+        for (at, owner) in LEDGER_OWNERS.iter().enumerate() {
+            let is = Quota { nodes: charged.iter().flatten().filter(|c| c.by == *owner).count() as u16, edges: held.iter().flatten().filter(|e| e.by == *owner).count() as u16 };
+            assert_eq!(ledger.held(*owner), is, "writer {owner}");
+            // THE promise: no writer holds more than its quota
+            assert!(is.nodes <= quota(at).nodes && is.edges <= quota(at).edges, "writer {owner} holds {is:?} and may hold {:?}", quota(at));
+            assert_eq!(ledger.refused(*owner), refused_of[at]);
+        }
+        for kind in [NodeKind::Sensor, NodeKind::Band, NodeKind::Observation, NodeKind::RemoteId, NodeKind::Detection, NodeKind::Explanation, NodeKind::OperationalAlert, NodeKind::Other] {
+            assert_eq!(ledger.count_nodes(kind) as usize, charged.iter().flatten().filter(|c| c.node.kind == kind).count());
+        }
+        for kind in [EdgeKind::ObservedBy, EdgeKind::FiredOn, EdgeKind::RestsOn, EdgeKind::About, EdgeKind::Other] {
+            assert_eq!(ledger.count_edges(kind) as usize, held.iter().flatten().filter(|e| e.kind == kind).count());
+        }
+    }
+
+    // A writer that was given no quota stores nothing.
+    let last = Write { kind: EdgeKind::Other, from: NodeRef::other(1_000), to: NodeRef::other(1_001) };
+    assert_eq!((ledger.write(9, last, now), ledger.held(9), ledger.refused(9)), (Outcome::Refused(Reason::NodeQuota), Quota::default(), 1));
+
+    (run.nodes, run.edges) = (ledger.nodes_held(), ledger.edges_held());
+    for e in ledger.edges() {
+        fold(&mut run.digest, (e.kind as u64) << 56 | (e.by as u64) << 48 | (e.count as u64) << 32 | e.last_s as u64);
+        fold(&mut run.digest, e.from.id ^ e.to.id.rotate_left(32));
+    }
+    run
+}
+
+/// Records as writes to an evidence graph, and the ledger that stores them under the
+/// graph's rules, as `rf-graph-cost` models them. What must hold, for any life
+/// [`ledger_under`] can read:
+///
+/// - **No writer ever holds more than its quota**, of nodes or of edges, and what the
+///   ledger says a writer holds is what a second account gives.
+/// - **A node lives only while an edge points at it**, stays charged to the writer that
+///   brought it, with the time it was first written, until its last edge is gone; and no
+///   edge points at a node that is not held.
+/// - **A write that is refused stores nothing and takes nothing**: no edge goes to make
+///   room for one that is not stored. A write that is stored takes at most one edge: the
+///   writer's own when it is at its quota, and otherwise one of at least sixteen. Where
+///   every edge is in reach it is the least recently seen of them.
+/// - A repeated edge adds one to its count and renews its time and nothing else; one not
+///   seen for a window counts as gone and is stored as new. No other edge is changed.
+/// - A sweep takes every edge not seen for the window and nothing else.
+/// - Every refusal has the reason stated for it, and the counters are of what happened.
+/// - A record causes as many writes as stated, of the kinds stated. None is of the kinds
+///   that stand for what others hold.
+/// - The same bytes give the same life.
+pub fn graph_ledger(data: &[u8]) {
+    let first = ledger_under(data);
+    assert_eq!(first, ledger_under(data), "the same life came out differently");
 }
