@@ -128,6 +128,21 @@ Result (2026-11-11, dev CM5, test-only images):
 - **Next:** a 72 h soak on the original firmware with the correction (every `wpa3` build now carries it), with two
   SAE stations associated.
 
+### A soak on a build from 2026-11-13 or later does not test the correction by itself
+
+Since 3ccf32185 (2026-11-13) the kernel sets `pmkid_info` to its own list of stations once a WPA3 station is keyed, and
+takes that station out of it (`wpa3_drop_pmksa`, `cyw43.rs`). With no other station in the middle of a join the list is
+then empty (`PMKSA dropped from the firmware: list now 0 entr(ies)`).
+
+**Not known:** whether that set also empties the list the expiry walk reads. If it does, no entry gets old enough to
+expire, and a run without a trap says nothing about the correction. This holds for the 24 h run of 2026-12-27 and for the
+72 h soak still to come. The soak that trapped and the experiments above are older than the change and are not affected.
+
+Two runs with the short-lifetime test firmware and the trigger of experiment A (A joins, B joins, A joins again) would
+show each protection on its own; neither has been run:
+- correction off, drop on: a trap means the drop does not empty that list;
+- correction on, drop off: no trap repeats experiment C on today's code.
+
 ### Required regression matrix before any firmware fix is accepted (operator 2026-11-11)
 
 Run against the exact firmware we may legally ship:
