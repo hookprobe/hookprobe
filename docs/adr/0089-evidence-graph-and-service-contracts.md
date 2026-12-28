@@ -570,6 +570,103 @@ reads and decides nothing. Three passes over the edge table, 4 KiB of stack.
 - **Recoveries** (`caused by`, `restored` in D1) wait for KN-3: there is no cause to record while the
   dependency verdict is in shadow.
 
+## Amendment A5 — people in the graph: user, session, sign-in (direction accepted 2026-12-28; the table is on the host, in no image)
+
+[ADR 0092](0092-identity-and-access-on-heqk.md) D8 needs this before a sign-in can be a node. **Direction
+accepted by the operator, 2026-12-28; HomePods agreed to the kernel's side the same day.** The step after "it
+observes" (A5.4) is a separate decision.
+
+**What this adds to identity and access.** An identity server sees an account and an address. This device also
+sees what the machine behind that address did on the network. The graph joins the two, and nothing else here can.
+
+### A5.1 · Three jobs, three places
+
+| | Decides or proves | What the graph adds | What the graph never does |
+|---|---|---|---|
+| **Authentication** (who are you) | `el0-iam`, or the owner key | Was this device used by this user before? Did it scan, or do detections name it? | Accept a sign-in |
+| **Authorization** (may you) | The kernel, from signed roles | At review: which rights were used, by whom, from which device | Give, keep or remove a right |
+| **Accounting** (what was done) | The append-only record of ADR 0092 D9 | The story: sign-in, session, action, what followed | **Be the record.** It forgets after 7 days and drops when full |
+
+**This settles a question ADR 0092 leaves open.** Its D4 sends sign-in events to the graph; its D9 asks for a
+record that is never changed. The graph cannot be that record. An event goes to the accounting record first; the
+graph holds a short-lived copy of the relation, by number. **That record does not exist yet:** ADR 0092 step 1 keeps
+its events in memory only. It is to be kept for one year (operator, 2026-12-28).
+
+### A5.2 · Nodes and edges
+
+| Node | Is |
+|---|---|
+| user | A number from ADR 0092. The owner key is user 0. Never a name |
+| session | A digest of the cookie, 4 bytes (HomePods, 2026-12-28). **No part of the cookie itself**; a name, not a proof |
+
+| Edge | From → to | Class | Written when |
+|---|---|---|---|
+| signed in as | session → user | Verified | The signature or the owner key was checked |
+| used from | session → device, or an outside address | Observed | At sign-in, and whenever the source changes |
+| refused at | device or address, or "not known" → sign-in | Observed | Counted per source and hour, not one edge per try |
+| did | session → action, detection, incident, device or user | Observed | An action was accepted, or refused for lack of a right |
+
+1. **A refused sign-in names no user.** The name typed was not proven, and storing it would let a stranger write
+   into somebody else's history.
+2. **A device is not a person.** "Used from" joins the two only for the time of that session. A device is named only
+   if its lease is older than the sign-in, as in A4. A phone that changes its hardware address is a new device.
+3. **A table of its own.** Sign-ins do not share the 40,960 edges: a scanner must not push out who signed in, and
+   somebody guessing keys must not push out the traffic. 512 records of 32 bytes, 16 KiB: 384 for sessions, 128
+   for refused sign-ins. The server then uses 965,336 bytes of its 1 MiB window, read from the built file.
+4. **Only the kernel writes these edges.** `el0-iam` reports to the kernel; it gets no writer of its own, so a
+   sign-in server that is taken over cannot write its own history.
+5. **One session cannot push out another.** It holds at most 8 sources and 48 actions. A full table drops the
+   session that was quiet longest, whole, so no action is left without its sign-in.
+
+### A5.3 · Questions it answers
+
+| Question | Needs |
+|---|---|
+| This sign-in came from a device that was scanning ten minutes ago: show both | used from + the alert ring |
+| First sign-in of this user from this device in the last 7 days | signed in as + used from |
+| One session, two devices: is a cookie stolen? | used from, twice |
+| Who blocked this device, from where, and did the threat return? | did + the outcomes of A3 |
+| Which other sessions came from the device we now think is compromised? | used from, backwards |
+
+The last one shortens a response the most: it gives the list of sessions to end.
+
+### A5.4 · What may act on it
+
+- **It observes.** D2 rule 3 holds: an `Inferred` edge raises no alert. The detections of ADR 0092 D8 stay in the
+  kernel and read the kernel's own counters. If the graph is down, sign-in works as before.
+- **Later, one step, by the operator's decision:** a sign-in from a device with a confirmed detection asks for a
+  fresh passkey touch. It can only ask for more, never for less, and never for the owner key on the device itself, so it
+  cannot lock the owner out. First the false alarms are counted while it only reports.
+- **Review of rights** (ADR 0092 D5, every 90 days) needs "last used" per user and right. Seven days of graph cannot
+  say that; it is counted from the accounting record. An unused right is shown to the admin, never removed by itself.
+
+### A5.5 · Limits
+
+- **At home today there is one user.** Until roles exist (ADR 0092 step 4) the gain is the device behind the sign-in,
+  not the person.
+- **"Did" is complete for Mission Control only.** The management shell does not report its sign-ins or actions yet.
+- **Over IPv6 the source is not recorded yet,** so such a sign-in has no "used from".
+- **In the cloud service there is no local network**, so no device: only an outside address, often shared by many
+  people. Most of A5.3 works only on a device at the customer's site.
+- **Privacy.** It shows who worked when and from where. Numbers only, 7 days, visible to the tenant's admin; in a
+  company the staff have to be told.
+
+### A5.6 · Order, and the proof for each step
+
+| Step | Whose | Proof |
+|---|---|---|
+| 1. Sign-in accepted or refused, and actions, become events with a session number (ADR 0092 step 1) | HomePods | Its own gate: a guessing run raises one detection, a week of normal use none |
+| 2. The table and its commands, on the host | K-NIR | Equal to a plain list over random writes; 100,000 refusals push out no accepted sign-in. **Done 2026-12-28** |
+| 3. The feed, and one read route | HomePods | QEMU: scan, then sign in from the same device: the answer shows both |
+| 4. "Who and from where" in Mission Control | K-NIR | Browser test; hidden where the device does not offer it |
+
+**Step 2 as built** (`neuro_core::accesstab`, wire format 0.10): `CMD_ACCESS_EVENTS` writes, `CMD_ACCESS` answers for
+one session, a user, a source or a target. It equals a plain list over 100,000 random events, and 16 of its rules
+were broken one at a time: a test noticed each. On an x86-64 host a question over a full table takes about 45 µs and a
+sign-in into a full table about 28 µs; **not timed on the CM5.** After a restart it is empty; the kernel sends the living
+sessions again. The table refuses a name because it has no field for one. It **cannot** tell a digest
+from a piece of a cookie: that stays the kernel's duty.
+
 ## State of the work against D10's gates (2026-12-20)
 
 A record, not a decision. It is what HomePods' bench tests show today, read against D10, so that what is

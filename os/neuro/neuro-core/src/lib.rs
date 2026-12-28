@@ -19,6 +19,8 @@ pub use log2_lut::LOG2_LUT;
 #[cfg(feature = "graphtab")]
 pub mod graphtab;
 #[cfg(feature = "graphtab")]
+pub mod accesstab;
+#[cfg(feature = "graphtab")]
 pub mod graphsrv;
 #[cfg(feature = "graphtab")]
 pub mod labeltab;

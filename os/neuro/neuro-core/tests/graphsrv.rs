@@ -525,6 +525,65 @@ fn a_writer_with_only_the_inferred_capability_writes_nothing_else() {
     assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[0u8; 5]).0, ST_BAD_INPUT); // a short batch
 }
 
+/// A5 through the wire format: the question "which sessions came from this device", its pages, the classes, and
+/// that a writer of inferred names cannot write a sign-in.
+#[test]
+fn sign_ins_are_stored_and_found_by_the_device_they_came_from() {
+    use neuro_core::accesstab as acc;
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let q = |q: u8, ok: u8, skip: u32, id: u64| [&[q, ok, 0, 0][..], &skip.to_le_bytes(), &id.to_le_bytes()].concat();
+    let mut b = Vec::new();
+    for n in 1..=40u64 {
+        b.extend_from_slice(&encode_access(acc::K_SIGNED_IN, n, acc::O_USER, n % 3, 0, 0, 100));
+        b.extend_from_slice(&encode_access(acc::K_USED_FROM, n, acc::O_DEVICE, n % 2, 0, 0, 100));
+    }
+    b.extend_from_slice(&encode_access(acc::K_REFUSED_AT, 0, acc::O_DEVICE, 1, 0, 0, 99));
+    assert_eq!(cmd(s, CMD_ACCESS_EVENTS, &b), (ST_OK, vec![]));
+    // in pages of 7 records
+    let (mut skip, mut got, mut pages) = (0u32, Vec::new(), 0);
+    loop {
+        let mut out = vec![0u8; ACCESS_HDR + 7 * ACCESS_REC + 5];
+        let (st, n) = s.run(P, CMD_ACCESS, &q(acc::Q_SOURCE, acc::O_DEVICE, skip, 1), &mut out);
+        assert_eq!(st, ST_OK);
+        assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), 41);
+        got.extend(out[ACCESS_HDR..n].chunks(ACCESS_REC).map(|r| decode_access(r).unwrap()));
+        skip = u32::from_le_bytes(out[4..8].try_into().unwrap());
+        pages += 1;
+        if skip == 41 {
+            break;
+        }
+    }
+    assert_eq!((got.len(), pages), (41, 6));
+    assert!(got.iter().all(|(r, c)| (*c == CLASS_VERIFIED) == (r.kind == acc::K_SIGNED_IN) && (r.kind == acc::K_REFUSED_AT || r.session % 2 == 1)));
+    // stray bytes, a bad record between good ones, a wrong question
+    let good = encode_access(acc::K_DID, 1, acc::O_NONE, 0, acc::D_SETTING, acc::R_DONE, 101);
+    let b = [&good[..], &encode_access(acc::K_REFUSED_AT, 1, acc::O_DEVICE, 1, 0, 0, 101), &good, &[1, 2, 3]].concat();
+    assert_eq!(cmd(s, CMD_ACCESS_EVENTS, &b).0, ST_BAD_INPUT);
+    let (_, o) = cmd(s, CMD_ACCESS, &q(acc::Q_SESSION, 0, 0, 1));
+    assert_eq!(decode_access(&o[ACCESS_HDR + 2 * ACCESS_REC..]).map(|(r, _)| (r.kind, r.count)), Some((acc::K_DID, 2)));
+    assert_eq!(u32::from_le_bytes(o[8..12].try_into().unwrap()), 1);
+    assert_eq!(cmd(s, CMD_ACCESS, &q(5, 0, 0, 1)).0, ST_BAD_INPUT);
+    // the inferred writer's command takes none of it
+    assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &encode_access(acc::K_SIGNED_IN, 77, acc::O_USER, 0, 0, 0, 102)).0, ST_BAD_INPUT);
+    assert_eq!(cmd(s, CMD_ACCESS, &q(acc::Q_SESSION, 0, 0, 77)).1.len(), ACCESS_HDR);
+    // the window and a reset
+    assert_eq!(cmd(s, CMD_SWEEP, &(101 + P.window_s).to_le_bytes()).0, ST_OK);
+    assert_eq!(cmd(s, CMD_ACCESS, &q(acc::Q_ALL, 0, 0, 0)).1.len(), ACCESS_HDR);
+    assert_eq!(cmd(s, CMD_ACCESS_EVENTS, &encode_access(acc::K_SIGNED_IN, 5, acc::O_USER, 0, 0, 0, 9)).0, ST_OK);
+    assert_eq!(cmd(s, CMD_RESET, &[]).0, ST_OK);
+    assert_eq!(cmd(s, CMD_ACCESS, &q(acc::Q_ALL, 0, 0, 0)).1.len(), ACCESS_HDR);
+    // random bytes never panic it and never give a record the kernel would refuse
+    let mut r = Rng(0xA5);
+    for _ in 0..50_000 {
+        let v: Vec<u8> = (0..24 * (1 + r.next() % 4)).map(|_| if r.next().is_multiple_of(3) { r.next() as u8 } else { (r.next() % 5) as u8 }).collect();
+        cmd(s, CMD_ACCESS_EVENTS, &v);
+    }
+    let (_, o) = cmd(s, CMD_ACCESS, &q(acc::Q_ALL, 0, 0, 0));
+    assert!(o.len() > ACCESS_HDR && o[ACCESS_HDR..].chunks(ACCESS_REC).all(|r| decode_access(r).is_some()));
+}
+
 #[test]
 fn bad_input_is_refused_and_counted_and_never_panics() {
     static S: Mutex<Small> = Mutex::new(Server::zeroed());
@@ -566,9 +625,9 @@ fn bad_input_is_refused_and_counted_and_never_panics() {
     }
     assert_eq!(cmd(s, 0, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, CMD_EVENTS_INFERRED, &[]).0, ST_OK); // an empty batch, as CMD_EVENTS
-    assert_eq!(cmd(s, 14, &[]).0, ST_BAD_CMD);
+    assert_eq!(cmd(s, 16, &[]).0, ST_BAD_CMD);
     assert_eq!(cmd(s, CMD_LABELS_LOAD, &[0; 3]).0, ST_BAD_INPUT);
-    for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS, CMD_EXPLAIN] {
+    for c in [CMD_LABEL, CMD_OUTCOME, CMD_LABELS, CMD_EXPLAIN, CMD_ACCESS, CMD_ACCESS_EVENTS] {
         assert_eq!(cmd(s, c, &[0; 3]), (ST_BAD_INPUT, vec![]), "command {c}");
     }
     assert_eq!(cmd(s, 99, &[]).0, ST_BAD_CMD);
