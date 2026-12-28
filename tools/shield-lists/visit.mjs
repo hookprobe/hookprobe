@@ -3,7 +3,9 @@
 //   node visit.mjs FIREFOX PROFILE_DIR GATE_PORT CONTROL_PORT OUT.json < sites      (one address a line; VISIT_TEXT=1 keeps the page's text too)
 import { spawn } from 'node:child_process'; import fs from 'node:fs';
 const [ff, dir, gate, ctl, out] = process.argv.slice(2); const sites = fs.readFileSync(0, 'utf8').split('\n').map((x) => x.trim()).filter(Boolean);
-fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+// Only a folder this tool made itself (it holds the marker), an empty one or a new one is used: never wipe somebody's files or real profile.
+const mark = dir + '/hookprobe-visit-profile'; if (fs.existsSync(dir) && !fs.existsSync(mark) && (!fs.statSync(dir).isDirectory() || fs.readdirSync(dir).length)) { console.error(`${dir} exists and is not a profile this tool made; nothing was touched`); process.exit(2); }
+fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(mark, '');
 const pref = { 'network.proxy.type': 1, 'network.proxy.http': '127.0.0.1', 'network.proxy.http_port': +gate, 'network.proxy.ssl': '127.0.0.1', 'network.proxy.ssl_port': +gate, 'network.proxy.no_proxies_on': '', 'network.trr.mode': 5,
   'network.http.http3.enable': false, 'privacy.trackingprotection.enabled': false, 'privacy.trackingprotection.pbmode.enabled': false, 'network.cookie.cookieBehavior': 0, 'browser.contentblocking.category': 'custom', 'privacy.trackingprotection.fingerprinting.enabled': false,
   'privacy.trackingprotection.cryptomining.enabled': false, 'privacy.trackingprotection.socialtracking.enabled': false, 'datareporting.policy.dataSubmissionEnabled': false, 'toolkit.telemetry.enabled': false, 'app.update.enabled': false, 'browser.shell.checkDefaultBrowser': false, 'media.volume_scale': '0.0', 'network.dns.disablePrefetch': true, 'browser.safebrowsing.update.enabled': false };
