@@ -39,6 +39,8 @@ import tomllib
 AREAS = ("kernel", "conductor", "rf", "factory", "ui", "device", "qemu", "fuzz", "identity", "deps", "tools", "brand")
 ALL = frozenset(AREAS)
 HEQK = {"kernel", "device", "qemu"}
+# The files of the gates g0 to g4. The QEMU and fuzz jobs are in another workflow and do not read them; the tests check that.
+GATES = ALL - {"qemu", "fuzz"}
 # A crate's area by where it lives.
 # The identity crates are linked by no image yet: the day the kernel depends on one, the graph adds its areas.
 IDENTITY = {"kernel", "identity"}
@@ -65,8 +67,13 @@ RULES = (("docs/research/neuro/data/*", {"conductor"}), ("docs/factory/*", {"too
          ("tools/intel-data/*", set()), ("tools/shield-lists/*", set()), ("tools/pi4-wsensor/*", set()),
          ("tools/flash/*", {"kernel"}), ("tools/owner-sign/*", {"identity"}),
          ("tools/ci/heal/*", {"tools"}), ("tools/ci/tests/*", {"tools"}), ("tools/ci/*.md", {"tools"}),
-         # the two workflows that hold the gates need everything; the others start none of these steps
-         (".github/workflows/ci.yml", ALL), (".github/workflows/build-heqk.yml", ALL),
+         # g0 always runs the first six; the last three are about the supply chain
+         *((f"tools/ci/{f}", {"tools"}) for f in ("component_watch.py", "g0_wiring.py", "spdx_check.py", "provenance_check.py",
+                                                  "release_check.py", "pr_scope.py")),
+         *((f"tools/ci/{f}", {"deps", "tools"}) for f in ("lockfiles.txt", "npm_audit_gate.py", "npm-audit-exceptions.txt")),
+         ("tools/ci/gates.sh", GATES), (".github/dependabot.yml", {"tools"}),
+         # the two workflows that hold the gates; the others start none of these steps
+         (".github/workflows/ci.yml", GATES), (".github/workflows/build-heqk.yml", ALL),
          (".github/workflows/*", {"tools"}), (".github/ISSUE_TEMPLATE/*", {"brand"}), (".claude/*", {"tools"}),
          ("os/kernel/validate.sh", {"kernel", "qemu", "tools"}), ("os/kernel/kernel/src/*.html", {"device"}),
          ("os/kernel/tools/mc-e2e*", {"device"}), ("os/kernel/tools/gen-*.py", set()), ("os/kernel/*.html", set()),

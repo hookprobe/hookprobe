@@ -167,15 +167,14 @@ pub fn behaves(at: SocketAddr) {
     assert_eq!(c.names(1), []);
     let long: Vec<u8> = (0..MAX_NAME).map(|i| i as u8).collect();
     for n in (1..=150).rev() {
-        c.name(1, n * 3, Some(&long));
+        c.name(1, n, Some(&long));
     }
     c.name(2, 3, Some(b"of another customer"));
     c.name(1, 3, Some(b"new"));
     c.name(1, 3, Some(b"new"));
     c.name(1, 6, None);
-    c.name(1, 7, None); // there was none
-    let mut want: Vec<(u64, Vec<u8>)> = (3..=150).map(|n| (n * 3, long.clone())).collect();
-    want.insert(0, (3, b"new".to_vec()));
+    c.name(1, 151, None); // there was none
+    let want: Vec<(u64, Vec<u8>)> = (1..=150).filter(|n| *n != 6).map(|n| (n, if n == 3 { b"new".to_vec() } else { long.clone() })).collect();
     assert_eq!(c.names(1), want);
     assert_eq!(c.names(2), [(3, b"of another customer".to_vec())]);
     assert_eq!(c.all(1).map(|a| a.len()), Some(91));
