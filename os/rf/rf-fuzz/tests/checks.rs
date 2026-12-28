@@ -61,6 +61,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
         }
         "correlate" => rf_fuzz::correlate_under(b, 0, false).formed.iter().sum(),
         "iq_samples" => rf_fuzz::iq_replay(b, 0).report.frames as u32,
+        "emitter_area" => {
+            let run = rf_fuzz::area_under(b, false, false);
+            run.paired.0 + run.within
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -176,6 +180,8 @@ fn iters_for(target: &str) -> u64 {
         "correlate" => iters() / 20,
         // a recording through the pipeline five times
         "iq_samples" => iters() / 50,
+        // every burst located four times over, at up to 24 cuts
+        "emitter_area" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1130,4 +1136,68 @@ fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
     assert_eq!((0..4u8).map(|r| rf_fuzz::iq_settings(r << 5).pipeline.spectrum.frame_us).collect::<Vec<_>>(), [2, 8, 16, 64]);
     assert!(rf_fuzz::iq_settings(8).window != plain.window && plain.pipeline.window_us == 64 * plain.pipeline.spectrum.frame_us);
     assert_eq!(plain.pipeline.steady.map(|s| (s.window_frames, s.min_width_hz)), Some((16, 500_000)));
+}
+
+#[test]
+fn the_seeds_for_the_areas_hold_the_scenes_they_are_named_for() {
+    // (name, (stations, bursts, arrivals), what became of the arrivals (groups, arrivals
+    // in them, in knots that left a choice, alone), what each burst's own arrivals gave
+    // (an area, too few receivers, reaches the edge, too wide, no place fits), every
+    // group and every answer folded together)
+    type Area = (&'static str, (u32, u32, u32), (u32, u32, u32, u32), (u32, u32, u32, u32, u32), u64);
+    let areas: [Area; 37] = [
+        ("three-stations", (3, 1, 3), (1, 3, 0, 0), (1, 0, 0, 0, 0), 0x7b8e44146a53d93d),
+        ("four-stations", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("eight-stations", (8, 1, 8), (1, 8, 0, 0), (1, 0, 0, 0, 0), 0x4f3b0bb43beab644),
+        ("two-stations", (2, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0x6486ad1396ec21d7),
+        ("heard-by-two-of-four", (4, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0xa56e1fce44fd0b9b),
+        ("clocks-that-are-exact", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x115b82bf2637dd54),
+        ("clocks-good-to-a-microsecond", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x5c68aea439ece494),
+        ("clocks-good-to-100-microseconds", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("clocks-of-unlike-quality", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("wider-than-the-limit", (4, 1, 4), (1, 4, 0, 0), (0, 0, 0, 1, 0), 0xa07d3ae507a8f7c0),
+        ("long-one-way-and-within-the-limit", (3, 1, 3), (1, 3, 0, 0), (1, 0, 0, 0, 0), 0x71d694f230c1de01),
+        ("long-one-way-and-over-the-limit", (3, 1, 3), (1, 3, 0, 0), (0, 0, 0, 1, 0), 0x6b73247cfb8a7fe1),
+        ("emitter-outside-the-area", (4, 1, 4), (1, 4, 0, 0), (0, 0, 0, 0, 1), 0x1d37f1a0d1c2762c),
+        ("emitter-at-the-north-edge", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("emitter-above-the-height-range", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xc811d50fd69308c0),
+        ("stations-above-the-height-range", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xefd7e9177bec99e0),
+        ("stations-at-unlike-heights", (3, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0x6486ad1396ec21d7),
+        ("a-signal-as-slow-as-allowed", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x8efe8a702a52ee08),
+        ("slowness-allowed-and-not-used", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xd5bf7fd4f04682ac),
+        ("antennas-off-their-stated-places", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x17b24452174b8e98),
+        ("antennas-that-may-be-off-and-are-not", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x09756a121b62f418),
+        ("antennas-off-on-a-line", (3, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0x6486ad1396ec21d7),
+        ("two-bursts-apart-in-time", (4, 2, 8), (2, 8, 0, 0), (2, 0, 0, 0, 0), 0x3da731ce52321397),
+        ("two-bursts-at-once-on-one-channel", (4, 2, 8), (0, 0, 8, 0), (2, 0, 0, 0, 0), 0x018f9d192164d819),
+        ("two-bursts-at-once-on-two-channels", (4, 2, 8), (2, 8, 0, 0), (2, 0, 0, 0, 0), 0x3da731ce52321397),
+        ("centres-stated-apart-and-allowed", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("centres-stated-apart-and-not-allowed", (4, 1, 4), (0, 0, 0, 4), (1, 0, 0, 0, 0), 0x3d7a15f87996669a),
+        ("no-offset-allowed-and-none-stated", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("times-from-no-place", (4, 1, 4), (0, 0, 4, 0), (0, 0, 0, 0, 1), 0x58047bd8d0cf235b),
+        ("times-from-no-place-and-not-cut", (4, 1, 4), (0, 0, 4, 0), (0, 0, 0, 0, 1), 0x58047bd8d0cf235b),
+        ("not-cut-at-all", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("cut-as-deep-as-may-be", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("an-area-that-is-not-square", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x5302930ab675bcb4),
+        ("not-square-with-cells-of-100-m", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xd6d47e7d3a740264),
+        ("a-bench-in-millimetres", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xfce2afeb745c50c4),
+        ("a-region-in-hundreds-of-metres", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xc459d33d37748ac4),
+        ("eight-bursts-heard-by-some", (8, 8, 35), (8, 35, 0, 0), (6, 1, 1, 0, 0), 0x60293249e6407ede),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "emitter_area").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), areas.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(areas) {
+        let r = rf_fuzz::area_under(&seed.bytes, false, false);
+        let got: Area = (expected.0, (r.stations, r.bursts, r.arrivals), r.paired, (r.within, r.too_few, r.reaches_edge, r.too_wide, r.inconsistent), r.digest);
+        assert_eq!(got, expected, "{:#018x}", r.digest);
+    }
+    // receivers that state a centre apart, where that is allowed, change nothing
+    let digest = |name: &str| areas.iter().find(|s| s.0 == name).unwrap().4;
+    assert_eq!(digest("centres-stated-apart-and-allowed"), digest("four-stations"));
+    assert_ne!(digest("centres-stated-apart-and-not-allowed"), digest("four-stations"));
+    // every answer the crate can give is among the seeds
+    for at in 0..5 {
+        assert!(areas.iter().any(|s| [s.3 .0, s.3 .1, s.3 .2, s.3 .3, s.3 .4][at] > 0), "answer {at}");
+    }
+    assert!(areas.iter().any(|s| s.2 .2 > 0) && areas.iter().any(|s| s.2 .3 > 0));
 }

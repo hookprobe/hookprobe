@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and four
+Checks for the code in this workspace that reads bytes an unknown sender chose, and five
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
-the whole path from spectra to events, and the stage that forms hypotheses from times of
-several clocks. Each check takes any byte string, runs the code on it, and panics when
+the whole path from spectra to events, the stage that forms hypotheses from times of
+several clocks, and the arithmetic that says in what area an emitter lies. Each check takes any byte string, runs the code on it, and panics when
 something that must hold for every input does not. See the workspace
 [README](../README.md).
 
@@ -34,6 +34,7 @@ same way. This crate and
 | `spectra` | `spectrum-ingest` with `burst-extract`, `burst-sorter`, the two detectors of hoppers and `steady-detector` inside it: frames of 64 levels, as a band may hold them at whatever times a front end states (a set-up byte chooses the band, whether the floor has a calibrated range, the end of the time counter, and a floor that moves; steps then set one of four emitters or let frames go by; the next frame's time may be the same again, 300 ms on, or 2.5 ms back; at most 3 000 frames) | Every frame of the right length is taken whatever its time, and nothing stops; the reports' frames add up to the frames fed, windows are numbered from 0, and a report's counts are the events sent since the report before, all naming its window; a firing on a group of bursts is a Detection, never an identity and never an alert alone, under its rule's most, of a group inside the band; a span lies inside the band, and a rule for what stays on air fires only on the span reported just before it, inside its thresholds; mean level and floor lie between the lowest and highest level fed; reception events come only with a calibrated range, in turn, after the report of the window that establishes them, with a floor on the side of the range they say; the same frames give the same events twice, one second later the same events one second later, and 40 dB higher the same events with every absolute level 40 dB higher |
 | `correlate` | `rf-correlate`: firings of the two rules for hoppers, frames of location broadcasts and spans from four receivers, in any order, at any times, each with whatever bound its caller states (a set-up byte, then three bytes a step, at most 300 steps; a time may be the same again, go back, or stand at the end of the counter, and a bound may be as wide as the counter) | Nothing stops it; every hypothesis is `Inferred`, may open no alert, establishes no identity, stays under its kind's most and rests on exactly what its kind names, on firings in enough windows; only the ExpressLRS rule is a control link; what is paired was, by the times and bounds the hypothesis itself states, surely on air together for the time set; one emitter is said to have stayed on air once, and two receivers to have heard one transmitter once for the pair; what is followed is only added to; the same steps give the same hypotheses twice, with two receivers under each other's numbers, and a thousand seconds later |
 | `iq_samples` | `capture-replay` and `iq-spectrum`: the bytes of a recording of complex samples in each of four formats (a set-up byte chooses the format, the sample rate, whether frames overlap, whether there is a window, and a start at the end of the time counter), through the transform into the pipeline | Nothing stops it. The report's books are right: whole samples and bytes left over add up to the bytes given, frames are what that many samples make and none is refused, only floating point has values that are no number, no more samples are at full scale than there are, each branch's mean is inside the format's range and the level no higher than both branches at full scale give. Cut into pieces any way, the events and the report are the same. With I and Q exchanged, the books are the same the other way round. Through `iq-spectrum` alone as 16-bit samples: a frame's time is the stated start plus its first sample's time into the recording and never before the frame before it, every level is between nothing and both branches at full scale in one bin, and zeros are flat |
+| `emitter_area` | `emitter-position`: up to eight stations, a searched area and up to eight bursts. The arrivals are worked out by the check from a place it knows, with whole numbers: the distance rounded down and up, the time light or the slowest signal allowed takes for it, and the receiver's clock bound either side (or, on a flag, times from no place at all) | Nothing stops it. `pair`: the books add up; a group has at least two arrivals, one a station, each in no other group, and every two of them can be one burst by the rule as stated; a burst whose centres are stated no further apart than allowed is never split, into groups or into single arrivals. `locate`: fewer than three receivers give no area and say so, and only they; an area given lies in the searched area and clear of its edge, is no wider than the limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for; "too wide" is wider than the limit; if the emitter is in the searched area and height range the answer is never "inconsistent" and an area given holds it; with room for 64 cells in place of 16 the area is inside the first, or no place fits. The stations in the other order, and everything moved to another origin and a later time, give the same groups and areas |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -47,7 +48,8 @@ free of personal data after `minimised()`.
   so a failure repeats. This is not coverage-guided. `burst_list` costs far more a run
   than a parser's check and gets a fiftieth of those numbers; `spectra`, which runs some
   thousand frames four times over, a two-hundredth; `correlate` a twentieth; `iq_samples`,
-  which replays a recording six times, a fiftieth.
+  which replays a recording six times, a fiftieth, and so does `emitter_area`, which
+  locates every burst and every group twice, three times over.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -58,7 +60,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-211 inputs, written by `examples/seeds.rs` and never stored in the repository:
+248 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -112,7 +114,22 @@ frames that overlap, with no window, at the slowest rate, and said to begin at t
 the time counter; nothing but zeros; both branches at the end of their range throughout;
 floating point that is no number, infinite, far out of range and too small to count; a
 file that ends inside a sample; and a receiver with one branch at half the gain of the
-other and an offset). A test pins each one's report and events.
+other and an offset). A test pins each one's report and events. And thirty-seven scenes
+for the position arithmetic (three, four and eight stations round one emitter; two
+stations, and four of which two heard it; clocks that are exact, good to a microsecond
+and to 100 µs, and exact at every other station only; an area wider than the limit, and
+one long one way that is within the limit and over it; an emitter outside the searched
+area, at its north edge and above the height range; stations above the height range,
+and two at unlike heights with the emitter on the line through both; a signal as slow
+as allowed, and slowness allowed and not used; antennas off their stated places by all
+they may be, and not, and off along the line to the emitter; two bursts apart in time,
+at once on one channel and at once on two; receivers that state one burst's centre
+apart, where that is allowed and where it is not, and no difference allowed where none
+is stated; times that come from no place, cut and not cut; an area not cut at all and
+one cut as deep as may be; an area that is not square, with small cells and with cells
+of 100 m; a bench in millimetres and a region in hundreds of metres; and eight bursts
+each heard by some of eight stations). A test pins what became of the arrivals and what
+each burst's own arrivals gave.
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip, aircraft, receiver or vessel.
@@ -367,6 +384,46 @@ pinned seeds stop change a level, a figure of the report or which samples a fram
 holds: the properties say the books add up and the levels are in range, not that a
 level is right.
 
+`emitter_area` came next, with thirty-seven seeds. It found no defect in
+`emitter-position`: on every scene tried, the arrivals of one burst were kept together
+and an area given held the emitter. Run by hand, 300 s, without the sanitizer, under a
+memory limit of 2048 MB:
+
+```
+emitter_area:  Done 418710 runs in 301 second(s)   cov 340 -> 451   0 crashes
+```
+
+It has not run in CI.
+
+### What the `emitter_area` check stops
+
+41 faults were put into `emitter-position`, one at a time: a bound on a time, on an
+antenna's place or on the signal's speed left out or put on the wrong side; a distance
+without its height; cells dropped when there was no room, or only two of four looked
+at; the box round the cells drawn from the wrong side; an edge or a limit not checked;
+arrivals tied on one end of their intervals only. This crate's tests were run on each,
+after they were seen to pass with no fault put in:
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 40 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 31 |
+| of those, only the test that pins the thirty-seven seeds | 9 |
+| Nothing here failed | 1 |
+
+The first run stopped 29 of 41, and most of the twelve it missed showed what the check
+did not try, not faults too small to matter: every receiver had the same clock bound, no
+station stood outside the height range or far above another, no emitter lay at one edge
+only, no area was long one way, and a burst split into single arrivals was seen by no
+property, since no group shows it. Ten seeds, a clock bound of its own for every other
+station, and two properties (no arrival of a whole burst is left alone; an area given
+keeps clear of the edge) were added. The fault still not stopped lets two arrivals at
+one station be tied to each other; it changes a result only when their intervals
+overlap and they then fit different partners, and `emitter-position`'s own tests stop
+it. The nine that only the pinned seeds stop make an area wider or move its box without
+breaking a promise: the properties say an area holds the emitter, not that it is as
+small as it can be.
+
 ### What the `burst_list` check stops, and what it does not
 
 57 faults were put into `burst-sorter`, one at a time (a threshold moved, a condition
@@ -400,8 +457,13 @@ Limits:
   chose, the sorter and the two detectors of hoppers have a check on a list of bursts,
   the path from spectra to events one on frames of levels, and the correlator one on
   steps told to it, and the reader of a recording with the step from samples to spectra
-  one on a recording's bytes. The position and track crates and the store of updates
-  have none.
+  one on a recording's bytes, and the position arithmetic one on scenes. The track
+  crate and the store of updates have none.
+- `emitter_area` works its arrivals out from one place, a straight path and clocks
+  inside their bounds: the conditions under which the crate promises anything. It says
+  the promises hold there. It says nothing about a reflection, two emitters taken for
+  one or a bound stated too small, where the crate promises nothing; and its antennas
+  are off their places along one axis only.
 - `iq_samples` checks the books a recording's report keeps and that the transform's
   levels stay in range. It does not say a level is right: that a tone lands in its bin
   at its level is `iq-spectrum`'s own tests, against a transform computed in floating

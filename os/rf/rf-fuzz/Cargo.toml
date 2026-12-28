@@ -31,6 +31,7 @@ spectrum-ingest = { path = "../spectrum-ingest" }
 rf-correlate = { path = "../rf-correlate" }
 iq-spectrum = { path = "../iq-spectrum" }
 capture-replay = { path = "../capture-replay" }
+emitter-position = { path = "../emitter-position" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

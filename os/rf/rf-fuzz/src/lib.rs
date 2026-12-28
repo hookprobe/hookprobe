@@ -16,7 +16,9 @@
 //! times a front end states. A third is for the stage that forms hypotheses, which takes
 //! times from several clocks, each with a bound its caller states. And one is for the
 //! step before all of them, which reads the samples of a recording in whatever format
-//! and length its file has.
+//! and length its file has. The last is for the arithmetic that says where an emitter
+//! is: it is held to the two promises that crate makes, on scenes worked out here from
+//! a place the check knows.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -55,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 14] = [
+pub const TARGETS: [(&str, Check); 15] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -70,6 +72,7 @@ pub const TARGETS: [(&str, Check); 14] = [
     ("spectra", spectra),
     ("correlate", correlate),
     ("iq_samples", iq_samples),
+    ("emitter_area", emitter_area),
 ];
 
 const SENSOR: u32 = 7;
@@ -2746,4 +2749,282 @@ pub fn iq_samples(data: &[u8]) {
         let levels = *spectrum.transform(&tone);
         assert!((0..IQ_BINS).all(|i| i == bin || levels[i] < levels[bin]), "{quarters} quarter turns a sample, amplitude {amplitude}: {levels:?}");
     }
+}
+
+/// Bursts an [`emitter_area()`] run sends at most, and the room for their arrivals.
+pub const AREA_BURSTS: usize = 8;
+pub const AREA_ARRIVALS: usize = AREA_BURSTS * emitter_position::MAX_RECEIVERS;
+/// Millimetres to one count of a coordinate, by two bits of the set-up.
+pub const AREA_UNITS_MM: [i64; 4] = [1, 1_000, 10_000, 100_000];
+/// How much slower than light a signal may be said to travel, by two bits of the set-up.
+pub const AREA_SLOWER_PPM: [u32; 4] = [0, 300, 10_000, emitter_position::MAX_SLOWER_PPM];
+/// How far off a receiver's clock may be, nanoseconds, by two bits of a burst.
+pub const AREA_CLOCK_BOUNDS_NS: [u64; 4] = [0, 10, 1_000, 100_000];
+/// The channels a burst is on, by two bits of a burst.
+pub const AREA_CHANNELS_HZ: [u64; 4] = [2_402_000_000, 2_440_000_000, 868_100_000, 5_800_000_000];
+/// When the first burst can be sent.
+pub const AREA_T0_NS: u64 = 1_000_000_000;
+/// Where everything is moved to, and by how much later, in the run that must give the
+/// same answer from another origin.
+pub const AREA_MOVED_MM: (i64, i64, i64) = (1_234_567, -7_654_321, 4_321);
+pub const AREA_MOVED_NS: u64 = 1_000_000_007;
+
+/// What one [`emitter_area()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaRun {
+    pub stations: u32,
+    pub bursts: u32,
+    pub arrivals: u32,
+    /// What became of the arrivals: groups given, arrivals in them, arrivals in knots
+    /// that left a choice, arrivals alone.
+    pub paired: (u32, u32, u32, u32),
+    /// Bursts, each located from its own arrivals: an area given; none for too few
+    /// receivers, for reaching the edge and for being too wide; and no place that fits.
+    pub within: u32,
+    pub too_few: u32,
+    pub reaches_edge: u32,
+    pub too_wide: u32,
+    pub inconsistent: u32,
+    /// Every group and every answer folded together, places as before any move.
+    pub digest: u64,
+}
+
+/// Run `data` as stations, a searched area and bursts through `emitter-position`: the
+/// arrivals through `pair`, and each burst's own arrivals and each group through
+/// `locate`. With `moved`, every place is [`AREA_MOVED_MM`] away and every time
+/// [`AREA_MOVED_NS`] later; with `turned`, the stations are handed in in the other
+/// order.
+///
+/// The form: byte 0 is the set-up (bits 0–2 the number of stations less one, bits 3–4
+/// one of [`AREA_UNITS_MM`], bits 5–6 one of [`AREA_SLOWER_PPM`], bit 7 the searched
+/// area reaches twice as far north and south as east and west); byte 1 how far it
+/// reaches east and west of the origin, in steps of 128 counts; byte 2 how far above and below zero
+/// an emitter may be, counts; byte 3 the deepest cut (taken modulo 25); byte 4 the
+/// smallest cell, the widest area given and how far apart two receivers may state one
+/// burst's centre. Then six bytes a station: x and y as 16-bit counts, z as an 8-bit
+/// count, and how far the antenna may be from there in quarter counts. Then eight bytes
+/// a burst, at most [`AREA_BURSTS`]: where its emitter is (x, y, z as for a station),
+/// when it was sent (bits 0–5, in steps of 50 µs) with one of [`AREA_CLOCK_BOUNDS_NS`]
+/// for the stations of odd number (bits 6–7), which stations heard it (a bit each), and
+/// a byte of flags: bits 0–1 one of [`AREA_CLOCK_BOUNDS_NS`] for the stations of even
+/// number; bit 2 the signal travels as much
+/// slower than light as is allowed; bit 3 every antenna is as far from its stated place
+/// as it may be; bits 4–5 one of [`AREA_CHANNELS_HZ`]; bit 6 each receiver states the
+/// centre 300 Hz further up than the one before; bit 7 the times are made up, 3 µs
+/// apart from station to station, and come from no place.
+pub fn area_under(data: &[u8], moved: bool, turned: bool) -> AreaRun {
+    use emitter_position::pair::{pair, travel_at_most_ns, Arrival, Group, Rule, Station};
+    use emitter_position::{locate, Limits, Outcome, Scene, Why, LIGHT_M_PER_S, MAX_DEPTH, MAX_RECEIVERS};
+
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let word = |at: usize| i16::from_le_bytes([byte(at), byte(at + 1)]) as i64;
+    let setup = byte(0);
+    let n = (setup & 7) as usize + 1;
+    let unit = AREA_UNITS_MM[((setup >> 3) & 3) as usize];
+    let slower_ppm = AREA_SLOWER_PPM[((setup >> 5) & 3) as usize];
+    let (dx, dy, dz, dt) = if moved { (AREA_MOVED_MM.0, AREA_MOVED_MM.1, AREA_MOVED_MM.2, AREA_MOVED_NS) } else { (0, 0, 0, 0) };
+    let half = (byte(1) as i64 + 1) * 128 * unit;
+    let half_north = if setup & 0x80 != 0 { 2 * half } else { half };
+    let high = byte(2) as i64 * unit;
+    let limits = Limits { max_depth: byte(3) % (MAX_DEPTH + 1), min_cell_mm: [0, 1, 1_000, 100_000][(byte(4) & 3) as usize], max_extent_mm: [u64::MAX, 1_000_000, 100_000, 1_000][((byte(4) >> 2) & 3) as usize] };
+    let rule = Rule { slower_ppm, max_offset_hz: [0, 1_000, 50_000, u64::MAX][((byte(4) >> 4) & 3) as usize] };
+    let scene = Scene { x_min_mm: dx - half, x_max_mm: dx + half, y_min_mm: dy - half_north, y_max_mm: dy + half_north, z_min_mm: dz - high, z_max_mm: dz + high, slower_ppm };
+
+    // a station's place in the list handed in
+    let slot = |i: usize| if turned { n - 1 - i } else { i };
+    let mut stations = [Station { x_mm: 0, y_mm: 0, z_mm: 0, position_bound_mm: 0 }; MAX_RECEIVERS];
+    for i in 0..n {
+        let at = 5 + 6 * i;
+        stations[slot(i)] = Station { x_mm: word(at) * unit + dx, y_mm: word(at + 2) * unit + dy, z_mm: byte(at + 4) as i8 as i64 * unit + dz, position_bound_mm: (byte(at + 5) as i64 * unit / 4) as u32 };
+    }
+    let stations = &stations[..n];
+
+    /// A burst as it was sent: where from, whether its arrivals follow from that place
+    /// within every stated bound, and which arrivals are its own.
+    #[derive(Clone, Copy)]
+    struct Sent {
+        x_mm: i64,
+        y_mm: i64,
+        inside: bool,
+        sound: bool,
+        /// The widest two of its receivers state its centre apart, Hz.
+        spread_hz: u64,
+        members: [Option<u16>; MAX_RECEIVERS],
+    }
+    let mut sent = [Sent { x_mm: 0, y_mm: 0, inside: false, sound: false, spread_hz: 0, members: [None; MAX_RECEIVERS] }; AREA_BURSTS];
+    let mut arrivals = [Arrival { station: 0, earliest_ns: 0, latest_ns: 0, centre_hz: 0 }; AREA_ARRIVALS];
+    let (mut bursts, mut count) = (0usize, 0usize);
+    let (records, _) = data.get(5 + 6 * n..).unwrap_or(&[]).as_chunks::<8>();
+    for (burst, raw) in sent.iter_mut().zip(records) {
+        let (x, y, z) = (i16::from_le_bytes([raw[0], raw[1]]) as i64 * unit, i16::from_le_bytes([raw[2], raw[3]]) as i64 * unit, raw[4] as i8 as i64 * unit);
+        let (t0, heard, flags) = (AREA_T0_NS + (raw[5] & 63) as u64 * 50_000, raw[6], raw[7]);
+        let bounds_ns = [AREA_CLOCK_BOUNDS_NS[(flags & 3) as usize], AREA_CLOCK_BOUNDS_NS[(raw[5] >> 6) as usize]];
+        let (slowest, off_its_place, stated_apart, made_up) = (flags & 4 != 0, flags & 8 != 0, flags & 0x40 != 0, flags & 0x80 != 0);
+        *burst = Sent { x_mm: x + dx, y_mm: y + dy, inside: x.abs() <= half && y.abs() <= half_north && z.abs() <= high, sound: !made_up, spread_hz: 0, members: [None; MAX_RECEIVERS] };
+        let bound_ns = |i: usize| bounds_ns[i % 2];
+        let (mut lowest, mut highest) = (u64::MAX, 0u64);
+        for i in (0..n).filter(|i| heard & (1 << i) != 0) {
+            let station = &stations[slot(i)];
+            // where the antenna really is: at its stated place, or as far east of it as it may be
+            let antenna_x = station.x_mm - dx + if off_its_place { station.position_bound_mm as i64 } else { 0 };
+            let square = |p: i64, q: i64| (p.abs_diff(q) as u128).pow(2);
+            let apart2 = square(antenna_x, x) + square(station.y_mm - dy, y) + square(station.z_mm - dz, z);
+            let (least_mm, most_mm) = (apart2.isqrt(), apart2.isqrt() + (apart2.isqrt().pow(2) < apart2) as u128);
+            // the time the signal takes, rounded down and up: millimetres over the speed, in nanoseconds
+            let per = LIGHT_M_PER_S as u128 * (1_000_000 - if slowest { slower_ppm } else { 0 } as u128);
+            let (soonest, latest) = if made_up { (i as u64 * 3_000, i as u64 * 3_000) } else { ((least_mm * 1_000_000_000_000 / per) as u64, (most_mm * 1_000_000_000_000).div_ceil(per) as u64) };
+            let centre_hz = AREA_CHANNELS_HZ[((flags >> 4) & 3) as usize] + if stated_apart { i as u64 * 300 } else { 0 };
+            (lowest, highest) = (lowest.min(centre_hz), highest.max(centre_hz));
+            arrivals[count] = Arrival { station: slot(i) as u8, earliest_ns: t0 + soonest - bound_ns(i) + dt, latest_ns: t0 + latest + bound_ns(i) + dt, centre_hz };
+            burst.members[slot(i)] = Some(count as u16);
+            count += 1;
+        }
+        burst.spread_hz = highest.saturating_sub(lowest);
+        bursts += 1;
+    }
+    let (sent, arrivals) = (&sent[..bursts], &arrivals[..count]);
+
+    let mut run = AreaRun { stations: n as u32, bursts: bursts as u32, arrivals: count as u32, paired: (0, 0, 0, 0), within: 0, too_few: 0, reaches_edge: 0, too_wide: 0, inconsistent: 0, digest: 0xCBF2_9CE4_8422_2325 };
+    let fold = |digest: &mut u64, values: &[u64]| {
+        for v in values {
+            *digest = (*digest ^ v).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    };
+
+    // ---- which arrivals can be one burst ----
+    let mut groups = [Group { members: [None; MAX_RECEIVERS] }; AREA_ARRIVALS / 2];
+    let mut given = 0usize;
+    let Ok(summary) = pair::<AREA_ARRIVALS>(stations, arrivals, &rule, |g| {
+        assert!(given < groups.len(), "more groups than half the arrivals");
+        groups[given] = g;
+        given += 1;
+    }) else {
+        unreachable!("arrivals of the check's own were refused")
+    };
+    run.paired = (summary.groups, summary.grouped, summary.unclear, summary.alone);
+    assert_eq!((summary.groups as usize, summary.grouped + summary.unclear + summary.alone), (given, count as u32), "{summary:?}");
+    let mut in_a_group = 0u64;
+    for g in &groups[..given] {
+        assert!(g.stations() >= 2, "a group of one: {g:?}");
+        for (s, at) in g.members.iter().enumerate().filter_map(|(s, m)| m.map(|at| (s, at as usize))) {
+            assert!(at < count && arrivals[at].station as usize == s, "{g:?}");
+            assert!(in_a_group & (1 << at) == 0, "arrival {at} in two groups");
+            in_a_group |= 1 << at;
+            // every two of a group can be one burst, by the rule as the crate states it
+            for other in g.members.iter().flatten().map(|o| &arrivals[*o as usize]).filter(|o| o.station as usize != s) {
+                let a = &arrivals[at];
+                let travel_ns = travel_at_most_ns(&stations[s], &stations[other.station as usize], rule.slower_ppm);
+                assert!(a.earliest_ns <= other.latest_ns.saturating_add(travel_ns) && other.earliest_ns <= a.latest_ns.saturating_add(travel_ns), "{a:?} and {other:?} cannot be one burst");
+                assert!(a.centre_hz.abs_diff(other.centre_hz) <= rule.max_offset_hz, "{a:?} and {other:?} are further apart in frequency than allowed");
+            }
+        }
+        // The promise: a burst whose arrivals follow from one place within every stated
+        // bound, and whose centres are stated no further apart than allowed, is never split.
+        for burst in sent.iter().filter(|b| b.sound && b.spread_hz <= rule.max_offset_hz) {
+            let held = (0..n).filter(|s| burst.members[*s].is_some() && burst.members[*s] == g.members[*s]).count();
+            assert!(held == 0 || held == burst.members.iter().flatten().count(), "a burst was split: {burst_members:?} in {g:?}", burst_members = burst.members);
+        }
+        // as the stations were numbered before any turning
+        let mut members = [u64::MAX; MAX_RECEIVERS];
+        for i in 0..n {
+            members[i] = g.members[slot(i)].map_or(u64::MAX, u64::from);
+        }
+        fold(&mut run.digest, &members);
+    }
+    assert_eq!(in_a_group.count_ones(), summary.grouped);
+    // The promise again, for a burst split into single arrivals, which no group shows:
+    // only an arrival that is its burst's one, or whose burst promises nothing, can be alone.
+    let may_be_alone: u32 = sent.iter().map(|b| (b.members.iter().flatten().count() as u32, b.sound && b.spread_hz <= rule.max_offset_hz)).map(|(heard, kept_whole)| if kept_whole && heard > 1 { 0 } else { heard }).sum();
+    assert!(summary.alone <= may_be_alone, "{summary:?}: more arrivals alone than the {may_be_alone} that can be");
+    fold(&mut run.digest, &[summary.groups as u64, summary.grouped as u64, summary.unclear as u64, summary.alone as u64]);
+
+    // ---- where each burst's emitter is, and each group's ----
+    let answer = |members: [Option<u16>; MAX_RECEIVERS], truth: Option<&Sent>, run: &mut AreaRun| {
+        let (receivers, heard) = Group { members }.receivers(stations, arrivals);
+        let receivers = &receivers[..heard];
+        let (Ok(coarse), Ok(fine)) = (locate::<16>(receivers, &scene, &limits), locate::<64>(receivers, &scene, &limits)) else { unreachable!("a scene of the check's own was refused") };
+        for (outcome, room) in [(coarse, 16u32), (fine, 64)] {
+            assert_eq!(matches!(outcome, Outcome::NoBound(Why::TooFewReceivers)), heard < 3, "{outcome:?} from {heard} receivers");
+            match outcome {
+                Outcome::Within(a) => {
+                    assert!(scene.x_min_mm <= a.x_min_mm && a.x_min_mm < a.x_max_mm && a.x_max_mm <= scene.x_max_mm && scene.y_min_mm <= a.y_min_mm && a.y_min_mm < a.y_max_mm && a.y_max_mm <= scene.y_max_mm, "{a:?} in {scene:?}");
+                    // a cell at the first or second cut touches the edge
+                    assert!((2..=limits.max_depth).contains(&a.depth) && (1..=room).contains(&a.cells), "{a:?}");
+                    assert!(a.x_extent_mm() <= limits.max_extent_mm && a.y_extent_mm() <= limits.max_extent_mm, "{a:?} is wider than {limits:?}");
+                    // no cell of it is at the edge: it keeps clear by a cell's side, rounded down
+                    let (clear_x, clear_y) = (((2 * half) >> a.depth), ((2 * half_north) >> a.depth));
+                    assert!(scene.x_min_mm + clear_x <= a.x_min_mm && a.x_max_mm <= scene.x_max_mm - clear_x && scene.y_min_mm + clear_y <= a.y_min_mm && a.y_max_mm <= scene.y_max_mm - clear_y, "{a:?} reaches the edge of {scene:?}");
+                    // The promise: if every stated bound holds and the emitter is in the
+                    // searched area and height range, it is in the area given.
+                    assert!(truth.is_none_or(|t| !(t.sound && t.inside) || a.contains(t.x_mm, t.y_mm)), "{a:?} does not hold the emitter");
+                }
+                Outcome::NoBound(Why::TooWide { x_extent_mm, y_extent_mm }) => assert!(x_extent_mm.max(y_extent_mm) > limits.max_extent_mm, "{outcome:?} under {limits:?}"),
+                Outcome::NoBound(_) => {}
+                Outcome::Inconsistent => assert!(truth.is_none_or(|t| !(t.sound && t.inside)), "times that follow from a place in the area were called inconsistent"),
+            }
+        }
+        // more room gives a tighter area or finds that no place fits, never another promise
+        match (coarse, fine) {
+            (Outcome::Within(wide), Outcome::Within(tight)) => assert!(wide.x_min_mm <= tight.x_min_mm && tight.x_max_mm <= wide.x_max_mm && wide.y_min_mm <= tight.y_min_mm && tight.y_max_mm <= wide.y_max_mm && wide.depth <= tight.depth, "{wide:?} then {tight:?}"),
+            (Outcome::Within(_), other) => assert_eq!(other, Outcome::Inconsistent, "an area with room for 16 cells, and with room for 64"),
+            (Outcome::Inconsistent, other) => assert_eq!(other, Outcome::Inconsistent, "no place with room for 16 cells, and with room for 64"),
+            _ => {}
+        }
+        if truth.is_some() {
+            match coarse {
+                Outcome::Within(_) => run.within += 1,
+                Outcome::NoBound(Why::TooFewReceivers) => run.too_few += 1,
+                Outcome::NoBound(Why::ReachesEdge) => run.reaches_edge += 1,
+                Outcome::NoBound(Why::TooWide { .. }) => run.too_wide += 1,
+                Outcome::Inconsistent => run.inconsistent += 1,
+            }
+        }
+        for outcome in [coarse, fine] {
+            match outcome {
+                Outcome::Within(a) => fold(&mut run.digest, &[1, (a.x_min_mm - dx) as u64, (a.x_max_mm - dx) as u64, (a.y_min_mm - dy) as u64, (a.y_max_mm - dy) as u64, a.depth as u64, a.cells as u64]),
+                Outcome::NoBound(Why::TooFewReceivers) => fold(&mut run.digest, &[2]),
+                Outcome::NoBound(Why::ReachesEdge) => fold(&mut run.digest, &[3]),
+                Outcome::NoBound(Why::TooWide { x_extent_mm, y_extent_mm }) => fold(&mut run.digest, &[4, x_extent_mm, y_extent_mm]),
+                Outcome::Inconsistent => fold(&mut run.digest, &[5]),
+            }
+        }
+    };
+    for burst in sent {
+        answer(burst.members, Some(burst), &mut run);
+    }
+    for g in &groups[..given] {
+        answer(g.members, None, &mut run);
+    }
+    run
+}
+
+/// Fuzz target `emitter_area`: stations, a searched area and bursts through
+/// `emitter-position`, which says which arrivals can be one burst and in what area the
+/// emitter of a burst lies.
+///
+/// The arrivals are worked out here from a place the check knows, with whole numbers:
+/// the distance rounded down and up, the time light or the slowest signal allowed takes
+/// for it, and the receiver's clock bound either side. So the conditions the crate's
+/// promises rest on hold by construction, and the promises can be held to:
+///
+/// - Nothing stops it, whatever the places, bounds and times.
+/// - `pair`: the books add up; a group has at least two arrivals, one a station, each
+///   in no other group, and every two of them can be one burst by the rule as stated;
+///   and **a burst whose centres are stated no further apart than allowed is never
+///   split**: no group holds some of its arrivals and not all, and none of them is left
+///   alone while another was handed in.
+/// - `locate`: fewer than three receivers give no area and say so, and only they; an
+///   area given lies in the searched area and clear of its edge, is no wider than the
+///   limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for;
+///   "too wide" is wider than the limit; **if the emitter is in the searched area and
+///   height range, the answer is never "inconsistent", and an area given holds it**;
+///   and with room for 64 cells in place of 16 the area is inside the first, or no
+///   place fits, never anything else.
+/// - The same stations handed in in the other order, and everything moved to another
+///   origin and a later time, give the same groups and the same areas.
+pub fn emitter_area(data: &[u8]) {
+    let run = area_under(data, false, false);
+    assert_eq!(run, area_under(data, false, false), "the same scene, another answer");
+    assert_eq!(run, area_under(data, true, false), "moved to another origin and a later time, another answer");
+    assert_eq!(run, area_under(data, false, true), "the stations in the other order, another answer");
 }

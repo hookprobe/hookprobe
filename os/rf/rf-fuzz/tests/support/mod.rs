@@ -165,6 +165,7 @@ pub fn seeds() -> Vec<Seed> {
     spectra_seeds(&mut out);
     correlate_seeds(&mut out);
     iq_seeds(&mut out);
+    area_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1284,4 +1285,101 @@ fn iq_seeds(out: &mut Vec<Seed>) {
     // a receiver whose Q branch has half the gain of its I branch, and an offset in I
     let unequal: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0] + 9, s[1] / 2]).collect();
     iq("one-branch-weaker", i8s, recording(i8s, &unequal));
+}
+
+/// A scene in the form `rf_fuzz::area_under` reads. `unit` and `slower` are places in
+/// `AREA_UNITS_MM` and `AREA_SLOWER_PPM`; a station is (x, y, z, bound in quarter
+/// counts); a burst is (x, y, z, when in steps of 50 µs with the clock bound of the
+/// stations of odd number in its top two bits, heard by, flags).
+#[allow(clippy::too_many_arguments)]
+fn area_scene(unit: u8, slower: u8, half: u8, high: u8, depth: u8, tuning: u8, stations: &[(i16, i16, i8, u8)], bursts: &[(i16, i16, i8, u8, u8, u8)]) -> Vec<u8> {
+    let mut b = vec![(stations.len() as u8 - 1) | unit << 3 | slower << 5, half, high, depth, tuning];
+    for s in stations {
+        b.extend_from_slice(&[s.0.to_le_bytes(), s.1.to_le_bytes()].concat());
+        b.extend_from_slice(&[s.2 as u8, s.3]);
+    }
+    for e in bursts {
+        b.extend_from_slice(&[e.0.to_le_bytes(), e.1.to_le_bytes()].concat());
+        b.extend_from_slice(&[e.2 as u8, e.3, e.4, e.5]);
+    }
+    b
+}
+
+fn area_seeds(out: &mut Vec<Seed>) {
+    let mut scene = |name: &str, bytes: Vec<u8>| add(out, "emitter_area", name.into(), &bytes);
+    // a count is a metre unless a seed says otherwise; the searched square is 2048 m
+    // either way from the origin and an emitter is at most 100 m up or down
+    let (metres, half, high, depth) = (1u8, 15u8, 100u8, 20u8);
+    // cells down to a metre, any width given, centres within 1 kHz of each other
+    let tuning = 2 | 1 << 4;
+    let (widest_1_km, widest_100_m, any_offset, no_offset, cells_of_100_m) = (1 << 2, 2 << 2, 3 << 4, 0, 3);
+    // a burst's clock bounds: (when, flags) with every station's clock the same
+    let clocks = |code: u8| (code << 6, code);
+    let (exact, c10ns, c1us, c100us) = (clocks(0), clocks(1), clocks(2), clocks(3));
+    // further flags of a burst
+    let (slowest, off_its_place, channel_2, stated_apart, made_up) = (4u8, 8u8, 1u8 << 4, 0x40u8, 0x80u8);
+    let square = [(-1000i16, -1000i16, 10i8, 0u8), (1000, -1000, 12, 0), (1000, 1000, 8, 0), (-1000, 1000, 15, 0)];
+    let ring = [(1500i16, 0i16, 10i8, 0u8), (1060, 1060, 12, 0), (0, 1500, 8, 0), (-1060, 1060, 15, 0), (-1500, 0, 10, 0), (-1060, -1060, 5, 0), (0, -1500, 20, 0), (1060, -1060, 10, 0)];
+    // one burst from (200, 300, 50) heard by the stations of `heard`
+    let one = |heard: u8, clock: (u8, u8), flags: u8| [(200i16, 300i16, 50i8, clock.0, heard, clock.1 | flags)];
+
+    scene("three-stations", area_scene(metres, 0, half, high, depth, tuning, &square[..3], &one(0x07, c10ns, 0)));
+    scene("four-stations", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c10ns, 0)));
+    scene("eight-stations", area_scene(metres, 0, half, high, depth, tuning, &ring, &one(0xFF, c10ns, 0)));
+    scene("two-stations", area_scene(metres, 0, half, high, depth, tuning, &square[..2], &one(0x03, c10ns, 0)));
+    scene("heard-by-two-of-four", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x05, c10ns, 0)));
+    scene("clocks-that-are-exact", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, exact, 0)));
+    scene("clocks-good-to-a-microsecond", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c1us, 0)));
+    scene("clocks-good-to-100-microseconds", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c100us, 0)));
+    // every other station's clock exact, the rest good to 100 µs
+    scene("clocks-of-unlike-quality", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, (3 << 6, 0), 0)));
+    scene("wider-than-the-limit", area_scene(metres, 0, half, high, depth, tuning | widest_1_km, &square, &one(0x0F, c1us, 0)));
+    // three stations nearly in a line: the area is long one way and short the other
+    let line = [(-1000i16, 0i16, 10i8, 0u8), (0, 60, 12, 0), (1000, 0, 8, 0)];
+    scene("long-one-way-and-within-the-limit", area_scene(metres, 0, half, high, depth, tuning, &line, &one(0x07, exact, 0)));
+    scene("long-one-way-and-over-the-limit", area_scene(metres, 0, half, high, depth, tuning | widest_100_m, &line, &one(0x07, exact, 0)));
+    scene("emitter-outside-the-area", area_scene(metres, 0, half, high, depth, tuning, &square, &[(3000, 300, 50, c10ns.0, 0x0F, c10ns.1)]));
+    scene("emitter-at-the-north-edge", area_scene(metres, 0, half, high, depth, tuning, &square, &[(0, 2040, 50, exact.0, 0x0F, exact.1)]));
+    scene("emitter-above-the-height-range", area_scene(metres, 0, half, 20, depth, tuning, &square, &one(0x0F, c10ns, 0)));
+    // emitters within 5 m of the ground, stations on masts of 100 m and more
+    let masts: Vec<_> = square.iter().map(|s| (s.0 / 4, s.1 / 4, 100 + s.2, 0u8)).collect();
+    scene("stations-above-the-height-range", area_scene(metres, 0, 3, 5, depth, tuning, &masts, &[(60, 90, 3, exact.0, 0x0F, exact.1)]));
+    // two stations 100 m apart on the ground and 100 m apart in height, and an emitter
+    // on the line through both: the times differ by all a signal needs between them
+    let slope = [(0i16, 0i16, 0i8, 0u8), (100, 0, 100, 0), (0, 300, 10, 0)];
+    scene("stations-at-unlike-heights", area_scene(metres, 0, half, 127, depth, tuning, &slope, &[(120, 0, 120, exact.0, 0x03, exact.1)]));
+    scene("a-signal-as-slow-as-allowed", area_scene(metres, 3, half, high, depth, tuning, &square, &one(0x0F, c10ns, slowest)));
+    scene("slowness-allowed-and-not-used", area_scene(metres, 2, half, high, depth, tuning, &square, &one(0x0F, c10ns, 0)));
+    let unsure: Vec<_> = square.iter().map(|s| (s.0, s.1, s.2, 40u8)).collect();
+    scene("antennas-off-their-stated-places", area_scene(metres, 0, half, high, depth, tuning, &unsure, &one(0x0F, c10ns, off_its_place)));
+    scene("antennas-that-may-be-off-and-are-not", area_scene(metres, 0, half, high, depth, tuning, &unsure, &one(0x0F, c10ns, 0)));
+    // an emitter on the line through two stations, beyond the second, whose antenna is
+    // 10 m further along than stated: the times differ by more than the stated places allow
+    let on_a_line = [(-1000i16, 0i16, 0i8, 0u8), (1000, 0, 0, 40), (0, 1500, 0, 0)];
+    scene("antennas-off-on-a-line", area_scene(metres, 0, 31, high, depth, tuning, &on_a_line, &[(2000, 0, 0, exact.0, 0x03, exact.1 | off_its_place)]));
+    // two bursts: 3 ms apart; at once on one channel from two places; at once on two channels
+    scene("two-bursts-apart-in-time", area_scene(metres, 0, half, high, depth, tuning, &square, &[(200, 300, 50, c10ns.0, 0x0F, c10ns.1), (-400, 100, 20, c10ns.0 | 60, 0x0F, c10ns.1)]));
+    scene("two-bursts-at-once-on-one-channel", area_scene(metres, 0, half, high, depth, tuning, &square, &[(200, 300, 50, c10ns.0, 0x0F, c10ns.1), (-400, 100, 20, c10ns.0, 0x0F, c10ns.1)]));
+    scene("two-bursts-at-once-on-two-channels", area_scene(metres, 0, half, high, depth, tuning, &square, &[(200, 300, 50, c10ns.0, 0x0F, c10ns.1), (-400, 100, 20, c10ns.0, 0x0F, c10ns.1 | channel_2)]));
+    // receivers that state one burst's centre 300 Hz apart from one to the next
+    scene("centres-stated-apart-and-allowed", area_scene(metres, 0, half, high, depth, 2 | any_offset, &square, &one(0x0F, c10ns, stated_apart)));
+    scene("centres-stated-apart-and-not-allowed", area_scene(metres, 0, half, high, depth, 2 | no_offset, &square, &one(0x0F, c10ns, stated_apart)));
+    scene("no-offset-allowed-and-none-stated", area_scene(metres, 0, half, high, depth, 2 | no_offset, &square, &one(0x0F, c10ns, 0)));
+    scene("times-from-no-place", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c10ns, made_up)));
+    // (an area of 128 m either way, small against the stations' spacing: no place in it fits, cut or not)
+    scene("times-from-no-place-and-not-cut", area_scene(metres, 0, 0, high, 0, tuning, &square, &one(0x0F, exact, made_up)));
+    scene("not-cut-at-all", area_scene(metres, 0, half, high, 0, tuning, &square, &one(0x0F, c10ns, 0)));
+    scene("cut-as-deep-as-may-be", area_scene(metres, 0, half, high, 24, 1 << 4, &square, &one(0x0F, c10ns, 0)));
+    // an area twice as far north and south as east and west, with the emitter in the
+    // part a square would not have; and the same with cells no smaller than 100 m
+    let tall = [(-1000i16, -3000i16, 10i8, 0u8), (1000, -3000, 12, 0), (1000, 3000, 8, 0), (-1000, 3000, 15, 0)];
+    let not_square = |tuning: u8| [vec![0x83 | metres << 3], area_scene(metres, 0, half, high, depth, tuning, &tall, &[(200, 2500, 50, c10ns.0, 0x0F, c10ns.1)])[1..].to_vec()].concat();
+    scene("an-area-that-is-not-square", not_square(tuning));
+    scene("not-square-with-cells-of-100-m", not_square(cells_of_100_m | 1 << 4));
+    // counts of a millimetre and of a hundred metres
+    scene("a-bench-in-millimetres", area_scene(0, 0, half, high, depth, 1 | 1 << 4, &square, &one(0x0F, exact, 0)));
+    scene("a-region-in-hundreds-of-metres", area_scene(3, 0, half, high, depth, tuning, &square, &one(0x0F, c1us, 0)));
+    // eight bursts, each heard by some of eight stations
+    let many: Vec<_> = (0..8i16).map(|k| (k * 150 - 500, 400 - k * 110, (k * 9) as i8, c10ns.0 | (k * 7) as u8, [0xFFu8, 0x0F, 0xF0, 0x55, 0xAA, 0x07, 0x81, 0x7E][k as usize], c10ns.1)).collect();
+    scene("eight-bursts-heard-by-some", area_scene(metres, 0, half, high, depth, tuning, &ring, &many));
 }

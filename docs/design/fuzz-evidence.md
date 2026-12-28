@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a fourteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a fifteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -251,6 +251,25 @@ computed here, no recording), under a memory limit of 2048 MB, **without the add
 
 ```
 iq_samples:  Done 571785 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A fifteenth target, `emitter_area`, followed: up to eight stations, a searched area and up to eight bursts through
+`os/rf/emitter-position`, which says which arrivals at several receivers can be one burst and in what area its
+emitter lies. The check works the arrivals out itself from a place it knows, with whole numbers (the distance
+rounded down and up, the time light or the slowest signal allowed takes, each receiver's clock bound either side),
+so the conditions the crate's promises rest on hold by construction. It holds the crate to them: a burst is never
+split, and if the emitter is in the searched area and height range the answer is never "inconsistent" and an area
+given holds it; and to the same answer with the stations in the other order, from another origin and at a later
+time, and to a tighter area or "no place fits" when there is more room for cells. It found no defect. Of 41 faults
+put into the crate one at a time, the tests of `os/rf/rf-fuzz` stop 40, 31 by a stated property and 9 only by the
+test that pins the seeds; the one left is stopped by the crate's own tests (`os/rf/rf-fuzz/README.md`). Run by hand
+on the same development machine, 300 s from its thirty-seven seeds (scenes computed here, nothing measured), under
+a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+emitter_area:  Done 418710 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.

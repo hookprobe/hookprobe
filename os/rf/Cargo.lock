@@ -138,6 +138,7 @@ dependencies = [
  "capture-replay",
  "dji-droneid-decoder",
  "elrs-detector",
+ "emitter-position",
  "hop-detector",
  "iq-spectrum",
  "radio-environment",

@@ -112,3 +112,10 @@ path = "fuzz_targets/iq_samples.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "emitter_area"
+path = "fuzz_targets/emitter_area.rs"
+test = false
+doc = false
+bench = false
