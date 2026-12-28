@@ -57,3 +57,9 @@ df0deb2b582b7a0c0c0f26b0abedd6ae3384ff2daf532b07f4bd11c170af9c1e  sites.txt
 9ec9353076d7fcf4524bb9c5a6852f01772bc427203f5973873b9d3595e4b14c  follow.mjs
 3f5304a825edfe3ac7b27356cd6e662573ae55f2b46ec42026d969da7afa5e9f  own_list.py
 ```
+
+## 8. Change before the second visit of the setting half (2026-12-28)
+
+The first visit of the setting half was cut short: the browser stopped answering after about 25 websites, and requests of only 19 of the 149 were kept. The rule was run on them once; with K = 2 it gave 5 names, 4 of them in the reference. These figures decide nothing and are not used. The tool now starts the browser anew every 15 websites with the same profile, tries a missed website once more, and says how many opened. Cookies that end with the browser are lost at each start, so following across websites is seen less often. The rule, the marks and the halves are unchanged; no website of the test half was opened. A half counts only when at least 120 of its 149 websites opened, slow ones included.
+
+New sum of `follow.mjs`: `07a7fedae3ecca2e100c533538f046fa3803f5599a17698adb12bca95538b964`.
