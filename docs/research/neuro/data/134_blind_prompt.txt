@@ -1,0 +1,77 @@
+You are a reader for a one-time judgement. Use NO tools at all: do not read any file, do not search, do not open the web, do not run commands. Answer only from the text of this message and what you already know. At the end, state in one line whether you used any tool.
+
+Task. Below are 65 internet host names that a browser was seen to call while it opened well-known websites (news, shops, travel). For each name you see only what those visits recorded. A home DNS filter may block a name only if BOTH hold:
+(a) it serves the page nothing: no content, script, style, font, picture, video, sign-in, payment, comment section, consent dialog or other function that the page or its visitor needs; it only measures, tracks or advertises;
+(b) nobody opens it as a website or needs it outside of web pages (for example apps, a store, a link shortener, a file server).
+
+For each name answer exactly one of: yes (may be blocked), no (must not be blocked), cannot tell. Be strict: if you are not reasonably sure of both (a) and (b), answer "cannot tell" or "no". Give one short sentence of reason. Judge every name on its own; there is no expected number of yes answers.
+
+Output format: one line per name, in the same order as the input, tab-separated: name, answer, reason. All 65 names, nothing left out. Then the one line about tools.
+
+Columns of the input: name | websites that call it | requests | answers (count x kind of request, HTTP status, type, size) | got a cookie | same cookie value from two or more unrelated websites
+
+uct.eu.usercentrics.eu | 2 | 2 | 2x image 200 image/gif under 100 B | no | no
+engage.vanilla.tools | 7 | 14 | 7x script 200 application/javascript under 50 kB; 4x fetch 200 text/html under 5 kB; 2x fetch 404 text/html under 5 kB; 1x fetch 404 text/html under 50 kB | yes | yes
+lobe.scv.public.sse-prod-eks-euw1.futureplc.engineering | 8 | 16 | 8x other 204 application/x-unknown-content-type under 1 kB; 7x fetch 200 application/json under 100 B; 1x fetch 200 application/json under 5 kB | no | no
+syndication.x.com | 2 | 10 | 10x image 200 image/gif under 100 B | no | no
+contributor.google.com | 2 | 2 | 2x script 200 application/javascript empty | no | no
+beacon.viafoura.io | 8 | 8 | 8x fetch 204 text/plain under 1 kB | no | no
+www.google.ro | 30 | 39 | 37x image 200 image/gif under 100 B; 2x fetch 200 text/html under 1 kB | no | no
+analytics-ipv6.tiktokw.us | 2 | 2 | 2x beacon 200 text/plain under 5 kB | no | no
+s.clarity.ms | 2 | 4 | 4x xmlhttprequest 204 text/xml under 1 kB | no | no
+keywords.mediavine.com | 4 | 8 | 4x other 204 application/x-unknown-content-type under 1 kB; 3x xmlhttprequest 200 application/json under 1 kB; 1x xmlhttprequest 200 application/json under 100 B | no | no
+script.dotmetrics.net | 2 | 6 | 2x script 200 application/javascript under 50 kB; 2x image 200 image/gif under 1 kB; 2x script 200 text/javascript under 5 kB | yes | yes
+ww.api.iheart.com | 2 | 10 | 5x other 200 application/x-unknown-content-type empty; 2x xmlhttprequest 200 application/json under 100 B; 2x xmlhttprequest 200 application/json under 50 kB; 1x xmlhttprequest 200 application/json under 5 kB | no | no
+firebaseinstallations.googleapis.com | 3 | 6 | 3x other 200 text/html empty; 3x fetch 200 application/json under 1 kB | no | no
+pl.connatix.com | 2 | 3 | 3x beacon 202 application/json under 1 kB | no | no
+placement-prd.jwpltx.com | 2 | 8 | 8x image 204 text/plain under 1 kB | no | no
+visit-server.inmobi-choice.io | 9 | 9 | 9x beacon 200 application/json under 1 kB | no | no
+icu.newsroom.bi | 3 | 3 | 3x fetch 200 application/json under 1 kB | yes | yes
+future-plc.chargebeestaticv2.com | 2 | 4 | 2x other 200 application/x-unknown-content-type empty; 2x xmlhttprequest 200 application/json under 1 kB | no | no
+idx.liadm.com | 2 | 2 | 2x fetch 204 application/x-unknown-content-type under 1 kB | no | no
+pat.webtrends-optimize.com | 2 | 4 | 2x other 204 application/x-unknown-content-type under 1 kB; 1x xmlhttprequest 200 application/json under 1 kB; 1x xmlhttprequest 200 application/json under 5 kB | no | no
+widget-pixels.outbrainimg.com | 2 | 2 | 2x image 200 image/gif under 100 B | no | no
+firebaseremoteconfig.googleapis.com | 3 | 6 | 3x other 200 text/html empty; 2x fetch 200 application/json under 1 kB; 1x fetch 200 application/json under 5 kB | no | no
+end.nmo-ep.nl | 2 | 2 | 2x image 200 image/gif under 100 B | no | no
+publisher-assets.spot.im | 2 | 2 | 2x fetch 200 text/html empty | no | no
+csp-reporting.cloudflare.com | 3 | 176 | 92x fetch 200 application/x-unknown-content-type empty; 84x other 200 application/x-unknown-content-type empty | no | no
+powa-ingest-prod-us-east-1.video-player.arcpublishing.com | 2 | 12 | 12x beacon 204 text/plain under 1 kB | no | no
+rusty-heartbeat.services.ps.axelspringer.de | 2 | 2 | 2x beacon 200 text/plain under 1 kB | no | no
+rm-script.dotmetrics.net | 11 | 11 | 11x image 200 image/gif under 1 kB | yes | yes
+browser.events.data.microsoft.com | 2 | 5 | 3x other 200 application/x-unknown-content-type empty; 1x xmlhttprequest 200 application/json under 1 kB; 1x xmlhttprequest 200 application/json under 100 B | yes | no
+dc.schibsted.io | 3 | 6 | 6x beacon 200 application/json under 1 kB | no | no
+vtrk.dv.tech | 17 | 24 | 24x beacon 204 text/plain under 1 kB | no | no
+raw.githubusercontent.com | 2 | 2 | 2x image 200 image/gif under 100 B | no | no
+ssp.wp.pl | 2 | 2 | 2x fetch 204 application/x-unknown-content-type under 1 kB | no | no
+event.ay.delivery | 4 | 4 | 4x beacon 200 text/plain under 1 kB | no | no
+r.stripe.com | 2 | 3 | 3x beacon 200 text/plain under 1 kB | no | no
+region1.analytics.google.com | 35 | 68 | 51x fetch 204 text/plain empty; 11x fetch 200 text/html under 1 kB; 4x fetch 302 no type empty; 2x image 204 text/plain empty | no | no
+bat.bing.net | 4 | 16 | 10x beacon 204 text/plain under 1 kB; 6x image 204 text/plain under 1 kB | no | no
+play.google.com | 3 | 17 | 9x other 200 text/plain empty; 8x fetch 200 text/plain under 1 kB | no | no
+cache.pythia.futureplc.com | 6 | 12 | 6x other 204 application/x-unknown-content-type under 1 kB; 6x fetch 200 application/json under 100 B | no | no
+telemetry.adsninja.ca | 2 | 3 | 3x beacon 200 text/html under 1 kB | no | no
+events.newsroom.bi | 13 | 23 | 12x fetch 200 application/json under 1 kB; 11x fetch 200 application/json under 100 B | yes | yes
+p2.fwpixel.com | 3 | 4 | 4x beacon 200 text/plain under 1 kB | no | no
+es1-s2s.sensic.net | 5 | 6 | 5x fetch 204 application/x-unknown-content-type under 1 kB; 1x xmlhttprequest 204 text/xml under 1 kB | no | no
+realtime.openweb.com | 2 | 4 | 2x other 200 application/x-unknown-content-type empty; 2x fetch 200 application/json under 100 B | no | no
+consent-api.service.consent.usercentrics.eu | 5 | 10 | 5x other 204 text/html under 1 kB; 5x fetch 201 text/html empty | no | no
+t.co | 2 | 2 | 2x beacon 200 image/gif under 5 kB | no | no
+www.uciservice.com | 3 | 12 | 6x image 200 image/gif under 100 B; 3x script 200 application/javascript under 50 kB; 3x script 200 application/javascript under 1 kB | no | no
+edge.cdn-vitals.com | 2 | 2 | 2x fetch 204 application/x-unknown-content-type under 1 kB | no | no
+analytics.google.com | 2 | 2 | 2x fetch 204 text/plain under 1 kB | no | no
+api.usestoryteller.com | 2 | 6 | 3x other 200 application/x-unknown-content-type empty; 2x fetch 200 application/json under 50 kB; 1x fetch 200 application/json over 50 kB | no | no
+hit-pool.upscore.com | 3 | 7 | 7x beacon 200 text/plain under 1 kB | no | no
+tracker.adh.reperio.news | 2 | 4 | 2x other 200 application/x-unknown-content-type empty; 2x fetch 200 application/json under 100 B | no | no
+unleash-edge.schibsted.tech | 2 | 4 | 2x other 204 application/x-unknown-content-type under 1 kB; 1x fetch 200 application/json under 1 kB; 1x fetch 200 application/json under 100 B | no | no
+silo58.p7cloud.net | 2 | 4 | 2x script 200 application/javascript over 50 kB; 2x image 200 image/png under 100 B | no | no
+www.recaptcha.net | 5 | 18 | 5x script 200 text/javascript under 5 kB; 5x worker 200 text/javascript under 1 kB; 4x iframe 200 text/html under 50 kB; 1x script 200 text/javascript under 1 kB | yes | yes
+disney-entertainment.api.edge.bamgrid.com | 2 | 4 | 2x other 204 application/x-unknown-content-type under 1 kB; 2x fetch 200 application/json under 50 kB | no | no
+marketplace.anyclip.com | 2 | 9 | 9x fetch 200 text/plain empty | no | no
+back.k-words.io | 3 | 12 | 6x other 200 application/x-unknown-content-type empty; 4x fetch 200 application/json under 1 kB; 2x fetch 200 application/json under 5 kB | no | no
+jnn-pa.googleapis.com | 10 | 23 | 12x xmlhttprequest 200 application/json+protobuf under 1 kB; 11x other 200 text/html empty | no | no
+heimdall.hearstapps.com | 9 | 18 | 9x other 200 text/html empty; 8x fetch 200 application/json under 100 B; 1x fetch 200 application/json under 5 kB | no | no
+uct.service.usercentrics.eu | 5 | 8 | 8x image 200 image/gif under 100 B | no | no
+c.dpgmedia.net | 3 | 5 | 3x other 200 application/x-unknown-content-type empty; 2x fetch 200 text/plain under 100 B | no | no
+exchange.mediavine.com | 4 | 8 | 4x script 200 application/javascript under 5 kB; 4x xmlhttprequest 200 application/json under 1 kB | yes | yes
+comcluster.cxense.com | 23 | 42 | 20x image 200 image/gif under 100 B; 10x beacon 200 application/json under 1 kB; 10x script 200 text/javascript under 100 B; 2x script 200 text/javascript under 1 kB | yes | yes
+www.facebook.com | 11 | 17 | 7x beacon 200 text/plain under 1 kB; 7x image 200 text/plain empty; 2x iframe 200 text/html under 50 kB; 1x fetch 200 text/plain empty | no | no

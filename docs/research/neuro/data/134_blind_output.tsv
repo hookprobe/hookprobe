@@ -1,0 +1,66 @@
+name	answer	reason
+uct.eu.usercentrics.eu	yes	Usercentrics consent-statistics pixel (1x1 gif only); the consent dialog itself loads from other Usercentrics hosts.
+engage.vanilla.tools	cannot tell	Unknown vendor serving real scripts and HTML with a cross-site cookie; could be a widget the page needs.
+lobe.scv.public.sse-prod-eks-euw1.futureplc.engineering	cannot tell	Future plc's own backend returning JSON; purpose not clear from the record.
+syndication.x.com	no	This host also serves embedded posts and timelines from X, even though only pixels were seen here.
+contributor.google.com	cannot tell	Google Contributor / funding-message host, also a site of its own; only empty scripts seen.
+beacon.viafoura.io	cannot tell	Looks like a pure beacon (204 only), but it belongs to a comment platform and I am not sure the comments work without it.
+www.google.ro	no	Google's search website for Romania; people open it directly.
+analytics-ipv6.tiktokw.us	yes	TikTok pixel analytics endpoint; beacons only.
+s.clarity.ms	yes	Microsoft Clarity session-recording collector; only 204 uploads.
+keywords.mediavine.com	yes	Mediavine ad keyword targeting; serves only the advertising stack.
+script.dotmetrics.net	yes	Dotmetrics audience measurement script and pixel with a cross-site cookie.
+ww.api.iheart.com	no	iHeart content API returning real data for the player and page.
+firebaseinstallations.googleapis.com	no	Firebase installation service that apps and web push depend on.
+pl.connatix.com	cannot tell	Connatix video player beacon; cannot rule out that the player needs it.
+placement-prd.jwpltx.com	yes	JW Player telemetry domain; 204 pixels only, the player loads from elsewhere.
+visit-server.inmobi-choice.io	cannot tell	Visit logging for the InMobi consent dialog; unsure whether the dialog depends on it.
+icu.newsroom.bi	yes	Newsroom analytics (smartocto) identifier call with a cross-site cookie.
+future-plc.chargebeestaticv2.com	no	Chargebee subscription and payment configuration for the site.
+idx.liadm.com	yes	LiveIntent identity sync for advertising.
+pat.webtrends-optimize.com	cannot tell	A/B testing service that can change page content; blocking may alter the page.
+widget-pixels.outbrainimg.com	yes	Outbrain tracking pixels only.
+firebaseremoteconfig.googleapis.com	no	Firebase remote configuration that apps and sites use for function.
+end.nmo-ep.nl	yes	Dutch national media measurement endpoint; pixels only.
+publisher-assets.spot.im	no	OpenWeb (Spot.IM) comment section assets.
+csp-reporting.cloudflare.com	yes	Receives security-policy violation reports only; empty answers, nothing returned to the page.
+powa-ingest-prod-us-east-1.video-player.arcpublishing.com	yes	Arc video player analytics ingest; 204 beacons only.
+rusty-heartbeat.services.ps.axelspringer.de	cannot tell	Heartbeat beacon that may be measurement or a subscription session check.
+rm-script.dotmetrics.net	yes	Dotmetrics measurement pixel with a cross-site cookie.
+browser.events.data.microsoft.com	yes	Microsoft telemetry collector; receives events only.
+dc.schibsted.io	cannot tell	Probably Schibsted's data collector, but I am not sure enough of the host's role.
+vtrk.dv.tech	yes	DoubleVerify ad verification tracking beacons.
+raw.githubusercontent.com	no	GitHub file server used by many tools and people.
+ssp.wp.pl	yes	Wirtualna Polska ad supply platform endpoint; advertising only.
+event.ay.delivery	yes	Assertive Yield ad revenue analytics beacons.
+r.stripe.com	no	Stripe's telemetry is part of payment and fraud checks; blocking may harm checkout.
+region1.analytics.google.com	yes	Google Analytics regional collection endpoint.
+bat.bing.net	yes	Microsoft Advertising conversion tracking beacons.
+play.google.com	no	Google Play store, opened as a website and used by apps.
+cache.pythia.futureplc.com	cannot tell	Future plc's own service returning small JSON; purpose unknown.
+telemetry.adsninja.ca	yes	AdsNinja ad telemetry beacons.
+events.newsroom.bi	yes	Newsroom analytics event collector with a cross-site cookie.
+p2.fwpixel.com	yes	Tracking pixel domain; beacons only.
+es1-s2s.sensic.net	yes	GfK Sensic audience measurement; 204 answers only.
+realtime.openweb.com	no	OpenWeb comment section live updates.
+consent-api.service.consent.usercentrics.eu	no	Stores the visitor's consent choice for the consent dialog.
+t.co	no	X's link shortener; people follow these links.
+www.uciservice.com	cannot tell	Unknown service delivering real scripts; function not clear.
+edge.cdn-vitals.com	cannot tell	Name suggests performance measurement, but the vendor is unknown to me.
+analytics.google.com	no	Also the Google Analytics website that people sign in to.
+api.usestoryteller.com	no	Storyteller content API delivering large story data to the page.
+hit-pool.upscore.com	yes	Upscore content analytics hit collector; beacons only.
+tracker.adh.reperio.news	cannot tell	Named tracker but an unknown vendor that returns JSON to the page.
+unleash-edge.schibsted.tech	no	Feature-flag service that controls the page's functions.
+silo58.p7cloud.net	cannot tell	Unknown host serving a large script; could be functional.
+www.recaptcha.net	no	reCAPTCHA, needed for forms and sign-in.
+disney-entertainment.api.edge.bamgrid.com	no	Disney streaming platform API, also used by apps.
+marketplace.anyclip.com	cannot tell	Probably video ad marketplace calls, but the video player may depend on it.
+back.k-words.io	cannot tell	Unknown service returning JSON; probably contextual ad keywords, not certain.
+jnn-pa.googleapis.com	no	Google attestation service that embedded YouTube playback needs.
+heimdall.hearstapps.com	cannot tell	Hearst's own service, possibly sign-in or entitlement; not clear.
+uct.service.usercentrics.eu	yes	Usercentrics consent-statistics pixel (1x1 gif only); not needed to show or save consent.
+c.dpgmedia.net	cannot tell	DPG Media's own host with tiny answers; purpose unknown.
+exchange.mediavine.com	yes	Mediavine ad exchange with a cross-site cookie; advertising only.
+comcluster.cxense.com	yes	Cxense (Piano) audience tracking with a cross-site cookie.
+www.facebook.com	no	Facebook's website, plus embeds and sign-in.

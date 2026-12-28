@@ -232,3 +232,106 @@ In the visits with the twelve added the gate refused them 36 and 38 times, so th
 **Where this stands.** The twelve have no fair measured gain: all three sets of websites helped to find them.
 
 **Decided by the operator (2026-12-28): the twelve go into the list as well.** `own_names.txt` now holds 33 names. The free list built with them: 8,339 names, sha256 `5d64e072eb2b4c2a4f3eccef001936813320ec723b8d16874857abba47367c86`. Shield's own reader takes every line, decides the twelve as blocked trackers and leaves open the names beside them (`connatix.com`, `cdn.jwplayer.com`, `video-player.arcpublishing.com`, `www.tiktok.com`, `dotmetrics.net`, `app.usercentrics.eu`) and the names left open above. This build has not run in QEMU or on a device.
+
+## 15. Whole companies instead of single names (plan, 2026-12-28, before any new visit)
+
+**What still gets through.** Over the three sets, the free list with the 33 own names lets 1,757 of 7,163 requests to names in the reference pass (24.5%), spread over 421 names; 287 of those names are called by one website only. Single names will not close this. But many of them belong to few companies: a company that only measures or advertises uses many names, some made up per customer, and all of them sit under one registered domain.
+
+**The idea.** Block the company's whole domain. Looked up in the three sets (they are used, so this is development, not proof): registered domains with at least 3 names seen, every one of them in the reference, called from at least 3 websites. 22 such domains, 348 of the 1,757 requests.
+
+**Judged before any test, by what is publicly known; the judgement is mine.** Fourteen do nothing but measure or advertise: `clarity.ms`, `pbstck.com`, `permutive.app`, `ay.delivery`, `sentinelpro.com`, `sensic.net`, `upscore.com`, `k-words.io`, `aditude.io`, `go-mpulse.net`, `akstat.io`, `dotmetrics.net`, `scriptwrapper.com`, `pubmatic.com`. Eight are left out: `piano.io` (also the subscriber's login and payment), `connatix.com` (also the video itself), `forter.com` (fraud checks while paying), `optimizely.com` (can change the page), `conde.digital` and `adsninja.ca` (also serve parts of pages), `zdbb.net` and `pa-cd.com` (I could not find out enough).
+
+A whole domain also closes the company's own website to the user. That is accepted for these fourteen and said here.
+
+**Two tests, both fixed now.**
+
+1. *Harm.* 92 websites of the three sets call one of the fourteen; the 40 with the lowest sum of their name are opened twice with the 33-name list and twice with the fourteen added, two browsers at once, rule of section 9. A website that cannot be judged is opened once more the same way; what then stays unjudged is reported as such.
+2. *Gain, on new websites.* A fourth set: 102 websites written down by hand and never opened in this work (a longer list lost 100 names that had been used before). One visit with `follow.mjs`, no list in the way; it counts when at least 80 open. Read: the share of requests to names in the reference stopped by the free list, with the 33 names, and with the fourteen domains added. On the used sets the fourteen would add 2.8 points; on new websites less is expected, about 2.
+
+The fourteen are a proposal whatever the figures; whether they join the list is the operator's decision.
+
+Sums before the visits:
+
+```
+c6db4a6a41351ed7abcbabfb1d0c74c338bd10ac45eeb763215deeeff2e4623c  own/d.txt
+422a3d56bf0f87b99a5ebffe397ff484cecb769dee8c67dc1ac874ea1488c302  own/families.names
+c738ba59bfe8246638391c93a610fcf2640b4a74229ed4c1910025148074cf04  own/fam/free9.txt
+5d64e072eb2b4c2a4f3eccef001936813320ec723b8d16874857abba47367c86  free8.txt
+624b06f988d646d23dd9bc1cc45c9cad0ba4f166507c40d7c8327d79f6820a24  own/fam/urls.txt
+```
+
+## 16. Whole companies: result (2026-12-28)
+
+**Gain, on the fourth set.** Of the 102 websites 86 opened and 16 were still loading after 15 seconds; 96 called names outside their own: 796 outside names, 5,221 requests, 1,908 of them to names in the reference. Sum of the visit: `96871b77d13b0433ac8dda4ab9a826751c1851dd1e5e4929416842ec985c1b31`.
+
+| list | requests to names in the reference that it stops |
+|---|---|
+| the free list | 68.1% (1,299) |
+| with the 33 own names | 72.1% (1,375), 4.0 points more |
+| with the fourteen company domains too | 74.0% (1,412), 1.9 points more |
+
+About the 2 points expected. Ten of the fourteen companies appear, on 22 websites. This set is harder for every list than the third one (68.1% against 72.8% for the free list); the 33 names bring 4.0 points here, on websites that had no part in finding any of them.
+
+**Harm.** 40 websites, as planned.
+
+| | websites |
+|---|---|
+| not harmed | 38 |
+| could not be judged, also after the repeat (`dw.com`, empty in every visit) | 1 |
+| harmed by the rule, in the repeat | 1 |
+
+The one is `tomshardware.com`. In the first round both visits with the fourteen were whole (17,759 letters) and one without was empty, so it went to the repeat; there both visits with the fourteen were empty. Outside the plan I opened it four more times with each list: empty 4 of 4 with the fourteen, 2 of 4 without. The website often comes back empty by itself, so this is not certain, but it leans one way. Of the fourteen it calls only `dotmetrics.net`, and the one name the whole domain adds there is `uk-script.dotmetrics.net`. Five other websites that call Dotmetrics were not harmed.
+
+**What follows.** `dotmetrics.net` as a whole domain is taken out of the proposal; its two single names of section 14 stay, they were tested without harm. Without it the figure above is the same (1,412): the gain came from the other thirteen. The proposal is thirteen company domains: `clarity.ms`, `pbstck.com`, `permutive.app`, `ay.delivery`, `sentinelpro.com`, `sensic.net`, `upscore.com`, `k-words.io`, `aditude.io`, `go-mpulse.net`, `akstat.io`, `scriptwrapper.com`, `pubmatic.com`. They are in no list.
+
+**Limits.** The judgement of the companies is mine and nobody else has checked it. The harm test opened 40 of 92 websites and looks at the amount of text on the first page only: it does not log in, play a video or pay. A whole domain reaches names that no visit has shown, so it can break something no test here saw; that is the price of this step and the reason it is the operator's decision.
+
+## 17. The thirteen join the list, and a correction to section 16 (2026-12-28)
+
+**Decided by the operator (2026-12-28): the thirteen company domains go into the list.** `own_names.txt` now holds 46 entries: 33 names and 13 whole domains. The free list built with them: 8,347 names, sha256 `dbc44a49c6d2c1d566cc7eef9a72c01ea8929be0ae3b500766390917f9abef1b`. Shield's own reader takes every line; made-up names below the thirteen are decided as blocked, and `buy.piano.io`, `cdn.forter.com`, `microsoft.com`, `www.akamai.com`, `mediavine.com` stay open. This build has not run in QEMU or on a device.
+
+**Correction: `tomshardware.com` was not harmed by the companies.** Section 16 said the whole domain `dotmetrics.net` adds the name `uk-script.dotmetrics.net` there. That was wrong: the free list already blocks that name, with and without the companies. Read from the gate's logs of the eight extra visits: on that website both lists refused the same ten names of the fourteen's kind, and the fourteen added none. What differed is that the website answered some visits with a robot check, after being opened some twenty times in one evening. Its empty pages are its own doing. So the harm test found no website harmed: 38 not harmed, 1 not judged, 1 empty for a reason that has nothing to do with the list.
+
+`dotmetrics.net` as a whole domain stays out all the same: the operator was asked about thirteen, and it would add nothing measured, since the names seen below it are already blocked.
+
+## 18. Where the names come from, and the thirteen taken out again (2026-12-28)
+
+intel-data asked where each own name comes from, because a name taken from a list we may not ship (AdGuard's, EasyList, EasyPrivacy, StevenBlack's unified list: together "the reference") would make our list no longer plainly free. The answer, as it is:
+
+**The 33 single names.** Proposed by `own_list.py propose`, which reads only our own visits: who calls a name, what it answers, which cookies it gets. It reads no list. From its proposals I took the names not yet in the free list and judged each by what it answered and by what is publicly known about its maker. While judging, a mark was in front of me saying whether the name is in the reference. I did not choose by that mark: five of the 33 are in no reference list, and names with the mark were left out (`edge.cdn-vitals.com`, `analytics.google.com`, `www.recaptcha.net` among them). But I cannot show that the mark had no weight, and for the eleven of section 11 every name taken carries it. This is said to intel-data; whether the 33 stand is theirs and the operator's to say.
+
+**The thirteen company domains.** Here the reference did choose: the candidates of section 15 were the domains where "every name seen is in the reference". Applied to whole domains without the reference, our own rule gives a different and unusable set (16 domains, 2 of the fourteen among them, and `yahoo.com` and `run.app` too). So the thirteen rest on the reference, not on evidence of our own.
+
+**What follows.** The thirteen are taken out of `own_names.txt` again, before they reached main. The operator's yes stands as a wish, not as a fact in the list: a company domain may come back when it has its own evidence, such as its maker's public description and our own test of what breaks without it, under a rule agreed with intel-data. The figures of sections 16 and of doc 132, section 8 (74.0%) were counted with the thirteen in; without them our list stops 72.1% on the fourth set, still more than the two standard lists there (65.2% and 64.4%).
+
+## 19. A blind judgement of every proposal (plan, 2026-12-28, before the reader starts)
+
+intel-data's ruling: the 33 may stay on main, but the list is not signed for a product before a blind judgement, set up as follows.
+
+**Reader.** Neither I nor intel-data: both have seen which names carry a mark. A fresh reader, another instance of a language model started with nothing but the text below: it is shown neither this document, nor `own_names.txt`, nor any block list, and is told to use no tool and no web.
+
+**Input.** `data/134_blind_input.tsv`, sha256 `3e37903ce4391b96ae26bb75e4043c9ff3b7bd0e52a069c7086cf593a2e9dd87`: all 65 names that `own_list.py propose` gave in the three sets and that the free list lacks, the 33 taken and the 32 refused alike, in an order set by a sum of each name. Per name only what our visits saw: how many websites call it, how many requests, the kinds and sizes of its answers, whether it got a cookie, whether the same cookie value came from two or more unrelated websites. No mark, no earlier verdict.
+
+**Rule the reader applies,** the one of `own_names.txt`: a name may be blocked only if it serves the page nothing and nobody opens it as a website. Answer `yes`, `no` or `cannot tell`, with one sentence. "Websites still open without it" is not the reader's part; that test is done (sections 9, 11, 14).
+
+**What follows, fixed now.** A name of the 33 that gets `no` or `cannot tell` leaves `own_names.txt`. A refused name that gets `yes` is not added; it is only reported. One run. No second reader if the result is unwelcome.
+
+**What blind means here.** A language model may know public block lists from its training. Blind means that no mark was shown, not that the reader knows nothing.
+
+## 20. The blind judgement: result (2026-12-28)
+
+One run, one reader, as planned in section 19 (plan and input committed at 23:53 local, before the reader started). The reader reported that it used no tool. Its answers, in the order of the input, with one sentence each: `data/134_blind_output.tsv`, sha256 `4424bedcb5814063398b1ad6a5246a1bd7de3f19b445412637f29b93e44b61c4`.
+
+| | names | yes | no | cannot tell |
+|---|---|---|---|---|
+| all proposals | 65 | 27 | 20 | 18 |
+| the 33 in the list | 33 | 25 | 0 | 8 |
+| the 32 refused before | 32 | 2 | 20 | 10 |
+
+**Eight names leave the list,** all with "cannot tell": `beacon.viafoura.io` (may be needed by the comments), `pl.connatix.com` (the video player may need it), `visit-server.inmobi-choice.io` (the consent dialog may depend on it), `rusty-heartbeat.services.ps.axelspringer.de` (may be a subscription check), `dc.schibsted.io`, `c.dpgmedia.net`, `tracker.adh.reperio.news` and `back.k-words.io` (role or maker not sure enough). None of the 33 got a "no". In my own website test none of these eight broke a page; they leave all the same, as fixed before the run.
+
+**Two refused names got a "yes"** and are only reported, not added: `csp-reporting.cloudflare.com` and `browser.events.data.microsoft.com`.
+
+**The list now:** 25 own names. The free list built with them: 8,331 names, sha256 `1ca66bffaf7fdf68c0ee230e7e48bfd504bc6452b474b2b826420ab7a4afb02d`; Shield's own reader takes every line and decides the 25 as blocked. On the fourth set it stops 71.2% (1,358 of 1,908) of the requests to names in the reference: free list 68.1%, with the 33 it was 72.1%. This build has not run in QEMU or on a device.
+
+**What this judgement is and is not.** It removes my own view of the marks from the choice. It does not make the reader ignorant: a language model may know public block lists from its training, so blind means that no mark was shown. Both readers, the first and this one, are language models; no person has judged the names. Whether the list may be signed for a product is intel-data's and the operator's to say.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # HookProbe's own ad and tracker names: build_list.py build ... trackers:tools/shield-lists/own_names.txt
-# Found by own_list.py in our own visits (doc 134), then judged one by one by what they were seen to do. Nothing here is taken from another list.
+# Found by own_list.py in our own visits (doc 134), then judged one by one by what they were seen to do. Nothing here is taken from another list;
+# at the first judging a mark for membership in other lists was in view, so every name was judged again blind (doc 134, sections 18 to 20).
 # A name comes in only when it serves the page nothing, nobody opens it as a website, and websites still open without it.
 # Piano (Cxense) audience data: a 43-byte picture and beacons, one cookie value on two unrelated websites
 comcluster.cxense.com
@@ -9,16 +10,10 @@ events.newsroom.bi
 icu.newsroom.bi
 # Google Analytics, the collecting address only; analytics.google.com is a website people open
 region1.analytics.google.com
-# Axel Springer reading-time beacon
-rusty-heartbeat.services.ps.axelspringer.de
 # Valnet advertising telemetry
 telemetry.adsninja.ca
-# InMobi: counts visits beside its cookie question; the question itself comes from another name
-visit-server.inmobi-choice.io
 # DoubleVerify advertising measurement, seven websites
 vtrk.dv.tech
-# visitor tracker on two Romanian news websites
-tracker.adh.reperio.news
 # Wirtualna Polska advertising auction
 ssp.wp.pl
 # Added 2026-12-28 from both halves of doc 134 (section 11), by the operator's decision.
@@ -35,12 +30,6 @@ event.ay.delivery
 p2.fwpixel.com
 # GfK audience measurement
 es1-s2s.sensic.net
-# Schibsted's data collector
-dc.schibsted.io
-# DPG Media's collector
-c.dpgmedia.net
-# Viafoura activity beacon; the comments come from other names
-beacon.viafoura.io
 # Usercentrics counting pixel, 35 bytes; the cookie question and its stored answer come from other names
 uct.service.usercentrics.eu
 # Added 2026-12-28 from three sets of websites (doc 134, section 14), by the operator's decision.
@@ -49,19 +38,18 @@ rm-script.dotmetrics.net
 script.dotmetrics.net
 # Upscore reading statistics
 hit-pool.upscore.com
-# k-words, keywords for advertising
-back.k-words.io
 # TikTok's pixel
 analytics-ipv6.tiktokw.us
 # NMO, Dutch audience measurement
 end.nmo-ep.nl
 # LiveIntent visitor matching
 idx.liadm.com
-# Reports of three video players (Connatix, JW Player, Arc); the videos come from other names
-pl.connatix.com
+# Reports of two video players (JW Player, Arc); the videos come from other names
 placement-prd.jwpltx.com
 powa-ingest-prod-us-east-1.video-player.arcpublishing.com
 # Outbrain's counting pixel
 widget-pixels.outbrainimg.com
 # Usercentrics counting pixel, sister of uct.service.usercentrics.eu
 uct.eu.usercentrics.eu
+# Taken out 2026-12-28 after the blind judgement (doc 134, section 20), answer "cannot tell": beacon.viafoura.io, pl.connatix.com,
+# visit-server.inmobi-choice.io, rusty-heartbeat.services.ps.axelspringer.de, dc.schibsted.io, tracker.adh.reperio.news, back.k-words.io, c.dpgmedia.net

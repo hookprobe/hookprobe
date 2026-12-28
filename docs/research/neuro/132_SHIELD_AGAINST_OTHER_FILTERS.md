@@ -148,7 +148,7 @@ Two earlier rounds do not count: one ran on a filtered line, in the other the br
 
 **The free list as it stands:** AdAway, tiuxo, StevenBlack's own, hostsVN and AdGuard's original trackers, 8,306 names, sha256 `9d7a78d578c48a1e9576957dab9a1fd9270e2508c32ff6b3c976721eaf055353`. It blocks **14.6% of television, 35.9% of office (2,600 different names) and 0.7% of smart-home lookups.** The office figure is one count agreed with intel-data beforehand; intel-data recounted all three with its own reader, equal. Afterwards the names of section 3 went through the list once more by mistake, only to compare two sums; no figure came of it. The site test ran with the older, larger list; the new one blocks nothing that one did not, and 95 instead of 96 of the 515 names the sites asked for.
 
-**Since 2026-12-28 a sixth source:** ten tracker names of our own (doc 134, section 9), by the operator's decision. Eleven more followed the same day (doc 134, section 11). Twelve more after a third set of websites (doc 134, section 14): 33 in all. The recipe is in `tools/shield-lists/README.md`.
+**Since 2026-12-28 a sixth source:** ten tracker names of our own (doc 134, section 9), by the operator's decision. Eleven more followed the same day (doc 134, section 11). Twelve more after a third set of websites (doc 134, section 14): 33 in all. Then thirteen whole domains of companies that only measure or advertise (doc 134, sections 15 to 17). The thirteen were taken out again the same night, before reaching main: their choice rested on lists we may not ship (doc 134, section 18). The recipe is in `tools/shield-lists/README.md`.
 
 **The credits travel inside the list.** `build_list.py build --credits FILE` writes the makers' credits and licence texts into `BLOCK.TXT` as comments, so they are signed with it and go wherever it goes. With them the same 8,306 names have sha256 `38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035`.
 
@@ -179,8 +179,69 @@ The three bold rows are the faults HomePods are repairing: a profile set to off 
 
 **The list with all 21 own names in QEMU (2026-12-28, main `15fa7e367`).** A bench pair with the 21 names (8,328 names, sha256 `d020a69fbcf4961b324b4424d0d3535ef58278e243723e259e753cf9697da4fa`) and an allow list that also holds a made-up repair name: on 8,326 blocked and the two listed exceptions open, paused and off only the malware name blocked, back on as before, the 38 ordinary names open throughout. An alias to the repair name gets its address in every state; the other eight alias answers are as in the table above, the three faults included.
 
+**After HomePods' fix, with all 33 own names (2026-12-28, main `2dd4c65e5`, which holds pull request 3182).** Bench pair with the 33 names (8,340 names, sha256 `2d4e4321a6e2bab07590f4e2eced5394ec635a71741f1bfa701aeba1dbe8654c`) and the same allow list: on 8,338 blocked and the two exceptions open, paused and off only the malware name blocked, back on as before, the 38 ordinary names open throughout. The nine alias answers, replayed inside the kernel in QEMU:
+
+| answer | on | paused | profile off | on again |
+|---|---|---|---|---|
+| no alias; alias to a free name; allow-listed name with a free alias; alias to the repair name | address | address | address | address |
+| alias to an ad name (direct, below a listed name, over two steps) | refused | address | address | refused |
+| alias to the malware name | refused | refused | refused | refused |
+| allow-listed name in front, alias to the malware name | refused | refused | refused | refused |
+
+All three faults of the table before the fix are gone. This is the kernel's decision on made-up answers in QEMU; `alias_test.py` against a device has still not run.
+
+**With the thirteen company domains (2026-12-28, main `3d9811ede`).** Bench list of 8,348 names, sha256 `78c87c0b3ad6ee452220a5309436527769cfd1c71af13ff1cc1b0a327fa3ac29`, same allow list. The listed names and six made-up names below the company domains (such as `made-up-7.edge.permutive.app`) are blocked when on, 8,352 of 8,354 with the two exceptions open; paused and off only the malware name; back on as before; the 38 ordinary names open throughout; the nine alias answers as in the table above. A first run was cut off by my own time limit on a busy machine after the paused state and is not counted; the second ran to the end.
+
+**On the CM5 (HomePods, 2026-12-28, issue 1815, 21:39Z).** The line above that `alias_test.py` had not run against a device is out of date. HomePods signed and loaded the first bench pair (BLOCK `af9a655c…`, 8,317 names, with the first ten own names; ALLOW `2fc62cc5…`) on the CM5, on a bench image that holds the alias fix. A client on the device's Wi-Fi asked; the made-up upstream stood behind the device. `check_box.py`, `alias_test.py` (eight answers; A, AAAA and HTTPS) and eight cases of their own passed in all four states: on, paused, profile off, on again. The table is their second run; in the first the aliases were left out through two faults in the test setup, not in Shield. Not part of that window: the repair name, the 23 later names and the company domains (QEMU only so far), real advertising in a real browser. The device holds signed empty lists again, so it blocks nothing now.
+
 **Ready for a bench box:** `tools/shield-lists/check_box.py ADDRESS on|paused|off` asks a device's DNS whether an ad name, an exception, an ordinary site and a made-up malware name get the answer its state promises. It tells Shield's own refusal (Extended DNS Error 15) from any other "no such name". It has not run against a device yet.
 
 **Disclosure:** the shares were counted once before and once after the exceptions, on the names section 3 uses, the sealed office set among them. The second count was reported to intel-data only afterwards.
 
 **Credits a shipped free list needs:** AdAway (Kicelo, Dominik Schuermann and contributors, CC BY 3.0), tiuxo (CC BY 4.0), each with its licence link and "changed: merged, shortened"; the MIT notices of StevenBlack, hostsVN and AdGuard's cname-trackers.
+
+## 8. Our list against the standard lists of Pi-hole and AdGuard Home, on new websites (2026-12-28)
+
+**Read with doc 134, section 18:** the 74.0% below includes thirteen company domains that were taken out of the list again. Without them our list stops 72.1% (1,375) on this set. After the blind judgement of doc 134, section 20, the list holds 25 own names and stops 71.2% (1,358): still more than the two standard lists.
+
+Counted on the fourth set of doc 134 (section 16): 96 websites that had no part in building our list, 1,908 requests to names in the reference. The comparison was not planned before that visit; it is a count on a recording that was already there, read once.
+
+| list, as its own product would apply it | names | requests to names in the reference that it stops |
+|---|---|---|
+| Shield with our list (free sources, 33 own names, 13 company domains) | 8,347 | **74.0%** (1,412) |
+| StevenBlack's unified list, exact names only, as Pi-hole reads it | 86,052 | 65.2% (1,244) |
+| AdGuard's DNS filter, AdGuard Home's standard list | 209,360 | 64.4% (1,229) |
+| our free sources alone | 8,306 | 68.1% (1,299) |
+| for comparison only: StevenBlack's list with Shield's matching of sub-names | 46,943 after folding | 77.6% (1,481) |
+
+On these websites our list stops more than either standard list, with a tenth and a twenty-fifth of the names. Two reasons: Shield also blocks the names below a listed name, and our list was built from what news, shop and travel websites call.
+
+**What this does not show**
+- **The measure favours short lists that know the big names.** It counts requests in a browser on 96 well-known websites, most of them European and American news and shops. On the lookups of phones, TVs and office computers (section 3) AdGuard's list was far ahead in breadth, and nothing here changes that.
+- **The reference is the three lists together**, cut at Shield's size limit. A name none of them has does not count for anybody; our list stops 71 requests outside it, AdGuard's none by construction.
+- **Each list is missing something the other has.** AdGuard's list stops 374 requests that ours lets pass, ours 557 that AdGuard's lets pass. 766 of AdGuard's lines are patterns that Shield's builder cannot read; they are missing from its figure.
+- **StevenBlack's list with Shield's matching would still be ahead of ours** (77.6%). It is not a choice for the product: it collects lists that may not all be used in one (section 2).
+- **Harm was not compared.** Whether Pi-hole or AdGuard Home break fewer or more websites than our list was not measured.
+- On the third set our list reaches 80.6%, Pi-hole's 71.6% and AdGuard's 63.7%, but that set helped to find our names and is not a fair figure for ours.
+
+## 9. Our list on the lookups of devices (plan, 2026-12-28, before the run)
+
+One count, agreed with intel-data: what share of the saved DNS lookups of the five smart TVs (the development tables of doc 125) and of the 27 smart-home devices (UNSW, the saved names of both halves) our list blocks, against AdGuard's. **Totals only: lookups, share blocked, number of different names blocked. No single name is looked at, no pass mark, one run.** Nothing is added to our list from what AdGuard's blocks.
+
+- Our list: the free sources with the 25 own names, sha256 `1ca66bffaf7fdf68c0ee230e7e48bfd504bc6452b474b2b826420ab7a4afb02d`, allow list `2fc62cc521092cfeaf5ae90cee19e409efa47cfedbbc891fb4417de6362c8f42`.
+- AdGuard's DNS filter 1.0.91.59 (source file sha256 `032ed6f36d6f0dad32bd1783ac7d2d4d8f057f5a3aadc58f0c6a9da609188cd0`), as our builder reads it: sha256 `7c6f615a3a57e79a50d567ca4404ac1121c3182c0f68b01d842da83cb1001ae0`, its exceptions `9a17645fdb4a4cf219472a3a3f292c5685f4312c9444c69704e61b1376f47bf4`. Its pattern lines are missing, as in section 3.
+- The 32 tables together: sha256 `ab107dc6fed19dc0150b4e2f755aeed28ec1d1020532fd8343702819cfbc1d77`. The counting script, kept outside the tree: sha256 `52d6b0d096fce67b73e7db92b86b9bf102808171703f11856c078e15f78bf7a7`. Both lists are applied with Shield's matching; lookups are counted as the tables hold them, public names only, frames with a wrong clock left out.
+- Earlier uses of these recordings: the TVs in docs 125, 126, 129, 130, 132 and 133; the UNSW names in docs 129, 130, 132 and 133. The office recording is closed and not part of this.
+
+**Result (2026-12-28, one run, after the terms above were committed).**
+
+| recording | lookups | different names | our list blocks | AdGuard's blocks | both block |
+|---|---|---|---|---|---|
+| 5 smart TVs | 212,853 | 890 | 14.7% (31,233), 236 names | 18.3% (39,010), 173 names | 12.8% (27,296), 117 names |
+| 27 smart-home devices | 1,223,038 | 222 | 0.73% (8,926), 10 names | 0.01% (62), 6 names | 46 lookups, 5 names |
+
+- **On TVs AdGuard's list stays ahead** by 3.7 points of lookups, though ours blocks more different names. The figure for ours is the one of the free sources in section 3 (14.6%): **the 25 own names add almost nothing on devices:** on the TVs they stop 56 lookups of one name (0.03%), on the smart-home devices none. That figure is intel-data's, counted as a total in its recount; no name was printed. The names were found on websites in a browser, and televisions call other names.
+- **On smart-home devices nearly nothing is blocked by either,** and ours is ahead only through one Amazon Echo's usage reports, which AdGuard's list has as a pattern our builder cannot read (section 3). Read as a tie.
+- So the lead of section 8 holds for browsing and not for devices. A list for devices needs its own source of names, with its own evidence for each, and for the TV recordings the operator's yes to that use.
+- The count of smart-home lookups is 2 lower than in section 3 (1,223,040, 223 names): this script leaves out names that are not public, section 3 did not. That is one name with 2 lookups; none was lost to a wrong clock (found by intel-data).
+- **Recounted by intel-data** with its own reader and matching: every blocked figure equal. Its entry: `2abb5d214c2f98ac591290fe2217fffa6d9699f1`. Both recordings are closed for this question.
