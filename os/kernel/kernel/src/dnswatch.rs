@@ -437,6 +437,13 @@ fn inside_v6(a: &[u8]) -> bool {
     a[0] & 0xfe == 0xfc || (a[0] == 0xfe && a[1] & 0xc0 == 0x80) || (a[..15] == [0; 15] && a[15] <= 1)
 }
 
+/// Windows tests its connection with this name, and Microsoft's answer is this one unique-local address: ordinary on
+/// every Windows computer (Neuro doc 119 section 5.3). Only the exact name with the exact address is left out: no
+/// attacker chooses that answer, and nothing at home has that address by accident.
+fn windows_test(name: &[u8], aaaa: &[u8]) -> bool {
+    name == b"dns.msftncsi.com" && aaaa == [0xfd, 0x3e, 0x4f, 0x5a, 0x5b, 0x81, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+}
+
 /// The first inside address among the first 16 answers of a successful one-question response to a name that is not
 /// local by its form: (the address as IPv4, or 0 for an IPv6 one). No name of the answer section is decoded: each is
 /// stepped over (labels to a zero byte or to a pointer). Anything malformed ends the look with None.
@@ -465,7 +472,7 @@ pub fn private_answer(dns: &[u8]) -> Option<u32> {
         if class == 1 && ty == 1 && rdl == 4 && inside_v4(rd) {
             return Some(u32::from_be_bytes([rd[0], rd[1], rd[2], rd[3]]));
         }
-        if class == 1 && ty == 28 && rdl == 16 && inside_v6(rd) {
+        if class == 1 && ty == 28 && rdl == 16 && inside_v6(rd) && !windows_test(&name[..nl], rd) {
             return Some(0);
         }
         p += 10 + rdl;
@@ -522,6 +529,14 @@ pub fn private_selftest() -> bool {
         && look(pub_name, OK, &[(16, &[10, 0, 0, 5])]).is_none(); // a TXT record of four bytes is not an address
     let local_quiet = look(b"\x03nas\x05local\x00", OK, &[(1, &[192, 168, 1, 10])]).is_none() && look(b"\x06router\x00", OK, &[(1, &[192, 168, 1, 1])]).is_none()
         && look(b"\x03nas\x03lan\x00", OK, &[(1, &[10, 0, 0, 2])]).is_none() && look(b"\x02pc\x04home\x04arpa\x00", OK, &[(1, &[10, 0, 0, 3])]).is_none();
+    // the Windows connection test is quiet; the name with another address, with one more inside answer, a name that only
+    // contains it, and another name with Microsoft's address are reported
+    let ms: [u8; 16] = [0xfd, 0x3e, 0x4f, 0x5a, 0x5b, 0x81, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    let win = b"\x03dns\x08msftncsi\x03com\x00";
+    let windows = look(win, OK, &[(28, &ms)]).is_none() && look(b"\x03DNS\x08MsftNcsi\x03com\x00", OK, &[(28, &ms)]).is_none()
+        && look(win, OK, &[(28, &v6(0xfd, 1))]) == Some(0) && look(win, OK, &[(1, &[192, 168, 1, 1])]).is_some()
+        && look(win, OK, &[(28, &ms), (28, &v6(0xfd, 1))]) == Some(0) && look(b"\x03dns\x08msftncsi\x03com\x04evil\x03com\x00", OK, &[(28, &ms)]) == Some(0)
+        && look(pub_name, OK, &[(28, &ms)]) == Some(0);
     // a query, an NXDOMAIN and a truncated answer are not looked at / end the look
     let other_quiet = look(pub_name, [0x01, 0x00], &[(1, &[10, 0, 0, 5])]).is_none() && look(pub_name, [0x81, 0x83], &[(1, &[10, 0, 0, 5])]).is_none() && {
         let n = msg(&mut b, pub_name, OK, &[(1, &[10, 0, 0, 5])]);
@@ -543,9 +558,9 @@ pub fn private_selftest() -> bool {
     reply(&b[..n], c1);
     let event = first && second_client && cooled && private_seen() - seen0 == 3;
     crate::rules::refire_reset();
-    let pass = hit4 && behind && hit6 && public_quiet && local_quiet && other_quiet && event;
+    let pass = hit4 && behind && hit6 && public_quiet && local_quiet && windows && other_quiet && event;
     arch_aarch64::_print(format_args!(
-        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={}\n",
-        if pass { "PASS" } else { "FAIL" }, hit4, behind, hit6, public_quiet, local_quiet, other_quiet, event));
+        " [P-dns-private] {} — rule 151 (Neuro doc 119, event-only; the reply is never changed): a public name answered with 192.168/16, 10/8, 172.16/12, 127/8 or 0.0.0.0 is found={} also as the third answer behind a CNAME and a public address={} with an IPv6 unique-local, loopback or IPv4-mapped inside address={} | a public address, 172.32/16, 100.64/10, a global IPv6 address and a 4-byte TXT record are not={} a name that is local by its form (.local, .lan, home.arpa, one label) is not={} the Windows connection test is not, look-alikes are={} a query, an NXDOMAIN and a cut answer are not={} | one low event per client in the cooldown, a second client its own, every answer counted={}\n",
+        if pass { "PASS" } else { "FAIL" }, hit4, behind, hit6, public_quiet, local_quiet, windows, other_quiet, event));
     pass
 }
