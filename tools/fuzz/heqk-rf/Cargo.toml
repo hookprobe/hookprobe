@@ -168,3 +168,10 @@ path = "fuzz_targets/band_lookup.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "node_exchange"
+path = "fuzz_targets/node_exchange.rs"
+test = false
+doc = false
+bench = false

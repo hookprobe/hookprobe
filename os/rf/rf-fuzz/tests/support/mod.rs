@@ -173,6 +173,7 @@ pub fn seeds() -> Vec<Seed> {
     meter_seeds(&mut out);
     ledger_seeds(&mut out);
     span_seeds(&mut out);
+    exchange_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1817,4 +1818,73 @@ fn span_seeds(out: &mut Vec<Seed>) {
     spans("half-of-everything-around-one-band", &[around(alarms, 0), around(alarms, 1)]);
     spans("the-highest-centre-there-is", &[powers(0, 63), powers(0, 0), powers(0, 40)]);
     spans("the-lowest-centres", &[powers(63, 63), powers(63, 0), powers(40, 34), powers(62, 62)]);
+}
+
+fn exchange_seeds(out: &mut Vec<Seed>) {
+    // lives of two nodes in the form `rf_fuzz::exchange_under` reads: a set-up, then two
+    // bytes a step: what happens, and how
+    let setup = |room: u8, waits: u8, slow: bool| room | waits << 2 | (slow as u8) << 4;
+    let (room_1, room_4, room_16) = (0u8, 1u8, 3u8);
+    let (long, short, even) = (0u8, 1u8, 2u8);
+    // kinds: a floor, an occupancy and spans; how far the time may be off, and to which side
+    let measure = |kind: u8, off: u8, late: bool| [0u8, 1 | off << 2 | (late as u8) << 4 | kind << 5];
+    let pass = |how: u8| [2u8, how];
+    let (half_a_second, second, two_seconds, minute, five_minutes, hour) = (2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    let send = [3u8, 0];
+    let arrives = [4u8, 0];
+    let arrives_and_stays = [4u8, 0x80];
+    let arrives_from = |place: u8| [5u8, place];
+    let lose_frames = [6u8, 0];
+    let answer = [7u8, 0];
+    let answer_from = |place: u8, stays: bool| [8u8, place | (stays as u8) << 7];
+    let lose_answers = [9u8, 0];
+    let whole = [10u8, 0];
+    let first_restarts = |more: u8| [11u8, more];
+    // the second starts again: 0 knows where it stood, 1 forgot; its clock: none, right, behind, ahead
+    let second_restarts = |forgot: u8, clock: u8| [12u8, forgot | clock << 1];
+    let lie = |epoch: u8, number: u8, oldest_below: u8| [13u8, epoch | number << 2 | oldest_below << 5];
+    let turn_bit = |byte: u8, bit: u8| [14u8, byte | (bit / 2) << 6];
+    let through_the_other = |len: u8| [15u8, len - 1];
+    let claims = |next: u8, other: bool| [15u8, 0x80 | next | (other as u8) << 6];
+    let mut life = |name: &str, setup: u8, steps: &[&[[u8; 2]]]| add(out, "node_exchange", name.into(), &[&[setup][..], &steps.concat().concat()].concat());
+
+    let plain = measure(0, 1, false);
+    let normal = setup(room_16, long, false);
+    let kinds: Vec<[u8; 2]> = (0..8).map(|k| measure(k, 1, k & 1 == 1)).collect();
+    life("one-of-each-kind-arrives", normal, &[&kinds, &[whole]]);
+    life("more-than-may-be-on-their-way-at-once", normal, &[&[plain; 12], &[send, whole, whole]]);
+    life("a-frame-is-lost-and-the-rest-is-early", normal, &[&[plain; 4], &[send, arrives_from(1), arrives, arrives_from(2), answer, pass(second), whole, whole]]);
+    life("the-answers-are-lost", normal, &[&[plain; 3], &[send, arrives, arrives, arrives, lose_answers, pass(second), send, arrives, answer]]);
+    life("a-frame-comes-twice", normal, &[&[plain; 2], &[send, arrives_and_stays, arrives, arrives, answer, answer, answer]]);
+    life("an-answer-comes-twice-and-out-of-order", normal, &[&[plain; 3], &[send, arrives, arrives, arrives, answer_from(2, true), answer, answer_from(1, false), answer_from(2, false)]]);
+    let quiet_hour: Vec<[u8; 2]> = (0..24).flat_map(|_| [plain, pass(minute), send, lose_frames]).collect();
+    life("a-break-longer-than-the-buffer", normal, &[&[plain, whole], &quiet_hour, &[pass(five_minutes), whole, whole]]);
+    life("a-break-shorter-than-the-buffer", normal, &[&[plain, whole], &quiet_hour[..40], &[pass(five_minutes), whole, whole]]);
+    let waits: Vec<[u8; 2]> = [half_a_second, half_a_second, second, two_seconds, two_seconds, two_seconds, minute, minute, hour].iter().flat_map(|t| [pass(*t), send, lose_frames]).collect();
+    life("the-waits-double-up-to-the-longest", setup(room_4, even, false), &[&[plain, send, lose_frames], &waits]);
+    life("the-waits-stay-as-they-are", setup(room_4, short, false), &[&[plain, send, lose_frames], &waits]);
+    life("room-for-one-overwritten-on-its-way", setup(room_1, short, false), &[&[plain, whole, plain, send, plain, arrives, answer, send, whole]]);
+    life("the-answer-to-one-overwritten-ends-the-wait", setup(room_4, long, false), &[&[plain; 4], &[send, arrives, pass(second), send, plain, plain, answer, send]]);
+    life("the-first-node-starts-again", normal, &[&[plain; 3], &[whole, plain, plain, send, first_restarts(0), plain, send, arrives_from(2), arrives, arrives, answer]]);
+    life("it-starts-again-and-overwrites-before-it-is-heard", setup(room_4, short, false), &[&[plain, whole, first_restarts(3)], &[plain; 6], &[whole]]);
+    life("an-answer-to-an-earlier-life", normal, &[&[plain, send, arrives, first_restarts(1), plain, answer, whole]]);
+    life("the-second-node-starts-again-and-knows-where-it-stood", normal, &[&[plain; 3], &[send, arrives_and_stays, second_restarts(0, 0), arrives, arrives, whole]]);
+    life("the-second-node-forgot", setup(room_4, long, false), &[&[plain; 3], &[send, arrives, second_restarts(1, 0), pass(second), plain, whole, pass(second), whole]]);
+    life("it-forgot-and-the-first-to-come-is-not-its-turn", setup(room_4, long, false), &[&[plain; 2], &[send, arrives, second_restarts(1, 0), plain, plain, send, arrives, plain, plain, pass(second), whole]]);
+    let edges = [measure(0, 2, true), measure(1, 3, false), measure(2, 2, false), measure(3, 0, true)];
+    life("times-as-far-off-as-they-may-be-and-further", normal, &[&edges, &[second_restarts(0, 2), whole]]);
+    life("a-clock-ahead-and-one-that-is-right", normal, &[&[second_restarts(0, 3)], &edges, &[whole, second_restarts(0, 1)], &edges, &[whole]]);
+    life("over-the-rate-and-sent-again", setup(room_16, short, true), &[&[plain; 6], &[send, arrives, arrives, arrives, arrives, pass(half_a_second), pass(half_a_second), whole, pass(second), whole]]);
+    life("a-lie-is-taken-as-a-lie", normal, &[&[second_restarts(0, 1), lie(1, 0, 0), lie(1, 1, 0), lie(1, 1, 0), lie(0, 0, 0), lie(1, 2, 0), lie(2, 4, 2)]]);
+    life("a-lie-with-the-highest-numbers", normal, &[&[lie(1, 0, 0), lie(1, 6, 0), lie(1, 6, 6), lie(1, 7, 0), lie(2, 5, 3), lie(3, 3, 7)]]);
+    life("a-lie-from-the-future", normal, &[&[second_restarts(0, 2), lie(1, 0, 0), lie(1, 1, 1), lie(1, 2, 1), lie(1, 3, 1), second_restarts(0, 0), lie(2, 2, 0), lie(2, 3, 1)]]);
+    let heads: Vec<[u8; 2]> = [0, 4, 8, 16, 24].iter().flat_map(|b| [lie(1, 0, 0), turn_bit(*b, 0), turn_bit(*b, 2)]).collect();
+    life("a-bit-turned-in-the-head", normal, &[&heads]);
+    // a repeated record is not read, so the bit is turned first and the epoch raised after
+    // it; last, a flag no span has
+    let fields = [(1, 0), (1, 2), (12, 0), (42, 2), (44, 0), (48, 0), (56, 0), (56, 2), (57, 0), (57, 2), (58, 0), (59, 2), (60, 0), (62, 0), (63, 0)];
+    let bodies: Vec<[u8; 2]> = fields.iter().enumerate().flat_map(|(n, (byte, bit))| [turn_bit(*byte, *bit), turn_bit(8 + n as u8 / 4, n as u8 % 4 * 2), turn_bit(*byte, *bit)]).collect();
+    life("a-bit-turned-in-each-field-of-the-body", normal, &[&[lie(0, 0, 0)], &bodies, &[turn_bit(1, 0), turn_bit(62, 2), turn_bit(11, 6)]]);
+    life("the-first-nodes-record-through-the-other-channel", normal, &[&[plain, send, through_the_other(64), through_the_other(63), through_the_other(1), through_the_other(65), arrives, answer]]);
+    life("a-peer-that-claims-what-it-was-not-sent", normal, &[&[claims(5, false), claims(1, true), claims(1, false), claims(1, false), claims(4, false), claims(0, false), claims(4, false), pass(second), claims(63, false)]]);
 }

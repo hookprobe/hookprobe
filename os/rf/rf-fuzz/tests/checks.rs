@@ -85,6 +85,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::meter_under(b);
             run.measured + run.on_frames.iter().sum::<u32>()
         }
+        "node_exchange" => {
+            let run = rf_fuzz::exchange_under(b);
+            run.taken + run.set_aside + run.missing + run.repeated + run.early + run.restarts + run.lies
+        }
         "band_lookup" => {
             let run = rf_fuzz::spans_under(b);
             run.contained + run.met + run.covered + run.clipped
@@ -222,6 +226,8 @@ fn iters_for(target: &str) -> u64 {
         "graph_ledger" => iters() / 100,
         // the whole table several times for each of up to 64 spans, twice
         "band_lookup" => iters() / 20,
+        // up to 256 steps of two nodes and the rounds after them, twice
+        "node_exchange" => iters() / 20,
         _ => iters(),
     }
 }
@@ -1663,4 +1669,66 @@ fn the_seeds_for_the_band_plan_hold_the_spans_they_are_named_for() {
     assert_eq!(life("a-stated-frequency-by-itself").2, (0, 0, 1));
     assert_eq!(life("a-stated-frequency-as-the-lower-edge").2, (0, 0, 3 + 2));
     assert_eq!(life("a-stated-frequency-as-the-upper-edge").2, (0, 0, 1));
+}
+
+#[test]
+fn the_seeds_for_two_nodes_hold_the_lives_they_are_named_for() {
+    // (name; records measured, frames, waits that ran out, records overwritten; taken, set
+    // aside, missing; repeated, early, over the rate, starts seen; taken from the peer that
+    // lies; all of what was taken and missing folded together)
+    type Told = (&'static str, (u32, u32, u32, u32), (u32, u32, u32), (u32, u32, u32, u32), u32, u64);
+    let lives: [Told; 28] = [
+        ("one-of-each-kind-arrives", (8, 8, 0, 0), (8, 0, 0), (0, 0, 0, 0), 0, 0x09036dece10fe6dd),
+        ("more-than-may-be-on-their-way-at-once", (12, 12, 0, 0), (12, 0, 0), (0, 0, 0, 0), 0, 0x3796443c21d7fc01),
+        ("a-frame-is-lost-and-the-rest-is-early", (4, 8, 1, 0), (4, 0, 0), (1, 3, 0, 0), 0, 0x95e46befc5277499),
+        ("the-answers-are-lost", (3, 4, 1, 0), (3, 0, 0), (1, 0, 0, 0), 0, 0x592ee668c6335a26),
+        ("a-frame-comes-twice", (2, 2, 0, 0), (2, 0, 0), (1, 0, 0, 0), 0, 0x015d896c0030865f),
+        ("an-answer-comes-twice-and-out-of-order", (3, 3, 0, 0), (3, 0, 0), (0, 0, 0, 0), 0, 0x592ee668c6335a26),
+        ("a-break-longer-than-the-buffer", (25, 28, 11, 8), (17, 0, 8), (0, 0, 0, 0), 0, 0x18123ef5644e73e4),
+        ("a-break-shorter-than-the-buffer", (11, 19, 8, 0), (11, 0, 0), (0, 0, 0, 0), 0, 0x7bfccb8856e9426e),
+        ("the-waits-double-up-to-the-longest", (1, 9, 8, 0), (1, 0, 0), (0, 0, 0, 0), 0, 0x92dc9c1906312bb4),
+        ("the-waits-stay-as-they-are", (1, 10, 9, 0), (1, 0, 0), (0, 0, 0, 0), 0, 0x92dc9c1906312bb4),
+        ("room-for-one-overwritten-on-its-way", (3, 3, 0, 1), (3, 0, 0), (0, 0, 0, 0), 0, 0x592ee668c6335a26),
+        ("the-answer-to-one-overwritten-ends-the-wait", (6, 13, 2, 2), (5, 0, 1), (0, 0, 0, 0), 0, 0x538e324435456d36),
+        ("the-first-node-starts-again", (6, 6, 0, 0), (4, 0, 0), (0, 0, 0, 1), 0, 0x95991c208167a7e0),
+        ("it-starts-again-and-overwrites-before-it-is-heard", (7, 5, 0, 2), (5, 0, 2), (0, 0, 0, 1), 0, 0x893dd7951bd8a87d),
+        ("an-answer-to-an-earlier-life", (2, 2, 0, 0), (2, 0, 0), (0, 0, 0, 1), 0, 0x18fd6c47992b93c7),
+        ("the-second-node-starts-again-and-knows-where-it-stood", (3, 3, 0, 0), (3, 0, 0), (1, 0, 0, 0), 0, 0x592ee668c6335a26),
+        ("the-second-node-forgot", (4, 7, 1, 0), (5, 0, 0), (0, 0, 0, 0), 0, 0x08ede3d256d3f440),
+        ("it-forgot-and-the-first-to-come-is-not-its-turn", (6, 7, 1, 2), (5, 0, 0), (0, 1, 0, 0), 0, 0x2c05a48145bb2138),
+        ("times-as-far-off-as-they-may-be-and-further", (4, 4, 0, 0), (3, 1, 0), (0, 0, 0, 0), 0, 0x68ff6d8a6f4861fa),
+        ("a-clock-ahead-and-one-that-is-right", (8, 8, 0, 0), (6, 2, 0), (0, 0, 0, 0), 0, 0x465fc0a536f7e5f5),
+        ("over-the-rate-and-sent-again", (6, 15, 3, 0), (6, 0, 0), (1, 0, 8, 0), 0, 0xef11f5c58e70fca3),
+        ("a-lie-is-taken-as-a-lie", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 1, 0xcbf29ce484222325),
+        ("a-lie-with-the-highest-numbers", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
+        ("a-lie-from-the-future", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 3, 0xcbf29ce484222325),
+        ("a-bit-turned-in-the-head", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
+        ("a-bit-turned-in-each-field-of-the-body", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 2, 0xcbf29ce484222325),
+        ("the-first-nodes-record-through-the-other-channel", (1, 1, 0, 0), (1, 0, 0), (0, 0, 0, 0), 0, 0x92dc9c1906312bb4),
+        ("a-peer-that-claims-what-it-was-not-sent", (0, 0, 0, 0), (0, 0, 0), (0, 0, 0, 0), 0, 0xcbf29ce484222325),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "node_exchange").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::exchange_under(&seed.bytes);
+        let got: Told = (expected.0, (r.measured, r.frames, r.waits_out, r.overwritten), (r.taken, r.set_aside, r.missing), (r.repeated, r.early, r.over_rate, r.restarts), r.lies, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    assert_eq!((life("one-of-each-kind-arrives").1, life("one-of-each-kind-arrives").2), ((8, 8, 0, 0), (8, 0, 0)));
+    // twenty-four in a break, room for sixteen: eight are missing, and none when they fit
+    assert_eq!((life("a-break-longer-than-the-buffer").1 .3, life("a-break-longer-than-the-buffer").2), (8, (17, 0, 8)));
+    assert_eq!((life("a-break-shorter-than-the-buffer").1 .3, life("a-break-shorter-than-the-buffer").2), (0, (11, 0, 0)));
+    // overwritten, and it had arrived all the same
+    assert_eq!((life("room-for-one-overwritten-on-its-way").1 .3, life("room-for-one-overwritten-on-its-way").2 .2), (1, 0));
+    assert!(life("the-waits-stay-as-they-are").1 .2 > life("the-waits-double-up-to-the-longest").1 .2);
+    assert_eq!(life("it-starts-again-and-overwrites-before-it-is-heard").2, (5, 0, 2));
+    // further off than the limit is the one set aside
+    assert_eq!(life("times-as-far-off-as-they-may-be-and-further").2, (3, 1, 0));
+    assert!(life("over-the-rate-and-sent-again").3 .2 > 0 && life("over-the-rate-and-sent-again").2 == (6, 0, 0));
+    assert!(life("it-forgot-and-the-first-to-come-is-not-its-turn").3 .1 > 0);
+    // fifteen turned bits, and only the one that makes a floor a span leaves a record that can be
+    assert_eq!(life("a-bit-turned-in-each-field-of-the-body").4, 2);
+    assert_eq!(life("the-first-nodes-record-through-the-other-channel").4, 0);
+    assert!(life("a-lie-is-taken-as-a-lie").4 > 0 && life("a-bit-turned-in-the-head").4 > 0);
 }

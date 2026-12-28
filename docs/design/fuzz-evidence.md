@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-second are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-third are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -405,6 +405,23 @@ seed 2: 501006 runs in 61 s, cov 173 to 178
 seed 3: 512935 runs in 61 s, cov 173 to 178
 seed 4: 514035 runs in 61 s, cov 173 to 178
 seed 5: 478768 runs in 61 s, cov 173 to 178
+```
+
+It has not run in CI.
+
+A twenty-third target, `node_exchange`, followed: the life of two nodes that tell each other what they measured
+(`os/rf/node-exchange`), over a link that loses, repeats and reorders, beside a peer that lies. It was written with the
+crate and found one defect in it before either was committed: records a node had taken and forgotten could be counted as
+missing. Of 75 faults put into the crate one at a time, all were stopped by a stated property, one of them only after a
+seed was added (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its twenty-eight seeds (lives
+made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 953947 runs in 61 s, cov 455 to 1172
+seed 2: 904708 runs in 61 s, cov 455 to 1164
+seed 3: 930270 runs in 61 s, cov 455 to 1156
+seed 4: 922185 runs in 61 s, cov 455 to 1168
+seed 5: 942396 runs in 61 s, cov 455 to 1163
 ```
 
 It has not run in CI.

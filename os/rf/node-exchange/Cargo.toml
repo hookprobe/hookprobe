@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "node-exchange"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "Two enrolled nodes tell each other what their receivers measured, as aggregates only: a buffer that keeps them through a break in the link and says what it had to overwrite, and a table that takes each once, in order, as declared by the peer"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+sensor-ingest = { path = "../sensor-ingest" }

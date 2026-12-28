@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 22] = [
+pub const TARGETS: [(&str, Check); 23] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -80,6 +80,7 @@ pub const TARGETS: [(&str, Check); 22] = [
     ("airtime_meter", airtime_meter),
     ("graph_ledger", graph_ledger),
     ("band_lookup", band_lookup),
+    ("node_exchange", node_exchange),
 ];
 
 const SENSOR: u32 = 7;
@@ -5205,4 +5206,614 @@ pub fn spans_under(data: &[u8]) -> SpanRun {
 pub fn band_lookup(data: &[u8]) {
     let first = spans_under(data);
     assert_eq!(first, spans_under(data), "the same spans came out differently");
+}
+
+// ---- two nodes and the link between them ----------------------------------------------
+
+/// The steps of one life of two nodes.
+pub const EXCHANGE_STEPS: usize = 256;
+/// The waits of the sending node, by bits 2 and 3 of the set-up, microseconds.
+pub const EXCHANGE_WAITS_US: [(u64, u64); 4] = [(1_000_000, 300_000_000), (1_000_000, 1_000_000), (500_000, 8_000_000), (2_000_000, 7_000_000)];
+/// How long a step lets pass, microseconds.
+pub const EXCHANGE_PASS_US: [u64; 8] = [1_000, 499_999, 500_000, 1_000_000, 2_000_000, 60_000_000, 300_000_000, 3_600_000_000];
+/// Numbers a peer that lies gives its records.
+pub const EXCHANGE_NUMBERS: [u64; 8] = [0, 1, 2, 3, 9, 1 << 40, u64::MAX - 1, u64::MAX];
+/// How far off the times of a record are said to be; the limit is the third.
+const EXCHANGE_OFF_US: [u32; 4] = [0, 5_000, 100_000, 100_001];
+const EXCHANGE_ORIGIN: u32 = 0x51;
+const EXCHANGE_LIAR: u32 = 0x52;
+
+/// What one [`node_exchange()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExchangeRun {
+    /// Records the first node measured, and frames it sent for them; waits that ran out
+    /// and records overwritten, over all its lives.
+    pub measured: u32,
+    pub frames: u32,
+    pub waits_out: u32,
+    pub overwritten: u32,
+    /// Of the first node's: taken, set aside, missing, repeated, early, over the rate, and
+    /// starts the second node saw.
+    pub taken: u32,
+    pub set_aside: u32,
+    pub missing: u32,
+    pub repeated: u32,
+    pub early: u32,
+    pub over_rate: u32,
+    pub restarts: u32,
+    /// Taken from the peer that lies.
+    pub lies: u32,
+    /// Everything taken and everything said missing, folded together.
+    pub digest: u64,
+}
+
+/// The receiving side for one peer, kept a second time.
+#[derive(Clone, Copy)]
+struct ExchangeModel {
+    key_ref: u32,
+    at: Option<node_exchange::Position>,
+    /// What the peer has used of its allowance, in records times microseconds a second.
+    used: u128,
+    heard_us: u64,
+    gap: u128,
+    first: bool,
+    restarted: bool,
+    stats: node_exchange::Received,
+}
+
+impl ExchangeModel {
+    fn new(key_ref: u32, at: Option<node_exchange::Position>, now_us: u64) -> Self {
+        ExchangeModel { key_ref, at, used: 0, heard_us: now_us, gap: 0, first: false, restarted: false, stats: Default::default() }
+    }
+
+    /// Hands `bytes` to the table and holds the answer to what it must be. Gives the
+    /// answer, and the numbers this datagram showed can never arrive.
+    fn hand<const P: usize>(&mut self, peers: &mut node_exchange::Peers<P>, slot: usize, bytes: &[u8], now_us: u64, common: Option<node_exchange::Common>, limits: node_exchange::Limits) -> (node_exchange::Answer, core::ops::Range<u64>) {
+        use node_exchange::{body, encode, head, Ack, Aside, Detail, Position, Refusal, Verdict};
+        let answer = peers.on_record(slot, bytes, now_us, common);
+        self.used = self.used.saturating_sub((now_us - self.heard_us) as u128 * limits.rate_per_s as u128);
+        self.heard_us = now_us;
+        let mut lost = 0..0;
+        let (expected, ack) = 'said: {
+            if self.used + 1_000_000 > limits.burst as u128 * 1_000_000 {
+                self.stats.over_rate += 1;
+                break 'said (Some(Refusal::OverRate), None);
+            }
+            self.used += 1_000_000;
+            let Some(h) = head(bytes) else {
+                assert!(bytes.len() != 64 || bytes[0] != 0 || bytes[16..24] == [0xFF; 8] || u64::from_le_bytes(bytes[24..32].try_into().unwrap()) > u64::from_le_bytes(bytes[16..24].try_into().unwrap()));
+                self.stats.unreadable += 1;
+                break 'said (Some(Refusal::Unreadable), None);
+            };
+            assert!(h.oldest <= h.number && h.number < u64::MAX && bytes.len() == 64 && bytes[0] == 0);
+            if h.origin != self.key_ref {
+                self.stats.wrong_origin += 1;
+                break 'said (Some(Refusal::WrongOrigin { named: h.origin }), None);
+            }
+            let begins = match self.at {
+                Some(at) if h.epoch < at.epoch => {
+                    self.stats.old_epoch += 1;
+                    break 'said (Some(Refusal::OldEpoch { epoch: h.epoch }), None);
+                }
+                Some(at) if h.epoch == at.epoch => at.next,
+                Some(_) => {
+                    self.restarted = true;
+                    self.stats.restarts += 1;
+                    0
+                }
+                None if h.number != h.oldest => {
+                    self.stats.early += 1;
+                    let ack = Ack { origin: h.origin, epoch: h.epoch, next: h.oldest };
+                    break 'said (Some(Refusal::Early { expected: h.oldest }), Some(ack));
+                }
+                None => {
+                    self.first = true;
+                    h.oldest
+                }
+            };
+            let waits_for = begins.max(h.oldest);
+            lost = begins..waits_for;
+            self.gap += (waits_for - begins) as u128;
+            self.stats.missing = self.stats.missing.saturating_add(waits_for - begins);
+            let its_turn = h.number == waits_for;
+            let next = waits_for + its_turn as u64;
+            self.at = Some(Position { epoch: h.epoch, next });
+            let ack = Some(Ack { origin: h.origin, epoch: h.epoch, next });
+            if !its_turn {
+                let early = h.number > waits_for;
+                *(if early { &mut self.stats.early } else { &mut self.stats.repeated }) += 1;
+                break 'said (Some(if early { Refusal::Early { expected: waits_for } } else { Refusal::Repeated }), ack);
+            }
+            let aside = match body(bytes) {
+                Err(field) => Some(Aside::Field(field)),
+                Ok(s) => {
+                    // one form for one record, and no field that cannot be
+                    assert_eq!(encode(&h, &s), bytes);
+                    assert!(s.window_us > 0 && s.centre_khz > 0 && s.width_khz > 0);
+                    let ends = s.start_us as u128 + s.window_us as u128;
+                    assert!(ends <= u64::MAX as u128);
+                    assert!(match s.detail {
+                        Detail::Occupancy { occupancy_pm, .. } => occupancy_pm <= 1_000,
+                        Detail::Floor { covered_pm } => covered_pm != 0 && covered_pm <= 1_000,
+                        Detail::Span { on_air_pm, .. } => on_air_pm.unwrap_or(0) <= 1_000,
+                    });
+                    if s.uncertainty_us > limits.max_uncertainty_us {
+                        Some(Aside::Uncertain)
+                    } else if common.is_some_and(|own| ends > own.now_us as u128 + own.uncertainty_us as u128 + s.uncertainty_us as u128) {
+                        Some(Aside::Future)
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(why) = aside {
+                self.stats.set_aside += 1;
+                break 'said (Some(Refusal::SetAside(why)), ack);
+            }
+            self.stats.taken += 1;
+            (None, ack)
+        };
+        assert_eq!(answer.ack, ack);
+        match (answer.verdict, expected) {
+            (Verdict::Refused(why), Some(expected)) => assert_eq!(why, expected),
+            (Verdict::Taken(d), None) => {
+                let h = head(bytes).expect("it was taken");
+                assert_eq!((d.peer, d.epoch, d.number, d.received_us), (self.key_ref, h.epoch, h.number, now_us));
+                assert_eq!((d.missing_before as u128, d.first, d.restarted), (self.gap.min(u64::MAX as u128), self.first, self.restarted));
+                assert_eq!((d.time_checked, Ok(d.summary)), (common.is_some(), body(bytes)));
+                (self.gap, self.first, self.restarted) = (0, false, false);
+            }
+            (verdict, expected) => panic!("{verdict:?} where {expected:?} was due"),
+        }
+        assert_eq!((peers.stats(slot), peers.position(slot)), (Some(self.stats), self.at));
+        (answer, lost)
+    }
+}
+
+/// The sending side, kept a second time: one life of it.
+struct ExchangeSender<const N: usize> {
+    outbox: node_exchange::Outbox<N>,
+    epoch: u32,
+    waits: (u64, u64),
+    count: u64,
+    oldest: u64,
+    acked: u64,
+    /// The next number to go out, and one past the highest that ever did.
+    cursor: u64,
+    reached: u64,
+    overwritten: u64,
+    frames: u64,
+    waits_out: u64,
+    /// Waits that ran out since anything new was heard.
+    unheard: u32,
+    due_us: Option<u64>,
+}
+
+impl<const N: usize> ExchangeSender<N> {
+    fn new(epoch: u32, waits: (u64, u64)) -> Self {
+        let outbox = node_exchange::Outbox::new(EXCHANGE_ORIGIN, epoch, node_exchange::Waits { first_us: waits.0, most_us: waits.1 }).expect("waits that can be");
+        ExchangeSender { outbox, epoch, waits, count: 0, oldest: 0, acked: 0, cursor: 0, reached: 0, overwritten: 0, frames: 0, waits_out: 0, unheard: 0, due_us: None }
+    }
+
+    fn holds(&self) {
+        assert_eq!(self.outbox.waiting(), self.count - self.oldest);
+        assert_eq!(self.outbox.stats(), node_exchange::Sent { frames: self.frames, waits_out: self.waits_out, overwritten: self.overwritten });
+        assert_eq!(self.outbox.due_us(), self.due_us);
+    }
+
+    fn push(&mut self, summary: node_exchange::Summary) {
+        assert_eq!(self.outbox.push(summary), Ok(self.count));
+        self.count += 1;
+        if self.count - self.oldest > N as u64 {
+            self.oldest += 1;
+            self.cursor = self.cursor.max(self.oldest);
+            self.overwritten += 1;
+        }
+        self.holds();
+    }
+
+    /// Every frame due, each held to what it must be, to `out`.
+    fn send(&mut self, now_us: u64, mut out: impl FnMut(u64, [u8; 64])) {
+        let ran_out = self.due_us.is_some_and(|due| due <= now_us);
+        if ran_out {
+            self.waits_out += 1;
+            self.unheard += 1;
+            self.due_us = None;
+            self.cursor = self.oldest;
+        }
+        let mut sent = 0;
+        while let Some(bytes) = self.outbox.poll(now_us) {
+            let head = node_exchange::head(&bytes).expect("a frame that can be read");
+            assert_eq!((head.origin, head.epoch, head.oldest), (EXCHANGE_ORIGIN, self.epoch, self.oldest));
+            assert!(self.oldest <= head.number && head.number < self.count, "{} is not held", head.number);
+            assert!(head.number - self.oldest < node_exchange::IN_FLIGHT);
+            assert_eq!(head.number, self.cursor, "not the next in order");
+            if self.due_us.is_none() {
+                let wait = (self.waits.0 as u128) << self.unheard.min(64);
+                self.due_us = Some(now_us + wait.min(self.waits.1 as u128) as u64);
+            }
+            self.cursor += 1;
+            sent += 1;
+            self.frames += 1;
+            self.reached = self.reached.max(head.number + 1);
+            out(head.number, bytes);
+        }
+        // a peer that does not answer gets one frame a wait
+        assert!(self.unheard == 0 || sent <= 1, "{sent} frames to a peer that does not answer");
+        // one that does gets all there is, up to the most on their way at once
+        assert!(self.unheard > 0 || self.cursor == self.count.min(self.oldest + node_exchange::IN_FLIGHT), "a peer that answers is kept waiting");
+        // and nothing waits for ever
+        assert!(self.count == self.oldest || self.due_us.is_some(), "records wait and nothing will send them");
+        self.holds();
+    }
+
+    fn hear(&mut self, ack: &node_exchange::Ack, now_us: u64) -> node_exchange::Heard {
+        use node_exchange::Heard;
+        let expected = if ack.origin != EXCHANGE_ORIGIN || ack.epoch != self.epoch {
+            Heard::NotOurs
+        } else if ack.next > self.reached {
+            Heard::NeverSent
+        } else if ack.next <= self.acked {
+            Heard::Nothing
+        } else {
+            Heard::Advanced(ack.next - self.acked)
+        };
+        let heard = self.outbox.on_ack(ack, now_us);
+        assert_eq!(heard, expected);
+        if let Heard::Advanced(_) = heard {
+            self.acked = ack.next;
+            self.oldest = self.oldest.max(ack.next);
+            self.unheard = 0;
+            self.cursor = self.cursor.max(self.oldest);
+            // what is still on its way gets a new wait, the first one again
+            self.due_us = (self.cursor > self.oldest).then_some(now_us + self.waits.0);
+        }
+        self.holds();
+        heard
+    }
+}
+
+/// Folds a value into a digest (FNV-1a over its bytes).
+fn fold(digest: &mut u64, value: u64) {
+    for byte in value.to_le_bytes() {
+        *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+}
+
+/// The life of two nodes. The first byte is the set-up: bits 0 and 1 how many records the
+/// first node can hold (1, 4, 8 or 16), bits 2 and 3 its waits ([`EXCHANGE_WAITS_US`]),
+/// bit 4 whether a peer may send two records at once and one a second, or a thousand. Then
+/// steps of two bytes, up to [`EXCHANGE_STEPS`]: the first, modulo 16, says what happens,
+/// and the second how.
+///
+/// 0, 1. The first node measures something. 2. Time passes ([`EXCHANGE_PASS_US`]).
+/// 3. It sends what is due. 4, 5. A frame arrives, the first on its way or any; bit 7
+/// leaves a copy on its way. 6. Every frame on its way is lost. 7, 8. An answer arrives,
+/// likewise. 9. Every answer is lost. 10. All of it once with nothing lost. 11. The first
+/// node starts again. 12. The second does, with or without where it stood, and with or
+/// without common time of its own. 13. A peer that lies sends a record. 14. It sends the
+/// same with one bit turned. 15. It sends the first node's own, cut, whole or too long, or
+/// tells a sender of its own what it has.
+///
+/// Panics where a property in [`node_exchange()`] does not hold.
+pub fn exchange_under(data: &[u8]) -> ExchangeRun {
+    match data.first().unwrap_or(&0) & 3 {
+        0 => exchange_life::<1>(data),
+        1 => exchange_life::<4>(data),
+        2 => exchange_life::<8>(data),
+        _ => exchange_life::<16>(data),
+    }
+}
+
+/// What became of one record, as the second node knows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Became {
+    Open,
+    Taken,
+    Aside,
+    Missing,
+}
+
+fn exchange_life<const N: usize>(data: &[u8]) -> ExchangeRun {
+    use node_exchange::{encode, head, Ack, Aside, Common, Detail, Head, Heard, Limits, Peers, Refusal, Summary, Verdict, ACK_LEN};
+    use sensor_ingest::{TimeSource, Unit};
+    const WIRE: usize = 24;
+    let setup = data.first().copied().unwrap_or(0);
+    let waits = EXCHANGE_WAITS_US[(setup >> 2 & 3) as usize];
+    let slow = setup & 0x10 != 0;
+    let limits = Limits { rate_per_s: if slow { 1 } else { 1_000 }, burst: if slow { 2 } else { 1_000 }, max_uncertainty_us: EXCHANGE_OFF_US[2] };
+
+    // The one true time. The nodes' own clocks count from elsewhere, and their estimates of
+    // common time are off by no more than they say.
+    let mut t: u64 = 10_000_000_000;
+    let theirs = |t: u64| t + 77_000_000;
+    let mut own: Option<(i64, u32)> = None;
+    let common = |own: Option<(i64, u32)>, t: u64| own.map(|(off, bound)| Common { now_us: t.saturating_add_signed(off), uncertainty_us: bound });
+
+    let mut a = ExchangeSender::<N>::new(1, waits);
+    let mut b = Peers::<2>::new(limits).expect("limits that can be");
+    let mut models = [ExchangeModel::new(EXCHANGE_ORIGIN, None, theirs(t)), ExchangeModel::new(EXCHANGE_LIAR, None, theirs(t))];
+    assert!(b.enroll(0, EXCHANGE_ORIGIN, None, theirs(t)) && b.enroll(1, EXCHANGE_LIAR, None, theirs(t)) && !b.enroll(2, 0, None, 0));
+
+    let nothing = Summary { receiver: 0, start_us: 0, uncertainty_us: 0, source: TimeSource::Rtc, window_us: 1, centre_khz: 1, width_khz: 1, value_cdb: 0, uncertainty_cdb: 0, unit: Unit::CentiDbm, detail: Detail::Floor { covered_pm: 1 } };
+    let mut measured = [nothing; EXCHANGE_STEPS];
+    let mut became = [Became::Open; EXCHANGE_STEPS];
+    // where the numbers of this life of the first node begin in `measured`
+    let mut base = 0usize;
+    let mut total = 0usize;
+    // whether the second node has known this life from its first number on
+    let mut whole = false;
+    let mut held_at_the_end = 0;
+    let mut receipts = 0u64;
+    let mut wire: [Option<[u8; 64]>; WIRE] = [None; WIRE];
+    let mut back: [Option<[u8; ACK_LEN]>; WIRE] = [None; WIRE];
+    let mut lie = encode(&Head { origin: EXCHANGE_LIAR, epoch: 0, number: 0, oldest: 0 }, &nothing);
+    let mut lied_to = ExchangeSender::<2>::new(9, waits);
+
+    let mut run = ExchangeRun { measured: 0, frames: 0, waits_out: 0, overwritten: 0, taken: 0, set_aside: 0, missing: 0, repeated: 0, early: 0, over_rate: 0, restarts: 0, lies: 0, digest: 0xcbf2_9ce4_8422_2325 };
+    let mut finished = models[0].stats;
+    let steps = data.get(1..).unwrap_or(&[]).as_chunks::<2>().0;
+    let steps = &steps[..steps.len().min(EXCHANGE_STEPS)];
+    // After the steps the link is whole again and quiet: 2 N + 4 rounds, a longest wait apart.
+    let clean = (0..2 * N + 4).map(|_| [0xFFu8, 0xFF]);
+    for (at, [what, how]) in steps.iter().copied().chain(clean).enumerate() {
+        let last = at >= steps.len();
+        if at == steps.len() {
+            (wire, back) = ([None; WIRE], [None; WIRE]);
+            held_at_the_end = a.count - a.oldest;
+        }
+        let op = if last { 10 } else { what & 15 };
+        if last {
+            t += waits.1;
+        }
+        match op {
+            0 | 1 => {
+                let window_us = 1_000_000 * (1 + (how & 3) as u32);
+                let bound = EXCHANGE_OFF_US[(how >> 2 & 3) as usize];
+                let off = if how & 0x10 != 0 { bound as i64 } else { -(bound as i64) };
+                let detail = match how >> 5 {
+                    0 => Detail::Floor { covered_pm: 1 },
+                    1 => Detail::Floor { covered_pm: 1_000 },
+                    2 => Detail::Occupancy { peak_cdb: -1, occupancy_pm: 0 },
+                    3 => Detail::Occupancy { peak_cdb: i16::MIN, occupancy_pm: 1_000 },
+                    4 => Detail::Span { above_floor_cdb: 0, on_air_pm: None, clipped: true },
+                    5 => Detail::Span { above_floor_cdb: u16::MAX, on_air_pm: Some(1_000), clipped: false },
+                    6 => Detail::Span { above_floor_cdb: 1, on_air_pm: Some(0), clipped: true },
+                    _ => Detail::Span { above_floor_cdb: 2, on_air_pm: None, clipped: false },
+                };
+                // the window has just ended
+                let s = Summary {
+                    receiver: total as u16,
+                    start_us: (t - window_us as u64).saturating_add_signed(off),
+                    uncertainty_us: bound,
+                    source: [TimeSource::Rtc, TimeSource::Sntp, TimeSource::Ptp, TimeSource::Gnss][total & 3],
+                    window_us,
+                    centre_khz: 868_000 + total as u32,
+                    width_khz: u32::MAX - total as u32,
+                    value_cdb: -9_000 - total as i16,
+                    uncertainty_cdb: 0x0102,
+                    unit: if total & 4 == 0 { Unit::CentiDbm } else { Unit::CentiDbfs },
+                    detail,
+                };
+                measured[total] = s;
+                total += 1;
+                a.push(s);
+            }
+            2 => t += EXCHANGE_PASS_US[(how & 7) as usize],
+            6 => wire = [None; WIRE],
+            9 => back = [None; WIRE],
+            11 => {
+                run.frames += a.frames as u32;
+                run.waits_out += a.waits_out as u32;
+                run.overwritten += a.overwritten as u32;
+                a = ExchangeSender::new(a.epoch + 1 + (how & 3) as u32, waits);
+                base = total;
+                whole = models[0].at.is_some();
+            }
+            12 => {
+                own = match how >> 1 & 3 {
+                    0 => None,
+                    1 => Some((0, 0)),
+                    2 => Some((-1_000, 1_000)),
+                    _ => Some((1_000, 1_000)),
+                };
+                let kept = if how & 1 == 0 { b.position(0) } else { None };
+                if how & 1 == 1 {
+                    // it knows nothing any more, not even what it had
+                    became = [Became::Open; EXCHANGE_STEPS];
+                    whole = false;
+                    // and the new channel opens nothing that was sent before
+                    (wire, back) = ([None; WIRE], [None; WIRE]);
+                }
+                let s = models[0].stats;
+                finished.taken += s.taken;
+                finished.set_aside += s.set_aside;
+                finished.missing += s.missing;
+                finished.repeated += s.repeated;
+                finished.early += s.early;
+                finished.over_rate += s.over_rate;
+                finished.restarts += s.restarts;
+                b.withdraw(0);
+                assert_eq!((b.position(0), b.stats(0)), (None, None));
+                b.enroll(0, EXCHANGE_ORIGIN, kept, theirs(t));
+                models[0] = ExchangeModel::new(EXCHANGE_ORIGIN, kept, theirs(t));
+            }
+            13 | 14 => {
+                if op == 13 {
+                    let number = EXCHANGE_NUMBERS[(how >> 2 & 7) as usize];
+                    let oldest = number.saturating_sub(EXCHANGE_NUMBERS[(how >> 5) as usize]);
+                    let ahead = [0, 1_000, 1_001, u64::MAX - t][(number & 3) as usize];
+                    let s = Summary { start_us: t + ahead - 1, ..nothing };
+                    lie = encode(&Head { origin: EXCHANGE_LIAR, epoch: (how & 3) as u32, number, oldest }, &s);
+                } else {
+                    lie[(how & 63) as usize] ^= 1 << (how >> 6 << 1);
+                }
+                let (answer, _) = models[1].hand(&mut b, 1, &lie, theirs(t), common(own, t), limits);
+                if let Verdict::Taken(d) = answer.verdict {
+                    assert_eq!(d.receipt, receipts);
+                    receipts += 1;
+                    run.lies += 1;
+                }
+            }
+            15 if how & 0x80 == 0 => {
+                // the first node's own frame through the other peer's channel, whole, cut or
+                // with zeros after it
+                let frame = wire.iter().flatten().next().copied().unwrap_or(lie);
+                let mut long = [0; 128];
+                long[..64].copy_from_slice(&frame);
+                let (answer, _) = models[1].hand(&mut b, 1, &long[..how as usize + 1], theirs(t), common(own, t), limits);
+                if let Verdict::Taken(_) = answer.verdict {
+                    assert_eq!(head(&frame).map(|h| h.origin), Some(EXCHANGE_LIAR));
+                    receipts += 1;
+                    run.lies += 1;
+                }
+            }
+            15 => {
+                // a peer that claims to have what it was not sent, or takes it back
+                lied_to.push(nothing);
+                lied_to.send(t, |_, _| ());
+                let said = Ack { origin: EXCHANGE_ORIGIN + (how >> 6 & 1) as u32, epoch: 9, next: (how & 63) as u64 };
+                lied_to.hear(&said, t);
+            }
+            _ => {}
+        }
+
+        // what the first node sends
+        if op == 3 || op == 10 {
+            let (measured, epoch) = (&measured[base..total], a.epoch);
+            a.send(t, |number, bytes| {
+                let h = Head { origin: EXCHANGE_ORIGIN, epoch, number, oldest: head(&bytes).map_or(0, |h| h.oldest) };
+                assert_eq!(bytes, encode(&h, &measured[number as usize]), "not what was measured");
+                if let Some(free) = wire.iter_mut().find(|w| w.is_none()) {
+                    *free = Some(bytes);
+                }
+            });
+        }
+        // what arrives at the second
+        let first = wire.iter().position(Option::is_some);
+        for (place, slot) in wire.iter_mut().enumerate() {
+            let chosen = match op {
+                10 => true,
+                4 => first == Some(place),
+                5 => place == how as usize % WIRE,
+                _ => false,
+            };
+            let Some(bytes) = slot.filter(|_| chosen) else { continue };
+            if op == 10 || how & 0x80 == 0 {
+                *slot = None;
+            }
+            let h = head(&bytes).expect("a frame that can be read");
+            let current = h.epoch == a.epoch;
+            let unknown = models[0].at.is_none();
+            let (answer, lost) = models[0].hand(&mut b, 0, &bytes, theirs(t), common(own, t), limits);
+            if unknown && models[0].at.is_some() {
+                // known from here on: from the first number, or from the next life on
+                whole = h.oldest == 0 || !current;
+            }
+            if current {
+                for number in lost.clone() {
+                    // never one that came, and never one that still can
+                    let seen = &mut became[base + number as usize];
+                    assert!(*seen == Became::Open && number < a.oldest, "{number} is said to be missing");
+                    *seen = Became::Missing;
+                }
+                if !lost.is_empty() {
+                    fold(&mut run.digest, lost.end << 32 | lost.start);
+                }
+            }
+            match answer.verdict {
+                Verdict::Taken(d) => {
+                    assert_eq!(d.receipt, receipts);
+                    receipts += 1;
+                    fold(&mut run.digest, (d.epoch as u64) << 32 | d.number << 8 | d.restarted as u64);
+                    fold(&mut run.digest, d.summary.receiver as u64 | d.missing_before << 32);
+                    if current {
+                        let seen = &mut became[base + d.number as usize];
+                        assert!(*seen == Became::Open, "{} was taken before", d.number);
+                        *seen = Became::Taken;
+                        assert_eq!(d.summary, measured[base + d.number as usize]);
+                    }
+                }
+                Verdict::Refused(Refusal::SetAside(why)) => {
+                    // an honest record's window is over, whatever the clocks say of it
+                    assert_eq!(why, Aside::Uncertain);
+                    if current {
+                        became[base + h.number as usize] = Became::Aside;
+                    }
+                }
+                Verdict::Refused(_) => {}
+            }
+            if let (Some(ack), Some(free)) = (answer.ack, back.iter_mut().find(|w| w.is_none())) {
+                *free = Some(ack.encode());
+            }
+        }
+        // what arrives back at the first
+        let first = back.iter().position(Option::is_some);
+        for (place, slot) in back.iter_mut().enumerate() {
+            let chosen = match op {
+                10 => true,
+                7 => first == Some(place),
+                8 => place == how as usize % WIRE,
+                _ => false,
+            };
+            let Some(bytes) = slot.filter(|_| chosen) else { continue };
+            if op == 10 || how & 0x80 == 0 {
+                *slot = None;
+            }
+            let ack = Ack::decode(&bytes).expect("an answer that can be read");
+            let heard = a.hear(&ack, t);
+            assert!(heard != Heard::NeverSent, "a peer that does not lie has what was never sent");
+        }
+    }
+
+    // The link has been whole for long enough: everything held has arrived, and the second
+    // node can say of every number what became of it.
+    assert_eq!((a.count, a.oldest), ((total - base) as u64, a.count), "records still wait");
+    if whole && a.count > 0 || held_at_the_end > 0 {
+        assert_eq!(b.position(0), Some(node_exchange::Position { epoch: a.epoch, next: a.count }));
+        if whole {
+            let missing = became[base..total].iter().filter(|b| **b == Became::Missing).count() as u64;
+            let open = became[base..total].iter().filter(|b| **b == Became::Open).count();
+            assert!(open == 0 && missing <= a.overwritten, "{open} unaccounted for, {missing} missing, {} overwritten", a.overwritten);
+        }
+    }
+    let s = models[0].stats;
+    run.measured = total as u32;
+    run.frames += a.frames as u32;
+    run.waits_out += a.waits_out as u32;
+    run.overwritten += a.overwritten as u32;
+    run.taken = (finished.taken + s.taken) as u32;
+    run.set_aside = (finished.set_aside + s.set_aside) as u32;
+    run.missing = (finished.missing + s.missing) as u32;
+    run.repeated = (finished.repeated + s.repeated) as u32;
+    run.early = (finished.early + s.early) as u32;
+    run.over_rate = (finished.over_rate + s.over_rate) as u32;
+    run.restarts = (finished.restarts + s.restarts) as u32;
+    run
+}
+
+/// Two nodes that tell each other what they measured, through `node-exchange`, over a
+/// link that loses, repeats, holds back and reorders, while either starts again, beside a
+/// peer that lies. What must hold:
+///
+/// - **Nothing arrives twice or changed.** What is taken is what the first node measured
+///   under that number, and no number is taken again, also after the second node started
+///   again, if it kept where it stood.
+/// - **What is said to be missing is.** Never a record that came, and never one the first
+///   node still holds. Once the link has been whole for a while, everything held has
+///   arrived and every number is taken, set aside or missing.
+/// - **Nothing waits for ever, and a silent peer is not flooded**: one frame each time the
+///   wait runs out, and the waits double up to the longest.
+/// - An honest record is not set aside as one from the future while both nodes' clocks are
+///   off by no more than they say.
+/// - A peer that lies moves only its own place, its own counts and its own allowance, and
+///   gets nothing taken in another's name. An answer that names what was never sent moves
+///   nothing.
+/// - Every verdict, count, answer and wait is the one a second account comes to.
+///
+/// Two nodes and a link that are made up here. No channel is in it, and that a datagram
+/// came from the peer it is said to come from is the caller's word.
+pub fn node_exchange(data: &[u8]) {
+    let first = exchange_under(data);
+    assert_eq!(first, exchange_under(data), "the same life came out differently");
 }

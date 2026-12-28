@@ -90,6 +90,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "node-exchange"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
+]
+
+[[package]]
 name = "radio-environment"
 version = "0.0.26"
 dependencies = [
@@ -143,6 +150,7 @@ dependencies = [
  "evidence-time",
  "hop-detector",
  "iq-spectrum",
+ "node-exchange",
  "radio-environment",
  "remoteid-decoder",
  "rf-correlate",
