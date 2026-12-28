@@ -22,7 +22,7 @@ function where(b: LanBlock): string {
   return b.proto === 'tcp' || b.proto === 'udp' ? `${b.dst}, port ${b.dport}, ${proto}` : `${b.dst}, ${proto}`;
 }
 
-function ago(s: number): string {
+export function ago(s: number): string {
   if (s < 60) return `${s} s ago`;
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;

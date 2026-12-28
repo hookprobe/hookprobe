@@ -21,6 +21,7 @@ import AppShell, { normPath } from './AppShell';
 import PageHeader from './PageHeader';
 import Drawer from './Drawer';
 import OwnerChangePlan from './OwnerChangePlan';
+import NewDevicesCard from './NewDevicesCard';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
 
 const ZONES: { key: string; label: string; blurb: string }[] = [
@@ -127,6 +128,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
             { label: 'List', href: '/network/devices', active: view() === 'list' },
           ]}
         />
+        <Show when={!sample()}><NewDevicesCard rows={rows()} nameOf={nameOf} onOpen={setSel} /></Show>
         <Show when={msg()}><div class="hp-banner" style={{ margin: 0, border: '1px solid var(--hp-border)' }} role="status">{msg()}</div></Show>
         <p class="l0-card-sub" style={{ margin: 0 }}>Select a device to see it, isolate it for an hour, or check why it is flagged.</p>
 
