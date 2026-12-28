@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0092 — Identity and access on heqk, and every component watched
 
-**Status:** ✅ Accepted by the operator 2026-12-28 (proposed the same day), with the three answers at the end. It changes no code. `os/kernel/**` belongs to the kernel session, which reviewed the outline the
+**Status:** ✅ Accepted by the operator 2026-12-28 (proposed the same day), with the three answers at the end. What exists is under "State of the work". `os/kernel/**` belongs to the kernel session, which reviewed the outline the
 same day; its corrections are in D1, D2 and D4.
 **Direction given by the operator, 2026-12-28:** build identity and access management on heqk, in place of an external identity server;
 check it against the best in class (Keycloak, privileged access, RBAC); keep every component under the watch of our own security features.
@@ -63,7 +63,7 @@ many customers.** D9 says where their data is kept.
 | Practice | Here |
 |---|---|
 | Higher role for a limited time | An analyst asks for responder, for at most 4 hours; it ends by itself |
-| Second person | Needed for a higher role when the tenant has two admins or more. With one admin, the owner key |
+| Second person | The admin role takes two admins, or the owner key: inviting an admin, making or lending one, recovering one. With one admin only the owner key can. For the lower roles the one who asks and the admin who agrees are the two people |
 | Check again before a dangerous action | A fresh passkey touch for users, roles, keys and blocking |
 | Stop someone now | Ending a user ends all their sessions at once |
 | Emergency access | The owner key, kept offline in two places, tested every 90 days. **Every use raises an alert** |
@@ -132,6 +132,8 @@ What a breach of the database or the connector must not achieve, and what preven
 | Delete or withhold records | **Not prevented.** Nobody gets in who should not; people may be kept out until the backup is back. It raises an alert |
 
 - **Deleting a customer** destroys their key, which makes every copy unreadable, backups included.
+- **One person cannot be erased from the chain,** because it is never changed. So it holds numbers, roles and keys, and no names or
+  addresses. Where those are kept, so that they can be deleted, is open.
 - **The database is down:** heqk goes on with the verified copy in its memory. Nobody can be added or removed until it is back. After a
   restart without the database only the owner key signs in.
 - **Records of who did what** are appended, never changed, and go to a second machine as well, so that an intruder on one cannot erase them.
@@ -143,6 +145,20 @@ What a breach of the database or the connector must not achieve, and what preven
 - Where the encryption key comes from when a cloud machine starts. It has no security chip. Proposed: a device of the operator's hands it
   over, with a second one in reserve; with both offline, a restarted server lets nobody in but the owner key.
 - After a restart heqk has forgotten the highest change number. The same device can keep it.
+
+## State of the work, 2026-12-29
+
+Host-side code with its tests. **No image contains it yet and nobody signs in with it.** The kernel side is steps 3 and 4 below.
+
+| Part | Where | Proof |
+|---|---|---|
+| Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
+| Signed changes of people, roles and keys; two people for the admin role | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
+| Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
+| Records sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
+| The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
+| The owner's tool, which says in words what is being signed | `tools/owner-sign` | It reads the bytes with its own decoder and refuses what it does not fully understand |
+| All of it together | `tools/iam-e2e` | Chromium with passkeys, from the first invitation to a removed person, a dead connector, a restart, a lost admin and a store that lost a change |
 
 ## Checked against Keycloak
 

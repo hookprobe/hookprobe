@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // A real browser with passkeys goes the whole way: owner key, invitation, sign-in, changes, MySQL, restart.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import https from 'node:https';
 import http from 'node:http';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(`${process.env.PLAYWRIGHT_FROM}/`)('playwright');
@@ -26,6 +26,10 @@ const refused = async (p, why, what) => { const [no, e] = await p.then((v) => [f
 
 const owner = generateKeyPairSync('ed25519');
 const ownerPublic = owner.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+// The owner signs with the owner's own tool, which reads the bytes with its own decoder and says what they do.
+const TOOL = new URL('../owner-sign/identity-sign.py', import.meta.url).pathname;
+const pem = (key, name) => { writeFileSync(`${dir}/${name}`, key.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 }); return `${dir}/${name}`; };
+const ownerFile = pem(owner.privateKey, 'owner.pem');
 const memory = `${dir}/memory`;
 const children = new Set();
 async function run(cmd, args, ready) {
@@ -66,10 +70,14 @@ async function person(options = {}) {
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, ...options } });
   return { context, page, cdp, authenticatorId, do: (f, ...a) => page.evaluate(([f, a]) => window[f](...a), [f, a]) };
 }
-async function byOwner(who, op, fields, key = owner.privateKey) {
+async function byOwner(who, op, fields, words, key = ownerFile) {
   const { raw } = await who.do('post', '/ask-owner', { op: Buffer.from(op).toString('hex'), ...fields });
-  return who.do('post', '/approve', { owner: sign(null, Buffer.from(raw, 'hex'), key).toString('hex') });
+  const number = Buffer.from(raw, 'hex').readBigUInt64BE(24);
+  const t = spawnSync('python3', ['-I', TOOL, 'sign', key, raw], { input: `${number}\n`, encoding: 'utf8' });
+  check(t.status === 0 && t.stderr.includes(words) && !t.stderr.includes('CAREFUL'), `the owner is told: ${words}`);
+  return who.do('post', '/approve', { owner: t.stdout.trim() });
 }
+const N = (n) => n.toString(16).padStart(16, '0');
 const HOUR = (3600).toString(16).padStart(16, '0');
 
 try {
@@ -79,8 +87,8 @@ try {
   // the owner key invites the first admin
   await refused(ana.do('signIn'), '', 'nobody can sign in on a new system');
   const first = await ana.do('invitation');
-  await refused(byOwner(ana, 'invite', { role: '04', key: first.key, seconds: HOUR }, generateKeyPairSync('ed25519').privateKey), 'Proof', 'another owner key is refused');
-  check((await byOwner(ana, 'invite', { role: '04', key: first.key, seconds: HOUR })).number === '0000000000000001', 'the owner key invites the first admin');
+  await refused(byOwner(ana, 'invite', { role: '04', key: first.key, seconds: HOUR }, 'INVITE a new person (number 1) as ADMIN', pem(generateKeyPairSync('ed25519').privateKey, 'other.pem')), 'Proof', 'another owner key is refused');
+  check((await byOwner(ana, 'invite', { role: '04', key: first.key, seconds: HOUR }, 'INVITE a new person (number 1) as ADMIN')).number === '0000000000000001', 'the owner key invites the first admin');
   const thief = await person();
   await refused(thief.do('enrol', 1, (await thief.do('invitation')).secret), 'Proof', 'an invitation that was made up is refused');
   await ana.do('enrol', 1, first.secret);
@@ -123,7 +131,7 @@ try {
   await refused(ana.do('change', 'invite', { role: '04', key: second.key, seconds: 3600 }), 'OwnerKey', 'one admin alone cannot make another one');
   const cid = await person();
   const third = await cid.do('invitation');
-  const cidNo = parseInt((await byOwner(ana, 'invite', { role: '04', key: third.key, seconds: HOUR })).number, 16);
+  const cidNo = parseInt((await byOwner(ana, 'invite', { role: '04', key: third.key, seconds: HOUR }, 'as ADMIN')).number, 16);
   await cid.do('enrol', cidNo, third.secret);
   await cid.do('signIn');
   const dan = await person();
@@ -154,6 +162,20 @@ try {
   check(os.out.includes('ready, 10 changes'), `after a restart the chain is loaded and checked again (${os.out.trim()})`);
   await refused(ana.do('post', '/me'), 'not signed in', 'sessions do not survive a restart');
   check((await ana.do('signIn')).role === 'Admin', 'Ana signs in again');
+  for (const [op, fields, words] of [['role', { user: N(invited), role: '02' }, 'SET THE ROLE of person 3 to analyst'], ['lend', { user: N(invited), role: '03', seconds: HOUR }, 'LEND person 3 the role responder until'], ['remove', { user: N(invited) }, 'REMOVE person 3']]) {
+    const { raw } = await ana.do('post', '/ask-owner', { op: Buffer.from(op).toString('hex'), ...fields });
+    const t = spawnSync('python3', ['-I', TOOL, 'show', raw], { encoding: 'utf8' });
+    check(t.status === 0 && t.stderr.includes(words), `the owner's tool reads: ${words}`);
+  }
+
+  // emergency: Cid has lost every passkey
+  const again = await cid.do('invitation');
+  await byOwner(ana, 'recover', { user: N(cidNo), key: again.key, seconds: HOUR }, `RECOVER person ${cidNo}: all their passkeys stop now`);
+  await refused(cid.do('signIn'), 'Unknown', 'after a recovery the lost passkeys open nothing');
+  const cid2 = await person();
+  await cid2.do('enrol', cidNo, again.secret);
+  check((await cid2.do('signIn')).role === 'Admin', 'Cid enrols a new passkey with the recovery and is admin again');
+
   await bob.do('signIn');
   await ana.do('change', 'remove', { user: invited });
   await refused(bob.do('post', '/me'), 'session over: Person', 'Bob is removed: his open session ends at once');
@@ -162,7 +184,7 @@ try {
   // somebody cuts the last change off the store: the device remembers it. Here the memory is made one change newer.
   await stop(os);
   const kept = readFileSync(memory, 'utf8');
-  writeFileSync(memory, kept.replace(/^11\n/, '12\n'));
+  writeFileSync(memory, kept.replace(/^13\n/, '14\n'));
   os = await heqk();
   check(os.out.includes('not loaded'), `a store that lost a change is noticed (${os.out.split('\n')[0]})`);
   await refused(ana.do('signIn'), 'Unknown', 'and nobody gets in');

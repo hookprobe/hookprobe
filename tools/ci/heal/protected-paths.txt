@@ -86,3 +86,4 @@ LICENSING.md
 SECURITY.md
 CLAUDE.md
 .claude/
+tools/owner-sign/

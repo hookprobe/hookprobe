@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""identity-sign.py. That it agrees with heqk's own encoder is proven by tools/iam-e2e, where it signs for a real log."""
+import importlib.util
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, "identity-sign.py")
+spec = importlib.util.spec_from_file_location("identity_sign", TOOL)
+t = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(t)
+
+Q = lambda n: struct.pack(">Q", n)  # noqa: E731
+NOW = int(time.time())
+
+
+def change(op: bytes, author=0, when=NOW, number=7) -> bytes:
+    return b"HQIDCHG1" + b"customer-number1" + Q(number) + bytes(32) + Q(when) + Q(author) + op
+
+
+GOOD = {bytes([1, 4]) + bytes(32) + Q(NOW + 60): "INVITE a new person (number 7) as ADMIN",
+        bytes([4]) + Q(3) + b"\x02ab": "REMOVE one passkey of person 3: 6162",
+        bytes([5]) + Q(3) + b"\x02": "SET THE ROLE of person 3 to analyst",
+        bytes([6]) + Q(3) + b"\x03" + Q(NOW + 60): "LEND person 3 the role responder",
+        bytes([7]) + Q(3) + bytes(32) + Q(NOW + 60): "RECOVER person 3",
+        bytes([8]) + Q(3): "REMOVE person 3"}
+
+
+class Reading(unittest.TestCase):
+    def test_every_kind_is_said_in_words(self):
+        for op, words in GOOD.items():
+            c = t.read(change(op))
+            self.assertTrue(c["does"].startswith(words), c["does"])
+            self.assertNotIn("CAREFUL", t.tell(c, NOW))
+        self.assertIn("CAREFUL", t.tell(t.read(change(bytes([8]) + Q(3), when=NOW - 700)), NOW))
+
+    def test_what_it_does_not_fully_understand_is_refused(self):
+        for op in GOOD:
+            raw = change(op)
+            for bad in [raw[:n] for n in range(len(raw))] + [raw + b"\0", b"HQPOL1" + raw, b"X" + raw[1:]]:
+                self.assertRaises(t.Bad, t.read, bad)
+        for bad in (change(bytes([8]) + Q(3), author=1), change(bytes([2, 1, 1]) + bytes(65)), change(bytes([9]) + Q(3)),
+                    change(bytes([5]) + Q(3) + b"\x05"), change(bytes([5]) + Q(3) + b"\0"), change(bytes([4]) + Q(3) + b"\0"),
+                    change(bytes([6]) + Q(3) + b"\x03" + Q(2 ** 64 - 1))):
+            self.assertRaises(t.Bad, t.read, bad)
+
+
+class Signing(unittest.TestCase):
+    def run_tool(self, *args, say=""):
+        return subprocess.run([sys.executable, "-I", TOOL, *args], input=say, capture_output=True, text=True,
+                              env={**os.environ, "HQ_KEY_PASSPHRASE": "right"})
+
+    def test_signs_only_after_the_number_was_typed(self):
+        from cryptography.hazmat.primitives import serialization as ser
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key, raw = Ed25519PrivateKey.generate(), change(bytes([8]) + Q(3))
+        with tempfile.TemporaryDirectory() as d:
+            for name, how in (("plain", ser.NoEncryption()), ("locked", ser.BestAvailableEncryption(b"right")),
+                              ("other", ser.BestAvailableEncryption(b"wrong"))):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, how))
+            with open(os.path.join(d, "change"), "w") as f:
+                f.write(raw.hex() + "\n")
+            for name, what in (("plain", raw.hex()), ("locked", "@" + os.path.join(d, "change"))):
+                r = self.run_tool("sign", os.path.join(d, name), what, say="7\n")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                key.public_key().verify(bytes.fromhex(r.stdout.strip()), raw)
+                self.assertIn("REMOVE person 3", r.stderr)
+            for say in ("", "\n", "y\n", "8\n"):
+                r = self.run_tool("sign", os.path.join(d, "plain"), raw.hex(), say=say)
+                self.assertEqual((r.returncode, r.stdout), (1, ""))
+            for name, what in (("other", raw.hex()), ("change", raw.hex()), ("plain", "zz"), ("plain", raw.hex()[:-2]), ("none", raw.hex())):
+                r = self.run_tool("sign", os.path.join(d, name), what, say="7\n")
+                self.assertEqual((r.returncode, r.stdout), (1, ""), name)
+                self.assertNotIn("Traceback", r.stderr)
+        r = self.run_tool("show", raw.hex())
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

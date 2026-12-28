@@ -520,7 +520,9 @@ fn two_admins() {
     // and the good one
     let w4 = begin(&mut w);
     let ch = w.desk.ask_second(&w.log, vd, &d, &w4, at(w.up)).unwrap();
-    let Step::Write(done) = w.desk.approve_second(&mut w.log, vd, &w4, &dan.get(&ch).touch(), at(w.up), &s, &mut out).unwrap() else { panic!() };
+    let Step::Write(done) = w.desk.approve_second(&mut w.log, vd, &w4, &Pk { counter: 9, ..dan.clone() }.get(&ch).touch(), at(w.up), &s, &mut out).unwrap() else { panic!() };
     w.log.apply(&out[..done.len], &s).unwrap();
     assert_eq!(c.clone().check(&w.log, at(w.up)), Ok(Role::Admin));
+    // the second key has counted as well: a copy of it is noticed
+    assert_eq!(why(w.sign_in(&Pk { counter: 9, ..dan })), Why::CopiedKey);
 }

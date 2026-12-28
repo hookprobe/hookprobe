@@ -10,6 +10,7 @@ if [ -z "${IDSTORE_TEST_PORT:-}" ]; then
 fi
 for c in "$here" "$root/onboarding/identity-store"; do (cd "$c" && cargo +stable build -q --locked); done
 bin=$CARGO_TARGET_DIR/debug
+python3 "$root/tools/owner-sign/test_identity_sign.py"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; umask 077
 free() { python3 -Ic 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 web=$(free); store=$(free)

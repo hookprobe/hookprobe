@@ -63,7 +63,7 @@ RULES = (("docs/research/neuro/data/*", {"conductor"}), ("docs/factory/*", {"too
          ("tools/factory/*", {"factory", "tools"}), ("tools/neuro-research/*", {"conductor"}),
          ("tools/fuzz/*", {"fuzz"}), ("tools/detbench/*", {"qemu"}), ("tools/release-gate/*", {"tools"}),
          ("tools/intel-data/*", set()), ("tools/shield-lists/*", set()), ("tools/pi4-wsensor/*", set()),
-         ("tools/flash/*", {"kernel"}),
+         ("tools/flash/*", {"kernel"}), ("tools/owner-sign/*", {"identity"}),
          ("tools/ci/heal/*", {"tools"}), ("tools/ci/tests/*", {"tools"}), ("tools/ci/*.md", {"tools"}),
          # the two workflows that hold the gates need everything; the others start none of these steps
          (".github/workflows/ci.yml", ALL), (".github/workflows/build-heqk.yml", ALL),
