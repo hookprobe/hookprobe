@@ -424,3 +424,5 @@ at most 150 lines per run, inside the monthly run cap.
    live run. So the first run is made with `gh variable set FACTORY_READINESS --body report`, and the variable
    is set back to `enforce` after the weekly archive holds that run.
 3. To withdraw: delete `tools/factory/types/mc-ui-test.json` (the label then starts nothing).
+
+**2026-12-28, mutation check:** a new test must also be shown to fail: after the gates, `regate` runs it against single-change copies of the modules it imports and refuses it under 30 % caught (`tools/factory/eval/mc_ui_mutation.py`; rule and calibration in `docs/factory/README.md`, "Running an mc-ui-test").

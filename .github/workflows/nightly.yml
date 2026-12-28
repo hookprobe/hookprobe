@@ -229,6 +229,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7   # the mc-ui-test mutation check runs TypeScript with node (ADR 0084 A2)
+        with: { node-version: "24" }
       # The workflows' own run: scripts in scratch clones; gh, npm and `claude` are stand-ins (drill.py refuses to
       # run if a real one is reachable). The logs become the drill's trace in the traces job (trace.py drill-emit).
       - run: |

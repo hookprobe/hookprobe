@@ -607,6 +607,19 @@ def eval_failed(raw: str, rc: int) -> str:
     return ",".join(names) or "error"
 
 
+# The note of the mc-ui-test mutation check (eval/mc_ui_mutation.py). It left the regate job, which runs agent code,
+# so only these two sentences of it are ever shown: counts and module file names, never a mutant.
+MUTATION_NOTE_RX = re.compile(
+    r"the new test failed on [0-9]{1,3} of [0-9]{1,3} single-change copies of [A-Za-z0-9._?, -]{1,180}; "
+    r"[0-9]{1,4} did not load"
+    r"|no executed code of [A-Za-z0-9._?, -]{1,180} could be changed: nothing shows that the test can fail")
+
+
+def mutation_note(raw) -> str:
+    """Pure. The note if it has one of the two forms, else ""."""
+    return raw if isinstance(raw, str) and MUTATION_NOTE_RX.fullmatch(raw) else ""
+
+
 def load_type_file(path: str) -> dict:
     """A type from an explicit file (the trusted copy factory.yml takes before applying a patch)."""
     with open(path, encoding="utf-8") as f:
@@ -2573,7 +2586,7 @@ MERGE_AFTER_CI = ("**Merge after `ci-ok` has finished on this pull request, not 
 
 
 def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=None, review_notes=None,
-            declared=None, auto_merge: bool = False) -> str:
+            declared=None, auto_merge: bool = False, mutation: str = None) -> str:
     """The draft PR text. `auto_merge` (ADR 0084 A1, decided by auto_merge_reason in the propose job): the text
     says the pull request merges by itself once the required check passes, and ends with AUTO_MERGE_MARK.
     The rest: the draft PR text. `meta` came out of the agent job, so it is data: only a string `notes` is used,
@@ -2600,6 +2613,8 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
            f"limits {t['limits']['max_lines']} lines / {t['limits']['max_files']} files: PASS (twice, from trusted copies)",
            "- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)",
            f"- gate(s) `{' '.join(t['gates'])}` re-ran green on the change, in a job that holds no secrets",
+           *([f"- mutation check (ADR 0084 A2), in the same job: {mutation_note(mutation)}"]
+             if mutation_note(mutation) else []),
            ("- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. "
             "That is not an approval; see below." if review_notes is not None else
             "- independent review (ADR 0084 D2): not part of this text (it was built outside a factory run).")]
@@ -2670,6 +2685,14 @@ def final_state(f: dict) -> tuple:
                                "on; nothing was run")
         if g("regate_gates") == "failure":
             return "flawed", f"gate(s) {g('gates') or '?'} did not pass with the change"
+        if g("regate_mutation") == "failure":
+            # ADR 0084 A2: the gates passed, then the mutation check did not. `weak` is a judgement of the test;
+            # anything else is a harness that reached none, and fails just as closed.
+            if g("regate_mutation_result") != "weak":
+                return "blocked", "mutation check: it did not reach a verdict (a tool error, not a judgement of the test)"
+            note = mutation_note(g("regate_mutation_note"))
+            return "flawed", ("mutation check: the new test cannot be shown to fail when the code it tests changes"
+                              + (f" ({note})" if note else ""))
         return "blocked", f"the regate job did not complete (result: {g('regate_result') or 'none'})"
     # The independent review (D2) stands between the gates and the proposal. Only `no-objection`, written by
     # the harness in a review job that itself succeeded, lets the run go on.
@@ -3084,7 +3107,8 @@ def main(argv=None) -> int:
             if not why and any(ln.startswith("  FLAG ") for ln in guard_out.splitlines()):
                 why = "the change edits assertions"
             f.write(pr_body(t, meta, guard_out, a.issue, os.environ.get("R_RUN_URL", ""), paths,
-                            os.environ.get("REVIEW_NOTES"), declared, auto_merge=not why))
+                            os.environ.get("REVIEW_NOTES"), declared, auto_merge=not why,
+                            mutation=os.environ.get("MUTATION_NOTE")))
         if a.auto_merge_out:
             with open(a.auto_merge_out, "w", encoding="utf-8") as f:
                 f.write("yes\n" if not why else f"no: {public(why, 200)}\n")

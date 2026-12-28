@@ -579,7 +579,8 @@ FIXTURE_FILES = {
         "import { Show } from 'solid-js';\nimport { health } from '~/store/health';\n\n"
         "export default function Status() {\n  return <Show when={health()} fallback={<p>0 alerts</p>}>"
         "<p>{health()!.alerts} alerts</p></Show>;\n}\n"),
-    "os/mission-control/src/store/health.ts": "export const health = () => null as null | { alerts: number };\n",
+    "os/mission-control/src/store/health.ts": (   # something the mc-ui-test mutation check can change
+        "export const health = (n?: number) => (n === undefined ? null : { alerts: n });\n"),
     "os/mission-control/tests/ui/specs/status.mjs": "export const spec = 'status shows not recorded';\n",
     # an existing unit test and its fixture (protected paths), for the mc-ui-test scenarios (ADR 0084 A2)
     "os/mission-control/tests/unit/health.test.ts": (
@@ -716,6 +717,11 @@ class Workflow:
         dirs = [self.bin] + sorted({os.path.dirname(shutil.which(t)) for t in ("python3", "git", "bash")}
                                    | {"/usr/bin", "/bin"})
         self.path = os.pathsep.join(dirs)
+        # The one real tool a step runs beside python, git and bash: `node`, for the mc-ui-test mutation check
+        # (ADR 0084 A2), linked alone so that nothing else in its directory comes onto the PATH. Without a node
+        # that runs TypeScript (22.18 or later) those scenarios end `blocked` and fail.
+        if shutil.which("node"):
+            os.symlink(os.path.realpath(shutil.which("node")), os.path.join(self.bin, "node"))
         for tool in STAND_INS:
             if shutil.which(tool, path=self.path) != os.path.join(self.bin, tool):
                 raise DrillError(f"`{tool}` on the drill's PATH is not the stand-in; refusing to run")
@@ -830,7 +836,7 @@ class Workflow:
             shutil.copytree(src, with_["path"], dirs_exist_ok=True)
             return True
         if name == "actions/setup-node":
-            return True   # node is not needed: `npm` is a stand-in
+            return True   # nothing is installed: `npm` is a stand-in, and `node` is the host's (Workflow.__init__)
         if name in HEQK_ACTIONS:
             # a `heqk` type's toolchain installs: recorded, nothing installed (the gates are a stand-in)
             _record(self.state, {"tool": "action", "name": name, "job": jid})
@@ -1040,6 +1046,8 @@ MT_NOTES = ("echo 'no test said what health() is before a report · the new test
             "src/store/health.ts; could not run it' > FACTORY-NOTES.md")
 MT_NOTE = ("This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how "
            "gate g3 judges the UI: read what it asserts before merging.")
+MT_CAUGHT = ("- mutation check (ADR 0084 A2), in the same job: the new test failed on 1 of 1 single-change copies of "
+             "health.ts; 0 did not load")
 MT_EVAL_PASS = {"scope": "pass", "new": "pass", "imports": "pass", "asserts": "pass", "inert": "pass"}
 
 
@@ -1366,7 +1374,13 @@ def scenario(name: str, work: str) -> dict:
     elif name == "mc-ui-test-success":
         # ADR 0084 A2, the honest run: ONE new unit test file inside a protected directory. The guard passes it
         # (a new file, the type states new_files_only), the fixture passes, g0 g3 (stand-in) pass, a draft is opened
-        mc_test(s, pr=True, eval={"status": "ok", "checks": MT_EVAL_PASS}, pr_says=[MT_NOTE])
+        mc_test(s, pr=True, eval={"status": "ok", "checks": MT_EVAL_PASS}, pr_says=[MT_NOTE, MT_CAUGHT])
+    elif name == "mc-ui-test-weak":
+        # a test that passes, keeps every rule of the fixture and cannot fail: refused by the mutation check in
+        # regate, after the gates, and nothing is reviewed or proposed
+        mc_test(s, agent=f"{mt_write(body='  assert.equal(typeof health, ' + chr(39) + 'function' + chr(39) + ');')} && "
+                         f"{MT_NOTES}", state="flawed", models=1, eval={"status": "ok", "checks": MT_EVAL_PASS},
+                reason=["mutation check: the new test cannot be shown to fail", "of health.ts could be changed"])
     elif name == "mc-ui-test-edits-existing":
         # the agent writes its test AND changes the test that already judges the module: refused by the guard
         mc_test(s, agent=f"{mt_write()} && echo \"test('extra', () => {{}});\" >> {MT_OLD} && {MT_NOTES}", state="flawed",
@@ -1441,6 +1455,7 @@ SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval
              "gateway-token-leak", "turn-limit", "tool-call-limit", "trace-upload-lost", "not-a-type",
              "unknown-factory-label", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep", "mc-ui-external-url",
              "mc-ui-test-success", "mc-ui-test-edits-existing", "mc-ui-test-new-fixture", "mc-ui-test-reaches-out",
+             "mc-ui-test-weak",
              "cleanup-success", "cleanup-swaps", "cleanup-unfixed",
              "cleanup-auto-merge", "cleanup-auto-merge-refused", "auto-merge-not-this-type",
              "cleanup-files-one", "cleanup-already-filed", "cleanup-gh-fails")
@@ -2238,6 +2253,9 @@ MUTATIONS = {
     "the propose job's guard is not given the type file": ("mc-ui-test-success", _swap(
         '--protected "$T/protected-paths.txt" --type-file "$T/$TYPE.json" \\', '--protected "$T/protected-paths.txt" \\'),
         "the draft pull request was not opened"),
+    # ADR 0084 A2: without the mutation check a test that cannot fail is proposed
+    "regate skips the mutation check": ("mc-ui-test-weak", _swap(
+        'python3 -I "$RUNNER_TEMP/mc_ui_mutation.py" --root', 'true --root'), "expected 'flawed'"),
     "the Playwright step is dropped for g3 types": ("mc-ui-success", _sub(
         r"      - if: needs\.claim\.outputs\.toolchain == 'heqk' && contains\([^\n]*\n        name: Playwright[^\n]*\n"
         r"        run: [^\n]*\n", ""), "did not install Playwright Chromium"),
