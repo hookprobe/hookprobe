@@ -1532,7 +1532,8 @@ fn a_roster_the_node_made_up_around_the_recovery_key_is_refused_when_the_owner_k
     let mut chain = std::fs::read(intruder.0.join("chain")).unwrap();
     chain.extend_from_slice(&entry);
     let theirs: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&key_of(&intruder)[2 * i..2 * i + 2], 16).unwrap()).collect();
-    let wrapped = envelope::seal(&made_up, &device_of(&intruder), &target, 1, &Key::new(theirs.try_into().unwrap()), &[9; 32]).unwrap();
+    // For epoch 2: a roster whose recovery key was replaced asks for one.
+    let wrapped = envelope::seal(&made_up, &device_of(&intruder), &target, 2, &Key::new(theirs.try_into().unwrap()), &[9; 32]).unwrap();
     forging.run(|s| overwrite(s, &cfg(&intruder.0), ROSTER, &chain)).unwrap();
     forging.run(|s| overwrite(s, &cfg(&intruder.0), KEYRING, &wrapped)).unwrap();
 

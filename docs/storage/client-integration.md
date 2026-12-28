@@ -343,8 +343,8 @@ node. A client shell uses the platform's own interfaces because the system loads
     - A listing that moves while it is read is taken again once and then used. It can lack a file stored in
       that moment, which the next run sees. Before, a run ended with an error beside a device that stored
       without a pause.
-    - Two members who change the member list at the same moment: the later one is told to run again (not
-      tested).
+    - Two members who change the member list at the same moment both get what they asked for: the later one
+      reads the list again and adds its own (`hsp-sync/tests/cut_off.rs`, 36 pairs).
   - A fetched file is written beside its place and takes its name only after `Opening::finish`.
   - `remove --name FILE` deletes one object by the name this state stored it under. It is refused when the
     node lists the object older or not at all, and when another device has stored a newer generation. The

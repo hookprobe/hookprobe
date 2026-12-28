@@ -179,6 +179,26 @@ that costs and what it gives:
   holding the wrong key, that key is the one kept. A commitment to each epoch's key in the roster would
   close both; that is a change to the roster's format and is listed for the review.
 
+**A command cut off, and two members at once (`hsp-sync/tests/cut_off.rs`, 2026-12-28, loopback).** Changing the
+list takes several requests, and a link can end after any of them. Cutting `revoke` off after every datagram
+showed two faults, both closed:
+
+- The revoking device kept the new key before the node held it for anyone. Cut off there, it went on alone
+  under that key: the other members could not read what it stored, and neither could the recovery key. Now a
+  device keeps a new key only once the node holds it wrapped for every member.
+- Cut off between the roster and the envelopes, the others saw the revocation and went on under the old key,
+  which the revoked device has. The roster says how many times a member's place was taken away
+  (`Roster::epochs`), so it says which epoch is due. A device whose newest key is older stores nothing and
+  gives no key; reading goes on. `check` says so. This also shows a node that serves the new roster and holds
+  the new key back.
+
+The same command run again finishes it, and so does `repair` on any member. It is the same for `admit`,
+`enrol`, `new-recovery` and `recover`: each was cut off after every datagram (34 to 73 places) and finished by
+running it again. An `enrol` cut off before it showed the recovery key makes a new one. No format changed.
+
+A long `push` asks for the roster's generation before every commit, one small request, and takes the new key
+if a member was revoked since it began. What is left: a file whose commit was already on its way.
+
 **Checkpoints carried by hand (`hsp-sync`, 2026-12-27).** `carry-checkpoints` writes, with no node asked,
 what a device knows as text: its own checkpoint for the newest root generation its index holds, signed at
 that moment, and the newest it holds of every other member. `take-checkpoints --file` on another device
