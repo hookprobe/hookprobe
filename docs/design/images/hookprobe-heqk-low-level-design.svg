@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="804" viewBox="0 0 1200 804" role="img" aria-labelledby="title description">
+  <title id="title">heqk low-level design, target view</title>
+  <desc id="description">Six layers from top to bottom: networks and peripherals, the CM5 hardware and buses, isolated drivers, the packet path from receive through classify and verdict to transmit, detection, and services. Beside them the kernel core: capabilities, scheduler, memory, IPC, enforcement and supervisor. It shows the target; not all of it is built.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#F3F3F3"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .eyebrow { fill: #9EA6AB; font-size: 13px; font-weight: 700; letter-spacing: 2px; }
+      .title { fill: #FFFFFF; font-size: 27px; font-weight: 700; }
+      .label { fill: #F3F3F3; font-size: 17px; font-weight: 650; }
+      .copy { fill: #CAD2D8; font-size: 14px; }
+      .card { fill: #2C2C2C; stroke: #787F85; stroke-width: 1.5; }
+      .cell { fill: #202020; stroke: #787F85; }
+      .core { fill: #1B2B36; stroke: #CAD2D8; stroke-width: 2; }
+      .line { fill: none; stroke: #F3F3F3; stroke-width: 1.4; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect width="1200" height="804" rx="24" fill="#202020"/>
+
+  <text x="54" y="52" class="eyebrow">TARGET VIEW, NOT ALL OF IT IS BUILT</text>
+  <text x="54" y="88" class="title">The kernel holds authority and the verdict.</text>
+
+  <rect x="42" y="116" width="770" height="66" rx="14" class="card"/>
+  <text x="427" y="144" text-anchor="middle" class="label">Networks and peripherals</text>
+  <text x="427" y="166" text-anchor="middle" class="copy">Internet · LAN · Wi-Fi · USB · storage</text>
+  <path d="M427 182V199" class="line"/>
+
+  <rect x="42" y="204" width="770" height="136" rx="14" class="card"/>
+  <text x="427" y="232" text-anchor="middle" class="label">CM5 hardware and buses</text>
+  <text x="427" y="254" text-anchor="middle" class="copy">BCM2712 · RP1 · PCIe · SDIO · MMIO · interrupts</text>
+  <rect x="62" y="270" width="172" height="54" rx="10" class="cell"/>
+  <text x="148" y="293" text-anchor="middle" class="copy">Ethernet</text>
+  <text x="148" y="312" text-anchor="middle" class="copy">GEM</text>
+  <rect x="248" y="270" width="172" height="54" rx="10" class="cell"/>
+  <text x="334" y="293" text-anchor="middle" class="copy">Wi-Fi</text>
+  <text x="334" y="312" text-anchor="middle" class="copy">CYW43455</text>
+  <rect x="434" y="270" width="172" height="54" rx="10" class="cell"/>
+  <text x="520" y="293" text-anchor="middle" class="copy">Storage</text>
+  <text x="520" y="312" text-anchor="middle" class="copy">eMMC, SD</text>
+  <rect x="620" y="270" width="172" height="54" rx="10" class="cell"/>
+  <text x="706" y="293" text-anchor="middle" class="copy">Peripherals</text>
+  <text x="706" y="312" text-anchor="middle" class="copy">GPIO, I²C, SPI</text>
+  <path d="M427 340V357" class="line"/>
+
+  <rect x="42" y="362" width="770" height="66" rx="14" class="card"/>
+  <text x="427" y="390" text-anchor="middle" class="label">Isolated drivers</text>
+  <text x="427" y="412" text-anchor="middle" class="copy">Device drivers run in user space (EL0)</text>
+  <path d="M427 428V445" class="line"/>
+
+  <rect x="42" y="450" width="770" height="136" rx="14" class="card"/>
+  <text x="427" y="478" text-anchor="middle" class="label">Packet path</text>
+  <text x="427" y="500" text-anchor="middle" class="copy">Shared-memory rings, one owner at a time</text>
+  <rect x="62" y="516" width="160" height="54" rx="10" class="cell"/>
+  <text x="142" y="539" text-anchor="middle" class="copy">Receive</text>
+  <text x="142" y="558" text-anchor="middle" class="copy">from the port</text>
+  <path d="M222 543H248" class="line"/>
+  <rect x="252" y="516" width="160" height="54" rx="10" class="cell"/>
+  <text x="332" y="539" text-anchor="middle" class="copy">Classify</text>
+  <text x="332" y="558" text-anchor="middle" class="copy">and inspect</text>
+  <path d="M412 543H438" class="line"/>
+  <rect x="442" y="516" width="160" height="54" rx="10" class="cell"/>
+  <text x="522" y="539" text-anchor="middle" class="copy">Verdict</text>
+  <text x="522" y="558" text-anchor="middle" class="copy">pass or drop</text>
+  <path d="M602 543H628" class="line"/>
+  <rect x="632" y="516" width="160" height="54" rx="10" class="cell"/>
+  <text x="712" y="539" text-anchor="middle" class="copy">Transmit</text>
+  <text x="712" y="558" text-anchor="middle" class="copy">forward</text>
+  <path d="M427 586V603" class="line"/>
+
+  <rect x="42" y="608" width="770" height="66" rx="14" class="card"/>
+  <text x="427" y="636" text-anchor="middle" class="label">Detection</text>
+  <text x="427" y="658" text-anchor="middle" class="copy">Signed BPF rules · NAPSE · AEGIS</text>
+  <path d="M427 674V691" class="line"/>
+
+  <rect x="42" y="696" width="770" height="66" rx="14" class="card"/>
+  <text x="427" y="724" text-anchor="middle" class="label">Services</text>
+  <text x="427" y="746" text-anchor="middle" class="copy">Networking · security · telemetry · Mission Control</text>
+
+  <rect x="840" y="116" width="318" height="646" rx="14" class="core"/>
+  <text x="866" y="150" class="eyebrow">KERNEL CORE</text>
+  <text x="866" y="192" class="label">Capabilities</text>
+  <text x="866" y="215" class="copy">Fine-grained authority and isolation</text>
+  <text x="866" y="288" class="label">Scheduler</text>
+  <text x="866" y="311" class="copy">Bounded, predictable execution</text>
+  <text x="866" y="384" class="label">Memory</text>
+  <text x="866" y="407" class="copy">Controlled mappings (W^X)</text>
+  <text x="866" y="480" class="label">IPC</text>
+  <text x="866" y="503" class="copy">Messages between components</text>
+  <text x="866" y="576" class="label">Enforcement</text>
+  <text x="866" y="599" class="copy">One verdict, no way around it</text>
+  <text x="866" y="672" class="label">Supervisor</text>
+  <text x="866" y="695" class="copy">Contains faults, restarts services</text>
+</svg>

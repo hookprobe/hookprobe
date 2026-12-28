@@ -2,6 +2,7 @@
 """The brand gate must fail when it should. Each test breaks one thing and expects its rule to say so."""
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -381,6 +382,24 @@ class Repository(unittest.TestCase):
                         seen = colorlab.contrast(t.opaque(theme, build.SCRIPTS[rel][name]), t.opaque(theme, ground))
                         self.assertGreaterEqual(round(seen, 1), floor, (rel, theme, name, ground))
 
+    def test_a_bitmap_is_looked_at_by_a_person_and_again_when_it_changes(self):
+        for p in RULES["pictures"]:
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, p["file"])), p["file"])
+        self.assertEqual(lint.check_bitmaps(ROOT, RULES), [])
+        for rel, want in (("docs/assets/x.PNG", 1), ("assets/deep/er/x.webp", 1), ("docs/research/x.png", 0), ("docs/factory/traces/x.gif", 0)):
+            os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
+            with open(os.path.join(self.root, rel), "wb") as fh:
+                fh.write(b"one")
+            self.assertEqual(len(lint.check_bitmaps(self.root, RULES)), want, rel)
+            rules = {"pictures": [{"file": rel, "sha256": hashlib.sha256(b"one").hexdigest()}]}
+            self.assertEqual(lint.check_bitmaps(self.root, rules), [], rel)
+            with open(os.path.join(self.root, rel), "wb") as fh:
+                fh.write(b"two")
+            self.assertEqual(len(lint.check_bitmaps(self.root, rules)), want, rel)
+            os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last"))
+        os.rename(os.path.join(self.root, "last"), os.path.join(self.root, "docs/assets/x.png"))
+        self.assertEqual(rules_hit(lint.check(self.root)), {"P2"})      # and the gate asks for it
+
     def test_a_drawing_holds_only_colours_of_the_palette(self):
         svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="%s"/></svg>'
         os.makedirs(os.path.join(self.root, "docs/assets"))
@@ -394,6 +413,16 @@ class Repository(unittest.TestCase):
             os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last.svg"))
         os.rename(os.path.join(self.root, "last.svg"), os.path.join(self.root, rel))
         self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})      # and the gate asks for it
+
+    def test_a_mission_control_spec_names_no_colour_of_an_old_look(self):
+        t = tk.Tokens(tk.load(self.root))
+        for rel in ("docs/architecture/MissionControl.md", "docs/design/mission-control-ui-requirements.md"):
+            self.assertIn(rel, lint.SHOWN)
+            os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
+            for row, want in (("| links | #00B4FF |", {"D1"}), ("| critical | #D33F49 |", set()), ("Emerald, issue #1386", set())):
+                with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
+                    fh.write(row + "\n")
+                self.assertEqual(rules_hit(lint.check_shown_colours(self.root, t)), want, (rel, row))
 
     def test_a_page_the_kernel_serves_is_one_file_with_the_approved_logo(self):
         with open(os.path.join(self.root, "brand/logo/hookprobe-logo-white.svg"), encoding="utf-8") as fh:

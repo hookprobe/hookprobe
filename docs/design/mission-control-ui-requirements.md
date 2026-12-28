@@ -259,7 +259,7 @@ The repo has **no native mobile or desktop app**. I recommend shipping mobile as
 
 ## Design system foundations
 
-The look is a dark command center: calm and dense, with neon used only to signal something. The organism orb is the one bold element. The tokens below come from `os/mission-control/src/styles/global.css`.
+The look is a dark command center: calm and dense, with colour used only to signal something. The organism orb is the one bold element.
 
 **Breakpoints and grid**
 
@@ -273,19 +273,20 @@ The look is a dark command center: calm and dense, with neon used only to signal
 
 **Color tokens (one color language)**
 
-| Token | Value | Meaning |
+The values live in [`DESIGN.md`](../../DESIGN.md) and `tokens.json`; none is written here, so this table cannot fall behind them.
+
+| Token | Colour | Meaning |
 |---|---|---|
-| `--hp-canvas` / `--hp-void` | #0a0a0f / #050508 | Page background |
-| `--hp-surface` / `--hp-surface-elevated` | #12121a / #16161f | Panels, raised panels |
-| `--hp-border` | white at 7% | Hairline panel borders |
-| `--hp-cyan` (also `--hp-blue`) | #00B4FF | Primary actions, links, information |
-| `--hp-green` | #00FF9D | Healthy, protected, success |
-| `--hp-purple` | #A855F7 | AI and MITRE |
-| `--hp-amber` | #ffaa00 | Needs attention |
-| `--hp-orange` | #ff6b00 | High severity |
-| `--hp-red` | #FF6B6B | Critical |
-| `--hp-grey` | #5a5a6a | Inactive |
-| `--hp-text-primary` / `secondary` / `muted` | #e0e0e0 / #9a9aab / #7a7a8a | Text levels |
+| `--hp-color-surface-canvas`, `-raised`, `-overlay` | Neutral dark greys | Page background, panels, raised panels |
+| `--hp-color-brand-primary` | A light fill with Jet Black text | Primary actions |
+| `--hp-color-status-ok` | Emerald | Healthy, protected, success |
+| `--hp-color-status-attention` | Sunlit Clay | Needs attention |
+| `--hp-color-status-critical` | Raspberry | Critical |
+| `--hp-color-severity-high` | Raspberry; the level glyph and the label tell it from critical | High severity |
+| `--hp-color-status-info`, `--hp-color-status-ai` | The text colour, with an icon and a label | Information, AI |
+| `--hp-color-status-inactive` | Grey | Inactive |
+
+A link is the text colour with an underline.
 
 Color is never the only signal. Every status pairs a color with a word and an icon.
 
@@ -297,7 +298,7 @@ Color is never the only signal. Every status pairs a color with a word and an ic
 **Shape and motion**
 
 - **Radii:** 4 px (chips), 8 px (cards, the default), 12 px (large panels and sheets). Spacing steps are 4 and 8 px, with a 16 px default gap.
-- **Glows:** cyan, green and purple are used only on signal elements (the orb, live indicators).
+- **Glow:** one token, `--hp-shadow-glow`, and it means live. The score and healthy states do not glow.
 - **Motion:** counters, threat pulse and heartbeat are "living, not refreshing." Everything degrades to static under `prefers-reduced-motion`.
 
 **Core component inventory**
