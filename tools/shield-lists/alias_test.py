@@ -3,7 +3,7 @@
 """Does Shield judge the names an answer leads over (aliases)? Eight made-up answers, and what a device must do with each.
 
   alias_test.py serve [ADDRESS [PORT]]            the made-up upstream (default 127.0.0.1 5400): give it to the device as its resolver
-  alias_test.py check ADDRESS on|paused|off [--port N]     run on a client of the device, with the device's DNS address
+  alias_test.py check ADDRESS on|paused|off [--port N] [--repair]     run on a client of the device, with the device's DNS address
   alias_test.py --selftest
 
 The upstream knows only the eight names; every other name gets 192.0.2.7, so no lookup leaves it. The device needs the
@@ -12,6 +12,8 @@ cdn.cookielaw.org allowed. `paused` = this client was paused, `off` = its Shield
 Refused means: no such name, or no address. Any other error (the device cannot reach the upstream, say) is shown as `error` and
 fails. Shield's alias refusal carries no Extended DNS Error, so only the answer counts. A, AAAA and HTTPS are asked.
 The upstream answers anyone who can reach it: bench network only.
+--repair adds a ninth answer, for a device whose allow list also holds fixed.shield-test-malware.example: an alias to that name
+must get its address in every state. That is how a wrong malware entry behind an alias is repaired: by allowing the alias itself.
 """
 import os, socket, struct, sys, threading
 
@@ -25,6 +27,8 @@ CASES = {"plain" + Z: ((), "address", "address", "no alias"),
          "alias-free" + Z: ((FREE,), "address", "address", "alias to an allowed name"),
          FREE: ((AD,), "address", "address", "allowed name in front, alias to an ad name"),
          FREE2: ((BAD,), "refused", "refused", "allowed name in front, alias to a malware name")}
+REPAIR = {"alias-fix" + Z: (("fixed." + BAD,), "address", "address", "alias to an allowed name below a malware name")}
+KNOWN = {**CASES, **REPAIR}
 
 
 def nm(s): return b"".join(bytes([len(x)]) + x.encode() for x in s.split(".")) + b"\0"
@@ -46,7 +50,7 @@ def question(m):
 
 def reply(q):
     """the upstream's answer to one question"""
-    n, t, e = question(q); chain = (n,) + CASES.get(n, ((),))[0]
+    n, t, e = question(q); chain = (n,) + KNOWN.get(n, ((),))[0]
     an = [rr(a, 5, nm(b)) for a, b in zip(chain, chain[1:])]
     if t == 1: an.append(rr(chain[-1], 1, bytes([192, 0, 2, 7])))
     if t == 28: an.append(rr(chain[-1], 28, bytes.fromhex("20010db8000000000000000000000007")))
@@ -88,9 +92,9 @@ def ask(addr, name, qtype, port=53):
     return "no answer"
 
 
-def check(addr, state, port=53, say=print):
+def check(addr, state, port=53, say=print, repair=False):
     good = True
-    for name, (_, on, other, what) in CASES.items():
+    for name, (_, on, other, what) in (KNOWN if repair else CASES).items():
         want = on if state == "on" else other
         got = {ask(addr, name, t, port) for t in (1, 28, 65)}; ok = got == {want}; good &= ok
         say("%s  %-44s %-22s %s%s" % ("ok " if ok else "BAD", what, name, " and ".join(sorted(got)), "" if ok else ", wanted " + want))
@@ -99,7 +103,7 @@ def check(addr, state, port=53, say=print):
 
 def selftest():
     up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); up.bind(("127.0.0.1", 0)); threading.Thread(target=serve, kwargs={"sock": up}, daemon=True).start()
-    dev = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); dev.bind(("127.0.0.1", 0)); mode = ["fixed", "on"]
+    dev = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); dev.bind(("127.0.0.1", 0)); mode = ["fixed", "on", False]       # kind, state, whether its allow list holds the repair name
     block = lambda n, s: any(n == x or n.endswith("." + x) for x in s)
 
     def device():
@@ -107,15 +111,18 @@ def selftest():
         while True:
             try: q, c = dev.recvfrom(4096)
             except OSError: return
-            n, _, e = question(q); chain = (n,) + CASES.get(n, ((),))[0]; kind, state = mode
-            ad, bad = any(block(x, [AD]) for x in chain[1:]), any(block(x, [BAD]) for x in chain[1:]); front = n in (FREE, FREE2)
+            n, _, e = question(q); chain = (n,) + KNOWN.get(n, ((),))[0]; kind, state = mode[:2]
+            ad, bad = any(block(x, [AD]) for x in chain[1:]), any(block(x, [BAD]) and not (mode[2] and block(x, ["fixed." + BAD])) for x in chain[1:]); front = n in (FREE, FREE2)
             if kind == "fixed": no = bad or ad and state == "on" and not front
             elif kind == "today": no = not front and state != "paused" and (ad or bad)
             else: no = False
             dev.sendto(q[:2] + (b"\x81\x82" if kind == "cut" else b"\x81\x83") + b"\0\1\0\0\0\0\0\0" + q[12:e] if no or kind == "cut" else reply(q), c)
     threading.Thread(target=device, daemon=True).start(); port, quiet = dev.getsockname()[1], lambda *_: None
     for kind, state, ok in (("fixed", "on", True), ("fixed", "paused", True), ("fixed", "off", True), ("today", "on", False), ("today", "paused", False), ("today", "off", False), ("open", "on", False), ("open", "off", False), ("cut", "on", False), ("cut", "off", False)):
-        mode[:] = [kind, state]; assert check("127.0.0.1", state, port, quiet) == ok, (kind, state)
+        mode[:] = [kind, state, False]; assert check("127.0.0.1", state, port, quiet) == ok, (kind, state)
+    for has, state, ok in ((True, "on", True), (True, "paused", True), (True, "off", True), (False, "on", False), (False, "off", False)):
+        mode[:] = ["fixed", state, has]; assert check("127.0.0.1", state, port, quiet, repair=True) == ok, (has, state)
+    mode[:] = ["fixed", "on", True]; assert check("127.0.0.1", "on", port, quiet)                     # the repair name does not disturb the eight
     assert ask("127.0.0.1", "other.example", 1, up.getsockname()[1]) == "address" and ask("127.0.0.1", "plain" + Z, 28, up.getsockname()[1]) == "address" and ask("127.0.0.1", "alias-ad" + Z, 65, up.getsockname()[1]) == "address"
     dev.close(); up.close(); print("PASS")
 
@@ -124,5 +131,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a == ["--selftest"]: selftest()
     elif a[:1] == ["serve"] and len(a) <= 3: serve(*a[1:])
-    elif len(a) in (3, 5) and a[0] == "check" and a[2] in ("on", "paused", "off") and a[3:4] in ([], ["--port"]): sys.exit(not check(a[1], a[2], int(a[4]) if len(a) == 5 else 53))
+    elif len(a) >= 3 and a[0] == "check" and a[2] in ("on", "paused", "off"):
+        o = a[3:]; rep = "--repair" in o; o = [x for x in o if x != "--repair"]
+        if o and (len(o) != 2 or o[0] != "--port" or not o[1].isdigit()): sys.exit(__doc__)
+        sys.exit(not check(a[1], a[2], int(o[1]) if o else 53, repair=rep))
     else: sys.exit(__doc__)
