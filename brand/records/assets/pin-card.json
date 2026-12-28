@@ -1,6 +1,7 @@
 {
   "id": "pin-card",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "3e22399a837bccb2"},
   "name": "Card that holds the metal pin, 55 by 85 mm",
   "kind": "template",
   "file": "brand/templates/pin-card.html",

@@ -1,6 +1,7 @@
 {
   "id": "board-illustration",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "b93f6cfe1fb22a50"},
   "name": "The HookProbe board: an illustration, not the layout",
   "kind": "picture",
   "file": "assets/hookprobe-board-illustration.svg",

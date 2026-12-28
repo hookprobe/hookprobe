@@ -1,6 +1,7 @@
 {
   "id": "video-pieces",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "1f40eff7ce485c7b"},
   "name": "First picture, name line and last picture of a video",
   "kind": "template",
   "file": "brand/templates/video.html",

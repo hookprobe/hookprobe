@@ -1,6 +1,7 @@
 {
   "id": "social-pieces",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "09684d006e7928a4"},
   "name": "Profile picture, covers, posts, story, thumbnail",
   "kind": "template",
   "file": "brand/templates/social.html",

@@ -1,6 +1,7 @@
 {
   "id": "emblem-first-png",
-  "state": "review",
+  "state": "superseded",
+  "supersededBy": "logo-source",
   "name": "Emblem in white, first bitmap",
   "kind": "logo",
   "file": "assets/hookprobe-emblem-small.png",

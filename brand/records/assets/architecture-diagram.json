@@ -1,6 +1,7 @@
 {
   "id": "architecture-diagram",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "74a0f91280983e9b"},
   "name": "The parts of HookProbe OS and how they connect",
   "kind": "diagram",
   "file": "assets/hookprobe-os-architecture.svg",

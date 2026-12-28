@@ -1,6 +1,7 @@
 {
   "id": "social-card",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "ba90931f218abe6a"},
   "name": "Social card, 1200 by 630 px",
   "kind": "template",
   "file": "brand/templates/social-card.html",

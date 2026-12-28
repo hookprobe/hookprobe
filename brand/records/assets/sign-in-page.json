@@ -1,6 +1,7 @@
 {
   "id": "sign-in-page",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "b746fc95a91af744"},
   "name": "Sign-in page of the device",
   "kind": "template",
   "file": "brand/templates/sign-in.html",

@@ -1,6 +1,7 @@
 {
   "id": "not-claimed-page",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "08c295aec78e2c0d"},
   "name": "Page of a device that has no owner yet",
   "kind": "template",
   "file": "brand/templates/not-claimed.html",

@@ -1,6 +1,7 @@
 {
   "id": "one-pager",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "ff26d60610fef961"},
   "name": "One-pager, A4 or Letter",
   "kind": "template",
   "file": "brand/templates/one-pager.html",

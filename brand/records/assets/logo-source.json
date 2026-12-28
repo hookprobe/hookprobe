@@ -1,6 +1,7 @@
 {
   "id": "logo-source",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "121f67dd956a23b8"},
   "name": "HookProbe logo, the drawing that every logo file is made from",
   "kind": "logo",
   "file": "assets/hookprobe-logo.svg",

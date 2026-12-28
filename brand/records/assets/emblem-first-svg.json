@@ -1,6 +1,7 @@
 {
   "id": "emblem-first-svg",
-  "state": "review",
+  "state": "superseded",
+  "supersededBy": "logo-source",
   "name": "Emblem in white, first file",
   "kind": "logo",
   "file": "assets/hookprobe-emblem.svg",

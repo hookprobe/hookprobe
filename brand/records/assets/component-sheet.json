@@ -1,6 +1,7 @@
 {
   "id": "component-sheet",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "72e0e10f886cdc6c"},
   "name": "Every part of an interface, in both themes",
   "kind": "template",
   "file": "brand/templates/sticker-sheet.html",

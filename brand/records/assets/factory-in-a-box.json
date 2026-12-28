@@ -1,6 +1,7 @@
 {
   "id": "factory-in-a-box",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "30979e2a792d6016"},
   "name": "One factory run, then the same steps in an equipment case. The case is a plan",
   "kind": "animation",
   "file": "assets/software-factory-in-a-box.gif",
