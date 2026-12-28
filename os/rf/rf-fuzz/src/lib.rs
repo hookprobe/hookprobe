@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 28] = [
+pub const TARGETS: [(&str, Check); 29] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -86,6 +86,7 @@ pub const TARGETS: [(&str, Check); 28] = [
     ("two_nodes", two_nodes),
     ("node_restarts", node_restarts),
     ("station_peers", station_peers),
+    ("channel_occupancy", channel_occupancy),
 ];
 
 const SENSOR: u32 = 7;
@@ -8899,4 +8900,311 @@ pub fn peers_under(data: &[u8]) -> PeersRun {
 ///   answer waits, and both copies name exactly the peers that are enrolled.
 pub fn station_peers(data: &[u8]) {
     peers_under(data);
+}
+
+/// The steps of one [`channel_occupancy()`] run.
+pub const CHANNELS_STEPS: usize = 256;
+/// The lengths of a window, the longest dwells and the least shares a run chooses from.
+pub const CHANNELS_WINDOW_US: [u32; 4] = [100_000, 1_000_000, 250_000, 2_000_000];
+pub const CHANNELS_MAX_DWELL_US: [u32; 4] = [1_000, 20_000, 100_000, u32::MAX];
+pub const CHANNELS_MIN_COVERED_PM: [u16; 4] = [1, 20, 100, 1_000];
+
+/// What one [`channel_occupancy()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelsRun {
+    /// Readings counted, and refused: no such channel, empty, too long, figures that do
+    /// not fit each other, and one that begins before the last ended.
+    pub counted: u32,
+    pub refused: [u32; 5],
+    /// Windows closed: by a reading, and when asked.
+    pub by_reading: u32,
+    pub when_asked: u32,
+    /// Channels of a closed window with figures, of those with a floor, and those heard
+    /// too little for either.
+    pub figures: u32,
+    pub floors: u32,
+    pub thin: u32,
+    pub digest: u64,
+}
+
+/// The readings a radio gives of the sixteen channels, through `channel-occupancy`,
+/// beside a second account of each window worked out here from the readings themselves.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the window ([`CHANNELS_WINDOW_US`]), 2 and 3 the
+/// longest dwell ([`CHANNELS_MAX_DWELL_US`], no longer than the window), 4 and 5 the least
+/// share ([`CHANNELS_MIN_COVERED_PM`]), bit 6 the fewest samples (1 or 200), bit 7 the
+/// level a sample counts from (-85 dBm or 0).
+///
+/// Then steps of six bytes, up to [`CHANNELS_STEPS`]:
+///
+/// - the channel: under 224 one of the sixteen, under 240 one below them, else the byte;
+/// - the time: bits 0 to 2 how long after the last reading counted this one begins
+///   (nothing, 1 µs, 0.5 ms, 5 ms, 50 ms, half a window, a window, three); bit 7, it
+///   begins before that one ended instead; bit 5, it begins so late that it ends after
+///   the clock does; bit 6, no reading: the meter is asked to close the window then;
+/// - the dwell (1 µs, 0.1 ms, 1 ms, 10 ms, the longest, one more than that, none, a window);
+/// - the samples (1, 2, 3, 16, 100, 1,000, 65,535, none);
+/// - how many sixteenths of them were at or above the level;
+/// - the levels: bits 0 and 1 how far they lie from the level; bit 2, the quiet ones are
+///   not all alike; and with bit 7, by bits 3 to 5, what does not fit: one more above the
+///   level than were taken; a mean under the lowest, or over the highest; samples above
+///   and no level that high, or none above and one that high; samples below and no level
+///   that low, or none below and one that low.
+///
+/// Panics where a property in [`channel_occupancy()`] does not hold.
+pub fn channels_under(data: &[u8]) -> ChannelsRun {
+    use channel_occupancy::{Meter, Reading, Refused, Setup, Window, CHANNELS, FIRST, LAST};
+    use sensor_ingest::{decode, encode, Body, Detail, Header, Record, TimeSource, Unit, UnitTime, MAX_RECORD};
+
+    let first = data.first().copied().unwrap_or(0);
+    let window_us = CHANNELS_WINDOW_US[(first & 3) as usize];
+    let setup = Setup {
+        window_us,
+        max_dwell_us: CHANNELS_MAX_DWELL_US[(first >> 2 & 3) as usize].min(window_us),
+        level_cdb: if first & 0x80 == 0 { -8_500 } else { 0 },
+        min_covered_pm: CHANNELS_MIN_COVERED_PM[(first >> 4 & 3) as usize],
+        min_samples: if first & 0x40 == 0 { 1 } else { 200 },
+        width_khz: 2_000,
+        unit: Unit::CentiDbm,
+        uncertainty_cdb: 600,
+    };
+    let mut meter = Meter::new(setup).expect("a set-up with everything stated");
+    let mut run = ChannelsRun { counted: 0, refused: [0; 5], by_reading: 0, when_asked: 0, figures: 0, floors: 0, thin: 0, digest: 0xCBF2_9CE4_8422_2325 };
+
+    // The second account: the readings of the open window as they were counted, when the
+    // last one ended, and the time and the samples that were counted and that windows held.
+    let nothing = Reading { channel: 0, start_us: 0, dwell_us: 0, samples: 0, above: 0, lowest_cdb: 0, mean_cdb: 0, highest_cdb: 0 };
+    let mut held = [nothing; CHANNELS_STEPS];
+    let mut n = 0usize;
+    let mut until_us = 0u64;
+    let (mut counted_us, mut counted_samples, mut windowed_us, mut windowed_samples) = (0u64, 0u64, 0u64, 0u64);
+
+    // A window against the readings it is of.
+    let holds = |window: &Window, of: &[Reading], run: &mut ChannelsRun| {
+        let (first, last) = (of.first().expect("a window of no reading"), of.last().expect("a window of no reading"));
+        let span = (last.start_us + last.dwell_us as u64 - first.start_us).max(window_us as u64);
+        assert_eq!((window.start_us, window.span_us as u64), (first.start_us, span), "a window begins with its first reading and ends with its length, or its last dwell");
+        assert!(span < window_us as u64 + setup.max_dwell_us as u64, "a window is longer than its length and the longest dwell");
+        let (mut all_us, mut all_pm) = (0u64, 0u64);
+        for channel in 0..=u8::MAX {
+            let mine = || of.iter().filter(move |r| r.channel == channel);
+            let Some(heard) = window.heard(channel) else {
+                assert!(!(FIRST..=LAST).contains(&channel) && window.covered_pm(channel).is_none() && window.aggregate(channel).is_none() && window.floor(channel).is_none(), "a channel the plan does not have was heard");
+                assert_eq!(mine().count(), 0, "a reading of no channel was counted");
+                continue;
+            };
+            assert!((FIRST..=LAST).contains(&channel));
+            let listened: u64 = mine().map(|r| r.dwell_us as u64).sum();
+            let samples: u64 = mine().map(|r| r.samples as u64).sum();
+            let above: u64 = mine().map(|r| r.above as u64).sum();
+            assert_eq!((heard.listened_us as u64, heard.samples), (listened, samples), "channel {channel}: not the time and the samples of its readings");
+            let covered = listened * 1_000 / span;
+            assert_eq!(window.covered_pm(channel), Some(covered as u16));
+            (all_us, all_pm) = (all_us + listened, all_pm + covered);
+            let enough = covered >= setup.min_covered_pm as u64 && samples >= setup.min_samples as u64;
+            assert_eq!(heard.figures.is_some(), enough, "channel {channel}: figures exactly when it was heard enough");
+            assert_eq!(window.aggregate(channel).is_some(), enough);
+            let Some(figures) = heard.figures else {
+                assert!(window.floor(channel).is_none(), "a floor without figures");
+                run.thin += (listened > 0) as u32;
+                continue;
+            };
+            run.figures += 1;
+            let lowest = mine().map(|r| r.lowest_cdb).min().expect("figures of no reading");
+            let highest = mine().map(|r| r.highest_cdb).max().expect("figures of no reading");
+            // the share, cut down: never more than was there, and whole only when all were
+            let share = figures.occupancy_pm as u64;
+            assert!(share * samples <= above * 1_000 && above * 1_000 < (share + 1) * samples, "channel {channel}: not the share of its samples");
+            assert_eq!((share == 1_000, share <= 1_000), (above == samples, true));
+            // the mean of the means, each by its samples, cut down
+            let sum: i128 = mine().map(|r| r.mean_cdb as i128 * r.samples as i128).sum();
+            let mean = figures.mean_cdb as i128;
+            assert!(mean * samples as i128 <= sum && sum < (mean + 1) * samples as i128, "channel {channel}: not the mean of its readings");
+            assert!(lowest <= figures.mean_cdb && figures.mean_cdb <= highest && figures.peak_cdb == highest, "channel {channel}: a mean outside its levels, or another peak");
+            // a floor only where some sample was below the level, and then the lowest
+            assert_eq!(figures.floor_cdb, (above < samples).then_some(lowest), "channel {channel}: a floor where every sample was at the level, or none where one was not");
+            assert!(figures.floor_cdb.is_none_or(|floor| floor < setup.level_cdb));
+            run.floors += figures.floor_cdb.is_some() as u32;
+
+            // as the observations the node's path takes
+            let aggregate = window.aggregate(channel).expect("figures");
+            let centre = 2_405_000 + 5_000 * (channel as u32 - 11);
+            assert_eq!((aggregate.centre_khz, aggregate.width_khz, aggregate.window_us as u64, aggregate.unit, aggregate.uncertainty_cdb), (centre, 2_000, span, Unit::CentiDbm, 600));
+            assert_eq!((aggregate.value_cdb, aggregate.detail), (figures.mean_cdb, Detail::Aggregate { peak_cdb: highest, occupancy_pm: figures.occupancy_pm }));
+            let floor = window.floor(channel);
+            assert_eq!(floor.map(|f| (f.value_cdb, f.detail, f.centre_khz, f.window_us as u64)), figures.floor_cdb.map(|level| (level, Detail::Floor { covered_pm: covered as u16 }, centre, span)));
+            for observation in [Some(aggregate), floor].into_iter().flatten() {
+                assert!(!observation.identifying(), "a figure of a channel is said to single something out");
+                let header = Header { minor: 0, key_ref: 1, boot: 1, seq: 0, time: UnitTime { mono_us: window.start_us, wall_us: None, uncertainty_us: None, source: TimeSource::None } };
+                let record = Record { header, body: Body::Observation(observation) };
+                let mut bytes = [0u8; MAX_RECORD];
+                let len = encode(&record, &mut bytes).expect("a figure the record layout has no room for");
+                assert_eq!(decode(&bytes[..len]), Ok(record), "a figure does not come back from its record");
+            }
+            fold(&mut run.digest, (channel as u64) << 48 | share << 32 | (figures.mean_cdb as u16 as u64) << 16 | covered);
+        }
+        // the radio listens to one channel at a time
+        assert!(all_us <= span && all_pm <= 1_000, "the channels were listened to for more than the window");
+        assert_eq!(all_us, of.iter().map(|r| r.dwell_us as u64).sum::<u64>());
+        (all_us, of.iter().map(|r| r.samples as u64).sum::<u64>())
+    };
+
+    for step in data.get(1..).unwrap_or(&[]).as_chunks::<6>().0.iter().take(CHANNELS_STEPS) {
+        let [which, when, dwell, samples, share, levels] = *step;
+        let gap = [0, 1, 500, 5_000, 50_000, window_us as u64 / 2, window_us as u64, 3 * window_us as u64][(when & 7) as usize];
+        let open = meter.open_since();
+        assert_eq!(open, (n > 0).then(|| held[0].start_us), "the window that is open is not the one the readings opened");
+
+        if when & 0x40 != 0 {
+            // the meter is asked: it closes the window exactly when its length has passed
+            let now_us = until_us.saturating_add(gap);
+            let due = open.is_some_and(|start| now_us - start >= window_us as u64);
+            let before = meter.clone();
+            let closed = meter.close(now_us);
+            assert_eq!(closed.is_some(), due, "a window closed before its length had passed, or stayed open after");
+            match closed {
+                Some(window) => {
+                    let (us, samples) = holds(&window, &held[..n], &mut run);
+                    (windowed_us, windowed_samples, n) = (windowed_us + us, windowed_samples + samples, 0);
+                    run.when_asked += 1;
+                    assert_eq!((meter.open_since(), meter.close(u64::MAX)), (None, None));
+                }
+                None => assert_eq!(meter, before, "a window that was not closed changed"),
+            }
+            continue;
+        }
+
+        let dwell_us = [1, 100, 1_000, 10_000, setup.max_dwell_us, setup.max_dwell_us.saturating_add(1), 0, window_us][(dwell & 7) as usize];
+        let taken = [1u16, 2, 3, 16, 100, 1_000, u16::MAX, 0][(samples & 7) as usize];
+        let mut above = (taken as u32 * (share % 17) as u32 / 16) as u16;
+        // Levels that fit the counts: the quiet samples under the level and the loud ones
+        // at it or over, and the mean of the two by their numbers.
+        let far = [1i32, 50, 700, 3_000][(levels & 3) as usize];
+        let level = setup.level_cdb as i32;
+        let (quiet, loud) = (level - far, level + far - 1);
+        let uneven = if levels & 4 != 0 { 10 } else { 0 };
+        let (mut lowest, mut highest) = match (above == 0, above == taken) {
+            (true, false) => (quiet - uneven, quiet),
+            (false, true) => (loud, loud + uneven),
+            _ => (quiet, loud),
+        };
+        let mut mean = if taken == 0 { lowest } else { (loud * above as i32 + quiet * (taken - above) as i32).div_euclid(taken as i32).clamp(lowest, highest) };
+        if levels & 0x80 != 0 {
+            match levels >> 3 & 7 {
+                1 => above = taken.saturating_add(1),
+                2 => mean = lowest - 1,
+                3 => mean = highest + 1,
+                4 => highest = highest.min(level - 1),
+                5 => highest = highest.max(level),
+                6 => lowest = lowest.max(level),
+                7 => lowest = lowest.min(level - 1),
+                _ => {}
+            }
+        }
+        let channel = match which {
+            0..=223 => FIRST + which % CHANNELS as u8,
+            224..=239 => which % FIRST,
+            _ => which,
+        };
+        let start_us = if when & 0x80 != 0 {
+            until_us.saturating_sub(1 + (when & 7) as u64 * 1_000)
+        } else if when & 0x20 != 0 {
+            u64::MAX - (when & 7) as u64
+        } else {
+            until_us.saturating_add(gap)
+        };
+        let reading = Reading { channel, start_us, dwell_us, samples: taken, above, lowest_cdb: lowest as i16, mean_cdb: mean as i16, highest_cdb: highest as i16 };
+
+        // What becomes of it, said here from the rules: the first that applies.
+        let fits = reading.above <= reading.samples
+            && reading.lowest_cdb <= reading.mean_cdb
+            && reading.mean_cdb <= reading.highest_cdb
+            && (reading.above >= 1) == (reading.highest_cdb >= setup.level_cdb)
+            && (reading.above < reading.samples) == (reading.lowest_cdb < setup.level_cdb);
+        let want = if !(11..=26).contains(&channel) {
+            Err(Refused::NoSuchChannel)
+        } else if taken == 0 || dwell_us == 0 {
+            Err(Refused::Empty)
+        } else if dwell_us > setup.max_dwell_us {
+            Err(Refused::TooLong)
+        } else if !fits {
+            Err(Refused::Inconsistent)
+        } else if start_us < until_us || start_us.checked_add(dwell_us as u64).is_none() {
+            Err(Refused::Overlaps)
+        } else {
+            Ok(open.is_some_and(|start| start_us - start >= window_us as u64))
+        };
+        let before = meter.clone();
+        let got = meter.reading(&reading);
+        assert_eq!(got.map(|closed| closed.is_some()), want, "a reading was counted or refused for another reason than the first that applies");
+        match got {
+            Err(why) => {
+                // refused: the same window comes of it as would have without it
+                let (mut with, mut without) = (meter.clone(), before);
+                assert_eq!((meter.open_since(), with.close(u64::MAX)), (without.open_since(), without.close(u64::MAX)), "a reading that was refused changed something");
+                run.refused[why as usize] += 1;
+            }
+            Ok(closed) => {
+                if let Some(window) = closed {
+                    let (us, samples) = holds(&window, &held[..n], &mut run);
+                    (windowed_us, windowed_samples, n) = (windowed_us + us, windowed_samples + samples, 0);
+                    run.by_reading += 1;
+                }
+                (held[n], n) = (reading, n + 1);
+                until_us = start_us + dwell_us as u64;
+                (counted_us, counted_samples) = (counted_us + dwell_us as u64, counted_samples + taken as u64);
+                run.counted += 1;
+                fold(&mut run.digest, (channel as u64) << 56 ^ start_us ^ (above as u64) << 40);
+            }
+        }
+    }
+
+    // At the end the window that is open is closed, and every microsecond and every
+    // sample that was counted lies in one window.
+    assert_eq!(meter.open_since().is_some(), n > 0);
+    let last = meter.close(u64::MAX);
+    // one that began less than its length before the end of the clock stays open
+    assert_eq!(last.is_some(), n > 0 && u64::MAX - held[0].start_us >= window_us as u64);
+    match last {
+        Some(window) => {
+            let (us, samples) = holds(&window, &held[..n], &mut run);
+            (windowed_us, windowed_samples) = (windowed_us + us, windowed_samples + samples);
+            run.when_asked += 1;
+        }
+        None => {
+            windowed_us += held[..n].iter().map(|r| r.dwell_us as u64).sum::<u64>();
+            windowed_samples += held[..n].iter().map(|r| r.samples as u64).sum::<u64>();
+        }
+    }
+    assert_eq!((windowed_us, windowed_samples), (counted_us, counted_samples), "time or samples that were counted lie in no window, or in two");
+    let stats = meter.stats();
+    assert_eq!((stats.counted, stats.windows), (run.counted as u64, (run.by_reading + run.when_asked) as u64), "the books do not say what was counted");
+    assert_eq!([stats.no_such_channel, stats.empty, stats.too_long, stats.inconsistent, stats.overlaps], run.refused.map(u64::from), "the books do not say what was refused");
+    fold(&mut run.digest, stats.windows);
+    run
+}
+
+/// For any bytes read as [`channels_under`] reads them: the readings a radio gives of
+/// the sixteen 802.15.4 channels at 2.4 GHz, added up window after window.
+///
+/// - Nothing stops it.
+/// - **Every reading is counted, or refused for the first reason that applies**, and the
+///   books say which. One that is refused changes nothing else.
+/// - A window closes exactly when a reading begins its length or more after it began, or
+///   when the meter is asked then; it begins with its first reading and is as long as
+///   was set, or reaches to the end of its last dwell.
+/// - **Every microsecond listened and every sample lies in exactly one window**, on the
+///   channel it was taken on, and the channels of a window were listened to for no more
+///   than the window.
+/// - A channel has figures exactly when it was listened to for the least share and the
+///   fewest samples: one that was not is never said to be empty.
+/// - The share is the share of the samples at or above the level, cut down, and whole
+///   only when all were. The mean is the mean of the readings by their samples, cut
+///   down, between the lowest and the highest; the peak is the highest.
+/// - **A floor is given only where some sample was below the level**, and is then the
+///   lowest level stated.
+/// - Each figure is an observation the node's record layout takes and gives back, on the
+///   channel's centre, and none is said to single out a device.
+pub fn channel_occupancy(data: &[u8]) {
+    channels_under(data);
 }

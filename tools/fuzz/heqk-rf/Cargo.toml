@@ -210,3 +210,10 @@ path = "fuzz_targets/station_peers.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "channel_occupancy"
+path = "fuzz_targets/channel_occupancy.rs"
+test = false
+doc = false
+bench = false

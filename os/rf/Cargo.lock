@@ -50,6 +50,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "channel-occupancy"
+version = "0.0.26"
+dependencies = [
+ "band-plan",
+ "sensor-ingest",
+]
+
+[[package]]
 name = "dji-droneid-decoder"
 version = "0.0.26"
 dependencies = [
@@ -144,6 +152,7 @@ dependencies = [
  "burst-extract",
  "burst-sorter",
  "capture-replay",
+ "channel-occupancy",
  "dji-droneid-decoder",
  "elrs-detector",
  "emitter-position",

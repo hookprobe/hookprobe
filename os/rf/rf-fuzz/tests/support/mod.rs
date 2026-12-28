@@ -179,6 +179,7 @@ pub fn seeds() -> Vec<Seed> {
     pair_seeds(&mut out);
     restart_seeds(&mut out);
     peers_seeds(&mut out);
+    channel_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2257,4 +2258,64 @@ fn peers_seeds(out: &mut Vec<Seed>) {
     life("withdrawn-with-its-answer-waiting", all, &[arrive(2, 1), vec![one_thing, withdrawn(2)], all_kept.clone(), vec![node_sends]]);
     life("three-lives-and-a-change-of-hands-in-each", all, &[arrive(0, 1), all_kept.clone(), vec![enrolled(0), power_goes], arrive(1, 1), vec![withdrawn(1), keeps, power_goes, enrolled(2), one_thing, power_goes], arrive(0, 1), arrive(2, 1), all_kept.clone()]);
     life("every-place-spent-and-erased-again", all, &[arrive(0, 1), vec![misses, misses], arrive(1, 1), vec![misses, cut(60)], arrive(2, 1), vec![cut(200)], arrive(0, 1), arrive(1, 1), arrive(2, 1), all_kept.clone()]);
+}
+
+fn channel_seeds(out: &mut Vec<Seed>) {
+    // readings of the sixteen channels in the form `rf_fuzz::channels_under` reads: a
+    // set-up, then steps of six bytes
+    let setup = |window: u8, longest: u8, least: u8, many_samples: bool, level_zero: bool| window | longest << 2 | least << 4 | (many_samples as u8) << 6 | (level_zero as u8) << 7;
+    // how long after the last reading the next begins
+    let (at_once, a_moment, half_a_window, a_window, three_windows) = (0u8, 3u8, 5u8, 6u8, 7u8);
+    // a dwell, and the samples taken in it
+    let (shortest, ten_ms, longest, one_too_long, no_time, a_whole_window) = (0u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    let (one, three, sixteen, hundred, thousand, most, none) = (0u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    // a reading that fits: the channel, when, how long, how many samples, how many
+    // sixteenths of them at or above the level, and how far the levels lie from it
+    let reading = |channel: u8, when: u8, dwell: u8, samples: u8, sixteenths: u8, far: u8| [channel - 11, when, dwell, samples, sixteenths, far];
+    let heard = |channel: u8, sixteenths: u8| reading(channel, at_once, ten_ms, hundred, sixteenths, 2);
+    // what does not fit, by its number
+    let unfit = |channel: u8, sixteenths: u8, what: u8| [channel - 11, at_once, ten_ms, hundred, sixteenths, 0x80 | what << 3 | 2];
+    let asked = |when: u8| [0u8, 0x40 | when, 0, 0, 0, 0];
+    let mut life = |name: &str, setup: u8, steps: &[Vec<[u8; 6]>]| add(out, "channel_occupancy", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+    // a second, dwells of 20 ms at most, and any share of the window is enough
+    let usual = setup(1, 1, 0, false, false);
+    let round = |busy: &dyn Fn(u8) -> u8| (11..=26).map(|c| heard(c, busy(c))).collect::<Vec<_>>();
+    let quiet = |_: u8| 0u8;
+
+    life("nothing-at-all", usual, &[]);
+    life("one-reading", usual, &[vec![heard(11, 0)]]);
+    life("rounds-of-the-sixteen-channels", usual, &vec![round(&|c| if c == 15 { 4 } else if c == 20 { 16 } else { 0 }); 4]);
+    life("a-channel-heard-too-little", setup(1, 1, 2, false, false), &[vec![heard(11, 0)], vec![heard(12, 8); 12]]);
+    life("too-few-samples", setup(1, 1, 0, true, false), &[vec![heard(13, 0)], vec![heard(14, 8); 3], vec![heard(15, 0); 2]]);
+    life("busy-all-the-while", usual, &[vec![heard(19, 16); 5], vec![heard(20, 15); 5]]);
+    life("never-busy", usual, &[round(&quiet), round(&quiet)]);
+    life("a-window-closed-by-the-next-reading", usual, &[round(&quiet), vec![reading(11, a_window, ten_ms, hundred, 8, 2)], round(&quiet)]);
+    life("a-window-closed-when-asked", usual, &[round(&quiet), vec![asked(at_once), asked(half_a_window), asked(a_window), asked(a_window)], round(&|_| 16)]);
+    life("asked-with-no-window-open", usual, &[vec![asked(three_windows), asked(at_once)], round(&quiet), vec![asked(three_windows), asked(three_windows)]]);
+    life("a-dwell-that-runs-past-the-end", setup(0, 2, 1, false, false), &[vec![heard(11, 0), reading(12, half_a_window, a_whole_window, thousand, 8, 2), heard(13, 0)]]);
+    life("one-channel-the-whole-window", setup(0, 3, 3, false, false), &[vec![reading(18, at_once, a_whole_window, thousand, 16, 2), reading(18, at_once, a_whole_window, thousand, 0, 2), reading(18, at_once, a_whole_window, thousand, 5, 2)]]);
+    life("three-channels-share-the-window", setup(0, 1, 2, false, false), &[vec![reading(18, at_once, longest, thousand, 16, 2); 2], vec![reading(19, at_once, longest, thousand, 0, 2); 2], vec![heard(20, 4), heard(21, 4)]]);
+    life("three-windows-in-a-row", usual, &[round(&quiet), vec![reading(11, a_window, ten_ms, hundred, 16, 1)], round(&|c| c - 11), vec![reading(26, a_window, ten_ms, hundred, 1, 3)], round(&|_| 16)]);
+    life("a-long-silence-and-then-a-window", usual, &[round(&quiet), vec![reading(16, three_windows, ten_ms, hundred, 4, 2)], round(&quiet)]);
+    life("no-such-channel", usual, &[vec![heard(11, 0), [224, at_once, ten_ms, hundred, 0, 2], [239, at_once, ten_ms, hundred, 0, 2], [240, at_once, ten_ms, hundred, 0, 2], [255, at_once, ten_ms, hundred, 0, 2], heard(26, 0)]]);
+    life("readings-of-nothing", usual, &[vec![heard(11, 0), reading(12, at_once, ten_ms, none, 0, 2), reading(12, at_once, no_time, hundred, 0, 2), reading(12, at_once, no_time, none, 0, 2), heard(12, 0)]]);
+    life("a-dwell-too-long", usual, &[vec![heard(11, 0), reading(12, at_once, one_too_long, hundred, 0, 2), reading(12, at_once, a_whole_window, hundred, 0, 2), reading(12, at_once, longest, hundred, 0, 2)]]);
+    life("more-above-the-level-than-were-taken", usual, &[vec![heard(11, 0), unfit(12, 16, 1), unfit(12, 0, 1), heard(12, 16)]]);
+    life("a-mean-outside-its-levels", usual, &[vec![heard(11, 0), unfit(12, 8, 2), unfit(12, 8, 3), unfit(12, 0, 2), unfit(12, 16, 3), heard(12, 8)]]);
+    life("counts-the-levels-deny", usual, &[vec![heard(11, 0), unfit(12, 8, 4), unfit(12, 0, 5), unfit(12, 8, 6), unfit(12, 16, 7), unfit(12, 16, 4), unfit(12, 0, 6), heard(12, 8)]]);
+    // what is named as not fitting, and fits all the same
+    life("said-not-to-fit-and-fits", usual, &[vec![unfit(12, 8, 0), unfit(12, 8, 5), unfit(12, 8, 7), unfit(12, 0, 4), unfit(12, 16, 6)]]);
+    life("a-reading-before-the-last-ended", usual, &[vec![heard(11, 0), [1, 0x80, ten_ms, hundred, 0, 2], [1, 0x87, ten_ms, hundred, 0, 2], heard(12, 0), [2, 0x83, shortest, one, 0, 2], heard(13, 0)]]);
+    life("a-reading-that-ends-after-the-clock", usual, &[vec![heard(11, 0), [1, 0x20, ten_ms, hundred, 0, 2], [1, 0x27, ten_ms, hundred, 0, 2], heard(12, 0)]]);
+    life("a-window-at-the-end-of-the-clock", usual, &[vec![heard(11, 0), [1, 0x23, shortest, hundred, 8, 2], [1, 0x21, shortest, hundred, 8, 2], heard(12, 0), asked(three_windows)]]);
+    // each with two things wrong: the first that applies is the one counted
+    life("every-refusal-in-its-order", usual, &[vec![heard(11, 0), [230, at_once, no_time, none, 0, 2], [1, at_once, one_too_long, none, 0, 2], [1, at_once, one_too_long, hundred, 8, 0x80 | 2 << 3 | 2], [1, 0x80, ten_ms, hundred, 8, 0x80 | 3 << 3 | 2], [1, 0x80, ten_ms, hundred, 8, 2]]]);
+    life("refused-readings-between-good-ones", usual, &[vec![heard(11, 4), unfit(11, 8, 2), heard(11, 4), [250, at_once, ten_ms, hundred, 0, 2], heard(11, 4), reading(11, at_once, no_time, hundred, 0, 2), heard(11, 4), [0, 0x81, ten_ms, hundred, 0, 2], heard(11, 4)]]);
+    life("levels-near-the-level-and-far-from-it", usual, &[(0..8).map(|far| reading(11 + far, at_once, ten_ms, hundred, 8, far)).collect(), (0..8).map(|far| reading(19 + far, at_once, ten_ms, hundred, if far < 4 { 0 } else { 16 }, far)).collect()]);
+    life("a-level-of-nothing", setup(1, 1, 0, false, true), &[round(&|c| c - 11), vec![unfit(12, 8, 4), unfit(12, 8, 6)]]);
+    life("dwells-of-one-sample", usual, &[(0..32).map(|k| reading(11 + k % 4, a_moment, ten_ms, one, if k % 3 == 0 { 16 } else { 0 }, 1)).collect()]);
+    life("the-most-samples-there-are", usual, &[vec![reading(21, at_once, ten_ms, most, 16, 3); 8], vec![reading(22, at_once, ten_ms, most, 1, 3); 8]]);
+    life("shares-that-do-not-divide", usual, &[vec![reading(11, at_once, ten_ms, three, 6, 2); 3], vec![reading(12, at_once, ten_ms, sixteen, 5, 2); 3], vec![reading(13, at_once, ten_ms, three, 11, 0); 3]]);
+    life("the-shortest-dwells-are-too-little", setup(0, 0, 0, false, false), &[(0..48).map(|k| reading(11 + k % 16, at_once, shortest, sixteen, (k % 5) * 4, 1)).collect()]);
+    life("the-longest-window-and-the-least-share", setup(3, 2, 0, true, false), &[round(&|c| c % 3 * 8), round(&|c| c % 2 * 16), vec![asked(a_window)]]);
 }

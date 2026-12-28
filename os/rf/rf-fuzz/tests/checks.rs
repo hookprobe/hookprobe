@@ -93,6 +93,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::peers_under(b);
             run.taken + run.enrolled + run.lives
         }
+        "channel_occupancy" => {
+            let run = rf_fuzz::channels_under(b);
+            run.counted + run.by_reading + run.when_asked
+        }
         "two_nodes" => {
             let run = rf_fuzz::pair_under(b);
             run.taken[0] + run.taken[1] + run.proposals[0] + run.proposals[1]
@@ -2177,4 +2181,92 @@ fn the_seeds_for_a_node_with_three_peers_hold_the_lives_they_are_named_for() {
     assert_eq!((life("an-answer-waits-though-another-peer-is-further-on").3 .0, life("an-answer-waits-though-another-peer-is-further-on").6 .1), (4, 6));
     assert_eq!(life("three-lives-and-a-change-of-hands-in-each").1 .0, 4);
     assert_eq!((life("every-place-spent-and-erased-again").6 .0, life("every-place-spent-and-erased-again").3 .2), (3, 2));
+}
+
+#[test]
+fn the_seeds_for_the_readings_of_the_channels_are_what_they_are_named_for() {
+    // (name; readings counted; refused: no such channel, empty, too long, figures that do
+    // not fit, begun before the last ended; windows closed by a reading and when asked;
+    // channels with figures, with a floor, and heard too little; everything folded together)
+    type Row = (&'static str, u32, [u32; 5], (u32, u32), (u32, u32, u32), u64);
+    let rows: [Row; 34] = [
+        ("nothing-at-all", 0, [0, 0, 0, 0, 0], (0, 0), (0, 0, 0), 0xa8c7f832281a39c5),
+        ("one-reading", 1, [0, 0, 0, 0, 0], (0, 1), (1, 1, 0), 0x62b0e29625e5bd00),
+        ("rounds-of-the-sixteen-channels", 64, [0, 0, 0, 0, 0], (0, 1), (16, 15, 0), 0xe968a7df8c9dd390),
+        ("a-channel-heard-too-little", 13, [0, 0, 0, 0, 0], (0, 1), (1, 1, 1), 0x0128c0c6cc864b2f),
+        ("too-few-samples", 6, [0, 0, 0, 0, 0], (0, 1), (2, 2, 1), 0x1f4dbc104e302bd7),
+        ("busy-all-the-while", 10, [0, 0, 0, 0, 0], (0, 1), (2, 1, 0), 0xc7c7ba0ede2037b9),
+        ("never-busy", 32, [0, 0, 0, 0, 0], (0, 1), (16, 16, 0), 0xf5b5d02f31e98f8a),
+        ("a-window-closed-by-the-next-reading", 33, [0, 0, 0, 0, 0], (1, 1), (32, 32, 0), 0xdf75696700d63322),
+        ("a-window-closed-when-asked", 32, [0, 0, 0, 0, 0], (0, 2), (32, 16, 0), 0x4c809501922d4941),
+        ("asked-with-no-window-open", 16, [0, 0, 0, 0, 0], (0, 1), (16, 16, 0), 0xeab7965653e8e051),
+        ("a-dwell-that-runs-past-the-end", 3, [0, 0, 0, 0, 0], (1, 1), (3, 3, 0), 0xaf067ca78b07f7fe),
+        ("one-channel-the-whole-window", 3, [0, 0, 0, 0, 0], (2, 1), (3, 2, 0), 0x2248d9f6e6a292f3),
+        ("three-channels-share-the-window", 6, [0, 0, 0, 0, 0], (0, 1), (4, 3, 0), 0x20dbc20e401e16b7),
+        ("three-windows-in-a-row", 50, [0, 0, 0, 0, 0], (2, 1), (48, 33, 0), 0xa6b489646797fcba),
+        ("a-long-silence-and-then-a-window", 33, [0, 0, 0, 0, 0], (1, 1), (32, 32, 0), 0xc8ede4b77ddcfb16),
+        ("no-such-channel", 2, [4, 0, 0, 0, 0], (0, 1), (2, 2, 0), 0x089d795bbd09e4d3),
+        ("readings-of-nothing", 2, [0, 3, 0, 0, 0], (0, 1), (2, 2, 0), 0x2052c9e591698e1b),
+        ("a-dwell-too-long", 2, [0, 0, 2, 0, 0], (0, 1), (2, 2, 0), 0x24cd666045a590ed),
+        ("more-above-the-level-than-were-taken", 2, [0, 0, 0, 2, 0], (0, 1), (2, 1, 0), 0x3af8188c204403ce),
+        ("a-mean-outside-its-levels", 2, [0, 0, 0, 4, 0], (0, 1), (2, 2, 0), 0x678b171bb83e3563),
+        ("counts-the-levels-deny", 2, [0, 0, 0, 6, 0], (0, 1), (2, 2, 0), 0x678b171bb83e3563),
+        ("said-not-to-fit-and-fits", 5, [0, 0, 0, 0, 0], (0, 1), (1, 1, 0), 0x767ffcaaf1955fe6),
+        ("a-reading-before-the-last-ended", 3, [0, 0, 0, 0, 3], (0, 1), (3, 3, 0), 0x1cfa795f9debcdc9),
+        ("a-reading-that-ends-after-the-clock", 2, [0, 0, 0, 0, 2], (0, 1), (2, 2, 0), 0x2052c9e591698e1b),
+        ("a-window-at-the-end-of-the-clock", 3, [0, 0, 0, 0, 1], (1, 0), (1, 1, 0), 0xf9d6643d50aa2106),
+        ("every-refusal-in-its-order", 1, [1, 1, 1, 1, 1], (0, 1), (1, 1, 0), 0x62b0e29625e5bd00),
+        ("refused-readings-between-good-ones", 5, [1, 1, 0, 1, 1], (0, 1), (1, 1, 0), 0x9956bd621ea9f29f),
+        ("levels-near-the-level-and-far-from-it", 16, [0, 0, 0, 0, 0], (0, 1), (16, 12, 0), 0x14248c523532d17d),
+        ("a-level-of-nothing", 16, [0, 0, 0, 2, 0], (0, 1), (16, 16, 0), 0xd2d52a581d8918ef),
+        ("dwells-of-one-sample", 32, [0, 0, 0, 0, 0], (0, 1), (4, 4, 0), 0xe9b9cde8685fb5ae),
+        ("the-most-samples-there-are", 16, [0, 0, 0, 0, 0], (0, 1), (2, 1, 0), 0x9e6daa8d3b452f8a),
+        ("shares-that-do-not-divide", 9, [0, 0, 0, 0, 0], (0, 1), (3, 3, 0), 0x91c93651f5e7f92f),
+        ("the-shortest-dwells-are-too-little", 48, [0, 0, 0, 0, 0], (0, 1), (0, 0, 16), 0x19d54275234c5470),
+        ("the-longest-window-and-the-least-share", 32, [0, 0, 0, 0, 0], (0, 1), (16, 13, 0), 0xdbe233103736ec5e),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "channel_occupancy").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let r = rf_fuzz::channels_under(&seed.bytes);
+        assert_eq!((r.counted, r.refused, (r.by_reading, r.when_asked), (r.figures, r.floors, r.thin), r.digest), (want.1, want.2, want.3, want.4, want.5), "{}", seed.name);
+        assert_eq!(seed.name, want.0);
+        // every step is a reading counted, a reading refused, or the meter asked
+        let steps = (seed.bytes.len() - 1) / 6;
+        let asked = seed.bytes[1..].chunks(6).filter(|step| step[1] & 0x40 != 0).count();
+        assert_eq!(r.counted as usize + r.refused.iter().sum::<u32>() as usize + asked, steps, "{}", seed.name);
+    }
+    let row = |name: &str| *rows.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no seed named {name}"));
+    // four rounds: every channel has figures, and the one that is busy all the while no floor
+    assert_eq!((row("rounds-of-the-sixteen-channels").1, row("rounds-of-the-sixteen-channels").4), (64, (16, 15, 0)));
+    assert_eq!((row("busy-all-the-while").4, row("never-busy").4), ((2, 1, 0), (16, 16, 0)));
+    // heard too little, by time or by samples: no figure, and the others have theirs
+    assert_eq!((row("a-channel-heard-too-little").4, row("too-few-samples").4, row("the-shortest-dwells-are-too-little").4), ((1, 1, 1), (2, 2, 1), (0, 0, 16)));
+    // how a window closes
+    assert_eq!((row("a-window-closed-by-the-next-reading").3, row("a-window-closed-when-asked").3, row("asked-with-no-window-open").3), ((1, 1), (0, 2), (0, 1)));
+    assert_eq!((row("three-windows-in-a-row").3, row("a-long-silence-and-then-a-window").3, row("a-dwell-that-runs-past-the-end").3), ((2, 1), (1, 1), (1, 1)));
+    assert_eq!((row("one-channel-the-whole-window").3, row("one-channel-the-whole-window").4), ((2, 1), (3, 2, 0)));
+    assert_eq!(row("three-channels-share-the-window").4, (4, 3, 0));
+    // one that began less than its length before the end of the clock stays open
+    assert_eq!((row("a-window-at-the-end-of-the-clock").1, row("a-window-at-the-end-of-the-clock").2, row("a-window-at-the-end-of-the-clock").3), (3, [0, 0, 0, 0, 1], (1, 0)));
+    // each refusal, alone
+    for (name, refused) in [
+        ("no-such-channel", [4, 0, 0, 0, 0]),
+        ("readings-of-nothing", [0, 3, 0, 0, 0]),
+        ("a-dwell-too-long", [0, 0, 2, 0, 0]),
+        ("more-above-the-level-than-were-taken", [0, 0, 0, 2, 0]),
+        ("a-mean-outside-its-levels", [0, 0, 0, 4, 0]),
+        ("counts-the-levels-deny", [0, 0, 0, 6, 0]),
+        ("a-reading-before-the-last-ended", [0, 0, 0, 0, 3]),
+        ("a-reading-that-ends-after-the-clock", [0, 0, 0, 0, 2]),
+        ("said-not-to-fit-and-fits", [0, 0, 0, 0, 0]),
+    ] {
+        assert_eq!(row(name).2, refused, "{name}");
+    }
+    // and with two things wrong, the first that applies
+    assert_eq!((row("every-refusal-in-its-order").1, row("every-refusal-in-its-order").2), (1, [1, 1, 1, 1, 1]));
+    // what was refused leaves the figures as they would have been
+    assert_eq!((row("refused-readings-between-good-ones").1, row("refused-readings-between-good-ones").4), (5, (1, 1, 0)));
+    // twelve of the thirty-four have a refusal in them
+    assert_eq!(rows.iter().filter(|r| r.2.iter().sum::<u32>() == 0).count(), 22);
 }

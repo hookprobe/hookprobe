@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-eighth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-ninth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -577,3 +577,20 @@ seed 5: 379434 runs in 61 s, cov 913 to 1445
 
 `node_restarts` was run again the same way with the rule in it, from its sixty-four seeds: 1,864,180 runs, no crash. Neither
 has run in CI in this form, and nothing has been written to a store.
+
+A twenty-ninth target, `channel_occupancy`, followed on 2026-12-28 (backlog U-8): the meter of `os/rf/channel-occupancy`, which
+adds up the energy readings a radio took on one 802.15.4 channel at a time and says what share of each channel's samples were
+at or above a set level. It reads no frame. The check holds each window to a second account worked out from the readings. It
+found nothing in the crate; its first random inputs stopped once on the check itself. All 52 faults put into the crate were
+stopped by a stated property in the first run (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from
+its thirty-four seeds (made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 377167 runs in 61 s, cov 205 to 210
+seed 2: 486683 runs in 61 s, cov 205 to 212
+seed 3: 372466 runs in 61 s, cov 205 to 210
+seed 4: 351978 runs in 61 s, cov 205 to 210
+seed 5: 403932 runs in 61 s, cov 205 to 212
+```
+
+It has not run in CI. No radio was connected, and the form of a reading is a proposal.

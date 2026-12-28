@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and eighteen
+Checks for the code in this workspace that reads bytes an unknown sender chose, and nineteen
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
@@ -12,8 +12,9 @@ on air in a slice within an hour, the meter that counts that time from spectra, 
 model of the evidence graph's tables, the lookups of the band plan, the exchange between
 two nodes, what the two are said to have measured at once, how the clock of one is
 measured from the other, two whole nodes from what they measure to what they find that
-both heard, a node whose power goes at any moment with what it keeps across it, and a
-node with its store and three peers whose records share its places. Each
+both heard, a node whose power goes at any moment with what it keeps across it, a
+node with its store and three peers whose records share its places, and the meter of
+the energy on each 802.15.4 channel. Each
 check takes any byte
 string, runs the code on it, and panics when something that must hold for every input
 does not. See the workspace [README](../README.md).
@@ -57,6 +58,7 @@ same way. This crate and
 | `two_nodes` | `node-exchange`, module `node`: up to 96 steps of two whole nodes with two receivers each, on made-up air of which every 10 ms is known, with oscillators that drift as far as is stated, over a link that keeps, loses, repeats and reorders, with either node starting again knowing where it stood or not, one of them perhaps never told the time, beside a peer that lies | Nothing stops it. What a node says both heard for so long, both did. Every span taken comes to the end a second account gives it: told with a good place, told with a poor one when no answer can better it or room is needed, or counted as without a place; and every proposal is the one that account makes. Once the link is whole nothing waits, and each clock is measured to 10 µs. A question for a clock leaves when it is due and at no other time. A node that says it has nothing before a time has nothing before it and something then. A peer that lies changes nothing between the other two |
 | `node_restarts` | `node-exchange`, module `station` with `life`, `held`, `kept` and `node` behind it: up to 128 steps of one life after another of a node with a store of two copies and eight places for the records it took, and a node that stays, over a link that keeps, loses, repeats and reorders: the power goes at any moment, between any two things the node was told to write, after any number of bytes of a write to a copy or to a place, and after a record was handed on and before its place is erased; a copy is lost to zeros, to ones or to one bit turned, both are lost, the other node starts again, and the two enrol each other anew while the node runs | Nothing stops it. No epoch is used twice between two enrolments. Nothing leaves before the epoch it is sent under is whole in both copies. An acknowledgement leaves only when what it speaks for is held for good and its place is whole in the store, ahead of anything else, and never for an enrolment that is gone. A peer enrolled anew after the node has spoken gets the next epoch, and only then. No record that is held is taken again. Between two records held in a row the later says exactly how many are missing; the first of a new life of the other node says that it is one, and counts its own numbers before it and of the lives before no more than a datagram showed. A cut write to the store leaves the state before it or the new one, and a write that was not asked for counts for nothing. The node names one thing to write at a time, and another counts for nothing: no copy of the store is written while a record that was taken is in no place, before a place is marked for another enrolment, or while a place waits to be erased; while a record is in no place no second one is taken; with a place free and nothing waiting, a record is never turned away. A place is written only when erased; a cut write there leaves nothing or the record; every record kept is read again at each start as it was taken. What the places say to be held is what was kept since the peer was enrolled, and a mark is the next thing written exactly when such records are in a place, and is not written once they have gone. A record leaves in the order it was kept, exactly when both copies stand past it or it is of an enrolment before, and when it has to stay the write that lets it go is asked for; it is handed on twice only where the power went before its place was erased, and in the end every record kept was handed on. With both copies lost the node knows it, and begins anew only over two erased copies. Once the link is whole and the power stays, nothing waits and the newest record has arrived |
 | `station_peers` | `node-exchange`, module `station` with `held`, `kept` and `life` behind it: up to 128 steps of one node with a store of two copies and six places, and three peers that are enrolled, withdrawn and enrolled anew while their records go into the same places. The power goes at any moment and after any number of bytes of a write; a place or an erasure does not read back; one copy is lost, or both | Nothing stops it. The node names one thing to write at a time, whoever the peers are, and a copy of the store names exactly the peers that are enrolled. **Who the peers are is in both copies before a record is taken.** A mark is the next thing written exactly when the peer whose place changes hands has records held, for that peer and no other. No record that was kept is taken again, and what the places say at a start to be held of each peer is what was kept of it. **An answer leaves for a peer only when the store holds that peer's place** and the record it speaks for is in a place, and on it the peer lets go of nothing the node does not hold. Records leave in the order they were kept, over all peers, twice only where the power went before a place was erased. A change of hands the power took is done again at the next start. In the end every record arrives, no answer waits, and both copies name the peers that are enrolled |
+| `channel_occupancy` | `channel-occupancy`: up to 256 steps of a radio that goes round the sixteen 802.15.4 channels at 2.4 GHz and says what energy it measured on each, with dwells of every length, readings whose own figures do not fit each other, readings out of order and at the end of the clock, and the meter asked to close a window at any time, beside a second account of each window worked out from the readings | Nothing stops it. **Every reading is counted, or refused for the first reason that applies**, and the books say which; one that is refused changes nothing else. A window closes exactly when its length has passed. **Every microsecond listened and every sample lies in exactly one window**, and the channels of a window were listened to for no more than the window. A channel has figures exactly when it was heard enough, and is never said to be empty otherwise. The share is of the samples at or above the level, cut down; the mean lies between the lowest and the highest; **a floor is given only where some sample was below the level**. Each figure is an observation the node's record layout takes and gives back, and none is said to single out a device |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -92,7 +94,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-635 inputs, written by `examples/seeds.rs` and never stored in the repository:
+669 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -287,7 +289,17 @@ copy lost; a peer starting again, with the power on and off; records out of orde
 two peers; an answer that waits though the store stands further on with another peer,
 and one that waits for a peer that is withdrawn; three lives with a change of hands in
 each; every place spent and erased again). A test pins the lives, the changes of hands,
-the marks, the records, the places and the answers of each. And twenty-four pairs
+the marks, the records, the places and the answers of each. And thirty-four runs of
+readings for `channel_occupancy` (rounds of the sixteen channels with one busy a
+quarter of the time and one all of it; a channel heard too little, by time and by
+samples; a window closed by the next reading, when asked, after a long silence, and
+three in a row; a dwell that runs past the end; one channel for the whole window, and
+three that share it; each refusal alone, and readings with two things wrong; readings
+named as not fitting that fit; a reading that ends after the clock, and a window at the
+end of it; refused readings between good ones; levels near the level and far from it; a
+level of nothing; dwells of one sample and of the most there are; shares that do not
+divide; dwells too short to count). A test pins what was counted and refused, how each
+window closed, and how many channels had figures, a floor, or too little. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -898,6 +910,24 @@ seed 5: 379434 runs in 61 s, cov 913 to 1445
 An earlier form of the check, which did not yet judge the answers that leave, ran
 1,973,700 inputs the same way with no crash. Neither target has run in CI in this form.
 
+`channel_occupancy` was written beside the crate it checks and found nothing in it. Its
+first random inputs stopped once, on the check itself: it closed the last window at the
+end of the clock, and a window that begins less than its length before that never closes.
+The crate's README now says so. After that 30,697,899 random inputs in 30 s stopped
+nowhere. Run by hand from thirty-four seeds, five runs of 60 s side by side, without the
+sanitizer, each under a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 377167 runs in 61 s, cov 205 to 210
+seed 2: 486683 runs in 61 s, cov 205 to 212
+seed 3: 372466 runs in 61 s, cov 205 to 210
+seed 4: 351978 runs in 61 s, cov 205 to 210
+seed 5: 403932 runs in 61 s, cov 205 to 212
+```
+
+The seeds reach nearly all of it, so the fuzzer had little left to find. It has not run
+in CI.
+
 `two_nodes` was written beside the module it checks and found nothing in it. Run by hand
 from twenty-seven seeds, five runs of 60 s side by side, without the sanitizer, each under
 a memory limit of 2048 MB; no crash:
@@ -1051,6 +1081,19 @@ lists by a stated property, and 8 of the 10 of `kept`: an answer covered by anot
 peer's place was stopped by pinned values alone, and an answer kept for a withdrawn peer
 by nothing. The check now says that in the end no answer waits, and has a seed for each.
 After that all 42 were stopped, each by a stated property.
+
+### What the `channel_occupancy` check stops
+
+52 faults were put into `channel-occupancy` one at a time, in scratch copies: a channel
+outside the plan let in, or a centre one channel off; each refusal left out, made
+stricter, or put after another; the books not kept; time, samples, levels or the mean
+added up wrongly, or under another channel; a window closed late, or as long as was set
+whatever its last dwell; the sums of one window left for the next; figures for a channel
+heard too little, or none for one heard just enough; a share or a mean rounded the other
+way; a floor where every sample was at the level; and the observation handed on with
+another centre, value or share. The first run stopped all 52, each by a stated property.
+The checks of a set-up are not among them: the check always states a whole one, and the
+crate's own tests hold those.
 
 ### What the `two_nodes` check stops
 
@@ -1294,6 +1337,10 @@ Limits:
   in it. A peer withdrawn, an enrolment refused because no epoch is left, and
   the time the node says it is next due, are not in it. Records measured and not yet sent
   are lost with the power, as the crate says.
+- `channel_occupancy` has readings that are made up. Its second account is written from
+  the same rules as the crate, by the same hand, so a rule both have wrong is outside it.
+  It knows nothing of a radio: what a part reports, how its levels behave and how long a
+  dwell has to be are not in it. The set-up is one of a few, always whole.
 - `station_peers` has the same arrays for a store, and peers that are a count of records
   and nothing more: they keep no buffer, hear no answer and never lie. Nothing the node
   measures itself is in it, nor a link that reorders more than the check asks for. A
