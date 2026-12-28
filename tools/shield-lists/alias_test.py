@@ -9,7 +9,9 @@
 The upstream knows only the eight names; every other name gets 192.0.2.7, so no lookup leaves it. The device needs the
 bench list: doubleclick.net blocked as an ad name, shield-test-malware.example as malware, tags.tiqcdn.com and
 cdn.cookielaw.org allowed. `paused` = this client was paused, `off` = its Shield profile is off. It reads only.
-Refused means: no such name, or no address. Shield's alias refusal carries no Extended DNS Error, so only the answer counts.
+Refused means: no such name, or no address. Any other error (the device cannot reach the upstream, say) is shown as `error` and
+fails. Shield's alias refusal carries no Extended DNS Error, so only the answer counts. A, AAAA and HTTPS are asked.
+The upstream answers anyone who can reach it: bench network only.
 """
 import os, socket, struct, sys, threading
 
@@ -48,6 +50,7 @@ def reply(q):
     an = [rr(a, 5, nm(b)) for a, b in zip(chain, chain[1:])]
     if t == 1: an.append(rr(chain[-1], 1, bytes([192, 0, 2, 7])))
     if t == 28: an.append(rr(chain[-1], 28, bytes.fromhex("20010db8000000000000000000000007")))
+    if t == 65: an.append(rr(chain[-1], 65, struct.pack("!H", 1) + b"\0" + struct.pack("!HH4B", 4, 4, 192, 0, 2, 7)))      # service form, an address hint
     return q[:2] + struct.pack("!HHHHH", 0x8180, 1, len(an), 0, 0) + q[12:e] + b"".join(an)
 
 
@@ -55,19 +58,21 @@ def serve(addr="127.0.0.1", port=5400, sock=None):
     s = sock or socket.socket(socket.AF_INET6 if ":" in addr else socket.AF_INET, socket.SOCK_DGRAM)
     if not sock: s.bind((addr, int(port))); print("answering on %s port %s" % (addr, port), flush=True)
     while True:
-        try: q, w = s.recvfrom(4096); s.sendto(reply(q), w)
+        try: q, w = s.recvfrom(4096)
+        except OSError: return print("the upstream's socket is closed: it has stopped", flush=True) if not sock else None
+        try: s.sendto(reply(q), w)
         except (IndexError, struct.error, UnicodeError): pass
-        except OSError: return
+        except OSError as e: print("could not answer %s: %s" % (w[0], e), flush=True)
 
 
 def read(m):
-    """address | refused"""
+    """address | refused (no such name, or no address) | error (any other failure: not Shield's doing)"""
     q, a = struct.unpack("!HH", m[4:8]); i = 12
-    if m[3] & 15: return "refused"
+    if m[3] & 15: return "refused" if m[3] & 15 == 3 else "error"
     for _ in range(q): i = skip(m, i) + 4
     for _ in range(a):
         i = skip(m, i); t, _, _, l = struct.unpack("!HHIH", m[i:i + 10]); i += 10
-        if (t, l) in ((1, 4), (28, 16)) and any(m[i:i + l]): return "address"
+        if ((t, l) in ((1, 4), (28, 16)) and any(m[i:i + l])) or (t == 65 and l > 3): return "address"
         i += l
     return "refused"
 
@@ -87,7 +92,7 @@ def check(addr, state, port=53, say=print):
     good = True
     for name, (_, on, other, what) in CASES.items():
         want = on if state == "on" else other
-        got = {ask(addr, name, t, port) for t in (1, 28)}; ok = got == {want}; good &= ok
+        got = {ask(addr, name, t, port) for t in (1, 28, 65)}; ok = got == {want}; good &= ok
         say("%s  %-44s %-22s %s%s" % ("ok " if ok else "BAD", what, name, " and ".join(sorted(got)), "" if ok else ", wanted " + want))
     say("PASS" if good else "FAIL"); return good
 
@@ -98,7 +103,7 @@ def selftest():
     block = lambda n, s: any(n == x or n.endswith("." + x) for x in s)
 
     def device():
-        """a small model of a device: `fixed` does what is wanted, `today` has the three faults of doc 132, `open` filters nothing"""
+        """a small model of a device: `fixed` does what is wanted, `today` has the three faults of doc 132, `open` filters nothing, `cut` cannot reach the upstream"""
         while True:
             try: q, c = dev.recvfrom(4096)
             except OSError: return
@@ -107,11 +112,11 @@ def selftest():
             if kind == "fixed": no = bad or ad and state == "on" and not front
             elif kind == "today": no = not front and state != "paused" and (ad or bad)
             else: no = False
-            dev.sendto(q[:2] + b"\x81\x83\0\1\0\0\0\0\0\0" + q[12:e] if no else reply(q), c)
+            dev.sendto(q[:2] + (b"\x81\x82" if kind == "cut" else b"\x81\x83") + b"\0\1\0\0\0\0\0\0" + q[12:e] if no or kind == "cut" else reply(q), c)
     threading.Thread(target=device, daemon=True).start(); port, quiet = dev.getsockname()[1], lambda *_: None
-    for kind, state, ok in (("fixed", "on", True), ("fixed", "paused", True), ("fixed", "off", True), ("today", "on", False), ("today", "paused", False), ("today", "off", False), ("open", "on", False), ("open", "off", False)):
+    for kind, state, ok in (("fixed", "on", True), ("fixed", "paused", True), ("fixed", "off", True), ("today", "on", False), ("today", "paused", False), ("today", "off", False), ("open", "on", False), ("open", "off", False), ("cut", "on", False), ("cut", "off", False)):
         mode[:] = [kind, state]; assert check("127.0.0.1", state, port, quiet) == ok, (kind, state)
-    assert ask("127.0.0.1", "other.example", 1, up.getsockname()[1]) == "address" and ask("127.0.0.1", "plain" + Z, 28, up.getsockname()[1]) == "address"
+    assert ask("127.0.0.1", "other.example", 1, up.getsockname()[1]) == "address" and ask("127.0.0.1", "plain" + Z, 28, up.getsockname()[1]) == "address" and ask("127.0.0.1", "alias-ad" + Z, 65, up.getsockname()[1]) == "address"
     dev.close(); up.close(); print("PASS")
 
 
