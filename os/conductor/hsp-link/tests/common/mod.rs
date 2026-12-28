@@ -90,6 +90,12 @@ pub fn number(first: Option<[u8; 32]>, key: &[u8; 32]) -> u64 {
     }
 }
 
+/// Runs a command in the node's honest command core: the answer's message and its bulk data.
+pub type Honest<'a> = dyn FnMut(&[u8], &[u8]) -> (Vec<u8>, Vec<u8>) + 'a;
+/// A node that lies: it is given every command (message, bulk data) and what an honest node would do with one,
+/// and says what the device is answered. It may run the command, another, several or none.
+pub type Liar = Box<dyn FnMut(&[u8], &[u8], &mut Honest<'_>) -> (Vec<u8>, Vec<u8>) + Send>;
+
 /// One session at the node.
 pub struct Sess {
     /// The key its handshake proved.
@@ -136,6 +142,8 @@ pub struct Node {
     pub volume: Volume,
     /// Seconds the storage core's clock is ahead of the link's: a test lets time pass for the core alone.
     pub ahead: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Set: every command goes through it, and it says what is answered.
+    pub liar: Option<Liar>,
 }
 
 pub fn node() -> Node {
@@ -167,6 +175,7 @@ pub fn node() -> Node {
         pending: false,
         volume: Volume::default(),
         ahead: Default::default(),
+        liar: None,
     }
 }
 
@@ -382,9 +391,24 @@ impl Node {
             let paired: Vec<u64> = self.enrolled.iter().chain(&self.others).map(|k| number(self.enrolled, k)).filter(|n| !self.removed.contains(n)).collect();
             let asked = core::cell::RefCell::new(vec![]);
             let who = Asking { device: number(self.enrolled, &s.key), volume: self.volume, paired: &paired, removed: &asked };
-            let r = self.core.handle(&mut self.fs, &who, now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed), msg, data, answer, data_out).expect("a direct engine never waits");
-            s.answer.copy_within(MSG_MAX..MSG_MAX + r.data, r.len);
-            s.server.answer(r.len, r.len + r.data).unwrap();
+            let at = now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed);
+            if let Some(liar) = &mut self.liar {
+                let (core, fs) = (&mut self.core, &mut self.fs);
+                let mut honest = |msg: &[u8], data: &[u8]| {
+                    let r = core.handle(fs, &who, at, msg, data, answer, data_out).expect("a direct engine never waits");
+                    (answer[..r.len].to_vec(), data_out[..r.data].to_vec())
+                };
+                let (mut said, bulk) = liar(msg, data, &mut honest);
+                let message = said.len();
+                said.extend(bulk);
+                assert!(message > 0 && said.len() <= s.answer.len(), "an answer the link cannot carry is not a lie, it is silence");
+                s.answer[..said.len()].copy_from_slice(&said);
+                s.server.answer(message, said.len()).unwrap();
+            } else {
+                let r = self.core.handle(&mut self.fs, &who, at, msg, data, answer, data_out).expect("a direct engine never waits");
+                s.answer.copy_within(MSG_MAX..MSG_MAX + r.data, r.len);
+                s.server.answer(r.len, r.len + r.data).unwrap();
+            }
             gone = asked.into_inner();
         }
         let mut f = [0u8; FRAME_MAX];
