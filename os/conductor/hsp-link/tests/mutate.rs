@@ -17,12 +17,11 @@
 #[path = "../../testkit/mutate.rs"]
 mod mutate;
 
-use hsp_link::{kind, Call, Frame, Path, Server, ACK, FRAME_MAX, PART, PARTS, STREAM_MAX};
+#[path = "../../testkit/link.rs"]
+mod link;
 
-/// A pattern that says which exchange and which place a byte came from.
-fn pattern(exchange: u32, len: usize, salt: u8) -> Vec<u8> {
-    (0..len).map(|i| (i as u8).wrapping_mul(31).wrapping_add(exchange as u8).wrapping_add(salt)).collect()
-}
+use link::{pattern, Parts};
+use hsp_link::{kind, Call, Frame, Path, Server, ACK, FRAME_MAX, PART, PARTS, STREAM_MAX};
 
 /// One honest exchange between a call and a server, with nothing lost: every frame each end sent.
 fn honest(server: &mut Server, exchange: u32, message: usize, total: usize, answer: (usize, usize)) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
@@ -84,37 +83,6 @@ fn frames() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         to_device.extend(d);
     }
     (to_node, to_device)
-}
-
-/// The parts an end has accepted for the exchange under way, by index: every version of each.
-#[derive(Default)]
-struct Parts(Vec<Vec<Vec<u8>>>);
-
-impl Parts {
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    fn note(&mut self, index: u8, bytes: &[u8]) {
-        let i = usize::from(index);
-        if self.0.len() <= i {
-            self.0.resize(i + 1, vec![]);
-        }
-        self.0[i].push(bytes.to_vec());
-    }
-
-    /// Whether `whole` is one accepted version of part 0, then one of part 1, and so on, with nothing over.
-    fn made(&self, whole: &[u8]) -> bool {
-        let mut at = 0;
-        for versions in &self.0 {
-            let Some(v) = versions.iter().find(|v| whole.get(at..at + v.len()) == Some(&v[..])) else { return false };
-            at += v.len();
-            if at == whole.len() {
-                return true;
-            }
-        }
-        false
-    }
 }
 
 #[test]
