@@ -5,7 +5,7 @@
 //! ([`Node::take`]). It can also be deaf, ask for a cookie first, or spoil its answer.
 #![allow(dead_code)]
 use hpsf::sim::Ram;
-use hpsf::{Fs, BLOCK};
+use hpsf::{Block, BlockDev, Fs, IoError, BLOCK};
 use hsp_core::{Authority, Core, Rights, Volume};
 use hsp_link::device::{Device, Error, OUT_MAX};
 use hsp_link::pairing::KEY_DATAGRAM;
@@ -16,6 +16,7 @@ use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::htp_hs::{self, Hs};
 use htp_noise::{htp_rec, responder_read_msg1_suites, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
 use htp_wire::control::Message;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use htp_wire::pair::{self, Endpoint, Enroll, Invite, Suite, Window, CODE_LEN};
 
 pub const WINDOW: u32 = 16;
@@ -150,7 +151,9 @@ pub struct Node {
     buffer: Vec<u8>,
     /// Frames the desk took or refused because the buffer was another's.
     pub busy: usize,
-    fs: Fs<'static, Ram>,
+    fs: Fs<'static, Disk>,
+    /// When the power goes ([`Power`]).
+    pub power: std::sync::Arc<Power>,
     core: Core<'static>,
     pub dropped: usize,
     /// The node hears nothing and says nothing.
@@ -175,14 +178,105 @@ pub struct Node {
     pub grants: std::sync::Arc<std::sync::Mutex<Vec<Grant>>>,
 }
 
-pub fn node() -> Node {
-    let mut d = Ram::new(8192);
-    Fs::format(&mut d).unwrap();
+/// When the node loses power, counted in what its disk is asked to do (writes and flushes). A test sets it.
+pub struct Power {
+    /// Writes and flushes so far.
+    pub events: AtomicUsize,
+    /// The power goes in this one: the command it belongs to is never answered.
+    pub fuse: AtomicUsize,
+    /// What becomes of the writes the last flush did not cover: 0 none reaches the medium, 1 all do, any other
+    /// number a choice drawn from it, single writes torn in half.
+    pub fate: AtomicUsize,
+    /// How often the node started again.
+    pub starts: AtomicUsize,
+}
+impl Default for Power {
+    fn default() -> Power {
+        Power { events: AtomicUsize::new(0), fuse: AtomicUsize::new(usize::MAX), fate: AtomicUsize::new(0), starts: AtomicUsize::new(0) }
+    }
+}
+
+/// A disk with a write cache that is lost with the power.
+pub struct Disk {
+    ram: Ram,
+    /// Every write since the last flush: where, what was there, what was written.
+    cached: Vec<(u64, Block, Block)>,
+    power: std::sync::Arc<Power>,
+    /// The power went: what the medium holds.
+    left: Option<Ram>,
+}
+impl Disk {
+    fn new(ram: Ram, power: std::sync::Arc<Power>) -> Disk {
+        Disk { ram, cached: vec![], power, left: None }
+    }
+    /// What the medium holds if the power goes now.
+    fn medium(&self) -> Ram {
+        let mut m = self.ram.clone();
+        for (n, old, _) in self.cached.iter().rev() {
+            m.blocks[*n as usize] = *old;
+        }
+        let fate = self.power.fate.load(Relaxed);
+        let mut draw = Lossy::new(fate as u32 ^ 0x5eed, 0);
+        for (n, _, new) in &self.cached {
+            let to = &mut m.blocks[*n as usize];
+            match (fate, draw.draw() % 8) {
+                (0, _) | (2.., 0..=2) => {}
+                (2.., 3) => to[..BLOCK / 2].copy_from_slice(&new[..BLOCK / 2]),
+                (2.., 4) => to[BLOCK / 2..].copy_from_slice(&new[BLOCK / 2..]),
+                _ => *to = *new,
+            }
+        }
+        m
+    }
+    fn event(&mut self) {
+        if self.power.events.fetch_add(1, Relaxed) + 1 == self.power.fuse.load(Relaxed) {
+            self.left = Some(self.medium());
+        }
+    }
+}
+impl BlockDev for Disk {
+    fn blocks(&self) -> u64 {
+        self.ram.blocks()
+    }
+    fn read(&mut self, n: u64, out: &mut Block) -> Result<(), IoError> {
+        self.ram.read(n, out)
+    }
+    fn write(&mut self, n: u64, data: &Block) -> Result<(), IoError> {
+        let mut old = [0u8; BLOCK];
+        self.ram.read(n, &mut old)?;
+        self.cached.push((n, old, *data));
+        self.ram.write(n, data)?;
+        self.event();
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        self.event();
+        self.cached.clear();
+        Ok(())
+    }
+}
+
+/// The store opened as the kernel's service opens it: changes held, the ledger and the count kept, and no
+/// transfer from before.
+fn open(d: Disk) -> Fs<'static, Disk> {
     let bitmap = Box::leak(vec![0u64; hpsf::Space::words(8192)].into_boxed_slice());
     let block = Box::leak(Box::new([0u8; BLOCK]));
-    let mut fs = Fs::mount(d, bitmap, block).unwrap();
+    let mut fs = Fs::mount(d, bitmap, block).expect("a store that lost power opens");
     fs.keep_use(Box::leak(Box::new(hpsf::quota::Usage::new())));
+    fs.keep_ledger(Box::leak(vec![Default::default(); 1024].into_boxed_slice()), Box::leak(vec![Default::default(); 1024].into_boxed_slice()), Box::leak(Box::new([[0u8; BLOCK]; 3])));
+    fs.keep_changes(Box::leak(vec![Default::default(); 64].into_boxed_slice()));
     fs.forget_transfers().unwrap();
+    fs
+}
+
+pub fn node() -> Node {
+    node_with(Default::default())
+}
+
+pub fn node_with(power: std::sync::Arc<Power>) -> Node {
+    let mut d = Ram::new(8192);
+    Fs::format(&mut d).unwrap();
+    let fs = open(Disk::new(d, power.clone()));
     let hashes = Box::leak(vec![[0u8; 32]; 64].into_boxed_slice());
     Node {
         keys: ResponderStatic::from_seeds(&[0x20; 32], &[0x21; 32], &[0x22; 32]),
@@ -197,6 +291,7 @@ pub fn node() -> Node {
         buffer: vec![0; STREAM_MAX],
         busy: 0,
         fs,
+        power,
         core: Core::new([7; 32], hashes),
         dropped: 0,
         deaf: false,
@@ -213,6 +308,25 @@ pub fn node() -> Node {
 }
 
 impl Node {
+    /// The power went in a write or a flush ([`Power::fuse`]).
+    pub fn lost_power(&mut self) -> bool {
+        self.fs.dev_mut().left.is_some()
+    }
+
+    /// The power goes now, unless it went before, and comes back: the node starts from what its medium holds.
+    /// No session, no transfer and no answer of before is left; the paired devices are.
+    pub fn start_again(&mut self) {
+        let disk = self.fs.dev_mut();
+        let medium = disk.left.take().unwrap_or_else(|| disk.medium());
+        self.power.fuse.store(usize::MAX, Relaxed);
+        let starts = self.power.starts.fetch_add(1, Relaxed) + 1;
+        self.fs = open(Disk::new(medium, self.power.clone()));
+        self.core = Core::new([7 + starts as u8; 32], Box::leak(vec![[0u8; 32]; 64].into_boxed_slice()));
+        self.reasm.clear();
+        self.sessions.clear();
+        self.desk = Desk::new();
+    }
+
     /// The node knows the time: wall-clock seconds since 1970. A lock on a snapshot needs it.
     pub fn set_wall(&mut self, wall: u64) {
         self.core.set_wall_clock(Some(wall));
@@ -517,9 +631,12 @@ impl Lossy {
     pub fn new(seed: u32, lost: u32) -> Lossy {
         Lossy { state: seed, lost, dropped: 0, carried: 0 }
     }
-    pub fn loses(&mut self) -> bool {
+    fn draw(&mut self) -> u32 {
         self.state = self.state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let gone = (self.state >> 24) % 16 < self.lost;
+        self.state >> 24
+    }
+    pub fn loses(&mut self) -> bool {
+        let gone = self.draw() % 16 < self.lost;
         *(if gone { &mut self.dropped } else { &mut self.carried }) += 1;
         gone
     }

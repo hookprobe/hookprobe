@@ -21,6 +21,8 @@
 //!
 //! - `highest`: the highest object number this state has used, so the number of a removed object is not given
 //!   to a new one (another device would see the new object as an older version of the old one).
+//! - `removing`: the object and generation a `remove` asked the node to delete, until the answer is known.
+//! - `putting`: the hash and name of the old file [`put_back`] is placing in the folder, until it is stored.
 //! - `fetched`: what `pull` last wrote, as the table's lines: it only saves fetching a file the folder still holds.
 //! - `pending`: an upload the node has begun and no run has seen end, with that one object's key, so that the
 //!   next run takes it up again. One at a time, readable by its owner alone.
@@ -45,7 +47,11 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
+#[doc(hidden)]
+pub mod files;
 pub mod members;
+
+use files::{replace, replace_private};
 
 /// The most objects the index of this shell holds.
 pub const ROOM: usize = 65_536;
@@ -98,18 +104,6 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-/// Write a file so that a crash leaves the old one or the new one: a new file, synced, renamed over.
-fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let new = path.with_extension("new");
-    let put = || -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&new)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        std::fs::rename(&new, path)
-    };
-    put().map_err(|e| format!("{}: {e}", path.display()))
-}
-
 /// Make the state folder and draw its namespace key. A folder that has a key is left alone: a new key would
 /// open nothing that is stored.
 pub fn init(state: &Path, entropy: &mut dyn EntropySource) -> Result<(), String> {
@@ -120,12 +114,7 @@ pub fn init(state: &Path, entropy: &mut dyn EntropySource) -> Result<(), String>
     }
     members::draw_device(state, entropy)?;
     let key = entropy.fill_32().map_err(|_| "no random numbers")?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    f.write_all(format!("{}\n", hex(&key)).as_bytes()).and_then(|()| f.sync_all()).map_err(|e| format!("{}: {e}", path.display()))
+    replace_private(&path, format!("{}\n", hex(&key)).as_bytes())
 }
 
 /// Every namespace key this state holds, by epoch. A line of 64 hex digits alone is epoch 1 (what `init`
@@ -155,21 +144,8 @@ fn newest_key(state: &Path) -> Result<(u32, Key), String> {
 
 /// Write the key file whole: a new file readable by its owner alone, then a rename.
 fn save_keys(state: &Path, held: &BTreeMap<u32, Key>) -> Result<(), String> {
-    let path = state.join("key");
-    let new = path.with_extension("new");
-    let _ = std::fs::remove_file(&new);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let text: String = held.iter().map(|(epoch, key)| format!("{epoch}\t{}\n", hex(key.expose()))).collect();
-    let put = || -> std::io::Result<()> {
-        let mut f = options.open(&new)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&new, &path)
-    };
-    put().map_err(|e| format!("{}: {e}", path.display()))
+    replace_private(&state.join("key"), text.as_bytes())
 }
 
 fn index_why(e: index::Error) -> String {
@@ -324,6 +300,7 @@ pub fn check_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
     let mut findings = refresh(shell, &mut client, &mut index)?;
+    removal_done(cfg, &mut index, &mut findings)?;
     let taken = |f: &Finding| matches!(f, Finding::Gone { .. }) && (accept_gone || accept_restored) || matches!(f, Finding::Stale { .. }) && accept_restored;
     for f in findings.iter().filter(|f| taken(f)) {
         index.accept(*f).map_err(index_why)?;
@@ -413,7 +390,7 @@ fn note_root(state: &Path, root: u64) {
     seen.push((now.as_secs(), root));
     let from = seen.len().saturating_sub(ROOTS_KEPT);
     let text: String = seen.iter().skip(from).map(|(t, r)| format!("{t} {r}\n")).collect();
-    let _ = std::fs::write(state.join("roots"), text);
+    files::replace_note(&state.join("roots"), text.as_bytes());
 }
 
 /// A snapshot of the node's own that is dated after this device saw a root generation and holds an older
@@ -582,7 +559,7 @@ fn seen_schedule(state: &Path) -> Option<Sched> {
 
 fn save_schedule(state: &Path, s: &Sched) -> Result<(), String> {
     let set = s.set.map_or(String::new(), |(at, changes)| format!(" {at} {changes}"));
-    std::fs::write(state.join("schedule"), format!("{} {} {}{set}\n", s.every, s.keep, s.lock)).map_err(|e| format!("the schedule seen is not kept: {e}"))
+    replace(&state.join("schedule"), format!("{} {} {}{set}\n", s.every, s.keep, s.lock).as_bytes())
 }
 
 /// The node's own snapshots: how often, how many kept, each locked for how long, and when the owner last set
@@ -663,7 +640,7 @@ pub fn restore(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, entropy:
     save_index(cfg, &index)?;
     // Unfinished work was for the volume as it was.
     for left in ["pending", "fetching"] {
-        let _ = std::fs::remove_file(cfg.state.join(left));
+        files::remove(&cfg.state.join(left));
     }
     if cfg.state.join("roster").exists() {
         members::repair(shell, cfg, entropy)?;
@@ -675,6 +652,27 @@ pub fn restore(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, entropy:
 /// The highest object number this state has used for anything, removed objects included.
 fn highest(state: &Path) -> u32 {
     std::fs::read_to_string(state.join("highest")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+}
+
+/// This device asked for a removal and did not hear the answer (the link or the node went away in that moment),
+/// and the node does not hold the object at that generation any more: it was done. The index and the table
+/// forget it and it is no finding.
+fn removal_done(cfg: &Config<'_>, index: &mut Index<'_>, findings: &mut Vec<Finding>) -> Result<Option<(u32, u64)>, String> {
+    let path = cfg.state.join("removing");
+    let Some((object, generation)) = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().split_once('\t').and_then(|(o, g)| Some((o.parse::<u32>().ok()?, g.parse::<u64>().ok()?)))) else { return Ok(None) };
+    let asked = Finding::Gone { object, known: generation };
+    // Not there, or forgotten already by a run that ended before its table was written.
+    if !findings.contains(&asked) && index.floor(object) != 0 {
+        return Ok(None);
+    }
+    index.forget(object);
+    findings.retain(|f| *f != asked);
+    let mut table = open_table(cfg.state, "table")?;
+    table.retain(|_, r| (r.object, r.generation) != (object, generation));
+    save_table(cfg.state, "table", &table)?;
+    save_index(cfg, index)?;
+    files::remove(&path);
+    Ok(Some((object, generation)))
 }
 
 /// Remove from the node the object stored for the file `name`, at the generation this device holds. Returns
@@ -690,8 +688,12 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     let mut index = open_index(cfg, &mut room)?;
     let mut table = open_table(cfg.state, "table")?;
     let mut client = Client::new(cfg.namespace);
-    let findings = refresh(shell, &mut client, &mut index)?;
+    let mut findings = refresh(shell, &mut client, &mut index)?;
+    let done = removal_done(cfg, &mut index, &mut findings)?;
     save_index(cfg, &index)?;
+    if let Some(done) = done.filter(|d| table.get(name).is_some_and(|r| (r.object, r.generation) == *d)) {
+        return Ok(done);
+    }
     let row = table.get(name).cloned().ok_or_else(|| format!("{name}: this state has stored no file of that name"))?;
     let held = index.floor(row.object);
     if findings.iter().any(|f| matches!(f, Finding::Stale { object, .. } | Finding::Gone { object, .. } if *object == row.object)) {
@@ -702,6 +704,8 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     }
     // Written before the request: a run that stops after the delete must not hand the number out again.
     replace(&cfg.state.join("highest"), format!("{}\n", highest(cfg.state).max(row.object).max(table.values().map(|r| r.object).max().unwrap_or(0))).as_bytes())?;
+    // And what is asked: a run that does not hear the answer knows its own removal by it.
+    replace(&cfg.state.join("removing"), format!("{}\t{held}\n", row.object).as_bytes())?;
     let mut msg = vec![0u8; MSG_MAX];
     let (len, request) = client.delete_object(&mut msg, row.object, held).map_err(|e| why("the delete", e))?;
     let mut tries = 0;
@@ -720,6 +724,7 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     save_index(cfg, &index)?;
     table.remove(name);
     save_table(cfg.state, "table", &table)?;
+    files::remove(&cfg.state.join("removing"));
     Ok((row.object, held))
 }
 
@@ -862,25 +867,12 @@ fn pending(state: &Path) -> Option<Pending> {
 }
 
 fn save_pending(state: &Path, p: &Pending) -> Result<(), String> {
-    let path = state.join("pending");
-    let new = path.with_extension("new");
-    let _ = std::fs::remove_file(&new);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let text = format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", p.object, p.base, p.chunk, p.len, hex(&p.sha), p.written, hex(&p.key), hex(&p.salt), p.transfer, hex(&p.token), p.name);
-    let put = || -> std::io::Result<()> {
-        let mut f = options.open(&new)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&new, &path)
-    };
-    put().map_err(|e| format!("{}: {e}", path.display()))
+    replace_private(&state.join("pending"), text.as_bytes())
 }
 
 fn forget_pending(state: &Path) {
-    let _ = std::fs::remove_file(state.join("pending"));
+    files::remove(&state.join("pending"));
 }
 
 /// What [`push`] did.
@@ -900,6 +892,42 @@ pub struct Pushed {
     pub held_back: usize,
 }
 
+/// The upload `p` was stored, and this device did not hear so: the node lists the object at the generation the
+/// upload was for, and its record opens to the key drawn for this one upload, which nobody else has. The table
+/// takes it as stored. The generation, or `None`: it is not there, or it is another device's.
+fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, p: &Pending, table: &mut BTreeMap<String, Row>) -> Result<Option<u64>, String> {
+    let generation = p.base + 1;
+    if index.floor(p.object) != generation {
+        return Ok(None);
+    }
+    let (epochs, mut msg, mut tries) = (keys(cfg.state)?, vec![0u8; MSG_MAX], 0);
+    let mut download = Download::new(*client, p.object, cfg.window).at_least(generation);
+    let ours = loop {
+        let Some(s) = download.next(&mut msg).map_err(|e| why("the record is not read", e))? else { break false };
+        let (message, total) = ask(shell, &msg[..s.msg], &[])?;
+        let (answer, data) = shell.answer[..total].split_at(message);
+        match download.answer(answer, data) {
+            Ok(Got::Info { generation: at, manifest, .. }) => {
+                let (mut stored, place) = (manifest.to_vec(), Place { namespace: cfg.namespace, object: p.object, generation });
+                let key = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch));
+                break at == generation
+                    && key.and_then(|k| hsp_client::seal::open_manifest(k, &place, &mut stored).ok()).is_some_and(|(key, _, m)| *key.expose() == p.key && manifest_read(m) == Some((p.len, &p.name)));
+            }
+            Err(e) if again(&e, &mut tries) => {}
+            // Deleted or written over since: not this upload any more.
+            _ => break false,
+        }
+    };
+    *client = download.client();
+    if !ours {
+        return Ok(None);
+    }
+    table.insert(p.name.clone(), Row { object: p.object, generation, sha: p.sha });
+    save_table(cfg.state, "table", table)?;
+    forget_pending(cfg.state);
+    Ok(Some(generation))
+}
+
 /// Store every file of `folder` that is new or changed since it was last stored. `entropy` gives each stored
 /// file its own key.
 ///
@@ -913,6 +941,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let fetched = open_table(cfg.state, "fetched")?;
     let mut client = Client::new(cfg.namespace);
     let mut findings = refresh(shell, &mut client, &mut index)?;
+    if removal_done(cfg, &mut index, &mut findings)?.is_some() {
+        table = open_table(cfg.state, "table")?;
+    }
     save_index(cfg, &index)?;
     // A newer epoch's key, if a member made one; a device that was revoked stops here.
     members::keep_up(shell, cfg, &mut client, &mut index)?;
@@ -920,6 +951,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let (mut epoch, mut namespace_key) = newest_key(cfg.state)?;
     if let Some((epoch, who)) = members::doubt(cfg.state) {
         return Err(format!("two different keys were handed out for epoch {epoch}, and nothing is stored under either. The envelope that differs from the key this device took is signed by the member {who}. A member finds which device handed out the wrong one (`hsp-sync members` on another device) and revokes it: the epoch that begins settles which key is kept"));
+    }
+    if let Some(p) = pending(cfg.state) {
+        stored_after_all(shell, cfg, &mut client, &index, &p, &mut table)?;
     }
     let mut done = Pushed::default();
     let mut list = vec![];
@@ -1015,7 +1049,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             }
         }
         let mut place = Place { namespace: cfg.namespace, object, generation: base + 1 };
-        let mut races = 0;
+        let (mut races, mut begun_again) = (0, false);
         let plain = manifest_of(&name, len);
         let (result, root, resumed) = loop {
             let file = match std::fs::File::open(&path) {
@@ -1103,9 +1137,26 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 }
             };
             client = upload.client();
-            if resumed && !gave_up && result.is_err() {
+            // The node started again while the file went up and knows no transfer of before.
+            let forgotten = !resumed && !begun_again && matches!(result, Err(Some(hsp_client::Error::Refused(code::BAD_TRANSFER, _))));
+            if forgotten {
+                // It may have stored the file before it went away.
+                for f in refresh(shell, &mut client, &mut index)? {
+                    if !findings.contains(&f) {
+                        findings.push(f);
+                    }
+                }
+                save_index(cfg, &index)?;
+                if let Some(p) = pending(cfg.state) {
+                    if let Some(generation) = stored_after_all(shell, cfg, &mut client, &index, &p, &mut table)? {
+                        break (Ok(generation), None, false);
+                    }
+                }
+            }
+            if resumed && !gave_up && result.is_err() || forgotten {
                 // The node no longer has that transfer, or it did not end: once more from the start, under
                 // a new key.
+                begun_again |= forgotten;
                 again_from = None;
                 forget_pending(cfg.state);
                 continue;
@@ -1136,8 +1187,11 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             let large = matches!(result, Err(Some(hsp_client::Error::Refused(code::TOO_LARGE, _)))).then(|| format!(". This file is {chunks} chunks of {} kB: a larger --chunk-kb makes fewer", cfg.chunk_blocks as usize * BLOCK / 1024));
             break (result.map_err(|e| e.map(|e| why("not stored", e) + large.as_deref().unwrap_or(""))), upload.root(), resumed);
         };
-        // Stored or given up: there is nothing left to take up. (A run that the link ended has returned above.)
-        forget_pending(cfg.state);
+        // Given up: there is nothing left to take up. (A run that the link ended has returned above.) Stored: the
+        // note goes only once the table has the file, so that a run that ends in between knows it for its own.
+        if result.is_err() {
+            forget_pending(cfg.state);
+        }
         match result {
             Ok(generation) => {
                 if generation != place.generation {
@@ -1153,6 +1207,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 save_index(cfg, &index)?;
                 table.insert(name.clone(), Row { object, generation, sha });
                 save_table(cfg.state, "table", &table)?;
+                forget_pending(cfg.state);
                 done.stored.push((name, object, generation, len));
                 done.resumed += usize::from(resumed);
             }
@@ -1308,7 +1363,7 @@ pub fn read(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str, from: u64, 
         if wrong {
             // A kept length that is not this file's: forgotten, and read once more from the first chunk.
             if kept.is_some() && chunks > 1 {
-                let _ = std::fs::remove_file(cfg.state.join("chunklen"));
+                files::remove(&cfg.state.join("chunklen"));
                 return read(shell, cfg, name, from, len);
             }
             return Err("the file's chunks are not of one length: not stored by this shell".into());
@@ -1416,7 +1471,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
-    let findings = refresh(shell, &mut client, &mut index)?;
+    let mut findings = refresh(shell, &mut client, &mut index)?;
+    removal_done(cfg, &mut index, &mut findings)?;
     save_index(cfg, &index)?;
     members::keep_up(shell, cfg, &mut client, &mut index)?;
     let epochs = keys(cfg.state)?;
@@ -1437,8 +1493,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     match fetching(cfg.state).map(|a| order.iter().position(|k| k.0 == a.object)) {
         Some(Some(i)) => order[..=i].rotate_right(1),
         Some(None) => {
-            let _ = std::fs::remove_file(cfg.state.join("fetching"));
-            let _ = std::fs::remove_file(&partial);
+            files::remove(&cfg.state.join("fetching"));
+            files::remove(&partial);
         }
         None => {}
     }
@@ -1498,7 +1554,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                                 }
                                 Err(e) => break Err(e),
                             },
-                            None => std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?,
+                            None => files::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?,
                         });
                         state = Some((opening, name.to_string(), generation, len));
                     }
@@ -1530,19 +1586,19 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 }
                 let path = target(to, &name)?;
                 let f = file.take().ok_or("no file")?;
-                f.sync_all().and_then(|()| std::fs::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+                f.sync_all().and_then(|()| files::rename(&partial, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok((name, object, generation, len))
             });
             if from.is_some() && whole.is_err() {
                 // The object was written meanwhile, or the side file is not its chunks: once more from the start.
                 from = None;
-                let _ = std::fs::remove_file(&partial);
+                files::remove(&partial);
                 continue;
             }
             break (whole, hash, from.is_some());
         };
         // Written or refused: nothing is left to take up. (A run that the link ended has returned above.)
-        let _ = std::fs::remove_file(cfg.state.join("fetching"));
+        files::remove(&cfg.state.join("fetching"));
         match whole {
             Ok(f) => {
                 // One row a name and one an object: the row of what this object or this name was before goes.
@@ -1553,7 +1609,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 done.resumed += usize::from(resumed);
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&partial);
+                files::remove(&partial);
                 done.refused.push((object, e));
             }
         }
@@ -1742,7 +1798,7 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
                     let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed".into()) };
                     let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
                     if let Some(p) = &partial {
-                        file = Some(std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()))?);
+                        file = Some(files::create(p).map_err(|e| format!("{}: {e}", p.display()))?);
                     }
                     state = Some((opening, name.to_string(), generation, len));
                 }
@@ -1772,7 +1828,7 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
             if let (Some(to), Some(p)) = (to, &partial) {
                 let path = target(to, &name)?;
                 let f = file.take().ok_or("no file")?;
-                f.sync_all().and_then(|()| std::fs::rename(p, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+                f.sync_all().and_then(|()| files::rename(p, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             Ok((name, object, generation, len))
         });
@@ -1783,7 +1839,7 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
             }
             Err(e) => {
                 if let Some(p) = &partial {
-                    let _ = std::fs::remove_file(p);
+                    files::remove(p);
                 }
                 done.refused.push((object, e));
             }
@@ -1819,7 +1875,7 @@ pub fn pull_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, to
 pub struct PutBack {
     /// The file as the snapshot holds it: name, object, generation, bytes.
     pub from: (String, u32, u64, u64),
-    /// The folder already held those bytes: nothing was written or stored.
+    /// The folder and the node already held those bytes: nothing was written or stored.
     pub same: bool,
     /// What the push after it did (empty when `same`).
     pub pushed: Pushed,
@@ -1853,7 +1909,9 @@ pub fn put_back(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, name: &
     };
     if let Some(sha) = here {
         let known = [open_table(cfg.state, "table")?, open_table(cfg.state, "fetched")?].iter().any(|t| t.get(name).is_some_and(|r| r.sha == sha));
-        if !known {
+        // Or the old file itself, put there by a run that ended before it was stored.
+        let ours = std::fs::read_to_string(cfg.state.join("putting")).is_ok_and(|t| t.trim() == format!("{}\t{name}", hex(&sha)));
+        if !known && !ours {
             return Err(format!("{} has changes this device has not stored: `push` first, or move the file away. Nothing was fetched", path.display()));
         }
     }
@@ -1869,16 +1927,18 @@ pub fn put_back(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, name: &
         let from = got.files.into_iter().next().ok_or("nothing was fetched")?;
         let fetched = target(&side, name)?;
         let sha = digest(&fetched).map_err(|e| format!("{}: {e}", fetched.display()))?.0;
-        if here == Some(sha) {
+        if here == Some(sha) && open_table(cfg.state, "table")?.get(name).is_some_and(|r| r.sha == sha) {
             return Ok(PutBack { from, same: true, pushed: Pushed::default() });
         }
+        replace(&cfg.state.join("putting"), format!("{}\t{name}\n", hex(&sha)).as_bytes())?;
         // Beside the file first, then in its place in one step: a run that ends here leaves the file whole.
         let beside = path.with_file_name(PARTIAL);
-        std::fs::copy(&fetched, &beside).and_then(|_| std::fs::File::open(&beside)?.sync_all()).and_then(|()| std::fs::rename(&beside, &path)).map_err(|e| {
-            let _ = std::fs::remove_file(&beside);
+        std::fs::copy(&fetched, &beside).and_then(|_| std::fs::File::open(&beside)?.sync_all()).and_then(|()| files::rename(&beside, &path)).map_err(|e| {
+            files::remove(&beside);
             format!("{}: {e}", path.display())
         })?;
         let pushed = push(shell, cfg, folder, entropy)?;
+        files::remove(&cfg.state.join("putting"));
         Ok(PutBack { from, same: false, pushed })
     })();
     let _ = std::fs::remove_dir_all(&side);
@@ -1928,7 +1988,8 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
-    let findings = refresh(shell, &mut client, &mut index)?;
+    let mut findings = refresh(shell, &mut client, &mut index)?;
+    removal_done(cfg, &mut index, &mut findings)?;
     save_index(cfg, &index)?;
     members::keep_up(shell, cfg, &mut client, &mut index)?;
     let epochs = keys(cfg.state)?;

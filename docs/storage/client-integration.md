@@ -80,6 +80,11 @@ node. A client shell uses the platform's own interfaces because the system loads
       answers `Revoked`. The shell says "pair this device again". `retry()` is for a user who asks to try
       once more; a node that still has the device revoked answers nothing.
     - **2, the node restarts:** the device handshakes again after 8 s.
+  - **A node that restarted without a word** (it lost power) knows none of its sessions and answers nothing
+    sent in one. Until 2026-12-28 a device went on sending in the dead session until its renewal, up to 23
+    hours later, and every command timed out. Now a command that ends with a timeout makes the device open
+    another session beside the old one. A program at work was back after 36 s on loopback, 30 of them the wait
+    of the command that got no answer.
     - **3, handshake again:** the device does so at once.
   - **Keepalives:** every 25 s on the session in use. The node ends a session it has not heard for 90 s
     (HomePods, 2026-12-18).
@@ -345,6 +350,21 @@ node. A client shell uses the platform's own interfaces because the system loads
       without a pause.
     - Two members who change the member list at the same moment both get what they asked for: the later one
       reads the list again and adds its own (`hsp-sync/tests/cut_off.rs`, 36 pairs).
+  - **Power lost at the node, or the program killed** (2026-12-28, `hsp-sync/tests/power.rs` and `killed.rs`,
+    loopback, a disk in memory whose write cache is lost, single writes torn in half):
+    - The node loses power in each of 283 writes and flushes, or after each of 575 datagrams, while files are
+      stored, replaced and removed. The program is killed in each of 229 changes it makes to a file. After every
+      one: what a command said was stored is there, the node is not taken for one on an older disk, no key is
+      lost, and the same commands again finish the work.
+    - **An upload the node stored, with the answer lost, is known for this device's own**: its record opens to
+      the key drawn for that one upload, which `pending` keeps. Before, a new file was stored a second time
+      under another number, and a replaced file counted as another device's: later changes to it were refused.
+    - A removal that was done and not answered is no finding: `removing` names what was asked.
+    - `put-back` ended before the old file was stored is finished by the same command.
+    - An upload under way when the node restarted is begun again by the same run.
+    - Every file of the state is written beside its place, synced and renamed. `init` wrote the key in place:
+      ended there, an empty key file was left that no command got past.
+    - Not covered: a real drive, a real power cut, and a computer whose own disk loses its cache.
   - A fetched file is written beside its place and takes its name only after `Opening::finish`.
   - `remove --name FILE` deletes one object by the name this state stored it under. It is refused when the
     node lists the object older or not at all, and when another device has stored a newer generation. The

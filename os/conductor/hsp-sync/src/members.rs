@@ -32,7 +32,7 @@
 //! Not here: a separate owner, revoking the device's session at the node, a platform
 //! key store.
 
-use super::{again, ask, hex, index_why, keys, newest_key, open_index, refresh, replace, save_index, save_keys, unhex32, Config, EPOCHS_MAX, ROOM};
+use super::{again, ask, hex, index_why, keys, newest_key, open_index, refresh, replace, replace_private, save_index, save_keys, unhex32, Config, EPOCHS_MAX, ROOM};
 use hsp_client::keys::{anchor, binding, checkpoint, link, recovery_from_text, ANCHOR, BINDING, CHECKPOINT, LINK};
 use hsp_client::seal::Key;
 use std::collections::BTreeMap;
@@ -41,7 +41,6 @@ use hsp_client::keys::{envelope, fingerprint, recovery_text, Entry, Keys, Kind, 
 use hsp_client::{code, Client, Download, Got, Sent, Source, Upload, BLOCK};
 use hsp_measure::{why, Shell, MSG_MAX};
 use htp_noise::entropy::EntropySource;
-use std::io::Write;
 use std::path::Path;
 
 /// Object numbers from here up are the shell's own records, not files.
@@ -196,12 +195,7 @@ pub(crate) fn draw_device(state: &Path, entropy: &mut dyn EntropySource) -> Resu
         return Ok(());
     }
     let secret = entropy.fill_32().map_err(|_| "no random numbers")?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    f.write_all(format!("{}\n", hex(&secret)).as_bytes()).and_then(|()| f.sync_all()).map_err(|e| format!("{}: {e}", path.display()))
+    replace_private(&path, format!("{}\n", hex(&secret)).as_bytes())
 }
 
 /// The roster's length and head as this state last saw them.
@@ -297,7 +291,7 @@ fn take_keys(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, i
             let who = roster.members().find(|(m, _)| m.sign == *signer).map(|(m, _)| print(&fingerprint(&m))).unwrap_or_default();
             replace(&doubt, format!("{newest}\t{who}\n").as_bytes())?;
         }
-        None => drop(std::fs::remove_file(&doubt)),
+        None => drop(crate::files::remove(&doubt)),
     }
     Ok(changed)
 }
@@ -877,9 +871,9 @@ fn note_bindings(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Clien
         }
         seen.insert(object, generation);
     }
-    std::fs::write(cfg.state.join("bindings"), bindings(cfg, &more)).map_err(|e| format!("the state's bindings: {e}"))?;
+    replace(&cfg.state.join("bindings"), &bindings(cfg, &more))?;
     let text: String = seen.iter().map(|(o, g)| format!("{o}\t{g}\n")).collect();
-    std::fs::write(&path, text).map_err(|e| format!("the state's bindings: {e}"))
+    replace(&path, text.as_bytes())
 }
 
 /// This device says which number the node knows it by, signed with the key the roster names, in an object
@@ -904,7 +898,7 @@ fn bind_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, i
     if get(shell, cfg, client, index, object).ok().flatten().as_deref() != Some(&mine[..]) {
         put(shell, cfg, client, index, object, &mine)?;
     }
-    std::fs::write(cfg.state.join("bindings"), bindings(cfg, &mine)).map_err(|e| format!("the state's bindings: {e}"))?;
+    replace(&cfg.state.join("bindings"), &bindings(cfg, &mine))?;
     Ok(Some(number))
 }
 

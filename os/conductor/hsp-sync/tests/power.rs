@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The node loses power while the shell stores, replaces and removes files: in every write and flush its disk is
+//! asked for, and after every datagram it answered. What the shell was told is stored is there afterwards, the
+//! node is not taken for one on an older disk, and the same commands again finish the work.
+use hsp_sync::{check, init, pull, push, remove};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+mod served;
+use served::{big, cfg, entropy, Dir, Served};
+
+/// The work: `a` replaced, `d` (three chunks) and `e` new, `b` removed. What each command said.
+fn work(node: &Served, wait: i64, state: &Dir, folder: &Dir) -> [Result<(), String>; 2] {
+    let stored = node.run_as(1, wait, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy()));
+    let gone = node.run_as(1, wait, |s| remove(s, &cfg(&state.0), "b"));
+    [stored.ok_or("no session".to_string()).and_then(|r| r).map(drop), gone.ok_or("no session".to_string()).and_then(|r| r).map(drop)]
+}
+
+/// One node, one cut (`set` says where), and everything that must hold afterwards. Whether the power went.
+fn one(what: &str, wait: i64, set: &dyn Fn(&Served)) -> bool {
+    let (node, state, folder) = (Served::start(), Dir::new("pow-state"), Dir::new("pow-folder"));
+    init(&state.0, &mut entropy()).unwrap();
+    for name in ["a", "b", "c"] {
+        folder.write(name, name.as_bytes());
+    }
+    node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    folder.write("a", b"a, the second version");
+    folder.write("d", &big());
+    folder.write("e", b"e");
+    std::fs::remove_file(folder.0.join("b")).unwrap();
+    set(&node);
+    let first = work(&node, wait, &state, &folder);
+    let went = node.power.starts.load(Relaxed) > 0;
+    // No cut after this one.
+    node.power.fuse.store(usize::MAX, Relaxed);
+    node.off_after.store(usize::MAX, Relaxed);
+    // The node is not taken for one on an older disk, and what a command said it did is done.
+    let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap_or_else(|e| panic!("{what}: {e} (first {first:?})"));
+    assert!(c.findings.is_empty(), "{what}: {:?} (first {first:?})", c.findings);
+    let to = Dir::new("pow-to");
+    let all = |to: &Dir| ["a", "c", "d", "e"].iter().all(|n| to.0.join(n).exists() && to.read(n) == folder.read(n));
+    if first[0].is_ok() {
+        node.run(|s| pull(s, &cfg(&state.0), &to.0)).unwrap();
+        assert!(all(&to), "{what}: the shell said it stored them");
+    }
+    // The same commands again finish it.
+    for r in work(&node, 20_000, &state, &folder) {
+        if let Err(e) = r {
+            assert!(e.contains("b") && first[1].is_ok() || e.contains("not stored") || e.contains("no file"), "{what}: again: {e} (first {first:?})");
+        }
+    }
+    let to = Dir::new("pow-to");
+    node.run(|s| pull(s, &cfg(&state.0), &to.0)).unwrap_or_else(|e| panic!("{what}: {e}"));
+    assert!(all(&to) && !to.0.join("b").exists(), "{what}: (first {first:?})");
+    // Each file is there once, and this device knows every version as its own: it can store the next.
+    let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+    assert_eq!(c.objects, 4, "{what}: a file was stored twice (first {first:?})");
+    for name in ["a", "c", "d", "e"] {
+        folder.write(name, format!("{name}, the next version").as_bytes());
+    }
+    let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+    assert!(p.stored.len() == 4 && p.skipped.is_empty(), "{what}: {p:?} (first {first:?})");
+    let mut e = first.iter().filter_map(|r| r.as_ref().err());
+    if let Some(e) = e.next() {
+        println!("{what}: {e}");
+    }
+    went
+}
+
+/// `case` for 1, 2, 3 and so on, several at once, until the power does not go any more. How many times it went.
+fn every(step: usize, case: impl Fn(usize) -> bool + Sync) -> usize {
+    let (next, end) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
+    std::thread::scope(|t| {
+        for _ in 0..12 {
+            t.spawn(|| loop {
+                let at = next.fetch_add(step, Relaxed);
+                if at >= end.load(Relaxed) {
+                    break;
+                }
+                if !case(at) {
+                    end.fetch_min(at, Relaxed);
+                }
+            });
+        }
+    });
+    end.load(Relaxed) - 1
+}
+
+#[test]
+fn power_lost_in_any_write_or_flush() {
+    let n = every(1, |at| {
+        one(&format!("event {at}"), 200, &|node| {
+            node.power.fate.store([0, 1, at + 2][at % 3], Relaxed);
+            node.power.fuse.store(node.power.events.load(Relaxed) + at, Relaxed);
+        })
+    });
+    println!("{n} writes and flushes");
+    assert!(n > 50);
+}
+
+#[test]
+fn power_lost_after_any_answer() {
+    let n = every(1, |at| one(&format!("datagram {at}"), 200, &|node| node.off_after.store(node.heard.load(Relaxed) + at, Relaxed)));
+    println!("{n} datagrams");
+    assert!(n > 50);
+}
+
+/// One program at work when the node goes away for a moment, with no word from it: its session is gone. The
+/// program notices, opens another and goes on; an upload under way is begun again by the next run.
+#[test]
+fn a_program_at_work_finds_its_way_back_to_a_node_that_restarted() {
+    std::thread::scope(|t| {
+        for at in [6, 40, 200] {
+            t.spawn(move || {
+                let (node, state, folder) = (Served::start(), Dir::new("pow-long"), Dir::new("pow-long-folder"));
+                init(&state.0, &mut entropy()).unwrap();
+                folder.write("a", b"a");
+                folder.write("d", &big());
+                let began = std::time::Instant::now();
+                node.run_for(90_000, |s| {
+                    node.off_after.store(node.heard.load(Relaxed) + at, Relaxed);
+                    let first = push(s, &cfg(&state.0), &folder.0, &mut entropy());
+                    assert_eq!(node.power.starts.load(Relaxed), 1);
+                    // The same program, the same connection object: no new start of it is needed.
+                    println!("datagram {at}: back after {} s, the push under way: {first:?}", began.elapsed().as_secs());
+                    if first.as_ref().map_or(true, |p| !p.skipped.is_empty()) {
+                        let p = push(s, &cfg(&state.0), &folder.0, &mut entropy()).unwrap_or_else(|e| panic!("{at}: {first:?}, then {e}"));
+                        assert!(p.skipped.is_empty() && !p.stored.is_empty(), "{at}: {p:?}");
+                    }
+                    let to = Dir::new("pow-long-to");
+                    pull(s, &cfg(&state.0), &to.0).unwrap();
+                    assert!(to.read("a") == b"a" && to.read("d") == big());
+                });
+            });
+        }
+    });
+}
+
+/// A command given up at the program's own time limit does not stand in the way of the next one.
+#[test]
+fn a_command_given_up_does_not_stop_the_next() {
+    let (node, state) = (Served::start(), Dir::new("pow-limit"));
+    init(&state.0, &mut entropy()).unwrap();
+    node.run_for(400, |s| {
+        check(s, &cfg(&state.0), false).unwrap();
+        node.deaf_from.store(0, Relaxed);
+        let e = check(s, &cfg(&state.0), false).unwrap_err();
+        assert!(e.contains("no answer to a command"), "{e}");
+        node.deaf_from.store(usize::MAX, Relaxed);
+        check(s, &cfg(&state.0), false).unwrap();
+    });
+}
