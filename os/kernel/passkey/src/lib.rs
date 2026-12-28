@@ -6,11 +6,15 @@
 //! everything else: ES256 keys only, no attestation or self attestation only.
 //!
 //! What the CALLER must do, because this crate cannot:
-//! * make a fresh random challenge for each attempt, and accept it once and for a short time. Without that a recorded
-//!   sign-in could be played again;
+//! * make a fresh random challenge for each attempt, let it live for a short time, and use it up at the first answer,
+//!   also when that answer is refused. Otherwise a recorded sign-in could be played again, or one challenge would
+//!   allow many tries;
 //! * look the credential up inside the tenant the person signs in to, never across tenants;
 //! * refuse a registration whose credential id is already stored;
-//! * store the new counter after each sign-in;
+//! * compare and store the counter in one step per credential, so that two sign-ins at the same moment cannot both pass
+//!   against the old one;
+//! * report [`Refused::Counter`] and [`Refused::CredentialChanged`] as events of their own: they can mean a copied key,
+//!   which a plain wrong signature does not;
 //! * tell the browser only "refused". The reason is for the log.
 //!
 //! `device_bound` asks for a key that cannot be copied (a hardware key). It rests on what the key says about itself:
