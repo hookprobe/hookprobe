@@ -662,6 +662,15 @@ pub fn arp_binding_conflict(f: &[u8], now: u64) -> Option<u32> {
     if sip == 0 || !(op == 2 || (op == 1 && sip == tip)) {
         return None;
     }
+    // Neuro doc 119 (operator go 2026-12-27): the device's own address. Its own ARP frames never pass this path, so no
+    // binding for it was ever learnt here and a station that claimed the router's address was the first to bind it:
+    // silent. A reply or announcement that names one of the device's own addresses as its sender is a claim by
+    // somebody else, solicited or not, and it never becomes a binding. Not on the WAN side: there the gateway check
+    // (audit A2) watches, and an upstream bridge may send the device's own announcement back to it. A claim that names
+    // the device's true hardware address (its own broadcast echoed by a switch or the radio) misleads nobody: quiet.
+    if crate::ratelimit::is_local_ip(sip) && crate::packet::ingress_side() != Some(false) {
+        return if crate::ratelimit::is_local_mac(&f[22..28]) { None } else { Some(sip) };
+    }
     let mac = crate::ratelimit::mac_hash(&f[22..28]);
     let solicited = op == 2 && {
         let j = crate::ratelimit::slot(sip as u64 | (2 << 40), ARP_REQ_N);
@@ -1557,6 +1566,26 @@ pub fn exfil_verdict(src: u32, dst: u32, bytes: u64) -> Option<Verdict> {
     Some(behavioral_verdict(RULE_EXFIL, src, crate::corroboration::AXIS_EXFIL))
 }
 
+/// Rule 151 (`dnswatch::reply`): a public name answered with an inside address, `addr` (0 for an IPv6 one) carried as
+/// the event's destination. Behavioural: observe-only, one event per client in the cooldown.
+pub fn dns_private_verdict(client: u32, addr: u32) {
+    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(client));
+    if refire_ok(crate::dnswatch::RULE_DNS_PRIVATE, client, crate::behavioral::now_secs()) {
+        crate::events::set_ctx(addr, 0);
+        fire(crate::dnswatch::RULE_DNS_PRIVATE, SEV_LOW, v, client);
+        crate::events::set_ctx(0, 0);
+    }
+}
+
+/// Rule 118 for IPv6: the bytes a LAN device sends to a global IPv6 address, under the device's behavioural identity
+/// (`srckey::v6_attrib`). Observe-only, like the IPv4 feed.
+pub fn exfil_verdict6(src_id: u32, dst: &[u8; 16], bytes: u64) -> Option<Verdict> {
+    if dst[0] & 0xe0 != 0x20 || !crate::behavioral::exfil_observe6(src_id, crate::srckey::v6_peer(dst), bytes) {
+        return None;
+    }
+    Some(behavioral_verdict(RULE_EXFIL, src_id, crate::corroboration::AXIS_EXFIL))
+}
+
 /// M2.4 / DNS ANALYTICS — tunneling / DGA / high-entropy QNAME. Self-parses the frame
 /// (UDP:53) and the QNAME. `None` = not DNS or a normal name; a hostile-shaped name →
 /// `Some(Observe)` (detected, PASS). `src` is attributed from the frame for the SOAR alert.
@@ -1847,10 +1876,14 @@ pub fn lateral6_selftest() -> bool {
     // a web port is not a lateral-movement port; unknown leases are skipped
     let web = !lateral_observe6(&syn6(443, 0x71), u32::from_be_bytes([10, 99, 0, 52]), u32::from_be_bytes([10, 99, 0, 71]))
         && !lateral_observe6(&syn6(445, 0x72), 0, u32::from_be_bytes([10, 99, 0, 72]));
-    let pass = fired && quiet && web;
+    // Neuro doc 119: Telnet (23, 2323) and the Android debug port (5555) count like the other remote-access ports;
+    // a sweep of 8 inside devices on each raises the finding, the same sweep on 8080 does not.
+    let sweep4 = |port: u16, n: u8| (0..8u8).fold(false, |f, d| f | crate::behavioral::lateral_observe(u32::from_be_bytes([10, 99, 3, n]), u32::from_be_bytes([10, 99, 3, 100 + d]), port));
+    let bot_ports = sweep4(23, 1) && sweep4(2323, 2) && sweep4(5555, 3) && !sweep4(8080, 4);
+    let pass = fired && quiet && web && bot_ports;
     arch_aarch64::_print(format_args!(
-        " [P-lateral6] {} — IPv6 lateral movement between LAN devices (station relay, G36): an SMB sweep over IPv6 to 8 devices raises the lateral finding under the sender's IPv4 lease={} ; repeated SMB to one file server stays quiet={} ; a web port / an unknown lease never counts={} (observe-only)\n",
-        if pass { "PASS" } else { "FAIL" }, fired, quiet, web));
+        " [P-lateral6] {} — IPv6 lateral movement between LAN devices (station relay, G36): an SMB sweep over IPv6 to 8 devices raises the lateral finding under the sender's IPv4 lease={} ; repeated SMB to one file server stays quiet={} ; a web port / an unknown lease never counts={} ; IPv4 sweeps on 23, 2323 and 5555 raise it and one on 8080 does not={} (observe-only)\n",
+        if pass { "PASS" } else { "FAIL" }, fired, quiet, web, bot_ports));
     pass
 }
 

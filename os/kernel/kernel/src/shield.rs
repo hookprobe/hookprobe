@@ -1562,6 +1562,7 @@ pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
 /// the question) = its answer chain CNAMEs into a blocked name and the queried name is not allowed by a rule or the
 /// floor: the caller rewrites the reply to NXDOMAIN (already logged `blocked-cname` here).
 fn reply_blocked(dns: &[u8], client: u32, now: u64) -> Option<usize> {
+    crate::dnswatch::reply(dns, client); // rule 151: a public name answered with an inside address (event only)
     let h = dns.get(..12)?;
     // a paused client gets its answers untouched (no CNAME-cloak rewrite either)
     if crate::actions::shield_paused(client) {
