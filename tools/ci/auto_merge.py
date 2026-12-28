@@ -21,7 +21,7 @@ QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$o
  pullRequests(states:OPEN,first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){
   pageInfo{hasNextPage endCursor}
   nodes{number isDraft baseRefName headRefName isCrossRepository autoMergeRequest{enabledAt}
-   timelineItems(itemTypes:[AUTO_MERGE_DISABLED_EVENT],last:1){totalCount}}}}}"""
+   timelineItems(itemTypes:[AUTO_MERGE_DISABLED_EVENT,READY_FOR_REVIEW_EVENT],last:1){nodes{__typename}}}}}}"""
 
 
 def gh(*args) -> str:
@@ -43,7 +43,9 @@ def why_not(pr: dict, default_branch: str) -> str:
         return "a canary is never merged"
     if pr["autoMergeRequest"]:
         return "already on"
-    if pr["timelineItems"]["totalCount"]:
+    # The newest of the two events decides: a draft marked ready again is a new decision (GitHub turns auto-merge off
+    # when a pull request becomes a draft).
+    if [n["__typename"] for n in pr["timelineItems"]["nodes"]] == ["AutoMergeDisabledEvent"]:
         return "somebody turned auto-merge off"
     return ""
 

@@ -15,7 +15,7 @@ import auto_merge as am  # noqa: E402
 
 def pr(n, **kw):
     return {"number": n, "isDraft": False, "baseRefName": "main", "headRefName": "feat/x", "isCrossRepository": False,
-            "autoMergeRequest": None, "timelineItems": {"totalCount": 0}, **kw}
+            "autoMergeRequest": None, "timelineItems": {"nodes": []}, **kw}
 
 
 class Default(unittest.TestCase):
@@ -24,8 +24,11 @@ class Default(unittest.TestCase):
         self.assertEqual(am.why_not(pr(1, headRefName="autofix/issue-3"), "main"), "")       # ready = a person decided
         for kw, word in (({"isDraft": True}, "draft"), ({"baseRefName": "feat/y"}, "base"), ({"isCrossRepository": True}, "fork"),
                          ({"headRefName": "canary/1"}, "canary"), ({"autoMergeRequest": {"enabledAt": "x"}}, "already"),
-                         ({"timelineItems": {"totalCount": 1}}, "turned auto-merge off")):
+                         ({"timelineItems": {"nodes": [{"__typename": "AutoMergeDisabledEvent"}]}}, "turned auto-merge off")):
             self.assertIn(word, am.why_not(pr(1, **kw), "main"))
+
+    def test_marked_ready_again_after_it_was_turned_off(self):
+        self.assertEqual(am.why_not(pr(1, timelineItems={"nodes": [{"__typename": "ReadyForReviewEvent"}]}), "main"), "")
 
     def sweep(self, pages, *args, refuse=()):
         calls, pages = [], list(pages)
