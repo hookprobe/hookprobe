@@ -886,14 +886,22 @@ def watch(run_id, repo, kind, out, interval=20, gh=gh_run, sleep=time.sleep, wor
 
 
 # ---------------------------------------------------------------- the page
-CSS = """
+# BEGIN GENERATED:colours (from tokens.json by tools/brand/build.py; gate g0 refuses a stale copy)
+COLOURS = """
+:root {
+--bg: #F3F3F3; --panel: #FFFFFF; --line: #CAD2D8; --fg: #1B2B36; --mute: #5B6267; --ok: #04624E; --failed: #D33F49;
+--blocked: #787F85; --started: #1B2B36; --skipped: #5B6267; --unknown: #5B6267; --nr: #787F85; --hi: #DDE5EB;
+--focus: #1B2B36; --attention: #EEB868; --on-attention: #1B2B36 }
+@media (prefers-color-scheme: dark) { :root {
+--bg: #202020; --panel: #2C2C2C; --line: #444A4F; --fg: #F3F3F3; --mute: #9EA6AB; --ok: #7EBC89; --failed: #D33F49;
+--blocked: #EEB868; --started: #F3F3F3; --skipped: #CAD2D8; --unknown: #CAD2D8; --nr: #787F85; --hi: #2C2C2C;
+--focus: #EEB868; --attention: #EEB868; --on-attention: #1B2B36 } }
+"""
+# END GENERATED:colours
+CSS = COLOURS + """
 .gap{border:1px dashed var(--nr);color:var(--mute);padding:0 4px;border-radius:3px}.gap::before{content:"\\2205  "}
 .mute{color:var(--mute)}
-:root{--bg:#fff;--fg:#1b1f24;--mute:#59636e;--line:#d0d7de;--panel:#f6f8fa;--ok:#1a7f37;--failed:#cf222e;
---blocked:#9a6700;--started:#0969da;--skipped:#6e7781;--unknown:#8250df;--nr:#8c959f;--hi:#fff8c5;--focus:#0969da}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mute:#9198a1;--line:#30363d;--panel:#161b22;
---ok:#3fb950;--failed:#f85149;--blocked:#d29922;--started:#58a6ff;--skipped:#8b949e;--unknown:#bc8cff;--nr:#6e7681;
---hi:#3b2e00;--focus:#58a6ff}}
+:root{color-scheme:light dark}a{color:inherit}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 main{padding:16px 20px;max-width:1400px;margin:auto}h1{font-size:20px;margin:0 0 8px}h2{font-size:16px;margin:18px 0 6px}
 code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}pre{white-space:pre-wrap;margin:0}
@@ -915,6 +923,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offs
 text-align:center;font-size:11px;font-weight:700;border:2px solid currentColor;background:var(--bg)}
 .mark.hl,.row.hl{background:var(--hi)}.mark.sel{box-shadow:0 0 0 3px var(--focus)}.mark[hidden],.row[hidden]{display:none}
 .s-ok{color:var(--ok)}.s-failed{color:var(--failed)}.s-blocked{color:var(--blocked)}.s-started{color:var(--started)}
+.mark.s-blocked{background:var(--attention);color:var(--on-attention);border-color:var(--blocked)}
 .s-skipped{color:var(--skipped)}.s-unknown{color:var(--unknown)}.s-not_recorded{color:var(--nr);border-style:dashed}
 .cursor{position:absolute;top:0;bottom:0;width:2px;background:var(--focus);pointer-events:none;transition:left .3s}
 .axis{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;padding:2px 14px 2px 124px}

@@ -255,7 +255,7 @@ class Repository(unittest.TestCase):
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(self.root, "assets"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, *build.DEVICE_PAGES):
+        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, *build.DEVICE_PAGES, build.VIEWER):
             os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
@@ -352,6 +352,23 @@ class Repository(unittest.TestCase):
                 fh.write('<svg xmlns="http://www.w3.org/2000/svg"/>')
             self.assertEqual(rules_hit(lint.check(self.root)), {rule}, rel)
             os.remove(os.path.join(self.root, rel))
+
+    def test_the_factory_viewer_has_no_colour_of_its_own(self):
+        path = os.path.join(self.root, build.VIEWER)
+        with open(path, encoding="utf-8") as fh:
+            code = fh.read()
+        block = build.VIEWER_BLOCK.search(code)
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\s*[;}\"']|rgba?\(|hsla?\(", code.replace(block[2], "")))
+        self.assertEqual(set(re.findall(r"var\(--([a-z-]+)\)", code)), set(build.VIEWER_COLOURS))
+        t = build.tk.Tokens(build.tk.load(self.root))
+        for theme in build.tk.THEMES:       # what tells one state from another must be seen on the page and on a panel
+            for name in ("ok", "failed", "blocked", "started", "skipped", "unknown", "nr", "focus"):
+                for ground in ("surface.canvas", "surface.raised"):
+                    seen = colorlab.contrast(t.opaque(theme, build.VIEWER_COLOURS[name]), t.opaque(theme, ground))
+                    self.assertGreaterEqual(round(seen, 1), 3, (theme, name, ground))
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(code.replace("--ok: ", "--ok: #00ff00; --old: ", 1))
+        self.assertEqual(rules_hit(lint.check(self.root)), {"G1"})
 
     def test_a_page_the_kernel_serves_is_one_file_with_the_approved_logo(self):
         with open(os.path.join(self.root, "brand/logo/hookprobe-logo-white.svg"), encoding="utf-8") as fh:
