@@ -5130,10 +5130,11 @@ fn cm5_p10_probe() {
                                 let mut hp = MetalHeal { ssid: ap_ssid, cs: heal_cs, gtk: &gtk, ap: &mut ap, head, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
                                 let a = heal.step(&smp, &mut hp);
                                 superv::wifi_heal(a as u8, heal.class == wifiheal::Class::Healthy, smp.now_ms); #[cfg(feature = "svcdeps")] crate::svcprobe::note_wifi(heal.class == wifiheal::Class::Healthy); // H1 (+ ADR 0089 D3 wifi.link, bench)
-                                superv::probe_tick(smp.now_ms); // H4a: one functional probe per period
-                                superv::persist_tick(); // the journal snapshot for the next boot (only when it changed)
                                 a
                             };
+                            // for every server, so also while Wi-Fi is off: a degraded unit needs both the most
+                            superv::probe_tick(now() / (freq / 1000).max(1)); // H4a: one functional probe per period
+                            superv::persist_tick(); // the journal snapshot for the next boot (only when it changed)
                             match heal_act {
                                 wifiheal::Action::BssBounce | wifiheal::Action::FirmwareReload => {
                                     if heal_cs != chosen_cs {
