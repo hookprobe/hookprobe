@@ -44,6 +44,9 @@ RECORDS = ("docs/adr/", "docs/factory/", "docs/research/", "docs/design/metal-ev
 NOT_OURS = {".git", "worktrees", "legacy", "node_modules", "target", "dist", "out", "vendor", "third_party"}
 NOTICES = ("LICENSE", "NOTICE", "THIRD_PARTY")
 PICTURES = ("assets/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
+# Pictures and pages that others see and that carry their colours in the file; and how a colour is written in them.
+SHOWN = ("assets/*.svg", "docs/assets/*.svg", "os/kernel/heqk-validation.html")
+WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)", re.I)
 SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
 SVG_PROLOG = re.compile(r"<!DOCTYPE|<!ENTITY|<\?(?!xml\s)|<\?xml\s[^>]*encoding\s*=\s*[\"'](?!utf-8[\"'])|\0", re.I)
@@ -534,6 +537,25 @@ def lowerable(root, counts) -> list:
             for rule, files in sorted(base.items()) for f, allowed in sorted(files.items()) if counts.get(rule, {}).get(f, 0) < allowed]
 
 
+def check_shown_colours(root, t) -> list:
+    """What we draw outside the product: a picture holds colours of the palette only, a script has none but its generated block."""
+    ours = {t.hex(p).lower() for p in t.index if p.startswith(("color.palette.", "color.signal."))}
+    out = []
+    for g in SHOWN:
+        for path in sorted(glob.glob(os.path.join(root, g))):
+            rel = os.path.relpath(path, root)
+            text = read(root, rel)
+            for m in WRITTEN.finditer(text):
+                rgb = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(0), re.I)
+                if ("#%02x%02x%02x" % tuple(map(int, rgb.groups())) if rgb else m.group(0).lower()) not in ours:
+                    out.append(f"D1 {rel}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(0)} is not a colour of the palette")
+    for rel in build.SCRIPTS:
+        text = blank(read(root, rel), build.COLOUR_BLOCK)
+        out += [f"D1 {rel}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(0)} is written by hand. Name its role in SCRIPTS, tools/brand/build.py"
+                for m in WRITTEN.finditer(text)]
+    return out
+
+
 def check_theme_colour(root, t) -> list:
     """The colour Mission Control gives the browser's own bars must be its canvas."""
     want = t.hex("color.dark.surface.canvas").lower()
@@ -578,7 +600,7 @@ def check(root) -> list:
     errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
     for rel in documents(root):
         errs += check_text(read(root, rel), rules, rel)
-    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_names(root) + check_text_colour(root, t)
+    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_shown_colours(root, t) + check_names(root) + check_text_colour(root, t)
 
 
 def main(argv=None) -> int:

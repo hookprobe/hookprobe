@@ -17,7 +17,7 @@ Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark 
                             brand/dist/themes.svg         both themes as a picture
                             brand/logo/*.svg              the logo files, framed to the artwork in assets/hookprobe-logo.svg
                             os/kernel/kernel/src/{login,unclaimed}.html  the pages the kernel serves, from brand/templates/
-                            the colours in tools/factory/view.py  the pages that show a factory run
+                            the COLOURS block of every script in SCRIPTS below, which draws a page or a picture
                             brand/assets.json             every approved asset with its use, limits and SHA-256
                             brand/dist/figcraft-*.json    scripts for the design tool: the variables alone, and the whole library
                             the YAML front matter of DESIGN.md
@@ -861,26 +861,39 @@ DEVICE_PAGES = {"os/kernel/kernel/src/login.html": "brand/templates/sign-in.html
                 "os/kernel/kernel/src/unclaimed.html": "brand/templates/not-claimed.html"}
 
 
-# The page that shows a factory run carries its colours, because it must stand alone. Its name for each, and our role.
-VIEWER = "tools/factory/view.py"
-VIEWER_COLOURS = collections.OrderedDict((
-    ("bg", "surface.canvas"), ("panel", "surface.raised"), ("line", "border.default"), ("fg", "text.primary"), ("mute", "text.muted"),
-    ("ok", "status.ok-fg"), ("failed", "status.critical"), ("blocked", "status.attention-border"), ("started", "status.info-fg"),
-    ("skipped", "status.inactive-fg"), ("unknown", "status.inactive-fg"), ("nr", "border.control"), ("hi", "status.info-subtle"),
-    ("focus", "border.focus"), ("attention", "status.attention"), ("on-attention", "status.on-attention")))
-VIEWER_BLOCK = re.compile(r"(# BEGIN GENERATED:colours[^\n]*\n)(.*?)(# END GENERATED:colours\n)", re.S)
+# A script that draws a page or a picture carries its colours, because what it draws must stand alone. Its name for each, and our role.
+GROUND = {"bg": "surface.canvas", "panel": "surface.raised", "line": "border.default"}
+SCRIPTS = {
+    "tools/factory/view.py": {
+        **GROUND, "fg": "text.primary", "mute": "text.muted", "ok": "status.ok-fg", "failed": "status.critical",
+        "blocked": "status.attention-border", "started": "status.info-fg", "skipped": "status.inactive-fg",
+        "unknown": "status.inactive-fg", "nr": "border.control", "hi": "status.info-subtle", "focus": "border.focus",
+        "attention": "status.attention", "on-attention": "status.on-attention"},
+    "os/kernel/tools/gen-validation.py": {
+        **GROUND, "panel-2": "surface.sunken", "line-strong": "border.control", "ink": "text.primary", "ink-dim": "text.secondary",
+        "ink-faint": "text.muted", "metal": "status.ok-fg", "qemu": "status.info-fg", "block": "status.attention-border",
+        "pill": "status.info-subtle", "block-pill": "status.attention", "on-block": "status.on-attention"},
+    "tools/release-gate/score.py": {
+        "txt": "text.primary", "sub": "text.muted", "done": "status.ok-fg", "track": "border.default", "tick": "surface.raised"},
+    "tools/pi4-wsensor/wsensor-dashboard.py": {
+        **GROUND, "fg": "text.primary", "mute": "text.muted", "ok": "status.ok-fg", "off": "status.attention-fg",
+        "off-line": "status.attention-border", "bad-line": "status.critical-border"},
+}
+COLOUR_BLOCK = re.compile(r"(# BEGIN GENERATED:colours[^\n]*\n)(.*?)(# END GENERATED:colours\n)", re.S)
 
 
-def gen_viewer(root: str, t: tk.Tokens) -> str:
-    """The viewer with its colours written in: light first, dark for a reader whose system is dark."""
-    with open(os.path.join(root, VIEWER), encoding="utf-8") as fh:
+def gen_script(root: str, rel: str, t: tk.Tokens) -> str:
+    """The script with its colours written in, for both themes."""
+    with open(os.path.join(root, rel), encoding="utf-8") as fh:
         code = fh.read()
-    light, dark = (textwrap.fill("; ".join(f"--{name}: {t.opaque(theme, role)}" for name, role in VIEWER_COLOURS.items()), 116)
-                   for theme in ("light", "dark"))
-    block = f'COLOURS = """\n:root {{\n{light} }}\n@media (prefers-color-scheme: dark) {{ :root {{\n{dark} }} }}\n"""\n'
-    new, found = VIEWER_BLOCK.subn(lambda m: m.group(1) + block + m.group(3), code)
+    block = "COLOURS = {\n"
+    for theme in ("light", "dark"):
+        pairs = textwrap.wrap(", ".join(f'"{name}":\u00a0"{t.opaque(theme, role)}"' for name, role in SCRIPTS[rel].items()), 108,
+                              break_on_hyphens=False)
+        block += f'    "{theme}": {{\n        ' + "\n        ".join(pairs).replace("\u00a0", " ") + "},\n"
+    new, found = COLOUR_BLOCK.subn(lambda m: m.group(1) + block + "}\n" + m.group(3), code)
     if found != 1:
-        raise SystemExit(f"{VIEWER}: found {found} blocks of generated colours, not one")
+        raise SystemExit(f"{rel}: found {found} blocks of generated colours, not one")
     return new
 
 
@@ -1058,7 +1071,8 @@ def outputs(root: str) -> dict:
     out["brand/assets.json"] = gen_assets(t, logos)
     for rel, template in DEVICE_PAGES.items():
         out[rel] = gen_device_page(root, template, out["brand/dist/tokens.css"], logos)
-    out[VIEWER] = gen_viewer(root, t)
+    for rel in SCRIPTS:
+        out[rel] = gen_script(root, rel, t)
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)
     out["brand/dist/figcraft-library.json"] = gen_figcraft_library(t)
     with open(os.path.join(root, "tokens.json"), "rb") as fh:

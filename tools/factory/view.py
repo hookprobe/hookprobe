@@ -110,9 +110,8 @@ def model(lines, source: str, title=None, running=None, notes=None, watching=Fal
     now = time.time() * 1000.0
     t_end = max([t for t in times if t is not None] + ([now] if running else []), default=t0)
     order = list(LANES.get(kind, ()))
-    seen = [ev.get("producer") for ev in dicts] + [r["job"] for r in running]
-    lanes = [lane for lane in order if lane in seen] + \
-        sorted({str(p) for p in seen if p not in order}, key=lambda p: seen.index(p))
+    seen = [str(p) for p in [ev.get("producer") for ev in dicts] + [r["job"] for r in running]]
+    lanes = [lane for lane in order if lane in seen] + [p for p in dict.fromkeys(seen) if p not in order]
     spans = {}
     for ev, t in zip(dicts, times):
         name, prod = _get(ev, "op", "name"), str(ev.get("producer"))
@@ -887,19 +886,22 @@ def watch(run_id, repo, kind, out, interval=20, gh=gh_run, sleep=time.sleep, wor
 
 # ---------------------------------------------------------------- the page
 # BEGIN GENERATED:colours (from tokens.json by tools/brand/build.py; gate g0 refuses a stale copy)
-COLOURS = """
-:root {
---bg: #F3F3F3; --panel: #FFFFFF; --line: #CAD2D8; --fg: #1B2B36; --mute: #5B6267; --ok: #04624E; --failed: #D33F49;
---blocked: #787F85; --started: #1B2B36; --skipped: #5B6267; --unknown: #5B6267; --nr: #787F85; --hi: #DDE5EB;
---focus: #1B2B36; --attention: #EEB868; --on-attention: #1B2B36 }
-@media (prefers-color-scheme: dark) { :root {
---bg: #202020; --panel: #2C2C2C; --line: #444A4F; --fg: #F3F3F3; --mute: #9EA6AB; --ok: #7EBC89; --failed: #D33F49;
---blocked: #EEB868; --started: #F3F3F3; --skipped: #CAD2D8; --unknown: #CAD2D8; --nr: #787F85; --hi: #2C2C2C;
---focus: #EEB868; --attention: #EEB868; --on-attention: #1B2B36 } }
-"""
+COLOURS = {
+    "light": {
+        "bg": "#F3F3F3", "panel": "#FFFFFF", "line": "#CAD2D8", "fg": "#1B2B36", "mute": "#5B6267", "ok": "#04624E",
+        "failed": "#D33F49", "blocked": "#787F85", "started": "#1B2B36", "skipped": "#5B6267", "unknown": "#5B6267",
+        "nr": "#787F85", "hi": "#DDE5EB", "focus": "#1B2B36", "attention": "#EEB868", "on-attention": "#1B2B36"},
+    "dark": {
+        "bg": "#202020", "panel": "#2C2C2C", "line": "#444A4F", "fg": "#F3F3F3", "mute": "#9EA6AB", "ok": "#7EBC89",
+        "failed": "#D33F49", "blocked": "#EEB868", "started": "#F3F3F3", "skipped": "#CAD2D8", "unknown": "#CAD2D8",
+        "nr": "#787F85", "hi": "#2C2C2C", "focus": "#EEB868", "attention": "#EEB868", "on-attention": "#1B2B36"},
+}
 # END GENERATED:colours
-CSS = COLOURS + """
-.gap{border:1px dashed var(--nr);color:var(--mute);padding:0 4px;border-radius:3px}.gap::before{content:"\\2205  "}
+LIGHT, DARK = ("; ".join(f"--{k}: {v}" for k, v in COLOURS[theme].items()) for theme in ("light", "dark"))
+CSS = f"""
+:root{{{LIGHT}}}
+@media (prefers-color-scheme:dark){{:root{{{DARK}}}}}
+""" + """.gap{border:1px dashed var(--nr);color:var(--mute);padding:0 4px;border-radius:3px}.gap::before{content:"\\2205  "}
 .mute{color:var(--mute)}
 :root{color-scheme:light dark}a{color:inherit}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
