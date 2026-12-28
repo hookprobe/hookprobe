@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A mutator for tests: damaged copies of valid messages, the same ones on every run.
 //!
-//! It is not a coverage-guided fuzzer and does not replace one. It starts from messages the code accepts and
+//! It is not a coverage-guided fuzzer and does not replace one (that one is `os/conductor/fuzz`). It starts from messages the code accepts and
 //! changes them the way a hostile sender would (a bit, a length field, a cut, a part of another message), so
 //! most of what it makes gets past the first check of a parser, which random bytes do not. Each test crate
 //! includes this file with `#[path]`; nothing ships from it.
 //!
 //! The number of rounds is `HEQK_MUTATE_ROUNDS` (default [`ROUNDS`]); a larger number is for a long local run.
+//! The coverage-guided fuzzer is `os/conductor/fuzz`; `HEQK_MUTATE_SEEDS` writes these corpora out as its seeds.
 #![allow(dead_code)]
 
 /// Rounds for each target when the environment does not say.
@@ -154,9 +155,32 @@ pub fn mutant(rng: &mut Rng, corpus: &[Vec<u8>]) -> Vec<u8> {
     d
 }
 
+/// With `HEQK_MUTATE_SEEDS` set to a folder, write `corpus` there as seed files for the coverage-guided targets
+/// in `os/conductor/fuzz`, so both start from the same messages: one file for each message under
+/// `<folder>/<seed, hex>/`, and all of them as one sequence (each with its length before it, two bytes,
+/// big-endian) under `<folder>/<seed, hex>-seq/`, for the targets that take several messages in a run.
+fn seeds(seed: u64, corpus: &[Vec<u8>]) {
+    let Some(folder) = std::env::var_os("HEQK_MUTATE_SEEDS") else { return };
+    let one = std::path::Path::new(&folder).join(format!("{seed:08x}"));
+    let all = std::path::Path::new(&folder).join(format!("{seed:08x}-seq"));
+    let mut sequence = vec![];
+    for dir in [&one, &all] {
+        std::fs::create_dir_all(dir).expect("the seed folder can be made");
+    }
+    for (i, m) in corpus.iter().enumerate() {
+        std::fs::write(one.join(format!("{i:03}")), m).expect("a seed can be written");
+        if let Ok(len) = u16::try_from(m.len()) {
+            sequence.extend_from_slice(&len.to_be_bytes());
+            sequence.extend_from_slice(m);
+        }
+    }
+    std::fs::write(all.join("all"), sequence).expect("a seed can be written");
+}
+
 /// Run `target` on [`rounds`] mutants of `corpus`. `target` returns whether it accepted the message; the
 /// counts come back as (accepted, refused), so a test can say that both happened.
 pub fn run(seed: u64, corpus: &[Vec<u8>], mut target: impl FnMut(&[u8]) -> bool) -> (usize, usize) {
+    seeds(seed, corpus);
     let mut rng = Rng::new(seed);
     let (mut accepted, mut refused) = (0, 0);
     for _ in 0..rounds() {

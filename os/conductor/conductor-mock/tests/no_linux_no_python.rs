@@ -16,6 +16,10 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         if name == "target" || name == ".git" {
             continue;
         }
+        // What the fuzzer writes beside its targets (`fuzz/.gitignore`): inputs, not sources, and never tracked.
+        if dir.ends_with("fuzz") && ["corpus", "artifacts", "coverage"].contains(&name.as_str()) {
+            continue;
+        }
         if p.is_dir() {
             walk(&p, out);
         } else {
