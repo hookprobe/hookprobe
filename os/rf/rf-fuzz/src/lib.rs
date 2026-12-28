@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 19] = [
+pub const TARGETS: [(&str, Check); 20] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -77,6 +77,7 @@ pub const TARGETS: [(&str, Check); 19] = [
     ("track_pair", track_pair),
     ("clock_life", clock_life),
     ("airtime", airtime),
+    ("airtime_meter", airtime_meter),
 ];
 
 const SENSOR: u32 = 7;
@@ -4415,4 +4416,274 @@ pub fn airtime_under(data: &[u8]) -> AirtimeRun {
 pub fn airtime(data: &[u8]) {
     let first = airtime_under(data);
     assert_eq!(first, airtime_under(data), "the same life came out differently");
+}
+
+// ---- the share of a window something was on air in a slice, counted from spectra ------
+
+/// The spectra a meter is made for, by two bits of the set-up: the centre of bin 0 in
+/// hertz, the spacing, and how many bins. In the first, bins end on the slices' edges
+/// and every slice is watched whole (four, two and two bins). In the second they are
+/// half a bin off (three, one and one). In the third one bin fits the widest slice and
+/// none the two others. In the fourth the edges lie on half hertz.
+pub const METER_GEOMETRY: [(u64, u32, usize); 4] = [(868_012_500, 25_000, 80), (868_000_000, 25_000, 80), (868_050_000, 60_000, 30), (868_000_000, 33_333, 60)];
+/// How far above the floor is on air, tenths of a decibel, by two bits of the set-up.
+/// The last is reached only by a level near the highest there is, and by none when the
+/// floor is above zero.
+pub const METER_THRESHOLD_DB10: [i16; 4] = [60, 150, 0, i16::MAX];
+/// The frames of a window, by two bits of the set-up.
+pub const METER_WINDOW_FRAMES: [u32; 4] = [1, 3, 8, 40];
+/// The floor a window's report states, tenths of a decibel.
+pub const METER_FLOOR_DB10: [i16; 4] = [-900, -895, -600, i16::MAX];
+/// The level of what is on air in a frame, against the limit: at it, a tenth of a
+/// decibel under it, 30 dB over it, and as high as a level goes.
+pub const METER_LEVEL_DB10: [i32; 4] = [0, -1, 300, 70_000];
+/// From one frame to the next, µs.
+pub const METER_FRAME_US: u32 = 10_000;
+/// The windows of one life: with a minute between each they stay inside one hour.
+pub const METER_WINDOWS: usize = 40;
+
+/// What one [`airtime_meter`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterRun {
+    pub windows: u32,
+    /// Slices that hold a whole bin.
+    pub watched: u32,
+    /// Windows that gave a share, and those that gave none: for want of a floor, for
+    /// a floor that moved, for frames that were not the ones the detector counted.
+    pub measured: u32,
+    pub unmeasured: [u32; 3],
+    /// Frames in measured windows in which a bin wholly in the slice was on air, and
+    /// those in which anything in the slice was.
+    pub on_frames: [u32; 3],
+    pub true_frames: [u32; 3],
+    /// What a tally fed with the readings holds for each slice at the end, µs.
+    pub on_air_us: [u64; 3],
+    /// Every share reported, folded together.
+    pub digest: u64,
+}
+
+/// One life of `slice-airtime`'s meter, which counts from the spectra themselves the
+/// share of a window in which anything was on air in a slice, over spectra this check
+/// makes: it knows in which frames something was on air in each slice, and where.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the spectra ([`METER_GEOMETRY`]), 2 and 3 the
+/// threshold ([`METER_THRESHOLD_DB10`]), 4 and 5 the frames of a window
+/// ([`METER_WINDOW_FRAMES`]). Then, up to [`METER_WINDOWS`] times, one byte for a
+/// window and one for each of its frames.
+///
+/// A window's byte: bits 0 and 1 the floor its report states ([`METER_FLOOR_DB10`]);
+/// bit 2, the floor moved; bit 3, the report counts one frame more than there were;
+/// bit 5, the meter is not given the last frame (with bit 3: it is given none, and the
+/// report counts none); bit 4, the meter is also handed two spectra of another length,
+/// loud in every bin; bit 6, a minute passes after the window; bit 7, the unit starts
+/// again after it.
+///
+/// A frame's byte: two bits for each slice (off; on in the lowest bin that lies wholly
+/// in the slice; on in the highest; on in the bin below the lowest, which reaches over
+/// the slice's edge or lies outside it), and bits 6 and 7 the level of whatever is on
+/// ([`METER_LEVEL_DB10`]). Every other bin is 2 dB under the limit.
+///
+/// Panics where a property in [`airtime_meter`] does not hold.
+pub fn meter_under(data: &[u8]) -> MeterRun {
+    use slice_airtime::meter::{Meter, Watched};
+    use slice_airtime::{Config as AirConfig, Slice, Tally};
+    use steady_detector::{Config as SteadyConfig, WindowReport};
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    let level = |db10: i32| db10.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+
+    let setup = data.first().copied().unwrap_or(0);
+    let (first_bin_hz, bin_hz, bins) = METER_GEOMETRY[(setup & 3) as usize];
+    let threshold = METER_THRESHOLD_DB10[((setup >> 2) & 3) as usize];
+    let frames = METER_WINDOW_FRAMES[((setup >> 4) & 3) as usize];
+    let window_us = frames * METER_FRAME_US;
+    let cfg = SteadyConfig { peak_threshold_db10: threshold, ..SteadyConfig::narrow(first_bin_hz, bin_hz, METER_FRAME_US) };
+
+    // Where the bins lie, worked out here from their centres, in half hertz.
+    let edges2 = |bin: usize| {
+        let centre2 = 2 * (first_bin_hz + bin as u64 * bin_hz as u64);
+        (centre2 - bin_hz as u64, centre2 + bin_hz as u64)
+    };
+    // the lowest and the highest bin that lie wholly in a slice
+    let whole = |s: &Slice| {
+        let inside = |bin: &usize| 2 * s.low_hz <= edges2(*bin).0 && edges2(*bin).1 <= 2 * s.high_hz;
+        Some(((0..bins).find(inside)?, (0..bins).rfind(inside)?))
+    };
+    let placed: [Option<(usize, usize)>; 3] = [whole(&AIRTIME_SLICES[0]), whole(&AIRTIME_SLICES[1]), whole(&AIRTIME_SLICES[2])];
+    let watched = placed.iter().flatten().count();
+
+    // what a meter is not made of
+    let far = Slice { low_hz: 1_000_000_000, high_hz: 1_000_100_000, limit_pm: 10 };
+    let no_width = SteadyConfig { bin_hz: 0, first_bin_hz: 868_650_000, ..cfg };
+    assert!(Meter::<3>::new(&no_width, bins, &AIRTIME_SLICES).is_none() && Meter::<2>::new(&cfg, bins, &AIRTIME_SLICES).is_none());
+    assert!(Meter::<3>::new(&cfg, 0, &AIRTIME_SLICES).is_none() && Meter::<3>::new(&cfg, bins, &[]).is_none() && Meter::<3>::new(&cfg, bins, &[far]).is_none());
+    let (backwards, too_wide) = (Slice { low_hz: 868_700_000, high_hz: 868_600_000, limit_pm: 10 }, Slice { low_hz: 868_600_000, high_hz: 868_600_000 + (1 << 32), limit_pm: 10 });
+    assert!(Meter::<3>::new(&cfg, bins, &[AIRTIME_SLICES[0], backwards]).is_none() && Meter::<3>::new(&cfg, bins, &[AIRTIME_SLICES[0], too_wide]).is_none());
+    // a bin that only reaches into a slice is not one in it
+    let (first, _) = placed[0].expect("every set of spectra here has a bin in the widest slice");
+    assert!(Meter::<3>::new(&cfg, first, &AIRTIME_SLICES[..1]).is_none() && Meter::<3>::new(&cfg, first + 1, &AIRTIME_SLICES[..1]).is_some());
+
+    let mut meter = Meter::<3>::new(&cfg, bins, &AIRTIME_SLICES).expect("a slice that holds a whole bin");
+    // The part of each slice it says it watches is the bins that lie wholly in it.
+    let mut says = meter.metered();
+    for (slice, (first, last)) in AIRTIME_SLICES.iter().zip(placed).filter_map(|(slice, bins)| Some((slice, bins?))) {
+        assert_eq!(says.next(), Some(Watched { slice: *slice, low_hz: edges2(first).0 / 2, high_hz: edges2(last).1 / 2 }));
+    }
+    assert_eq!(says.next(), None);
+    drop(says);
+    // the order the slices are given in decides nothing: one that holds no whole bin does
+    // not hide those after it
+    let mut turned = AIRTIME_SLICES;
+    turned.reverse();
+    let turned = Meter::<3>::new(&cfg, bins, &turned).expect("the same slices");
+    assert_eq!(turned.metered().count(), watched);
+    assert!(turned.metered().all(|w| meter.metered().any(|of_the_first| of_the_first == w)));
+
+    let mut tally = Tally::<3>::new(AirConfig { factor: 1 }, &AIRTIME_SLICES).expect("three slices of the plan");
+    let (mut boot, mut now, mut floor) = (1u32, 0u64, None::<i16>);
+    // what this boot's windows came to, by this check's own count
+    let (mut counted_us, mut truly_us) = ([0u64; 3], [0u64; 3]);
+    let (mut readings, mut not_measured, mut restarts, mut restarted) = (0u64, 0u64, 0u64, false);
+    let mut run = MeterRun { windows: 0, watched: watched as u32, measured: 0, unmeasured: [0; 3], on_frames: [0; 3], true_frames: [0; 3], on_air_us: [0; 3], digest: 0xcbf2_9ce4_8422_2325 };
+    let mut spectrum = [0i16; 81];
+
+    for window in data.get(1..).unwrap_or(&[]).chunks_exact(1 + frames as usize).take(METER_WINDOWS) {
+        run.windows += 1;
+        let about = window[0];
+        // on air is at or above the floor of the window before and the threshold
+        let limit = floor.map(|floor| floor as i32 + threshold as i32);
+        let (one_more, one_less) = (about & 0x08 != 0, about & 0x20 != 0);
+        let given = match (one_more, one_less) {
+            (true, true) => 0,
+            (false, true) => frames - 1,
+            _ => frames,
+        };
+        let (mut inside_on, mut truly_on) = ([0u32; 3], [0u32; 3]);
+        for (at, frame) in window[1..].iter().take(given as usize).enumerate() {
+            let quiet = level(limit.unwrap_or(-840) - 20);
+            let loud = level(limit.unwrap_or(-840) + METER_LEVEL_DB10[(frame >> 6) as usize]);
+            spectrum[..bins].fill(quiet);
+            for (slice, (which, placed)) in AIRTIME_SLICES.iter().zip(placed.iter().enumerate()) {
+                let on_air = limit.is_some_and(|limit| loud as i32 >= limit);
+                let position = (frame >> (2 * which)) & 3;
+                let bin = match (position, placed) {
+                    (0, _) => continue,
+                    (1, Some((first, _))) => *first,
+                    (2, Some((_, last))) => *last,
+                    (_, Some((first, _))) => first - 1,
+                    // no whole bin in the slice: the bin its lower edge is in
+                    (_, None) => ((2 * slice.low_hz - edges2(0).0) / (2 * bin_hz as u64)) as usize,
+                };
+                spectrum[bin] = loud;
+                // the bin below the lowest reaches into the slice unless it ends on its edge
+                let in_the_slice = position != 3 || edges2(bin).1 > 2 * slice.low_hz;
+                inside_on[which] += (on_air && position != 3 && placed.is_some()) as u32;
+                truly_on[which] += (on_air && in_the_slice) as u32;
+            }
+            assert!(meter.push_frame(&spectrum[..bins]));
+            if about & 0x10 != 0 && at == 0 {
+                // spectra of another length are not counted, as frames or as on air
+                spectrum.fill(i16::MAX);
+                assert!(!meter.push_frame(&spectrum[..bins - 1]) && !meter.push_frame(&spectrum[..bins + 1]) && !meter.push_frame(&[]));
+            }
+        }
+
+        let report = WindowReport { start_us: now, frames: if one_more && !one_less { frames + 1 } else if one_more { 0 } else { frames }, floor_db10: METER_FLOOR_DB10[(about & 3) as usize], floor_moved: about & 4 != 0, spans: 0, detections: 0, lost: 0 };
+        let why_not = if floor.is_none() {
+            Some(0)
+        } else if report.floor_moved {
+            Some(1)
+        } else if given != report.frames || given == 0 {
+            Some(2)
+        } else {
+            None
+        };
+        match why_not {
+            Some(why) => run.unmeasured[why] += 1,
+            None => run.measured += 1,
+        }
+        let (mut out, mut count) = ([None; 3], 0usize);
+        meter.close(boot, &report, window_us, |reading| {
+            out[count.min(2)] = Some(reading);
+            count += 1;
+        });
+        // One reading for each slice watched, in the slices' order, and none for another.
+        assert_eq!(count, watched, "{out:?}");
+        let mut out = out.iter().flatten();
+        for (which, slice) in AIRTIME_SLICES.iter().enumerate().filter(|(which, _)| placed[*which].is_some()) {
+            let reading = *out.next().expect("as many readings as slices watched");
+            // it is of the slice, edge to edge, and of this window
+            assert_eq!((reading.centre_hz - reading.width_hz as u64 / 2, reading.centre_hz - reading.width_hz as u64 / 2 + reading.width_hz as u64), (slice.low_hz, slice.high_hz), "{reading:?}");
+            assert_eq!((reading.boot, reading.start_us, reading.window_us), (boot, now, window_us), "{reading:?}");
+            // The share is the frames in which a bin wholly in the slice was at or above
+            // the limit, of the frames given, cut to a whole thousandth: or none.
+            let share = why_not.is_none().then(|| (inside_on[which] as u64 * 1_000 / given.max(1) as u64) as u16);
+            assert_eq!(reading.on_air_pm, share, "{reading:?} with {} of {given} frames on air in window {}", inside_on[which], run.windows);
+            readings += 1;
+            match share {
+                None => not_measured += 1,
+                Some(share) => {
+                    // THE promise: never more than was truly on air in the slice
+                    assert!(share as u64 * given as u64 <= truly_on[which] as u64 * 1_000, "{reading:?} and {} frames were on air", truly_on[which]);
+                    run.on_frames[which] += inside_on[which];
+                    run.true_frames[which] += truly_on[which];
+                    counted_us[which] += window_us as u64 * share as u64 / 1_000;
+                    truly_us[which] += truly_on[which] as u64 * METER_FRAME_US as u64;
+                }
+            }
+            fold(&mut run.digest, (which as u64) << 32 | share.map_or(0xFFFF, u64::from));
+            tally.on_reading(&reading, |_| ());
+        }
+        restarts += if restarted { watched as u64 } else { 0 };
+        restarted = false;
+        // A tally takes every one of them as a reading of its slice, and its sum is the
+        // shares' and never more than was truly on air.
+        let stats = tally.stats();
+        assert_eq!((stats.readings, stats.not_measured, stats.restarts), (readings, not_measured, restarts));
+        assert_eq!((stats.outside, stats.refused, stats.out_of_order, stats.too_old), (0, 0, 0, 0), "{stats:?}");
+        for (which, status) in tally.status().enumerate() {
+            assert_eq!(status.on_air_us, counted_us[which], "{status:?}");
+            assert!(status.on_air_us <= truly_us[which], "{status:?} says more than the {} that was on air", truly_us[which]);
+            assert_eq!(status.boot, placed[which].map(|_| boot));
+        }
+
+        floor = Some(report.floor_db10);
+        now += window_us as u64 + if about & 0x40 != 0 { 60_000_000 } else { 0 };
+        if about & 0x80 != 0 {
+            (boot, now, restarted) = (boot + 1, 0, true);
+            (counted_us, truly_us) = ([0; 3], [0; 3]);
+        }
+    }
+    let mut sums = tally.status().map(|status| status.on_air_us);
+    run.on_air_us = [sums.next().unwrap_or(0), sums.next().unwrap_or(0), sums.next().unwrap_or(0)];
+    run
+}
+
+/// The share of a window in which anything was on air in a slice, as `slice-airtime`'s
+/// meter counts it from the spectra themselves. What must hold, for any life
+/// [`meter_under`] can read:
+///
+/// - **The share is never more than was truly on air in the slice**, and it is exactly
+///   the frames in which a bin that lies wholly in the slice was at or above the limit,
+///   of the frames given, cut to a whole thousandth. A bin that reaches over the
+///   slice's edge is not counted, whatever is in it; a level a tenth of a decibel
+///   under the limit is not on air and one at the limit is.
+/// - **The limit is the floor of the window before**, not of the one being counted;
+///   there is no share before a first floor, when the floor moved, or when the meter
+///   was not given exactly the frames the detector counted, or none.
+/// - A spectrum of another length is refused and counts for nothing.
+/// - There is one reading for each slice that holds a whole bin, of the slice edge to
+///   edge and of the window as given, and the part the meter says it watches is those
+///   bins. A meter is not made of a bin of no width, of more slices than it has room
+///   for, of a slice that is no span, or when no slice holds a whole bin.
+/// - **A tally takes every reading as one of its slice**, counts none as outside,
+///   refused or out of order, and its sum is the shares' and never more than was truly
+///   on air.
+/// - The same bytes give the same life.
+pub fn airtime_meter(data: &[u8]) {
+    let first = meter_under(data);
+    assert_eq!(first, meter_under(data), "the same life came out differently");
 }

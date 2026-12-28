@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a nineteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twentieth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -353,6 +353,22 @@ property, and one changes nothing (`os/rf/rf-fuzz/README.md` has the list and wh
 #19	INITED cov: 175 ft: 469 corp: 18/646b exec/s: 0 rss: 26Mb
 #7506990	DONE   cov: 188 ft: 963 corp: 225/12932b lim: 4096 exec/s: 24940 rss: 28Mb
 Done 7506990 runs in 301 second(s)
+```
+
+It has not run in CI.
+
+A twentieth target, `airtime_meter`, followed: the meter of `os/rf/slice-airtime`, which counts from the spectra
+themselves the share of a window in which anything was on air in a slice. The check makes the spectra, so it knows in
+which frames something was on air in each slice and in which bin. It holds each share under what was truly on air, holds
+it equal to the frames in which a bin wholly in the slice was at or above the limit, and holds the sum of a tally fed
+with the readings under what was truly on air. It found no defect. Of 40 faults put into the meter one at a
+time, 39 were stopped, each by a stated property, and one changes nothing (`os/rf/rf-fuzz/README.md`). Run by hand, 300 s from its
+twenty-one seeds (lives made up here), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+#22	INITED cov: 180 ft: 401 corp: 16/283b exec/s: 0 rss: 26Mb
+#11480840	DONE   cov: 183 ft: 707 corp: 109/3397b lim: 4096 exec/s: 38142 rss: 27Mb
+Done 11480840 runs in 301 second(s)
 ```
 
 It has not run in CI.

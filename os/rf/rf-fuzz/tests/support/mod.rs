@@ -170,6 +170,7 @@ pub fn seeds() -> Vec<Seed> {
     track_seeds(&mut out);
     clock_seeds(&mut out);
     airtime_seeds(&mut out);
+    meter_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1652,4 +1653,63 @@ fn airtime_seeds(out: &mut Vec<Seed>) {
     // limit, and nothing is said
     let between = [vec![window(tenth_percent, s_1, 0, 0); 4], vec![tick(1); 3], vec![window(tenth_percent, s_1, 0, 0); 4], vec![tick(1); 3]].concat();
     life("between-the-limit-and-twice-the-limit", setup(twice, always), &between);
+}
+
+fn meter_seeds(out: &mut Vec<Seed>) {
+    // lives of a meter in the form `rf_fuzz::meter_under` reads: a set-up byte (the spectra,
+    // the threshold, the frames of a window), then for each window one byte and its frames
+    let setup = |spectra: u8, threshold: u8, frames: u8| spectra | threshold << 2 | frames << 4;
+    // spectra: bins that end on the slices' edges; half a bin off; one bin in the widest
+    // slice and none in the others; edges on half hertz
+    let (on_the_edges, half_a_bin_off, one_wide_bin, on_half_hertz) = (0u8, 1u8, 2u8, 3u8);
+    // on air is 6 dB or 15 dB above the floor, at the floor itself, or as far above as a level goes
+    let (db_6, db_15, at_the_floor, furthest) = (0u8, 1u8, 2u8, 3u8);
+    let (frames_1, frames_3, frames_8, frames_40) = (0u8, 1u8, 2u8, 3u8);
+    // the floor a window's report states: -90 dB, -89.5 dB, -60 dB, as high as a level goes
+    let (low, a_little_higher, high, highest) = (0u8, 1u8, 2u8, 3u8);
+    let (floor_moved, one_frame_more, another_length, one_frame_less, a_minute_after, restart_after) = (0x04u8, 0x08u8, 0x10u8, 0x20u8, 0x40u8, 0x80u8);
+    // a frame: where something is on air in each slice (nowhere, the lowest whole bin, the
+    // highest, the bin below the lowest) and how loud (at the limit, a tenth of a decibel
+    // under it, 30 dB over, as loud as a level goes)
+    let frame = |a: u8, b: u8, c: u8, loud: u8| a | b << 2 | c << 4 | loud << 6;
+    let (off, lowest, highest_bin, below) = (0u8, 1u8, 2u8, 3u8);
+    let (at_the_limit, just_under, well_over, loudest) = (0u8, 1u8, 2u8, 3u8);
+    let window = |about: u8, frames: &[u8]| [&[about][..], frames].concat();
+    let mut life = |name: &str, setup: u8, windows: &[Vec<u8>]| add(out, "airtime_meter", name.into(), &[vec![setup], windows.concat()].concat());
+
+    let all_on = [frame(lowest, lowest, lowest, well_over); 3];
+    life("no-share-before-a-floor", setup(on_the_edges, db_6, frames_3), &[window(low, &all_on)]);
+    life("on-air-in-the-lowest-bin-of-each-slice", setup(on_the_edges, db_6, frames_3), &[window(low, &all_on), window(low, &all_on)]);
+    life("on-air-in-the-highest-bin-of-each-slice", setup(on_the_edges, db_6, frames_3), &[window(low, &[0; 3]), window(low, &[frame(highest_bin, highest_bin, highest_bin, loudest); 3])]);
+    let at_and_under = [[frame(lowest, highest_bin, lowest, at_the_limit); 4], [frame(lowest, highest_bin, lowest, just_under); 4]].concat();
+    life("at-the-limit-is-on-air-and-a-tenth-under-is-not", setup(on_the_edges, db_15, frames_8), &[window(low, &[0; 8]), window(low, &at_and_under)]);
+    // half a bin off, the bin below the lowest reaches into the slice: on air there, and not counted
+    life("the-bin-below-reaches-over-the-edge", setup(half_a_bin_off, db_6, frames_3), &[window(low, &[0; 3]), window(low, &[frame(below, below, below, well_over); 3])]);
+    // on the edges it ends where the slice begins: nothing was on air in the slice
+    life("the-bin-below-ends-on-the-edge", setup(on_the_edges, db_6, frames_3), &[window(low, &[0; 3]), window(low, &[frame(below, below, below, well_over); 3])]);
+    life("a-floor-that-moved", setup(on_the_edges, db_6, frames_3), &[window(low, &all_on), window(a_little_higher | floor_moved, &all_on), window(a_little_higher, &all_on)]);
+    life(
+        "frames-that-are-not-the-ones-counted",
+        setup(on_the_edges, db_6, frames_3),
+        &[window(low, &all_on), window(low | one_frame_more, &all_on), window(low | one_frame_less, &all_on), window(low | one_frame_more | one_frame_less, &all_on), window(low, &all_on)],
+    );
+    life("spectra-of-another-length-in-between", setup(on_the_edges, db_6, frames_3), &[window(low | another_length, &[0; 3]), window(low | another_length, &[frame(lowest, off, off, well_over), 0, 0])]);
+    // the limit is the floor of the window before: what is under the old limit is over the new
+    let one_on = [frame(lowest, lowest, lowest, at_the_limit), 0, 0];
+    life("a-floor-that-drops", setup(on_the_edges, db_6, frames_3), &[window(high, &one_on), window(low, &one_on), window(low, &one_on)]);
+    life("a-floor-that-rises", setup(on_the_edges, db_6, frames_3), &[window(low, &one_on), window(high, &one_on), window(high, &one_on)]);
+    life("a-floor-as-high-as-a-level-goes", setup(on_the_edges, db_6, frames_3), &[window(highest, &all_on), window(low, &[frame(lowest, lowest, lowest, loudest); 3]), window(low, &all_on)]);
+    // from the highest floor nothing reaches it; from a low one the loudest level does
+    life("a-threshold-nothing-reaches", setup(on_the_edges, furthest, frames_3), &[window(highest, &all_on), window(low, &[frame(lowest, lowest, lowest, loudest); 3])]);
+    life("a-threshold-only-the-loudest-reaches", setup(on_the_edges, furthest, frames_3), &[window(low, &all_on), window(low, &[frame(lowest, off, off, loudest), frame(off, lowest, off, just_under), 0])]);
+    life("on-air-at-the-floor-itself", setup(on_the_edges, at_the_floor, frames_3), &[window(low, &all_on), window(low, &[frame(lowest, off, highest_bin, at_the_limit), frame(lowest, off, highest_bin, just_under), 0])]);
+    life("one-bin-in-the-widest-slice-and-none-in-the-others", setup(one_wide_bin, db_6, frames_3), &[window(low, &all_on), window(low, &all_on), window(low, &[frame(below, lowest, highest_bin, well_over); 3])]);
+    life("edges-on-half-hertz", setup(on_half_hertz, db_6, frames_3), &[window(low, &all_on), window(low, &[frame(lowest, lowest, lowest, well_over), frame(highest_bin, off, off, well_over), frame(below, below, below, well_over)])]);
+    // one frame in three is 333 thousandths, cut and not raised; one in forty is 25
+    life("one-frame-in-three", setup(on_the_edges, db_6, frames_3), &[window(low, &[0; 3]), window(low, &one_on)]);
+    let one_in_forty = [vec![frame(off, highest_bin, off, well_over)], vec![0; 39]].concat();
+    life("one-frame-in-forty", setup(on_the_edges, db_6, frames_40), &[window(low, &[0; 40]), window(low, &one_in_forty)]);
+    life("a-window-of-one-frame", setup(half_a_bin_off, db_6, frames_1), &[window(low, &[0]), window(low, &[frame(lowest, lowest, lowest, at_the_limit)]), window(low, &[frame(lowest, lowest, lowest, just_under)])]);
+    let on = window(low | a_minute_after, &[frame(lowest, highest_bin, lowest, well_over); 8]);
+    life("a-minute-between-windows-and-the-unit-starts-again", setup(on_the_edges, db_6, frames_8), &[on.clone(), on.clone(), window(low | restart_after, &[frame(lowest, lowest, lowest, well_over); 8]), on.clone(), on]);
 }

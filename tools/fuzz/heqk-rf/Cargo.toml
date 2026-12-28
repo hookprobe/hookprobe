@@ -147,3 +147,10 @@ path = "fuzz_targets/airtime.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "airtime_meter"
+path = "fuzz_targets/airtime_meter.rs"
+test = false
+doc = false
+bench = false

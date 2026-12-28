@@ -81,6 +81,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::airtime_under(b);
             run.counted + run.again + (run.above + run.no_longer) as u32
         }
+        "airtime_meter" => {
+            let run = rf_fuzz::meter_under(b);
+            run.measured + run.on_frames.iter().sum::<u32>()
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -204,6 +208,8 @@ fn iters_for(target: &str) -> u64 {
         "clock_life" => iters() / 50,
         // three slices counted a second way after every step, twice
         "airtime" => iters() / 50,
+        // up to forty windows of forty spectra, twice
+        "airtime_meter" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1468,4 +1474,76 @@ fn the_seeds_for_time_on_air_hold_the_lives_they_are_named_for() {
     // nothing more is said
     assert_eq!((life("back-to-exactly-the-limit").4, life("back-to-exactly-the-limit").5[1]), ((1, 1), 3_600_000));
     assert_eq!((life("between-the-limit-and-twice-the-limit").4, life("between-the-limit-and-twice-the-limit").5[1]), ((1, 0), 4_000_000));
+}
+
+#[test]
+fn the_seeds_for_the_meter_hold_the_lives_they_are_named_for() {
+    // (name; windows, and slices that hold a whole bin; windows that gave a share, and
+    // those that gave none for want of a floor, for a floor that moved, for frames that
+    // were not the ones counted; in measured windows, the frames in which a whole bin
+    // of each slice was on air, and those in which anything in the slice was; what a
+    // tally holds for each slice at the end, in microseconds; every share folded together)
+    type Metered = (&'static str, (u32, u32), (u32, [u32; 3]), [u32; 3], [u32; 3], [u64; 3], u64);
+    let lives: [Metered; 21] = [
+        ("no-share-before-a-floor", (1, 3), (0, [1, 0, 0]), [0, 0, 0], [0, 0, 0], [0, 0, 0], 0xd582fcb94ad7e744),
+        ("on-air-in-the-lowest-bin-of-each-slice", (2, 3), (1, [1, 0, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x36998037cdcc934e),
+        ("on-air-in-the-highest-bin-of-each-slice", (2, 3), (1, [1, 0, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x36998037cdcc934e),
+        ("at-the-limit-is-on-air-and-a-tenth-under-is-not", (2, 3), (1, [1, 0, 0]), [4, 4, 4], [4, 4, 4], [40000, 40000, 40000], 0x6472515edad41b04),
+        ("the-bin-below-reaches-over-the-edge", (2, 3), (1, [1, 0, 0]), [0, 0, 0], [3, 3, 3], [0, 0, 0], 0x07e74546cb507a97),
+        ("the-bin-below-ends-on-the-edge", (2, 3), (1, [1, 0, 0]), [0, 0, 0], [0, 0, 0], [0, 0, 0], 0x07e74546cb507a97),
+        ("a-floor-that-moved", (3, 3), (1, [1, 1, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x0818d23006a2004f),
+        ("frames-that-are-not-the-ones-counted", (5, 3), (1, [1, 0, 3]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x89b35f7ac53d250f),
+        ("spectra-of-another-length-in-between", (2, 3), (1, [1, 0, 0]), [1, 0, 0], [1, 0, 0], [9990, 0, 0], 0x26541d779b8c725d),
+        ("a-floor-that-drops", (3, 3), (2, [1, 0, 0]), [2, 2, 2], [2, 2, 2], [19980, 19980, 19980], 0xbf2ff6372d568750),
+        ("a-floor-that-rises", (3, 3), (2, [1, 0, 0]), [2, 2, 2], [2, 2, 2], [19980, 19980, 19980], 0xbf2ff6372d568750),
+        ("a-floor-as-high-as-a-level-goes", (3, 3), (2, [1, 0, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x6e973f91d3927c11),
+        ("a-threshold-nothing-reaches", (2, 3), (1, [1, 0, 0]), [0, 0, 0], [0, 0, 0], [0, 0, 0], 0x07e74546cb507a97),
+        ("a-threshold-only-the-loudest-reaches", (2, 3), (1, [1, 0, 0]), [1, 0, 0], [1, 0, 0], [9990, 0, 0], 0x26541d779b8c725d),
+        ("on-air-at-the-floor-itself", (2, 3), (1, [1, 0, 0]), [1, 0, 1], [1, 0, 1], [9990, 0, 9990], 0x9786eff073e2fc0f),
+        ("one-bin-in-the-widest-slice-and-none-in-the-others", (3, 1), (2, [1, 0, 0]), [3, 0, 0], [6, 0, 0], [30000, 0, 0], 0x2a40c3f2b4b034de),
+        ("edges-on-half-hertz", (2, 1), (1, [1, 0, 0]), [2, 0, 0], [3, 0, 0], [19980, 0, 0], 0xb0bbb2037a75adfb),
+        ("one-frame-in-three", (2, 3), (1, [1, 0, 0]), [1, 1, 1], [1, 1, 1], [9990, 9990, 9990], 0xc91cdc4caba1c38d),
+        ("one-frame-in-forty", (2, 3), (1, [1, 0, 0]), [0, 1, 0], [0, 1, 0], [0, 10000, 0], 0xd4305e8ff2c3678e),
+        ("a-window-of-one-frame", (3, 3), (2, [1, 0, 0]), [1, 1, 1], [1, 1, 1], [10000, 10000, 10000], 0xa5c4a574a889dc1d),
+        ("a-minute-between-windows-and-the-unit-starts-again", (5, 3), (4, [1, 0, 0]), [32, 32, 32], [32, 32, 32], [160000, 160000, 160000], 0xea757a0be2c8e38c),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "airtime_meter").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::meter_under(&seed.bytes);
+        let got: Metered = (expected.0, (r.windows, r.watched), (r.measured, r.unmeasured), r.on_frames, r.true_frames, r.on_air_us, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    assert_eq!(life("no-share-before-a-floor").2, (0, [1, 0, 0]));
+    // three frames of 10 ms, all on air in every slice
+    for name in ["on-air-in-the-lowest-bin-of-each-slice", "on-air-in-the-highest-bin-of-each-slice"] {
+        assert_eq!((life(name).3, life(name).5), ([3, 3, 3], [30_000, 30_000, 30_000]), "{name}");
+    }
+    assert_eq!((life("at-the-limit-is-on-air-and-a-tenth-under-is-not").3, life("at-the-limit-is-on-air-and-a-tenth-under-is-not").5), ([4, 4, 4], [40_000, 40_000, 40_000]));
+    // on air in the slice, in a bin that reaches over its edge: not counted
+    assert_eq!((life("the-bin-below-reaches-over-the-edge").3, life("the-bin-below-reaches-over-the-edge").4), ([0, 0, 0], [3, 3, 3]));
+    assert_eq!((life("the-bin-below-ends-on-the-edge").3, life("the-bin-below-ends-on-the-edge").4), ([0, 0, 0], [0, 0, 0]));
+    assert_eq!(life("a-floor-that-moved").2, (1, [1, 1, 0]));
+    assert_eq!(life("frames-that-are-not-the-ones-counted").2, (1, [1, 0, 3]));
+    // every reason for no share is among them
+    for (at, why) in ["no floor yet", "the floor moved", "not the frames counted"].iter().enumerate() {
+        assert!(lives.iter().any(|l| l.2 .1[at] > 0), "{why}");
+    }
+    assert_eq!(life("spectra-of-another-length-in-between").3, [1, 0, 0]);
+    for name in ["a-floor-that-drops", "a-floor-that-rises"] {
+        assert_eq!((life(name).2 .0, life(name).3), (2, [2, 2, 2]), "{name}");
+    }
+    // nothing is as loud as the highest floor and six decibels, or as the highest threshold
+    assert_eq!(life("a-floor-as-high-as-a-level-goes").3, [3, 3, 3]);
+    assert_eq!((life("a-threshold-nothing-reaches").2 .0, life("a-threshold-nothing-reaches").3), (1, [0, 0, 0]));
+    assert_eq!(life("a-threshold-only-the-loudest-reaches").3, [1, 0, 0]);
+    assert_eq!(life("on-air-at-the-floor-itself").3, [1, 0, 1]);
+    assert_eq!(life("one-bin-in-the-widest-slice-and-none-in-the-others").1, (3, 1));
+    // one frame in three is 333 thousandths of 30 ms, cut to 9 990 µs; one in forty is 25 of 400 ms
+    assert_eq!(life("one-frame-in-three").5, [9_990, 9_990, 9_990]);
+    assert_eq!(life("one-frame-in-forty").5, [0, 10_000, 0]);
+    assert_eq!(life("a-window-of-one-frame").3, [1, 1, 1]);
+    // what was counted before the unit started again is not in the sum
+    assert_eq!(life("a-minute-between-windows-and-the-unit-starts-again").5, [160_000, 160_000, 160_000]);
 }
