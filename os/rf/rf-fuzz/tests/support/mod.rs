@@ -1414,9 +1414,10 @@ fn update_seeds(out: &mut Vec<Seed>) {
     life("an-image-older-than-it-says", 0, &[], &[keep_105.to_vec(), vec![with(offer(105, 2), older_than_it_says), start, start]].concat());
     life("older-than-it-says-and-not-below-the-floor", 0, &[], &[keep_105.to_vec(), vec![with(offer(107, 1), older_than_it_says), start, start, start]].concat());
     life("the-kept-image-is-damaged", 0, &[], &[damage(0), start, start, offer(105, 1), start, report(true, true), start]);
-    life("the-kept-image-is-damaged-and-the-other-runs", 0, &[], &[offer(105, 0), damage(0), start, start, offer(108, 1), start]);
+    // an image written to its slot and given no starts: it is not started in the kept one's place
+    life("the-kept-image-is-damaged-and-an-image-never-staged-does-not-run", 0, &[], &[offer(105, 0), damage(0), start, start, offer(108, 1), start]);
     life("damaged-during-a-trial", 0, &[], &[offer(105, 2), start, damage(0), start, start, start]);
-    // the kept image goes after a trial was given up: the image that gave up is started, and not on trial
+    // the kept image goes after a trial was given up: the image that gave up is not started in its place
     life("an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged", 0, &[], &[offer(105, 3), start, fail, damage(0), start, start]);
     life("the-trial-image-is-damaged", 0, &[], &[offer(105, 3), start, damage(1), start, start]);
     // power lost during a write, at the first byte, inside each field and at the last
@@ -1437,8 +1438,8 @@ fn update_seeds(out: &mut Vec<Seed>) {
 
     // stores as found: nothing, erased, one whole copy, and pairs this code did not write
     let copy = |number: u32, state: Stored| encode(number, &state).expect("a state of the seeds' own").to_vec();
-    let kept = |floor: u32| Stored { active: 0, floor, trial: None };
-    let on_trial = Stored { active: 0, floor: 100, trial: Some(Trial { slot: 1, starts_left: 2, offered: 100 }) };
+    let kept = |floor: u32| Stored { active: 0, floor, trial: None, unproven: false };
+    let on_trial = Stored { active: 0, floor: 100, trial: Some(Trial { slot: 1, starts_left: 2, offered: 100 }), unproven: true };
     let life_as_found = [start, offer(105, 2), start, report(true, true), start];
     life("a-store-of-zeros", 1, &[0; 48], &life_as_found);
     life("a-store-erased-to-ones", 1, &[0xFF; 48], &life_as_found);
@@ -1464,13 +1465,16 @@ fn update_seeds(out: &mut Vec<Seed>) {
     life("a-right-checksum-over-starts-left-and-no-trial", 1, &[copy(7, kept(100)), summed(&|b| b[7] = 2)].concat(), &life_as_found);
     life("a-right-checksum-over-the-number-zero", 1, &[copy(7, kept(100)), summed(&|b| (b[0], b[16]) = (0, 0))].concat(), &life_as_found);
     life("a-right-checksum-over-a-trial-in-the-kept-slot", 1, &[copy(7, kept(100)), summed(&|b| b[6] = 1)].concat(), &life_as_found);
-    life("a-right-checksum-over-another-layout", 1, &[copy(7, kept(100)), summed(&|b| b[4] = 2)].concat(), &life_as_found);
+    life("a-right-checksum-over-another-layout", 1, &[copy(7, kept(100)), summed(&|b| b[4] = 3)].concat(), &life_as_found);
+    life("a-right-checksum-over-the-layout-before-this-one", 1, &[copy(7, kept(100)), summed(&|b| b[4] = 1)].concat(), &life_as_found);
+    life("a-right-checksum-over-a-mark-that-is-not-one", 1, &[copy(7, kept(100)), summed(&|b| b[6] = 4)].concat(), &life_as_found);
     life("a-right-checksum-and-the-number-not-the-same-at-both-ends", 1, &[copy(7, kept(100)), summed(&|b| b[16] = 9)].concat(), &life_as_found);
     // copies written out here byte by byte from the layout, not by the crate: the write's
-    // number, the layout, the kept slot, the trial and its starts, the floor, the version
-    // the trial was offered with, the number again, the checksum
+    // number, the layout, the kept slot, the trial (or 3 for none and the other slot
+    // marked as holding nothing proven) and its starts, the floor, the version the trial
+    // was offered with, the number again, the checksum
     let by_hand = |number: u8, trial: u8, starts: u8, offered: u8| {
-        let mut bytes = vec![number, 0, 0, 0, 1, 0, trial, starts, 100, 0, 0, 0, offered, 0, 0, 0, number, 0, 0, 0];
+        let mut bytes = vec![number, 0, 0, 0, 2, 0, trial, starts, 100, 0, 0, 0, offered, 0, 0, 0, number, 0, 0, 0];
         let sum = crc32_of(&bytes).to_le_bytes();
         bytes.extend(sum);
         bytes
@@ -1478,6 +1482,10 @@ fn update_seeds(out: &mut Vec<Seed>) {
     // (other numbers than the copies above have: a seed with the bytes of another is left out)
     life("a-copy-written-out-byte-by-byte", 1, &[by_hand(9, 0, 0, 0), vec![0xFF; 24]].concat(), &life_as_found);
     life("a-trial-written-out-byte-by-byte", 1, &[by_hand(9, 0, 0, 0), by_hand(10, 2, 2, 100)].concat(), &life_as_found);
+    // Both slots hold the factory's image and the kept one is damaged: the second copy
+    // runs. The same with the other slot marked as holding nothing proven: it does not.
+    life("a-second-copy-of-the-factory-image-runs", 1, &[by_hand(11, 0, 0, 0), vec![0xFF; 24]].concat(), &[damage(0), start, start]);
+    life("a-marked-slot-written-out-byte-by-byte", 1, &[by_hand(11, 0, 0, 0), by_hand(12, 3, 0, 0)].concat(), &[damage(0), start, start]);
     // a store with nothing in it, written for the first time; and that write cut short
     life("a-store-written-for-the-first-time", 1, &[0xFF; 48], &[settle, offer(105, 2), start, report(true, true), start]);
     life("the-first-write-cut-short", 1, &[0xA5; 48], &[cut(17), settle, settle, settle, start]);

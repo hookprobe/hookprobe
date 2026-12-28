@@ -1214,77 +1214,85 @@ fn the_seeds_for_the_areas_hold_the_scenes_they_are_named_for() {
 
 #[test]
 fn the_seeds_for_the_updates_hold_the_lives_they_are_named_for() {
-    // (name, starts (of an image not on trial, of one on trial, of the recovery image, and
-    // of the first those of an image never kept), images (staged, kept, given up, offers
-    // refused), writes to the store (whole, cut short, refused for its being spent), the
-    // floor at the end, every decision folded together)
-    type Life = (&'static str, (u32, u32, u32, u32), (u32, u32, u32, u32), (u32, u32, u32), Option<u32>, u64);
-    let lives: [Life; 45] = [
-        ("as-it-left-the-factory", (3, 0, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0xd5323cf727ce9301),
-        ("an-update-kept", (2, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0xf3a940761b768c0c),
-        ("an-update-never-confirmed", (3, 2, 0, 0), (1, 0, 0, 0), (4, 0, 0), Some(100), 0xc0039cbb6d1eb9d4),
-        ("an-update-that-fails-its-self-test", (4, 1, 0, 0), (1, 0, 1, 0), (3, 0, 0), Some(100), 0xf4772e2fee3fb252),
-        ("a-handshake-and-no-self-test", (3, 1, 0, 0), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x336f228e6353bde8),
-        ("a-report-from-an-image-not-on-trial", (2, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0), Some(100), 0xd518f4e5774957ff),
-        ("no-starts-given", (2, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0), Some(100), 0xd518f4e5774957ff),
-        ("an-offer-during-a-trial", (1, 1, 0, 0), (2, 1, 0, 2), (4, 0, 0), Some(105), 0xa50dcc4107c53dc5),
-        ("an-older-image-after-one-was-kept", (3, 2, 0, 0), (2, 1, 0, 2), (5, 0, 0), Some(105), 0xec3b79474d238ec4),
-        ("two-updates-one-after-the-other", (4, 2, 0, 0), (2, 2, 0, 1), (6, 0, 0), Some(110), 0xfc63135e2b760f19),
-        ("an-image-the-verifier-refuses", (3, 0, 0, 0), (1, 0, 0, 0), (2, 0, 0), Some(100), 0x2ba373e19a82271c),
-        ("an-image-older-than-it-says", (4, 1, 0, 0), (2, 1, 0, 0), (5, 0, 0), Some(105), 0xf140531d1a4445ef),
-        ("older-than-it-says-and-not-below-the-floor", (4, 2, 0, 0), (2, 1, 0, 0), (6, 0, 0), Some(105), 0x4e81faeaf4a35b31),
-        ("the-kept-image-is-damaged", (2, 1, 2, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x16d5edd6cfbde369),
-        ("the-kept-image-is-damaged-and-the-other-runs", (3, 1, 0, 2), (1, 0, 0, 0), (3, 0, 0), Some(100), 0xee0bc7b46449df72),
-        ("damaged-during-a-trial", (2, 2, 1, 1), (1, 0, 0, 0), (5, 0, 0), Some(100), 0x1704fe1a0c33701f),
-        ("an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged", (4, 1, 0, 2), (1, 0, 1, 0), (4, 0, 0), Some(100), 0x3890daeeaa980bda),
-        ("the-trial-image-is-damaged", (3, 1, 0, 0), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x6c4facb5a548300e),
-        ("every-kind-of-write-cut-at-every-field", (13, 24, 0, 0), (12, 12, 0, 0), (48, 36, 0), Some(112), 0x7bcda1d21ec89ff1),
-        ("stagings-cut-at-every-field", (13, 1, 0, 0), (1, 1, 0, 0), (15, 12, 0), Some(105), 0xf728f7a88778b24d),
-        ("the-keeping-cut-short", (2, 2, 0, 0), (1, 1, 0, 0), (4, 1, 0), Some(105), 0xb13b4c54d0d5956d),
-        ("the-keeping-cut-after-its-last-byte", (2, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0xf3a940761b768c0c),
-        ("the-staging-cut-short", (3, 1, 0, 0), (1, 0, 0, 0), (2, 1, 0), Some(100), 0x535a0b6bda242911),
-        ("a-start-cut-short", (3, 1, 0, 0), (1, 0, 0, 0), (3, 1, 0), Some(100), 0x336f228e6353bde8),
-        ("settled-twice", (4, 1, 0, 0), (1, 1, 0, 0), (5, 1, 0), Some(105), 0x9dd3e080c995b918),
-        ("a-store-nearly-spent", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 2), Some(105), 0x874d3f31ccc6c1b1),
-        ("a-store-of-zeros", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
-        ("a-store-erased-to-ones", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
-        ("one-whole-copy-and-one-erased", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("one-erased-and-one-whole-copy", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-trial-as-found", (2, 2, 0, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0xb5989c5dfc867735),
-        ("two-copies-whose-numbers-are-not-neighbours", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
-        ("the-newer-copy-has-the-lower-floor", (0, 0, 4, 0), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
-        ("a-floor-above-every-image", (0, 0, 4, 0), (0, 0, 0, 1), (0, 0, 0), Some(200), 0x954b973667c6aa64),
-        ("a-copy-with-one-bit-changed", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-right-checksum-over-a-slot-that-is-not-there", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-right-checksum-over-starts-left-and-no-trial", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-right-checksum-over-the-number-zero", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-right-checksum-over-a-trial-in-the-kept-slot", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-right-checksum-over-another-layout", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-right-checksum-and-the-number-not-the-same-at-both-ends", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-copy-written-out-byte-by-byte", (3, 1, 0, 0), (1, 1, 0, 0), (3, 0, 0), Some(105), 0x5b00481d67490352),
-        ("a-trial-written-out-byte-by-byte", (2, 2, 0, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0xb5989c5dfc867735),
-        ("a-store-written-for-the-first-time", (2, 1, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0x64cc9df5e847d144),
-        ("the-first-write-cut-short", (2, 0, 2, 0), (0, 0, 0, 0), (2, 1, 0), Some(100), 0x356bf981f53c468f),
+    // (name, starts (of an image not on trial, of one on trial, of the recovery image),
+    // images (staged, kept, given up, offers refused), writes to the store (whole, cut
+    // short, refused for its being spent), the floor at the end, every decision folded
+    // together)
+    type Life = (&'static str, (u32, u32, u32), (u32, u32, u32, u32), (u32, u32, u32), Option<u32>, u64);
+    let lives: [Life; 49] = [
+        ("as-it-left-the-factory", (3, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0x5f8759edc2133599),
+        ("an-update-kept", (2, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa03dd8a29ad7b25b),
+        ("an-update-never-confirmed", (3, 2, 0), (1, 0, 0, 0), (5, 0, 0), Some(100), 0x7f63de93c23d6542),
+        ("an-update-that-fails-its-self-test", (4, 1, 0), (1, 0, 1, 0), (4, 0, 0), Some(100), 0x1b62b8ee026290e9),
+        ("a-handshake-and-no-self-test", (3, 1, 0), (1, 0, 0, 0), (4, 0, 0), Some(100), 0x58203eb6e83b33e3),
+        ("a-report-from-an-image-not-on-trial", (2, 0, 0), (0, 0, 0, 0), (0, 0, 0), Some(100), 0xf32e1408ddd3acfb),
+        ("no-starts-given", (2, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0xea84d908d8ec1b10),
+        ("an-offer-during-a-trial", (1, 1, 0), (2, 1, 0, 2), (6, 0, 0), Some(105), 0x38d263a794ba3c02),
+        ("an-older-image-after-one-was-kept", (3, 2, 0), (2, 1, 0, 2), (7, 0, 0), Some(105), 0xbdef089106849d58),
+        ("two-updates-one-after-the-other", (4, 2, 0), (2, 2, 0, 1), (8, 0, 0), Some(110), 0xfe727ba2a6c32a11),
+        ("an-image-the-verifier-refuses", (3, 0, 0), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x77288312c658ddda),
+        ("an-image-older-than-it-says", (4, 1, 0), (2, 1, 0, 0), (7, 0, 0), Some(105), 0x1ea4ec5ec47518a0),
+        ("older-than-it-says-and-not-below-the-floor", (4, 2, 0), (2, 1, 0, 0), (8, 0, 0), Some(105), 0x76e6b055ba81c2cb),
+        ("the-kept-image-is-damaged", (2, 1, 2), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xee976ba89954477a),
+        ("the-kept-image-is-damaged-and-an-image-never-staged-does-not-run", (1, 1, 2), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x17002b89c3347e81),
+        ("damaged-during-a-trial", (1, 2, 2), (1, 0, 0, 0), (5, 0, 0), Some(100), 0xfd975e8b9925471c),
+        ("an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged", (2, 1, 2), (1, 0, 1, 0), (4, 0, 0), Some(100), 0xaf98903c9a7bd0bf),
+        ("the-trial-image-is-damaged", (3, 1, 0), (1, 0, 0, 0), (4, 0, 0), Some(100), 0xe1bdec0546041bd5),
+        ("every-kind-of-write-cut-at-every-field", (13, 24, 0), (12, 12, 0, 0), (60, 36, 0), Some(112), 0x642c128c2f129c01),
+        ("stagings-cut-at-every-field", (13, 1, 0), (1, 1, 0, 0), (16, 12, 0), Some(105), 0x3fd850b43c1ae2a0),
+        ("the-keeping-cut-short", (2, 2, 0), (1, 1, 0, 0), (5, 1, 0), Some(105), 0xe7983cde621675af),
+        ("the-keeping-cut-after-its-last-byte", (2, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa03dd8a29ad7b25b),
+        ("the-staging-cut-short", (3, 1, 0), (1, 0, 0, 0), (3, 1, 0), Some(100), 0x02cd43bae659f372),
+        ("a-start-cut-short", (3, 1, 0), (1, 0, 0, 0), (4, 1, 0), Some(100), 0x58203eb6e83b33e3),
+        ("settled-twice", (4, 1, 0), (1, 1, 0, 0), (6, 1, 0), Some(105), 0x7c0e4609f3c4f825),
+        ("a-store-nearly-spent", (1, 1, 2), (1, 0, 0, 1), (3, 0, 4), Some(100), 0xd40a1fe17ce071e8),
+        ("a-store-of-zeros", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("a-store-erased-to-ones", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("one-whole-copy-and-one-erased", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("one-erased-and-one-whole-copy", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-trial-as-found", (2, 2, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0x1c97bef8ec9e86e5),
+        ("two-copies-whose-numbers-are-not-neighbours", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("the-newer-copy-has-the-lower-floor", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("a-floor-above-every-image", (0, 0, 4), (0, 0, 0, 1), (0, 0, 0), Some(200), 0xc3714929d8e89b1c),
+        ("a-copy-with-one-bit-changed", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-a-slot-that-is-not-there", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-starts-left-and-no-trial", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-the-number-zero", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-a-trial-in-the-kept-slot", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-another-layout", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-the-layout-before-this-one", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-a-mark-that-is-not-one", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-and-the-number-not-the-same-at-both-ends", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-copy-written-out-byte-by-byte", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-trial-written-out-byte-by-byte", (2, 2, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0x1c97bef8ec9e86e5),
+        ("a-second-copy-of-the-factory-image-runs", (3, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0x56050d1abdb6220b),
+        ("a-marked-slot-written-out-byte-by-byte", (1, 0, 2), (0, 0, 0, 0), (0, 0, 0), Some(100), 0x80b843ebac98f9c2),
+        ("a-store-written-for-the-first-time", (2, 1, 1), (1, 1, 0, 0), (5, 0, 0), Some(105), 0x52eb6b1de25e2af3),
+        ("the-first-write-cut-short", (2, 0, 2), (0, 0, 0, 0), (2, 1, 0), Some(100), 0x452b17c60300880b),
     ];
     let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "update_store").collect();
     assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), lives.iter().map(|s| s.0).collect::<Vec<_>>());
     for (seed, expected) in seeds.iter().zip(lives) {
         let r = rf_fuzz::update_under(&seed.bytes);
-        let got: Life = (expected.0, (r.kept_starts, r.trial_starts, r.recovery_starts, r.unproven_starts), (r.staged, r.kept, r.given_up, r.refused), (r.writes, r.cut, r.spent), r.floor, r.digest);
+        let got: Life = (expected.0, (r.kept_starts, r.trial_starts, r.recovery_starts), (r.staged, r.kept, r.given_up, r.refused), (r.writes, r.cut, r.spent), r.floor, r.digest);
         assert_eq!(got, expected, "{:#018x}", r.digest);
     }
     let digest = |name: &str| lives.iter().find(|s| s.0 == name).unwrap().5;
     // a write cut after its last byte is a whole write
     assert_eq!(digest("the-keeping-cut-after-its-last-byte"), digest("an-update-kept"));
     // a copy that is not whole is as good as an erased one, whatever its checksum
-    for name in ["one-erased-and-one-whole-copy", "a-copy-written-out-byte-by-byte", "a-right-checksum-over-a-trial-in-the-kept-slot", "a-copy-with-one-bit-changed", "a-right-checksum-over-a-slot-that-is-not-there", "a-right-checksum-over-starts-left-and-no-trial", "a-right-checksum-over-the-number-zero", "a-right-checksum-over-another-layout", "a-right-checksum-and-the-number-not-the-same-at-both-ends"] {
+    for name in ["one-erased-and-one-whole-copy", "a-copy-written-out-byte-by-byte", "a-right-checksum-over-a-trial-in-the-kept-slot", "a-right-checksum-over-the-layout-before-this-one", "a-right-checksum-over-a-mark-that-is-not-one", "a-copy-with-one-bit-changed", "a-right-checksum-over-a-slot-that-is-not-there", "a-right-checksum-over-starts-left-and-no-trial", "a-right-checksum-over-the-number-zero", "a-right-checksum-over-another-layout", "a-right-checksum-and-the-number-not-the-same-at-both-ends"] {
         assert_eq!(digest(name), digest("one-whole-copy-and-one-erased"), "{name}");
     }
     assert_eq!(digest("a-trial-written-out-byte-by-byte"), digest("a-trial-as-found"));
     // every count is above nothing in some seed
-    for (at, what) in ["recovery", "never kept", "given up", "refused", "cut", "spent"].iter().enumerate() {
-        assert!(lives.iter().any(|s| [s.1 .2, s.1 .3, s.2 .2, s.2 .3, s.3 .1, s.3 .2][at] > 0), "{what}");
+    for (at, what) in ["recovery", "given up", "refused", "cut", "spent"].iter().enumerate() {
+        assert!(lives.iter().any(|s| [s.1 .2, s.2 .2, s.2 .3, s.3 .1, s.3 .2][at] > 0), "{what}");
     }
+    // a second copy of the factory's image runs when the first is damaged; marked as
+    // holding nothing proven, the same slot does not
+    let starts = |name: &str| lives.iter().find(|s| s.0 == name).unwrap().1;
+    assert_eq!((starts("a-second-copy-of-the-factory-image-runs"), starts("a-marked-slot-written-out-byte-by-byte")), ((3, 0, 0), (1, 0, 2)));
 }
 
 #[test]

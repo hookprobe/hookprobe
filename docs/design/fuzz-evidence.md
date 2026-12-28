@@ -283,16 +283,19 @@ never falls; an image on trial starts no more often than it was given starts and
 and its self-test; and after a write cut at any byte the store holds the state before the write or the state being
 written. It broke none of that. It did show one thing the rules allow and the requirement they follow does not:
 when the kept image cannot run, the other slot's image is started and becomes the kept one even if it was offered
-and never kept (its trial ran out or was given up on an earlier start, or it was written and never staged). That is
-written down in `os/rf/sensor-update/README.md` and left for a decision; the check counts such starts and does not
-forbid them. The crate's statement of when a cut write is safe was also made exact (over bytes erased to all zeros
-or all ones, not to any one value). Of 57 faults put into the crate one at a time, the tests of
-`os/rf/rf-fuzz` stop 56, 51 by a stated property and 5 only by the test that pins the seeds; the one left changes
-nothing (`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s from its
-forty-five seeds (lives made up here), under a memory limit of 2048 MB, **without the address sanitizer**:
+and never kept (its trial ran out or was given up on an earlier start, or it was written and never staged). The rules
+were changed the same day: the store marks a slot as holding nothing proven before an image is written to it, the
+mark goes only when an image is kept, and nothing is started off trial from a marked slot
+(`os/rf/sensor-update/README.md`, with what it costs). The check now forbids such a start. The crate's statement of when a cut write is safe was also made exact (over bytes erased to all zeros
+or all ones, not to any one value). Of 65 faults put into the changed crate one at a time, the tests of
+`os/rf/rf-fuzz` stop 64, 59 by a stated property and 5 only by the test that pins the seeds; the one left changes nothing
+(`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s each time (before the change from
+forty-five seeds, after it from forty-nine; lives made up here), under a memory limit of 2048 MB, **without the
+address sanitizer**:
 
 ```
-update_store:  Done 2853012 runs in 301 second(s)   0 crashes
+update_store:  Done 2853012 runs in 301 second(s)   0 crashes   (before the change)
+update_store:  Done 3621482 runs in 301 second(s)   0 crashes   (after the change)
 ```
 
 It has not run in CI.

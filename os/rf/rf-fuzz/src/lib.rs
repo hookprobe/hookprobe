@@ -3047,9 +3047,6 @@ pub struct UpdateRun {
     pub kept_starts: u32,
     pub trial_starts: u32,
     pub recovery_starts: u32,
-    /// Of the starts not on trial, those of an image that was offered and never kept:
-    /// the kept image could not run, and the other slot held it.
-    pub unproven_starts: u32,
     /// Images staged, kept after their trial, and given up by their own report.
     pub staged: u32,
     pub kept: u32,
@@ -3082,7 +3079,8 @@ struct Unit {
     copies: [[u8; sensor_update::store::COPY_LEN]; 2],
     /// What the verifier finds in each slot.
     slots: [sensor_update::Found; 2],
-    /// The image in each slot left the factory there or was kept after a trial.
+    /// Nothing was written to the slot since it left the factory, or what it holds was
+    /// kept after a trial.
     proven: [bool; 2],
     running: sensor_update::Start,
     /// The store was given as found, not written by this code alone.
@@ -3107,7 +3105,7 @@ impl Unit {
     }
 
     fn fold_state(&mut self, s: &sensor_update::Stored) {
-        self.fold(&[s.active as u64, s.floor as u64, s.trial.map_or(u64::MAX, |t| (t.slot as u64) << 40 | (t.starts_left as u64) << 32 | t.offered as u64)]);
+        self.fold(&[s.active as u64, s.floor as u64, s.unproven as u64, s.trial.map_or(u64::MAX, |t| (t.slot as u64) << 40 | (t.starts_left as u64) << 32 | t.offered as u64)]);
     }
 
     /// What the store holds. A copy is whole only as the one form its state has; the
@@ -3119,7 +3117,7 @@ impl Unit {
             if let Some((number, stored)) = decode(copy) {
                 assert!(number != 0 && number != u32::MAX && stored.readable(), "a whole copy with the number {number} and {stored:?}");
                 // a kept slot that is there, and a trial only in the other one
-                assert!(stored.active < 2 && stored.trial.is_none_or(|t| t.slot == 1 - stored.active), "a whole copy with {stored:?}");
+                assert!(stored.active < 2 && stored.trial.is_none_or(|t| t.slot == 1 - stored.active && stored.unproven), "a whole copy with {stored:?}");
                 assert_eq!(encode(number, &stored), Some(*copy), "a whole copy that is not the one form of its state");
             }
             assert_eq!(decode(&copy[..COPY_LEN - 1]), None, "a copy a byte short was read");
@@ -3250,12 +3248,14 @@ impl Unit {
                     }
                 }
                 Start::Recovery => {
-                    // only when the kept image cannot run, and the other cannot or is the one whose trial just ended
+                    // only when the kept image cannot run, and the other cannot or was offered and never kept
                     let other = 1 - stored.active;
-                    assert!(!runnable(stored.active) && (!runnable(other) || stored.trial.is_some_and(|t| t.slot == other)), "recovery with an image that could run: {stored:?} {slots:?}");
+                    assert!(!runnable(stored.active) && (!runnable(other) || !self.proven[other as usize]), "recovery with an image that could run: {stored:?} {slots:?}");
                     assert!(decision.stored.trial.is_none(), "{decision:?}");
                 }
             }
+            // what the store says of the other slot is what this unit knows of it, and no start changes it
+            assert_eq!((stored.unproven, decision.stored.unproven), (!self.proven[1 - stored.active as usize], !self.proven[1 - decision.stored.active as usize]), "{decision:?} from {stored:?}");
             // A trial that ends without a start says why: its image is refused, is below
             // the floor, or has had its starts. With no trial there is nothing to say.
             if !matches!(decision.start, Start::Slot { on_trial: true, .. }) {
@@ -3286,7 +3286,9 @@ impl Unit {
                 }
                 Start::Slot { slot, .. } => {
                     self.run.kept_starts += 1;
-                    self.run.unproven_starts += !self.proven[slot as usize] as u32;
+                    // An image is started off trial only if it left the factory in its
+                    // slot or was kept: never one that was offered and not kept.
+                    assert!(self.proven[slot as usize], "an image that was never kept was started off trial, from {stored:?}");
                 }
                 Start::Recovery => self.run.recovery_starts += 1,
             }
@@ -3318,8 +3320,8 @@ fn unit_as_found(setup: u8) -> bool {
 /// byte modulo 8) and with what.
 ///
 /// 0. The unit starts again.
-/// 1. An image is offered and, if the offer is taken, written to the slot named and
-///    staged. The second byte gives the version counter it is offered with (bits 0–3:
+/// 1. An image is offered and, if the offer is taken, the store is told that the slot
+///    named holds nothing proven, the image is written there, and it is staged. The second byte gives the version counter it is offered with (bits 0–3:
 ///    the factory's less 3 to plus 12), how many starts it gets (bits 4–5), whether
 ///    what was written is something the verifier refuses (bit 6), and whether the
 ///    image's own counter is one below the one it was offered with (bit 7).
@@ -3342,13 +3344,13 @@ fn unit_as_found(setup: u8) -> bool {
 pub fn update_under(data: &[u8]) -> UpdateRun {
     use sensor_ingest::UpdateState;
     use sensor_update::store::{encode, Read, COPY_LEN};
-    use sensor_update::{abandon, confirm, offer, stage, Found, OfferRefusal, Start, Stored};
+    use sensor_update::{abandon, confirm, offer, receive, stage, Found, OfferRefusal, Start, Stored};
 
     let setup = data.first().copied().unwrap_or(0);
     let mut unit = Unit {
         copies: [[0; COPY_LEN]; 2],
         slots: [Found::Verified { version_counter: UPDATE_FIRST_VERSION }, Found::Refused],
-        proven: [true, unit_as_found(setup)],
+        proven: [true, true],
         running: Start::Recovery,
         as_found: unit_as_found(setup),
         highest_floor: 0,
@@ -3356,7 +3358,7 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
         trial_starts: 0,
         trial_allowed: 0,
         cut_at: None,
-        run: UpdateRun { steps: 0, kept_starts: 0, trial_starts: 0, recovery_starts: 0, unproven_starts: 0, staged: 0, kept: 0, given_up: 0, refused: 0, writes: 0, cut: 0, spent: 0, floor: None, digest: 0xCBF2_9CE4_8422_2325 },
+        run: UpdateRun { steps: 0, kept_starts: 0, trial_starts: 0, recovery_starts: 0, staged: 0, kept: 0, given_up: 0, refused: 0, writes: 0, cut: 0, spent: 0, floor: None, digest: 0xCBF2_9CE4_8422_2325 },
     };
     let mut steps = data.get(1..).unwrap_or(&[]);
     if unit.as_found {
@@ -3367,6 +3369,8 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
         unit.slots[1] = unit.slots[0];
         if let Read::Loaded(found) = unit.read() {
             unit.trial_allowed = found.stored.trial.map_or(0, |t| t.starts_left as u32);
+            // a store found with the mark says the other slot's image is not a proven one
+            unit.proven[1 - found.stored.active as usize] = !found.stored.unproven;
         }
     } else {
         unit.kept_version = UPDATE_FIRST_VERSION;
@@ -3398,7 +3402,21 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
                     Ok(slot) => {
                         // never the kept slot, never while a trial runs, never below the floor
                         assert!(slot == 1 - stored.active && stored.trial.is_none() && offered >= stored.floor, "an offer of {offered} taken into slot {slot}: {stored:?}");
-                        // the image is written to its slot before anything is stored about it
+                        // Before the first byte of the image is written, the store is told
+                        // that the slot holds nothing proven. Power lost in that write, or a
+                        // store that takes none, and no image is written.
+                        assert_eq!(receive(stored, offered), Ok((Stored { unproven: true, ..stored }, slot)));
+                        let before_the_mark = stored;
+                        let stored = Stored { unproven: true, ..stored };
+                        match if held == Some(stored) { Wrote::Whole } else { unit.write(&stored) } {
+                            Wrote::Whole => {}
+                            Wrote::Cut { holds_new } => {
+                                unit.proven[slot as usize] &= !holds_new;
+                                unit.start();
+                                continue;
+                            }
+                            Wrote::Not => continue,
+                        }
                         unit.slots[slot as usize] = if with & 0x40 != 0 { Found::Refused } else { Found::Verified { version_counter: offered - (with >> 7) as u32 } };
                         unit.proven[slot as usize] = false;
                         let Some((staged, status)) = stage(stored, offered, starts) else {
@@ -3406,8 +3424,12 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
                             continue;
                         };
                         assert!(starts > 0, "a trial with no start was staged");
-                        assert_eq!(staged, Stored { trial: Some(sensor_update::Trial { slot, starts_left: starts, offered }), ..stored });
+                        assert_eq!(staged, Stored { trial: Some(sensor_update::Trial { slot, starts_left: starts, offered }), unproven: true, ..stored });
                         assert_eq!((status.state, status.slot, status.version_counter), (UpdateState::Verifying, slot, offered));
+                        // staging marks the slot by itself, for a caller that left the mark out;
+                        // and a trial of an image that counts as proven is no state of this code's
+                        assert_eq!(stage(before_the_mark, offered, starts), Some((staged, status)), "staged from before the mark");
+                        assert_eq!(offer(&Stored { unproven: false, ..staged }, offered), Err(OfferRefusal::Unreadable), "a trial of a proven image was read");
                         let wrote = unit.write(&staged);
                         if matches!(wrote, Wrote::Whole | Wrote::Cut { holds_new: true }) {
                             unit.run.staged += 1;
@@ -3421,6 +3443,7 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
                     Err(refusal) => {
                         unit.run.refused += 1;
                         assert_eq!(stage(stored, offered, starts), None, "an offer that was refused was staged");
+                        assert_eq!(receive(stored, offered), Err(refusal), "an offer that was refused was received");
                         match refusal {
                             OfferRefusal::OnTrial => assert!(stored.trial.is_some()),
                             OfferRefusal::BelowFloor { offered: o, floor } => assert!(stored.trial.is_none() && (o, floor) == (offered, stored.floor) && offered < floor, "{refusal:?} for {stored:?}"),
@@ -3450,7 +3473,8 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
                 if keeping {
                     // kept only after both; its slot is the kept one and the floor rises to its counter
                     assert!(handshake && self_test && status.state == UpdateState::Kept, "{status:?}");
-                    assert_eq!(after, Stored { active: slot, floor: stored.floor.max(version_counter), trial: None });
+                    // the other slot now holds the image kept before this one: proven
+                    assert_eq!(after, Stored { active: slot, floor: stored.floor.max(version_counter), trial: None, unproven: false });
                 } else {
                     assert_eq!((status.state, after), (UpdateState::ReturnedToPrevious, Stored { trial: None, ..stored }));
                 }
@@ -3512,7 +3536,8 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
 ///   and the floor then rises to its counter. An offer is never taken into the kept
 ///   slot, while a trial runs, or below the floor.
 /// - The recovery image starts only when the kept image cannot run and the other
-///   cannot either, or is the one whose trial just ended.
+///   cannot either, or was offered and never kept; and what the store says of the
+///   other slot is what the unit knows of it.
 /// - The store: a copy is whole only as the one form its state has; a whole write is
 ///   what the store then holds, in the copy that did not hold the newest state, under
 ///   the next number; it takes no state it could not read back and none with a lower
@@ -3523,10 +3548,10 @@ pub fn update_under(data: &[u8]) -> UpdateRun {
 ///   read.
 /// - A trial that ends without a start says why: its image is refused, is below the
 ///   floor, or has had its starts.
-///
-/// One thing it counts and does not forbid ([`UpdateRun::unproven_starts`]): when the
-/// kept image cannot run, the rules start the other slot, and that slot can hold an
-/// image that was offered and never kept. See `sensor-update`'s README.
+/// - **An image is started off trial only if it left the factory in its slot or was
+///   kept.** When the kept image cannot run, the other slot's is started only if it is
+///   such a one; an image that was offered and never kept is not, whatever became of
+///   its trial and wherever power was lost.
 /// - The same steps give the same life twice.
 pub fn update_store(data: &[u8]) {
     assert_eq!(update_under(data), update_under(data), "the same steps, another life");

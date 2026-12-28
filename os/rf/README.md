@@ -40,14 +40,14 @@ driver change. It is the part that can be built and tested before the radio hard
 | [`rf-correlate/`](rf-correlate/) | all | Connects rule firings, steady and periodic emitters and location broadcasts into hypotheses, each with the alternatives it could not rule out; takes firings and broadcasts from several receivers, each placed on one timeline with a bound, and says two things overlapped only for the time they surely did; takes a steady or periodic emitter a sensor unit measured, and pairs it only if the unit was seen to have been watching before it came on air; proposes, and joins nothing, that matching firings at two receivers are one transmitter; a hypothesis never opens an alert | None needed |
 
 ```
-cargo test --workspace --release --locked      # 732 tests, on the host
+cargo test --workspace --release --locked      # 735 tests, on the host
 ```
 
 ## Verification status — read before relying on it
 
 | Claim | Status | Evidence |
 |---|---|---|
-| The code matches the references it was written from | **unit-tested on the host** | 732 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
+| The code matches the references it was written from | **unit-tested on the host** | 735 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
 | Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; five defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and seventeen libFuzzer targets run for 300 s each on a development machine without the address sanitizer; the first eight also ran in CI with it, 60 s each (the last three changes to the checks of `sensor_ingest` and `sensor_detect` have not, nor have the ninth to seventeenth targets, `ais_line`, `adsb_frame`, `burst_list`, `spectra`, `correlate`, `iq_samples`, `emitter_area`, `update_store` and `track_pair`; the last seven are not parsers of bytes from the air: they hold the sorter with the hop detectors to a well-formed result on any list of bursts, the path from spectra to events to its own books on any frames at any times, the correlator to well-formed hypotheses that rest on what they name, whatever the times and bounds, the reader of a recording with the transform behind it to a report whose books add up and levels that stay in range, whatever the file holds, the position arithmetic to its two promises on scenes where their conditions hold, the update rules with their store to what they promise through any life of one unit, power lost in any write, and the track check to a distance never above a way between two places). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, run by hand, not gated | `cargo check -Zbuild-std=core --target aarch64-unknown-none-softfloat` |
 | It decodes or detects a real signal | **not tested** | No over-the-air capture and no real transmitter has been used. No detection rate, false-alarm rate or range is claimed. [`capture-replay`](capture-replay/) is the way a recording gets in, and has read only recordings its own tests made |
@@ -148,10 +148,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   verifier in its tests is a stand-in. The signing identity for sensor firmware is not
   decided, the recovery image is not designed, and B-3's own acceptance is not met by it.
   Its two-copy store was cut at every byte on arrays in a test; no storage part was
-  written, and the checksum is against accidents, not against a writer. When the kept
-  image cannot run, the other slot's image is started and becomes the kept one even if
-  it was offered and never kept; that is written down in its README and left for a
-  decision.
+  written, and the checksum is against accidents, not against a writer. An image that
+  was offered and never kept is not started off trial, on the condition that the caller
+  stores the mark before it writes the image; nothing here can see that order.
 - `sensor-detect`: one sensor's path, tested behind a simulated unit on spectra with no
   noise and one stand-in transmitter; with one burst a record, a unit allowed fewer records
   a second than a link sends packets still makes the rule fire, with a packet interval that

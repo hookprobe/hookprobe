@@ -37,7 +37,7 @@ same way. This crate and
 | `correlate` | `rf-correlate`: firings of the two rules for hoppers, frames of location broadcasts and spans from four receivers, in any order, at any times, each with whatever bound its caller states (a set-up byte, then three bytes a step, at most 300 steps; a time may be the same again, go back, or stand at the end of the counter, and a bound may be as wide as the counter) | Nothing stops it; every hypothesis is `Inferred`, may open no alert, establishes no identity, stays under its kind's most and rests on exactly what its kind names, on firings in enough windows; only the ExpressLRS rule is a control link; what is paired was, by the times and bounds the hypothesis itself states, surely on air together for the time set; one emitter is said to have stayed on air once, and two receivers to have heard one transmitter once for the pair; what is followed is only added to; the same steps give the same hypotheses twice, with two receivers under each other's numbers, and a thousand seconds later |
 | `iq_samples` | `capture-replay` and `iq-spectrum`: the bytes of a recording of complex samples in each of four formats (a set-up byte chooses the format, the sample rate, whether frames overlap, whether there is a window, and a start at the end of the time counter), through the transform into the pipeline | Nothing stops it. The report's books are right: whole samples and bytes left over add up to the bytes given, frames are what that many samples make and none is refused, only floating point has values that are no number, no more samples are at full scale than there are, each branch's mean is inside the format's range and the level no higher than both branches at full scale give. Cut into pieces any way, the events and the report are the same. With I and Q exchanged, the books are the same the other way round. Through `iq-spectrum` alone as 16-bit samples: a frame's time is the stated start plus its first sample's time into the recording and never before the frame before it, every level is between nothing and both branches at full scale in one bin, and zeros are flat |
 | `emitter_area` | `emitter-position`: up to eight stations, a searched area and up to eight bursts. The arrivals are worked out by the check from a place it knows, with whole numbers: the distance rounded down and up, the time light or the slowest signal allowed takes for it, and the receiver's clock bound either side (or, on a flag, times from no place at all) | Nothing stops it. `pair`: the books add up; a group has at least two arrivals, one a station, each in no other group, and every two of them can be one burst by the rule as stated; a burst whose centres are stated no further apart than allowed is never split, into groups or into single arrivals. `locate`: fewer than three receivers give no area and say so, and only they; an area given lies in the searched area and clear of its edge, is no wider than the limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for; "too wide" is wider than the limit; if the emitter is in the searched area and height range the answer is never "inconsistent" and an area given holds it; with room for 64 cells in place of 16 the area is inside the first, or no place fits. The stations in the other order, and everything moved to another origin and a later time, give the same groups and areas |
-| `update_store` | `sensor-update`: the life of one sensor unit. Images are offered, written, staged, kept, given up and damaged; the unit starts again and again; writes to its store of two copies are cut short at any byte; or the store is taken as the 48 bytes found | Nothing stops it. Nothing starts that the verifier refused, nothing below the floor, nothing older than an image that was kept; the floor the store shows never falls. An image on trial starts no more often than it was given starts; it is kept only after its handshake and its self-test, and the floor then rises to its counter; an offer is never taken into the kept slot, during a trial or below the floor; a trial that ends without a start says why. The recovery image starts only when the kept image cannot run and the other cannot or is the one whose trial just ended. The store: a copy is whole only as the one form of its state; a whole write is what the store then holds, in the copy that did not hold the newest state, under the next number; after a write cut at any byte it holds the state before the write or the state being written; it takes no state it could not read back and none with a lower floor; this code's own writes never leave a contradiction or nothing to read. The same steps give the same life twice |
+| `update_store` | `sensor-update`: the life of one sensor unit. Images are offered, written, staged, kept, given up and damaged; the unit starts again and again; writes to its store of two copies are cut short at any byte; or the store is taken as the 48 bytes found | Nothing stops it. Nothing starts that the verifier refused, nothing below the floor, nothing older than an image that was kept; the floor the store shows never falls. An image on trial starts no more often than it was given starts; it is kept only after its handshake and its self-test, and the floor then rises to its counter; an offer is never taken into the kept slot, during a trial or below the floor; a trial that ends without a start says why. An image is started off trial only if it left the factory in its slot or was kept. The recovery image starts only when the kept image cannot run and the other cannot or was offered and never kept; what the store says of the other slot is what the unit knows of it. The store: a copy is whole only as the one form of its state; a whole write is what the store then holds, in the copy that did not hold the newest state, under the next number; after a write cut at any byte it holds the state before the write or the state being written; it takes no state it could not read back and none with a lower floor; this code's own writes never leave a contradiction or nothing to read. The same steps give the same life twice |
 | `track_pair` | `track-check`: two position reports of one sender, some off the globe, the longest time between them and the caller's limits, in both units a place is carried in | Nothing stops it. There is a distance for two places on the globe and for no others, the same either way round and in either unit; a place is no distance from itself. The distance is never above a way between the two on the low sphere (along a meridian and then the parallel nearer a pole, or over either pole) and never above half the way round. On one meridian and on the equator it is the chord of the angle between them, within rounding of a lower bound of it and not above an upper one; on one meridian a place a step further away is no nearer. The verdict: none without two places on the globe and a time that can have passed; the speed is the distance less both errors over the time, rounded down; an implausible track when that is over the limit and only then; more time or more room for error never makes it faster |
 
 Every record made along the way is also checked against the evidence rules: an Observation
@@ -65,7 +65,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-317 inputs, written by `examples/seeds.rs` and never stored in the repository:
+321 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -134,18 +134,19 @@ is stated; times that come from no place, cut and not cut; an area not cut at al
 one cut as deep as may be; an area that is not square, with small cells and with cells
 of 100 m; a bench in millimetres and a region in hundreds of metres; and eight bursts
 each heard by some of eight stations). A test pins what became of the arrivals and what
-each burst's own arrivals gave. And forty-five lives of a sensor unit for the update
+each burst's own arrivals gave. And forty-nine lives of a sensor unit for the update
 rules and their store (as it left the factory; an update kept, never confirmed, failing
 its self-test, with a handshake and no self-test; an offer during a trial, an older
 image after one was kept, two updates one after the other; an image the verifier
 refuses and one older than it says; the kept image damaged, the trial image damaged,
-the kept image damaged during a trial and after a trial was given up; every kind of
+the kept image damaged during a trial, after a trial was given up and beside an image
+never staged; every kind of
 write cut short at every field of a copy; a store three writes from spent; and stores
 as found: zeros, erased, one whole copy, a trial, numbers that are not neighbours, a
-newer copy with the lower floor, a floor above every image, a bit changed, six copies
-with a right checksum that are not the one form of any state, two copies written out
-byte by byte from the layout and not by the crate, and a store written for the first
-time). A test pins each life's starts, images, writes and floor. And twenty-four pairs
+newer copy with the lower floor, a floor above every image, a bit changed, eight copies
+with a right checksum that are not the one form of any state, three copies written out
+byte by byte from the layout and not by the crate, a second copy of the factory's image
+with the first damaged, and a store written for the first time). A test pins each life's starts, images, writes and floor. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -452,43 +453,60 @@ small as it can be.
 `track_pair` found no defect in `track-check`. `update_store` broke nothing that
 `sensor-update` states, and showed one thing its rules allow that the requirement they
 follow does not: when the kept image cannot run, the other slot's image is started and
-becomes the kept one even if it was offered and never kept. That is written down in
-[`sensor-update`'s README](../sensor-update/README.md) and left for a decision; the
-check counts such starts and does not forbid them. Run by hand, 300 s each, without the
-sanitizer, under a memory limit of 2048 MB:
+becomes the kept one even if it was offered and never kept. At first that was written
+down in [`sensor-update`'s README](../sensor-update/README.md) and the check counted
+such starts. Later the same day the rules were changed: the store marks a slot as
+holding nothing proven before an image is written to it, the mark goes only when an
+image is kept, and nothing is started off trial from a marked slot. The check now
+forbids such a start, follows the new step (the mark is written first, and that write
+can be cut like any other), and has forty-nine seeds. Run by hand, 300 s each, without
+the sanitizer, under a memory limit of 2048 MB, `update_store` before the change and
+after it:
 
 ```
 update_store:  Done 2853012 runs in 301 second(s)    cov 232 -> 260   0 crashes
 track_pair:    Done 95852201 runs in 301 second(s)   cov 61 -> 83     0 crashes
+update_store:  Done 3621482 runs in 301 second(s)    cov 249 -> 280   0 crashes   (after the change)
 ```
 
 Neither has run in CI.
 
 ### What the `update_store` check stops
 
-57 faults were put into `sensor-update`, one at a time: in the rules, a condition for a
+After the change to the rules, 65 faults were put into `sensor-update`, one at a time
+(57 before it, and eight more for the mark): in the rules, a condition for a
 start, an offer, a keeping or a giving up left out or turned round, a count of starts
-not used up, the floor not raised, a report of the wrong kind; in the store, a field
+not used up, the floor not raised, a report of the wrong kind, the mark not set, not
+kept, not cleared or not asked about; in the store, a field
 not written or written elsewhere, a number allowed that no write has, a copy taken as
 whole without the comparison that makes it so, the older copy taken for the newer, a
 contradiction read as a state, a write aimed at the copy that holds the newest state.
 
 | | Faults |
 |---|---|
-| A test of this crate failed | 56 |
-| of those, a stated property failed (on seeds, on mutations or on random bytes) | 51 |
-| of those, only the test that pins the forty-five seeds | 5 |
+| A test of this crate failed | 64 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 59 |
+| of those, only the test that pins the forty-nine seeds | 5 |
 | Nothing here failed | 1 |
 
-The first run stopped 55, 45 of them by a property. Six properties were added for what
+The run of all 65 stopped 62, 57 of them by a property. Two of the three left were
+stopped only by `sensor-update`'s own tests: a trial read back of an image that counts
+as proven, and staging that does not set the mark where the caller left `receive` out
+(this check's unit never leaves it out). A property was added for each, and each of the
+two was then put in again alone and stopped. The third is the one below that changes
+nothing.
+
+Before the change, with 57 faults: the first run stopped 55, 45 of them by a property. Six properties were added for what
 only the pinned seeds had stopped or nothing had: a whole copy's form stated here and
 not asked of the crate, which two whole copies are taken, the image whose trial ends at
 a start not being started at it, no trial staged without a start, and a report from the
 slot that is not on trial changing nothing. That last one nothing in `sensor-update`'s
-own tests stopped either; it has a test there now. The five that only the pinned seeds
-stop change the layout of a copy and nothing else (the layout byte, the number written
-once, three changes to the checksum): a store written and read by the same code works
-as before, and two seeds written out byte by byte from the layout, not by the crate,
+own tests stopped either; it has a test there now.
+
+Before and after the change, the five that only the pinned seeds stop are the same:
+they change the layout of a copy and nothing else (the layout byte, the number written
+once, three changes to the checksum). A store written and read by the same code works
+as before, and the seeds written out byte by byte from the layout, not by the crate,
 are what notices. The one fault nothing stops changes nothing: it lets the write's
 number wrap where it cannot reach the end, since a copy with the last number is never
 whole.

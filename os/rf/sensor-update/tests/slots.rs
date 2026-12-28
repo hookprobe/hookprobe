@@ -4,7 +4,7 @@
 //! it to: no signature is checked anywhere here.
 
 use sensor_ingest::{UpdateState, UpdateStatus};
-use sensor_update::{abandon, at_start, confirm, offer, stage, Decision, Found, OfferRefusal, Start, Stored, Trial};
+use sensor_update::{abandon, at_start, confirm, offer, receive, stage, Decision, Found, OfferRefusal, Start, Stored, Trial};
 
 const GOOD: fn(u32) -> Found = |version_counter| Found::Verified { version_counter };
 const STARTS: u8 = 3;
@@ -33,14 +33,14 @@ fn a_new_image_runs_on_trial_and_is_kept_once_it_has_shaken_hands_and_passed_its
     let d = at_start(stored, [GOOD(3), GOOD(4)]);
     assert_eq!(d.start, slot(1, 4, true));
     assert_eq!(d.report, said(UpdateState::Trial, 1, 4));
-    assert_eq!(d.stored, Stored { active: 0, floor: 3, trial: Some(Trial { slot: 1, starts_left: 2, offered: 4 }) }, "the floor waits");
+    assert_eq!(d.stored, Stored { active: 0, floor: 3, trial: Some(Trial { slot: 1, starts_left: 2, offered: 4 }), unproven: true }, "the floor waits");
 
     // One of the two is not enough.
     assert_eq!(confirm(d.stored, d.start, true, false), (d.stored, None));
     assert_eq!(confirm(d.stored, d.start, false, true), (d.stored, None));
     let (kept, report) = confirm(d.stored, d.start, true, true);
     assert_eq!(report, said(UpdateState::Kept, 1, 4));
-    assert_eq!(kept, Stored { active: 1, floor: 4, trial: None });
+    assert_eq!(kept, Stored { active: 1, floor: 4, trial: None, unproven: false });
 
     assert_eq!(at_start(kept, [GOOD(3), GOOD(4)]).start, slot(1, 4, false));
     // The next image goes to the slot the old one is in.
@@ -60,7 +60,7 @@ fn an_image_that_is_never_confirmed_gets_its_starts_and_then_the_unit_goes_back(
     let d = at_start(stored, slots);
     assert_eq!(d.start, slot(0, 3, false), "back on the image that was kept");
     assert_eq!(d.report, said(UpdateState::ReturnedToPrevious, 1, 4));
-    assert_eq!(d.stored, Stored::first(3), "the floor never moved, so going back was possible");
+    assert_eq!(d.stored, Stored { unproven: true, ..Stored::first(3) }, "the floor never moved, so going back was possible");
     // And it stays there.
     assert_eq!(at_start(d.stored, slots), Decision { start: slot(0, 3, false), stored: d.stored, report: None });
     // A confirmation that comes after the trial is over keeps nothing.
@@ -73,7 +73,7 @@ fn a_failed_self_test_ends_the_trial_at_once() {
     let d = at_start(stored, [GOOD(3), GOOD(4)]);
     let (after, report) = abandon(d.stored, d.start);
     assert_eq!(report, said(UpdateState::ReturnedToPrevious, 1, 4));
-    assert_eq!(after, Stored::first(3));
+    assert_eq!(after, Stored { unproven: true, ..Stored::first(3) });
     assert_eq!(at_start(after, [GOOD(3), GOOD(4)]).start, slot(0, 3, false));
     // An image that is not on trial has no trial to give up.
     assert_eq!(abandon(after, slot(0, 3, false)), (after, None));
@@ -86,7 +86,7 @@ fn a_tampered_image_is_never_started() {
     let d = at_start(stored, [GOOD(3), Found::Refused]);
     assert_eq!(d.start, slot(0, 3, false));
     assert_eq!(d.report, said(UpdateState::RefusedSignature, 1, 4));
-    assert_eq!(d.stored, Stored::first(3));
+    assert_eq!(d.stored, Stored { unproven: true, ..Stored::first(3) });
 
     // Damaged between two starts of its trial.
     let (stored, _) = stage(Stored::first(3), 4, STARTS).unwrap();
@@ -97,7 +97,7 @@ fn a_tampered_image_is_never_started() {
 
 #[test]
 fn an_older_image_is_refused_when_offered_and_again_when_found() {
-    let kept = Stored { active: 1, floor: 4, trial: None };
+    let kept = Stored { active: 1, floor: 4, trial: None, unproven: false };
     assert_eq!(offer(&kept, 3), Err(OfferRefusal::BelowFloor { offered: 3, floor: 4 }));
     assert_eq!(stage(kept, 3, STARTS), None);
     assert_eq!(offer(&kept, 4), Ok(0), "the same version again is not a step back");
@@ -107,13 +107,13 @@ fn an_older_image_is_refused_when_offered_and_again_when_found() {
     let d = at_start(stored, [GOOD(2), GOOD(4)]);
     assert_eq!(d.start, slot(1, 4, false));
     assert_eq!(d.report, said(UpdateState::RefusedVersion, 0, 2));
-    assert_eq!(d.stored, kept);
+    assert_eq!(d.stored, Stored { unproven: true, ..kept }, "the trial is over and what the slot holds stays unproven");
 }
 
 #[test]
 fn when_the_kept_image_is_damaged_the_older_one_does_not_come_back() {
     // Slot 1 was kept at version 4; slot 0 still holds version 3, properly signed.
-    let kept = Stored { active: 1, floor: 4, trial: None };
+    let kept = Stored { active: 1, floor: 4, trial: None, unproven: false };
     let d = at_start(kept, [GOOD(3), Found::Refused]);
     assert_eq!(d.start, Start::Recovery, "a signed older image is still a rollback");
     assert_eq!(d.stored, kept);
@@ -124,24 +124,69 @@ fn when_the_kept_image_is_damaged_the_older_one_does_not_come_back() {
     let d = at_start(stored, [GOOD(4), Found::Refused]);
     assert_eq!(d.start, slot(0, 4, true));
     let (kept, _) = confirm(d.stored, d.start, true, true);
-    assert_eq!(kept, Stored { active: 0, floor: 4, trial: None });
+    assert_eq!(kept, Stored { active: 0, floor: 4, trial: None, unproven: false });
 }
 
 #[test]
 fn when_the_kept_image_is_damaged_an_equal_one_in_the_other_slot_runs() {
-    let kept = Stored { active: 1, floor: 4, trial: None };
+    let kept = Stored { active: 1, floor: 4, trial: None, unproven: false };
     let d = at_start(kept, [GOOD(4), Found::Refused]);
     assert_eq!(d.start, slot(0, 4, false));
-    assert_eq!(d.stored, Stored { active: 0, floor: 4, trial: None });
+    assert_eq!(d.stored, Stored { active: 0, floor: 4, trial: None, unproven: false });
 }
 
 #[test]
 fn an_unconfirmed_image_does_not_become_the_kept_one_by_default() {
     // The trial has no starts left and the kept image is damaged.
-    let stored = Stored { active: 0, floor: 3, trial: Some(Trial { slot: 1, starts_left: 0, offered: 4 }) };
+    let stored = Stored { active: 0, floor: 3, trial: Some(Trial { slot: 1, starts_left: 0, offered: 4 }), unproven: true };
     let d = at_start(stored, [Found::Refused, GOOD(4)]);
     assert_eq!(d.start, Start::Recovery);
     assert_eq!(d.report, said(UpdateState::ReturnedToPrevious, 1, 4));
+    // nor at the start after that, when no trial is left to remember it by
+    assert_eq!(d.stored, Stored { active: 0, floor: 3, trial: None, unproven: true });
+    assert_eq!(at_start(d.stored, [Found::Refused, GOOD(4)]), Decision { start: Start::Recovery, stored: d.stored, report: None });
+}
+
+#[test]
+fn an_image_that_gave_its_trial_up_is_not_started_when_the_kept_one_goes() {
+    let (marked, _) = receive(Stored::first(3), 4).unwrap();
+    let (stored, _) = stage(marked, 4, STARTS).unwrap();
+    let d = at_start(stored, [GOOD(3), GOOD(4)]);
+    let (stored, report) = abandon(d.stored, d.start);
+    assert_eq!(report, said(UpdateState::ReturnedToPrevious, 1, 4));
+    assert_eq!(stored, Stored { active: 0, floor: 3, trial: None, unproven: true });
+    // the kept image still runs; when it is damaged the one that gave up does not take its place
+    assert_eq!(at_start(stored, [GOOD(3), GOOD(4)]).start, slot(0, 3, false));
+    assert_eq!(at_start(stored, [Found::Refused, GOOD(4)]), Decision { start: Start::Recovery, stored, report: None });
+    // a new offer is taken over it, and that one can be kept
+    assert_eq!(receive(stored, 5), Ok((stored, 1)));
+    let (stored, _) = stage(stored, 5, STARTS).unwrap();
+    let d = at_start(stored, [Found::Refused, GOOD(5)]);
+    assert_eq!(d.start, slot(1, 5, true));
+    assert_eq!(confirm(d.stored, d.start, true, true).0, Stored { active: 1, floor: 5, trial: None, unproven: false });
+}
+
+#[test]
+fn an_image_written_and_never_staged_is_not_started() {
+    // the mark is stored before the first byte of the image; power goes before the trial is staged
+    let (marked, target) = receive(Stored::first(3), 4).unwrap();
+    assert_eq!((marked, target), (Stored { active: 0, floor: 3, trial: None, unproven: true }, 1));
+    assert_eq!(at_start(marked, [GOOD(3), GOOD(4)]).start, slot(0, 3, false));
+    assert_eq!(at_start(marked, [Found::Refused, GOOD(4)]), Decision { start: Start::Recovery, stored: marked, report: None });
+    // an offer that would be refused marks nothing
+    assert_eq!(receive(Stored::first(3), 2), Err(OfferRefusal::BelowFloor { offered: 2, floor: 3 }));
+    assert_eq!(receive(stage(marked, 4, STARTS).unwrap().0, 5), Err(OfferRefusal::OnTrial));
+}
+
+#[test]
+fn keeping_an_image_leaves_the_one_before_it_as_the_proven_other() {
+    // version 4 again over version 4: once it is kept, the first is what the other slot holds
+    let (stored, _) = stage(Stored::first(4), 4, STARTS).unwrap();
+    assert!(stored.unproven, "staging marks the slot even where receive was left out");
+    let d = at_start(stored, [GOOD(4), GOOD(4)]);
+    let (kept, _) = confirm(d.stored, d.start, true, true);
+    assert_eq!(kept, Stored { active: 1, floor: 4, trial: None, unproven: false });
+    assert_eq!(at_start(kept, [GOOD(4), Found::Refused]).start, slot(0, 4, false));
 }
 
 #[test]
@@ -166,9 +211,11 @@ fn one_trial_at_a_time() {
 #[test]
 fn storage_that_cannot_be_read_starts_the_recovery_image() {
     for stored in [
-        Stored { active: 2, floor: 0, trial: None },
-        Stored { active: 0, floor: 0, trial: Some(Trial { slot: 0, starts_left: 3, offered: 9 }) },
-        Stored { active: 1, floor: 0, trial: Some(Trial { slot: 7, starts_left: 3, offered: 9 }) },
+        Stored { active: 2, floor: 0, trial: None, unproven: false },
+        Stored { active: 0, floor: 0, trial: Some(Trial { slot: 0, starts_left: 3, offered: 9 }), unproven: true },
+        Stored { active: 1, floor: 0, trial: Some(Trial { slot: 7, starts_left: 3, offered: 9 }), unproven: true },
+        // a trial of an image that counts as proven
+        Stored { active: 1, floor: 0, trial: Some(Trial { slot: 0, starts_left: 3, offered: 9 }), unproven: false },
     ] {
         assert!(!stored.readable());
         assert_eq!(at_start(stored, [GOOD(9), GOOD(9)]), Decision { start: Start::Recovery, stored, report: None });
@@ -196,6 +243,8 @@ fn whatever_is_offered_damaged_or_left_unconfirmed_the_rules_hold() {
     // What the test knows and the code is not told.
     let mut highest_kept = 1u32;
     let mut trial_starts = 0u8;
+    // which slots hold an image that left the factory there or was kept
+    let mut proven = [true, false];
     let (mut starts, mut recoveries, mut kept, mut returned, mut refused_offers) = (0u64, 0u64, 0u64, 0u64, 0u64);
 
     for _ in 0..400_000 {
@@ -207,6 +256,9 @@ fn whatever_is_offered_damaged_or_left_unconfirmed_the_rules_hold() {
                     Ok(target) => {
                         assert_ne!(target, stored.active, "the kept slot was named for writing");
                         assert!(version_counter >= highest_kept);
+                        // the slot is marked before anything is written to it
+                        stored = receive(stored, version_counter).expect("what is offered can be received").0;
+                        proven[target as usize] = false;
                         // What lands in the slot: the image, a damaged one, or a signed older one.
                         slots[target as usize] = match rng.next(8) {
                             0 => Found::Refused,
@@ -244,6 +296,7 @@ fn whatever_is_offered_damaged_or_left_unconfirmed_the_rules_hold() {
                 } else {
                     assert_eq!(slot, d.stored.active);
                     assert!(d.stored.trial.is_none());
+                    assert!(proven[slot as usize], "an image that was never kept was started off trial");
                 }
             }
             Start::Recovery => {
@@ -270,6 +323,7 @@ fn whatever_is_offered_damaged_or_left_unconfirmed_the_rules_hold() {
             assert_eq!(d.start, Start::Slot { slot, version_counter, on_trial: true }, "kept something that was not running on trial");
             assert_eq!((after.active, after.floor, after.trial), (slot, version_counter.max(stored.floor), None));
             highest_kept = highest_kept.max(version_counter);
+            proven[slot as usize] = true;
             kept += 1;
         } else {
             assert_eq!((after.active, after.floor), (stored.active, stored.floor));
@@ -279,5 +333,5 @@ fn whatever_is_offered_damaged_or_left_unconfirmed_the_rules_hold() {
     }
     println!("{starts} starts: {kept} images kept, {returned} trials run out, {refused_offers} older offers refused, {recoveries} starts of the recovery image, floor {highest_kept}");
     // The figures the README states.
-    assert_eq!((starts, kept, returned, refused_offers, recoveries), (400_000, 40_267, 3_924, 40_006, 25_417));
+    assert_eq!((starts, kept, returned, refused_offers, recoveries), (400_000, 40_278, 3_924, 40_009, 50_373));
 }
