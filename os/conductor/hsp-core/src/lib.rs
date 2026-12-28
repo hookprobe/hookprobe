@@ -258,6 +258,12 @@ struct Work {
     stage: Stage,
     /// The command found the volume full: a reclaim is under way before it carries on.
     reclaiming: bool,
+    /// Before it, what the store can give back without a commit or a walk ([`hpsf::Fs::release`]).
+    releasing: bool,
+    /// The volume had no room for the commit a reclaim begins with: the walk goes without one.
+    uncommitted: bool,
+    /// The blocks that were free when a reclaim that walks began (none: this one does not walk).
+    walk_from: Option<u64>,
     /// That reclaim was asked for: a command that finds the volume full again is refused.
     reclaimed: bool,
     /// The command found its namespace at its limit: a walk counts anew before it carries on, once. 1: the walk
@@ -336,6 +342,17 @@ pub const RECOUNT_EVERY: u64 = 900;
 /// snapshot right must not keep the node walking by taking and removing snapshots; a first value, until a walk
 /// of the 2 TB disk has been timed).
 pub const RECOUNT_FLOOR: u64 = 60;
+
+/// Walks for space on a full volume: [`FULL_WALKS`] at once, then one in this many seconds. With snapshots every
+/// reclaim walks every tree, and without a bound each refused upload was a walk (2026-12-28). Not counted: a
+/// reclaim that needs no walk, a walk that gave back one part in [`WORTH_A_WALK`] of the volume (writing that
+/// much again costs a device more than the walk costs the node), and one for a delete, which makes room.
+pub const FULL_WALK_EVERY: u64 = 600;
+/// See [`FULL_WALK_EVERY`]. Enough for an owner who finds the volume full, deletes something and tries again.
+pub const FULL_WALKS: u64 = 4;
+/// See [`FULL_WALK_EVERY`]. More than the reserve ([`hpsf::Space::reserve`]) that deletes use up and a walk
+/// gives back.
+pub const WORTH_A_WALK: u64 = 32;
 
 /// The longest a device may lock a snapshot it takes, in seconds from the node's wall clock (30 days, the lock of
 /// a scheduled one). Without a bound, a device with the snapshot right could hold `SCHEDULED` snapshots for ever
@@ -465,6 +482,10 @@ pub struct Core<'c> {
     before_objects: [u32; WATCHED],
     /// No walk to count anew for a namespace at its limit before this time ([`RECOUNT_EVERY`]).
     recount_after: u64,
+    /// The earliest that time can become ([`RECOUNT_FLOOR`] after the last such walk).
+    recount_floor: u64,
+    /// The time by which the walks for space made so far are paid for, at one in [`FULL_WALK_EVERY`].
+    walks_paid: u64,
 }
 
 /// The fields of a request's envelope.
@@ -599,7 +620,7 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED], recount_after: 0, owner: None, owner_read: false, walk_every: WALK_EVERY, walked: None, skipped: false }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED], recount_after: 0, recount_floor: 0, walks_paid: 0, owner: None, owner_read: false, walk_every: WALK_EVERY, walked: None, skipped: false }
     }
 
     /// A core that is not started: for a `static`, so that the core (about 16 KiB) is never built on a stack
@@ -608,7 +629,7 @@ impl<'c> Core<'c> {
     ///
     /// `static mut CORE: Core<'static> = Core::idle();` then, once, `CORE.start(secret, hashes)`.
     pub const fn idle() -> Self {
-        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED], recount_after: 0, owner: None, owner_read: false, walk_every: WALK_EVERY, walked: None, skipped: false }
+        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], idle_after: IDLE, next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0, before_device: [0; WATCHED], before_objects: [0; WATCHED], recount_after: 0, recount_floor: 0, walks_paid: 0, owner: None, owner_read: false, walk_every: WALK_EVERY, walked: None, skipped: false }
     }
 
     /// Start a core in place, as [`Core::new`] would make it: `secret` and the room for hashes are set, and
@@ -630,7 +651,8 @@ impl<'c> Core<'c> {
         self.seen.as_flattened_mut().fill(0);
         self.window = 0;
         (self.before_device, self.before_objects) = ([0; WATCHED], [0; WATCHED]);
-        self.recount_after = 0;
+        (self.recount_after, self.recount_floor) = (0, 0);
+        self.walks_paid = 0;
         (self.owner, self.owner_read, self.walk_every, self.walked, self.skipped) = (None, false, WALK_EVERY, None, false);
     }
 
@@ -963,14 +985,42 @@ impl<'c> Core<'c> {
         }
         let rights = who.rights(env.namespace, env.capability);
         let volume = who.volume(env.capability);
-        let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start, reclaiming: false, reclaimed: false, recounting: 0, recounted: false });
+        let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start, reclaiming: false, releasing: false, uncommitted: false, walk_from: None, reclaimed: false, recounting: 0, recounted: false });
         // A command that finds the volume full has the store reclaim, once, and carries on from where it stopped:
         // space that deletes and overwrites gave back is used without anyone asking for a reclaim. On a volume with
         // snapshots that reclaim walks every tree (`docs/storage/snapshot-aware-reclaim.md`, option 0).
         let r = loop {
+            if work.releasing {
+                match step(fs, |fs| fs.release()) {
+                    Ok(freed) => {
+                        // If the reclaim will walk: not more often than this, unless the command makes room.
+                        let makes_room = matches!(env.kind, msg::DELETE_OBJECT | msg::DELETE_SNAPSHOT);
+                        work.releasing = false;
+                        work.reclaiming = freed || makes_room || self.walks_paid <= now.saturating_add((FULL_WALKS - 1) * FULL_WALK_EVERY);
+                        work.walk_from = (!freed && work.reclaiming && !makes_room).then(|| fs.space().free());
+                        if work.walk_from.is_some() {
+                            self.walks_paid = self.walks_paid.max(now).saturating_add(FULL_WALK_EVERY);
+                        }
+                    }
+                    Err(e) => break Err(e),
+                }
+            }
             if work.reclaiming {
-                match step(fs, |fs| fs.reclaim()) {
-                    Ok(()) => work.reclaiming = false,
+                let uncommitted = work.uncommitted;
+                match step(fs, |fs| if uncommitted { fs.walk_uncommitted() } else { fs.reclaim() }) {
+                    // No room for the commit a reclaim begins with: walk without it.
+                    Err(Stop::Refuse(Refuse(code::FULL, _))) if !work.uncommitted => {
+                        work.uncommitted = true;
+                        continue;
+                    }
+                    Ok(()) => {
+                        work.reclaiming = false;
+                        // A walk that gave back this much was worth it, and writing it again costs a device more.
+                        let gained = work.walk_from.take().map_or(0, |from| fs.space().free().saturating_sub(from));
+                        if gained > 0 && gained >= fs.dev_mut().blocks() / WORTH_A_WALK {
+                            self.walks_paid = self.walks_paid.saturating_sub(FULL_WALK_EVERY);
+                        }
+                    }
                     Err(e) => break Err(e),
                 }
             }
@@ -990,12 +1040,12 @@ impl<'c> Core<'c> {
                 }
             }
             match self.command(fs, &env, who, rights, volume, device, now, msg, data, out, data_out, &mut work) {
-                Err(Stop::Refuse(Refuse(code::FULL, _))) if !work.reclaimed => (work.reclaiming, work.reclaimed) = (true, true),
+                Err(Stop::Refuse(Refuse(code::FULL, _))) if !work.reclaimed => (work.releasing, work.reclaimed) = (true, true),
                 // What snapshots hold of a namespace is right or too high between walks: a namespace is refused
                 // only on a count a walk has made, and a device cannot make the node walk more often than this.
                 Err(Stop::Refuse(Refuse(code::QUOTA, _))) if !work.recounted && now >= self.recount_after => {
                     (work.recounting, work.recounted) = (1, true);
-                    self.recount_after = now.saturating_add(RECOUNT_EVERY);
+                    (self.recount_after, self.recount_floor) = (now.saturating_add(RECOUNT_EVERY), now.saturating_add(RECOUNT_FLOOR));
                 }
                 r => break r,
             }
@@ -2026,7 +2076,9 @@ impl<'c> Core<'c> {
                     // at its limit is counted anew without waiting. Removing a snapshot is the way to make
                     // room, and it takes the volume's snapshot right, so a device at its limit alone gains no
                     // walk by this. Not at once if the node has just walked: one such walk in [`RECOUNT_FLOOR`].
-                    Ok(false) => self.recount_after = self.recount_after.min(self.recount_after.saturating_sub(RECOUNT_EVERY).saturating_add(RECOUNT_FLOOR)),
+                    Ok(false) => {
+                        self.recount_after = self.recount_after.min(self.recount_floor);
+                    }
                     Ok(true) => {}
                 }
                 let root = fs.generation();

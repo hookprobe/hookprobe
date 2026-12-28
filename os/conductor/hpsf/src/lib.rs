@@ -263,6 +263,8 @@ impl Ptr {
 /// Which blocks may not be written: one bit per block of the device, in memory the caller gives.
 pub struct Space<'m> {
     bits: &'m mut [u64],
+    /// Blocks not in use, kept with the bitmap.
+    free: u64,
     blocks: u64,
     /// Where the next search starts.
     next: u64,
@@ -314,7 +316,7 @@ impl<'m> Space<'m> {
     }
 
     fn new(bits: &'m mut [u64], blocks: u64) -> Option<Self> {
-        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, top: blocks - 1, top_at_start: blocks - 1, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false, dirty: Default::default(), written: Default::default(), quiet: false, touched: false, usage: None, counting: 0, count_want: false })
+        (bits.len() >= Self::words(blocks) && blocks > RING).then(|| Self { free: Self::count_free(bits, blocks), bits, blocks, next: RING, top: blocks - 1, top_at_start: blocks - 1, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false, dirty: Default::default(), written: Default::default(), quiet: false, touched: false, usage: None, counting: 0, count_want: false })
     }
 
     fn clear(&mut self) {
@@ -322,6 +324,7 @@ impl<'m> Space<'m> {
         self.fresh = false;
         self.saw_snapshot = false;
         self.bits.fill(0);
+        self.free = self.blocks;
         // The ring is never handed out.
         for n in 0..RING {
             self.mark(n);
@@ -333,6 +336,7 @@ impl<'m> Space<'m> {
     pub(crate) fn mark(&mut self, n: u64) {
         if n < self.blocks {
             if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| self.bits.get_mut(i)) {
+                self.free = self.free.saturating_sub(u64::from(*w & (1 << (n % 64)) == 0));
                 *w |= 1 << (n % 64);
             }
             self.changed(n);
@@ -408,16 +412,31 @@ impl<'m> Space<'m> {
                 break;
             }
             if let Some(w) = self.bits.get_mut(at) {
-                *w |= u64::from_le_bytes(*chunk);
+                // Bits past the end of the device stay clear.
+                let past = if at + 1 == words && !self.blocks.is_multiple_of(64) { !((1u64 << (self.blocks % 64)) - 1) } else { 0 };
+                let new = u64::from_le_bytes(*chunk) & !*w & !past;
+                self.free = self.free.saturating_sub(u64::from(new.count_ones()));
+                *w |= new;
             }
         }
-        // Bits past the end of the device stay clear.
-        if let Some(w) = self.bits.get_mut(words.saturating_sub(1)) {
-            let tail = self.blocks % 64;
-            if tail != 0 {
-                *w &= (1u64 << tail) - 1;
-            }
-        }
+    }
+
+    fn count_free(bits: &[u64], blocks: u64) -> u64 {
+        blocks.saturating_sub(bits.iter().take(Self::words(blocks)).map(|w| u64::from(w.count_ones())).sum())
+    }
+
+    /// Blocks not in use.
+    pub fn free(&self) -> u64 {
+        self.free
+    }
+
+    /// Blocks a chunk does not take ([`Space::take_run`]): 1/64 of a small volume, 8 MiB from 512 MiB on, 1/1024
+    /// from 8 GiB on (2 GiB of 2 TiB). Deletes and commits write new blocks before any are given back, so a
+    /// volume filled to the last block could not even be emptied (seen 2026-12-28: every delete answered `Full`
+    /// until a restart). With snapshots only a walk gives those blocks back, so this is also how many deletes a
+    /// full volume takes from one walk to the next.
+    pub fn reserve(blocks: u64) -> u64 {
+        (blocks / 64).min(2048).max(blocks / 1024)
     }
 
     /// The leaves an undone operation wrote are dirty again.
@@ -433,6 +452,9 @@ impl<'m> Space<'m> {
 
     /// `n` free blocks in a row, marked used: the first of them.
     pub(crate) fn take_run(&mut self, n: u64) -> Option<u64> {
+        if self.free < n.saturating_add(Self::reserve(self.blocks)) {
+            return None;
+        }
         self.take_run_as(n, false)
     }
 
@@ -579,6 +601,7 @@ impl<'m> Space<'m> {
     fn unmark(&mut self, n: u64) {
         if n >= RING && n < self.blocks {
             if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| self.bits.get_mut(i)) {
+                self.free += u64::from(*w & (1 << (n % 64)) != 0);
                 *w &= !(1 << (n % 64));
             }
             self.top = self.top.max(n);
@@ -644,7 +667,7 @@ impl<'m> Space<'m> {
 
     /// Blocks in use (the ring included).
     pub fn count(&self) -> u64 {
-        self.bits.iter().map(|w| u64::from(w.count_ones())).sum()
+        self.blocks.saturating_sub(self.free)
     }
 }
 
@@ -1503,6 +1526,32 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             self.survey = Some(Survey::new(Goal::Check));
         }
         // Damaged if the state this store is at can no longer be read from the device.
+        self.step_survey()
+    }
+
+    /// Free what the ledger holds dead and no root names any more, without a commit and without a walk: a volume
+    /// too full to commit gets room by it. Whether the ledger stood in for a walk; if not, nothing was freed and
+    /// [`Fs::reclaim`] will walk.
+    pub fn release(&mut self) -> Result<bool, FsError> {
+        if self.scrubbing.is_some() || self.survey.is_some() {
+            return Ok(false);
+        }
+        self.load_dead()?;
+        Ok(!self.walk_wanted && self.release_dead())
+    }
+
+    /// Walk every tree as [`Fs::reclaim`] does, but with no commit before it: for a volume with no room left for
+    /// one. What is not committed yet is kept (the walk marks the working tree and the changes held for it).
+    pub fn walk_uncommitted(&mut self) -> Result<(), FsError> {
+        if self.scrubbing.is_some() {
+            return Err(FsError::Busy);
+        }
+        if self.survey.is_none() {
+            if self.space.fresh {
+                return Ok(());
+            }
+            self.survey = Some(Survey::new(Goal::Check));
+        }
         self.step_survey()
     }
 

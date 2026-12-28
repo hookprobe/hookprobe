@@ -189,6 +189,24 @@ What would hold it:
 - **A command that finds the volume full has the store reclaim once, then carries on from where it stopped.** If
   it finds the volume full again, it answers `FULL`. So space that deletes and overwrites gave back is used without
   anyone asking for a reclaim. On a volume with snapshots that reclaim is a walk, and the command waits for it.
+- **How often such a walk may be asked for, since 2026-12-28.** There was no limit: a device that deleted one
+  small object and sent an upload that did not fit, once a second, had the node walk 400 times in 400 seconds.
+  Now four walks at once, then one in ten minutes (`FULL_WALKS`, `FULL_WALK_EVERY`): the refused uploads walked 4 times in the same test, and the
+  deletes 30 times, once in 13, because that 64 MiB volume has a reserve of 256 blocks (next point). An
+  upload refused meanwhile is answered `FULL` with no walk. Not counted: a reclaim the ledger answers without a
+  walk, a walk that gave back 1/32 of the volume or more, and a walk for a delete. First values, until a walk of
+  the 2 TB disk has been timed.
+- **A full volume can be emptied, since 2026-12-28.** With the allocation map on, as the device runs it, small
+  files left so much old metadata that a volume of 16,384 blocks was full at 2,224 files of one block, with
+  6,672 blocks live, and then **refused every delete until the node was restarted**: a delete writes new blocks
+  before old ones are given back, and so does the commit a reclaim begins with. Now chunks leave a reserve
+  (`Space::reserve`: 1/64 of a small volume, 8 MiB from 512 MiB on, 1/1024 from 8 GiB on: 2 GiB of 2 TiB); what
+  the ledger holds dead is given back before the commit; and with no room even for that commit, the walk goes
+  without it. The same volume now takes 5,288 such files, and with files of two blocks 3,971 (303 before).
+  With snapshots only a walk gives back what a delete leaves behind, so a long run of deletes on a full volume
+  still walks each time the reserve is used up: about 20 blocks for a delete in that test, so by estimate every
+  26,000 deletes on 2 TiB. Tests: `hsp-core/tests/flood.rs`, with 327 disks as a power cut
+  could leave them. Nothing in the format changed.
 - **Chunks and metadata are taken from opposite ends of the volume** (`hpsf-v1-spec.md`, section 2). Found while
   testing the point above: with a reclaim only at "full", a volume of small chunks was full at 45% of its size,
   because freed metadata had left only holes too small for a chunk.
