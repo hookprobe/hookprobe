@@ -819,7 +819,7 @@ copy step changed too.
 
 ## Brand drift (ADR 0090)
 
-Brand work runs inside this factory (ADR 0090 D1, proposed 2026-12-27); there is no second queue. The brand's own
+Brand work runs inside this factory (ADR 0090 D1, accepted 2026-12-28); there is no second queue. The brand's own
 files (`brand/`, `tokens.json`, `DESIGN.md`, `tools/brand/`) are protected paths and gate g0 runs the brand lint, so
 no run can change them or pass by loosening a rule. `run.py` lists them as g0's acceptance material, and
 `types check` refuses a type whose scope reaches one that is not protected.
@@ -838,7 +838,11 @@ The steps, the routes and the instructions for an agent and a reviewer are in
 [How the software factory manages the brand](../../brand/07-factory.md).
 
 A person files one item as an issue and labels it. The first one is issue #3026 (`docs-fix`, 2026-12-27; run
-52128948948, merged as #3030).
+52128948948, merged as #3030). The first one for Mission Control is issue #3097 (`mc-ui-fix`).
+
+**After a run that removed drift, lower the baseline.** No run can: `tools/brand/baseline.json` is protected. The
+person who merges the run then runs `python3 tools/brand/lint.py --update-baseline` and commits it. Until then the
+old, higher count is still allowed, and `--drift` lists the entry under "Baseline above the count".
 
 Gate g0 does not judge wrong words in `docs/` (the lint reports them), so the type's evaluation fixture does: the
 `brand` check of `docs-fix` and `cleanup` fails a run that adds a wrong name or a banned word to a document it

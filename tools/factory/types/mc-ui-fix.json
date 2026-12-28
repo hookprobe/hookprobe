@@ -18,6 +18,7 @@
     "held_out": ["tools/factory/eval/**", "tools/factory/run.py"]
   },
   "pr_notes": [
-    "This changes the Mission Control UI embedded in the heqk image, so the CM5 shipping payload changes; until the soak a person decides whether it merges (shipping-payload rule)."
+    "This changes the Mission Control UI embedded in the heqk image, so the CM5 shipping payload changes; until the soak a person decides whether it merges (shipping-payload rule).",
+    "If this removed hard-coded colours, sizes or wrong words, lower the brand baseline after the merge, or the old count stays allowed: python3 tools/brand/lint.py --update-baseline (ADR 0090)."
   ]
 }
