@@ -51,7 +51,8 @@ class FakeGh:
     workflow-runs endpoint behaves as GitHub's: filtered by created window and status (a status or a conclusion),
     total_count is the true count, and at most LIST_CAP results are ever returned. `drop` loses runs from pages."""
 
-    def __init__(self, prs=None, run_list=None, downloads=None, drop=()):
+    def __init__(self, prs=None, run_list=None, downloads=None, drop=(), closed=()):
+        self.closed = list(closed)
         self.prs, self.run_list, self.downloads, self.calls = prs or {}, run_list or {}, downloads or {}, []
         self.drop = set(drop)
 
@@ -67,6 +68,9 @@ class FakeGh:
         self.calls.append(args)
         if args[:3] == ["gh", "pr", "view"]:
             return json.dumps(self.prs[int(args[3])]).encode()
+        if args[:3] == ["gh", "pr", "list"]:
+            assert args[args.index("--search") + 1].startswith("is:unmerged closed:2026-") and args[args.index("--repo") + 1] == REPO, args
+            return json.dumps(self.closed).encode()
         if args[:2] == ["gh", "api"]:
             paginate = "--paginate" in args
             url = [a for a in args[2:] if not a.startswith("-")][0]
@@ -102,6 +106,60 @@ def merged_pr(files=("docs/x.md",)):
 
 def run_of(pr, review="ok"):
     return {"pr": pr, "review": review}
+
+
+FIGURES = {"states": {"claims": {"approved": 38, "review": 1}, "assets": {}}, "due": {"claims": ["port-scan"], "assets": []}, "unread": 0, "drift": 3, "colours": [9, 1]}
+
+
+def closed(number, *files, more=0):
+    return {"number": number, "files": [{"path": f} for f in files], "changedFiles": len(files) + more}
+
+
+class Brand(unittest.TestCase):
+    def lines(self, runs=(), gh=None, **figures):
+        return "\n".join(metrics.brand_section("2026-12", list(runs), REPO, gh, lambda: json.dumps({**FIGURES, **figures})))
+
+    def test_what_waits_and_what_drifted(self):
+        text = self.lines(unread=2)
+        self.assertIn("- claims: 39 (approved 38, review 1); waiting for approval: 1; to look at again: 1 (port-scan)", text)
+        self.assertIn("- pictures and templates: 0; waiting for approval: 0; to look at again: 0", text)
+        self.assertIn("- drift in Mission Control: 3 old spots; colours that come from a token: 9 of 10", text)
+        self.assertIn("- records that cannot be read: 2", text)
+        self.assertNotIn("cannot be read", self.lines())
+
+    def test_runs_that_the_brand_check_stopped(self):
+        text = self.lines([{"brand": "pass"}, {"brand": "fail"}, {"brand": None}, {}])
+        self.assertIn("- factory runs that the brand check stopped: 1 of 2 it judged", text)
+        self.assertIn("stopped: 0 of 0 it judged", self.lines())
+
+    def test_the_brand_check_is_read_from_a_trace(self):
+        def event(checks):
+            return {"trace": {"trace_id": "trc_1"}, "run": {"kind": "factory", "type": "docs-fix", "attempt": 1, "correlation_id": "issue:1"},
+                    "time": {"occurred_at": "2026-12-14T10:00:00Z"}, "op": {"name": "gate.ran", "status": "failed"}, "attrs": {"gate": "eval:docs-fix", **checks}}
+        later = event({})                                                # a gate after it says nothing about the brand
+        self.assertEqual(metrics.summarise([json.dumps(event({"checks": {"brand": "fail"}})), json.dumps(later)])["brand"], "fail")
+        self.assertIsNone(metrics.summarise([json.dumps(event({"checks": {"links": "pass"}})), json.dumps(event({"checks": None}))])["brand"])
+
+    def test_brand_pull_requests_closed_without_a_merge(self):
+        prs = [closed(9, "tokens.json"), closed(4, "docs/x.md", "brand/02-voice.md"), closed(5, "docs/brand/x.md"), closed(6, *["a"] * 100, more=20)]
+        text = self.lines(gh=FakeGh(closed=prs))
+        self.assertIn("closed without a merge: 2 (#4, #9). Read why in each", text)
+        self.assertIn("- too large to judge from the listing: 1", text)
+        none = self.lines(gh=FakeGh())
+        self.assertTrue(none.endswith("closed without a merge: 0"), none)
+        self.assertIn("not checked (--offline)", self.lines())
+
+    def test_a_failure_is_said_not_hidden(self):
+        def boom(*_):
+            raise OSError("x")
+        text = "\n".join(metrics.brand_section("2026-12", [], REPO, boom, boom))
+        self.assertIn("- records and drift: not checked (OSError)", text)
+        self.assertIn("closed without a merge: not checked (OSError)", text)
+
+    def test_the_real_figures_are_in_the_report(self):
+        text = metrics.report("2026-12", {}, [], [], REPO)
+        self.assertLess(text.index("## 9. "), text.index("## 10. The brand"))
+        self.assertRegex(text, r"- claims: \d+ \(.*\); waiting for approval: \d+; to look at again: \d+")
 
 
 class Reviewer(unittest.TestCase):
