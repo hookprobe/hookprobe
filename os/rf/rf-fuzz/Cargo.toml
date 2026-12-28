@@ -25,6 +25,9 @@ adsb-decoder = { path = "../adsb-decoder" }
 burst-sorter = { path = "../burst-sorter" }
 hop-detector = { path = "../hop-detector" }
 elrs-detector = { path = "../elrs-detector" }
+burst-extract = { path = "../burst-extract" }
+steady-detector = { path = "../steady-detector" }
+spectrum-ingest = { path = "../spectrum-ingest" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

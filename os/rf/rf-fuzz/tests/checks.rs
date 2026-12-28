@@ -55,6 +55,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
         "sensor_command" => command_answers(b, 1).iter().filter(|a| a.is_ok()).count() as u32,
         "sensor_detect" => path_events(b, 0).len() as u32 + path_events(b, 1).len() as u32,
         "burst_list" => sorted_list(b, 0).0.len() as u32,
+        "spectra" => {
+            let run = rf_fuzz::spectra_under(b, 0, 0);
+            run.bursts as u32 + run.spans
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -162,7 +166,12 @@ fn sorted_list(input: &[u8], setup: usize) -> (Vec<(u16, u32)>, u32, u32) {
 /// The sorter's check costs some hundred times what a parser's does: it gets a
 /// fiftieth of the inputs here. The fuzzer has no such limit.
 fn iters_for(target: &str) -> u64 {
-    if target == "burst_list" { iters() / 50 } else { iters() }
+    match target {
+        "burst_list" => iters() / 50,
+        // some thousand frames of 64 bins, four times over
+        "spectra" => iters() / 200,
+        _ => iters(),
+    }
 }
 
 fn iters() -> u64 {
@@ -906,4 +915,90 @@ fn the_seeds_for_the_lists_of_bursts_hold_the_scenes_they_are_named_for() {
     assert_eq!(rf_fuzz::bursts_of(&[0, 1, 2], &mut list), 0, "a burst is three bytes after the set-up");
     assert_eq!(rf_fuzz::bursts_of(&[0xFF; 4_096], &mut list), rf_fuzz::LIST_BURSTS);
     assert_eq!(list[rf_fuzz::LIST_BURSTS - 1].t_us, u64::MAX, "a time past the end of the counter stays at its end");
+}
+
+#[test]
+fn the_seeds_for_the_spectra_hold_the_scenes_they_are_named_for() {
+    // frames, windows, bursts, firings on groups of bursts (as ExpressLRS, as a hopper of
+    // unknown protocol), spans with firings on them (steady, periodic), reception events
+    // (degraded, restored)
+    type Scene = (&'static str, u32, u32, u64, (u32, u32), (u32, u32, u32), (u32, u32));
+    let scenes: [Scene; 18] = [
+        ("nothing-on-air", 2400, 6, 0, (0, 0), (0, 0, 0), (0, 0)),
+        // a firing in each of the six whole windows
+        ("link", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        ("link-at-868", 2464, 7, 120, (6, 0), (0, 0, 0), (0, 0)),
+        // a span from the second window, and its rule from the third window it stays in
+        ("carrier", 2464, 7, 0, (0, 0), (6, 3, 0), (0, 0)),
+        ("on-and-off", 2464, 7, 60, (0, 0), (6, 0, 3), (0, 0)),
+        ("hopper-and-carrier", 2464, 7, 150, (0, 6), (6, 3, 0), (0, 0)),
+        ("floor-leaves-its-range", 2900, 8, 0, (0, 0), (0, 0, 0), (1, 0)),
+        ("floor-in-its-range", 1664, 5, 100, (4, 0), (0, 0, 0), (0, 0)),
+        // times that are not a frame apart: the link is found all the same,
+        ("same-time-twice", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        ("a-gap", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        // twice in the windows a step back fell in, where its packets lie on two lattices,
+        ("time-goes-back", 2464, 6, 150, (9, 0), (0, 0, 0), (0, 0)),
+        ("link-at-the-end-of-the-counter", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        ("gaps-at-the-end-of-the-counter", 2464, 7, 150, (5, 0), (0, 0, 0), (0, 0)),
+        // one burst of 400 was not finished when the frames ended
+        ("crowd", 864, 4, 399, (0, 4), (0, 0, 0), (0, 0)),
+        // the one against the edge of the band is measured and never ruled on
+        ("four-carriers", 1664, 5, 0, (0, 0), (16, 3, 0), (0, 0)),
+        // and not at all where the clock steps back every 20 ms: every burst is there, no lattice is
+        ("time-goes-back-in-a-burst", 2464, 6, 150, (0, 0), (0, 0, 0), (0, 0)),
+        // 6 dB is a span for the mean and never on air for the peak: no burst, no rule
+        ("too-weak", 1664, 5, 0, (0, 0), (4, 0, 0), (0, 0)),
+        // found by a fuzzer: 48 frames in eight windows, most of them two frames long
+        // between gaps, and a floor learned outside its range, said to be so once and
+        // to be back once
+        ("times-and-floor-at-odds", 48, 8, 0, (0, 0), (0, 0, 0), (1, 1)),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "spectra").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), scenes.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, scene) in seeds.iter().zip(scenes) {
+        let r = rf_fuzz::spectra_under(&seed.bytes, 0, 0);
+        assert_eq!((seed.name.as_str(), r.frames, r.windows, r.bursts, (r.links, r.hoppers), (r.spans, r.steady, r.periodic), (r.degraded, r.restored)), scene);
+    }
+
+    // the form is what the check reads
+    let frames = |input: &[u8]| {
+        let mut got = Vec::new();
+        let n = rf_fuzz::frames_of(input, &mut |t_us, bins| got.push((t_us, *bins)));
+        assert_eq!(n as usize, got.len());
+        got
+    };
+    assert!(frames(&[]).is_empty() && frames(&[0]).is_empty());
+    // a step of 0x00 is one frame, 0x3F sixty-four, 0x40 eight, 0x7F five hundred and twelve
+    assert_eq!([&[0u8, 0x00][..], &[0, 0x3F], &[0, 0x40], &[0, 0x7F]].map(|i| frames(i).len()), [1, 64, 8, 512]);
+    assert_eq!(frames(&[0; 4_096]).len(), rf_fuzz::SPECTRA_FRAMES as usize, "no more frames than the check reads");
+    let quiet = frames(&[0, 0x3F]);
+    assert_eq!((quiet[0].0, quiet[63].0), (10_000_000, 10_000_000 + 63 * 250));
+    assert!(quiet.iter().flat_map(|(_, bins)| bins).all(|l| (-915..=-885).contains(l)), "noise of 1.5 dB about the quiet level");
+    assert_eq!(frames(&[0x04, 0x00])[0].0, u64::MAX - 2_000_000);
+    // an emitter: slot 1, bin 40, 30 dB, four bins, twelve frames, sixteen frames go by
+    let lit = frames(&[0, 0x80 | 1 << 4 | 3 << 2, 2 << 6 | 40, 11 << 3 | 3]);
+    assert_eq!(lit.len(), 16);
+    for (f, (_, bins)) in lit.iter().enumerate() {
+        for (bin, level) in bins.iter().enumerate() {
+            let on = f < 12 && (40..44).contains(&bin);
+            assert_eq!((-615..=-585).contains(level), on, "frame {f} bin {bin}: {level}");
+        }
+    }
+    // an emitter set with nothing going by is on from the next frame; one cut off is not read
+    assert_eq!(frames(&[0, 0x80, 0x40 | 5, 31 << 3, 0x01]).iter().map(|(_, b)| b[5] > -750).collect::<Vec<_>>(), [true, true]);
+    assert!(frames(&[0, 0x8C, 0x45]).is_empty());
+    // what is odd about a time applies to the one frame after the step that says so
+    let times = |odd: u8| frames(&[0, 0x01, 0x80 | 1 << 2 | odd, 0, 0]).iter().map(|(t, _)| *t as i64 - 10_000_000).collect::<Vec<_>>();
+    assert_eq!([times(0), times(1), times(2), times(3)], [vec![0, 250, 500, 750], vec![0, 250, 250, 500], vec![0, 250, 300_250, 300_500], vec![0, 250, -2_250, -2_000]]);
+    // every level 5 dB up from the thousand-and-first frame, where the set-up says so
+    let raised = frames(&[0x08, 0x7F, 0x7F]);
+    assert!(raised[999].1.iter().all(|l| *l <= -885) && raised[1_000].1.iter().all(|l| (-865..=-835).contains(l)));
+
+    // the set-ups: the bins are channels of the plans
+    let (wide, narrow) = (rf_fuzz::spectra_config(0), rf_fuzz::spectra_config(1));
+    let plan = |name: &str| *elrs_detector::DOMAINS.iter().find(|d| d.name == name).unwrap();
+    assert!((0..64).all(|ch| plan("ISM2G4").channel_hz(ch) == wide.spectrum.first_bin_hz + ch as u64 * wide.spectrum.bin_hz as u64));
+    assert!((0..13).all(|ch| plan("EU868").channel_hz(ch) == narrow.spectrum.first_bin_hz + (2 + 5 * ch as u64) * narrow.spectrum.bin_hz as u64));
+    assert!(wide.floor_range_db10.is_none() && rf_fuzz::spectra_config(2).floor_range_db10 == Some(rf_fuzz::SPECTRA_FLOOR_RANGE_DB10));
 }

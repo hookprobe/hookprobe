@@ -91,3 +91,10 @@ path = "fuzz_targets/burst_list.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "spectra"
+path = "fuzz_targets/spectra.rs"
+test = false
+doc = false
+bench = false

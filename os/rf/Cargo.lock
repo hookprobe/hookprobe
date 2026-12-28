@@ -133,6 +133,7 @@ version = "0.0.26"
 dependencies = [
  "adsb-decoder",
  "ais-decoder",
+ "burst-extract",
  "burst-sorter",
  "dji-droneid-decoder",
  "elrs-detector",
@@ -145,6 +146,8 @@ dependencies = [
  "sensor-detect",
  "sensor-ingest",
  "sensor-unit",
+ "spectrum-ingest",
+ "steady-detector",
 ]
 
 [[package]]

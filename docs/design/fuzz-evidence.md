@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to an eleventh are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twelfth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -195,6 +195,23 @@ sorts a list six times, so it is far slower than a parser's:
 
 ```
 burst_list:  Done 101441 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A twelfth target, `spectra`, was added later on 2026-12-28: frames of 64 levels, at whatever times a front end
+states (the same again, a gap, a step back, the end of the counter), through `os/rf/spectrum-ingest` with the
+extractor, the sorter, the detectors of hoppers and the detector of what stays on air inside it. It holds the
+pipeline to its own books (frames, windows, counts, the order of events), to the evidence rules for every firing,
+and to the same events when the clock's origin or the levels' reference is moved. Building it found two defects,
+both fixed in the same change (`os/rf/rf-fuzz/README.md`): arithmetic on frame times that overflowed at the end of
+the counter and on a time that goes back, and means of levels rounded toward zero, which made a span's level depend
+on the reference by up to 0.2 dB. The first fuzzer run stopped within seconds on a property of the check that was
+wrong, not on the code; with that corrected, run by hand on the same development machine, 300 s from its eighteen
+seeds (frames built here, no recording), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+spectra:  Done 77483 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.

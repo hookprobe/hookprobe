@@ -144,5 +144,7 @@ periodic-emitter rule is a separate path and fires or not on its own conditions.
 a sudden change by a window or more. `finish` does not report the steady path's window in
 progress. A burst within the extractor's merge margin of a steady emitter, or under it, is
 not seen by the hopping path. While a steady emitter is on air it holds one of the
-extractor's sixteen burst slots. Everything the crates underneath cannot do, this cannot
-do either.
+extractor's sixteen burst slots. A frame's time is taken as stated: a clock that steps
+back makes the window it steps back in longer, and neither that nor the end of the time
+counter stops the pipeline or is reported. Everything the crates underneath cannot do,
+this cannot do either.

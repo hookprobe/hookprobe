@@ -162,6 +162,7 @@ fn add_payload(out: &mut Vec<Seed>, from: &str, payload: &[u8]) {
 pub fn seeds() -> Vec<Seed> {
     let mut out = Vec::new();
     list_seeds(&mut out);
+    spectra_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1042,4 +1043,98 @@ fn list_seeds(out: &mut Vec<Seed>) {
     list("two-bands", BANDS, &[low, high]);
     // a packet every 50 ms, with the coarse unit of time
     list("slow-hopper", SUB_GHZ | SLOW, &[hopper(50_000, 0..40)]);
+}
+
+/// One step of the form `rf_fuzz::frames_of` reads: an emitter set, and frames going by.
+/// `level` is 0 to 3 (15, 20, 30 or 6 dB), `on` 1 to 31 frames or 32 for "stays",
+/// `then` 0, 2, 8 or 16 frames, `odd` what is odd about the next frame's time.
+fn emitter(slot: u8, bin: u8, level: u8, width: u8, on: u8, then: u8, odd: u8) -> [u8; 3] {
+    let go_by = [0u8, 2, 8, 16].iter().position(|n| *n == then).expect("0, 2, 8 or 16 frames") as u8;
+    assert!(slot < 4 && bin < 64 && level < 4 && (1..=8).contains(&width) && (1..=32).contains(&on) && odd < 4);
+    [0x80 | slot << 4 | go_by << 2 | odd, level << 6 | bin, (on - 1) << 3 | (width - 1)]
+}
+
+/// `frames` frames going by, in as few steps as the form allows.
+fn go_by(mut frames: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    while frames > 0 {
+        if frames >= 8 {
+            let eights = (frames / 8).min(64);
+            out.push(0x40 | (eights - 1) as u8);
+            frames -= eights * 8;
+        } else {
+            out.push((frames - 1) as u8);
+            frames = 0;
+        }
+    }
+    out
+}
+
+/// Packets of a made-up link every sixteen frames (4 ms), four frames long, on channels
+/// of the plan the set-up's bins are laid on: `bin_of` gives a channel's bin.
+fn link_frames(seed: u32, channels: u8, packets: u64, bin_of: impl Fn(u8) -> u8, odd: impl Fn(u64) -> u8) -> Vec<u8> {
+    (0..packets).flat_map(|n| emitter(0, bin_of(elrs_detector::sim::hop_channel(seed, n, channels)), 1, 1, 4, 16, odd(n))).collect()
+}
+
+/// The same with a packet every twenty frames (5 ms).
+fn slow_link_frames(seed: u32, channels: u8, packets: u64, bin_of: impl Fn(u8) -> u8) -> Vec<u8> {
+    (0..packets).flat_map(|n| [emitter(0, bin_of(elrs_detector::sim::hop_channel(seed, n, channels)), 1, 1, 4, 16, 0).to_vec(), go_by(4)].concat()).collect()
+}
+
+fn spectra_seeds(out: &mut Vec<Seed>) {
+    const SUB_GHZ: u8 = 0x01; // 105 kHz bins, every fifth a channel of the 868 MHz plan
+    const RANGE: u8 = 0x02; // the floor has a calibrated range
+    const LATE: u8 = 0x04; // two seconds before the end of the counter
+    const RAISED: u8 = 0x08; // every level 5 dB up after 1 000 frames
+    let mut spectra = |name: &str, setup: u8, parts: &[Vec<u8>]| add(out, "spectra", name.into(), &[vec![setup], parts.concat()].concat());
+    let (plain, at_868) = (|ch: u8| ch % 64, |ch: u8| 2 + 5 * ch);
+    let none = |_: u64| 0u8;
+
+    spectra("nothing-on-air", 0, &[go_by(2_400)]);
+    // a link on the 2.4 GHz plan's first 64 channels, and one on the 868 MHz plan
+    spectra("link", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, none)]);
+    spectra("link-at-868", SUB_GHZ, &[go_by(64), slow_link_frames(0x1234, 13, 120, at_868)]);
+    // a carrier four bins wide that stays, and nothing else
+    spectra("carrier", 0, &[go_by(64), emitter(2, 20, 2, 4, 32, 0, 0).to_vec(), go_by(2_400)]);
+    // on for 12 frames of every 40 (3 ms of 10 ms)
+    let pulses: Vec<u8> = (0..60).flat_map(|_| [emitter(1, 40, 2, 4, 12, 16, 0).to_vec(), go_by(24)].concat()).collect();
+    spectra("on-and-off", 0, &[go_by(64), pulses.clone()]);
+    // a hopper on five channels of the 868 MHz plan at 4 ms, which is no rate of that
+    // plan, with a carrier beside it
+    spectra("hopper-and-carrier", SUB_GHZ, &[go_by(64), emitter(2, 30, 2, 4, 32, 0, 0).to_vec(), link_frames(0x1234, 13, 150, |ch| 2 + 5 * (ch % 5), none)]);
+    // a floor that rises 5 dB out of its range and stays there
+    spectra("floor-leaves-its-range", RANGE | RAISED, &[go_by(2_900)]);
+    // and one inside its range throughout
+    spectra("floor-in-its-range", RANGE, &[go_by(64), link_frames(7, 64, 100, plain, none)]);
+    // times that are not a frame apart: the same again, 300 ms on, 2.5 ms back
+    spectra("same-time-twice", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| (n % 10 == 3) as u8)]);
+    spectra("a-gap", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| if n == 70 { 2 } else { 0 })]);
+    spectra("time-goes-back", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| if n % 25 == 12 { 3 } else { 0 })]);
+    spectra("link-at-the-end-of-the-counter", LATE, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, none)]);
+    spectra("gaps-at-the-end-of-the-counter", LATE | RANGE, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| if n % 15 == 7 { 2 } else { 0 })]);
+    // four emitters on at once, each a burst every other step: more open bursts than a window holds
+    let crowd: Vec<u8> = (0..400u32).flat_map(|n| emitter((n % 4) as u8, ((n * 7) % 60) as u8, 1, 1, 3, 2, 0)).collect();
+    spectra("crowd", 0, &[go_by(64), crowd]);
+    // four carriers of eight bins, the last against the edge of the band
+    spectra("four-carriers", 0, &[go_by(64), (0..4).flat_map(|s| emitter(s, s * 16 + 8, 2, 8, 32, 0, 0)).collect(), go_by(1_600)]);
+    // packets of eight frames, and the clock set back 2.5 ms in the third frame of every fifth
+    let stepped: Vec<u8> = (0..150u64)
+        .flat_map(|n| {
+            let bin = elrs_detector::sim::hop_channel(0x00C0_FFEE, n, 64);
+            if n % 5 == 2 {
+                // the packet, two frames; a step too weak to see, whose next frame is stamped earlier; the rest
+                [emitter(0, bin, 1, 1, 8, 2, 0), emitter(3, 0, 3, 1, 1, 8, 3)].concat().into_iter().chain(go_by(6)).collect::<Vec<u8>>()
+            } else {
+                emitter(0, bin, 1, 1, 8, 16, 0).to_vec()
+            }
+        })
+        .collect();
+    spectra("time-goes-back-in-a-burst", 0, &[go_by(64), stepped]);
+    // under every threshold
+    spectra("too-weak", 0, &[go_by(64), emitter(0, 10, 3, 4, 32, 0, 0).to_vec(), go_by(1_600)]);
+    // what a fuzzer made of the seeds above within seconds: emitters over half the band
+    // from the first frame, a time that goes back and gaps up to the end of the counter,
+    // and a floor that is learned outside its range
+    let found = [0xFF, 0x16, 0xFF, 0xC2, 0xF8, 0x84, 0x99, 0x75, 0xE5].into_iter().chain([0xE6; 21]).chain([0x00, 0x00, 0xFB, 0xFF, 0xFF]).collect();
+    spectra("times-and-floor-at-odds", 0xFF, &[found]);
 }

@@ -10,8 +10,10 @@
 //! count of what the scans see, the reader and table for records from a sensor unit,
 //! the unit's reader of commands from its node, the reader of the lines a receiver of
 //! ships' position broadcasts hands over, and the reader of the frames aircraft broadcast.
-//! One check is for code a step further in: the sorter of a list of bursts and the two
-//! detectors of hoppers behind it, on whatever times and frequencies a band holds.
+//! Two checks are for code a step further in: the sorter of a list of bursts and the two
+//! detectors of hoppers behind it, on whatever times and frequencies a band holds; and
+//! the whole path from spectra to events, on whatever levels a band holds at whatever
+//! times a front end states.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -50,7 +52,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 11] = [
+pub const TARGETS: [(&str, Check); 12] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -62,6 +64,7 @@ pub const TARGETS: [(&str, Check); 11] = [
     ("ais_line", ais_line),
     ("adsb_frame", adsb_frame),
     ("burst_list", burst_list),
+    ("spectra", spectra),
 ];
 
 const SENSOR: u32 = 7;
@@ -1826,5 +1829,359 @@ pub fn burst_list(data: &[u8]) {
     }
     if let Some(d) = elrs_detector::detect(whole, &elrs_cfg) {
         assert!(d.bursts_used as usize <= whole.len() && d.distinct_channels >= 3);
+    }
+}
+
+/// Bins in each spectrum of the [`spectra`] check.
+pub const SPECTRA_BINS: usize = 64;
+/// Frames one input may describe. What is written after them is not read.
+pub const SPECTRA_FRAMES: u32 = 3_000;
+/// Time from one frame to the next, microseconds, where nothing is odd about it.
+pub const SPECTRA_FRAME_US: u32 = 250;
+/// The level of a bin with nothing on it, tenths of a decibel, before its noise.
+pub const SPECTRA_QUIET_DB10: i16 = -900;
+/// Bursts a window of the pipeline under the check holds.
+pub const SPECTRA_WINDOW_BURSTS: usize = 128;
+/// The calibrated range of the floor, where the set-up asks for one.
+pub const SPECTRA_FLOOR_RANGE_DB10: (i16, i16) = (-930, -870);
+
+/// The pipeline [`spectra`] runs, from an input's first byte.
+///
+/// Bit 0 chooses the band: clear, 64 bins of 1 MHz from 2 400.4 MHz, each one channel of
+/// the ExpressLRS 2.4 GHz plan; set, 64 bins of 105 kHz from 863.065 MHz, where every
+/// fifth bin from the third is a channel of the 868 MHz plan. Bit 1 gives the floor a
+/// calibrated range, so that reception events can come. Windows are 100 ms, for the
+/// bursts and for what stays on air alike.
+pub fn spectra_config(setup: u8) -> spectrum_ingest::Config {
+    let (first_bin_hz, bin_hz) = if setup & 0x01 == 0 { (2_400_400_000, 1_000_000) } else { (863_065_000, 105_000) };
+    let spectrum = burst_extract::Config::new(first_bin_hz, bin_hz, SPECTRA_FRAME_US);
+    let mut cfg = spectrum_ingest::Config::new(spectrum, SENSOR, UNCERTAINTY_US);
+    cfg.window_us = 100_000;
+    if let Some(steady) = cfg.steady.as_mut() {
+        steady.window_frames = 400;
+        if setup & 0x01 != 0 {
+            // eight bins are 840 kHz: narrower spans than the default's megahertz count
+            (steady.min_width_hz, steady.merge_hz) = (300_000, 105_000);
+        }
+    }
+    if setup & 0x02 != 0 {
+        cfg.floor_range_db10 = Some(SPECTRA_FLOOR_RANGE_DB10);
+        cfg.degraded_after_us = 150_000;
+    }
+    cfg
+}
+
+/// How [`spectra`] reads bytes as frames of spectra. Calls `each` with the time and the
+/// levels of every frame, in the order written, and returns how many there were.
+///
+/// The first byte is the set-up ([`spectra_config`] reads bits 0 and 1; bit 2 puts the
+/// first frame two seconds before the end of the time counter; bit 3 raises every level
+/// by 5 dB after the first 1 000 frames, as a floor that moves). Then a list of steps:
+///
+/// - a byte under 0x40: that many frames and one more go by;
+/// - a byte from 0x40 to 0x7F: eight times that many (8 to 512);
+/// - a byte from 0x80, with two more: one of four emitters is set. Bits 4 and 5 say
+///   which. The second byte gives its first bin (low six bits) and its level over the
+///   quiet level (15, 20, 30 or 6 dB, the last under every threshold). The third gives
+///   its width (low three bits, 1 to 8 bins) and for how many frames it stays on (1 to
+///   31, or 32 for "until it is set again"). Bits 2 and 3 say how many frames go by
+///   after it (0, 2, 8 or 16), and bits 0 and 1 what is odd about the time of the next
+///   frame: nothing, the same time as the frame before, 300 ms later, or 2.5 ms earlier.
+///
+/// Every bin has noise of ±1.5 dB that depends on the frame's number and the bin's and
+/// on nothing else. A time past the end of the counter stays at its end.
+pub fn frames_of(data: &[u8], each: &mut dyn FnMut(u64, &[i16; SPECTRA_BINS])) -> u32 {
+    #[derive(Clone, Copy)]
+    struct Emitter {
+        first: usize,
+        width: usize,
+        level: i16,
+        left: u16,
+    }
+    let Some((&setup, steps)) = data.split_first() else { return 0 };
+    let mut t_us = if setup & 0x04 != 0 { u64::MAX - 2_000_000 } else { 10_000_000 };
+    let mut emitters = [Emitter { first: 0, width: 0, level: 0, left: 0 }; 4];
+    let (mut frames, mut odd, mut i) = (0u32, 0u8, 0usize);
+    while i < steps.len() && frames < SPECTRA_FRAMES {
+        let b = steps[i];
+        i += 1;
+        let go_by = match b {
+            0..=0x3F => b as u32 + 1,
+            0x40..=0x7F => ((b & 0x3F) as u32 + 1) * 8,
+            _ => {
+                let (Some(&p), Some(&q)) = (steps.get(i), steps.get(i + 1)) else { break };
+                i += 2;
+                odd = b & 0x03;
+                emitters[(b >> 4 & 0x03) as usize] = Emitter {
+                    first: (p & 0x3F) as usize,
+                    width: (q & 0x07) as usize + 1,
+                    level: [150, 200, 300, 60][(p >> 6) as usize],
+                    left: if q >> 3 == 31 { u16::MAX } else { (q >> 3) as u16 + 1 },
+                };
+                [0, 2, 8, 16][(b >> 2 & 0x03) as usize]
+            }
+        };
+        for _ in 0..go_by.min(SPECTRA_FRAMES - frames) {
+            if frames > 0 {
+                t_us = match core::mem::take(&mut odd) {
+                    1 => t_us,
+                    2 => t_us.saturating_add(300_000),
+                    3 => t_us.saturating_sub(2_500),
+                    _ => t_us.saturating_add(SPECTRA_FRAME_US as u64),
+                };
+            }
+            let raised = if setup & 0x08 != 0 && frames >= 1_000 { 50 } else { 0 };
+            let mut bins = [0i16; SPECTRA_BINS];
+            for (bin, level) in bins.iter_mut().enumerate() {
+                let mut h = frames.wrapping_mul(0x9E37_79B1) ^ (bin as u32).wrapping_mul(0x85EB_CA6B);
+                h ^= h >> 15;
+                h = h.wrapping_mul(0x2C1B_3C6D);
+                h ^= h >> 12;
+                *level = SPECTRA_QUIET_DB10 + raised + (h % 31) as i16 - 15;
+            }
+            for e in emitters.iter_mut().filter(|e| e.left > 0) {
+                for level in bins.iter_mut().skip(e.first).take(e.width) {
+                    *level += e.level;
+                }
+                if e.left != u16::MAX {
+                    e.left -= 1;
+                }
+            }
+            each(t_us, &bins);
+            frames += 1;
+        }
+    }
+    frames
+}
+
+/// What one run of the pipeline came to, with times and levels taken back to where
+/// they would be had the input not been moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpectraRun {
+    pub frames: u32,
+    pub windows: u32,
+    pub bursts: u64,
+    /// Firings on a group of bursts: as ExpressLRS, as a hopper of unknown protocol.
+    pub links: u32,
+    pub hoppers: u32,
+    pub spans: u32,
+    pub steady: u32,
+    pub periodic: u32,
+    pub degraded: u32,
+    pub restored: u32,
+    /// Every field of every event, folded together in order.
+    pub digest: u64,
+}
+
+/// Run the pipeline of `data`'s set-up on its frames, each `later_us` later and
+/// `higher_db10` higher than written, and check what must hold of every event.
+pub fn spectra_under(data: &[u8], later_us: u64, higher_db10: i16) -> SpectraRun {
+    use spectrum_ingest::{Event, Ingest, Reception, WindowRef};
+    let setup = data.first().copied().unwrap_or(0);
+    let mut cfg = spectra_config(setup);
+    if let Some((low, high)) = cfg.floor_range_db10.as_mut() {
+        (*low, *high) = (*low + higher_db10, *high + higher_db10);
+    }
+    let steady = cfg.steady.expect("the check runs the steady detector");
+    let (bin_hz, first_hz) = (cfg.spectrum.bin_hz as u64, cfg.spectrum.first_bin_hz);
+    let band = (first_hz - bin_hz / 2, first_hz + (SPECTRA_BINS as u64 - 1) * bin_hz + bin_hz / 2);
+    let mut ingest = Ingest::<SPECTRA_BINS, SPECTRA_WINDOW_BURSTS>::new(cfg).expect("a set-up of the check's own was refused");
+
+    let mut run = SpectraRun { frames: 0, windows: 0, bursts: 0, links: 0, hoppers: 0, spans: 0, steady: 0, periodic: 0, degraded: 0, restored: 0, digest: 0xCBF2_9CE4_8422_2325 };
+    let fold = |digest: &mut u64, values: &[u64]| {
+        for v in values {
+            *digest = (*digest ^ v).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    };
+    // what was fed: its lowest and highest level, whether a time went back, and the
+    // counts the reports must add up to
+    let (mut lowest, mut highest) = (i16::MAX, i16::MIN);
+    let (mut in_order, mut even, mut last_t) = (true, true, None::<u64>);
+    let mut reported_frames = 0u64;
+    // since the last window's report
+    let (mut detections, mut spans, mut steadies, mut periodics, mut grouped) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    let mut open: Option<WindowRef> = None;
+    let mut last_report: Option<WindowRef> = None;
+    let mut last_span: Option<(u64, u64, u32)> = None;
+    let mut is_degraded = false;
+
+    let mut on_event = |e: Event, lowest: i16, highest: i16, (in_order, even): (bool, bool), run: &mut SpectraRun| {
+        let back = |t: u64| t.wrapping_sub(later_us);
+        match e {
+            Event::Detection(d) => {
+                // every firing of a window names the same window, and the report that follows names it too
+                assert!(open.is_none_or(|w| w == d.window), "two windows' firings with no report between them");
+                open = Some(d.window);
+                detections += 1;
+                grouped += d.group.bursts as u32;
+                let ev = d.evidence;
+                let em = ev.emitter.expect("a firing names its rule");
+                assert!(ev.stage == Stage::Detection && !ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.drone_position.is_none() && ev.aircraft_id.is_none() && !ev.integrity_verified);
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.time_uncertainty_us), (SENSOR, UNCERTAINTY_US + SPECTRA_FRAME_US));
+                assert!(d.group.bursts as usize >= cfg.sorter.min_bursts as usize && d.group.bursts as usize <= SPECTRA_WINDOW_BURSTS);
+                assert!(band.0 <= d.group.low_hz && d.group.low_hz <= d.group.high_hz && d.group.high_hz <= band.1, "a group outside the band the spectra cover");
+                assert!(d.group.fill_pct <= 100 && d.group.interval_us > 0);
+                match ev.source {
+                    Source::ElrsSignature => {
+                        run.links += 1;
+                        assert!(em.confidence_pct <= elrs_detector::MAX_CONFIDENCE && em.interval_us > 0 && !em.domain.is_empty());
+                    }
+                    Source::UnknownHopper => {
+                        run.hoppers += 1;
+                        assert!(em.confidence_pct <= hop_detector::MAX_CONFIDENCE && em.interval_us > 0 && em.domain.is_empty());
+                        assert!(d.group.low_hz <= em.band_low_hz && em.band_low_hz < em.band_high_hz && em.band_high_hz <= d.group.high_hz, "a hopper outside its group");
+                    }
+                    other => panic!("a group of bursts fired as {other:?}"),
+                }
+                if even {
+                    // the time is that of the group's first burst, which may have begun
+                    // before the window did and ended in it: by no more than a burst may last
+                    let end = d.window.start_us.saturating_add(d.window.length_us as u64);
+                    let reach = cfg.spectrum.max_duration_us as u64 + (cfg.spectrum.max_gap_frames as u64 + 1) * SPECTRA_FRAME_US as u64;
+                    assert!(d.window.start_us <= ev.provenance.rx_time_us.saturating_add(reach) && ev.provenance.rx_time_us <= end, "a firing timed outside its window");
+                }
+                fold(&mut run.digest, &[1, d.window.seq as u64, back(d.window.start_us), d.window.length_us as u64, d.group.bursts as u64, d.group.interval_us as u64, d.group.fill_pct as u64, d.group.low_hz, d.group.high_hz]);
+                fold(&mut run.digest, &[ev.source as u64, em.confidence_pct as u64, em.band_low_hz, em.band_high_hz, em.interval_us as u64, em.hop_interval as u64, em.rate_candidates as u64, back(ev.provenance.rx_time_us)]);
+            }
+            Event::Span(s) => {
+                spans += 1;
+                run.spans += 1;
+                let half = (s.width_hz / 2) as u64;
+                assert!(s.width_hz as u64 >= bin_hz && s.width_hz as u64 <= SPECTRA_BINS as u64 * bin_hz, "a span narrower than a bin or wider than the band");
+                assert!(band.0 <= s.centre_hz - half && s.centre_hz + half <= band.1, "a span outside the band");
+                assert!(s.windows >= 1 && s.duty_pct.is_none_or(|d| d <= 100) && s.period_us.is_none_or(|p| p > 0));
+                assert!(s.duty_pct.is_some() || (s.starts == 0 && s.period_us.is_none()), "starts counted where the time on air is not known");
+                last_span = Some((s.window_start_us, s.centre_hz, s.width_hz));
+                fold(&mut run.digest, &[2, back(s.window_start_us), s.centre_hz, s.width_hz as u64, s.level_db10 as u64, s.duty_pct.map_or(u64::MAX, u64::from), s.clipped as u64, s.windows as u64, s.starts as u64, s.period_us.map_or(u64::MAX, u64::from)]);
+            }
+            Event::Steady(f) => {
+                steadies += 1;
+                run.steady += 1;
+                let (d, ev) = (f.found, f.evidence);
+                assert_eq!(last_span.take(), Some((d.window_start_us, d.centre_hz, d.width_hz)), "a rule on a span that was not reported just before");
+                assert!(d.steady_windows >= steady.min_windows && d.duty_pct >= steady.min_duty_pct && d.duty_pct <= 100 && d.width_hz <= steady.max_width_hz);
+                assert!(!in_order || d.first_seen_us <= d.window_start_us, "first seen after it fired");
+                assert!(ev.source == Source::SteadyEmitter && ev.stage == Stage::Detection);
+                assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.emitter.expect("a firing names its rule").confidence_pct <= steady_detector::MAX_CONFIDENCE);
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (SENSOR, d.window_start_us));
+                fold(&mut run.digest, &[3, back(d.window_start_us), back(d.first_seen_us), d.centre_hz, d.width_hz as u64, d.level_db10 as u64, d.duty_pct as u64, d.steady_windows as u64, d.confidence.pct() as u64]);
+            }
+            Event::Periodic(f) => {
+                periodics += 1;
+                run.periodic += 1;
+                let (d, ev) = (f.found, f.evidence);
+                assert_eq!(last_span.take(), Some((d.window_start_us, d.centre_hz, d.width_hz)), "a rule on a span that was not reported just before");
+                assert!(d.periodic_windows >= steady.min_windows && d.width_hz <= steady.max_width_hz);
+                assert!(d.duty_pct >= steady.periodic_min_duty_pct && d.duty_pct < steady.min_duty_pct);
+                assert!(d.starts >= steady.min_starts && d.period_us > 0 && (!in_order || d.first_seen_us <= d.window_start_us));
+                assert!(ev.source == Source::PeriodicEmitter && ev.stage == Stage::Detection);
+                assert!(!ev.raises_threat_alert_alone() && !ev.establishes_identity() && !ev.contains_personal_data());
+                assert!(ev.emitter.expect("a firing names its rule").confidence_pct <= steady_detector::PERIODIC_MAX_CONFIDENCE);
+                assert_eq!((ev.provenance.sensor_id, ev.provenance.rx_time_us), (SENSOR, d.window_start_us));
+                fold(&mut run.digest, &[4, back(d.window_start_us), back(d.first_seen_us), d.centre_hz, d.width_hz as u64, d.level_db10 as u64, d.duty_pct as u64, d.period_us as u64, d.starts as u64, d.periodic_windows as u64, d.confidence_pct() as u64]);
+            }
+            Event::Window(w) => {
+                assert!(open.take().is_none_or(|named| named == w.window), "a report for another window than its firings named");
+                assert_eq!(w.window.seq, run.windows, "windows are numbered in order from 0");
+                if let (Some(before), true) = (last_report, in_order) {
+                    let ended = before.start_us.saturating_add(before.length_us as u64);
+                    assert!(w.window.start_us.saturating_add(SPECTRA_FRAME_US as u64) >= ended, "a window that begins before the one before it ended");
+                }
+                last_report = Some(w.window);
+                run.windows += 1;
+                run.bursts += w.bursts as u64;
+                reported_frames += w.frames as u64;
+                // the counts of a report are the events sent since the report before
+                assert_eq!((w.detections as u32, w.occupied_spans as u32, w.steady as u32, w.periodic as u32), (detections, spans, steadies, periodics));
+                assert!(w.frames >= 1 && w.bursts as usize <= SPECTRA_WINDOW_BURSTS && w.groups as usize <= burst_sorter::MAX_GROUPS);
+                assert!(w.detections <= w.groups && w.unassigned <= w.bursts && w.set_aside <= w.bursts && grouped <= (w.bursts - w.unassigned) as u32);
+                assert!(steadies + periodics <= spans, "more firings on spans than spans");
+                assert!(lowest <= w.mean_level_db10 && w.mean_level_db10 <= highest, "a mean level outside what was fed");
+                assert!(lowest <= w.floor_db10 && w.floor_db10 <= highest, "a floor outside what was fed");
+                (detections, spans, steadies, periodics, grouped) = (0, 0, 0, 0, 0);
+                last_span = None;
+                fold(&mut run.digest, &[5, w.window.seq as u64, back(w.window.start_us), w.window.length_us as u64, w.frames as u64, (w.mean_level_db10 - higher_db10) as u64, (w.floor_db10 - higher_db10) as u64]);
+                fold(&mut run.digest, &[w.bursts as u64, w.groups as u64, w.unassigned as u64, w.detections as u64, w.too_short as u64, w.carriers as u64, w.lost as u64, w.set_aside as u64, w.occupied_spans as u64, w.steady as u64, w.periodic as u64]);
+            }
+            Event::ReceptionDegraded(r) | Event::ReceptionRestored(r) => {
+                let now_degraded = matches!(e, Event::ReceptionDegraded(_));
+                let (low, high) = cfg.floor_range_db10.expect("a reception event with no calibrated range");
+                assert_ne!(now_degraded, is_degraded, "degraded twice, or restored with nothing degraded");
+                is_degraded = now_degraded;
+                let Reception { low_hz, high_hz, floor_db10, since_us, at_us } = r;
+                assert_eq!((low_hz, high_hz), band);
+                assert_eq!(floor_db10 < low || floor_db10 > high, now_degraded, "the floor a reception event states is on the wrong side of the range");
+                // it is established by the window just reported
+                let w = last_report.expect("a reception event before any window");
+                assert!(open.is_none(), "a reception event between a window's firings and its report");
+                assert!(!in_order || (w.start_us <= at_us && since_us <= at_us), "a reception event from before its window, or one that began after it was established");
+                if now_degraded {
+                    run.degraded += 1;
+                    assert!(!in_order || at_us - since_us >= cfg.degraded_after_us as u64, "degraded before the time it must last");
+                } else {
+                    run.restored += 1;
+                }
+                fold(&mut run.digest, &[6 + now_degraded as u64, (floor_db10 - higher_db10) as u64, back(since_us), back(at_us)]);
+            }
+        }
+    };
+
+    run.frames = frames_of(data, &mut |t_us, bins| {
+        let t_us = t_us.saturating_add(later_us);
+        let mut moved = *bins;
+        for level in moved.iter_mut() {
+            *level += higher_db10;
+            (lowest, highest) = (lowest.min(*level), highest.max(*level));
+        }
+        in_order &= last_t.is_none_or(|last| t_us >= last);
+        even &= last_t.is_none_or(|last| t_us.checked_sub(last) == Some(SPECTRA_FRAME_US as u64));
+        last_t = Some(t_us);
+        let pushed = ingest.push_frame(t_us, &moved, |e| on_event(e, lowest, highest, (in_order, even), &mut run));
+        assert_eq!(pushed, Ok(()), "a frame of the right length was refused");
+    });
+    ingest.finish(|e| on_event(e, lowest, highest, (in_order, even), &mut run));
+    // a frame of another length is refused and changes nothing
+    assert!(ingest.push_frame(last_t.unwrap_or(0), &[0; SPECTRA_BINS - 1], |_| panic!("an event from a refused frame")).is_err());
+    ingest.finish(|_| panic!("an event after the end, with no frame since"));
+
+    assert_eq!(reported_frames, run.frames as u64, "the windows' frames do not add up to the frames fed");
+    assert!((detections, spans, steadies, periodics) == (0, 0, 0, 0) && open.is_none(), "events after the last report");
+    assert_eq!(run.windows == 0, run.frames == 0);
+    assert!(run.restored <= run.degraded && run.degraded <= run.restored + 1);
+    run
+}
+
+/// The whole path from spectra to events (`spectrum-ingest`, with `burst-extract`,
+/// `burst-sorter`, the two detectors of hoppers and `steady-detector` inside it), on
+/// whatever levels a band holds at whatever times a front end states. [`frames_of`]
+/// says how bytes are read as frames, [`spectra_config`] how the pipeline is set up.
+///
+/// - Every frame of the right length is taken, whatever its time: the same as the one
+///   before, far later, or earlier. Nothing stops.
+/// - The reports' frames add up to the frames fed, windows are numbered from 0, and a
+///   report's counts are the events sent since the report before, all naming its window.
+/// - A firing on a group of bursts is as ExpressLRS or as a hopper of unknown protocol,
+///   a Detection that is never an identity and never an alert alone, under its rule's
+///   most, of a group inside the band the spectra cover; a hopper lies inside its group.
+/// - A span lies inside the band; a rule for what stays on air fires only on the span
+///   reported just before it, inside that rule's thresholds.
+/// - Mean level and floor lie between the lowest and highest level fed.
+/// - Reception events come only with a calibrated range, in turn, after the report of
+///   the window that establishes them, with a floor on the side of the range they say.
+/// - While no time goes back: a window does not begin before the one before it ended,
+///   and nothing is first seen after it fired. While every frame is one frame period
+///   after the last: a firing is timed inside its window, or before it by no more than
+///   a burst may last (its first burst may have begun in the window before).
+/// - The same frames give the same events twice; one second later they give the same
+///   events one second later; 40 dB higher, with the calibrated range moved as far,
+///   they give the same events with every absolute level 40 dB higher.
+pub fn spectra(data: &[u8]) {
+    let run = spectra_under(data, 0, 0);
+    assert_eq!(run, spectra_under(data, 0, 0), "the same frames, other events");
+    assert_eq!(run, spectra_under(data, 0, 400), "40 dB higher, other events");
+    if data.first().is_some_and(|setup| setup & 0x04 == 0) {
+        assert_eq!(run, spectra_under(data, 1_000_000, 0), "a second later, other events");
     }
 }

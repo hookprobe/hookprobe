@@ -38,5 +38,7 @@ good to one frame, two when a noise spike directly precedes it, so the frame per
 well under the detectors' 100–150 µs timing tolerance. A burst within the merge margin of
 a continuous carrier is taken for part of it, and one under the carrier cannot be seen by
 energy at all. A signal that takes longer than the settling time to show its full width,
-and is wider than the margin, is reported as more than one burst. The thresholds are
+and is wider than the margin, is reported as more than one burst. A frame's time is taken as stated: frames are counted
+to say when a burst has ended, so a clock that steps back shortens the burst it steps back
+in and stops nothing. The thresholds are
 starting points; no false-alarm or detection rate is claimed.
