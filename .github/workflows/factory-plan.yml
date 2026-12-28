@@ -1,0 +1,66 @@
+# =============================================================================
+# factory-plan.yml — the feature queue's planner (ADR 0084 Amendment A4).
+#
+# Once a day (and on demand), on the default branch: tools/factory/plan.py reads docs/factory/backlog.json, the
+# reviewed list of small features taken from the gap registers, the build plan, the dashboard spec and the ADRs, and
+# files AT MOST ONE issue: the first `ready` item whose dependencies are merged, and only when no other feature is in
+# flight. No model runs here. The issue's text comes from the backlog alone.
+#
+# It files nothing unless the repository variable FACTORY_FEATURES is exactly `on`; until then every run prints what
+# it would file. The kill switch FACTORY_AGENTS stops it as it stops every run.
+#
+# Two tokens. The workflow token reads, and writes the issue. AUTOFIX_TOKEN sets the label, and nothing else: an
+# event made with the workflow token starts no workflow, so a label it set would start no run. factory.yml's claim
+# then checks that this token's owner may write, as for any person's label. The run it starts ends in a DRAFT pull
+# request that a person reviews; this file merges nothing.
+#
+# One job. The checkout keeps no credential. No `${{ }}` expression is written inside a `run:` block. The one action
+# is pinned to the commit SHA factory.yml uses.
+# =============================================================================
+name: factory-plan
+
+on:
+  schedule:
+    - cron: "23 7 * * *"   # every day 07:23 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Never two planners at once: two runs could each file a feature.
+concurrency:
+  group: factory-plan
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    # The default branch only: a dispatch from another branch would file from that branch's backlog.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write         # list issues and write at most one
+      pull-requests: read   # the open proposals, and whether an item's pull request was merged
+      actions: read         # what the claim asks: runs in progress, and the gates of the newest `ci` run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - name: The backlog is valid
+        run: python3 -I tools/factory/plan.py check
+      - name: File the next feature (at most one; a dry run unless FACTORY_FEATURES is on)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_LABEL_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          FACTORY_FEATURES: ${{ vars.FACTORY_FEATURES }}
+          # What factory.yml's claim reads: plan.py asks the same question first, so it files no issue whose run
+          # would be refused at once.
+          FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}
+          FACTORY_READINESS: ${{ vars.FACTORY_READINESS }}
+          FACTORY_MAX_RUNS_PER_MONTH: ${{ vars.FACTORY_MAX_RUNS_PER_MONTH }}
+          FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}
+          FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}
+          FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}
+          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+        run: python3 -I tools/factory/plan.py next --repo "$GITHUB_REPOSITORY" --file

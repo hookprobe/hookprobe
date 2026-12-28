@@ -47,7 +47,7 @@ on:
     paths:
       - "os/kernel/**"
       - "os/build/**"
-      - "os/mission-control/**"
+      # not os/mission-control: ci.yml g3 boots the kernel with the UI and tests it in a browser
       - ".github/workflows/build-heqk.yml"
       - "tools/ci/stage-firmware.sh"
       - "tools/ci/shipping-features.txt"
@@ -209,7 +209,7 @@ jobs:
 
   heqk-mc-e2e:
     name: "heqk Mission Control end-to-end (QEMU + Chromium)"
-    if: github.event_name != 'pull_request'   # ci.yml's g3 runs the same script on the same pull request
+    if: github.event_name == 'workflow_dispatch'   # ci.yml's g3 runs the same script on every pull request and on main
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

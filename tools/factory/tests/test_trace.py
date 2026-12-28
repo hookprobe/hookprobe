@@ -374,7 +374,8 @@ class SchemaFile(unittest.TestCase):
         # decision events (its table), in the same closed list.
         a2_names = ["artifact.built", "artifact.signed", "session.started", "session.changed", "session.ended"]
         # Amendment A3.1 added human.approved to the closed list.
-        pending_adr = ["human.approved"]
+        # ADR 0084 Amendment A3 (2026-12-28) added pr.updated: a repair pushed to an existing pull request.
+        pending_adr = ["human.approved", "pr.updated"]
         self.assertLessEqual(set(pending_adr), set(tr.EVENT_NAMES))
         execution = [n for n in tr.EVENT_NAMES if n not in tr.DECISION_EVENTS and n not in pending_adr]
         self.assertEqual(sorted(adr_names + a2_names), sorted(execution))
@@ -390,7 +391,8 @@ class SchemaFile(unittest.TestCase):
         self.assertEqual(sorted(re.findall(r"`([a-z]+\.[a-z]+)`", para) + [n for n in re.findall(
             r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")] + session), sorted(execution))
         a31 = adr[adr.index("**A3.1 `human.approved`"):adr.index("**A3.2 ")]
-        self.assertEqual(sorted(set(re.findall(r"`(human\.[a-z]+)`", a31)) - {"human.merged"}), pending_adr)
+        self.assertEqual(sorted(set(re.findall(r"`(human\.[a-z]+)`", a31)) - {"human.merged"}), ["human.approved"])
+        self.assertIn("**A5.1 `pr.updated`.**", adr)
         # Amendment A4 (a single operator's binding) names the human.merged attributes trace.py validates
         a4 = adr[adr.index("**A4.1 What is recorded"):adr.index("**A4.2 ")]
         for k in tr.MERGED_CHECK_FIELDS:

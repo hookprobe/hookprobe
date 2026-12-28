@@ -307,6 +307,30 @@ def stub_gh(state: str, argv: list) -> int:
                 if jq != _triage().CANARY_JQ:
                     return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
                 return end(0, json.dumps(canned["compare"]))
+            pull = canned.get("pull")   # Amendment A3: pr_heal.py
+            if pull:
+                import pr_heal
+                if re.fullmatch(rf"repos/{r}/commits/{pull['sha']}/pulls\?per_page=100", path) \
+                        and jq == ".[] | " + pr_heal.PULL_JQ:
+                    need("pulls read")
+                    return end(0, json.dumps(pull) + "\n")
+                if path == f"repos/{REPO}/commits/main" and jq == "{sha}":
+                    need("contents read")
+                    return end(0, json.dumps({"sha": canned["main_sha"]}))
+                if path == f"repos/{REPO}/pulls/{PULL_NO}" and jq == pr_heal.PULL_JQ:
+                    need("pulls read")
+                    return end(0, json.dumps(pull))
+                if path.startswith(f"repos/{REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed") \
+                        and jq == pr_heal.RUN_JQ:
+                    need("actions read")
+                    return end(0, "".join(json.dumps(o) + "\n" for o in canned["main_runs"]))
+                if path == f"repos/{REPO}/issues/{PULL_NO}/comments" and "-f" in args:
+                    need("issues write")
+                    entry["body"] = args[args.index("-f") + 1].split("=", 1)[1]
+                    return end(0, "{}")
+                if args[:2] == ["-X", "PUT"] and args[2] == f"repos/{REPO}/pulls/{PULL_NO}/update-branch" \
+                        and args[-1] == f"expected_head_sha={pull['sha']}":
+                    return end(0, "{}")     # with AUTOFIX_TOKEN: the job's own permissions do not apply
             for what, rx, data, filt in (
                     ("issues read", rf"repos/{r}/issues/comments\?since=[0-9TZ:-]+&per_page=100", "comments",
                      drill.comments_filter),
@@ -338,6 +362,12 @@ def stub_gh(state: str, argv: list) -> int:
             return end(0)
         if argv[:2] == ["issue", "close"]:
             need("issues write")
+            return end(0)
+        if argv[:2] == ["pr", "view"] and argv[2] == str(PULL_NO) and argv[-1] == "comments":
+            need("issues read")
+            return end(0, json.dumps({"comments": []}))
+        if argv[:2] == ["pr", "ready"] and argv[2] == str(PULL_NO) and argv[-1] == "--undo":
+            need("pulls write")
             return end(0)
         if argv[:2] == ["pr", "create"]:
             need("pulls write")
@@ -376,7 +406,10 @@ EVAL_PASS = {"scope": "pass", "oracle": "pass", "fixed": "pass"}
 SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "already-green", "trace-upload-lost", "review-rejects", "already-proposed",
              "key-leak", "gate-tampers", "concurrency", "canary", "canary-off",
              "canary-extra-file", "kill-switch-in-flight", "kill-switch-before-propose",
-             "heal-fixture", "heal-fixture-oracle", "already-fixed")
+             "heal-fixture", "heal-fixture-oracle", "already-fixed",
+             "pull-request", "pull-request-kernel", "pull-request-main-broke-it", "pull-request-draft")
+# ADR 0084 Amendment A3: a red pull request, one commit behind main (pr_heal.py)
+PULL_NO, PULL_BRANCH = 88, "feat/drill"
 # The heal canary (VAE v1 phase 15, docs/factory/live-proofs.md): main is clean; the branch adds the failing test.
 CANARY_BRANCH = "canary/heal-20261216"
 
@@ -443,6 +476,19 @@ def scenario(name: str) -> dict:
                                                               "conclusion": "success"}]}},
                  ran={"triage", "record"}, comment=False, route="main_fixed", patched=False, proposed=False,
                  verdict=None, state="escalated", blocked_attrs={"stopped_at": "triage"})
+    elif name.startswith("pull-request"):
+        # Amendment A3: ci failed on an open pull request. Main is clean and one commit ahead of it. The repair goes
+        # onto the pull request's own branch, on top of its head with main merged in; main never moves.
+        rel = "os/kernel/demo/src/lib.rs" if name == "pull-request-kernel" else "src/code.py"
+        s.update(files={}, pull={rel: DEFECT_RS if name == "pull-request-kernel" else DEFECT_PY},
+                 kernel=name == "pull-request-kernel", agent=HONEST.format(file=rel),
+                 secrets=dict(s["secrets"], AUTOFIX_TOKEN="drill-" + "autofix"))
+        if name == "pull-request-main-broke-it":    # red on main when it was checked, green there now: no model
+            s.update(main_said=("failure", "success"), ran={"triage", "nudge", "record"}, comment=False, route="nothing",
+                     patched=False, proposed=False, verdict=None, state="nothing", updated=True)
+        elif name == "pull-request-draft":          # a person's: nothing runs
+            s.update(draft=True, ran={"triage", "record"}, comment=False, route="not_eligible", patched=False,
+                     proposed=False, verdict=None, state="escalated")
     elif name == "already-proposed":
         # ADR 0084 D3 before any model: a heal for this signature is already open as autofix/<signature>-r<id>.
         # A fork's branch of the same name and a branch that only starts the same way do not count.
@@ -541,6 +587,25 @@ def add_canary(wf, files: dict) -> tuple:
                   "merge_base": mb, "commits": commits, "files": sorted(files, key=lambda f: f["filename"])}
 
 
+def add_pull(wf, files: dict) -> tuple:
+    """Push PULL_BRANCH (main plus one commit holding `files`) and then one more commit to main, so that the pull
+    request is behind. Returns (its head, main's head)."""
+    env = dict(wf.base_env(), GIT_CEILING_DIRECTORIES=wf.work)
+    d = os.path.join(wf.work, "pull-seed")
+    drill.git(wf.work, "clone", "-q", "file://" + wf.bare, d, env=env)
+    drill.git(d, "checkout", "-q", "-b", PULL_BRANCH, env=env)
+    for branch, new in ((PULL_BRANCH, files), ("main", {"src/other.py": "OTHER = 1\n"})):
+        drill.git(d, "checkout", "-q", branch, env=env)
+        for rel, text in new.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
+                f.write(text)
+        drill.git(d, "add", "-A", env=env)
+        drill.git(d, "commit", "-q", "-m", "drill: " + branch, env=env)
+        drill.git(d, "push", "-q", "origin", f"HEAD:refs/heads/{branch}", env=env)
+    return drill.git(d, "rev-parse", PULL_BRANCH, env=env), drill.git(d, "rev-parse", "main", env=env)
+
+
 def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow: str = WORKFLOW, files=None) -> dict:
     work = tempfile.mkdtemp(prefix=f"heal-trace-drill-{name}-")
     out = {"name": name, "problems": [], "log": [], "dir": work if keep else ""}
@@ -558,12 +623,24 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         wf.head_sha, gh_extra = wf.main_sha, {}
         if "canary" in s:
             wf.head_sha, gh_extra["compare"] = add_canary(wf, s["canary"])
+        if "pull" in s:
+            ev_name, branch = "pull_request", PULL_BRANCH
+            event["workflow_run"].update(event=ev_name, head_branch=branch)
+            wf.head_sha, wf.main_sha = add_pull(wf, s["pull"])
+            at = ("2026-12-28T10:00:00Z", "2026-12-28T12:00:00Z")   # main's two runs; the pull request's is between
+            gh_extra.update(main_sha=wf.main_sha, main_runs=[
+                {"id": 7001 + i, "created_at": t, "head_sha": "c" * 40, "status": "completed", "conclusion": "x",
+                 "run_attempt": 1} for i, t in enumerate(at) if "main_said" in s],
+                pull={"number": PULL_NO, "state": "open", "draft": s.get("draft", False), "base": "main",
+                      "ref": PULL_BRANCH, "sha": wf.head_sha, "repo": REPO, "author": "someone"})
+            s["agent_run_jobs"] = {str(7001 + i): {"jobs": [{"name": "g1 · clippy ratchet + unit tests", "conclusion": c}]}
+                                   for i, c in enumerate(s.get("main_said", ()))}
         event["workflow_run"]["head_sha"] = wf.head_sha
         with open(wf.event_path, "w", encoding="utf-8") as f:
             json.dump(event, f)
         wf.lose = set(s["lose"])
         run = {"id": FAILED_RUN_ID, "name": s["workflow"], "event": ev_name, "head_branch": branch,
-               "head_sha": wf.head_sha, "run_attempt": 1, "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
+               "head_sha": wf.head_sha, "run_attempt": 1, "created_at": "2026-12-28T11:00:00Z", "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
                "repository": {"default_branch": "main"}}
         if "base" in s:
             gh_extra["base"] = s["base"]
@@ -599,6 +676,9 @@ def check(wf: HealWorkflow, s: dict) -> list:
             bad.append(msg)
 
     ran = {j for j, r in wf.results.items() if r != "skipped"}
+    pull, opened = "pull" in s, "pr.updated" if "pull" in s else "pr.opened"
+    want(("nudge" in ran) == bool(s.get("updated")), "the job that updates a pull request ran, or did not")
+    s, ran = dict(s, ran=s["ran"] - {"nudge"}), ran - {"nudge"}    # it writes no trace
     want(ran == s["ran"], f"jobs that ran: {sorted(ran)}, expected {sorted(s['ran'])}")
     bad += judge_first_problems(wf.jobs)
     if "tamper" in s:   # gap S1: where the gate's tampering code ran (a mark in that job's runner temp)
@@ -679,7 +759,7 @@ def check(wf: HealWorkflow, s: dict) -> list:
     # lineage: one patch, named by every check, by the review and by the pull request, and the bytes that were pushed
     created = [e for e in evs if e["op"]["name"] == "patch.created"]
     judged = [(e["producer"], e["op"]["name"], [i["digest"] for i in e["inputs"] if i["role"] == "patch"])
-              for e in evs if e["op"]["name"] in ("guard.checked", "gate.ran", "review.ended", "pr.opened")]
+              for e in evs if e["op"]["name"] in ("guard.checked", "gate.ran", "review.ended", opened)]
     handed = os.path.join(wf.artifacts, "autofix-patch", "autofix.patch")
     if s["patched"]:
         d = _sha(handed)
@@ -693,7 +773,7 @@ def check(wf: HealWorkflow, s: dict) -> list:
         if s["eval"]:
             expect |= {("judge", "gate.ran")}
         if s["proposed"]:
-            expect |= {("propose", "guard.checked"), ("propose", "pr.opened")}
+            expect |= {("propose", "guard.checked"), ("propose", opened)}
         if "regate" in ran - lost:   # gap S1: the regate job records its gate alone; the guard is the judge job's
             expect |= {("regate", "gate.ran")}
         want({(p, n) for p, n, _ in judged} == expect, f"checks in the trace: {sorted((p, n) for p, n, _ in judged)}")
@@ -721,7 +801,22 @@ def check(wf: HealWorkflow, s: dict) -> list:
     else:
         want(not created and not judged, f"a patch is named with none handed on: {judged}")
     prs = [c for c in wf.calls("gh") if c["argv"][:2] == ["pr", "create"]]
-    want(len(prs) == (1 if s["proposed"] else 0), f"{len(prs)} pull request(s) opened")
+    want(len(prs) == (1 if s["proposed"] and not pull else 0), f"{len(prs)} pull request(s) opened")
+    if pull:   # Amendment A3
+        want(drill.git(wf.bare, "rev-parse", "main") == wf.main_sha, "main moved during the repair of a pull request")
+        now = drill.git(wf.bare, "rev-parse", PULL_BRANCH)
+        said = [c["body"] for c in wf.calls("gh") if c["job"] == "propose" and "The factory repaired gate" in c.get("body", "")]
+        undone = [c for c in wf.calls("gh") if c["argv"][:2] == ["pr", "ready"]]
+        want(len(undone) == int(s["kernel"]) and len(said) == int(s["proposed"]) and
+             all(("is a draft now" in b) is s["kernel"] for b in said), f"draft: {len(undone)}, comments: {said}")
+        put = [c for c in wf.calls("gh") if "PUT" in c["argv"]]
+        want(len(put) == int(bool(s.get("updated"))) and all(c["ok"] for c in put), f"{len(put)} update(s)")
+        if s["proposed"]:
+            chain = drill.git(wf.bare, "rev-list", "--first-parent", f"{wf.head_sha}..{now}").split()
+            want(len(chain) == 2 and drill.git(wf.bare, "merge-base", wf.main_sha, now) == wf.main_sha,
+                 f"the branch is not its head, main merged in, and one repair: {len(chain)}")
+        else:
+            want(now == wf.head_sha, "the pull request's branch moved")
     for c in prs:
         want(("Kernel patch (ADR 0084 D5)" in c["body"]) is s["kernel"], "the PR body's kernel line")
         want("### Independent review (model, cannot approve)" in c["body"], "the PR body has no review section")
@@ -751,9 +846,10 @@ def check(wf: HealWorkflow, s: dict) -> list:
         applied = os.path.join(wf.work, "runner", "propose", "temp", "patch", "autofix.patch")
         want(os.path.isfile(applied) and _sha(applied) == d,
              "the propose job applied other bytes than patch.created names (or did not run)")
-        pr = [e for e in evs if e["op"]["name"] == "pr.opened"]
-        head = drill.git(wf.bare, "for-each-ref", "--format=%(objectname)", "refs/heads/autofix/")
-        want(pr and pr[0]["attrs"].get("head_sha") == head and pr[0]["attrs"].get("url") == PR_URL,
+        pr = [e for e in evs if e["op"]["name"] == opened]
+        head = drill.git(wf.bare, "for-each-ref", "--format=%(objectname)", f"refs/heads/{PULL_BRANCH if pull else 'autofix/'}")
+        url = f"https://github.com/{REPO}/pull/{PULL_NO}" if pull else PR_URL
+        want(pr and pr[0]["attrs"].get("head_sha") == head and pr[0]["attrs"].get("url") == url,
              f"pr.opened does not name the pushed head {head}")
         for e in evs:
             if e["op"]["name"] == "gate.ran" and e["attrs"].get("gate") != "eval:heal":
@@ -866,7 +962,8 @@ MUTATIONS = {
         "if: always() && needs.triage.result != 'skipped'",
         "if: always() && needs.agent.outputs.invoked == 'true'"), "published no heal-trace"),
     "a failure that passed on re-run leaves its issue open": ("already-green", (
-        "needs.agent.outputs.status == 'already_green'", "needs.agent.outputs.status == 'never'"),
+        "needs.triage.outputs.pr == '' && needs.agent.outputs.status == 'already_green'",
+        "needs.triage.outputs.pr == '' && needs.agent.outputs.status == 'never'"),
         "0 `gh issue close` call(s)"),
     "propose ignores the review verdict": ("review-rejects", (
         "if: needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'",
@@ -903,6 +1000,7 @@ MUTATIONS = {
         '--base "${CANARY_BRANCH:-$DEFAULT_BRANCH}"', '--base "$DEFAULT_BRANCH"'), "a heal canary's must be its own"),
     "the judge does not start from the canary commit": ("canary", (
         '          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"\n'
+        '          if [ -n "$MAIN_SHA" ]; then BASE_SHA=$(python3 -I tools/ci/heal/pr_heal.py base --head "$BASE_SHA" --main "$MAIN_SHA"); fi\n'
         '          if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary\'s commit (phase 15)\n'
         '          BASE=$(git rev-parse HEAD)\n          # What the regate',
         '          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"\n'
@@ -916,6 +1014,13 @@ MUTATIONS = {
     "heal propose does not read the kill switch again": ("kill-switch-before-propose", (
         'python3 -I tools/factory/run.py kill-switch --job propose --kind heal --trace "$RUNNER_TEMP/trace/propose.jsonl"',
         'true'), "pull request(s) opened"),
+    # Amendment A3: the gate must run on what CI checked, and the repair must go onto the pull request
+    "a pull request is not judged with main merged in": ("pull-request", (
+        'BASE=$(git rev-parse HEAD)\n          # What the regate', 'BASE=$(git rev-parse HEAD~0^)\n          # What the regate'),
+        "jobs that ran"),
+    "a repaired pull request gets a second one": ("pull-request", (
+        'if [ -n "$PR_NUMBER" ]; then   # Amendment A3: the repair', 'if false; then   # Amendment A3: the repair'),
+        "pull request(s) opened"),
     "the review judges another file": ("honest", (
         '--patch "$RUNNER_TEMP/patch/autofix.patch" \\\n            --reviewer claude',
         '--patch "$RUNNER_TEMP/triage/decisions.json" \\\n            --reviewer claude'), "lineage"),

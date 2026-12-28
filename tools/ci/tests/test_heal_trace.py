@@ -30,10 +30,11 @@ PERMISSIONS = {"triage": {"actions": "read", "contents": "read", "issues": "writ
                "agent": {"contents": "read"}, "judge": {"contents": "read"}, "regate": {"contents": "read"},
                "review": {"contents": "read"},
                "propose": {"contents": "write", "pull-requests": "write", "issues": "write"},
-               "record": {"issues": "write"}}
+               "refresh": {"contents": "read"}, "nudge": {"contents": "read"},   # ADR 0084 A3: no model
+               "record": {"issues": "write", "pull-requests": "write"}}
 SECRETS = {"agent": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"},
            "review": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FACTORY_GATEWAY_TOKEN"},
-           "propose": {"AUTOFIX_TOKEN"}}
+           "refresh": {"AUTOFIX_TOKEN"}, "nudge": {"AUTOFIX_TOKEN"}, "propose": {"AUTOFIX_TOKEN"}}
 
 
 def load():
@@ -117,8 +118,10 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("--name gate.ran", runs["regate"])
         self.assertNotIn("--name guard.checked", runs["regate"])
         self.assertIn('--substrate-of "$GATE"', runs["regate"])
-        for name in ("guard.checked", "pr.opened"):
-            self.assertIn(f"--name {name}", runs["propose"])
+        self.assertIn("--name guard.checked", runs["propose"])
+        # pr.opened for a heal of main, pr.updated for a repair pushed to an open pull request (ADR 0085 A5), never both
+        self.assertEqual(re.findall(r"EVENT=(\S+);", runs["propose"]), ["pr.opened", "pr.updated"])
+        self.assertEqual(runs["propose"].count('--name "$EVENT"'), 1)
         for jid in ("judge", "regate", "propose"):   # each check names the patch it judged
             self.assertEqual(runs[jid].count('P="patch=$RUNNER_TEMP/patch/autofix.patch"'), 1, jid)
         # The propose job copies the trace tool before the patch is applied.
@@ -269,7 +272,8 @@ class EndToEnd(unittest.TestCase):
 
     def test_scenarios(self):
         import trace_drill
-        for name in ("honest", "human", "trace-upload-lost", "review-rejects", "already-proposed"):
+        for name in ("honest", "human", "trace-upload-lost", "review-rejects", "already-proposed",
+                     "pull-request", "pull-request-kernel"):   # ADR 0084 A3: these push to other people's branches
             with self.subTest(name):
                 r = trace_drill.run_scenario(name)
                 self.assertEqual(r["problems"], [], "\n".join(r["log"]))

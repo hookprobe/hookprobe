@@ -109,6 +109,7 @@ gate_g0() {
   step "driver provenance register"     python3 -I tools/ci/provenance_check.py --root "$ROOT"
   step "factory lessons (ADR 0084)"     python3 -I tools/factory/lessons.py check
   step "factory task types (ADR 0084)"  python3 -I tools/factory/run.py types check
+  step "factory feature backlog (ADR 0084 A4)" python3 -I tools/factory/plan.py check
   step "brand (tokens, contrast, names, logo)" python3 -I tools/brand/lint.py --root "$ROOT"
   if need shellcheck; then
     step "shellcheck tools/ci"          shellcheck -S warning tools/ci/*.sh tools/ci/heal/*.sh

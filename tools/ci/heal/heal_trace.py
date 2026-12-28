@@ -98,6 +98,8 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
         if str(out.get("run_attempt", "1")) == "1":
             return "rerun", "transient failure: the rerun job re-runs the failed jobs once"
         return "human", "transient failure that survived its re-run: a person takes it"
+    if action in ("update", "wait"):   # ADR 0084 Amendment A3: main broke this pull request (pr_heal.blame)
+        return "nothing", _one_line((facts.get("pull_request") or {}).get("why") or "main was the cause")
     if action == "human":
         if top.get("action") == "autofix":
             return "human", f"gate {top.get('gate')} is not one the heal loop can re-run: a person takes it"
@@ -107,6 +109,8 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
     if facts.get("dry_run"):
         return "dry_run", "dry run: classified only"
     if out.get("is_default_branch") != "true":
+        if (facts.get("pull_request") or {}).get("why"):
+            return "not_eligible", _one_line(facts["pull_request"]["why"])
         c = facts.get("canary") or {}
         if c and not c.get("admitted"):   # a canary/heal-* branch that was not admitted (triage_run.canary_decision)
             return "not_eligible", _one_line("not admitted as the heal canary (phase 15): " + str(c.get("reason") or ""))
@@ -165,13 +169,18 @@ def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt:
             if attrs["canary"]:
                 attrs.update(canary_branch=_one_line(out.get("canary_branch"), 100),
                              canary_base_sha=str(out.get("base_sha") or "")[:40])
+        if facts.get("pull_request"):   # Amendment A3: which pull request, what was decided, on which merge with main
+            p = facts["pull_request"]
+            attrs.update(pull_request=p.get("pr") or "", pull_request_route=p.get("route"),
+                         pull_request_reason=_one_line(p.get("why"), 300), merged_main_sha=str(p.get("main") or "")[:40])
         claimed = jt.emit("run.claimed", "ok", outputs=outputs, attrs=attrs)
         cause = (claimed or {}).get("event_id")
         why, reason = route(out, top, facts)
         if top is not None and out.get("action") == "autofix" and out.get("is_default_branch") == "true" \
                 and not facts.get("dry_run"):
             b = {"attempts": int(out.get("attempts") or 0), "max_attempts": MAX_ATTEMPTS,
-                 "default_branch_commit": out.get("is_default_branch") == "true" and out.get("canary") != "true",
+                 "default_branch_commit": out.get("is_default_branch") == "true" and out.get("canary") != "true"
+                 and not out.get("pr"),
                  "model_ok": out.get("model_ok"), "spend_ok": out.get("spend_ok")}
             if out.get("canary") == "true":
                 b["canary"] = True   # the default branch plus the canary commit, admitted by triage (phase 15)
@@ -313,6 +322,9 @@ def heal_state(f: dict) -> tuple:
         if res["rerun"] == "skipped":
             return "escalated", "blocked", "transient failure that survived its re-run: a person takes it"
         return "failed", "failed", f"the re-run could not be requested ({res['rerun']})"
+    if action in ("update", "wait"):
+        return "nothing", "blocked", ("main broke this pull request: " + ("main is merged into it" if action == "update" else
+                                                                         "it is updated when main is green"))
     if action != "autofix":
         return "escalated", "blocked", "a person takes it (the tracking issue)"
     if res["agent"] == "skipped":
@@ -343,6 +355,8 @@ def heal_state(f: dict) -> tuple:
                                                                                        "main already fixed")) else
                                            "the propose job stopped before it pushed anything; nothing was proposed")
     if res["propose"] == "success":
+        if f.get("pr_number"):   # Amendment A3
+            return "proposed", "ok", f"repair pushed to pull request #{_one_line(f['pr_number'], 12)}"
         return "proposed", "ok", "draft pull request opened; a person reviews and merges"
     if res["regate"] == "success" and f.get("review_state") == "blocked" and \
             str(f.get("review_reason") or "").startswith("kill switch"):

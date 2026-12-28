@@ -341,7 +341,7 @@ class BaseGates(unittest.TestCase):
     def test_the_jobs_of_ci_are_named_after_their_gates(self):
         with open(os.path.join(ROOT, ".github", "workflows", run.BASE_WORKFLOW), encoding="utf-8") as f:
             names = re.findall(r'^    name: "(g\d) ·', f.read(), re.M)
-        for t in [run.load_type(n) for n in ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test")]:
+        for t in [run.load_type(n) for n in ("docs-fix", "mc-ui-fix", "cleanup", "mc-ui-test", "mc-ui-feature")]:
             self.assertLessEqual(set(t["gates"]), set(names), t["name"])
 
 
@@ -438,6 +438,8 @@ class Workflows(unittest.TestCase):
                 text = f.read()
             readers = {j for j, body in jobs_of(text).items() if "FACTORY_AGENTS" in body}
             want = ({MODEL_WORKFLOWS[name]} | set(INFLIGHT_WORKFLOWS.get(name, ()))) if name in MODEL_WORKFLOWS else set()
+            if name == "factory-plan.yml":      # starts no model itself: it files the issue that starts a run (ADR 0084 A4)
+                want = {"plan"}
             self.assertEqual(readers, want, name)
             if name in MODEL_WORKFLOWS:
                 self.assertEqual(text.count(KS_ENV), len(want), name)
@@ -801,7 +803,7 @@ class Policy(unittest.TestCase):
         self.assertIn(f"`MAX_AGENT_RUNS_AT_ONCE` = {run.MAX_AGENT_RUNS_AT_ONCE} runs", t)
         self.assertIn(f"`{run.EXHAUSTED_OVERRIDE_LABEL}` (`EXHAUSTED_OVERRIDE_LABEL`)", t)
         self.assertNotIn("| Spend per day | none", t)
-        for name in ("docs-fix", "cleanup", "mc-ui-fix"):
+        for name in ("docs-fix", "cleanup", "mc-ui-fix", "mc-ui-feature"):
             ty = run.load_type(name)
             self.assertIn(f"{name} {ty['max_turns']}", t)
             self.assertIn(f"{name} {ty['max_tool_calls']}", t)
