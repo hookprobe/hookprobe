@@ -282,6 +282,10 @@ pub struct Checked {
     /// checkpoints were written over, or the node is on an older disk. `repair` or the next run that stores
     /// puts them back from this device's copy. Only `check` looks.
     pub withheld: usize,
+    /// What is wrong with the node's roster: written over or deleted by a device with a session, cut short, or
+    /// a member took this device off it. `remove_at_node` still works ([`members::remove_at_node`]); a member
+    /// puts the records back with [`members::repair`]. Only `check` looks.
+    pub records: Option<String>,
     /// The node's snapshot schedule was set since this device last looked (now, and what it saw before): by
     /// the owner, from this device or another. Said once. Only `check` looks.
     pub schedule_changed: Option<(Sched, Option<Sched>)>,
@@ -293,7 +297,7 @@ pub struct Checked {
 impl Checked {
     /// Findings the owner has to look at: an object served older than this device holds, or not listed.
     pub fn open(&self) -> usize {
-        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count() + usize::from(self.behind.is_some()) + self.withheld + usize::from(self.schedule_broken.is_some())
+        self.findings.iter().filter(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })).count() + usize::from(self.behind.is_some()) + self.withheld + usize::from(self.records.is_some()) + usize::from(self.schedule_broken.is_some())
     }
 }
 
@@ -319,7 +323,7 @@ pub fn check_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool
     }
     findings.retain(|f| !taken(f));
     save_index(cfg, &index)?;
-    let (behind, withheld) = members::behind(shell, cfg, &mut client, &mut index)?;
+    let (behind, withheld, records) = members::behind(shell, cfg, &mut client, &mut index)?;
     save_index(cfg, &index)?;
     // A node that does not answer its schedule is not a reason to fail a check.
     let schedule_changed = schedule(shell, cfg).ok().flatten().and_then(|now| {
@@ -330,7 +334,7 @@ pub fn check_with(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, accept_gone: bool
     });
     // As with the schedule itself: a node that does not answer this is not a reason to fail a check.
     let schedule_broken = schedule_kept(shell, cfg).ok().flatten().filter(|(_, k)| k.open());
-    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld, schedule_changed, schedule_broken })
+    Ok(Checked { findings, objects: index.len(), newest: index.newest(), behind, withheld, records, schedule_changed, schedule_broken })
 }
 
 /// A snapshot of the volume, as `snapshots` lists it.
@@ -630,11 +634,12 @@ pub fn restore(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, entropy:
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
     // The index is brought up to the node first, so that what the restore changes is told apart from what
-    // was open before it. A finding open before it stops here: the owner looks at that first.
+    // was open before it. Objects older than this device holds stop here: the owner looks at that first.
+    // Objects that are gone do not: a device that deletes everything is what a snapshot is for.
     let before = refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
-    if before.iter().any(|f| matches!(f, Finding::Stale { .. } | Finding::Gone { .. })) {
-        return Err("the node already lists objects older than this device holds, or not at all: run `check` and decide on those first".into());
+    if before.iter().any(|f| matches!(f, Finding::Stale { object, .. } if *object < members::RESERVED)) {
+        return Err("the node already lists objects older than this device holds: run `check` and decide on those first".into());
     }
     let root = one(shell, "the snapshot is not restored", &mut |msg| client.restore_snapshot(msg, number), &hsp_client::snapshot_restored)?;
     index.see(root).map_err(index_why)?;
@@ -912,9 +917,12 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     let mut list = vec![];
     files(folder, "", &mut list, &mut done.skipped)?;
     let mut free = index.known().iter().rev().find(|k| k.0 < members::RESERVED).map_or(0, |k| k.0).max(table.values().map(|r| r.object).max().unwrap_or(0)).max(highest(cfg.state));
+    // The highest number this state itself gave out: where it goes on if somebody took the last ones.
+    let mut own = table.values().map(|r| r.object).max().unwrap_or(0).max(highest(cfg.state));
     // An upload an earlier run left unfinished. Its number is taken, whether or not it is taken up again.
     let mut left = pending(cfg.state);
     free = free.max(left.as_ref().map_or(0, |p| p.object));
+    own = own.max(left.as_ref().map_or(0, |p| p.object));
     let (mut msg, mut bulk, mut buf) = (vec![0u8; MSG_MAX], vec![0u8; cfg.window as usize * BLOCK], vec![0u8; sealed_len(cfg.chunk())]);
 
     // A first pass for the hashes alone: each says whether the file is the one already stored. All of them
@@ -927,7 +935,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         }).count();
         if replaced >= cfg.mass {
             done.held_back = replaced;
-            done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
+            done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
             return Ok(done);
         }
     }
@@ -961,13 +969,17 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             // A new file whose upload was begun before keeps the number it was begun under.
             None if left.as_ref().is_some_and(|p| p.name == name && p.base == 0 && index.floor(p.object) == 0) => (left.as_ref().map_or(0, |p| p.object), 0),
             None => {
-                // The node says which numbers are taken, and may name any: a file never gets one of the
-                // records' numbers, where no `pull` and no `verify` would look for it.
-                let Some(next) = free.checked_add(1).filter(|n| *n < members::RESERVED) else {
-                    done.skipped.push((name, format!("no object number is left for a new file: the node lists object {free}. If no device of yours stored that many files, the node made it up")));
+                // The next number after every number taken. Any device can store an object under the last one a
+                // file can have, and the node can make one up: this state then goes on from its own numbers with
+                // the first that is not listed. A file never gets one of the records' numbers, where no `pull`
+                // and no `verify` would look for it.
+                let next = free.checked_add(1).filter(|n| *n < members::RESERVED).or_else(|| (own.saturating_add(1)..members::RESERVED).find(|n| index.floor(*n) == 0));
+                let Some(next) = next else {
+                    done.skipped.push((name, "no object number is left for a new file".into()));
                     continue;
                 };
-                free = next;
+                own = own.max(next);
+                free = free.max(next);
                 (next, 0)
             }
         };
@@ -1103,7 +1115,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
     if !done.stored.is_empty() {
         members::mark(shell, cfg, &mut client, &mut index)?;
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
     Ok(done)
 }
 
@@ -1498,7 +1510,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
     Ok(done)
 }
 
@@ -1958,6 +1970,6 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
             return Err(format!("no object this device can open is the file {name}"));
         }
     }
-    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, schedule_changed: None, schedule_broken: None };
+    done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
     Ok(done)
 }

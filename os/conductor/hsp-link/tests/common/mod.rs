@@ -57,6 +57,7 @@ impl Authority for Who {
 struct Asking<'a> {
     device: u64,
     volume: Volume,
+    grants: &'a [Grant],
     paired: &'a [u64],
     removed: &'a core::cell::RefCell<Vec<u64>>,
 }
@@ -64,11 +65,14 @@ impl Authority for Asking<'_> {
     fn device(&self) -> u64 {
         self.device
     }
-    fn rights(&self, _: u8, _: Option<&[u8]>) -> Rights {
-        Rights { read: true, write: true, delete: true, status: true }
+    fn rights(&self, namespace: u8, _: Option<&[u8]>) -> Rights {
+        match self.grants.iter().find(|g| g.device == self.device) {
+            Some(g) => g.rights.iter().find(|r| r.0 == namespace).map_or(Rights::default(), |r| r.1),
+            None => Rights { read: true, write: true, delete: true, status: true },
+        }
     }
     fn volume(&self, _: Option<&[u8]>) -> Volume {
-        self.volume
+        self.grants.iter().find(|g| g.device == self.device).map_or(self.volume, |g| g.volume)
     }
     fn remove_device(&self, device: u64) -> hsp_core::Removal {
         if self.paired.contains(&device) && !self.removed.borrow().contains(&device) {
@@ -78,6 +82,17 @@ impl Authority for Asking<'_> {
             hsp_core::Removal::Unknown
         }
     }
+}
+
+/// What the owner let one device do, namespace by namespace. A device with no grant has every right in each,
+/// and the volume rights of [`Node::volume`].
+#[derive(Clone, Debug)]
+pub struct Grant {
+    /// The node's number for the device ([`number`]).
+    pub device: u64,
+    /// A namespace that is not here: no right in it.
+    pub rights: Vec<(u8, Rights)>,
+    pub volume: Volume,
 }
 
 /// The number this node knows a device by: 1 for the one a test enrols first, a number from its key for
@@ -144,6 +159,8 @@ pub struct Node {
     pub ahead: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Set: every command goes through it, and it says what is answered.
     pub liar: Option<Liar>,
+    /// Read at each command, so a test can change it between two.
+    pub grants: std::sync::Arc<std::sync::Mutex<Vec<Grant>>>,
 }
 
 pub fn node() -> Node {
@@ -176,6 +193,7 @@ pub fn node() -> Node {
         volume: Volume::default(),
         ahead: Default::default(),
         liar: None,
+        grants: Default::default(),
     }
 }
 
@@ -390,7 +408,8 @@ impl Node {
             s.commands += 1;
             let paired: Vec<u64> = self.enrolled.iter().chain(&self.others).map(|k| number(self.enrolled, k)).filter(|n| !self.removed.contains(n)).collect();
             let asked = core::cell::RefCell::new(vec![]);
-            let who = Asking { device: number(self.enrolled, &s.key), volume: self.volume, paired: &paired, removed: &asked };
+            let grants = self.grants.lock().unwrap().clone();
+            let who = Asking { device: number(self.enrolled, &s.key), volume: self.volume, grants: &grants, paired: &paired, removed: &asked };
             let at = now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed);
             if let Some(liar) = &mut self.liar {
                 let (core, fs) = (&mut self.core, &mut self.fs);
