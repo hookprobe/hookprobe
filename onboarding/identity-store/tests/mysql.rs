@@ -41,6 +41,22 @@ fn a_false_database() {
     assert_eq!(right.all(9), Some(vec![b"one".to_vec()]));
 }
 
+/// Somebody with the connector's rights writes past it. A hole is an error, not the end of the list.
+#[test]
+fn a_hole() {
+    use mysql::prelude::Queryable;
+    let Some(mut c) = with(|_| ()) else { return };
+    let d = config().unwrap();
+    let tls = mysql::SslOpts::default().with_root_cert_path(d.ca);
+    let o = mysql::OptsBuilder::new().ip_or_hostname(Some(d.host)).tcp_port(d.port).bind_address(Some(std::net::SocketAddr::from(([0, 0, 0, 0], 0)))).user(Some(d.user)).pass(Some(d.password)).db_name(Some("identity")).prefer_socket(false).ssl_opts(tls);
+    let mut db = mysql::Conn::new(o).unwrap();
+    assert_eq!(c.add(7, 1, b"one"), Reply::Kept);
+    db.exec_drop("INSERT INTO changes VALUES (?, 3, 'three')", (&tenant(7)[..],)).unwrap();
+    assert_eq!(c.all(7), None);
+    assert_eq!(c.add(7, 2, b"two"), Reply::Kept);
+    assert_eq!(c.all(7).map(|a| a.len()), Some(3));
+}
+
 /// Stopped at the end, also when the test fails.
 struct Running(std::process::Child);
 impl Drop for Running {
@@ -68,7 +84,9 @@ fn the_program() {
     let public = ResponderPub::from_provisioned(public[..32].try_into().unwrap(), &public[32..]).unwrap();
     assert!(!run(&["keygen", &at("key")]).status.success()); // never over an old key
 
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // held until the program may start: one that starts too early ends at once instead of serving for ever
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap();
     let db = config();
     let me: String = heqk().pk.iter().map(|b| format!("{b:02x}")).collect();
     let good = format!(
@@ -95,6 +113,7 @@ fn the_program() {
     }
     if db.is_some() {
         std::fs::write(at("conf"), &good).unwrap();
+        drop(held);
         let _program = Running(Command::new(env!("CARGO_BIN_EXE_identity-store")).args(["run", &at("conf")]).spawn().unwrap());
         for _ in 0..100 {
             if std::net::TcpStream::connect(port).is_ok() {

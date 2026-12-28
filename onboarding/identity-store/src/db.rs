@@ -3,6 +3,7 @@
 use crate::{Added, Down, Store};
 use mysql::prelude::Queryable;
 use mysql::{Conn, Opts, OptsBuilder, SslOpts};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -24,10 +25,15 @@ pub struct Config {
 
 impl Config {
     fn opts(&self) -> Opts {
+        // Without a local address `mysql` 28.0.4 gives up when the first address of a name refuses, and never tries the
+        // others. With one it tries every address of that kind.
+        let v4 = (&self.host[..], self.port).to_socket_addrs().is_ok_and(|mut a| a.any(|a| a.is_ipv4()));
+        let from: SocketAddr = if v4 { (Ipv4Addr::UNSPECIFIED, 0).into() } else { (Ipv6Addr::UNSPECIFIED, 0).into() };
         let tls = SslOpts::default().with_root_cert_path(self.ca.clone());
         OptsBuilder::new()
             .ip_or_hostname(Some(&self.host))
             .tcp_port(self.port)
+            .bind_address(Some(from))
             .user(Some(&self.user))
             .pass(Some(&self.password))
             .db_name(Some("identity"))

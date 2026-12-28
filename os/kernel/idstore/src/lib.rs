@@ -26,10 +26,10 @@ use htp_noise::{CipherState, Session};
 /// Sent inside the first handshake message: which protocol the caller speaks.
 pub const HELLO: &[u8] = b"HQIDST01";
 /// Longest record (a change and its proof).
-pub const MAX_RECORD: usize = 3072;
+pub const MAX_RECORD: usize = 5200;
 /// Longest request, before sealing.
 pub const MAX_REQUEST: usize = 1 + 16 + 8 + MAX_RECORD;
-/// Longest reply, before sealing. Five records of full length, or some sixty ordinary ones.
+/// Longest reply, before sealing. Three records of full length, or some sixty ordinary ones.
 pub const MAX_REPLY: usize = 16 * 1024;
 /// What sealing adds.
 pub const TAG: usize = 16;
@@ -248,12 +248,12 @@ mod tests {
         while p.add(&[n as u8; MAX_RECORD]) {
             n += 1;
         }
-        assert_eq!(n, 5);
+        assert_eq!(n, 3);
         assert!(p.add(&[9])); // a refused record leaves room for a smaller one
         assert!(!p.add(&[]));
         let len = p.finish();
         let Some(Reply::Page(page)) = Reply::decode(&b[..len]) else { panic!() };
-        assert_eq!(page.map(|r| (r.len(), r[0])).collect::<Vec<_>>(), [(MAX_RECORD, 0), (MAX_RECORD, 1), (MAX_RECORD, 2), (MAX_RECORD, 3), (MAX_RECORD, 4), (1, 9)]);
+        assert_eq!(page.map(|r| (r.len(), r[0])).collect::<Vec<_>>(), [(MAX_RECORD, 0), (MAX_RECORD, 1), (MAX_RECORD, 2), (1, 9)]);
         assert_eq!(Reply::decode(&b[..len - 1]), None);
         assert_eq!(Reply::decode(&[5, 0, 0]), None); // an empty record
         assert_eq!(Reply::decode(&[5]), Some(Reply::Page(Page(&[]))));
