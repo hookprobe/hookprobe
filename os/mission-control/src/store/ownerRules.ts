@@ -115,17 +115,22 @@ export function verifyOwnerChange(c: OwnerChange, onVerified?: () => void) {
  * every LAN-access exception. The signed baseline and the management floor are untouched. Same guards as a single
  * rule: a dry run first, then a reason + owner-key re-authentication + permanent=true, then read back. */
 
-interface LanAccessView { exceptions: { device?: string; dst?: string }[] }
+export interface LanBlock { device: string; dst: string; dport: number; proto: string; count: number; last_seen_s_ago: number }
+interface LanAccessView { exceptions: { device?: string; dst?: string }[]; blocked?: LanBlock[]; counts?: { refused?: number } }
 export const [lanExceptions, setLanExceptions] = createSignal<number | null>(null);
+/** Refused upstream connections: undefined until first read, null when the device does not report them. */
+export const [lanBlocked, setLanBlocked] = createSignal<{ list: LanBlock[]; refused: number | null } | null | undefined>(undefined);
 
-/** Count of LAN-access exceptions in force (`/api/lan-access`), or null when the device does not report it. */
+/** Reads `/api/lan-access`. Returns the count of exceptions in force, or null when the device does not report it. */
 export async function refreshLanExceptions(): Promise<number | null> {
   try {
     const v = await fetchJson<LanAccessView>('/api/lan-access');
     const n = Array.isArray(v.exceptions) ? v.exceptions.length : null;
     setLanExceptions(n);
+    setLanBlocked(Array.isArray(v.blocked) ? { list: v.blocked, refused: v.counts?.refused ?? null } : null);
     return n;
   } catch {
+    setLanBlocked(null);
     setLanExceptions(null);
     return null;
   }

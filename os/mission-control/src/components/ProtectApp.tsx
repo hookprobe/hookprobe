@@ -24,6 +24,7 @@ import { enforcement, intel, refreshProtect } from '../store/protectLive';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
 import Gate from './Gate';
+import LanAccessBlocked from './LanAccessBlocked';
 import OwnerChangePlan from './OwnerChangePlan';
 import RevokeAllPlan from './RevokeAllPlan';
 import PlanDiff from './PlanDiff';
@@ -153,6 +154,7 @@ const ProtectApp: Component = () => {
                 )}</For>
               </Show>
             </section>
+            <LanAccessBlocked />
           </div>
         </Show>
 
