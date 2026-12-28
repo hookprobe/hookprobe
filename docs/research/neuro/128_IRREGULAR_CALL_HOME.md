@@ -107,7 +107,8 @@ One run on the development part, 07:04 UTC, tool as in §7, after intel-data's a
 | TP-Link camera | 19 | 1 | 1 |
 | Amazon Echo | 42 | 1 | 0 |
 
-- **The cause is mostly places for which no DNS answer was seen:** 9 of 10. The device goes to a bare address, stays with it all day and then takes another. The Belkin camera did so on five days in a row.
+- **The cause is mostly places for which no DNS answer was seen:** 9 of 10. The device contacts a bare address that is new to it in 12 or more hours of a day. The Belkin camera
+  began with such a place on each of five days in a row. Whether it gave up the earlier one each time was not checked.
 - **The Belkin camera has a short recording** (5 days), so one alert alone would have failed it. It gave six. That is no accident of a short recording, and the bar stays.
 - 23 of 27 devices gave no alert by registered domain. That does not change the outcome: an owner of such a camera would get more than one false report a day.
 - **The prediction held** (fail, 60% sure). The cause named there, makers that move their service to a new address, fits the nine, but we did not check who owns the addresses.
@@ -117,3 +118,5 @@ that nobody has counted for it.
 
 **So irregular call-homes remain a gap** (doc 119 §5, row 12). What can still catch such malware is what it does besides: names that do not exist (doc 123), many places (doc 124), spreading inside (rule 117) and
 uploads (rule 118, doc 122).
+
+**Recount:** intel-data, own program, development part: equal in every figure, also in the look after the count (kind registered domain, 12 hours). It did not check the "five days in a row".
