@@ -545,6 +545,8 @@ prod-mc = ["prod-full", "mcserve"]
 # production no longer holds; `prod` itself stays the GEM-only sensor profile.
 # Readiness 4.1: QEMU detection-accuracy benchmark (replays a labelled corpus disk; tools/detbench).
 detbench = ["netsvc"]
+# BENCH ONLY: the "Mirai control channel" signs (Neuro docs 113/114), counters and a console line, no event.
+ctlwatch = ["netsvc"]
 appersist = ["apmc", "p15-write", "securechannel"]
 # BENCH-ONLY: the two-boot A/B commit proof on the CM5 eMMC ([P15-abcommit-metal]). Rewrites
 # config.txt/tryboot.txt every boot — never shipped; reflash the production image afterwards.
