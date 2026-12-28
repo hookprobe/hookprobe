@@ -119,6 +119,8 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
         return "kill_switch", facts.get("refusal") or "kill switch: FACTORY_AGENTS=off"
     if facts.get("readiness_refused"):   # triage_run.readiness_allows (VAE v1 phase 12, FACTORY_READINESS=enforce)
         return "readiness", facts.get("refusal") or "factory readiness does not allow a heal agent"
+    if facts.get("main_fixed"):   # triage_run.main_allows: the gate is green again on the default branch
+        return "main_fixed", facts.get("refusal") or "main already fixed"
     if out.get("proposal_ok") == "false":   # triage_run.proposal_allows, checked before the gateway and the spend
         if str(out.get("open_pr") or "").isdigit():
             return "already_proposed", f"an open heal proposal for this signature exists: #{out['open_pr']}"
@@ -174,7 +176,10 @@ def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt:
             if out.get("canary") == "true":
                 b["canary"] = True   # the default branch plus the canary commit, admitted by triage (phase 15)
             b.update(facts.get("budget") or {})
-            held = why in ("exhausted", "spend", "gateway", "kill_switch", "concurrency", "readiness")
+            if facts.get("main_check"):
+                b["main_check"] = facts["main_check"]   # `unreadable` = the repair went on without the answer
+            held = why in ("exhausted", "spend", "gateway", "kill_switch", "concurrency", "readiness",
+                           "main_fixed")
             b["reason"] = reason if held else ""
             jt.emit("budget.checked", "blocked" if held else "ok", causation_id=cause, attrs=b)
         if why:
@@ -317,7 +322,8 @@ def heal_state(f: dict) -> tuple:
         if f.get("proposal_ok") == "false":
             return "escalated", "blocked", ("no agent: the open pull requests could not be read, so an open heal "
                                             "proposal for this signature could not be ruled out")
-        return "escalated", "blocked", ("no agent: the kill switch, the readiness state, the attempt budget, the commit, the concurrency "
+        return "escalated", "blocked", ("no agent: the gate already green on the default branch, "
+                                        "the kill switch, the readiness state, the attempt budget, the commit, the concurrency "
                                         "limit, the monthly or daily dollar cap or the gateway variables (the triage "
                                         "events say which)")
     if f.get("key_ok") != "true":
@@ -333,7 +339,8 @@ def heal_state(f: dict) -> tuple:
     if f.get("propose_stopped"):
         # VAE v1 M6: the propose job read the kill switch again before it applied or pushed anything.
         return "not_proposed", "blocked", (_one_line(f.get("propose_stopped"), 300)
-                                           if str(f.get("propose_stopped")).startswith("kill switch") else
+                                           if str(f.get("propose_stopped")).startswith(("kill switch",
+                                                                                       "main already fixed")) else
                                            "the propose job stopped before it pushed anything; nothing was proposed")
     if res["propose"] == "success":
         return "proposed", "ok", "draft pull request opened; a person reviews and merges"

@@ -5,6 +5,7 @@
 #   g0 g1 g4   as in ci.yml, but against today's advisory DB (new CVEs on unchanged code)
 #   g2         validate.sh (QEMU) unconditionally — not path-filtered like build-heqk.yml
 #   g3         Mission Control e2e incl. the real-browser HTTPS/PQ leg
+#   fuzz       tools/fuzz/run.sh with 60 s a target (a pull request gives each 10 s)
 #   g4r        reproducible build of the SHIPPING flavour kernel (tools/ci/shipping-features.txt; ADR 0036 (retired 2026-11-12, no successor; R1 gate now in 0063) Rung 1)
 #   matrix     regenerates the validation matrix from the live run and PROPOSES it as a PR
 #              (replaces os/kernel/.github/workflows/validation-matrix.yml, which was inert
@@ -228,6 +229,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7   # the mc-ui-test mutation check runs TypeScript with node (ADR 0084 A2)
+        with: { node-version: "24" }
       # The workflows' own run: scripts in scratch clones; gh, npm and `claude` are stand-ins (drill.py refuses to
       # run if a real one is reachable). The logs become the drill's trace in the traces job (trace.py drill-emit).
       - run: |
@@ -240,6 +243,20 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: nightly-drill, path: out/drill, if-no-files-found: ignore }
+
+  # The full fuzz budget. A pull request and a merge give each target 10 s (build-heqk.yml).
+  fuzz:
+    name: "fuzz · heqk parsers, 60 s a target (libFuzzer)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
+        with:
+          toolchain: nightly-2026-07-20
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - run: bash tools/fuzz/run.sh 60
 
   cortex:
     name: "traces · one envelope trace per nightly gate (ADR 0085 A2.2)"

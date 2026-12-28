@@ -106,6 +106,11 @@ fn put(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: 
     };
     let root = upload.root();
     *client = upload.client();
+    // A generation the node made up is not taken into the index: this device would hold every honest answer
+    // for older from then on.
+    if generation != index.floor(object).saturating_add(1) {
+        return Err(format!("the record is not stored as asked: the node answers generation {generation}, and {} was sent", index.floor(object).saturating_add(1)));
+    }
     index.hold(object, generation).map_err(index_why)?;
     if let Some(root) = root {
         index.see(root).map_err(index_why)?;

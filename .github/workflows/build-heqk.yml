@@ -64,6 +64,12 @@ env:
   # the prefix, so CI issues said only "GAP: build broken" with no compiler message (2026-11-08).
   CARGO_TERM_COLOR: never
 
+# A newer push to a pull request replaces its older run, and a merge ends it (pr-closed.yml). There was no group: every
+# push to a kernel pull request added 75 machine-minutes that nobody read. A run on main has a group of its own.
+concurrency:
+  group: build-heqk-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ---------------------------------------------------------------------------
   # heqk-qemu-gate — THE primary, must-work M1 job. Builds heqk (--features
@@ -196,11 +202,14 @@ jobs:
           toolchain: nightly-2026-07-20
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
+      # 10 s a target finds a parser that breaks at once. The nightly gives each 60 s: 45 minutes in all, which every
+      # kernel pull request and every merge used to run.
       - name: tools/fuzz/run.sh
-        run: bash tools/fuzz/run.sh 60
+        run: bash tools/fuzz/run.sh 10
 
   heqk-mc-e2e:
     name: "heqk Mission Control end-to-end (QEMU + Chromium)"
+    if: github.event_name != 'pull_request'   # ci.yml's g3 runs the same script on the same pull request
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

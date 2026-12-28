@@ -56,6 +56,13 @@ wrappers. Results land in `out/ci/gate-results.json` (machine-readable, the inpu
 Locally a missing tool is a *skip*; under `CI_STRICT=1` (all CI) it is a *fail* — CI can never
 go green by not running something.
 
+**Added 2026-12-28.** A pull request runs the steps of g1 and g3 that its change can affect (`tools/ci/pr_scope.py`,
+from the crates' `path` dependencies, a short table of folders, and every source that names a changed file; anything
+unknown runs all). Every pull request had run 24 minutes of g1, 15 of them the Conductor's tests, whatever it changed.
+Main, the nightly, a local run and the proposals of heal and the factory (`autofix/*`) still run everything, so a
+wrong answer shows on main. g0 and g4 always run in full. The fuzzers get 10 s a target on a pull request and a merge,
+and 60 s in the nightly. A closed pull request's checks are stopped (`pr-closed.yml`).
+
 ### D2 · G0 — "a gate that is not wired is not a gate"
 `tools/ci/g0_wiring.py` fails on: a nested live `.github/` (W1); a workflow without top-level
 `permissions`, with an unpinned action, with `pull_request_target`, or letting a PR reach a
@@ -96,6 +103,11 @@ lockfile. G4r: the shipped `prod` kernel must build bit-identically twice (ADR 0
    executes agent code; re-guards; hooks off; draft PR). Locally `heal.py` mirrors this with an
    env allow-list, worktrees outside the repo, hooks off and a tamper snapshot. Every action in a
    privileged job is SHA-pinned (G0 W2b).
+
+**Added 2026-12-28 (operator): a draft waits for a person, everything else merges by itself.** `auto-merge.yml` turns
+GitHub's auto-merge on for every open pull request into main that is not a draft, workflow and ADR changes included. The
+merge happens only when `ci-ok` passes. Heal and the factory still open drafts, so marking one ready is the person's
+decision (the one exception stays ADR 0084 A1). To hold a pull request, make it a draft or turn its auto-merge off.
 
 ### D6 · L3 Watch / L4 Release / G6 Metal
 `nightly.yml` re-runs the whole ladder on `main` against today's advisory DB (new CVE, unchanged

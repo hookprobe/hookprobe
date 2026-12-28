@@ -1061,7 +1061,8 @@ impl<'h> Upload<'h> {
     ///   the commit is refused and the transfer given up.
     /// - **With object encryption, take a transfer up again only if the file is the same bytes.** A chunk sent
     ///   in part before and sealed again from other bytes puts two texts under one key ([`seal`], "one
-    ///   content"). If the file may have changed, begin a new upload with a new object key.
+    ///   content"). If the file may have changed, begin a new upload with a new object key. That its hash is
+    ///   the old one is not enough: it may have been another text in between, and part of that was sent.
     /// - A transfer the node no longer has (it went idle, or was committed) is refused: begin a new upload.
     ///
     /// `None` if the token is longer than a token can be.

@@ -20,6 +20,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths-ignore: ["docs/**", "legacy/**", "**/*.md"]   # nothing there is compiled or run; main is still analysed
   schedule:
     - cron: "23 3 * * 1"
   workflow_dispatch:
@@ -28,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   # PR runs supersede each other. A run on main is never cancelled once it has started: a cancelled job is a red X on
   # the commit, which looked like a failure on every busy merge day. A newer push still replaces a run that has
   # only been queued (it has no jobs yet, so no check on its commit), as in ci.yml.

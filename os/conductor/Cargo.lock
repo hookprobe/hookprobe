@@ -724,6 +724,7 @@ dependencies = [
  "hsp-core",
  "hsp-link",
  "hsp-measure",
+ "hsp-wire",
  "htp-noise",
  "htp-wire",
  "sha2 0.10.9",

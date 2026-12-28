@@ -357,6 +357,9 @@ If GitHub refuses the request, the pull request goes back to draft with the draf
   person's act was the label, not the merge. It is never recorded as a person's merge decision. The account
   GitHub names as the merger is the token's owner, who decided nothing at that moment.
 - `merged_head_verified` is computed as for any merge: `ci-ok` passed on the merged commit before the merge.
+- (Added 2026-12-28.) Self-merging of a type pauses for 28 days after one of its self-merged proposals is reverted
+  on `main` (or when that history cannot be read): the next one is a draft whose text says why, and its trace
+  holds `guard.checked` from `guard:auto_merge_pause`.
 
 ### What this costs
 A person no longer reads a cleanup diff before it reaches `main`. The limits are the bound: at most 60 lines in
@@ -424,3 +427,5 @@ at most 150 lines per run, inside the monthly run cap.
    live run. So the first run is made with `gh variable set FACTORY_READINESS --body report`, and the variable
    is set back to `enforce` after the weekly archive holds that run.
 3. To withdraw: delete `tools/factory/types/mc-ui-test.json` (the label then starts nothing).
+
+**2026-12-28, mutation check:** a new test must also be shown to fail: after the gates, `regate` runs it against single-change copies of the modules it imports and refuses it under 30 % caught (`tools/factory/eval/mc_ui_mutation.py`; rule and calibration in `docs/factory/README.md`, "Running an mc-ui-test").

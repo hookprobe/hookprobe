@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! What the shell's tests share: a node on this machine's loopback, and folders that go away. The node is
+//! `hsp-link`'s test node on the storage engine in memory; it can lie (`Served::lying`) and be listened to
+//! (`Served::capture`).
+#![allow(dead_code)]
+use ed25519_compact::{KeyPair, Seed};
+use hsp_core::Volume;
+use hsp_link::device::Device;
+use hsp_measure::{OsEntropy, Shell, Udp};
+use hsp_sync::Config;
+use std::net::{SocketAddr, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[path = "../../../hsp-link/tests/common/mod.rs"]
+pub mod common;
+
+/// A node with an empty volume on a loopback port, until it is dropped.
+pub struct Served {
+    pub addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    /// Datagrams the node has taken, and the count from which it hears nothing more (a link that went down).
+    pub heard: Arc<AtomicUsize>,
+    pub deaf_from: Arc<AtomicUsize>,
+    pub ahead: Arc<std::sync::atomic::AtomicU64>,
+    pub clock: Arc<std::sync::atomic::AtomicU64>,
+    /// Every datagram that arrived or was sent, in order, while [`Served::capture`] is on.
+    pub wire: Arc<Mutex<Option<Vec<Vec<u8>>>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Served {
+    pub fn start() -> Served {
+        Served::start_with(Volume::default(), None)
+    }
+
+    /// A node that gives the device these rights over the whole volume, and knows the time if `wall` is given.
+    pub fn start_with(volume: Volume, wall: Option<u64>) -> Served {
+        Served::start_as(volume, wall, None)
+    }
+
+    /// A node that lies as `liar` says ([`common::Liar`]).
+    pub fn lying(liar: common::Liar) -> Served {
+        Served::start_as(Volume::default(), None, Some(liar))
+    }
+
+    pub fn start_as(volume: Volume, wall: Option<u64>, liar: Option<common::Liar>) -> Served {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = sock.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = stop.clone();
+        let (heard, deaf_from) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(usize::MAX)));
+        let (h, d) = (heard.clone(), deaf_from.clone());
+        let ahead = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let a = ahead.clone();
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (c, mut ticked) = (clock.clone(), 0);
+        let wire = Arc::new(Mutex::new(None));
+        let w: Arc<Mutex<Option<Vec<Vec<u8>>>>> = wire.clone();
+        let thread = std::thread::spawn(move || {
+            let mut node = common::node();
+            node.ahead = a;
+            node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
+            // Three more devices the owner paired: a test opens a session as one with `run_as`.
+            node.others = (2..=4).map(|d| *KeyPair::from_seed(Seed::new([d; 32])).pk).collect();
+            node.volume = volume;
+            node.liar = liar;
+            if let Some(wall) = wall {
+                node.set_wall(wall);
+            }
+            let (t0, mut buf, mut peer) = (Instant::now(), [0u8; 2048], None);
+            while !s.load(Ordering::Relaxed) {
+                let now = t0.elapsed().as_millis() as i64;
+                let wait = node.deadline().map_or(20, |d| (d - now).clamp(1, 20));
+                sock.set_read_timeout(Some(Duration::from_millis(wait as u64))).unwrap();
+                let mut out = vec![];
+                if let Ok((n, from)) = sock.recv_from(&mut buf) {
+                    peer = Some(from);
+                    if let Some(all) = w.lock().unwrap().as_mut() {
+                        all.push(buf[..n].to_vec());
+                    }
+                    if n >= 8 && h.fetch_add(1, Ordering::Relaxed) < d.load(Ordering::Relaxed) {
+                        out = node.datagram(t0.elapsed().as_millis() as i64, &buf[..n]);
+                    }
+                }
+                out.extend(node.tick(t0.elapsed().as_millis() as i64));
+                // The storage core's own timer, when the test moved its clock.
+                let at = c.load(Ordering::Relaxed);
+                if at != ticked {
+                    node.core_tick(at);
+                    ticked = at;
+                }
+                if let Some(p) = peer {
+                    for d in out {
+                        if let Some(all) = w.lock().unwrap().as_mut() {
+                            all.push(d.clone());
+                        }
+                        sock.send_to(&d, p).unwrap();
+                    }
+                }
+            }
+        });
+        Served { addr, stop, heard, deaf_from, ahead, clock, wire, thread: Some(thread) }
+    }
+
+    /// Keep every datagram from now on, both ways, as a listener on the network would.
+    pub fn capture(&self) {
+        *self.wire.lock().unwrap() = Some(vec![]);
+    }
+
+    /// The node's wall clock is `wall`, and its storage core's timer runs once at that time.
+    pub fn at(&self, wall: u64) {
+        self.clock.store(wall, Ordering::Relaxed);
+        // The node's loop wakes every 20 ms at most; a command sent after this finds the timer run.
+        std::thread::sleep(Duration::from_millis(80));
+    }
+
+    /// The node's storage clock goes `seconds` on.
+    pub fn later(&self, seconds: u64) {
+        self.ahead.fetch_add(seconds, Ordering::Relaxed);
+    }
+
+    /// One run of the program: a new device object, a new socket, a new session.
+    pub fn run<T>(&self, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> T {
+        self.run_for(60_000, f)
+    }
+
+    /// The same, with commands that give up after `command_ms`.
+    pub fn run_for<T>(&self, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> T {
+        self.run_as(1, command_ms, f).expect("the node answers its first device")
+    }
+
+    /// The same as the device the owner paired with this number (1 to 4). `None`: the node answers none of
+    /// its handshakes (it was removed).
+    pub fn run_as<T>(&self, paired: u8, command_ms: i64, f: impl FnOnce(&mut Shell<'_, '_>) -> T) -> Option<T> {
+        let id = KeyPair::from_seed(Seed::new([paired; 32]));
+        let keys = common::node().keys.public();
+        let mut device = Device::new(&id, &keys);
+        let mut link = Udp::open(self.addr).unwrap();
+        let mut entropy = OsEntropy::open().unwrap();
+        let mut shell = Shell::new(&mut device, &mut link, &mut entropy, command_ms);
+        shell.connect(if paired == 1 { 10_000 } else { 1500 }).ok()?;
+        Some(f(&mut shell))
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// A folder of this test, empty, removed when dropped.
+pub struct Dir(pub PathBuf);
+impl Dir {
+    pub fn new(name: &str) -> Dir {
+        // Tests run as threads of one process: the count keeps two that pick the same name apart.
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("hsp-sync-test-{}-{n}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Dir(p)
+    }
+    pub fn write(&self, name: &str, bytes: &[u8]) {
+        let p = self.0.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+    pub fn read(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.0.join(name)).unwrap()
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub const NODE: [u8; 32] = [7; 32];
+
+/// Chunks of 64 blocks (256 kB sealed), 16 blocks a command.
+pub fn cfg(state: &Path) -> Config<'_> {
+    Config { state, namespace: 1, node: NODE, chunk_blocks: 64, window: 16, mass: 0 }
+}
+
+pub fn entropy() -> OsEntropy {
+    OsEntropy::open().unwrap()
+}
+
+pub fn big() -> Vec<u8> {
+    (0..700_000u32).map(|i| i.wrapping_mul(2_246_822_519).to_le_bytes()[2]).collect()
+}

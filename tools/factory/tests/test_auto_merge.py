@@ -3,7 +3,10 @@
 import re
 import json
 import os
+import subprocess
 import sys
+import tempfile
+import datetime
 import unittest
 
 FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -114,7 +117,110 @@ class Text(unittest.TestCase):
         self.assertEqual(archive.AUTO_MERGE_MARK, run.AUTO_MERGE_MARK)
 
 
+NOW = datetime.datetime(2026, 12, 28, 12, tzinfo=datetime.timezone.utc)
+MERGE = "factory(cleanup): issue #3 (#41)"
+REVERT = f'Revert "{MERGE}" (#42)'
+
+
+class Paused(unittest.TestCase):
+    """A1, added 2026-12-28: a reverted self-merged proposal pauses self-merging of its type for 28 days."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.repo, self.asked = d.name, []
+        self.git("init", "-q", "-b", "main")
+        self.merge = self.commit(MERGE, days=40)
+
+    def git(self, *args, when=None):
+        env = {"PATH": os.environ["PATH"], "HOME": self.repo, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        if when:
+            env.update(GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
+        return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=self.repo, env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, subject, body="", days=1):
+        self.git("commit", "-q", "--allow-empty", "-m", subject, "-m", body,
+                 when=(NOW - datetime.timedelta(days=days)).isoformat())
+        return self.git("rev-parse", "HEAD")
+
+    def pause(self, body=run.AUTO_MERGE_MARK, type_name="cleanup", repo=None, cwd=None, base="HEAD", gh=None):
+        def fake(*args):
+            self.asked.append(args)
+            return json.dumps({"number": int(args[1].rsplit("/", 1)[1]), "body": body})
+        return run.auto_merge_pause(type_name, "o/r" if repo is None else repo, base, cwd or self.repo, gh or fake, NOW)
+
+    def test_a_reverted_self_merged_proposal_pauses_its_type_and_only_it(self):
+        self.assertEqual(self.pause()["why"], "")
+        self.assertEqual(self.asked, [])                     # nothing reverted: nothing is asked
+        sha = self.commit(REVERT, days=2)
+        p = self.pause()
+        self.assertEqual((p["prs"], p["error"]), ([41], ""))
+        for word in ("#41 was reverted", sha[:9], "28 days", "2027-01-23 12:00 UTC"):
+            self.assertIn(word, p["why"])
+        self.assertEqual(self.asked, [("api", "repos/o/r/pulls/41", "-q", run.PULL_BODY_JQ)])
+        self.assertEqual(self.pause(type_name="docs-fix")["why"], "")
+
+    def test_a_proposal_a_person_merged_does_not_pause(self):
+        self.commit(REVERT)
+        for body in ("Refs #3", "", None):
+            self.assertEqual(self.pause(body=body)["why"], "", body)
+
+    def test_the_window_is_counted_from_the_revert(self):
+        self.commit(REVERT, days=29)
+        self.assertEqual(self.pause()["why"], "")
+        self.commit('Revert "something else (#41)"', days=27)
+        self.assertEqual(self.pause()["prs"], [41])
+
+    def test_every_way_a_revert_is_written(self):
+        for subject, body in ((REVERT, ""), ("undo it", f"This reverts commit {self.merge}."),
+                              ("revert: the cleanup (#41), it broke a link (#43)", ""),
+                              ("undo the cleanup (#44)", "Reverts o/r#41"),
+                              (f'Revert "{REVERT}" (#45)', "")):          # a reland: still counted, only tightens
+            with self.subTest(subject=subject, body=body):
+                self.git("checkout", "-q", "-B", "t", self.merge)
+                self.commit(subject, body)
+                self.assertEqual(self.pause()["prs"], [41])
+        self.git("checkout", "-q", "-B", "t", self.merge)
+        self.commit("later work (#46)", "Reverts o/r#4\nsee #41")
+        self.assertEqual(self.pause()["why"], "")
+
+    def test_what_cannot_be_read_does_not_merge_itself(self):
+        self.commit(REVERT)
+
+        def down(*args):
+            raise RuntimeError("HTTP 500")
+        shallow = tempfile.TemporaryDirectory()
+        self.addCleanup(shallow.cleanup)
+        self.git("clone", "-q", "--depth", "1", "file://" + self.repo, shallow.name)
+        for kw in ({"gh": down}, {"gh": lambda *a: "[]"}, {"gh": lambda *a: '{"number": 9, "body": ""}'},
+                   {"cwd": shallow.name}, {"base": "0" * 40}, {"base": ""}, {"base": None}, {"repo": ""}):
+            with self.subTest(kw=kw):
+                p = self.pause(**kw)
+                self.assertEqual(p["why"], "the history of reverted proposals could not be read")
+                self.assertTrue(p["error"])
+
+    def test_the_draft_says_why(self):
+        self.commit(REVERT)
+        why = self.pause()["why"]
+        b = run.pr_body(cleanup(), {"notes": "n"}, "", 7, paths=["docs/guide.md"], paused=why)
+        self.assertIn(f"**Auto-merge is paused (ADR 0084 A1):** {why}.", b)
+        self.assertIn("DRAFT: a person reviews and merges", b)
+        self.assertNotIn(run.AUTO_MERGE_MARK, b)
+        self.assertIn("Refs #7", b.splitlines())
+        self.assertNotRegex(b, r"(?i)\b(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed))\s*:?\s*#\d")
+
+
 class Workflow(unittest.TestCase):
+    def test_the_propose_job_can_read_the_history(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "factory.yml"), encoding="utf-8") as f:
+            job = f.read().split("\n  propose:\n")[1].split("\n  record:\n")[0]
+        self.assertIn("fetch-depth: 0", job)
+        self.assertIn("pull-requests: write", job)
+
+
     def test_the_propose_job_asks_and_never_merges(self):
         with open(os.path.join(ROOT, ".github", "workflows", "factory.yml"), encoding="utf-8") as f:
             text = f.read()

@@ -12,7 +12,9 @@
 //! - **What the caller must keep to, because nothing here can check it:** an object key never seals two
 //!   different texts. An upload that failed and is tried again gets a new object key, unless the file is known
 //!   to be the same bytes. An upload taken up again ([`crate::Upload::resume`]) keeps its key, so it is taken
-//!   up only if the file has not changed; otherwise it is begun anew with a new key. With one key and the
+//!   up only if the file has not changed; otherwise it is begun anew with a new key. **The same hash does not
+//!   show that:** a file changed while it went up, and changed back, has it again, and the node was sent some
+//!   of the other text. The shell also compares when the file was last changed. With one key and the
 //!   fixed nonce, two texts of one chunk give the node their difference. (For the review: a nonce drawn for
 //!   each chunk, or a key bound to the content, would take this duty off the caller.)
 //! - **What a key is bound to:** the suite and format, the namespace, the object, its generation, and for a chunk
