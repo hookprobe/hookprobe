@@ -87,7 +87,7 @@ Outputs: tables `0e49b5cab84693339855ab211e047094aef48df7817d2bb8fcdcd8bf560526f
 
 - A TV's "day" is a UTC day on which it sent anything, not 24 hours of use.
 - **Smart-home devices:** 25 of 27 none; a Belkin camera 0.8 a day, a Belkin switch one lookup in 105 days.
-- **So the event says nothing in a home with such a filter**, for computers and TVs. These are scripted users and scripted TVs, no home. Phones are missing.
+- **By this estimate the event would say nothing in a home with such a filter**, for computers and TVs. These are scripted users and scripted TVs, no home. Phones are missing.
 - **Recognising the filter by the number of different blocked domains** would be quick in the office, but would fail for the TVs that encrypt their lookups.
 - **The prediction was too low:** 5 to 15% of lookups and 10 to 40 events for the busiest computer were expected.
 
@@ -102,4 +102,5 @@ rule 151 these answers, together with the loopback ones, would be 6 to 20 events
 - For a home it hardly matters. For a business it does: the owner should be able to name the own domain. That is a proposal, not built.
 - Whether the Windows connection test is among the rest was not looked at.
 
-**Recount:** intel-data's own program gave the same for all 32 devices of the table part. The office part is open.
+**Recount:** intel-data's own program gave the same for all 32 devices of the table part. The office part is equal too: all ten groups,
+the minutes, the inside answers and the look afterwards. The step from the recordings to the saved files was not recounted, because the drive was read only once; the registered-domain function is shared.

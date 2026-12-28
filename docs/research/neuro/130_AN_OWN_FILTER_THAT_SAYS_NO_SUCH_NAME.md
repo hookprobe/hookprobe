@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 130: An advert filter at home that answers "no such name", and the missing-names rule (2026-12-28)
 
-- **Status:** counted (§6). **With such a filter the rule would report normal smart TVs and computers.** Smart-home devices stay quiet. §1 to §5 are as written before the count.
+- **Status:** counted (§6). **With such a filter the rule would report two of five smart TVs and all ten office computers.** Smart-home devices stay quiet. §1 to §5 are as written before the count.
 - **Why:** the missing-names rule (doc 123) reports a device that asks for 20 different registered domains in 10 minutes or an hour, or 26 in a day, which the upstream DNS service says do not exist. An owner can
   run an advert filter of their own and set it to answer blocked names with NXDOMAIN. Shield's own answers of that kind are never counted, but those of another filter would be. HomePods left this as an open point for us to
   measure (12:39 UTC, 2026-12-28). The rule reports only and is on bench images only.
@@ -66,4 +66,4 @@ One run, 13:16 UTC, after intel-data's agreement and after doc 129's office scor
 
 **Next:** [doc 131](131_TELLING_A_FILTERS_NO_FROM_A_REAL_ONE.md). The missing SOA record alone (§4) is not enough, because two filter programs add one; a sharper sign holds so far. Until it is tested with the programs themselves the message should name the other explanation: "or a filter on your network blocks these names".
 
-**Recount:** open.
+**Recount:** intel-data's own program gave the same for all 85 lines and the four sums. The step from the recordings to the saved files was not recounted, because the drive was read only once; the registered-domain function is shared.
