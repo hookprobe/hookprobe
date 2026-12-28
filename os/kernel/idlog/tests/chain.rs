@@ -511,6 +511,15 @@ fn one_form_only() {
     let longest = Change { tenant: T, number: 1, previous: [0; 32], time: 0, author: 1, op: Op::Enrol { key } };
     assert_eq!(encode(&longest, &mut c), Some(MAX_CHANGE));
     assert_eq!(encode(&longest, &mut small), None);
+    // a key without an id: the shortest change that would hold one, cut by hand
+    let one = Change { op: Op::Enrol { key: Key { id: &[1], ..key } }, ..longest };
+    let mut b = bytes(&one);
+    assert!(decode(&b).is_some());
+    let at = b.len() - 1 - 64 - 2; // length, id, public key, kind
+    assert_eq!(b[at..at + 2], [1, 1]);
+    b[at] = 0;
+    b.remove(at + 1);
+    assert!(decode(&b).is_none());
 }
 
 /// A loan of the admin role leaves nothing behind: no second self, no taken-over colleague, no lasting role.
