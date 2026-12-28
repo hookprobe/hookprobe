@@ -647,7 +647,8 @@ The last one shortens a response the most: it gives the list of sessions to end.
 - **At home today there is one user.** Until roles exist (ADR 0092 step 4) the gain is the device behind the sign-in,
   not the person.
 - **"Did" covers Mission Control and the shell inside it.** The shell part is HomePods' step 1, not merged yet.
-- **Over IPv6 the source is not recorded yet,** so such a sign-in has no "used from".
+- **Mission Control is served over IPv4 only,** so every session has a "used from". If IPv6 comes, its address has to be
+  recorded in the same change.
 - **In the cloud service there is no local network**, so no device: only an outside address, often shared by many
   people. Most of A5.3 works only on a device at the customer's site.
 - **Privacy.** It shows who worked when and from where. Numbers only, 7 days, visible to the tenant's admin; in a
