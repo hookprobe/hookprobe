@@ -24,6 +24,8 @@ tools/neuro-research/lab/http_rules_v5.py
 tools/flash/web/test/*.test.mjs
 os/mission-control/tests/ui/run.sh
 os/mission-control/tests/ui/run.mjs
+os/mission-control/tests/ui/pictures.sh
+os/mission-control/tests/ui/pictures.mjs
 os/mission-control/package.json
 os/mission-control/scripts/
 # the Mission Control UI specs and unit tests (with their fixtures) that g3 runs: ADR 0084 D7, closing the known gap

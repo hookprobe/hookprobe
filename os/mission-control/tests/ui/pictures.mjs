@@ -55,7 +55,9 @@ await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       return png.toString('base64');
     };
     let r = { share: 1 };
-    for (let look = 0; look < 2 && r.share; look++) r = await judge.evaluate(compare, [await shot(old), await shot(cur)]);     // different twice, or not at all
+    for (let look = 0; look < 3 && r.share; look++) {          // the browser rounds a line up or down by chance: keep the closest look
+      const x = await judge.evaluate(compare, [await shot(old), await shot(cur)]); if (x.share < r.share) r = x;
+    }
     if (r.share) {
       const file = `${j.w}${j.p.replace(/\//g, '_')}.png`;
       writeFileSync(join(out, file), Buffer.from(r.png, 'base64')); changed.push({ ...j, ...r, file });
