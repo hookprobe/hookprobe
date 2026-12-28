@@ -688,7 +688,8 @@ impl<const N: usize, const M: usize> Detector<N, M> {
     fn close(&mut self, mut sink: impl FnMut(Event)) {
         let frames = self.frames;
         for (m, &s) in self.mean.iter_mut().zip(&self.sum) {
-            *m = (s / frames as i32) as i16;
+            // rounded down, not toward zero: the same whichever side of the reference's zero
+            *m = s.div_euclid(frames as i32) as i16;
         }
         self.sorted = self.mean;
         self.sorted.sort_unstable();
@@ -729,7 +730,7 @@ impl<const N: usize, const M: usize> Detector<N, M> {
             // bin `first` starts half a bin below its centre
             let centre_hz = (self.cfg.first_bin_hz + first as u64 * self.cfg.bin_hz as u64 + width / 2).saturating_sub(self.cfg.bin_hz as u64 / 2);
             let level_sum: i64 = self.mean[first..=last].iter().map(|&m| m as i64).sum();
-            let level_db10 = (level_sum / bins as i64 - floor as i64) as i16;
+            let level_db10 = (level_sum.div_euclid(bins as i64) - floor as i64) as i16;
             let clipped = first == 0 || last == N - 1;
 
             // the followed span nearest in centre that this could be
@@ -936,6 +937,37 @@ mod tests {
     /// 6 MHz, bins 96 to 191: 5798 to 5804 MHz.
     const WIDE: (usize, usize) = (96, 191);
     const WIDE_CENTRE: u64 = 5_801_000_000;
+
+    #[test]
+    fn a_span_is_measured_the_same_whatever_the_reference_of_the_levels() {
+        // Sixteen bins of 1 MHz. Six of them 20 dB up, every other one of those a tenth
+        // more; every level a tenth lower on every other frame. So no bin's mean is a
+        // whole number, and neither is the span's. Run on references that put the levels
+        // above zero, below it, and on both sides of it.
+        let spans = |base: i16| {
+            let mut cfg = Config::new(2_400_500_000, 1_000_000, 250);
+            cfg.window_frames = 16;
+            let mut det = Detector::<16, 4>::new(cfg).unwrap();
+            let mut got = Vec::new();
+            for f in 0..64u64 {
+                let mut bins = [base - (f % 2) as i16; 16];
+                bins[4..=9].iter_mut().enumerate().for_each(|(j, b)| *b += 201 + (j % 2) as i16);
+                det.push_frame(f * 250, &bins, |e| match e {
+                    Event::Span(s) => got.push((s.window_start_us, s.centre_hz, s.width_hz, s.level_db10, s.duty_pct, s.windows)),
+                    Event::Window(w) => assert_eq!(w.floor_db10, base - 1, "the floor is the mean rounded down"),
+                    _ => {}
+                })
+                .unwrap();
+            }
+            got
+        };
+        let above = spans(300);
+        assert_eq!(above.len(), 4);
+        assert_eq!(above[1], (4_000, 2_407_000_000, 6_000_000, 201, Some(100), 2));
+        for base in [0, -100, -150, -1_000] {
+            assert_eq!(spans(base), above, "on a reference {base} tenths of a dB from the first");
+        }
+    }
 
     #[test]
     fn noise_alone_gives_no_span() {

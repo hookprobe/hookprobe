@@ -158,7 +158,8 @@ pub struct Settings {
     pub pipeline: spectrum_ingest::Config,
 }
 
-/// The shortest burst the extractor's own default keeps: three frames of 64 µs.
+/// The shortest burst the extractor's own default keeps at a frame every 64 µs: three
+/// frames. Set as a time, so that it is the same at every sample rate.
 const SHORTEST_BURST_US: u32 = 192;
 
 impl Settings {
@@ -179,7 +180,7 @@ impl Settings {
     pub fn framed<const N: usize>(capture: Capture, sensor_id: u32, hop: usize, window: Window) -> Result<Settings, Error> {
         let spectrum = spectrum_of::<N>(&capture, hop, window)?;
         let mut extractor = spectrum.extractor_config();
-        extractor.min_frames = SHORTEST_BURST_US.div_ceil(extractor.frame_us).clamp(3, u16::MAX as u32) as u16;
+        extractor.min_duration_us = SHORTEST_BURST_US;
         Ok(Settings { capture, hop, window, pipeline: spectrum_ingest::Config::new(extractor, sensor_id, 0) })
     }
 }

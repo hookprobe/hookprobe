@@ -91,3 +91,80 @@ path = "fuzz_targets/burst_list.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "spectra"
+path = "fuzz_targets/spectra.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "correlate"
+path = "fuzz_targets/correlate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iq_samples"
+path = "fuzz_targets/iq_samples.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "emitter_area"
+path = "fuzz_targets/emitter_area.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_store"
+path = "fuzz_targets/update_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "track_pair"
+path = "fuzz_targets/track_pair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clock_life"
+path = "fuzz_targets/clock_life.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "airtime"
+path = "fuzz_targets/airtime.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "airtime_meter"
+path = "fuzz_targets/airtime_meter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "graph_ledger"
+path = "fuzz_targets/graph_ledger.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "band_lookup"
+path = "fuzz_targets/band_lookup.rs"
+test = false
+doc = false
+bench = false

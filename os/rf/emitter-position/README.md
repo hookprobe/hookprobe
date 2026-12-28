@@ -9,6 +9,9 @@ boundaries.
 cargo test -p emitter-position            # 29 tests
 ```
 
+[`rf-fuzz`](../rf-fuzz/)'s `emitter_area` check holds both promises below on scenes it
+works out from a place it knows, and found nothing that breaks them.
+
 Receive-only arithmetic, `no_std`, whole numbers only, no heap. It is backlog item U-9 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md), the part
 a host can do. Nothing calls it yet.

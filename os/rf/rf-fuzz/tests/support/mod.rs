@@ -162,6 +162,17 @@ fn add_payload(out: &mut Vec<Seed>, from: &str, payload: &[u8]) {
 pub fn seeds() -> Vec<Seed> {
     let mut out = Vec::new();
     list_seeds(&mut out);
+    spectra_seeds(&mut out);
+    correlate_seeds(&mut out);
+    iq_seeds(&mut out);
+    area_seeds(&mut out);
+    update_seeds(&mut out);
+    track_seeds(&mut out);
+    clock_seeds(&mut out);
+    airtime_seeds(&mut out);
+    meter_seeds(&mut out);
+    ledger_seeds(&mut out);
+    span_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1042,4 +1053,768 @@ fn list_seeds(out: &mut Vec<Seed>) {
     list("two-bands", BANDS, &[low, high]);
     // a packet every 50 ms, with the coarse unit of time
     list("slow-hopper", SUB_GHZ | SLOW, &[hopper(50_000, 0..40)]);
+}
+
+/// One step of the form `rf_fuzz::frames_of` reads: an emitter set, and frames going by.
+/// `level` is 0 to 3 (15, 20, 30 or 6 dB), `on` 1 to 31 frames or 32 for "stays",
+/// `then` 0, 2, 8 or 16 frames, `odd` what is odd about the next frame's time.
+fn emitter(slot: u8, bin: u8, level: u8, width: u8, on: u8, then: u8, odd: u8) -> [u8; 3] {
+    let go_by = [0u8, 2, 8, 16].iter().position(|n| *n == then).expect("0, 2, 8 or 16 frames") as u8;
+    assert!(slot < 4 && bin < 64 && level < 4 && (1..=8).contains(&width) && (1..=32).contains(&on) && odd < 4);
+    [0x80 | slot << 4 | go_by << 2 | odd, level << 6 | bin, (on - 1) << 3 | (width - 1)]
+}
+
+/// `frames` frames going by, in as few steps as the form allows.
+fn go_by(mut frames: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    while frames > 0 {
+        if frames >= 8 {
+            let eights = (frames / 8).min(64);
+            out.push(0x40 | (eights - 1) as u8);
+            frames -= eights * 8;
+        } else {
+            out.push((frames - 1) as u8);
+            frames = 0;
+        }
+    }
+    out
+}
+
+/// Packets of a made-up link every sixteen frames (4 ms), four frames long, on channels
+/// of the plan the set-up's bins are laid on: `bin_of` gives a channel's bin.
+fn link_frames(seed: u32, channels: u8, packets: u64, bin_of: impl Fn(u8) -> u8, odd: impl Fn(u64) -> u8) -> Vec<u8> {
+    (0..packets).flat_map(|n| emitter(0, bin_of(elrs_detector::sim::hop_channel(seed, n, channels)), 1, 1, 4, 16, odd(n))).collect()
+}
+
+/// The same with a packet every twenty frames (5 ms).
+fn slow_link_frames(seed: u32, channels: u8, packets: u64, bin_of: impl Fn(u8) -> u8) -> Vec<u8> {
+    (0..packets).flat_map(|n| [emitter(0, bin_of(elrs_detector::sim::hop_channel(seed, n, channels)), 1, 1, 4, 16, 0).to_vec(), go_by(4)].concat()).collect()
+}
+
+fn spectra_seeds(out: &mut Vec<Seed>) {
+    const SUB_GHZ: u8 = 0x01; // 105 kHz bins, every fifth a channel of the 868 MHz plan
+    const RANGE: u8 = 0x02; // the floor has a calibrated range
+    const LATE: u8 = 0x04; // two seconds before the end of the counter
+    const RAISED: u8 = 0x08; // every level 5 dB up after 1 000 frames
+    let mut spectra = |name: &str, setup: u8, parts: &[Vec<u8>]| add(out, "spectra", name.into(), &[vec![setup], parts.concat()].concat());
+    let (plain, at_868) = (|ch: u8| ch % 64, |ch: u8| 2 + 5 * ch);
+    let none = |_: u64| 0u8;
+
+    spectra("nothing-on-air", 0, &[go_by(2_400)]);
+    // a link on the 2.4 GHz plan's first 64 channels, and one on the 868 MHz plan
+    spectra("link", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, none)]);
+    spectra("link-at-868", SUB_GHZ, &[go_by(64), slow_link_frames(0x1234, 13, 120, at_868)]);
+    // a carrier four bins wide that stays, and nothing else
+    spectra("carrier", 0, &[go_by(64), emitter(2, 20, 2, 4, 32, 0, 0).to_vec(), go_by(2_400)]);
+    // on for 12 frames of every 40 (3 ms of 10 ms)
+    let pulses: Vec<u8> = (0..60).flat_map(|_| [emitter(1, 40, 2, 4, 12, 16, 0).to_vec(), go_by(24)].concat()).collect();
+    spectra("on-and-off", 0, &[go_by(64), pulses.clone()]);
+    // a hopper on five channels of the 868 MHz plan at 4 ms, which is no rate of that
+    // plan, with a carrier beside it
+    spectra("hopper-and-carrier", SUB_GHZ, &[go_by(64), emitter(2, 30, 2, 4, 32, 0, 0).to_vec(), link_frames(0x1234, 13, 150, |ch| 2 + 5 * (ch % 5), none)]);
+    // a floor that rises 5 dB out of its range and stays there
+    spectra("floor-leaves-its-range", RANGE | RAISED, &[go_by(2_900)]);
+    // and one inside its range throughout
+    spectra("floor-in-its-range", RANGE, &[go_by(64), link_frames(7, 64, 100, plain, none)]);
+    // times that are not a frame apart: the same again, 300 ms on, 2.5 ms back
+    spectra("same-time-twice", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| (n % 10 == 3) as u8)]);
+    spectra("a-gap", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| if n == 70 { 2 } else { 0 })]);
+    spectra("time-goes-back", 0, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| if n % 25 == 12 { 3 } else { 0 })]);
+    spectra("link-at-the-end-of-the-counter", LATE, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, none)]);
+    spectra("gaps-at-the-end-of-the-counter", LATE | RANGE, &[go_by(64), link_frames(0x00C0_FFEE, 64, 150, plain, |n| if n % 15 == 7 { 2 } else { 0 })]);
+    // four emitters on at once, each a burst every other step: more open bursts than a window holds
+    let crowd: Vec<u8> = (0..400u32).flat_map(|n| emitter((n % 4) as u8, ((n * 7) % 60) as u8, 1, 1, 3, 2, 0)).collect();
+    spectra("crowd", 0, &[go_by(64), crowd]);
+    // four carriers of eight bins, the last against the edge of the band
+    spectra("four-carriers", 0, &[go_by(64), (0..4).flat_map(|s| emitter(s, s * 16 + 8, 2, 8, 32, 0, 0)).collect(), go_by(1_600)]);
+    // packets of eight frames, and the clock set back 2.5 ms in the third frame of every fifth
+    let stepped: Vec<u8> = (0..150u64)
+        .flat_map(|n| {
+            let bin = elrs_detector::sim::hop_channel(0x00C0_FFEE, n, 64);
+            if n % 5 == 2 {
+                // the packet, two frames; a step too weak to see, whose next frame is stamped earlier; the rest
+                [emitter(0, bin, 1, 1, 8, 2, 0), emitter(3, 0, 3, 1, 1, 8, 3)].concat().into_iter().chain(go_by(6)).collect::<Vec<u8>>()
+            } else {
+                emitter(0, bin, 1, 1, 8, 16, 0).to_vec()
+            }
+        })
+        .collect();
+    spectra("time-goes-back-in-a-burst", 0, &[go_by(64), stepped]);
+    // under every threshold
+    spectra("too-weak", 0, &[go_by(64), emitter(0, 10, 3, 4, 32, 0, 0).to_vec(), go_by(1_600)]);
+    // what a fuzzer made of the seeds above within seconds: emitters over half the band
+    // from the first frame, a time that goes back and gaps up to the end of the counter,
+    // and a floor that is learned outside its range
+    let found = [0xFF, 0x16, 0xFF, 0xC2, 0xF8, 0x84, 0x99, 0x75, 0xE5].into_iter().chain([0xE6; 21]).chain([0x00, 0x00, 0xFB, 0xFF, 0xFF]).collect();
+    spectra("times-and-floor-at-odds", 0xFF, &[found]);
+}
+
+/// One step of a `correlate` input: what is told, by which receiver, with which bound
+/// (an index into `rf_fuzz::CORRELATE_BOUNDS_US`), which of its kind, and how much
+/// later than the step before in units of 20 ms.
+fn told(what: u8, receiver: u8, bound: u8, which: u8, later: u8) -> Vec<u8> {
+    vec![what | receiver << 3 | bound << 5, which, later]
+}
+
+#[allow(non_snake_case)]
+fn correlate_seeds(out: &mut Vec<Seed>) {
+    let (ELRS, HOPPER, AGAIN, FRAME, STEADY, PERIODIC, TICK, BACK): (u8, u8, u8, u8, u8, u8, u8, u8) = (0, 1, 2, 3, 4, 5, 6, 7);
+    const QUICK: u8 = 0x01; // the set-up that decides sooner
+    const LATE: u8 = 0x02; // a minute before the end of the counter, and bounds as wide as it
+    let (EXACT, MS2, S5): (u8, u8, u8) = (0, 2, 7); // bounds
+    const WINDOW: u8 = 20; // 400 ms
+    let mut correlate = |name: &str, setup: u8, steps: Vec<Vec<u8>>| add(out, "correlate", name.into(), &[vec![setup], steps.concat()].concat());
+    let times = |n: usize, each: &dyn Fn(usize) -> Vec<Vec<u8>>| (0..n).flat_map(each).collect::<Vec<_>>();
+
+    // one receiver, one link, window after window
+    correlate("one-link", 0, times(12, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW)]));
+    // the same with a broadcast frame in each window, and with none for twelve seconds
+    correlate("link-and-broadcast", 0, times(12, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW), told(FRAME, 0, EXACT, 1, 0)]));
+    correlate("link-without-broadcast", 0, times(30, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW)]));
+    // one transmitter's frames stop, and seven seconds on another's begin
+    correlate("a-second-broadcast-after-the-first", 0, times(40, &|n| [Some(told(ELRS, 0, EXACT, 0, WINDOW)), (n < 9).then(|| told(FRAME, 0, EXACT, 1, 0)), (n >= 26).then(|| told(FRAME, 0, EXACT, 2, 0))].into_iter().flatten().collect()));
+    // a hopper of unknown protocol is no control link, whatever is broadcast beside it
+    correlate("a-hopper-and-a-broadcast", QUICK, times(12, &|_| vec![told(HOPPER, 0, EXACT, 0, WINDOW), told(FRAME, 0, EXACT, 1, 0)]));
+    // a frame from a source that is no broadcast is not one
+    correlate("no-broadcast-but-other-frames", QUICK, times(8, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW), told(FRAME, 0, EXACT, 8 | 1, 0)]));
+    // two receivers hear one link 140 ms apart, times good to 2 ms; then three; then two
+    // whose times are good to five seconds
+    let two = |rule: u8, bound: u8| move |_: usize| vec![told(rule, 1, bound, 0, 13), told(rule, 2, bound, 0, 7)];
+    correlate("two-receivers", 0, times(12, &two(ELRS, MS2)));
+    correlate("three-receivers", 0, times(12, &|_| vec![told(ELRS, 1, MS2, 0, 10), told(ELRS, 2, MS2, 0, 5), told(ELRS, 3, MS2, 0, 5)]));
+    correlate("two-receivers-with-wide-bounds", 0, times(20, &two(ELRS, S5)));
+    correlate("a-hopper-at-two-receivers", 0, times(12, &two(HOPPER, MS2)));
+    // one of the two has two firings with these settings in each window
+    correlate("two-in-one-window", 0, times(12, &|_| vec![told(ELRS, 1, MS2, 0, 13), told(AGAIN, 0, 0, 0, 0), told(ELRS, 2, MS2, 0, 7)]));
+    // packet intervals within the tolerance are one link, others are another
+    correlate("nearly-the-same-interval", 0, times(12, &|n| vec![told(ELRS, 1, MS2, (n % 2) as u8, 13), told(ELRS, 2, MS2, 2, 7)]));
+    // both stop for three seconds and are heard again
+    correlate("a-link-stops-and-returns", 0, times(24, &|n| vec![told(ELRS, 1, MS2, 0, if n == 12 { 163 } else { 13 }), told(ELRS, 2, MS2, 0, 7)]));
+    // a link every 500 ms and, from 2.5 s, a span told once a second: first seen now,
+    // one, two and three seconds ago
+    let beside = |rule: u8, receiver: u8, bound: u8, which: u8, from: usize| {
+        move |n: usize| {
+            let span = (n >= from && (n - from).is_multiple_of(2) && (n - from) / 2 < 4).then(|| told(rule, receiver, bound, which | (((n - from) / 2) as u8) << 2, 0));
+            [Some(told(ELRS, 0, EXACT, 0, 25)), span].into_iter().flatten().collect::<Vec<_>>()
+        }
+    };
+    let watching = |steps: Vec<Vec<u8>>| [vec![told(TICK, 0, 0, 0, 0)], steps].concat();
+    correlate("link-and-steady-emitter", 0, watching(times(14, &beside(STEADY, 0, EXACT, 0, 4))));
+    correlate("link-and-periodic-emitter", 0, watching(times(14, &beside(PERIODIC, 0, EXACT, 0, 4))));
+    // there when watching began: never beside the link
+    correlate("steady-emitter-from-the-start", 0, watching(times(14, &beside(STEADY, 0, EXACT, 0, 0))));
+    // measured by another receiver, whose reports are whole since the start; and by one
+    // that does not say since when
+    correlate("a-span-another-receiver-measured", 0, watching(times(14, &beside(STEADY, 1, MS2, 1 << 5, 4))));
+    correlate("a-span-of-a-receiver-that-does-not-say", 0, watching(times(14, &beside(STEADY, 1, MS2, 0, 4))));
+    // two links and one broadcast, in the set-up that decides sooner
+    correlate("two-links-and-a-broadcast", QUICK, times(8, &|_| vec![told(ELRS, 0, EXACT, 0, WINDOW), told(ELRS, 0, EXACT, 2, 0), told(FRAME, 0, EXACT, 4 | 2, 0)]));
+    // one of the two stops for four seconds and is heard again, while the other goes on
+    correlate("one-of-two-stops-and-returns", 0, times(40, &|n| [Some(told(ELRS, 1, MS2, 0, 13)), Some(if (10..20).contains(&n) { told(TICK, 0, 0, 0, 7) } else { told(ELRS, 2, MS2, 0, 7) })].into_iter().flatten().collect()));
+    // the clock is set back 600 ms after every third window: a window that ends before
+    // the one before it did
+    correlate("the-clock-goes-back", 0, times(16, &|n| if n % 3 == 2 { vec![told(ELRS, 1, MS2, 0, 13), told(ELRS, 2, MS2, 0, 7), told(BACK, 0, 0, 60, 0)] } else { two(ELRS, MS2)(n) }));
+    // a frame another receiver places two seconds on, good to five seconds, says of
+    // nothing that it has stopped: the link that goes on is the same one
+    correlate(
+        "not-surely-stopped",
+        0,
+        [times(6, &|_| vec![told(ELRS, 1, MS2, 0, WINDOW)]), vec![told(FRAME, 2, S5, 1, 100), told(BACK, 0, 0, 180, 0)], times(6, &|_| vec![told(ELRS, 1, MS2, 0, WINDOW)])].concat(),
+    );
+    // more settings at once than there are slots
+    correlate("more-than-the-table-holds", QUICK, times(36, &|n| vec![told((n % 2) as u8, (n % 3) as u8 + 1, MS2, [0, 2, 3][n / 2 % 3] | ((n / 6 % 2) as u8) << 2, 2)]));
+    // at the end of the counter: two receivers, then steps of five seconds that run
+    // into it, with bounds of half the counter and all of it
+    let end: Vec<Vec<u8>> = (0..24).map(|n| told([ELRS, FRAME, STEADY, PERIODIC, TICK, HOPPER][n % 6], (n % 4) as u8, 6 + (n % 2) as u8, (n * 37) as u8, 250)).collect();
+    correlate("at-the-end-of-the-counter", LATE, [times(12, &two(ELRS, MS2)), end].concat());
+}
+
+/// A recording's bytes in one of the four formats (0 unsigned bytes, 1 signed bytes,
+/// 2 16-bit integers, 3 32-bit floating point), from samples given at the scale of a
+/// signed byte.
+fn recording(format: u8, samples: &[[i8; 2]]) -> Vec<u8> {
+    let one = |v: i8| match format {
+        0 => vec![(v as i16 + 128) as u8],
+        1 => vec![v as u8],
+        2 => (v as i16 * 256).to_le_bytes().to_vec(),
+        _ => (v as f32 / 128.0).to_le_bytes().to_vec(),
+    };
+    samples.iter().flat_map(|s| [one(s[0]), one(s[1])].concat()).collect()
+}
+
+/// `n` samples of noise of a few counts, with a tone a quarter of the sample rate above
+/// the tuned frequency wherever `on` says so.
+fn tone_in_noise(n: usize, on: impl Fn(usize) -> bool) -> Vec<[i8; 2]> {
+    let mut x = 0x1234_5678_9ABC_DEF1u64;
+    (0..n)
+        .map(|k| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let noise = [((x >> 33) % 7) as i8 - 3, ((x >> 43) % 7) as i8 - 3];
+            let tone = if on(k) { [[60, 0], [0, 60], [-60, 0], [0, -60]][k % 4] } else { [0, 0] };
+            [noise[0] + tone[0], noise[1] + tone[1]]
+        })
+        .collect()
+}
+
+fn iq_seeds(out: &mut Vec<Seed>) {
+    let (u8s, i8s, i16s, f32s) = (0u8, 1u8, 2u8, 3u8);
+    let (half_hop, no_window, late, slow) = (0x04u8, 0x08u8, 0x10u8, 0x60u8);
+    let mut iq = |name: &str, setup: u8, bytes: Vec<u8>| add(out, "iq_samples", name.into(), &[vec![setup], bytes].concat());
+    let (always, never) = (|_: usize| true, |_: usize| false);
+    let bursts = |k: usize| k % 400 < 200;
+
+    iq("no-recording", i8s, vec![]);
+    iq("less-than-a-frame", i8s, recording(i8s, &tone_in_noise(10, always)));
+    iq("noise", i8s, recording(i8s, &tone_in_noise(1_024, never)));
+    // one tone throughout, in each format
+    iq("tone-in-unsigned-bytes", u8s, recording(u8s, &tone_in_noise(1_024, always)));
+    iq("tone-in-signed-bytes", i8s, recording(i8s, &tone_in_noise(1_024, always)));
+    // (500 samples: a seed is at most 4096 bytes, and a floating-point sample is eight)
+    iq("tone-in-16-bit", i16s, recording(i16s, &tone_in_noise(500, always)));
+    iq("tone-in-floating-point", f32s, recording(f32s, &tone_in_noise(500, always)));
+    // the tone on for 200 samples of every 400
+    iq("tone-in-bursts", i8s, recording(i8s, &tone_in_noise(2_000, bursts)));
+    iq("frames-overlap-by-half", i8s | half_hop, recording(i8s, &tone_in_noise(2_000, bursts)));
+    iq("no-window", i8s | no_window, recording(i8s, &tone_in_noise(2_000, bursts)));
+    iq("slowest-rate", i8s | slow, recording(i8s, &tone_in_noise(2_000, bursts)));
+    // (at the slowest rate, so that its 8 ms pass the end, 300 µs after its start)
+    iq("begins-at-the-end-of-the-counter", i8s | late | slow, recording(i8s, &tone_in_noise(2_000, bursts)));
+    // nothing at all, and both branches at the end of their range in every sample
+    iq("nothing-but-zeros", i16s, vec![0; 4 * 512]);
+    iq("lowest-value-throughout", i16s, [0x00u8, 0x80].repeat(2 * 512));
+    iq("end-to-end-of-the-range", i8s, [0x7Fu8, 0x80, 0x80, 0x7F].repeat(512));
+    // floating point that is no number, infinite, far out of range and too small to count
+    let odd: Vec<u8> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30, 1e-40, -0.0, 0.999_999, -1.0, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    iq("floating-point-that-is-no-number", f32s, [recording(f32s, &tone_in_noise(64, always)), odd.repeat(8), recording(f32s, &tone_in_noise(64, always))].concat());
+    // a file that ends inside a sample
+    iq("ends-inside-a-16-bit-sample", i16s, [recording(i16s, &tone_in_noise(100, always)), vec![1, 2, 3]].concat());
+    iq("ends-inside-a-floating-point-sample", f32s, [recording(f32s, &tone_in_noise(100, always)), vec![1, 2, 3, 4, 5, 6, 7]].concat());
+    // a receiver whose Q branch has half the gain of its I branch, and an offset in I
+    let unequal: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0] + 9, s[1] / 2]).collect();
+    iq("one-branch-weaker", i8s, recording(i8s, &unequal));
+}
+
+/// A scene in the form `rf_fuzz::area_under` reads. `unit` and `slower` are places in
+/// `AREA_UNITS_MM` and `AREA_SLOWER_PPM`; a station is (x, y, z, bound in quarter
+/// counts); a burst is (x, y, z, when in steps of 50 µs with the clock bound of the
+/// stations of odd number in its top two bits, heard by, flags).
+#[allow(clippy::too_many_arguments)]
+fn area_scene(unit: u8, slower: u8, half: u8, high: u8, depth: u8, tuning: u8, stations: &[(i16, i16, i8, u8)], bursts: &[(i16, i16, i8, u8, u8, u8)]) -> Vec<u8> {
+    let mut b = vec![(stations.len() as u8 - 1) | unit << 3 | slower << 5, half, high, depth, tuning];
+    for s in stations {
+        b.extend_from_slice(&[s.0.to_le_bytes(), s.1.to_le_bytes()].concat());
+        b.extend_from_slice(&[s.2 as u8, s.3]);
+    }
+    for e in bursts {
+        b.extend_from_slice(&[e.0.to_le_bytes(), e.1.to_le_bytes()].concat());
+        b.extend_from_slice(&[e.2 as u8, e.3, e.4, e.5]);
+    }
+    b
+}
+
+fn area_seeds(out: &mut Vec<Seed>) {
+    let mut scene = |name: &str, bytes: Vec<u8>| add(out, "emitter_area", name.into(), &bytes);
+    // a count is a metre unless a seed says otherwise; the searched square is 2048 m
+    // either way from the origin and an emitter is at most 100 m up or down
+    let (metres, half, high, depth) = (1u8, 15u8, 100u8, 20u8);
+    // cells down to a metre, any width given, centres within 1 kHz of each other
+    let tuning = 2 | 1 << 4;
+    let (widest_1_km, widest_100_m, any_offset, no_offset, cells_of_100_m) = (1 << 2, 2 << 2, 3 << 4, 0, 3);
+    // a burst's clock bounds: (when, flags) with every station's clock the same
+    let clocks = |code: u8| (code << 6, code);
+    let (exact, c10ns, c1us, c100us) = (clocks(0), clocks(1), clocks(2), clocks(3));
+    // further flags of a burst
+    let (slowest, off_its_place, channel_2, stated_apart, made_up) = (4u8, 8u8, 1u8 << 4, 0x40u8, 0x80u8);
+    let square = [(-1000i16, -1000i16, 10i8, 0u8), (1000, -1000, 12, 0), (1000, 1000, 8, 0), (-1000, 1000, 15, 0)];
+    let ring = [(1500i16, 0i16, 10i8, 0u8), (1060, 1060, 12, 0), (0, 1500, 8, 0), (-1060, 1060, 15, 0), (-1500, 0, 10, 0), (-1060, -1060, 5, 0), (0, -1500, 20, 0), (1060, -1060, 10, 0)];
+    // one burst from (200, 300, 50) heard by the stations of `heard`
+    let one = |heard: u8, clock: (u8, u8), flags: u8| [(200i16, 300i16, 50i8, clock.0, heard, clock.1 | flags)];
+
+    scene("three-stations", area_scene(metres, 0, half, high, depth, tuning, &square[..3], &one(0x07, c10ns, 0)));
+    scene("four-stations", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c10ns, 0)));
+    scene("eight-stations", area_scene(metres, 0, half, high, depth, tuning, &ring, &one(0xFF, c10ns, 0)));
+    scene("two-stations", area_scene(metres, 0, half, high, depth, tuning, &square[..2], &one(0x03, c10ns, 0)));
+    scene("heard-by-two-of-four", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x05, c10ns, 0)));
+    scene("clocks-that-are-exact", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, exact, 0)));
+    scene("clocks-good-to-a-microsecond", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c1us, 0)));
+    scene("clocks-good-to-100-microseconds", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c100us, 0)));
+    // every other station's clock exact, the rest good to 100 µs
+    scene("clocks-of-unlike-quality", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, (3 << 6, 0), 0)));
+    scene("wider-than-the-limit", area_scene(metres, 0, half, high, depth, tuning | widest_1_km, &square, &one(0x0F, c1us, 0)));
+    // three stations nearly in a line: the area is long one way and short the other
+    let line = [(-1000i16, 0i16, 10i8, 0u8), (0, 60, 12, 0), (1000, 0, 8, 0)];
+    scene("long-one-way-and-within-the-limit", area_scene(metres, 0, half, high, depth, tuning, &line, &one(0x07, exact, 0)));
+    scene("long-one-way-and-over-the-limit", area_scene(metres, 0, half, high, depth, tuning | widest_100_m, &line, &one(0x07, exact, 0)));
+    scene("emitter-outside-the-area", area_scene(metres, 0, half, high, depth, tuning, &square, &[(3000, 300, 50, c10ns.0, 0x0F, c10ns.1)]));
+    scene("emitter-at-the-north-edge", area_scene(metres, 0, half, high, depth, tuning, &square, &[(0, 2040, 50, exact.0, 0x0F, exact.1)]));
+    scene("emitter-above-the-height-range", area_scene(metres, 0, half, 20, depth, tuning, &square, &one(0x0F, c10ns, 0)));
+    // emitters within 5 m of the ground, stations on masts of 100 m and more
+    let masts: Vec<_> = square.iter().map(|s| (s.0 / 4, s.1 / 4, 100 + s.2, 0u8)).collect();
+    scene("stations-above-the-height-range", area_scene(metres, 0, 3, 5, depth, tuning, &masts, &[(60, 90, 3, exact.0, 0x0F, exact.1)]));
+    // two stations 100 m apart on the ground and 100 m apart in height, and an emitter
+    // on the line through both: the times differ by all a signal needs between them
+    let slope = [(0i16, 0i16, 0i8, 0u8), (100, 0, 100, 0), (0, 300, 10, 0)];
+    scene("stations-at-unlike-heights", area_scene(metres, 0, half, 127, depth, tuning, &slope, &[(120, 0, 120, exact.0, 0x03, exact.1)]));
+    scene("a-signal-as-slow-as-allowed", area_scene(metres, 3, half, high, depth, tuning, &square, &one(0x0F, c10ns, slowest)));
+    scene("slowness-allowed-and-not-used", area_scene(metres, 2, half, high, depth, tuning, &square, &one(0x0F, c10ns, 0)));
+    let unsure: Vec<_> = square.iter().map(|s| (s.0, s.1, s.2, 40u8)).collect();
+    scene("antennas-off-their-stated-places", area_scene(metres, 0, half, high, depth, tuning, &unsure, &one(0x0F, c10ns, off_its_place)));
+    scene("antennas-that-may-be-off-and-are-not", area_scene(metres, 0, half, high, depth, tuning, &unsure, &one(0x0F, c10ns, 0)));
+    // an emitter on the line through two stations, beyond the second, whose antenna is
+    // 10 m further along than stated: the times differ by more than the stated places allow
+    let on_a_line = [(-1000i16, 0i16, 0i8, 0u8), (1000, 0, 0, 40), (0, 1500, 0, 0)];
+    scene("antennas-off-on-a-line", area_scene(metres, 0, 31, high, depth, tuning, &on_a_line, &[(2000, 0, 0, exact.0, 0x03, exact.1 | off_its_place)]));
+    // two bursts: 3 ms apart; at once on one channel from two places; at once on two channels
+    scene("two-bursts-apart-in-time", area_scene(metres, 0, half, high, depth, tuning, &square, &[(200, 300, 50, c10ns.0, 0x0F, c10ns.1), (-400, 100, 20, c10ns.0 | 60, 0x0F, c10ns.1)]));
+    scene("two-bursts-at-once-on-one-channel", area_scene(metres, 0, half, high, depth, tuning, &square, &[(200, 300, 50, c10ns.0, 0x0F, c10ns.1), (-400, 100, 20, c10ns.0, 0x0F, c10ns.1)]));
+    scene("two-bursts-at-once-on-two-channels", area_scene(metres, 0, half, high, depth, tuning, &square, &[(200, 300, 50, c10ns.0, 0x0F, c10ns.1), (-400, 100, 20, c10ns.0, 0x0F, c10ns.1 | channel_2)]));
+    // receivers that state one burst's centre 300 Hz apart from one to the next
+    scene("centres-stated-apart-and-allowed", area_scene(metres, 0, half, high, depth, 2 | any_offset, &square, &one(0x0F, c10ns, stated_apart)));
+    scene("centres-stated-apart-and-not-allowed", area_scene(metres, 0, half, high, depth, 2 | no_offset, &square, &one(0x0F, c10ns, stated_apart)));
+    scene("no-offset-allowed-and-none-stated", area_scene(metres, 0, half, high, depth, 2 | no_offset, &square, &one(0x0F, c10ns, 0)));
+    scene("times-from-no-place", area_scene(metres, 0, half, high, depth, tuning, &square, &one(0x0F, c10ns, made_up)));
+    // (an area of 128 m either way, small against the stations' spacing: no place in it fits, cut or not)
+    scene("times-from-no-place-and-not-cut", area_scene(metres, 0, 0, high, 0, tuning, &square, &one(0x0F, exact, made_up)));
+    scene("not-cut-at-all", area_scene(metres, 0, half, high, 0, tuning, &square, &one(0x0F, c10ns, 0)));
+    scene("cut-as-deep-as-may-be", area_scene(metres, 0, half, high, 24, 1 << 4, &square, &one(0x0F, c10ns, 0)));
+    // an area twice as far north and south as east and west, with the emitter in the
+    // part a square would not have; and the same with cells no smaller than 100 m
+    let tall = [(-1000i16, -3000i16, 10i8, 0u8), (1000, -3000, 12, 0), (1000, 3000, 8, 0), (-1000, 3000, 15, 0)];
+    let not_square = |tuning: u8| [vec![0x83 | metres << 3], area_scene(metres, 0, half, high, depth, tuning, &tall, &[(200, 2500, 50, c10ns.0, 0x0F, c10ns.1)])[1..].to_vec()].concat();
+    scene("an-area-that-is-not-square", not_square(tuning));
+    scene("not-square-with-cells-of-100-m", not_square(cells_of_100_m | 1 << 4));
+    // counts of a millimetre and of a hundred metres
+    scene("a-bench-in-millimetres", area_scene(0, 0, half, high, depth, 1 | 1 << 4, &square, &one(0x0F, exact, 0)));
+    scene("a-region-in-hundreds-of-metres", area_scene(3, 0, half, high, depth, tuning, &square, &one(0x0F, c1us, 0)));
+    // eight bursts, each heard by some of eight stations
+    let many: Vec<_> = (0..8i16).map(|k| (k * 150 - 500, 400 - k * 110, (k * 9) as i8, c10ns.0 | (k * 7) as u8, [0xFFu8, 0x0F, 0xF0, 0x55, 0xAA, 0x07, 0x81, 0x7E][k as usize], c10ns.1)).collect();
+    scene("eight-bursts-heard-by-some", area_scene(metres, 0, half, high, depth, tuning, &ring, &many));
+}
+
+fn update_seeds(out: &mut Vec<Seed>) {
+    use sensor_update::store::encode;
+    use sensor_update::{Stored, Trial};
+    // steps of a unit's life, in the form `rf_fuzz::update_under` reads
+    let (start, report, fail, settle) = ([0u8, 0u8], |handshake: bool, self_test: bool| [2u8, handshake as u8 | (self_test as u8) << 1], [3u8, 0u8], [6u8, 0u8]);
+    let cut = |after: u8| [4u8, after];
+    let damage = |slot: u8| [5u8, slot];
+    // an image offered with a version counter of 97 to 112 and so many starts
+    let offer = |version: u8, starts: u8| [1u8, (version - 97) | starts << 4];
+    let (refused_by_the_verifier, older_than_it_says) = (0x40u8, 0x80u8);
+    let with = |step: [u8; 2], flag: u8| [step[0], step[1] | flag];
+    let mut life = |name: &str, setup: u8, found: &[u8], steps: &[[u8; 2]]| add(out, "update_store", name.into(), &[vec![setup], found.to_vec(), steps.concat()].concat());
+    let keep_105 = [offer(105, 2), start, report(true, true), start];
+
+    life("as-it-left-the-factory", 0, &[], &[start, start, settle]);
+    life("an-update-kept", 0, &[], &keep_105);
+    life("an-update-never-confirmed", 0, &[], &[offer(105, 2), start, start, start, start]);
+    life("an-update-that-fails-its-self-test", 0, &[], &[offer(105, 3), start, fail, start, start]);
+    life("a-handshake-and-no-self-test", 0, &[], &[offer(105, 1), start, report(true, false), report(false, true), start, start]);
+    life("a-report-from-an-image-not-on-trial", 0, &[], &[report(true, true), fail, start]);
+    life("no-starts-given", 0, &[], &[offer(105, 0), start]);
+    life("an-offer-during-a-trial", 0, &[], &[offer(105, 2), offer(106, 2), start, offer(107, 1), report(true, true), offer(107, 1)]);
+    life("an-older-image-after-one-was-kept", 0, &[], &[keep_105.to_vec(), vec![offer(101, 2), offer(104, 2), start, offer(105, 1), start]].concat());
+    life("two-updates-one-after-the-other", 0, &[], &[keep_105.to_vec(), vec![offer(110, 1), start, report(true, true), start, offer(105, 2), start]].concat());
+    life("an-image-the-verifier-refuses", 0, &[], &[with(offer(105, 2), refused_by_the_verifier), start, start]);
+    life("an-image-older-than-it-says", 0, &[], &[keep_105.to_vec(), vec![with(offer(105, 2), older_than_it_says), start, start]].concat());
+    life("older-than-it-says-and-not-below-the-floor", 0, &[], &[keep_105.to_vec(), vec![with(offer(107, 1), older_than_it_says), start, start, start]].concat());
+    life("the-kept-image-is-damaged", 0, &[], &[damage(0), start, start, offer(105, 1), start, report(true, true), start]);
+    // an image written to its slot and given no starts: it is not started in the kept one's place
+    life("the-kept-image-is-damaged-and-an-image-never-staged-does-not-run", 0, &[], &[offer(105, 0), damage(0), start, start, offer(108, 1), start]);
+    life("damaged-during-a-trial", 0, &[], &[offer(105, 2), start, damage(0), start, start, start]);
+    // the kept image goes after a trial was given up: the image that gave up is not started in its place
+    life("an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged", 0, &[], &[offer(105, 3), start, fail, damage(0), start, start]);
+    life("the-trial-image-is-damaged", 0, &[], &[offer(105, 3), start, damage(1), start, start]);
+    // power lost during a write, at the first byte, inside each field and at the last
+    // byte: of every kind of write in turn (the count of a trial's starts, the keeping,
+    // a settling), and of the staging
+    let at = [0u8, 1, 4, 5, 6, 7, 9, 13, 17, 19, 20, 23];
+    let cuts: Vec<[u8; 2]> = at.iter().zip(101u8..).flat_map(|(k, version)| [offer(version, 3), cut(*k), start, cut(*k), report(true, true), report(true, true), cut(*k), settle]).collect();
+    life("every-kind-of-write-cut-at-every-field", 0, &[], &cuts);
+    let cut_stagings: Vec<[u8; 2]> = at.iter().flat_map(|k| [cut(*k), offer(105, 2), settle]).collect();
+    life("stagings-cut-at-every-field", 0, &[], &[cut_stagings, vec![offer(105, 2), start, report(true, true)]].concat());
+    life("the-keeping-cut-short", 0, &[], &[offer(105, 2), start, cut(10), report(true, true), report(true, true), start]);
+    life("the-keeping-cut-after-its-last-byte", 0, &[], &[offer(105, 2), start, cut(24), report(true, true), start]);
+    life("the-staging-cut-short", 0, &[], &[cut(3), offer(105, 2), start, offer(105, 2), start]);
+    life("a-start-cut-short", 0, &[], &[offer(105, 1), cut(8), start, start, start]);
+    life("settled-twice", 0, &[], &[keep_105.to_vec(), vec![settle, settle, cut(12), settle, start]].concat());
+    // three writes before the store is spent
+    life("a-store-nearly-spent", 2, &[], &[offer(105, 2), start, report(true, true), start, offer(108, 2), start, settle]);
+
+    // stores as found: nothing, erased, one whole copy, and pairs this code did not write
+    let copy = |number: u32, state: Stored| encode(number, &state).expect("a state of the seeds' own").to_vec();
+    let kept = |floor: u32| Stored { active: 0, floor, trial: None, unproven: false };
+    let on_trial = Stored { active: 0, floor: 100, trial: Some(Trial { slot: 1, starts_left: 2, offered: 100 }), unproven: true };
+    let life_as_found = [start, offer(105, 2), start, report(true, true), start];
+    life("a-store-of-zeros", 1, &[0; 48], &life_as_found);
+    life("a-store-erased-to-ones", 1, &[0xFF; 48], &life_as_found);
+    life("one-whole-copy-and-one-erased", 1, &[copy(7, kept(100)), vec![0xFF; 24]].concat(), &life_as_found);
+    life("one-erased-and-one-whole-copy", 1, &[vec![0xFF; 24], copy(7, kept(100))].concat(), &life_as_found);
+    life("a-trial-as-found", 1, &[copy(7, kept(100)), copy(8, on_trial)].concat(), &life_as_found);
+    life("two-copies-whose-numbers-are-not-neighbours", 1, &[copy(5, kept(100)), copy(9, kept(100))].concat(), &life_as_found);
+    life("the-newer-copy-has-the-lower-floor", 1, &[copy(8, kept(99)), copy(7, kept(100))].concat(), &life_as_found);
+    life("a-floor-above-every-image", 1, &[copy(7, kept(200)), copy(8, kept(200))].concat(), &life_as_found);
+    let mut one_bit_off = copy(8, kept(105));
+    one_bit_off[9] ^= 0x10;
+    life("a-copy-with-one-bit-changed", 1, &[copy(7, kept(100)), one_bit_off].concat(), &life_as_found);
+    // copies with a right checksum that are not the one form of any state: a slot that
+    // is not there, starts left where there is no trial, and the numbers no write has
+    let summed = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut bytes = copy(8, kept(105));
+        change(&mut bytes);
+        let sum = crc32_of(&bytes[..20]).to_le_bytes();
+        bytes[20..].copy_from_slice(&sum);
+        bytes
+    };
+    life("a-right-checksum-over-a-slot-that-is-not-there", 1, &[copy(7, kept(100)), summed(&|b| b[5] = 2)].concat(), &life_as_found);
+    life("a-right-checksum-over-starts-left-and-no-trial", 1, &[copy(7, kept(100)), summed(&|b| b[7] = 2)].concat(), &life_as_found);
+    life("a-right-checksum-over-the-number-zero", 1, &[copy(7, kept(100)), summed(&|b| (b[0], b[16]) = (0, 0))].concat(), &life_as_found);
+    life("a-right-checksum-over-a-trial-in-the-kept-slot", 1, &[copy(7, kept(100)), summed(&|b| b[6] = 1)].concat(), &life_as_found);
+    life("a-right-checksum-over-another-layout", 1, &[copy(7, kept(100)), summed(&|b| b[4] = 3)].concat(), &life_as_found);
+    life("a-right-checksum-over-the-layout-before-this-one", 1, &[copy(7, kept(100)), summed(&|b| b[4] = 1)].concat(), &life_as_found);
+    life("a-right-checksum-over-a-mark-that-is-not-one", 1, &[copy(7, kept(100)), summed(&|b| b[6] = 4)].concat(), &life_as_found);
+    life("a-right-checksum-and-the-number-not-the-same-at-both-ends", 1, &[copy(7, kept(100)), summed(&|b| b[16] = 9)].concat(), &life_as_found);
+    // copies written out here byte by byte from the layout, not by the crate: the write's
+    // number, the layout, the kept slot, the trial (or 3 for none and the other slot
+    // marked as holding nothing proven) and its starts, the floor, the version the trial
+    // was offered with, the number again, the checksum
+    let by_hand = |number: u8, trial: u8, starts: u8, offered: u8| {
+        let mut bytes = vec![number, 0, 0, 0, 2, 0, trial, starts, 100, 0, 0, 0, offered, 0, 0, 0, number, 0, 0, 0];
+        let sum = crc32_of(&bytes).to_le_bytes();
+        bytes.extend(sum);
+        bytes
+    };
+    // (other numbers than the copies above have: a seed with the bytes of another is left out)
+    life("a-copy-written-out-byte-by-byte", 1, &[by_hand(9, 0, 0, 0), vec![0xFF; 24]].concat(), &life_as_found);
+    life("a-trial-written-out-byte-by-byte", 1, &[by_hand(9, 0, 0, 0), by_hand(10, 2, 2, 100)].concat(), &life_as_found);
+    // Both slots hold the factory's image and the kept one is damaged: the second copy
+    // runs. The same with the other slot marked as holding nothing proven: it does not.
+    life("a-second-copy-of-the-factory-image-runs", 1, &[by_hand(11, 0, 0, 0), vec![0xFF; 24]].concat(), &[damage(0), start, start]);
+    life("a-marked-slot-written-out-byte-by-byte", 1, &[by_hand(11, 0, 0, 0), by_hand(12, 3, 0, 0)].concat(), &[damage(0), start, start]);
+    // a store with nothing in it, written for the first time; and that write cut short
+    life("a-store-written-for-the-first-time", 1, &[0xFF; 48], &[settle, offer(105, 2), start, report(true, true), start]);
+    life("the-first-write-cut-short", 1, &[0xA5; 48], &[cut(17), settle, settle, settle, start]);
+}
+
+/// CRC-32 with the reflected polynomial `EDB88320`, started and finished with all ones:
+/// the sum a copy of the update store ends with, worked out here bit by bit.
+fn crc32_of(bytes: &[u8]) -> u32 {
+    let mut sum = u32::MAX;
+    for byte in bytes {
+        sum ^= *byte as u32;
+        for _ in 0..8 {
+            sum = (sum >> 1) ^ (0xEDB8_8320 * (sum & 1));
+        }
+    }
+    !sum
+}
+
+fn track_seeds(out: &mut Vec<Seed>) {
+    // two reports in the form `rf_fuzz::track_under` reads: places in thousandths of a
+    // degree north and east (north in threes, east in sixes), and the longest time between
+    let place = |north: i32, east: i32| [((north / 3 + 32_768) as u16).to_le_bytes(), ((east / 6 + 32_768) as u16).to_le_bytes()].concat();
+    let (error_10_m, error_1852_m, ship, airliner, seconds) = (1u8 << 1, 3u8 << 1, 0u8, 2u8 << 3, 1u8 << 5);
+    let mut pair = |name: &str, setup: u8, from: (i32, i32), to: (i32, i32), time: u32| add(out, "track_pair", name.into(), &[vec![setup], place(from.0, from.1), place(to.0, to.1), time.to_le_bytes().to_vec()].concat());
+    let harbour = (45_000, 9_000);
+    pair("the-same-place", ship, harbour, harbour, 1_000);
+    pair("six-degrees-along-the-equator", ship | seconds, (0, 0), (0, 6_000), 86_400);
+    pair("three-degrees-along-a-meridian", ship | seconds, (30_000, 12_000), (33_000, 12_000), 86_400);
+    pair("pole-to-pole", airliner | seconds, (90_000, 0), (-90_000, 0), 86_400);
+    pair("half-way-round-the-equator", airliner | seconds, (0, 0), (0, 180_000), 86_400);
+    pair("the-other-side-of-the-earth", airliner | seconds, (30_000, 60_000), (-30_000, -120_000), 86_400);
+    pair("across-the-date-line", ship | seconds, (10_002, 179_994), (10_002, -179_994), 600);
+    pair("across-the-date-line-on-the-equator", ship | seconds, (0, 179_994), (0, -179_994), 600);
+    pair("across-the-prime-meridian-on-the-equator", ship | seconds, (0, -3_000), (0, 3_000), 86_400);
+    pair("from-the-equator-to-60-north-half-way-round", airliner | seconds, (0, 0), (60_000, 180_000), 86_400);
+    pair("the-other-side-of-the-earth-in-a-millisecond", airliner, (30_000, 60_000), (-30_000, -120_000), 1);
+    pair("round-a-pole", ship | seconds, (89_700, 0), (89_700, 180_000), 86_400);
+    pair("off-the-globe-to-the-north", ship, (93_000, 0), (0, 0), 1_000);
+    pair("off-the-globe-to-the-east", ship, (0, 0), (0, 186_000), 1_000);
+    pair("no-time-can-have-passed", ship, harbour, (45_003, 9_000), 0);
+    pair("the-longest-time", ship | seconds, harbour, (45_900, 9_000), u32::MAX);
+    pair("a-ship-that-jumps", ship | error_10_m | seconds, harbour, (45_900, 9_000), 60);
+    pair("a-ship-that-takes-a-day-over-it", ship | error_10_m | seconds, harbour, (45_900, 9_000), 86_400);
+    // the second place a step or two from the first: (set-up, place, steps north and east, two bytes not read, time)
+    let mut near = |name: &str, setup: u8, steps: (i8, i8), time: u32| add(out, "track_pair", name.into(), &[vec![setup | 1], place(harbour.0, harbour.1), vec![steps.0 as u8, steps.1 as u8, 0, 0], time.to_le_bytes().to_vec()].concat());
+    near("a-ship-under-way", ship | error_10_m | seconds, (3, 0), 60);
+    near("a-step-north-and-a-step-east", ship | seconds, (1, 1), 10);
+    near("an-airliner", airliner | error_10_m | seconds, (23, 0), 10);
+    near("an-airliner-that-jumps", airliner | error_10_m | seconds, (120, 0), 10);
+    near("an-error-larger-than-the-distance", ship | error_1852_m | seconds, (1, 0), 1);
+    near("a-millisecond-apart", ship, (0, -6), 1);
+}
+
+fn clock_seeds(out: &mut Vec<Seed>) {
+    // lives of one clock in the form `rf_fuzz::clock_under` reads: a set-up byte (the
+    // drift stated, the largest step, the limit, where the life starts), then steps
+    let setup = |drift: u8, step: u8, limit: u8, start: u8| drift | step << 2 | limit << 4 | start << 5;
+    // time passes: what the oscillator counts (1 µs, 999 µs, a second, a minute, an hour,
+    // a day, a year) while it runs true, slow or fast
+    let pass = |counted: u8, rate: u8| [0u8, counted | rate << 3];
+    let (micro, second, minute, hour, day, year, slow, fast) = (1u8, 3u8, 4u8, 5u8, 6u8, 7u8, 1u8, 2u8);
+    // a true, authenticated reading: what it states (1 µs, 500 µs, 20 ms, 2 s, …), where
+    // in that it lies (early by all of it, exact, late by all of it, late by half), its source
+    let reading = |within: u8, lies: u8, source: u8| [1u8, within | lies << 3 | source << 5];
+    let (within_0, within_1, within_500, within_20_ms, within_2_s, within_2_50, within_nearly_all) = (0u8, 1u8, 2u8, 3u8, 4u8, 6u8, 7u8);
+    let (early, exact, late, half_late) = (0u8, 1u8, 2u8, 3u8);
+    let (sntp, ptp, gnss) = (0u8, 1u8, 2u8);
+    // a true reading from the board's own clock, not authenticated
+    let unauthenticated = [1u8, within_2_s | exact << 3 | 3 << 5 | 0x80];
+    // an authenticated reading that is off by more than it states (by 1 ms or by an hour more)
+    let untrue = |within: u8, by: u8, is_early: bool| [2u8, within | by << 3 | (is_early as u8) << 5 | 0x80];
+    let (no_bound, no_source) = ([2u8, 0xC0], [3u8, 1]);
+    let mut life = |name: &str, setup: u8, steps: &[[u8; 2]]| add(out, "clock_life", name.into(), &[vec![setup], steps.concat()].concat());
+    // 100 parts in a million, steps up to an hour, a limit of 250 ms, from a count of ten seconds
+    let usual = setup(1, 2, 0, 1);
+    let any_step = setup(1, 3, 0, 1);
+    life("never-set", usual, &[pass(second, 0), pass(hour, slow), no_source]);
+    life("set-once-and-left-for-a-year", usual, &[pass(second, 0), reading(within_20_ms, exact, sntp), pass(minute, slow), pass(day, fast), pass(year, slow), pass(hour, 0)]);
+    life("a-reading-early-by-all-it-states", usual, &[reading(within_20_ms, early, sntp), pass(hour, slow), pass(hour, fast)]);
+    life("a-reading-late-by-all-it-states", usual, &[reading(within_20_ms, late, sntp), pass(hour, fast), pass(hour, slow)]);
+    life("dated-back-from-when-it-was-set", usual, &[pass(hour, slow), pass(day, fast), pass(minute, slow), reading(within_20_ms, half_late, gnss)]);
+    life("set-again-and-narrower", usual, &[reading(within_2_s, late, sntp), pass(minute, slow), reading(within_20_ms, early, ptp), pass(second, 0)]);
+    life("no-better-and-refused", usual, &[reading(within_20_ms, exact, sntp), pass(micro, 0), reading(within_2_s, exact, sntp), pass(second, 0)]);
+    life("an-estimate-with-no-bound-then-a-bound", usual, &[unauthenticated, pass(second, 0), unauthenticated, reading(within_20_ms, exact, sntp), unauthenticated, no_bound]);
+    life("a-true-clock-and-an-untrue-reading-found-apart", any_step, &[reading(within_20_ms, exact, sntp), pass(second, 0), untrue(within_500, 2, false), pass(hour, slow)]);
+    life("an-untrue-reading-first-and-a-true-one-found-apart", any_step, &[untrue(within_500, 2, true), pass(second, 0), reading(within_20_ms, exact, sntp), pass(hour, fast)]);
+    life("an-untrue-reading-taken-unnoticed", usual, &[reading(within_2_s, exact, sntp), pass(second, 0), untrue(within_500, 1, false), pass(second, 0)]);
+    life("an-untrue-reading-taken-unnoticed-and-found-by-the-next", usual, &[reading(within_2_s, exact, sntp), pass(second, 0), untrue(within_500, 1, false), pass(second, 0), reading(within_1, exact, sntp)]);
+    life("too-large-a-step", setup(1, 1, 0, 1), &[reading(within_20_ms, exact, sntp), pass(hour, slow), reading(within_1, exact, sntp)]);
+    life("no-step-allowed", setup(1, 0, 0, 1), &[reading(within_20_ms, exact, sntp), reading(within_1, exact, sntp), pass(minute, slow), reading(within_0, exact, sntp)]);
+    life("the-most-drift-a-configuration-may-state", setup(3, 3, 1, 0), &[reading(within_0, exact, sntp), pass(hour, slow), pass(hour, fast), pass(day, slow), reading(within_500, late, ptp)]);
+    life("the-least-drift", setup(0, 2, 0, 0), &[reading(within_1, exact, sntp), pass(year, slow), pass(year, fast)]);
+    life("five-microseconds-after-the-epoch", setup(1, 3, 1, 2), &[reading(within_2_50, early, sntp), pass(second, slow), reading(within_20_ms, early, sntp), pass(day, fast)]);
+    life("to-the-last-time-there-is", setup(1, 3, 1, 3), &[reading(within_20_ms, late, sntp), pass(year, slow), pass(year, slow), pass(year, slow), pass(year, slow)]);
+    life("a-reading-that-states-almost-no-bound", usual, &[reading(within_nearly_all, half_late, sntp), pass(second, 0), reading(within_20_ms, exact, sntp)]);
+    life("a-reading-that-states-no-bound-at-all", usual, &[no_bound, pass(second, 0), reading(within_20_ms, exact, sntp), no_bound]);
+    life("the-limit-is-passed", usual, &[reading(within_20_ms, exact, sntp), pass(hour, 0), pass(hour, 0)]);
+    // a limit of a minute, a reading within 2 s, and an oscillator that may lose a tenth:
+    // after it counts 8 min 42 s the drift is 58 s and the bound is the limit, not above it
+    let to_the_limit = [vec![reading(within_2_s, exact, sntp)], vec![pass(minute, 0); 8], vec![pass(second, 0); 42]].concat();
+    life("a-bound-that-is-exactly-the-limit", setup(3, 3, 1, 0), &to_the_limit);
+}
+
+fn airtime_seeds(out: &mut Vec<Seed>) {
+    // lives of one receiver's slices in the form `rf_fuzz::airtime_under` reads: a set-up
+    // byte (how many times one device's limit is reported: 1, 2, 5 or 9; what is truly on
+    // air: a thousandth of the time, a tenth, half in long stretches, all of it), then steps
+    let setup = |factor: u8, on_air: u8| factor | on_air << 2;
+    let (once, twice, nine_times, a_thousandth, a_tenth, half, always) = (0u8, 1u8, 3u8, 0u8, 1u8, 2u8, 3u8);
+    // the slices: one device may be on air 1 %, 0.1 % and 10 % of the hour
+    let (one_percent, tenth_percent, ten_percent) = (0u8, 1u8, 2u8);
+    // a window that begins now: its length (1 s, 10 s, 30 s, 60 s, a microsecond more, none),
+    // how the share is stated (as it is, cut to a whole per cent, a thousandth less), and
+    // the time to the next window (none, 1 µs, a minute, twenty minutes)
+    let window = |slice: u8, length: u8, cut: u8, gap: u8| [slice << 3, length | cut << 3 | gap << 6];
+    let (s_1, s_10, s_30, s_60, too_long, no_length) = (2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    let unmeasured = |slice: u8, length: u8| [slice << 3, length | 0x20];
+    let again = |slice: u8, length: u8, cut: u8| [slice << 3 | 1, length | cut << 3];
+    let inside_the_last = |slice: u8, length: u8| [slice << 3 | 2, length];
+    // time passes unreported: a minute, ten, 59, two hours
+    let tick = |by: u8| [3u8, by];
+    let (tick_of_another_boot, restart) = ([3u8, 4], [4u8, 1]);
+    let from_the_boot_before = |slice: u8| [slice << 3 | 5, 0];
+    // over the slice's edge, in no slice, a share above the whole; and the whole slice as a unit reports it
+    let for_nothing = |slice: u8, kind: u8| [slice << 3 | 6, kind];
+    let whole_slice = |slice: u8| [slice << 3 | 6, 3];
+    // a window that began 2, 30, 58 or 61 minutes ago
+    let late = |slice: u8, length: u8, ago: u8| [slice << 3 | 7, length | ago << 6];
+    let mut life = |name: &str, setup: u8, steps: &[[u8; 2]]| add(out, "airtime", name.into(), &[vec![setup], steps.concat()].concat());
+
+    // a thousandth of 59 minutes is 3.54 s, under the 3.6 s of the tightest slice
+    life("a-thousandth-on-air-is-never-above", setup(once, a_thousandth), &[window(tenth_percent, s_60, 0, 0); 70]);
+    life("always-on-air-is-above-after-one-window", setup(once, always), &[window(tenth_percent, s_10, 0, 0)]);
+    life("above-until-the-hour-has-passed", setup(once, always), &[window(tenth_percent, s_10, 0, 0), tick(2), tick(0), tick(0)]);
+    life("above-and-the-unit-starts-again", setup(once, always), &[window(tenth_percent, s_10, 0, 0), restart, window(tenth_percent, s_1, 0, 0)]);
+    life("two-spans-of-one-window-count-once", setup(once, always), &[window(one_percent, s_10, 1, 0), again(one_percent, s_10, 0), again(one_percent, s_30, 2), again(one_percent, s_1, 0)]);
+    life("a-window-that-began-inside-the-last", setup(once, always), &[window(one_percent, s_10, 0, 0), inside_the_last(one_percent, s_1), window(one_percent, s_1, 0, 0)]);
+    life("a-reading-from-the-boot-before", setup(once, always), &[restart, window(one_percent, s_1, 0, 0), from_the_boot_before(one_percent)]);
+    life(
+        "readings-that-count-for-nothing",
+        setup(once, always),
+        &[for_nothing(one_percent, 0), for_nothing(one_percent, 1), for_nothing(one_percent, 2), window(one_percent, too_long, 0, 0), window(one_percent, no_length, 0, 0), unmeasured(one_percent, s_1), whole_slice(one_percent)],
+    );
+    life("reported-late-and-counted-where-it-began", setup(once, a_tenth), &[window(one_percent, s_10, 0, 0), tick(1), late(one_percent, s_10, 0), late(one_percent, s_10, 1)]);
+    life("reported-later-than-the-hour-keeps", setup(once, a_tenth), &[window(one_percent, s_10, 0, 0), tick(3), late(one_percent, s_10, 3), late(one_percent, s_10, 2)]);
+    // nine times 360 s is 3 240 s: the 55th minute on air passes it
+    life("nine-times-the-limit-of-the-widest-slice", setup(nine_times, always), &[window(ten_percent, s_60, 0, 0); 58]);
+    life("half-on-air-in-stretches-cut-to-whole-per-cents", setup(twice, half), &[window(one_percent, s_10, 1, 1); 24]);
+    life("the-time-of-another-boot-changes-nothing", setup(once, always), &[window(tenth_percent, s_10, 0, 0), tick_of_another_boot, tick(0)]);
+    let three: Vec<[u8; 2]> = (0..20).flat_map(|_| [window(one_percent, s_60, 0, 0), window(tenth_percent, s_60, 2, 0), window(ten_percent, s_60, 0, 0)]).collect();
+    life("three-slices-a-tenth-of-the-time-on-air", setup(once, a_tenth), &three);
+    life("windows-twenty-minutes-apart", setup(once, always), &[window(one_percent, s_30, 0, 3); 6]);
+    // 1 999 µs with a share of 999 in a thousand is 1 997.001 µs: cut to 1 997, not raised to 1 998
+    life("windows-that-are-not-whole-milliseconds", setup(once, always), &[window(one_percent, 0, 2, 0); 3]);
+    // a second on air, and half an hour later 36 windows of 100 ms: 4.6 s, above the 3.6 s
+    // of the tightest slice. When the first second is an hour old the sum is the limit
+    // itself, which is no longer above it.
+    let to_the_limit = [vec![window(tenth_percent, s_1, 0, 0)], vec![tick(1); 3], vec![window(tenth_percent, 1, 0, 0); 36], vec![tick(1); 3]].concat();
+    life("back-to-exactly-the-limit", setup(once, always), &to_the_limit);
+    // reported at twice the limit: 4 s and half an hour later 4 s more are above 7.2 s; with
+    // the first 4 s an hour old the sum is 4 s, under twice the limit and still above the
+    // limit, and nothing is said
+    let between = [vec![window(tenth_percent, s_1, 0, 0); 4], vec![tick(1); 3], vec![window(tenth_percent, s_1, 0, 0); 4], vec![tick(1); 3]].concat();
+    life("between-the-limit-and-twice-the-limit", setup(twice, always), &between);
+}
+
+fn meter_seeds(out: &mut Vec<Seed>) {
+    // lives of a meter in the form `rf_fuzz::meter_under` reads: a set-up byte (the spectra,
+    // the threshold, the frames of a window), then for each window one byte and its frames
+    let setup = |spectra: u8, threshold: u8, frames: u8| spectra | threshold << 2 | frames << 4;
+    // spectra: bins that end on the slices' edges; half a bin off; one bin in the widest
+    // slice and none in the others; edges on half hertz
+    let (on_the_edges, half_a_bin_off, one_wide_bin, on_half_hertz) = (0u8, 1u8, 2u8, 3u8);
+    // on air is 6 dB or 15 dB above the floor, at the floor itself, or as far above as a level goes
+    let (db_6, db_15, at_the_floor, furthest) = (0u8, 1u8, 2u8, 3u8);
+    let (frames_1, frames_3, frames_8, frames_40) = (0u8, 1u8, 2u8, 3u8);
+    // the floor a window's report states: -90 dB, -89.5 dB, -60 dB, as high as a level goes
+    let (low, a_little_higher, high, highest) = (0u8, 1u8, 2u8, 3u8);
+    let (floor_moved, one_frame_more, another_length, one_frame_less, a_minute_after, restart_after) = (0x04u8, 0x08u8, 0x10u8, 0x20u8, 0x40u8, 0x80u8);
+    // a frame: where something is on air in each slice (nowhere, the lowest whole bin, the
+    // highest, the bin below the lowest) and how loud (at the limit, a tenth of a decibel
+    // under it, 30 dB over, as loud as a level goes)
+    let frame = |a: u8, b: u8, c: u8, loud: u8| a | b << 2 | c << 4 | loud << 6;
+    let (off, lowest, highest_bin, below) = (0u8, 1u8, 2u8, 3u8);
+    let (at_the_limit, just_under, well_over, loudest) = (0u8, 1u8, 2u8, 3u8);
+    let window = |about: u8, frames: &[u8]| [&[about][..], frames].concat();
+    let mut life = |name: &str, setup: u8, windows: &[Vec<u8>]| add(out, "airtime_meter", name.into(), &[vec![setup], windows.concat()].concat());
+
+    let all_on = [frame(lowest, lowest, lowest, well_over); 3];
+    life("no-share-before-a-floor", setup(on_the_edges, db_6, frames_3), &[window(low, &all_on)]);
+    life("on-air-in-the-lowest-bin-of-each-slice", setup(on_the_edges, db_6, frames_3), &[window(low, &all_on), window(low, &all_on)]);
+    life("on-air-in-the-highest-bin-of-each-slice", setup(on_the_edges, db_6, frames_3), &[window(low, &[0; 3]), window(low, &[frame(highest_bin, highest_bin, highest_bin, loudest); 3])]);
+    let at_and_under = [[frame(lowest, highest_bin, lowest, at_the_limit); 4], [frame(lowest, highest_bin, lowest, just_under); 4]].concat();
+    life("at-the-limit-is-on-air-and-a-tenth-under-is-not", setup(on_the_edges, db_15, frames_8), &[window(low, &[0; 8]), window(low, &at_and_under)]);
+    // half a bin off, the bin below the lowest reaches into the slice: on air there, and not counted
+    life("the-bin-below-reaches-over-the-edge", setup(half_a_bin_off, db_6, frames_3), &[window(low, &[0; 3]), window(low, &[frame(below, below, below, well_over); 3])]);
+    // on the edges it ends where the slice begins: nothing was on air in the slice
+    life("the-bin-below-ends-on-the-edge", setup(on_the_edges, db_6, frames_3), &[window(low, &[0; 3]), window(low, &[frame(below, below, below, well_over); 3])]);
+    life("a-floor-that-moved", setup(on_the_edges, db_6, frames_3), &[window(low, &all_on), window(a_little_higher | floor_moved, &all_on), window(a_little_higher, &all_on)]);
+    life(
+        "frames-that-are-not-the-ones-counted",
+        setup(on_the_edges, db_6, frames_3),
+        &[window(low, &all_on), window(low | one_frame_more, &all_on), window(low | one_frame_less, &all_on), window(low | one_frame_more | one_frame_less, &all_on), window(low, &all_on)],
+    );
+    life("spectra-of-another-length-in-between", setup(on_the_edges, db_6, frames_3), &[window(low | another_length, &[0; 3]), window(low | another_length, &[frame(lowest, off, off, well_over), 0, 0])]);
+    // the limit is the floor of the window before: what is under the old limit is over the new
+    let one_on = [frame(lowest, lowest, lowest, at_the_limit), 0, 0];
+    life("a-floor-that-drops", setup(on_the_edges, db_6, frames_3), &[window(high, &one_on), window(low, &one_on), window(low, &one_on)]);
+    life("a-floor-that-rises", setup(on_the_edges, db_6, frames_3), &[window(low, &one_on), window(high, &one_on), window(high, &one_on)]);
+    life("a-floor-as-high-as-a-level-goes", setup(on_the_edges, db_6, frames_3), &[window(highest, &all_on), window(low, &[frame(lowest, lowest, lowest, loudest); 3]), window(low, &all_on)]);
+    // from the highest floor nothing reaches it; from a low one the loudest level does
+    life("a-threshold-nothing-reaches", setup(on_the_edges, furthest, frames_3), &[window(highest, &all_on), window(low, &[frame(lowest, lowest, lowest, loudest); 3])]);
+    life("a-threshold-only-the-loudest-reaches", setup(on_the_edges, furthest, frames_3), &[window(low, &all_on), window(low, &[frame(lowest, off, off, loudest), frame(off, lowest, off, just_under), 0])]);
+    life("on-air-at-the-floor-itself", setup(on_the_edges, at_the_floor, frames_3), &[window(low, &all_on), window(low, &[frame(lowest, off, highest_bin, at_the_limit), frame(lowest, off, highest_bin, just_under), 0])]);
+    life("one-bin-in-the-widest-slice-and-none-in-the-others", setup(one_wide_bin, db_6, frames_3), &[window(low, &all_on), window(low, &all_on), window(low, &[frame(below, lowest, highest_bin, well_over); 3])]);
+    life("edges-on-half-hertz", setup(on_half_hertz, db_6, frames_3), &[window(low, &all_on), window(low, &[frame(lowest, lowest, lowest, well_over), frame(highest_bin, off, off, well_over), frame(below, below, below, well_over)])]);
+    // one frame in three is 333 thousandths, cut and not raised; one in forty is 25
+    life("one-frame-in-three", setup(on_the_edges, db_6, frames_3), &[window(low, &[0; 3]), window(low, &one_on)]);
+    let one_in_forty = [vec![frame(off, highest_bin, off, well_over)], vec![0; 39]].concat();
+    life("one-frame-in-forty", setup(on_the_edges, db_6, frames_40), &[window(low, &[0; 40]), window(low, &one_in_forty)]);
+    life("a-window-of-one-frame", setup(half_a_bin_off, db_6, frames_1), &[window(low, &[0]), window(low, &[frame(lowest, lowest, lowest, at_the_limit)]), window(low, &[frame(lowest, lowest, lowest, just_under)])]);
+    let on = window(low | a_minute_after, &[frame(lowest, highest_bin, lowest, well_over); 8]);
+    life("a-minute-between-windows-and-the-unit-starts-again", setup(on_the_edges, db_6, frames_8), &[on.clone(), on.clone(), window(low | restart_after, &[frame(lowest, lowest, lowest, well_over); 8]), on.clone(), on]);
+}
+
+fn ledger_seeds(out: &mut Vec<Seed>) {
+    // lives of the graph ledger in the form `rf_fuzz::ledger_under` reads: a set-up byte
+    // (the places for nodes and edges, whose quota is whose, the window), then three bytes
+    // a step: the writer, the record and the time since the last step; then two that name
+    let setup = |places: u8, quotas: u8, window: u8| places | quotas << 2 | window << 4;
+    // 16 places are two buckets or two sets: everything is in reach of everything
+    let (all_16, nodes_16, edges_16, all_64) = (0u8, 1u8, 2u8, 3u8);
+    let (a_second, s_100, an_hour, seven_days) = (0u8, 1u8, 2u8, 3u8);
+    // with the quotas in their own order: 64 of both; 4 nodes; 3 edges; 6 nodes and 5 edges
+    let (free, few_nodes, few_edges, few_of_both) = (0u8, 1u8, 2u8, 3u8);
+    let (every_window, on_use, change, remote_id, detection, hypothesis, operational, other) = (0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    // the time since the last step
+    let (at_once, second, half, second_early, whole, second_late) = (0u8, 2u8, 4u8, 5u8, 6u8, 7u8);
+    let step = |writer: u8, record: u8, after: u8, a: u8, b: u8| [writer | record << 2 | after << 5, a, b];
+    let edge = |writer: u8, after: u8, from: u8, to: u8| [writer | other << 2 | after << 5, from | to << 4, 1];
+    let sweep = |after: u8| [other << 2 | after << 5, 0, 0];
+    // sixteen edges over eight nodes, a second apart: 0 to 3, each to 4 to 7
+    let grid = |i: u8| edge(free, second, i % 4, 4 + i / 4);
+    let mut life = |name: &str, setup: u8, steps: &[[u8; 3]]| add(out, "graph_ledger", name.into(), &[vec![setup], steps.concat()].concat());
+
+    life("every-window-a-node", setup(all_64, 0, s_100), &(0..12).map(|w| step(free, every_window, second, 1, w)).collect::<Vec<_>>());
+    life("on-use-one-standing-edge", setup(all_64, 0, s_100), &(0..12).map(|w| step(free, on_use, second, 1, w)).collect::<Vec<_>>());
+    life(
+        "every-kind-of-record",
+        setup(all_64, 0, an_hour),
+        &[
+            step(free, every_window, at_once, 5, 1),
+            step(free, on_use, second, 5, 2),
+            step(free, change, second, 5, 3),
+            step(free, change, second, 5, 0x84),
+            step(free, remote_id, second, 1, 6),
+            step(free, detection, second, 0x35, 0x21),
+            step(free, hypothesis, second, 0x26, 3),
+            step(free, operational, second, 5, 1),
+            step(free, operational, second, 5, 0x42),
+        ],
+    );
+    life("again-a-second-before-the-window-ends", setup(all_64, 0, s_100), &[step(free, every_window, at_once, 1, 1), step(free, every_window, second_early, 1, 1)]);
+    life("again-when-the-window-has-passed", setup(all_64, 0, s_100), &[step(free, every_window, at_once, 1, 1), step(few_nodes, every_window, whole, 1, 1)]);
+    life("a-sweep-a-second-early-takes-nothing", setup(all_64, 0, seven_days), &[step(free, every_window, at_once, 1, 1), sweep(second_early)]);
+    life("a-sweep-at-the-window-takes-it", setup(all_64, 0, seven_days), &[step(free, every_window, at_once, 1, 1), step(free, every_window, second, 1, 2), sweep(second_early)]);
+    life("a-writer-at-its-node-quota", setup(all_64, 0, s_100), &(0..8).map(|w| step(few_nodes, every_window, second, 1, w)).collect::<Vec<_>>());
+    life("a-writer-at-its-edge-quota-replaces-its-own", setup(edges_16, 0, s_100), &[grid(0), grid(1), edge(few_edges, second, 0, 5), edge(few_edges, second, 1, 5), edge(few_edges, second, 0, 6), edge(few_edges, second, 1, 6)]);
+    life("a-writer-at-its-edge-quota-with-none-in-reach", setup(all_64, 0, s_100), &(0..16).map(|i| edge(few_edges, second, i % 4, 4 + i / 4)).collect::<Vec<_>>());
+    let full: Vec<[u8; 3]> = (0..16).map(grid).collect();
+    life("two-full-sets-lose-the-oldest", setup(all_16, 0, s_100), &[full.clone(), vec![edge(few_nodes, second, 8, 9)]].concat());
+    life("two-full-sets-lose-one-past-the-window", setup(all_16, 0, s_100), &[full.clone(), vec![edge(few_nodes, second_late, 8, 9)]].concat());
+    // the oldest edge is the only one at node 8, and the write needs node 8
+    let needed: Vec<[u8; 3]> = [vec![edge(free, at_once, 8, 9)], full[..15].to_vec(), vec![edge(few_nodes, second, 8, 0)]].concat();
+    life("the-edge-that-makes-room-is-the-last-at-a-node-that-is-needed", setup(all_16, 0, s_100), &needed);
+    // sixteen edges over fifteen nodes, and a record that brings two more
+    let star = [vec![edge(free, at_once, 0, 1), edge(free, second, 1, 0)], (0..14).map(|i| edge(free, second, i, 14)).collect()].concat();
+    life("no-place-for-two-nodes-and-nobody-pays", setup(all_16, 0, s_100), &[star, vec![step(few_nodes, remote_id, second, 1, 1)]].concat());
+    life("a-node-table-that-is-full", setup(nodes_16, 0, s_100), &(0..20).map(|w| step(free, every_window, second, 1 | (w >> 4) << 2, w & 15)).collect::<Vec<_>>());
+    life("an-edge-from-a-node-to-itself", setup(all_64, 0, s_100), &[edge(few_nodes, at_once, 3, 3), edge(few_nodes, second, 3, 3), sweep(whole)]);
+    // the node stays charged to the writer that brought it after that writer's edge is gone
+    life("a-node-outlives-the-edge-that-brought-it", setup(all_64, 0, s_100), &[edge(free, at_once, 1, 2), edge(few_nodes, half, 3, 2), sweep(half)]);
+    let [w, a, _] = edge(few_nodes, second, 1, 2);
+    life("two-kinds-of-edge-between-the-same-nodes", setup(all_16, 0, s_100), &[edge(free, at_once, 1, 2), [w, a, 3], [w, a, 3], sweep(second_early)]);
+    // twelve nodes of another writer's, four of its own: no place for a node, whatever edge could go
+    let no_place = [(0..11).map(|i| step(free, every_window, at_once, 1, i)).collect(), (0..3).map(|i| edge(few_edges, second, i, 3)).collect(), (0..10).map(|i| edge(few_edges, second, 4 + i, i % 4)).collect::<Vec<_>>()].concat();
+    life("no-place-for-a-node-is-said-before-the-edge-quota", setup(nodes_16, 0, s_100), &no_place);
+    life("a-window-of-a-second", setup(all_16, 0, a_second), &[grid(0), grid(0), step(free, on_use, at_once, 1, 1), step(free, on_use, at_once, 1, 1), sweep(second)]);
+    let four: Vec<[u8; 3]> = (0..60u8).map(|i| step(i % 4, i.wrapping_mul(5) % 8, second, i.wrapping_mul(37), i.wrapping_mul(29) | 1)).collect();
+    life("four-writers-over-one-storage", setup(all_16, 1, s_100), &four);
+    life("four-writers-with-room", setup(all_64, few_of_both, an_hour), &four);
+}
+
+fn span_seeds(out: &mut Vec<Seed>) {
+    // spans in the form `rf_fuzz::spans_under` reads, four bytes each: how the others are
+    // read, then two bands (their places in the table) or two shifts, then two offsets
+    let place = |low_khz: u64, high_khz: u64| band_plan::BANDS.iter().position(|b| (b.low_hz, b.high_hz) == (low_khz * 1_000, high_khz * 1_000)).expect("a band of the plan") as u8;
+    let (short_range, alarms) = (place(863_000, 870_000), place(868_600, 868_700));
+    // edges, and how far from each: on it, 1 Hz below, 1 Hz above, 40 MHz below, 300 MHz above
+    let (low, high) = (0u8, 1u8);
+    let (on, below, above, far_below, far_above) = (0u8, 1u8, 2u8, 6u8, 7u8);
+    let between = |a: u8, a_edge: u8, a_off: u8, b: u8, b_edge: u8, b_off: u8| [a_edge << 2 | b_edge << 3, a, b, a_off | b_off << 3];
+    let one = |a: u8, edge: u8, off: u8| [1 | edge << 2, a, 0, off];
+    let around = |a: u8, shift: u8| [2, a, shift, 0];
+    let powers = |centre: u8, width: u8| [3, centre, width, 0];
+    let mut spans = |name: &str, list: &[[u8; 4]]| add(out, "band_lookup", name.into(), &list.concat());
+
+    spans("a-band-edge-to-edge", &[between(alarms, low, on, alarms, high, on)]);
+    spans("a-hertz-over-either-edge", &[between(alarms, low, below, alarms, high, on), between(alarms, low, on, alarms, high, above)]);
+    spans("a-hertz-inside-both-edges", &[between(alarms, low, above, alarms, high, below)]);
+    spans("the-widest-band-of-the-slices", &[between(short_range, low, on, short_range, high, on)]);
+    spans("one-frequency-on-each-edge", &[one(alarms, low, on), one(alarms, high, on), one(alarms, low, below), one(alarms, high, above)]);
+    // from a stated frequency to a band's edge: the frequency itself is in it, and a hertz off it is not
+    let calling = 0x80 | band_plan::CENTRES.iter().position(|c| c.hz == 156_525_000).expect("a frequency of the plan") as u8;
+    spans("a-stated-frequency-by-itself", &[one(calling, low, on), one(calling, low, below), one(calling, low, above)]);
+    spans("a-stated-frequency-as-the-lower-edge", &[between(calling, low, on, 0, low, on), between(calling, low, above, 0, low, on)]);
+    spans("a-stated-frequency-as-the-upper-edge", &[between(calling, low, on, 0x80, low, above), between(calling, low, below, 0x80, low, above)]);
+    spans("far-under-and-far-over", &[between(short_range, low, far_below, short_range, high, far_above)]);
+    let every: Vec<[u8; 4]> = (0..band_plan::BANDS.len() as u8).map(|at| between(at, low, on, at, high, on)).collect();
+    spans("every-band-by-itself", &every);
+    // 2 to the power of 30, 29 and 28 hertz wide around the lowest band: cut at zero when
+    // the half is more than its centre
+    spans("cut-at-zero", &[around(0, 34), around(0, 35), around(0, 36)]);
+    spans("half-of-everything-around-one-band", &[around(alarms, 0), around(alarms, 1)]);
+    spans("the-highest-centre-there-is", &[powers(0, 63), powers(0, 0), powers(0, 40)]);
+    spans("the-lowest-centres", &[powers(63, 63), powers(63, 0), powers(40, 34), powers(62, 62)]);
 }

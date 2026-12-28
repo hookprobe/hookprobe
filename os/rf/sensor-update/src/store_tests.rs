@@ -14,7 +14,8 @@ impl Lcg {
     fn state(&mut self) -> Stored {
         let active = self.next(2) as u8;
         let trial = (self.next(2) == 0).then(|| Trial { slot: 1 - active, starts_left: self.next(256) as u8, offered: self.next(1 << 32) as u32 });
-        Stored { active, floor: self.next(1 << 32) as u32, trial }
+        let unproven = trial.is_some() || self.next(2) == 0;
+        Stored { active, floor: self.next(1 << 32) as u32, trial, unproven }
     }
     fn seq(&mut self) -> u32 {
         1 + self.next((1 << 32) - 2) as u32
@@ -41,8 +42,8 @@ fn changed(whole: [u8; COPY_LEN], at: usize, to: u8) -> [u8; COPY_LEN] {
     summed(body)
 }
 
-const KEPT: Stored = Stored { active: 0, floor: 3, trial: None };
-const ON_TRIAL: Stored = Stored { active: 1, floor: 0x0A0B_0C0D, trial: Some(Trial { slot: 0, starts_left: 3, offered: 0x1122_3344 }) };
+const KEPT: Stored = Stored { active: 0, floor: 3, trial: None, unproven: false };
+const ON_TRIAL: Stored = Stored { active: 1, floor: 0x0A0B_0C0D, trial: Some(Trial { slot: 0, starts_left: 3, offered: 0x1122_3344 }), unproven: true };
 
 fn loaded(read: Read) -> Loaded {
     match read {
@@ -65,14 +66,23 @@ fn the_checksum_is_the_one_zlib_computes() {
 #[test]
 fn a_copy_is_these_bytes() {
     // laid out by hand and summed with Python's zlib.crc32, not with the code under test
-    assert_eq!(encode(1, &KEPT).unwrap().to_vec(), hex("0100000001000000030000000000000001000000cf84f80b"));
-    assert_eq!(encode(0x0102_0304, &ON_TRIAL).unwrap().to_vec(), hex("04030201010101030d0c0b0a4433221104030201f1619c45"));
-    assert_eq!(decode(&hex("0100000001000000030000000000000001000000cf84f80b")), Some((1, KEPT)));
-    assert_eq!(decode(&hex("04030201010101030d0c0b0a4433221104030201f1619c45")), Some((0x0102_0304, ON_TRIAL)));
+    assert_eq!(encode(1, &KEPT).unwrap().to_vec(), hex("01000000020000000300000000000000010000003d303022"));
+    assert_eq!(encode(0x0102_0304, &ON_TRIAL).unwrap().to_vec(), hex("04030201020101030d0c0b0a443322110403020103d5546c"));
+    assert_eq!(decode(&hex("01000000020000000300000000000000010000003d303022")), Some((1, KEPT)));
+    assert_eq!(decode(&hex("04030201020101030d0c0b0a443322110403020103d5546c")), Some((0x0102_0304, ON_TRIAL)));
     // a trial in slot 1 is the third value of byte 6
-    let other = Stored { active: 0, floor: 9, trial: Some(Trial { slot: 1, starts_left: 0, offered: 9 }) };
-    assert_eq!(encode(7, &other).unwrap()[..8], [7, 0, 0, 0, 1, 0, 2, 0]);
+    let other = Stored { active: 0, floor: 9, trial: Some(Trial { slot: 1, starts_left: 0, offered: 9 }), unproven: true };
+    assert_eq!(encode(7, &other).unwrap()[..8], [7, 0, 0, 0, 2, 0, 2, 0]);
     assert_eq!(decode(&encode(7, &other).unwrap()), Some((7, other)));
+    // no trial, and the slot that is not kept holds nothing proven: the fourth
+    let marked = Stored { unproven: true, ..KEPT };
+    assert_eq!(encode(9, &marked).unwrap().to_vec(), hex("0900000002000300030000000000000009000000bbeb3e06"));
+    assert_eq!(decode(&hex("0900000002000300030000000000000009000000bbeb3e06")), Some((9, marked)));
+    // a trial is never of a proven image, and byte 6 has no fifth value
+    assert_eq!(encode(7, &Stored { unproven: false, ..other }), None);
+    let mut fifth = encode(9, &marked).unwrap();
+    fifth[6] = 4;
+    assert_eq!(decode(&fifth), None);
 }
 
 #[test]
@@ -102,7 +112,8 @@ fn every_state_comes_back_and_no_single_change_to_a_copy_is_whole() {
 fn what_this_code_would_not_write_is_not_whole_even_with_a_checksum_that_fits() {
     let whole = encode(5, &ON_TRIAL).unwrap();
     assert_eq!(changed(whole, 4, LAYOUT), whole, "the helper gives the copy back when nothing changes");
-    assert_eq!(decode(&changed(whole, 4, 2)), None, "another layout");
+    assert_eq!(decode(&changed(whole, 4, 1)), None, "the layout before this one");
+    assert_eq!(decode(&changed(whole, 4, 3)), None, "another layout");
     assert_eq!(decode(&changed(whole, 4, 0)), None, "no layout");
     assert_eq!(decode(&changed(whole, 5, 2)), None, "a third slot kept");
     assert_eq!(decode(&changed(whole, 5, 0)), None, "the trial in the kept slot");

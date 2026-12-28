@@ -20,9 +20,9 @@
 //! | Bytes | |
 //! |---|---|
 //! | 0–3 | the write's number: 1 to 2³² − 2 |
-//! | 4 | the layout: 1 |
+//! | 4 | the layout: 2 |
 //! | 5 | the kept slot |
-//! | 6 | 0 no trial, 1 a trial in slot 0, 2 a trial in slot 1 |
+//! | 6 | 0 no trial, 1 a trial in slot 0, 2 a trial in slot 1, 3 no trial and the slot that is not kept holds nothing proven |
 //! | 7 | the trial's starts left |
 //! | 8–11 | the floor |
 //! | 12–15 | the version counter the trial was offered with |
@@ -38,10 +38,13 @@
 //!
 //! **If** a write changes no byte outside the copy it is aimed at, and the bytes of a
 //! copy are written from the first to the last, over a whole copy or over bytes all
-//! erased to one value, **then** after a write cut at any byte [`load`] gives the state
-//! before the write or the state being written, and nothing else. In those cases a cut
-//! copy is whole only if it is byte for byte the old copy or the new one: the number
-//! stands at both ends, and the two must agree.
+//! erased to zeros or all to ones, **then** after a write cut at any byte [`load`]
+//! gives the state before the write or the state being written, and nothing else. In
+//! those cases a cut copy is whole only if it is byte for byte the old copy or the new
+//! one: the number stands at both ends, and the two must agree. (Zeros and ones are the
+//! two numbers no write has. Over bytes erased to another value the write whose number
+//! is that byte four times would find its number standing at the end before it got
+//! there, and only the checksum would be left.)
 //!
 //! For anything else in a cut copy (a cut over an earlier cut, an erase that stopped
 //! half way, bytes that decayed) only the checksum stands in the way: random bytes pass
@@ -70,7 +73,8 @@ pub const COPY_LEN: usize = 24;
 
 /// The bytes the checksum covers.
 const BODY: usize = 20;
-const LAYOUT: u8 = 1;
+/// Layout 1 had no mark for an unproven slot. No store was ever written with it.
+const LAYOUT: u8 = 2;
 
 /// CRC-32 as zlib computes it: reflected, polynomial `EDB88320`, started and finished
 /// with all ones. Bit by bit, with no table: it runs over 20 bytes.
@@ -95,6 +99,7 @@ pub fn encode(seq: u32, stored: &Stored) -> Option<[u8; COPY_LEN]> {
     out[0..4].copy_from_slice(&seq.to_le_bytes());
     out[4] = LAYOUT;
     out[5] = stored.active;
+    out[6] = if stored.unproven { 3 } else { 0 };
     if let Some(trial) = stored.trial {
         out[6] = 1 + trial.slot;
         out[7] = trial.starts_left;
@@ -111,8 +116,8 @@ pub fn encode(seq: u32, stored: &Stored) -> Option<[u8; COPY_LEN]> {
 pub fn decode(bytes: &[u8]) -> Option<(u32, Stored)> {
     let bytes: &[u8; COPY_LEN] = bytes.try_into().ok()?;
     let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-    let trial = (bytes[6] != 0).then(|| Trial { slot: bytes[6] - 1, starts_left: bytes[7], offered: word(12) });
-    let (seq, stored) = (word(0), Stored { active: bytes[5], floor: word(8), trial });
+    let trial = matches!(bytes[6], 1 | 2).then(|| Trial { slot: bytes[6] - 1, starts_left: bytes[7], offered: word(12) });
+    let (seq, stored) = (word(0), Stored { active: bytes[5], floor: word(8), trial, unproven: bytes[6] != 0 });
     // Whole only as the one form this state has. This one comparison is every check:
     // the layout, a slot that exists, zeros where there is no trial, the number at
     // both ends, the checksum.

@@ -23,13 +23,16 @@ At every start (`at_start`), from what is stored and what the verifier found in 
 1. A slot on trial is started if the verifier accepted it, its version counter is not
    below the floor, and it has a start left. Each such start uses one up.
 2. Otherwise the trial is over, and the kept slot is started on the same two conditions.
-3. Otherwise the other slot is, unless it holds the image whose trial just ended.
+3. Otherwise the other slot is, on the same two conditions, unless what it holds was
+   offered and has never been kept.
 4. Otherwise the recovery image is.
 
 While running: an offer below the floor is refused, and any offer while a trial runs
-(`offer`); a new image is only ever written to the slot that is not kept (`stage`); the
-floor rises to an image's version counter when that image is kept (`confirm`), not before;
-a failed self-test ends a trial at once (`abandon`).
+(`offer`); a new image is only ever written to the slot that is not kept, and before its
+first byte is written that slot is marked as holding nothing proven (`receive`, then
+`stage`); the mark goes, and the floor rises to an image's version counter, when that
+image is kept (`confirm`), not before; a failed self-test ends a trial at once
+(`abandon`).
 
 Two consequences, each a test:
 
@@ -38,23 +41,29 @@ Two consequences, each a test:
   slot holds the version before it, the unit starts the recovery image, not the older one.
   That is the price of refusing a rollback, and it is the reason a recovery image is needed.
 
+A third came later, with three tests:
+
+- **An image is started off trial only if it left the factory in its slot or was kept.**
+  One whose trial ran out or was given up, or that was written and never staged, is
+  started on a trial or not at all. See [below](#an-image-that-was-never-kept-is-not-started-off-trial).
+
 ## What the tests show
 
-Eleven scenes, and one run of 400,000 starts with random offers, damaged slots, signed
+Fifteen scenes, and one run of 400,000 starts with random offers, damaged slots, signed
 older images in place of the one offered, and trials confirmed, failed or left alone. In
 that run:
 
 | | |
 |---|---|
-| Images kept | 40,267 |
+| Images kept | 40,278 |
 | Trials that ran out of starts | 3,924 |
-| Older offers refused | 40,006 |
-| Starts of the recovery image | 25,417 |
+| Older offers refused | 40,009 |
+| Starts of the recovery image | 50,373 |
 
 and at every start: nothing was started that the stand-in verifier had not accepted;
 nothing below the highest version ever kept; no trial more than its three starts
-unconfirmed; the floor never went down; and the recovery image only when the kept slot
-could not run.
+unconfirmed; the floor never went down; nothing started off trial that was offered and
+never kept; and the recovery image only when the kept slot could not run.
 
 ## Keeping the state through a power loss (`store`)
 
@@ -73,7 +82,7 @@ input or output: it gives the bytes of a copy (`encode`), says what two copies h
 - `next` refuses a state with a lower floor than the one the store holds.
 
 **Promised**, if a write changes no byte outside its copy and a copy is written from its
-first byte to its last, over a whole copy or over erased bytes: after a write cut at any
+first byte to its last, over a whole copy or over bytes erased to all zeros or all ones: after a write cut at any
 byte, `load` gives the state before the write or the state being written, and nothing
 else. Tested at every cut point of 3,000 made-up writes in three kinds of store.
 
@@ -94,17 +103,60 @@ five, at a random byte, over old bytes, erased bytes or made-up ones:
 | | |
 |---|---|
 | Power-ons | 200,000 |
-| Writes | 299,941 |
-| Writes cut | 59,866 |
-| Cut writes that left the new state whole | 16 |
-| Power losses before anything was started | 40,110 |
-| Images kept | 10,586 |
-| Starts of the recovery image | 12,640 |
+| Writes | 308,739 |
+| Writes cut | 61,713 |
+| Cut writes that left the new state whole | 18 |
+| Power losses before anything was started | 40,079 |
+| Images kept | 9,846 |
+| Starts of the recovery image | 40,752 |
 
 and at every power-on: the store held a state; that state was the one before the last
 write or the one being written; the floor read was never lower than one read before;
 nothing was started that the stand-in verifier had not accepted or that was under the
 floor; no trial ran more than its three starts.
+
+[`rf-fuzz`](../rf-fuzz/)'s `update_store` check runs the rules and the store together
+through any life of one unit that bytes can spell, and holds them to what is said above
+and below.
+
+## An image that was never kept is not started off trial
+
+Until 2026-12-28 rule 3 asked of the other slot's image only what is asked of any image:
+the verifier accepted it and it is not below the floor. It passed an image over only on
+the start where its trial ended. So when the kept image could not run, the other slot's
+image was started, not on trial, and became the kept one, when it was
+
+- an image whose trial ended on an earlier start: it ran out of starts or gave itself up;
+- an image written to its slot and never staged, because power went between the two or
+  it was given no starts.
+
+Neither completed a handshake or passed a self-test, which requirement 5 asks of an
+image before it is kept. `rf-fuzz`'s `update_store` check found this; nothing in the
+tests here had.
+
+Now the stored state carries a mark, `unproven`: what the slot that is not kept holds
+was offered and has never been kept. `receive` sets it and its result is to be stored
+**before the first byte of a new image is written**; `stage` keeps it; the end of a
+trial and `abandon` leave it; only `confirm` clears it, when the other slot comes to
+hold the image that was kept before. Rule 3 starts nothing from a marked slot. In the
+store the mark is a fourth value of the byte that names the trial's slot, and the layout
+number went from 1 to 2 (no unit ever wrote layout 1).
+
+What it costs:
+
+- **One more write in an update**, before the image is written (none if the slot is
+  already marked).
+- **More starts of the recovery image.** A unit whose kept image is damaged while the
+  other slot holds an image it never kept now goes to recovery, where before it started
+  that image. In the two runs above that is 50,373 starts of the recovery image where
+  there were 25,417, and 40,752 where there were 12,640; both runs damage slots far more
+  often than a unit would see.
+- **A caller that writes an image without storing what `receive` gave** is back to the
+  old behaviour for an image never staged. `stage` sets the mark too, so a staged image
+  is covered either way. Nothing here can see the order a caller writes in.
+
+A second copy of the factory's image in the other slot still starts when the first is
+damaged: nothing was offered into that slot, so it carries no mark.
 
 ## Limits
 

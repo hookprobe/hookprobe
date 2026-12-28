@@ -53,6 +53,15 @@ A bound holds if three things do. This crate can check none of them.
    the caller says.
 3. **The monotonic time handed in is the oscillator's**, read when the event happened.
 
+For an event the sensor timed only to within some amount on its own clock, the drift is
+taken over that amount too: an event timed early by all of it happened that much further
+from where the clock was set. Until 2026-12-28 it was not, and the interval of such a
+stamp could end before the event: by 1 µs for an event timed 10 ms early on an oscillator
+of 100 parts in a million, by a tenth of the timing error on the worst oscillator a
+configuration may state. [`rf-fuzz`](../rf-fuzz/)'s `clock_life` check found it; the
+simulations below always timed events exactly. A test with the worked figures is here
+now.
+
 Known ways to be wrong inside those limits:
 
 - Two false readings in a row that agree with each other: the first is flagged, the
@@ -73,7 +82,7 @@ Known ways to be wrong inside those limits:
 
 ## Tests
 
-22, on the host. Sixteen fix the arithmetic and each rule above. Six run the clock against
+23, on the host. Seventeen fix the arithmetic and each rule above. Six run the clock against
 a simulated true time:
 
 - An oscillator that drifts within the stated figure, set at random times by sources that
@@ -88,6 +97,9 @@ a simulated true time:
 - Two sensors with different oscillators: no pair of events is ever put in the wrong
   order, and one moment seen by both is never put in an order.
 - Durations: the true overlap of two spans is always between the floor and the ceiling.
+
+In all six an event is timed exactly. `rf-fuzz`'s `clock_life` check keeps a world of its
+own and asks for each moment timed exactly, early and late.
 
 Everything is simulated. No oscillator, RTC or time source of a real board is behind any
 figure here.

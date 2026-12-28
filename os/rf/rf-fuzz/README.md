@@ -1,11 +1,17 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and one
-for code a step further in: the sorter of a list of bursts and the two detectors of
-hoppers behind it. Each check takes any byte string, runs the code on it, and panics when
-something that must hold for every input does not. See the workspace
-[README](../README.md).
+Checks for the code in this workspace that reads bytes an unknown sender chose, and twelve
+for code a step further in: the reader of a recording of samples with the transform
+behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
+the whole path from spectra to events, the stage that forms hypotheses from times of
+several clocks, the arithmetic that says in what area an emitter lies, the rules for
+which image a sensor unit starts with the store their state is kept in, the check on
+two position reports of one sender, the clock that evidence is timed by, the tally of time
+on air in a slice within an hour, the meter that counts that time from spectra, the
+model of the evidence graph's tables, and the lookups of the band plan. Each check takes
+any byte string, runs the code on it, and panics when something that must hold for every
+input does not. See the workspace [README](../README.md).
 
 Backlog item R0-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) asks, at its
@@ -29,6 +35,17 @@ same way. This crate and
 | `ais_line` | `ais-decoder`: lines of text from a receiver of ships' position broadcasts, the two position reports in them, and the check on two places in a row | A line is read or refused and nothing else; a line read has the checksum it states, and one character changed is refused for it; a report comes only from one line of the stated length with every field inside its width; any other message is named and not read; a place is given exactly when it is on the globe; the distance between two places is the same both ways |
 | `adsb_frame` | `adsb-decoder`: frames of 14 bytes as aircraft broadcast them, the position and velocity reports in them, the place from two reports or from one beside a place, and the check on two places in a row | A frame is read or refused and nothing else, and only at 14 bytes, in format 17 or 18, with a parity that holds; each frame is also read with the right parity put in, and then one bit changed is refused; every field of a report is inside its range, and "no information" and a full field are never a measurement; any other message is named and not read; a pair gives a place on the globe or none, and the later report beside that place gives it again |
 | `burst_list` | `burst-sorter`, `hop-detector` and `elrs-detector`: a list of bursts, each a time and a frequency, as a band may hold them (a set-up byte says what a frequency byte means, where the times start and how coarse they are; at most 272 bursts, of which the sorter examines 256) | Under both of the sorter's set-ups (trains on one frequency first, and timing alone): at most eight groups; every burst examined is in one group or in none, and the counts add up; a group's band is its members' lowest and highest frequency, it has at least the fewest bursts a group may have, and its fill is a percentage; a group copied out is its members in time order, whole or cut to the room given; the same list sorts the same way twice, and the same way when every burst is half a second later and 3 MHz higher; a group no wider than the frequency tolerance is never called a hopper; a firing's counts stay inside its group, its frequencies inside the group's band and its confidence under the rule's most; the count of groups a rule fired on is the count of firings |
+| `spectra` | `spectrum-ingest` with `burst-extract`, `burst-sorter`, the two detectors of hoppers and `steady-detector` inside it: frames of 64 levels, as a band may hold them at whatever times a front end states (a set-up byte chooses the band, whether the floor has a calibrated range, the end of the time counter, and a floor that moves; steps then set one of four emitters or let frames go by; the next frame's time may be the same again, 300 ms on, or 2.5 ms back; at most 3 000 frames) | Every frame of the right length is taken whatever its time, and nothing stops; the reports' frames add up to the frames fed, windows are numbered from 0, and a report's counts are the events sent since the report before, all naming its window; a firing on a group of bursts is a Detection, never an identity and never an alert alone, under its rule's most, of a group inside the band; a span lies inside the band, and a rule for what stays on air fires only on the span reported just before it, inside its thresholds; mean level and floor lie between the lowest and highest level fed; reception events come only with a calibrated range, in turn, after the report of the window that establishes them, with a floor on the side of the range they say; the same frames give the same events twice, one second later the same events one second later, and 40 dB higher the same events with every absolute level 40 dB higher |
+| `correlate` | `rf-correlate`: firings of the two rules for hoppers, frames of location broadcasts and spans from four receivers, in any order, at any times, each with whatever bound its caller states (a set-up byte, then three bytes a step, at most 300 steps; a time may be the same again, go back, or stand at the end of the counter, and a bound may be as wide as the counter) | Nothing stops it; every hypothesis is `Inferred`, may open no alert, establishes no identity, stays under its kind's most and rests on exactly what its kind names, on firings in enough windows; only the ExpressLRS rule is a control link; what is paired was, by the times and bounds the hypothesis itself states, surely on air together for the time set; one emitter is said to have stayed on air once, and two receivers to have heard one transmitter once for the pair; what is followed is only added to; the same steps give the same hypotheses twice, with two receivers under each other's numbers, and a thousand seconds later |
+| `iq_samples` | `capture-replay` and `iq-spectrum`: the bytes of a recording of complex samples in each of four formats (a set-up byte chooses the format, the sample rate, whether frames overlap, whether there is a window, and a start at the end of the time counter), through the transform into the pipeline | Nothing stops it. The report's books are right: whole samples and bytes left over add up to the bytes given, frames are what that many samples make and none is refused, only floating point has values that are no number, no more samples are at full scale than there are, each branch's mean is inside the format's range and the level no higher than both branches at full scale give. Cut into pieces any way, the events and the report are the same. With I and Q exchanged, the books are the same the other way round. Through `iq-spectrum` alone as 16-bit samples: a frame's time is the stated start plus its first sample's time into the recording and never before the frame before it, every level is between nothing and both branches at full scale in one bin, and zeros are flat |
+| `emitter_area` | `emitter-position`: up to eight stations, a searched area and up to eight bursts. The arrivals are worked out by the check from a place it knows, with whole numbers: the distance rounded down and up, the time light or the slowest signal allowed takes for it, and the receiver's clock bound either side (or, on a flag, times from no place at all) | Nothing stops it. `pair`: the books add up; a group has at least two arrivals, one a station, each in no other group, and every two of them can be one burst by the rule as stated; a burst whose centres are stated no further apart than allowed is never split, into groups or into single arrivals. `locate`: fewer than three receivers give no area and say so, and only they; an area given lies in the searched area and clear of its edge, is no wider than the limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for; "too wide" is wider than the limit; if the emitter is in the searched area and height range the answer is never "inconsistent" and an area given holds it; with room for 64 cells in place of 16 the area is inside the first, or no place fits. The stations in the other order, and everything moved to another origin and a later time, give the same groups and areas |
+| `update_store` | `sensor-update`: the life of one sensor unit. Images are offered, written, staged, kept, given up and damaged; the unit starts again and again; writes to its store of two copies are cut short at any byte; or the store is taken as the 48 bytes found | Nothing stops it. Nothing starts that the verifier refused, nothing below the floor, nothing older than an image that was kept; the floor the store shows never falls. An image on trial starts no more often than it was given starts; it is kept only after its handshake and its self-test, and the floor then rises to its counter; an offer is never taken into the kept slot, during a trial or below the floor; a trial that ends without a start says why. An image is started off trial only if it left the factory in its slot or was kept. The recovery image starts only when the kept image cannot run and the other cannot or was offered and never kept; what the store says of the other slot is what the unit knows of it. The store: a copy is whole only as the one form of its state; a whole write is what the store then holds, in the copy that did not hold the newest state, under the next number; after a write cut at any byte it holds the state before the write or the state being written; it takes no state it could not read back and none with a lower floor; this code's own writes never leave a contradiction or nothing to read. The same steps give the same life twice |
+| `track_pair` | `track-check`: two position reports of one sender, some off the globe, the longest time between them and the caller's limits, in both units a place is carried in | Nothing stops it. There is a distance for two places on the globe and for no others, the same either way round and in either unit; a place is no distance from itself. The distance is never above a way between the two on the low sphere (along a meridian and then the parallel nearer a pole, or over either pole) and never above half the way round. On one meridian and on the equator it is the chord of the angle between them, within rounding of a lower bound of it and not above an upper one; on one meridian a place a step further away is no nearer. The verdict: none without two places on the globe and a time that can have passed; the speed is the distance less both errors over the time, rounded down; an implausible track when that is over the limit and only then; more time or more room for error never makes it faster |
+| `clock_life` | `evidence-time`: one life of a sensor's clock in a world the check keeps and the clock is never told. Time passes on an oscillator that runs true, or as slow or as fast as the stated drift allows; readings come that are true to within what they state, that are not, that are not authenticated, that state no bound or name no source | Nothing stops it. While the drift is within what was stated and the last reading taken with a bound was true, the common time of every moment is inside its stamp's interval, timed exactly or early or late by what the caller says it may be, before the clock was set or after. A true reading and a clock whose bound holds are never found apart; a reading found apart is taken with a bound that holds what the clock said too. The bound only widens away from where the clock was set; nothing without a bound moves a clock that has one; a refused reading changes nothing. Order between two moments is said only where the bounds say it and is then the true order; two things that lasted overlapped for no less than is called certain and no more than is called possible. The time between two counts of one oscillator is their difference to within the drift over it. OP-04 is reported exactly when the clock is not synchronised or its bound is over the limit. The same steps give the same life twice |
+| `airtime` | `slice-airtime`: one life of a receiver's slices in a world the check keeps and the tally is never told. Something is truly on air a thousandth of the time, a tenth, half or always; windows of 2 ms to a minute are measured and reported with their true share or less, some twice, some late, some overlapping, some from another boot; time passes unreported; the unit starts again | Nothing stops it. A slice's sum is never more than was truly on air from where the sum begins to the end of the last window counted, and that stretch is never longer than the hour; the same of every report that a sum is above. The sum is what a second count gives, kept window by window and not in parts of the hour. What is said of a slice changes only when it should: above when the sum passes the factor times one device's limit, no longer when it is back at or under the limit or the unit started again, each once. A reading of a span in no slice, of a window of no length or longer than a part, with a share above the whole, from an older boot, of a window that began before the last one ended or older than the hour counts for nothing; the counts are of what happened. The same steps give the same life twice |
+| `airtime_meter` | `slice-airtime`'s meter: up to forty windows of 1 to 40 spectra the check makes, in four sets of bins (on the slices' edges, half a bin off, one bin in the widest slice and none in the others, edges on half hertz), with something on air in the lowest or the highest bin that lies wholly in a slice or in the bin below it, at the limit, a tenth of a decibel under it or far over; floors that move, frames the meter was not given, spectra of another length; the unit starts again; every reading goes to a tally | Nothing stops it. The share is never more than was truly on air in the slice, and is exactly the frames in which a bin wholly in the slice was at or above the limit, of the frames given, cut to a whole thousandth. The limit is the floor of the window before. There is no share before a first floor, when the floor moved, or when the frames were not the ones the detector counted. There is one reading for each slice that holds a whole bin, of the slice edge to edge, and the part the meter says it watches is those bins. The tally takes every reading as one of its slice, and its sum is the shares' and never more than was truly on air. The same bytes give the same life twice |
+| `graph_ledger` | `rf-graph-cost`: up to 160 records of every kind by four writers, turned into graph writes and stored in tables of 16 or 64 places under four quotas and four windows, with sweeps, edges of two kinds between nodes that stand for what others hold, and time that stands still, passes, or reaches the window to the second | Nothing stops it. No writer holds more than its quota, and what a writer is said to hold is what a second account gives. A node lives only while an edge points at it and stays charged to the writer that brought it, with its first-seen time, until its last edge is gone. A refused write stores nothing and takes nothing; a stored one takes at most one edge, the writer's own at its quota and otherwise one of at least sixteen, and where every edge is in reach the least recently seen. A repeated edge changes its count and time and nothing else. A sweep takes every edge not seen for the window and no other. Every refusal has the reason stated for it. A record causes as many writes as stated, of the kinds stated. The same bytes give the same life twice |
+| `band_lookup` | `band-plan`: up to 64 spans, from an edge of one band or a stated frequency to another, on it, a hertz off it or far off, one frequency, and centres and widths up to the highest 64 bits hold | Nothing stops it. `containing` gives every band that holds the whole span and no other, once each, the narrowest first, and ends. `meeting` gives every band the span reaches into, in the table's order, and `covering` every stated frequency in it, lowest first, also when the span's lower edge would lie below zero. A band that holds a span is one it meets. `slice-airtime`'s slices hold what their bands hold. A frequency printed in megahertz reads back as itself. The same bytes give the same answers twice |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -40,7 +57,16 @@ free of personal data after `minimised()`.
   seed through every check, 500 000 mutations of the seeds per check, the same number of
   mutations that pile up on one another, and random bytes. The generator has a fixed seed,
   so a failure repeats. This is not coverage-guided. `burst_list` costs far more a run
-  than a parser's check and gets a fiftieth of those numbers.
+  than a parser's check and gets a fiftieth of those numbers; `spectra`, which runs some
+  thousand frames four times over, a two-hundredth; `correlate` a twentieth; `iq_samples`,
+  which replays a recording six times, a fiftieth, and so does `emitter_area`, which
+  locates every burst and every group twice, three times over, `clock_life`, which
+  stamps every kept moment twelve ways and compares every pair at each step,
+  `airtime`, which counts three slices a second way after every step, and
+  `airtime_meter`, which makes up to 1 600 spectra; a hundredth for `graph_ledger`, which
+  compares every edge held with every one before after each write; a twentieth for
+  `band_lookup`;
+  `update_store`, which reads its store several times a step, a twentieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -51,7 +77,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-150 inputs, written by `examples/seeds.rs` and never stored in the repository:
+418 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -83,15 +109,114 @@ and the link's first; two links; a hopper that stays on one channel for a while;
 in step with a hopper and one exactly between its packets; traffic with no timing; the
 link at the end of the time counter; more bursts than the sorter examines; hoppers in two
 bands; a slow hopper in coarse time). A test pins what the sorter and the rules make of
-each, under both set-ups.
+each, under both set-ups. And eighteen runs of spectra (nothing on air; a made-up link on
+the 2.4 GHz plan and one on the 868 MHz plan; a carrier; an emitter that switches on and
+off; a hopper beside a carrier; a floor that leaves its calibrated range and one that
+stays in it; the link with a frame time given twice, with a gap of 300 ms, with a clock
+that steps back between packets and inside them, at the end of the time counter, and with
+gaps there; more bursts than a window holds; four carriers, one against the band's edge;
+an emitter under every threshold; and one input a fuzzer made of the others). A test pins
+what the pipeline makes of each. And twenty-four runs of the correlator (one link; a link
+with a broadcast, with none, with a second broadcast after the first has stopped, and
+with frames that are no broadcast; a hopper of unknown protocol beside a broadcast; one
+link at two receivers and at three, with times good to 2 ms and to 5 s, with two firings
+in a window, with another packet interval, stopping and returning at both and at one; a
+link beside a steady and a periodic emitter, the node's own and another receiver's, seen
+to come on air and not; two links and one broadcast; a clock set back; a far-off time
+too uncertain to say that anything stopped; more settings than the table holds; and
+bounds as wide as the time counter at its end). A test pins what the correlator makes of
+each, to the last field of every hypothesis. And nineteen recordings of samples (none;
+less than a frame; noise; one tone in each of the four formats; the tone in bursts, with
+frames that overlap, with no window, at the slowest rate, and said to begin at the end of
+the time counter; nothing but zeros; both branches at the end of their range throughout;
+floating point that is no number, infinite, far out of range and too small to count; a
+file that ends inside a sample; and a receiver with one branch at half the gain of the
+other and an offset). A test pins each one's report and events. And thirty-seven scenes
+for the position arithmetic (three, four and eight stations round one emitter; two
+stations, and four of which two heard it; clocks that are exact, good to a microsecond
+and to 100 µs, and exact at every other station only; an area wider than the limit, and
+one long one way that is within the limit and over it; an emitter outside the searched
+area, at its north edge and above the height range; stations above the height range,
+and two at unlike heights with the emitter on the line through both; a signal as slow
+as allowed, and slowness allowed and not used; antennas off their stated places by all
+they may be, and not, and off along the line to the emitter; two bursts apart in time,
+at once on one channel and at once on two; receivers that state one burst's centre
+apart, where that is allowed and where it is not, and no difference allowed where none
+is stated; times that come from no place, cut and not cut; an area not cut at all and
+one cut as deep as may be; an area that is not square, with small cells and with cells
+of 100 m; a bench in millimetres and a region in hundreds of metres; and eight bursts
+each heard by some of eight stations). A test pins what became of the arrivals and what
+each burst's own arrivals gave. And forty-nine lives of a sensor unit for the update
+rules and their store (as it left the factory; an update kept, never confirmed, failing
+its self-test, with a handshake and no self-test; an offer during a trial, an older
+image after one was kept, two updates one after the other; an image the verifier
+refuses and one older than it says; the kept image damaged, the trial image damaged,
+the kept image damaged during a trial, after a trial was given up and beside an image
+never staged; every kind of
+write cut short at every field of a copy; a store three writes from spent; and stores
+as found: zeros, erased, one whole copy, a trial, numbers that are not neighbours, a
+newer copy with the lower floor, a floor above every image, a bit changed, eight copies
+with a right checksum that are not the one form of any state, three copies written out
+byte by byte from the layout and not by the crate, a second copy of the factory's image
+with the first damaged, and a store written for the first time). A test pins each life's starts, images, writes and floor. Twenty-two lives of a
+clock for `clock_life` (never set; set once and left for a year; a reading early and one
+late by all it states; events dated back from when the clock was set; set again and
+narrower; a reading no better, refused; an estimate with no bound and then one with; a
+true clock and an untrue reading found apart, and the other way round; an untrue reading
+taken unnoticed, and found by the next true one; too large a step, and no step allowed;
+the most and the least drift a configuration may state; five microseconds after the
+epoch and up to the last time there is; a reading that states almost no bound and one
+that states none; the limit passed, and a bound of exactly the limit). A test pins what became of each life's readings and
+the clock's state and bound at its end. And eighteen lives of a receiver's slices for
+`airtime` (a thousandth of the time on air for 70 minutes, never above; always on air,
+above after one window; above until the hour has passed, and until the unit starts
+again; two spans of one window counted once; a window that began inside the last; a
+reading from the boot before; readings that count for nothing; windows reported late,
+within the hour and beyond it; nine times the limit of the widest slice; half on air in
+long stretches with shares cut to whole per cents; the time of another boot; three
+slices at once; windows twenty minutes apart; windows that are not whole milliseconds;
+a sum that comes back to exactly the limit; a sum between the limit and twice the limit
+when twice is what is reported). A test pins the windows counted, the
+readings dropped, the changes said and each slice's sum. And twenty-one lives of a meter
+for `airtime_meter` (no share before a floor; on air in the lowest and in the highest bin
+of each slice; at the limit and a tenth of a decibel under it; the bin below a slice,
+which reaches over its edge or ends on it; a floor that moved, dropped, rose, and one as
+high as a level goes; frames that are not the ones counted; spectra of another length in
+between; a threshold nothing reaches, one only the loudest reaches, and the floor itself;
+one bin in the widest slice and none in the others; edges on half hertz; one frame in
+three and one in forty; windows of one frame; a minute between windows and a unit that
+starts again). A test pins the windows that gave a share, those that gave none and why,
+the frames counted, the frames truly on air, and what a tally holds at the end. And
+twenty-two lives of the graph model's ledger for `graph_ledger` (a node for every window,
+or one standing edge; every kind of record; a record again a second before the window
+ends and when it has passed; a sweep a second early and in time; a writer at its node
+quota; at its edge quota, with an edge of its own in reach and with none; two full sets
+that lose the oldest edge, inside the window and past it; an edge that goes and is the
+last at a node the write needs; no place for two nodes, or for one; a full node table;
+an edge from a node to itself; two kinds of edge between the same nodes; a node that
+outlives the edge that brought it; a window of a second; four writers at once, crowded
+and with room). A test pins the writes stored, seen and refused, the edges that went and
+why, and what is held at the end. And fourteen lists of spans for `band_lookup` (a band
+edge to edge, a hertz over either edge and a hertz inside both; one frequency on each
+edge; a stated frequency by itself, and as either edge of a span; far under and far over;
+every band by itself; spans cut at zero; half of everything there is; the highest and
+the lowest centres). A test pins how many bands and frequencies each came to. And twenty-four pairs
+of position reports for the track check (the same place; six degrees along the equator
+and three along a meridian; pole to pole, half way round the equator and the other side
+of the earth; across the date line, on the equator and off it, and across the prime
+meridian; round a pole; from the equator to 60° north half way round; a place off the
+globe to the north and one to the east; no time, the longest time and one millisecond;
+a ship under way, one that jumps and one that takes a day over the same jump; an
+airliner and one that jumps; and an error larger than the distance). A test pins each
+pair's distance and verdict.
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip, aircraft, receiver or vessel.
 
 ## What it found
 
-Two defects, both on the first run of the fixed-seed tests, both fixed in the same change
-with a test in the crate concerned:
+Four defects, each fixed in the same change as the check that found it, with a test in
+the crate concerned. Two on the first run of the fixed-seed tests:
 
 - `dji-droneid-decoder` took 90 and 180 degrees in the frame's unit rounded **up** as its
   limits, so one value past each came out as a position at 90.0000042 or 180.0000027
@@ -101,6 +226,23 @@ with a test in the crate concerned:
   the last if it was a later one. So a track's identifier could change between a
   transmitter's first and second frame with nothing new sent. Found by mutation. Both
   paths now take the first.
+
+Two when `spectra` was added (2026-12-28):
+
+- `spectrum-ingest` and `burst-extract` did plain arithmetic on frame times: a window's
+  end as "the last frame's time and one frame", a burst's length as "its last frame's
+  time less its first". A frame stamped at the end of the time counter, or stamped
+  earlier than the first frame of a burst it belongs to, overflowed, which stops a build
+  that checks arithmetic and gives a wrong length in one that does not. Found by the
+  seeds built for those two cases, in a debug build. The arithmetic now stops at the
+  ends of the range, and both crates say how a frame's time is taken.
+- `steady-detector`, `spectrum-ingest` and `burst-extract` rounded a mean of levels
+  toward zero. Levels are on "any fixed reference", and a mean rounded toward zero comes
+  out a tenth of a decibel higher below the reference's zero than above it: a span's
+  level over the floor differed by 0.2 dB between one reference and another 40 dB
+  from it. Found by mutation, by the property that 40 dB more on every level changes no
+  event. Means are now rounded down on either side. No result on levels above zero
+  changes, which is every level `iq-spectrum` gives.
 
 ## What was run, and what that shows
 
@@ -231,6 +373,397 @@ burst_list:  Done 101441 runs in 301 second(s)   cov 287 -> 362   0 crashes
 A run sorts a list six times and puts every group before the rules, so it is hundreds of
 times slower than a parser's. It has not run in CI.
 
+`spectra` was added later on 2026-12-28 with seventeen seeds and run the same way. The
+first run stopped within seconds, on a property of the check that was wrong and not on
+the code: it held a reception event to the times of its window where a frame's time had
+gone back. The property now applies while no time goes back, the input became an
+eighteenth seed, and the run was made again, 300 s, without the sanitizer, under a memory
+limit of 2048 MB:
+
+```
+spectra:  Done 77483 runs in 301 second(s)   cov 723 -> 756   0 crashes
+```
+
+A run feeds up to 3 000 frames of 64 levels four times. It has not run in CI.
+
+`correlate` was added later the same day with twenty-four seeds. It found no defect in
+`rf-correlate`. One property of the check was wrong and was caught by this crate's own
+tests before any fuzzer ran: that a transmitter's frames, while followed, keep their
+first sighting, which fails when the frames stop and begin again under the same handle
+within one step. It now applies to the firings of a rule only. Run by hand, 300 s,
+without the sanitizer, under a memory limit of 2048 MB, from the corpus an earlier run
+of 3,876,441 inputs had left:
+
+```
+correlate:  Done 2547393 runs in 301 second(s)   cov 556 -> 556   0 crashes
+```
+
+It has not run in CI.
+
+### What the `correlate` check stops
+
+32 faults were put into `rf-correlate`, one at a time: arithmetic on times and bounds
+that no longer stops at the ends of the range, a bound left out, a condition for a
+hypothesis dropped, a pair proposed twice or with itself, a receiver's number or the
+clock's origin made to matter. This crate's tests were run on each, after they were seen
+to pass with no fault put in:
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 32 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 24 |
+| of those, only the test that pins the twenty-four seeds | 8 |
+
+The first run caught 29. The three it missed each named a scene the seeds lacked (a
+clock set back by more than a window, a far-off time too uncertain to say that anything
+stopped, one of two receivers stopping and returning), and a property the check lacked
+(what is followed is only added to); those were added. The eight that only the pinned
+seeds stop change which hypothesis is formed or with what confidence, not whether it is
+well formed: as with `burst_list`, the properties do not say which answer is right.
+
+`iq_samples` was added after that, with nineteen seeds. Its fixed-seed run found a
+defect in `iq-spectrum` before any fuzzer ran: the time of a frame was the stated start
+plus the time into the stream, added without a bound, so a stream said to begin within
+its own length of the end of the 64-bit counter stopped a build with overflow checks and
+gave wrapped times, early in 1970, in one without. Nothing the workspace builds states
+such a start; `capture-replay` takes it from whoever describes a recording. The time is
+now held at the end of the counter, and `iq-spectrum` has a test for it. Run by hand,
+300 s, without the sanitizer, under a memory limit of 2048 MB:
+
+```
+iq_samples:  Done 571785 runs in 301 second(s)   cov 571 -> 656   0 crashes
+```
+
+It has not run in CI.
+
+### What the `iq_samples` check stops
+
+36 faults were put into `iq-spectrum` and `capture-replay`, one at a time: a sample
+read with the wrong sign, byte order or scale; a value that is no number taken as one;
+a sample split between two pieces lost; a frame cut or timed wrongly; the spectrum
+turned round or its halves not exchanged; a sum, a count or a figure of the report
+changed. (A 37th changed nothing that can be observed and was left out.) This crate's
+tests were run on each, after they were seen to pass with no fault put in:
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 35 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 22 |
+| of those, only the test that pins the nineteen seeds | 13 |
+| Nothing here failed | 1 |
+
+The first run stopped 33 of 37. Two of those it missed turned the spectrum round: no
+seed led to an event that carries a frequency, because a recording of four thousand
+bytes was shorter than one window of the steady detector. The check now runs that
+detector on windows of 16 frames, and states that a tone lands in the bin of its
+frequency and that a frame's strongest bin is tied to the energy of its samples. The
+fault still not stopped changes a level by under a tenth of a decibel at this frame
+length; `iq-spectrum`'s own tests, at 4096 points, stop it. The thirteen that only the
+pinned seeds stop change a level, a figure of the report or which samples a frame
+holds: the properties say the books add up and the levels are in range, not that a
+level is right.
+
+`emitter_area` came next, with thirty-seven seeds. It found no defect in
+`emitter-position`: on every scene tried, the arrivals of one burst were kept together
+and an area given held the emitter. Run by hand, 300 s, without the sanitizer, under a
+memory limit of 2048 MB:
+
+```
+emitter_area:  Done 418710 runs in 301 second(s)   cov 340 -> 451   0 crashes
+```
+
+It has not run in CI.
+
+### What the `emitter_area` check stops
+
+41 faults were put into `emitter-position`, one at a time: a bound on a time, on an
+antenna's place or on the signal's speed left out or put on the wrong side; a distance
+without its height; cells dropped when there was no room, or only two of four looked
+at; the box round the cells drawn from the wrong side; an edge or a limit not checked;
+arrivals tied on one end of their intervals only. This crate's tests were run on each,
+after they were seen to pass with no fault put in:
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 40 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 31 |
+| of those, only the test that pins the thirty-seven seeds | 9 |
+| Nothing here failed | 1 |
+
+The first run stopped 29 of 41, and most of the twelve it missed showed what the check
+did not try, not faults too small to matter: every receiver had the same clock bound, no
+station stood outside the height range or far above another, no emitter lay at one edge
+only, no area was long one way, and a burst split into single arrivals was seen by no
+property, since no group shows it. Ten seeds, a clock bound of its own for every other
+station, and two properties (no arrival of a whole burst is left alone; an area given
+keeps clear of the edge) were added. The fault still not stopped lets two arrivals at
+one station be tied to each other; it changes a result only when their intervals
+overlap and they then fit different partners, and `emitter-position`'s own tests stop
+it. The nine that only the pinned seeds stop make an area wider or move its box without
+breaking a promise: the properties say an area holds the emitter, not that it is as
+small as it can be.
+
+`update_store` and `track_pair` came together, with forty-five and twenty-four seeds.
+`track_pair` found no defect in `track-check`. `update_store` broke nothing that
+`sensor-update` states, and showed one thing its rules allow that the requirement they
+follow does not: when the kept image cannot run, the other slot's image is started and
+becomes the kept one even if it was offered and never kept. At first that was written
+down in [`sensor-update`'s README](../sensor-update/README.md) and the check counted
+such starts. Later the same day the rules were changed: the store marks a slot as
+holding nothing proven before an image is written to it, the mark goes only when an
+image is kept, and nothing is started off trial from a marked slot. The check now
+forbids such a start, follows the new step (the mark is written first, and that write
+can be cut like any other), and has forty-nine seeds. Run by hand, 300 s each, without
+the sanitizer, under a memory limit of 2048 MB, `update_store` before the change and
+after it:
+
+```
+update_store:  Done 2853012 runs in 301 second(s)    cov 232 -> 260   0 crashes
+track_pair:    Done 95852201 runs in 301 second(s)   cov 61 -> 83     0 crashes
+update_store:  Done 3621482 runs in 301 second(s)    cov 249 -> 280   0 crashes   (after the change)
+```
+
+Neither has run in CI.
+
+### What the `update_store` check stops
+
+After the change to the rules, 65 faults were put into `sensor-update`, one at a time
+(57 before it, and eight more for the mark): in the rules, a condition for a
+start, an offer, a keeping or a giving up left out or turned round, a count of starts
+not used up, the floor not raised, a report of the wrong kind, the mark not set, not
+kept, not cleared or not asked about; in the store, a field
+not written or written elsewhere, a number allowed that no write has, a copy taken as
+whole without the comparison that makes it so, the older copy taken for the newer, a
+contradiction read as a state, a write aimed at the copy that holds the newest state.
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 64 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 59 |
+| of those, only the test that pins the forty-nine seeds | 5 |
+| Nothing here failed | 1 |
+
+The run of all 65 stopped 62, 57 of them by a property. Two of the three left were
+stopped only by `sensor-update`'s own tests: a trial read back of an image that counts
+as proven, and staging that does not set the mark where the caller left `receive` out
+(this check's unit never leaves it out). A property was added for each, and each of the
+two was then put in again alone and stopped. The third is the one below that changes
+nothing.
+
+Before the change, with 57 faults: the first run stopped 55, 45 of them by a property. Six properties were added for what
+only the pinned seeds had stopped or nothing had: a whole copy's form stated here and
+not asked of the crate, which two whole copies are taken, the image whose trial ends at
+a start not being started at it, no trial staged without a start, and a report from the
+slot that is not on trial changing nothing. That last one nothing in `sensor-update`'s
+own tests stopped either; it has a test there now.
+
+Before and after the change, the five that only the pinned seeds stop are the same:
+they change the layout of a copy and nothing else (the layout byte, the number written
+once, three changes to the checksum). A store written and read by the same code works
+as before, and the seeds written out byte by byte from the layout, not by the crate,
+are what notices. The one fault nothing stops changes nothing: it lets the write's
+number wrap where it cannot reach the end, since a copy with the last number is never
+whole.
+
+`clock_life` came last on 2026-12-28, with twenty-two seeds, and found a defect in
+`evidence-time` on its seeds, before any mutation: the stamp of an event that the sensor
+timed early, by an amount the caller stated, could have an interval that ended before the
+event. The drift was taken up to the count the event was timed at and not over the timing
+error as well. In the seed with the most drift a configuration may state, an event timed
+10 ms early lay 1,111 µs outside its interval; at 100 parts in a million it is 1 µs. The
+crate's own simulations always timed events exactly. It is fixed there, with a test of
+the worked figures. Run by hand afterwards, 300 s, without the sanitizer, under a memory
+limit of 2048 MB:
+
+```
+clock_life:  Done 1647898 runs in 301 second(s)   cov 139 -> 142   0 crashes
+```
+
+It has not run in CI.
+
+`airtime` followed the same day, with eighteen seeds, and found no defect in
+`slice-airtime`'s tally. Run by hand, 300 s, without the sanitizer, under a memory limit
+of 2048 MB:
+
+```
+#19	INITED cov: 175 ft: 469 corp: 18/646b exec/s: 0 rss: 26Mb
+#7506990	DONE   cov: 188 ft: 963 corp: 225/12932b lim: 4096 exec/s: 24940 rss: 28Mb
+Done 7506990 runs in 301 second(s)
+```
+
+It has not run in CI.
+
+`airtime_meter` followed, with twenty-one seeds, and found no defect in the meter. While
+its seeds were pinned it showed a wrong statement in the check itself: with the highest
+threshold a level can still be on air when the floor is low. The statement was corrected
+and a seed was added for each side of it. Run by hand, 300 s, without the sanitizer, under
+a memory limit of 2048 MB:
+
+```
+#22	INITED cov: 180 ft: 401 corp: 16/283b exec/s: 0 rss: 26Mb
+#11480840	DONE   cov: 183 ft: 707 corp: 109/3397b lim: 4096 exec/s: 38142 rss: 27Mb
+Done 11480840 runs in 301 second(s)
+```
+
+It has not run in CI.
+
+`graph_ledger` followed, with twenty-two seeds, and found two defects in `rf-graph-cost`'s
+ledger before it had any. An edge pushed out to make room could be the last one at a node
+the new edge needed: the node went with it and came back with a new first-seen time,
+charged to the writer of the new edge, whatever that writer's quota. And a write refused
+because two new nodes wanted the last place could already have pushed out an edge of
+someone else's. Both are fixed: the ledger takes hold of both nodes before any edge goes.
+It also counted an edge from a node to itself as needing two places; no record makes such
+an edge, and that is corrected too. The crate has a test for each, and all three fail on
+the ledger as it was. The pinned figures of its scenes did not move. The graph's own
+table has the first order of steps still; see the crate's README. Run by hand, five runs of
+60 s side by side, without the sanitizer, each under a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 64861 runs in 61 s, cov 588 to 689
+seed 2: 62098 runs in 61 s, cov 588 to 683
+seed 3: 61227 runs in 61 s, cov 588 to 688
+seed 4: 67051 runs in 61 s, cov 588 to 691
+seed 5: 63732 runs in 61 s, cov 588 to 681
+```
+
+It has not run in CI.
+
+`band_lookup` came last, with fourteen seeds, and found a defect in `band-plan` before it
+had any. A span is stated by its centre and its width. When the lower edge would lie
+below zero it was cut there, and the upper edge was then taken from the cut one: a span
+134 MHz wide around 2 kHz, which ends at 67 MHz, was said to end at 134 MHz, and could
+meet a band or cover a frequency above its end. The upper edge is now taken from the
+centre. The crate has a test for it that fails on the lookup as it was. With this every
+crate in `os/rf` is run by at least one check. Run by hand, five runs of 60 s side by
+side, without the sanitizer, each under a memory limit of 2048 MB; no crash:
+
+```
+seed 1: 419859 runs in 61 s, cov 173 to 178
+seed 2: 501006 runs in 61 s, cov 173 to 178
+seed 3: 512935 runs in 61 s, cov 173 to 178
+seed 4: 514035 runs in 61 s, cov 173 to 178
+seed 5: 478768 runs in 61 s, cov 173 to 178
+```
+
+It has not run in CI.
+
+### What the `band_lookup` check stops
+
+27 faults were put into `band-plan` one at a time (an upper edge taken from the cut lower
+one, or half a hertz off, or run round the end; a span on an edge taken as over it, at
+either edge, or over it as in it; the widest band first, a band of the same width left
+out or given twice; a lookup that ends early; a band that only touches a span met; a
+stated frequency on a span's edge left out; a frequency printed without its zeros), in
+scratch copies. All 27 were stopped, every one by a stated property. The first run
+stopped 25: no span ended exactly on a stated frequency. Spans that do, and three seeds,
+were added, and all 27 were run again.
+
+### What the `graph_ledger` check stops
+
+62 faults were put into `rf-graph-cost` one at a time (a quota let past by one, or not
+checked; another's edge taken at a quota; a refusal that is not counted, or has another
+reason; the newest edge pushed out and not the oldest; an edge past its window renewed,
+or one inside it swept; a count or a time not renewed; a reference not counted or not
+given back; a node charged to nobody, or kept without an edge; an edge or a node found by
+half its name; a hole left in a set; the class of a hypothesis; a write left out of a
+record, or of another kind), in scratch copies, with this check's seeds, mutations and
+random bytes run after each. All 62 were stopped, every one by a stated property.
+
+The first run stopped 60. Two got through: no two edges of different kinds were ever
+written between the same nodes, and nothing held that want of a place is said before the
+edge quota. A second kind of edge, two seeds and that statement were added, and all 62
+were run again for the figures above. The statement was too strict at first, and random
+bytes said so: with one place left and two new nodes, each node has room by itself.
+
+### What the `airtime_meter` check stops
+
+40 faults were put into the meter one at a time (a bin that reaches over a slice's edge
+taken as in it, on either side, or one that ends on the edge left out; the lower edge of
+bin 0 taken at its centre or a half hertz off; only the first or the last bin of a slice
+looked at; a slice without a whole bin that ends the list; a spectrum of another length
+let in; the limit without the threshold, or held at the highest level; on air only above
+the limit, or only when every bin is; a share before a floor, over a floor that moved,
+or over frames that are not the ones counted; a share raised and not cut; a count that
+is not cleared; the floor of the first window kept), with this crate's tests run after
+each. 39 were stopped, every one of them by a stated property. One changes nothing: not
+counting frames before there is a floor, when no share is given anyway.
+
+The first run stopped 37, all by a property. Two got through: a bin of no width was only
+tried where no slice holds it, and the slices were only given in an order in which the
+one that holds a bin comes first. A property for each was added, and all 40 were run
+again for the figures above.
+
+### What the `airtime` check stops
+
+45 faults were put into `slice-airtime`'s tally one at a time (a span read from its centre
+and not its edge; a window of no length, or longer than a part, let in; a share above
+the whole let in; a reading from an older boot counted; a restart that keeps the old
+sum; a window counted twice, or counted though it began inside the last; the hour kept
+in 60 parts; parts not cleared as time passes; a share raised to a whole microsecond
+and not cut; above said at the limit and not past the factor; no longer said too early
+or too late; a count left out), with this crate's tests run after each. 44 were stopped,
+every one of them by a stated property and not only by the pinned figures. One changes
+nothing: a restart taken for any other boot and not only a later one, where the rule
+before it has already taken the earlier ones.
+
+The first run stopped 41, 40 of them by a property. Three got through: no window was
+a length whose share is not a whole microsecond, no life came back to exactly the
+limit, and none stood between the limit and the factor times it. One was stopped only
+by the pinned figures: the whole slice in kilohertz read as hertz. A window of 1 999 µs,
+two seeds and a statement of what a whole slice covers were added, and all 45 were run
+again for the figures above.
+
+### What the `clock_life` check stops
+
+43 faults were put into `evidence-time`, one at a time: the drift taken over less, rounded
+down or without the slow oscillator's share; the timing error left out of a bound; a time
+that wraps where it should stop; an interval for a stamp with no bound; an order said at
+a touching edge; the shared stretch or an overlap made wider or narrower; an estimate
+with no bound given one; a reading with no bound or no authentication moving a clock
+that has one; the test for two readings being apart loosened or tightened; the bound
+after a disagreement holding only one side; a reading no better taken; a step at the
+limit refused; a count left out; the first of the faults being the defect above, put
+back.
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 43 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 42 |
+| of those, only the test that pins the twenty-two seeds | 1 |
+| Nothing here failed | 0 |
+
+The first run stopped 39, 38 of them by a property. For three of the four it missed a
+property was added (the stretch two moments may share is all their intervals share and
+no more; two things were not both there for longer than either can have lasted, and a
+thing is there with itself for as long as it lasted), and for the fourth a seed whose
+bound is exactly the limit. The four were then put in again one at a time, and each is
+stopped by a property. The one that only the pinned seeds stop rounds the drift down
+where the crate rounds it up: in this check's world every time is a whole number of
+microseconds, and there rounding down is still enough.
+
+### What the `track_pair` check stops
+
+32 faults were put into `track-check`: a place off the globe let through, an angle or
+its half taken for the other, π or the radius raised, a sine or a cosine replaced by
+something above it or by less of its sum, the long way round, the hemisphere left out
+of a difference, the root of a sum of squares replaced, an error taken off once or not
+at all, a unit of speed changed, the speed rounded up or let wrap, the limit met taken
+for the limit passed.
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 32 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 28 |
+| of those, only the test that pins the twenty-four seeds | 4 |
+| Nothing here failed | 0 |
+
+The four that only the pinned seeds stop: a cosine cut down to two terms and the larger
+of two parts taken for the root of their squares, which lower the distance and so
+break no promise, only make it worth less; the two parts added, which stays under the
+way the check measures against (along a meridian and then a parallel is that sum); and
+the radius raised, since the check measures on the crate's own sphere.
+
 ### What the `burst_list` check stops, and what it does not
 
 57 faults were put into `burst-sorter`, one at a time (a threshold moved, a condition
@@ -261,9 +794,67 @@ Limits:
   from a ship or aircraft receiver is covered, with the count made from the first and the node's path from a sensor's record to
   an event. Of the
   Layer-3 crates, which take numbers a local front end measured and not bytes a sender
-  chose, only the sorter and the two detectors of hoppers have a check, on a list of
-  bursts. The steps from samples and spectra to that list (`iq-spectrum`,
-  `burst-extract`, `spectrum-ingest`, `steady-detector`) and the correlator have none.
+  chose, the sorter and the two detectors of hoppers have a check on a list of bursts,
+  the path from spectra to events one on frames of levels, and the correlator one on
+  steps told to it, and the reader of a recording with the step from samples to spectra
+  one on a recording's bytes, and the position arithmetic one on scenes. The rules for
+  which image a unit starts, with their store, have one on a unit's life, and the track
+  check one on a pair of reports.
+- `track_pair` holds the distance under a way between the two places that it works out
+  itself, on the same low sphere and with the crate's own radius: it says the arithmetic
+  never goes above that, and on a meridian or the equator that it is the chord. It does
+  not say the sphere is the earth, and it says nothing of which reports are paired or of
+  what a limit should be.
+- `airtime` keeps three of the plan's slices and one repeating pattern that is truly on
+  air in all of them, so every true share comes from a formula. Its second count follows
+  the rules the crate states for which windows count, so it would agree with a rule that
+  is itself mistaken; the promise that the sum is never too high is checked against the
+  world and not against that count. It hands the tally only readings that are true or
+  state less: what a detector that over-reads does to the sum is outside it, as it is
+  outside the crate's promise. The detector is not in it, and the meter has a check of
+  its own.
+- `band_lookup` holds the lookups to the table and says nothing about the table: whether an
+  edge is the one its source states is `band-plan`'s own tests and a person's reading.
+- `graph_ledger` never lets time run backwards, sets each writer's quota once, and uses
+  tables of 16 and 64 places where the graph's have thousands. With 64 it cannot tell
+  which sixteen edges were in reach of a write, so "the least recently seen" is held only
+  with 16. It says nothing about the real table, which is other code.
+- `airtime_meter` hands the meter window reports made here and not by the detector, so
+  a floor the detector gets wrong is outside it. At most one bin in each slice is loud in
+  a frame, and noise is a flat level 2 dB under the limit. Its four sets of spectra are
+  fixed, of 30 to 80 bins.
+- `clock_life` keeps one clock in one made-up world: an oscillator whose rate changes
+  only between the steps of a life and never by more than was stated, readings from a
+  table of eight bounds, moments from a table of eight advances. It holds the crate to
+  what it says the bound rests on and says nothing of whether a real oscillator, source
+  or timing meets that; two clocks are never compared with each other here (the crate's
+  own tests do that); and after an untrue reading is taken unnoticed it asks nothing of
+  the bounds until a true one is taken, as the crate promises nothing there.
+- `update_store` follows one careful unit: it reads back what it wrote, erases a copy
+  that is neither whole nor erased before writing there, and loses power only during a
+  write. It says nothing of a store that loses a copy, decays, is written by something
+  else or reports a write that did not happen, where `sensor-update` promises nothing;
+  its verifier is a flag in the input; and no part, processor or image is in it.
+- `emitter_area` works its arrivals out from one place, a straight path and clocks
+  inside their bounds: the conditions under which the crate promises anything. It says
+  the promises hold there. It says nothing about a reflection, two emitters taken for
+  one or a bound stated too small, where the crate promises nothing; and its antennas
+  are off their places along one axis only.
+- `iq_samples` checks the books a recording's report keeps and that the transform's
+  levels stay in range. It does not say a level is right: that a tone lands in its bin
+  at its level is `iq-spectrum`'s own tests, against a transform computed in floating
+  point. Its frames are 16 samples long, where a receiver's would be hundreds or
+  thousands.
+- `correlate` tells the correlator made-up firings: four packet intervals, two bands,
+  four receivers, eight bounds. It says every hypothesis is well formed, rests on what
+  it names and does not depend on the clock's origin or a receiver's number; it does not
+  say a hypothesis is true, and 8 of 32 faults that change which one is formed are
+  stopped only by the pinned seeds.
+- `spectra` builds its frames from four rectangular emitters over a flat floor with a
+  little noise. That is far from every spectrum a receiver can give: no sloping filter,
+  no spur, no fading, no level outside -915 to +315 tenths of a decibel before the
+  40 dB. It says the pipeline keeps its books and does not depend on the clock's origin
+  or the levels' reference; it does not say a rule fires when it should.
 - `burst_list` says a sorted list is well formed and stays so when moved in time and
   frequency. It does not say the sorting is right: 31 of 57 faults put into the sorter
   pass it (above).

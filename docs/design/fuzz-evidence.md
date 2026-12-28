@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to an eleventh are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-second are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -195,6 +195,216 @@ sorts a list six times, so it is far slower than a parser's:
 
 ```
 burst_list:  Done 101441 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A twelfth target, `spectra`, was added later on 2026-12-28: frames of 64 levels, at whatever times a front end
+states (the same again, a gap, a step back, the end of the counter), through `os/rf/spectrum-ingest` with the
+extractor, the sorter, the detectors of hoppers and the detector of what stays on air inside it. It holds the
+pipeline to its own books (frames, windows, counts, the order of events), to the evidence rules for every firing,
+and to the same events when the clock's origin or the levels' reference is moved. Building it found two defects,
+both fixed in the same change (`os/rf/rf-fuzz/README.md`): arithmetic on frame times that overflowed at the end of
+the counter and on a time that goes back, and means of levels rounded toward zero, which made a span's level depend
+on the reference by up to 0.2 dB. The first fuzzer run stopped within seconds on a property of the check that was
+wrong, not on the code; with that corrected, run by hand on the same development machine, 300 s from its eighteen
+seeds (frames built here, no recording), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+spectra:  Done 77483 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A thirteenth target, `correlate`, was added later the same day: firings of the two rules for hoppers, frames of
+location broadcasts and spans from four receivers, told to `os/rf/rf-correlate` in any order, at any times (the
+same again, a step back, the end of the counter), each with whatever bound its caller states. It holds every
+hypothesis to the evidence rules (`Inferred`, no alert, no identity, under its kind's most), to resting on exactly
+what its kind names, to a pairing only of what was surely on air together by the times and bounds the hypothesis
+states, to being said once, and to the same hypotheses when the clock's origin or two receivers' numbers are
+changed. It found no defect in the correlator. 32 faults put into the correlator one at a time are all stopped by
+the tests of `os/rf/rf-fuzz`, 24 of them by a stated property and 8 only by the test that pins the seeds
+(`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s from its twenty-four seeds (steps
+built here, no recording) and the corpus of an earlier run, under a memory limit of 2048 MB, **without the address
+sanitizer**:
+
+```
+correlate:  Done 2547393 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A fourteenth target, `iq_samples`, followed: the bytes of a recording of complex samples, in each of four formats,
+through the reader (`os/rf/capture-replay`) and the transform (`os/rf/iq-spectrum`) into the pipeline. It holds
+the report to its own books (samples and bytes left over add up to the bytes given, frames are what that many
+samples make, the level is no higher than both branches at full scale give), to the same events however the bytes
+are cut into pieces, to the same books the other way round when I and Q are exchanged, and the transform to frame
+times that follow from the stated start, to levels in range and tied to the energy of the frame's samples, and to
+a tone landing in the bin of its frequency. Its fixed-seed run in `cargo test` found one defect before any fuzzer
+ran: `iq-spectrum` added a stream's stated start and the time into the stream without a bound, so a stream said to
+begin within its own length of the end of the 64-bit counter stopped a build with overflow checks and gave wrapped
+times without. Fixed, with a test in that crate. Of 36 faults put into the two crates one at a time, the tests of
+`os/rf/rf-fuzz` stop 35, 22 by a stated property and 13 only by the test that pins the seeds; the one left changes
+a level by under a tenth of a decibel at the check's frame length and is stopped by `iq-spectrum`'s own tests
+(`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s from its nineteen seeds (samples
+computed here, no recording), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+iq_samples:  Done 571785 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A fifteenth target, `emitter_area`, followed: up to eight stations, a searched area and up to eight bursts through
+`os/rf/emitter-position`, which says which arrivals at several receivers can be one burst and in what area its
+emitter lies. The check works the arrivals out itself from a place it knows, with whole numbers (the distance
+rounded down and up, the time light or the slowest signal allowed takes, each receiver's clock bound either side),
+so the conditions the crate's promises rest on hold by construction. It holds the crate to them: a burst is never
+split, and if the emitter is in the searched area and height range the answer is never "inconsistent" and an area
+given holds it; and to the same answer with the stations in the other order, from another origin and at a later
+time, and to a tighter area or "no place fits" when there is more room for cells. It found no defect. Of 41 faults
+put into the crate one at a time, the tests of `os/rf/rf-fuzz` stop 40, 31 by a stated property and 9 only by the
+test that pins the seeds; the one left is stopped by the crate's own tests (`os/rf/rf-fuzz/README.md`). Run by hand
+on the same development machine, 300 s from its thirty-seven seeds (scenes computed here, nothing measured), under
+a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+emitter_area:  Done 418710 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A sixteenth target, `update_store`, followed: the life of one sensor unit through `os/rf/sensor-update`, the rules
+for which image a unit starts and the store of two copies their state is kept in. Bytes spell the life: images
+offered, written, staged, kept, given up and damaged, the unit started again and again, and writes to the store cut
+short at any byte; or the store is taken as the 48 bytes found. The check holds the crate to what it states: nothing
+starts that the verifier refused, that is below the floor or that is older than an image that was kept; the floor
+never falls; an image on trial starts no more often than it was given starts and is kept only after its handshake
+and its self-test; and after a write cut at any byte the store holds the state before the write or the state being
+written. It broke none of that. It did show one thing the rules allow and the requirement they follow does not:
+when the kept image cannot run, the other slot's image is started and becomes the kept one even if it was offered
+and never kept (its trial ran out or was given up on an earlier start, or it was written and never staged). The rules
+were changed the same day: the store marks a slot as holding nothing proven before an image is written to it, the
+mark goes only when an image is kept, and nothing is started off trial from a marked slot
+(`os/rf/sensor-update/README.md`, with what it costs). The check now forbids such a start. The crate's statement of when a cut write is safe was also made exact (over bytes erased to all zeros
+or all ones, not to any one value). Of 65 faults put into the changed crate one at a time, the tests of
+`os/rf/rf-fuzz` stop 64, 59 by a stated property and 5 only by the test that pins the seeds; the one left changes nothing
+(`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s each time (before the change from
+forty-five seeds, after it from forty-nine; lives made up here), under a memory limit of 2048 MB, **without the
+address sanitizer**:
+
+```
+update_store:  Done 2853012 runs in 301 second(s)   0 crashes   (before the change)
+update_store:  Done 3621482 runs in 301 second(s)   0 crashes   (after the change)
+```
+
+It has not run in CI.
+
+A seventeenth target, `track_pair`, came with it: two position reports of one sender through `os/rf/track-check`,
+which the two decoders of position broadcasts hand their reports to. The crate gives a distance two places are at
+least apart, every rounding toward the smaller, and calls a track implausible when joining them needs more than the
+caller's limit. The check works out, with whole numbers, a way between the two places on the same sphere (along a
+meridian and then along the parallel nearer a pole, or over either pole) and holds the distance under it; on one
+meridian and on the equator, where the answer is a chord, it holds it between a lower and an upper bound of that
+chord; and it holds the verdict to the speed the distance and the time give. It found no defect. Of 32 faults put into the
+crate one at a time, the tests stop all, 28 by a stated property and 4 only by the test that pins the seeds. Run
+by hand, 300 s from its twenty-four seeds (places made up here), under a memory limit of 2048 MB, **without the
+address sanitizer**:
+
+```
+track_pair:  Done 95852201 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+An eighteenth target, `clock_life`, followed: one life of a sensor's clock through `os/rf/evidence-time`, the
+estimate of common time, with a bound, that evidence is to be stamped with. The check keeps a world the clock is
+never told (the oscillator's count and the common time, with the oscillator running true, or as slow or as fast as
+the stated drift allows) and hands the clock readings that are true to within what they state, that are not, that
+are not authenticated, or that state no bound. It holds the crate to what it says a bound rests on: while the drift
+is within what was stated and the last reading taken with a bound was true, the common time of every moment is
+inside its stamp's interval, timed exactly or early or late by what the caller says it may be; a reading found too
+far from the clock for both to be true is taken with a bound that holds both; order between two moments is said
+only where the bounds say it, and is then the true order. **It found a defect on its seeds**: the stamp of an event
+timed early, by an amount the caller stated, could have an interval that ended before the event, because the drift
+was taken up to the count the event was timed at and not over the timing error too (1 µs for an event timed 10 ms
+early at 100 parts in a million; 1,111 µs in the seed with the most drift a configuration may state). The crate's own
+simulations timed every event exactly. It is fixed, with a test of the worked figures. Of 43 faults put into the crate one at a time, the tests of `os/rf/rf-fuzz` stop all, 42 by a stated property and 1 only by the test that pins the seeds (the first run stopped 39; three properties and a seed were added). Run by
+hand, 300 s from its twenty-two seeds (lives made up here), under a memory limit of 2048 MB, **without the address
+sanitizer**:
+
+```
+clock_life:  Done 1647898 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A nineteenth target, `airtime`, followed: one life of a receiver's slices through the tally of `os/rf/slice-airtime`,
+which adds up the time something was on air in a slice within one hour and promises that the sum is never too high.
+The check keeps what is truly on air (a repeating pattern the tally is never told) and hands the tally readings that
+are true measurements of their windows or state less: reported twice, late, overlapping, from another boot, with time
+passing unreported and across restarts. It holds each slice's sum under what was truly on air from where the sum
+begins to the end of the last window counted, holds that stretch within the hour, and holds the sum equal to a second
+count kept window by window. It found no defect. Of 45 faults put into the tally one at a time, 44 were stopped, each by a stated
+property, and one changes nothing (`os/rf/rf-fuzz/README.md` has the list and what the first run missed). Run by hand, 300 s from its eighteen seeds
+(lives made up here), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+#19	INITED cov: 175 ft: 469 corp: 18/646b exec/s: 0 rss: 26Mb
+#7506990	DONE   cov: 188 ft: 963 corp: 225/12932b lim: 4096 exec/s: 24940 rss: 28Mb
+Done 7506990 runs in 301 second(s)
+```
+
+It has not run in CI.
+
+A twentieth target, `airtime_meter`, followed: the meter of `os/rf/slice-airtime`, which counts from the spectra
+themselves the share of a window in which anything was on air in a slice. The check makes the spectra, so it knows in
+which frames something was on air in each slice and in which bin. It holds each share under what was truly on air, holds
+it equal to the frames in which a bin wholly in the slice was at or above the limit, and holds the sum of a tally fed
+with the readings under what was truly on air. It found no defect. Of 40 faults put into the meter one at a
+time, 39 were stopped, each by a stated property, and one changes nothing (`os/rf/rf-fuzz/README.md`). Run by hand, 300 s from its
+twenty-one seeds (lives made up here), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+#22	INITED cov: 180 ft: 401 corp: 16/283b exec/s: 0 rss: 26Mb
+#11480840	DONE   cov: 183 ft: 707 corp: 109/3397b lim: 4096 exec/s: 38142 rss: 27Mb
+Done 11480840 runs in 301 second(s)
+```
+
+It has not run in CI.
+
+A twenty-first target, `graph_ledger`, followed: one life of `os/rf/rf-graph-cost`, the host model that turns RF records
+into graph writes and stores them under the graph's rules. The check keeps a second account of every node and edge and
+of who is charged for them. It found two defects in the ledger: an edge pushed out to make room could take with it a
+node the new edge needed, which came back with a new first-seen time and charged to another writer whatever its quota;
+and a refused write could already have cost another writer an edge. Both are fixed, and the crate has a test for each
+that fails on the ledger as it was. Of 62 faults put into the crate one at a time, all were stopped, each by a stated
+property (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its twenty-two seeds (lives made
+up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 64861 runs in 61 s, cov 588 to 689
+seed 2: 62098 runs in 61 s, cov 588 to 683
+seed 3: 61227 runs in 61 s, cov 588 to 688
+seed 4: 67051 runs in 61 s, cov 588 to 691
+seed 5: 63732 runs in 61 s, cov 588 to 681
+```
+
+It has not run in CI.
+
+A twenty-second target, `band_lookup`, followed: spans of any centre and width looked up in `os/rf/band-plan`, against
+the same question answered in 128-bit arithmetic. It found one defect: a span whose lower edge would lie below zero was
+cut there and its upper edge taken from the cut one, so that it was said to reach higher than it does. It is fixed, and
+the crate has a test that fails on the lookup as it was. Of 27 faults put into the crate one at a time, all were stopped,
+each by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its fourteen
+seeds (spans made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 419859 runs in 61 s, cov 173 to 178
+seed 2: 501006 runs in 61 s, cov 173 to 178
+seed 3: 512935 runs in 61 s, cov 173 to 178
+seed 4: 514035 runs in 61 s, cov 173 to 178
+seed 5: 478768 runs in 61 s, cov 173 to 178
 ```
 
 It has not run in CI.

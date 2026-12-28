@@ -58,6 +58,10 @@
 //!   seen, and one that falls under the carrier cannot be seen by energy at all.
 //! - A signal that takes longer than the settling time to show its full width, and whose
 //!   width is more than the margin, is reported as more than one burst.
+//! - **A frame's time is taken as stated.** Frames are counted, not timed, to say when a
+//!   burst has ended; the times say when it began and how long it lasted. A frame stamped
+//!   earlier than the first frame of a burst it belongs to counts as no time gone by, so
+//!   a clock that steps back shortens the burst it steps back in and stops nothing.
 //! - Bursts are reported when they end, so not in order of start time; [`Window`] keeps
 //!   them in time order for the detectors.
 //! - At most [`MAX_OPEN`] bursts are tracked at once; further ones are counted and lost.
@@ -88,6 +92,11 @@ pub struct Config {
     pub threshold_db10: i16,
     /// A burst must be seen in at least this many frames.
     pub min_frames: u16,
+    /// A burst must be seen for at least this long, microseconds: the frames it was
+    /// seen in times the frame period. Zero sets no shortest time. Unlike
+    /// [`min_frames`](Config::min_frames) it means the same at every frame period; both
+    /// apply.
+    pub min_duration_us: u32,
     /// A burst may be missing for this many frames in a row before it closes.
     pub max_gap_frames: u8,
     /// A segment within this distance of an open burst's span belongs to it, Hz.
@@ -109,6 +118,7 @@ impl Config {
             frame_us,
             threshold_db10: 120,
             min_frames: 3,
+            min_duration_us: 0,
             max_gap_frames: 1,
             merge_hz: 500_000,
             settle_us: 1_000,
@@ -149,7 +159,8 @@ pub struct Stats {
     pub frames: u64,
     /// Bursts reported.
     pub bursts: u32,
-    /// Discarded: seen in fewer than [`Config::min_frames`] frames.
+    /// Discarded: seen in fewer than [`Config::min_frames`] frames, or for less than
+    /// [`Config::min_duration_us`].
     pub too_short: u32,
     /// Not reported: longer than [`Config::max_duration_us`].
     pub carriers: u32,
@@ -212,7 +223,7 @@ impl<const N: usize> Extractor<N> {
     /// The mean of the learned floors across the band, tenths of a dB.
     pub fn floor_mean_db10(&self) -> i16 {
         let sum: i64 = self.floor_q.iter().map(|q| (q >> FLOOR_SHIFT) as i64).sum();
-        (sum / N as i64) as i16
+        sum.div_euclid(N as i64) as i16
     }
 
     /// The configuration the extractor was made with.
@@ -320,14 +331,14 @@ impl<const N: usize> Extractor<N> {
                 o.gap = 0;
                 o.last_us = t_us;
             }
-            if t_us - o.start_us < self.cfg.settle_us as u64 {
+            if t_us.saturating_sub(o.start_us) < self.cfg.settle_us as u64 {
                 o.lo = core::cmp::min(o.lo, first as u16);
                 o.hi = core::cmp::max(o.hi, last as u16);
             }
             o.peak = core::cmp::max(o.peak, peak);
             o.weight += weight;
             o.weighted_bin += weighted_bin;
-            if t_us - o.start_us + self.cfg.frame_us as u64 > self.cfg.max_duration_us as u64 {
+            if t_us.saturating_sub(o.start_us).saturating_add(self.cfg.frame_us as u64) > self.cfg.max_duration_us as u64 {
                 o.carrier = true;
             }
             return;
@@ -356,7 +367,7 @@ impl<const N: usize> Extractor<N> {
             stats.carriers += 1;
             return;
         }
-        if o.frames < cfg.min_frames as u32 {
+        if o.frames < cfg.min_frames as u32 || (o.frames as u64) * (cfg.frame_us as u64) < cfg.min_duration_us as u64 {
             stats.too_short += 1;
             return;
         }
@@ -367,7 +378,7 @@ impl<const N: usize> Extractor<N> {
         sink(Extracted {
             t_us: o.start_us,
             freq_hz: cfg.first_bin_hz + offset as u64,
-            duration_us: core::cmp::min(o.last_us - o.start_us + cfg.frame_us as u64, u32::MAX as u64) as u32,
+            duration_us: core::cmp::min(o.last_us.saturating_sub(o.start_us).saturating_add(cfg.frame_us as u64), u32::MAX as u64) as u32,
             bandwidth_hz: (o.hi - o.lo + 1) as u32 * cfg.bin_hz,
             peak_db10: o.peak,
             frames: o.frames,
@@ -537,11 +548,91 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_stamped_earlier_than_its_burst_began_stops_nothing() {
+        // the burst of the first test, thirty frames long, with the clock set back 10 ms
+        // after its tenth frame; and the same at the end of the time counter
+        for from in [0, u64::MAX - 20_000] {
+            let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
+            let mut got = Vec::new();
+            for f in 0..200u64 {
+                let lit = (100..130).contains(&f);
+                let mut bins = [FLOOR; BINS];
+                bins[20..=27].iter_mut().for_each(|b| *b += if lit { 200 } else { 0 });
+                let t_us = if f < 110 { from.saturating_add(f * 50) } else { from.saturating_add(f * 50).saturating_sub(10_000) };
+                ex.push(t_us, &bins, |e| got.push(e)).unwrap();
+            }
+            ex.flush(|e| got.push(e));
+            // one burst, begun when it began; its last frame is stamped before its first,
+            // so no time is counted between them and it is one frame long
+            assert_eq!(got.len(), 1, "from {from}");
+            assert_eq!((got[0].t_us, got[0].duration_us, got[0].frames, got[0].bandwidth_hz), (from.saturating_add(5_000), 50, 30, 800_000));
+            assert_eq!(ex.stats(), Stats { frames: 200, bursts: 1, too_short: 0, carriers: 0, dropped: 0 });
+        }
+        // every frame at the very end of the counter: the times no longer tell frames apart
+        let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
+        let mut got = Vec::new();
+        for f in 0..200u64 {
+            let mut bins = [FLOOR; BINS];
+            bins[20] += if (100..130).contains(&f) { 200 } else { 0 };
+            ex.push(u64::MAX, &bins, |e| got.push(e)).unwrap();
+        }
+        assert_eq!(got.iter().map(|e| (e.t_us, e.duration_us, e.frames)).collect::<Vec<_>>(), [(u64::MAX, 50, 30)]);
+    }
+
+    #[test]
+    fn the_mean_floor_is_rounded_down_on_either_side_of_the_reference() {
+        // every other bin a tenth of a dB lower: the mean is half a tenth under `base`
+        for base in [300i16, 1, 0, -1, -100, -1_000] {
+            let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
+            run(&mut ex, 200, |_, i| base - (i % 2) as i16);
+            assert_eq!((ex.floor_db10(0), ex.floor_db10(1), ex.floor_mean_db10()), (Some(base), Some(base - 1), base - 1), "base {base}");
+        }
+    }
+
+    #[test]
     fn a_blip_shorter_than_the_minimum_is_discarded() {
         let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
         let got = run(&mut ex, 200, |f, i| if (100..102).contains(&f) && i == 30 { FLOOR + 200 } else { FLOOR });
         assert!(got.is_empty());
         assert_eq!(ex.stats().too_short, 1);
+    }
+
+    #[test]
+    fn the_shortest_burst_in_time_is_the_same_at_every_frame_period() {
+        // One transmission of `on_us` on bin 30, read at a frame every `frame_us`:
+        // (bursts reported, their durations, discarded as too short).
+        let seen = |frame_us: u32, on_us: u64, min_duration_us: u32| {
+            let cfg = Config { min_duration_us, ..Config::new(2_400_000_000, 100_000, frame_us) };
+            let mut ex = Extractor::<BINS>::new(cfg).unwrap();
+            let mut out = Vec::new();
+            let (from, frames_on) = (200u64, on_us / frame_us as u64);
+            for f in 0..from + frames_on + 20 {
+                let mut bins = [FLOOR; BINS];
+                if (from..from + frames_on).contains(&f) {
+                    bins[30] = FLOOR + 200;
+                }
+                ex.push(f * frame_us as u64, &bins, |e| out.push(e)).unwrap();
+            }
+            ex.flush(|e| out.push(e));
+            (out.iter().map(|e| e.duration_us).collect::<Vec<_>>(), ex.stats().too_short)
+        };
+        // No shortest time unless the caller sets one: three frames, as before
+        let default = Config::new(2_400_000_000, 100_000, 16);
+        assert_eq!((default.min_frames, default.min_duration_us), (3, 0));
+        assert_eq!(seen(16, 48, 0), Extractor::<BINS>::new(default).map(|_| (vec![48], 0)).unwrap());
+        // Counted in frames alone, three frames are 48 µs at one period and 384 µs at
+        // another: a transmission of 128 µs is kept at 16 µs and 32 µs frames and not at 64.
+        assert_eq!([16, 32, 64].map(|frame| seen(frame, 128, 0)), [(vec![128], 0), (vec![128], 0), (vec![], 1)]);
+        // With a shortest time of 192 µs it is discarded at each, and one of 256 µs is kept at each
+        for frame in [16, 32, 64] {
+            assert_eq!((seen(frame, 128, 192), seen(frame, 256, 192)), ((vec![], 1), (vec![256], 0)), "a frame every {frame} µs");
+        }
+        // exactly the shortest time is enough, one frame less is not
+        assert_eq!((seen(16, 192, 192), seen(16, 176, 192)), ((vec![192], 0), (vec![], 1)));
+        // and the count of frames still applies: 256 µs in two frames of 128 µs is too few
+        assert_eq!((seen(128, 256, 192), seen(128, 384, 192)), ((vec![], 1), (vec![384], 0)));
+        // a time no frame count can reach at the counter's end is still only a comparison
+        assert_eq!(seen(16, 256, u32::MAX), (vec![], 1));
     }
 
     #[test]

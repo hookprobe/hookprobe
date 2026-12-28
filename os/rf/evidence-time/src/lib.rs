@@ -346,6 +346,10 @@ impl Clock {
     /// The stamp of an event the sensor timed at `mono_us`, to within `measured_within_us`
     /// on its own clock. An event from before the clock was set is dated back from
     /// when it was.
+    ///
+    /// The oscillator may have drifted over the timing error as well: an event timed
+    /// early by all of `measured_within_us` happened that much further from where the
+    /// clock was set. So the drift is taken over both.
     pub fn stamp(&self, mono_us: u64, measured_within_us: u32) -> Stamp {
         let Some(a) = self.anchor else {
             return Stamp { mono_us, wall_us: None, uncertainty_us: UNBOUNDED, source: Source::None };
@@ -355,7 +359,8 @@ impl Clock {
         let uncertainty = if a.uncertainty_us == UNBOUNDED {
             UNBOUNDED
         } else {
-            a.uncertainty_us.saturating_add(self.cfg.drift_over(elapsed)).saturating_add(measured_within_us as u64)
+            let furthest = elapsed.saturating_add(measured_within_us as u64);
+            a.uncertainty_us.saturating_add(self.cfg.drift_over(furthest)).saturating_add(measured_within_us as u64)
         };
         Stamp { mono_us, wall_us: Some(wall), uncertainty_us: uncertainty, source: a.source }
     }
@@ -525,6 +530,27 @@ mod tests {
     }
 
     #[test]
+    fn an_event_timed_early_is_still_inside_its_stamp() {
+        // An oscillator that loses a tenth, the most a configuration may state: while it
+        // counts 900 ms, a second passes. Set exactly at a count of nothing.
+        let mut c = Clock::new(Config { drift_ppm: MAX_DRIFT_PPM, ..CFG }).unwrap();
+        c.offer(0, sntp(NOON, 0)).unwrap();
+        // An event at a count of 900 ms happened at NOON + 1 s. Timed exactly:
+        let exact = c.stamp(900_000, 0);
+        assert_eq!((exact.wall_us, exact.uncertainty_us), (Some(NOON + 900_000), 100_000));
+        assert_eq!(exact.interval().unwrap().latest_us, NOON + SECOND);
+        // Timed 9 ms early, as the caller says it may be: the drift is over the 900 ms the
+        // event may have been at, not the 891 ms it was timed at. Taken over 891 ms the
+        // interval would end 1 ms before the event.
+        let early = c.stamp(891_000, 9_000);
+        assert_eq!((early.wall_us, early.uncertainty_us), (Some(NOON + 891_000), 100_000 + 9_000));
+        assert_eq!(early.interval().unwrap().latest_us, NOON + SECOND);
+        // Timed 9 ms late, the event may have been 9 ms nearer: nothing is lost by that.
+        let late = c.stamp(909_000, 9_000);
+        assert!(late.interval().unwrap().earliest_us <= NOON + SECOND && NOON + SECOND <= late.interval().unwrap().latest_us);
+    }
+
+    #[test]
     fn the_bound_is_the_readings_and_widens_with_time() {
         let c = synchronised();
         assert_eq!(c.state(), State::Synchronised);
@@ -542,7 +568,8 @@ mod tests {
         }
         // at the end of the clock's range it is still a sum, not a wrapped number
         let end = c.stamp(u64::MAX, u32::MAX);
-        assert_eq!(end.uncertainty_us, 20_000 + 1_844_858_893_259_282 + u32::MAX as u64);
+        // (the drift is over the whole range: the count and the timing error together go past its end)
+        assert_eq!(end.uncertainty_us, 20_000 + 1_844_858_893_260_282 + u32::MAX as u64);
         assert_eq!(end.wall_us, Some(u64::MAX), "common time stops at the end of its range");
         // and a bound too large to hold is no bound
         let mut vague = Clock::new(CFG).unwrap();

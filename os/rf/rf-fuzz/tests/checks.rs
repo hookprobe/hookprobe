@@ -55,6 +55,44 @@ fn depth(target: &str, b: &[u8]) -> u32 {
         "sensor_command" => command_answers(b, 1).iter().filter(|a| a.is_ok()).count() as u32,
         "sensor_detect" => path_events(b, 0).len() as u32 + path_events(b, 1).len() as u32,
         "burst_list" => sorted_list(b, 0).0.len() as u32,
+        "spectra" => {
+            let run = rf_fuzz::spectra_under(b, 0, 0);
+            run.bursts as u32 + run.spans
+        }
+        "correlate" => rf_fuzz::correlate_under(b, 0, false).formed.iter().sum(),
+        "iq_samples" => rf_fuzz::iq_replay(b, 0).report.frames as u32,
+        "emitter_area" => {
+            let run = rf_fuzz::area_under(b, false, false);
+            run.paired.0 + run.within
+        }
+        "update_store" => {
+            let run = rf_fuzz::update_under(b);
+            run.staged + run.kept + run.cut
+        }
+        "track_pair" => {
+            let run = rf_fuzz::track_under(b);
+            run.metres.is_some() as u32 + (run.verdict != track_check::Verdict::Unknown) as u32
+        }
+        "clock_life" => {
+            let run = rf_fuzz::clock_under(b);
+            run.taken + run.provisional + run.refused.iter().sum::<u32>()
+        }
+        "airtime" => {
+            let run = rf_fuzz::airtime_under(b);
+            run.counted + run.again + (run.above + run.no_longer) as u32
+        }
+        "airtime_meter" => {
+            let run = rf_fuzz::meter_under(b);
+            run.measured + run.on_frames.iter().sum::<u32>()
+        }
+        "band_lookup" => {
+            let run = rf_fuzz::spans_under(b);
+            run.contained + run.met + run.covered + run.clipped
+        }
+        "graph_ledger" => {
+            let run = rf_fuzz::ledger_under(b);
+            run.stored + run.seen + run.replaced + run.evicted + run.expired
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -162,7 +200,30 @@ fn sorted_list(input: &[u8], setup: usize) -> (Vec<(u16, u32)>, u32, u32) {
 /// The sorter's check costs some hundred times what a parser's does: it gets a
 /// fiftieth of the inputs here. The fuzzer has no such limit.
 fn iters_for(target: &str) -> u64 {
-    if target == "burst_list" { iters() / 50 } else { iters() }
+    match target {
+        "burst_list" => iters() / 50,
+        // some thousand frames of 64 bins, four times over
+        "spectra" => iters() / 200,
+        // up to 300 steps, four times over
+        "correlate" => iters() / 20,
+        // a recording through the pipeline five times
+        "iq_samples" => iters() / 50,
+        // every burst located four times over, at up to 24 cuts
+        "emitter_area" => iters() / 50,
+        // a unit's life twice over, with the store read several times a step
+        "update_store" => iters() / 20,
+        // every kept moment stamped twelve ways and every pair compared, at each step, twice
+        "clock_life" => iters() / 50,
+        // three slices counted a second way after every step, twice
+        "airtime" => iters() / 50,
+        // up to forty windows of forty spectra, twice
+        "airtime_meter" => iters() / 50,
+        // every edge held is compared with every one before, after every write, twice
+        "graph_ledger" => iters() / 100,
+        // the whole table several times for each of up to 64 spans, twice
+        "band_lookup" => iters() / 20,
+        _ => iters(),
+    }
 }
 
 fn iters() -> u64 {
@@ -906,4 +967,700 @@ fn the_seeds_for_the_lists_of_bursts_hold_the_scenes_they_are_named_for() {
     assert_eq!(rf_fuzz::bursts_of(&[0, 1, 2], &mut list), 0, "a burst is three bytes after the set-up");
     assert_eq!(rf_fuzz::bursts_of(&[0xFF; 4_096], &mut list), rf_fuzz::LIST_BURSTS);
     assert_eq!(list[rf_fuzz::LIST_BURSTS - 1].t_us, u64::MAX, "a time past the end of the counter stays at its end");
+}
+
+#[test]
+fn the_seeds_for_the_spectra_hold_the_scenes_they_are_named_for() {
+    // frames, windows, bursts, firings on groups of bursts (as ExpressLRS, as a hopper of
+    // unknown protocol), spans with firings on them (steady, periodic), reception events
+    // (degraded, restored)
+    type Scene = (&'static str, u32, u32, u64, (u32, u32), (u32, u32, u32), (u32, u32));
+    let scenes: [Scene; 18] = [
+        ("nothing-on-air", 2400, 6, 0, (0, 0), (0, 0, 0), (0, 0)),
+        // a firing in each of the six whole windows
+        ("link", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        ("link-at-868", 2464, 7, 120, (6, 0), (0, 0, 0), (0, 0)),
+        // a span from the second window, and its rule from the third window it stays in
+        ("carrier", 2464, 7, 0, (0, 0), (6, 3, 0), (0, 0)),
+        ("on-and-off", 2464, 7, 60, (0, 0), (6, 0, 3), (0, 0)),
+        ("hopper-and-carrier", 2464, 7, 150, (0, 6), (6, 3, 0), (0, 0)),
+        ("floor-leaves-its-range", 2900, 8, 0, (0, 0), (0, 0, 0), (1, 0)),
+        ("floor-in-its-range", 1664, 5, 100, (4, 0), (0, 0, 0), (0, 0)),
+        // times that are not a frame apart: the link is found all the same,
+        ("same-time-twice", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        ("a-gap", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        // twice in the windows a step back fell in, where its packets lie on two lattices,
+        ("time-goes-back", 2464, 6, 150, (9, 0), (0, 0, 0), (0, 0)),
+        ("link-at-the-end-of-the-counter", 2464, 7, 150, (6, 0), (0, 0, 0), (0, 0)),
+        ("gaps-at-the-end-of-the-counter", 2464, 7, 150, (5, 0), (0, 0, 0), (0, 0)),
+        // one burst of 400 was not finished when the frames ended
+        ("crowd", 864, 4, 399, (0, 4), (0, 0, 0), (0, 0)),
+        // the one against the edge of the band is measured and never ruled on
+        ("four-carriers", 1664, 5, 0, (0, 0), (16, 3, 0), (0, 0)),
+        // and not at all where the clock steps back every 20 ms: every burst is there, no lattice is
+        ("time-goes-back-in-a-burst", 2464, 6, 150, (0, 0), (0, 0, 0), (0, 0)),
+        // 6 dB is a span for the mean and never on air for the peak: no burst, no rule
+        ("too-weak", 1664, 5, 0, (0, 0), (4, 0, 0), (0, 0)),
+        // found by a fuzzer: 48 frames in eight windows, most of them two frames long
+        // between gaps, and a floor learned outside its range, said to be so once and
+        // to be back once
+        ("times-and-floor-at-odds", 48, 8, 0, (0, 0), (0, 0, 0), (1, 1)),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "spectra").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), scenes.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, scene) in seeds.iter().zip(scenes) {
+        let r = rf_fuzz::spectra_under(&seed.bytes, 0, 0);
+        assert_eq!((seed.name.as_str(), r.frames, r.windows, r.bursts, (r.links, r.hoppers), (r.spans, r.steady, r.periodic), (r.degraded, r.restored)), scene);
+    }
+
+    // the form is what the check reads
+    let frames = |input: &[u8]| {
+        let mut got = Vec::new();
+        let n = rf_fuzz::frames_of(input, &mut |t_us, bins| got.push((t_us, *bins)));
+        assert_eq!(n as usize, got.len());
+        got
+    };
+    assert!(frames(&[]).is_empty() && frames(&[0]).is_empty());
+    // a step of 0x00 is one frame, 0x3F sixty-four, 0x40 eight, 0x7F five hundred and twelve
+    assert_eq!([&[0u8, 0x00][..], &[0, 0x3F], &[0, 0x40], &[0, 0x7F]].map(|i| frames(i).len()), [1, 64, 8, 512]);
+    assert_eq!(frames(&[0; 4_096]).len(), rf_fuzz::SPECTRA_FRAMES as usize, "no more frames than the check reads");
+    let quiet = frames(&[0, 0x3F]);
+    assert_eq!((quiet[0].0, quiet[63].0), (10_000_000, 10_000_000 + 63 * 250));
+    assert!(quiet.iter().flat_map(|(_, bins)| bins).all(|l| (-915..=-885).contains(l)), "noise of 1.5 dB about the quiet level");
+    assert_eq!(frames(&[0x04, 0x00])[0].0, u64::MAX - 2_000_000);
+    // an emitter: slot 1, bin 40, 30 dB, four bins, twelve frames, sixteen frames go by
+    let lit = frames(&[0, 0x80 | 1 << 4 | 3 << 2, 2 << 6 | 40, 11 << 3 | 3]);
+    assert_eq!(lit.len(), 16);
+    for (f, (_, bins)) in lit.iter().enumerate() {
+        for (bin, level) in bins.iter().enumerate() {
+            let on = f < 12 && (40..44).contains(&bin);
+            assert_eq!((-615..=-585).contains(level), on, "frame {f} bin {bin}: {level}");
+        }
+    }
+    // an emitter set with nothing going by is on from the next frame; one cut off is not read
+    assert_eq!(frames(&[0, 0x80, 0x40 | 5, 31 << 3, 0x01]).iter().map(|(_, b)| b[5] > -750).collect::<Vec<_>>(), [true, true]);
+    assert!(frames(&[0, 0x8C, 0x45]).is_empty());
+    // what is odd about a time applies to the one frame after the step that says so
+    let times = |odd: u8| frames(&[0, 0x01, 0x80 | 1 << 2 | odd, 0, 0]).iter().map(|(t, _)| *t as i64 - 10_000_000).collect::<Vec<_>>();
+    assert_eq!([times(0), times(1), times(2), times(3)], [vec![0, 250, 500, 750], vec![0, 250, 250, 500], vec![0, 250, 300_250, 300_500], vec![0, 250, -2_250, -2_000]]);
+    // every level 5 dB up from the thousand-and-first frame, where the set-up says so
+    let raised = frames(&[0x08, 0x7F, 0x7F]);
+    assert!(raised[999].1.iter().all(|l| *l <= -885) && raised[1_000].1.iter().all(|l| (-865..=-835).contains(l)));
+
+    // the set-ups: the bins are channels of the plans
+    let (wide, narrow) = (rf_fuzz::spectra_config(0), rf_fuzz::spectra_config(1));
+    let plan = |name: &str| *elrs_detector::DOMAINS.iter().find(|d| d.name == name).unwrap();
+    assert!((0..64).all(|ch| plan("ISM2G4").channel_hz(ch) == wide.spectrum.first_bin_hz + ch as u64 * wide.spectrum.bin_hz as u64));
+    assert!((0..13).all(|ch| plan("EU868").channel_hz(ch) == narrow.spectrum.first_bin_hz + (2 + 5 * ch as u64) * narrow.spectrum.bin_hz as u64));
+    assert!(wide.floor_range_db10.is_none() && rf_fuzz::spectra_config(2).floor_range_db10 == Some(rf_fuzz::SPECTRA_FLOOR_RANGE_DB10));
+}
+
+#[test]
+fn the_seeds_for_the_correlator_hold_the_scenes_they_are_named_for() {
+    // (name, steps, hypotheses formed: one emitter stayed on air, a broadcast with a
+    // link, a link with no broadcast, a link with a steady emitter, with a periodic
+    // one, one emitter at two receivers; activities followed at the end; inputs that
+    // found no slot; every field of every hypothesis folded together, so that none
+    // changes unseen)
+    type Scene = (&'static str, u32, [u32; 6], u32, u32, u64);
+    let scenes: [Scene; 24] = [
+        ("one-link", 12, [1, 0, 0, 0, 0, 0], 1, 0, 0x67c84e89d1003a87),
+        ("link-and-broadcast", 24, [1, 1, 0, 0, 0, 0], 2, 0, 0x21703c370dcdfa7d),
+        ("link-without-broadcast", 30, [1, 0, 1, 0, 0, 0], 1, 0, 0x2857b2a0e79122c3),
+        ("a-second-broadcast-after-the-first", 63, [1, 2, 0, 0, 0, 0], 2, 0, 0xbf32d08873ef8b88),
+        ("a-hopper-and-a-broadcast", 24, [1, 0, 0, 0, 0, 0], 2, 0, 0xa9bc8d48b0064747),
+        ("no-broadcast-but-other-frames", 16, [1, 0, 1, 0, 0, 0], 1, 0, 0x60cd6b9c207d2451),
+        ("two-receivers", 24, [2, 0, 0, 0, 0, 1], 2, 0, 0x14edfd15da53b205),
+        ("three-receivers", 36, [3, 0, 0, 0, 0, 3], 3, 0, 0x53a251178afa816d),
+        ("two-receivers-with-wide-bounds", 40, [2, 0, 0, 0, 0, 0], 2, 0, 0x0d9bdcdee081e9c0),
+        ("a-hopper-at-two-receivers", 24, [2, 0, 0, 0, 0, 1], 2, 0, 0x64977101abbd15bf),
+        ("two-in-one-window", 36, [2, 0, 0, 0, 0, 1], 2, 0, 0x5436d7ba9e889dd3),
+        ("nearly-the-same-interval", 24, [2, 0, 0, 0, 0, 0], 2, 0, 0x2bc0da993c0e3d39),
+        ("a-link-stops-and-returns", 48, [4, 0, 0, 0, 0, 2], 2, 0, 0x3565109dd895f5fb),
+        ("link-and-steady-emitter", 19, [1, 0, 0, 1, 0, 0], 2, 0, 0x7587af364e6173ef),
+        ("link-and-periodic-emitter", 19, [1, 0, 0, 0, 1, 0], 2, 0, 0x53384a89d86aebe5),
+        ("steady-emitter-from-the-start", 19, [1, 0, 0, 0, 0, 0], 1, 0, 0x7124ad42bfcea050),
+        ("a-span-another-receiver-measured", 19, [1, 0, 0, 1, 0, 0], 2, 0, 0x25875e829fb38e59),
+        ("a-span-of-a-receiver-that-does-not-say", 19, [1, 0, 0, 0, 0, 0], 2, 0, 0xc538cf6dd74e26dc),
+        ("two-links-and-a-broadcast", 24, [2, 2, 0, 0, 0, 0], 3, 0, 0x0ea3210bc9a6fc15),
+        ("one-of-two-stops-and-returns", 80, [3, 0, 1, 0, 0, 2], 2, 0, 0xe654a260c36d2e2b),
+        ("the-clock-goes-back", 37, [2, 0, 0, 0, 0, 1], 2, 0, 0x542fae88c85b371b),
+        ("not-surely-stopped", 14, [1, 0, 0, 0, 0, 0], 2, 0, 0xf056691610a7fe12),
+        ("more-than-the-table-holds", 36, [8, 0, 0, 0, 0, 0], 8, 12, 0x769f0906307628dd),
+        ("at-the-end-of-the-counter", 48, [2, 0, 0, 0, 0, 1], 8, 10, 0x22e416f62570d02f),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "correlate").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), scenes.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, scene) in seeds.iter().zip(scenes) {
+        let r = rf_fuzz::correlate_under(&seed.bytes, 0, false);
+        assert_eq!((seed.name.as_str(), r.steps, r.formed, r.live, r.dropped, r.digest), scene, "{:#018x}", r.digest);
+    }
+    // every kind of hypothesis is formed by some seed
+    let all = scenes.iter().fold([0u32; 6], |sum, s| std::array::from_fn(|k| sum[k] + s.2[k]));
+    assert!(all.iter().all(|n| *n > 0), "{all:?}");
+
+    // The form the check reads: a set-up byte, then three bytes a step and no more
+    // than its most; what is left over of a step is not read.
+    let step = [0u8, 0, 20];
+    let long = [vec![0u8], step.repeat(rf_fuzz::CORRELATE_STEPS + 50), vec![0xFF, 0xFF]].concat();
+    assert_eq!(rf_fuzz::correlate_under(&long, 0, false).steps, rf_fuzz::CORRELATE_STEPS as u32);
+    assert_eq!((rf_fuzz::correlate_under(&[], 0, false).steps, rf_fuzz::correlate_under(&[0, 0, 0], 0, false).steps), (0, 0));
+    // no bound is wider than the time a run begins at, and the two set-ups differ
+    assert!(rf_fuzz::CORRELATE_BOUNDS_US.iter().all(|b| *b <= rf_fuzz::CORRELATE_T0_US));
+    let [usual, quick] = rf_fuzz::correlate_configs();
+    assert!(quick.min_firings < usual.min_firings && quick.min_overlap_us < usual.min_overlap_us && quick.no_broadcast_after_us < usual.no_broadcast_after_us);
+}
+
+#[test]
+fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
+    // (name, (whole samples, bytes left over, frames), (values that are no number,
+    // samples at full scale), (windows, bursts, too short, carriers), (spans, firings),
+    // level against a tone at full scale in tenths of a decibel, mean of each branch
+    // in thousandths of a count, the power in I against the power in Q in tenths of a
+    // decibel, every event as it prints folded together)
+    type Recording = (&'static str, (u64, u8, u64), (u64, u64), (u32, u64, u64, u64), (u32, u32), Option<i32>, Option<(i64, i64)>, Option<i32>, u64);
+    let recordings: [Recording; 19] = [
+        ("no-recording", (0, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), None, None, None, 0xcbf29ce484222325),
+        ("less-than-a-frame", (10, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), Some(-65), Some((6400, 6100)), Some(1), 0xcbf29ce484222325),
+        ("noise", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (0, 0), Some(-330), Some((83, 38)), Some(-2), 0x0f60328ca8d7bedc),
+        ("tone-in-unsigned-bytes", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (4, 1), Some(-65), Some((83, 38)), Some(0), 0x2171582f5c024111),
+        ("tone-in-signed-bytes", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (4, 1), Some(-65), Some((83, 38)), Some(0), 0x2171582f5c024111),
+        ("tone-in-16-bit", (500, 0, 31), (0, 0), (1, 0, 0, 0), (1, 0), Some(-65), Some((-3072, 10752)), Some(0), 0x378047bbd89c078b),
+        ("tone-in-floating-point", (500, 0, 31), (0, 0), (1, 0, 0, 0), (1, 0), Some(-65), Some((-3072, 10752)), Some(0), 0x378047bbd89c078b),
+        ("tone-in-bursts", (2000, 0, 125), (0, 0), (2, 0, 7, 0), (7, 0), Some(-95), Some((47, -25)), Some(0), 0x381a44d5bbf2b7cf),
+        ("frames-overlap-by-half", (2000, 0, 249), (0, 0), (4, 0, 6, 0), (10, 0), Some(-95), Some((47, -25)), Some(0), 0x2f4656df7cd1edd7),
+        ("no-window", (2000, 0, 125), (0, 0), (2, 0, 29, 0), (8, 0), Some(-95), Some((47, -25)), Some(0), 0x1bacd6def60a4372),
+        ("slowest-rate", (2000, 0, 125), (0, 0), (2, 4, 0, 0), (7, 0), Some(-95), Some((47, -25)), Some(0), 0x5d6f07e4e6716051),
+        ("begins-at-the-end-of-the-counter", (2000, 0, 125), (0, 0), (1, 4, 0, 0), (7, 0), Some(-95), Some((47, -25)), Some(0), 0xd19768108d7792c1),
+        ("nothing-but-zeros", (512, 0, 32), (0, 0), (1, 0, 0, 0), (0, 0), None, Some((0, 0)), None, 0x428cc8f35524460f),
+        ("lowest-value-throughout", (512, 0, 32), (0, 512), (1, 0, 0, 0), (10, 0), Some(30), Some((-32768000, -32768000)), None, 0x9df59964ab074b3d),
+        ("end-to-end-of-the-range", (1024, 0, 64), (0, 1024), (1, 0, 0, 0), (28, 1), Some(30), Some((-500, -500)), Some(0), 0xc8184abfaf50a97e),
+        ("floating-point-that-is-no-number", (168, 0, 10), (8, 40), (1, 0, 0, 0), (0, 0), Some(-30), Some((-4775619, 6280952)), Some(-5), 0xe025822eb29dd5da),
+        ("ends-inside-a-16-bit-sample", (100, 3, 6), (0, 0), (1, 0, 0, 0), (0, 0), Some(-66), Some((-56320, 81920)), Some(1), 0x599095f8b49cde68),
+        ("ends-inside-a-floating-point-sample", (100, 7, 6), (0, 0), (1, 0, 0, 0), (0, 0), Some(-66), Some((-56320, 81920)), Some(1), 0x599095f8b49cde68),
+        // a tone of 60 counts in I and 30 in Q is 6.0 dB; I's offset of 9 counts is its mean
+        ("one-branch-weaker", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (12, 3), Some(-84), Some((9083, 24)), Some(62), 0xb1be0a1dfbe17edc),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "iq_samples").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), recordings.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(recordings) {
+        let run = rf_fuzz::iq_replay(&seed.bytes, 0);
+        let r = run.report;
+        let got: Recording = (
+            expected.0,
+            (r.samples, r.trailing_bytes, r.frames),
+            (r.not_numbers, r.at_full_scale),
+            (r.windows, r.bursts, r.too_short, r.carriers),
+            (r.spans, r.firings.iter().sum()),
+            r.level_dbfs10(),
+            r.dc_milli(),
+            r.i_over_q_db10(),
+            run.digest,
+        );
+        assert_eq!(got, expected, "{:#018x}", run.digest);
+    }
+    // the same samples give the same events whether a byte is signed or not, and
+    // whether a sample is a 16-bit integer or a floating-point number
+    let digest = |name: &str| recordings.iter().find(|s| s.0 == name).unwrap().8;
+    assert_eq!(digest("tone-in-unsigned-bytes"), digest("tone-in-signed-bytes"));
+    assert_eq!(digest("tone-in-16-bit"), digest("tone-in-floating-point"));
+    assert_ne!(digest("slowest-rate"), digest("begins-at-the-end-of-the-counter"));
+    // some seed gets bursts through to the pipeline behind
+    assert!(recordings.iter().any(|s| s.3 .1 > 0));
+
+    // The form the check reads: a set-up byte, then the recording; each bit of the
+    // set-up changes what it says it changes.
+    let (plain, by_half, late) = (rf_fuzz::iq_settings(1), rf_fuzz::iq_settings(1 | 4), rf_fuzz::iq_settings(1 | 0x10));
+    assert_eq!((plain.hop, by_half.hop, plain.capture.start_us, late.capture.start_us), (rf_fuzz::IQ_BINS, rf_fuzz::IQ_BINS / 2, rf_fuzz::IQ_START_US, u64::MAX - 300));
+    assert_eq!((0..4).map(|f| rf_fuzz::iq_settings(f).capture.format.sample_bytes()).collect::<Vec<_>>(), [2, 2, 4, 8]);
+    assert_eq!((0..4u8).map(|r| rf_fuzz::iq_settings(r << 5).pipeline.spectrum.frame_us).collect::<Vec<_>>(), [2, 8, 16, 64]);
+    assert!(rf_fuzz::iq_settings(8).window != plain.window && plain.pipeline.window_us == 64 * plain.pipeline.spectrum.frame_us);
+    assert_eq!(plain.pipeline.steady.map(|s| (s.window_frames, s.min_width_hz)), Some((16, 500_000)));
+}
+
+#[test]
+fn the_seeds_for_the_areas_hold_the_scenes_they_are_named_for() {
+    // (name, (stations, bursts, arrivals), what became of the arrivals (groups, arrivals
+    // in them, in knots that left a choice, alone), what each burst's own arrivals gave
+    // (an area, too few receivers, reaches the edge, too wide, no place fits), every
+    // group and every answer folded together)
+    type Area = (&'static str, (u32, u32, u32), (u32, u32, u32, u32), (u32, u32, u32, u32, u32), u64);
+    let areas: [Area; 37] = [
+        ("three-stations", (3, 1, 3), (1, 3, 0, 0), (1, 0, 0, 0, 0), 0x7b8e44146a53d93d),
+        ("four-stations", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("eight-stations", (8, 1, 8), (1, 8, 0, 0), (1, 0, 0, 0, 0), 0x4f3b0bb43beab644),
+        ("two-stations", (2, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0x6486ad1396ec21d7),
+        ("heard-by-two-of-four", (4, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0xa56e1fce44fd0b9b),
+        ("clocks-that-are-exact", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x115b82bf2637dd54),
+        ("clocks-good-to-a-microsecond", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x5c68aea439ece494),
+        ("clocks-good-to-100-microseconds", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("clocks-of-unlike-quality", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("wider-than-the-limit", (4, 1, 4), (1, 4, 0, 0), (0, 0, 0, 1, 0), 0xa07d3ae507a8f7c0),
+        ("long-one-way-and-within-the-limit", (3, 1, 3), (1, 3, 0, 0), (1, 0, 0, 0, 0), 0x71d694f230c1de01),
+        ("long-one-way-and-over-the-limit", (3, 1, 3), (1, 3, 0, 0), (0, 0, 0, 1, 0), 0x6b73247cfb8a7fe1),
+        ("emitter-outside-the-area", (4, 1, 4), (1, 4, 0, 0), (0, 0, 0, 0, 1), 0x1d37f1a0d1c2762c),
+        ("emitter-at-the-north-edge", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("emitter-above-the-height-range", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xc811d50fd69308c0),
+        ("stations-above-the-height-range", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xefd7e9177bec99e0),
+        ("stations-at-unlike-heights", (3, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0x6486ad1396ec21d7),
+        ("a-signal-as-slow-as-allowed", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x8efe8a702a52ee08),
+        ("slowness-allowed-and-not-used", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xd5bf7fd4f04682ac),
+        ("antennas-off-their-stated-places", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x17b24452174b8e98),
+        ("antennas-that-may-be-off-and-are-not", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x09756a121b62f418),
+        ("antennas-off-on-a-line", (3, 1, 2), (1, 2, 0, 0), (0, 1, 0, 0, 0), 0x6486ad1396ec21d7),
+        ("two-bursts-apart-in-time", (4, 2, 8), (2, 8, 0, 0), (2, 0, 0, 0, 0), 0x3da731ce52321397),
+        ("two-bursts-at-once-on-one-channel", (4, 2, 8), (0, 0, 8, 0), (2, 0, 0, 0, 0), 0x018f9d192164d819),
+        ("two-bursts-at-once-on-two-channels", (4, 2, 8), (2, 8, 0, 0), (2, 0, 0, 0, 0), 0x3da731ce52321397),
+        ("centres-stated-apart-and-allowed", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("centres-stated-apart-and-not-allowed", (4, 1, 4), (0, 0, 0, 4), (1, 0, 0, 0, 0), 0x3d7a15f87996669a),
+        ("no-offset-allowed-and-none-stated", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("times-from-no-place", (4, 1, 4), (0, 0, 4, 0), (0, 0, 0, 0, 1), 0x58047bd8d0cf235b),
+        ("times-from-no-place-and-not-cut", (4, 1, 4), (0, 0, 4, 0), (0, 0, 0, 0, 1), 0x58047bd8d0cf235b),
+        ("not-cut-at-all", (4, 1, 4), (1, 4, 0, 0), (0, 0, 1, 0, 0), 0x1142419042ccb12c),
+        ("cut-as-deep-as-may-be", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x95ef0771688abaec),
+        ("an-area-that-is-not-square", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0x5302930ab675bcb4),
+        ("not-square-with-cells-of-100-m", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xd6d47e7d3a740264),
+        ("a-bench-in-millimetres", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xfce2afeb745c50c4),
+        ("a-region-in-hundreds-of-metres", (4, 1, 4), (1, 4, 0, 0), (1, 0, 0, 0, 0), 0xc459d33d37748ac4),
+        ("eight-bursts-heard-by-some", (8, 8, 35), (8, 35, 0, 0), (6, 1, 1, 0, 0), 0x60293249e6407ede),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "emitter_area").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), areas.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(areas) {
+        let r = rf_fuzz::area_under(&seed.bytes, false, false);
+        let got: Area = (expected.0, (r.stations, r.bursts, r.arrivals), r.paired, (r.within, r.too_few, r.reaches_edge, r.too_wide, r.inconsistent), r.digest);
+        assert_eq!(got, expected, "{:#018x}", r.digest);
+    }
+    // receivers that state a centre apart, where that is allowed, change nothing
+    let digest = |name: &str| areas.iter().find(|s| s.0 == name).unwrap().4;
+    assert_eq!(digest("centres-stated-apart-and-allowed"), digest("four-stations"));
+    assert_ne!(digest("centres-stated-apart-and-not-allowed"), digest("four-stations"));
+    // every answer the crate can give is among the seeds
+    for at in 0..5 {
+        assert!(areas.iter().any(|s| [s.3 .0, s.3 .1, s.3 .2, s.3 .3, s.3 .4][at] > 0), "answer {at}");
+    }
+    assert!(areas.iter().any(|s| s.2 .2 > 0) && areas.iter().any(|s| s.2 .3 > 0));
+}
+
+#[test]
+fn the_seeds_for_the_updates_hold_the_lives_they_are_named_for() {
+    // (name, starts (of an image not on trial, of one on trial, of the recovery image),
+    // images (staged, kept, given up, offers refused), writes to the store (whole, cut
+    // short, refused for its being spent), the floor at the end, every decision folded
+    // together)
+    type Life = (&'static str, (u32, u32, u32), (u32, u32, u32, u32), (u32, u32, u32), Option<u32>, u64);
+    let lives: [Life; 49] = [
+        ("as-it-left-the-factory", (3, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0x5f8759edc2133599),
+        ("an-update-kept", (2, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa03dd8a29ad7b25b),
+        ("an-update-never-confirmed", (3, 2, 0), (1, 0, 0, 0), (5, 0, 0), Some(100), 0x7f63de93c23d6542),
+        ("an-update-that-fails-its-self-test", (4, 1, 0), (1, 0, 1, 0), (4, 0, 0), Some(100), 0x1b62b8ee026290e9),
+        ("a-handshake-and-no-self-test", (3, 1, 0), (1, 0, 0, 0), (4, 0, 0), Some(100), 0x58203eb6e83b33e3),
+        ("a-report-from-an-image-not-on-trial", (2, 0, 0), (0, 0, 0, 0), (0, 0, 0), Some(100), 0xf32e1408ddd3acfb),
+        ("no-starts-given", (2, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0xea84d908d8ec1b10),
+        ("an-offer-during-a-trial", (1, 1, 0), (2, 1, 0, 2), (6, 0, 0), Some(105), 0x38d263a794ba3c02),
+        ("an-older-image-after-one-was-kept", (3, 2, 0), (2, 1, 0, 2), (7, 0, 0), Some(105), 0xbdef089106849d58),
+        ("two-updates-one-after-the-other", (4, 2, 0), (2, 2, 0, 1), (8, 0, 0), Some(110), 0xfe727ba2a6c32a11),
+        ("an-image-the-verifier-refuses", (3, 0, 0), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x77288312c658ddda),
+        ("an-image-older-than-it-says", (4, 1, 0), (2, 1, 0, 0), (7, 0, 0), Some(105), 0x1ea4ec5ec47518a0),
+        ("older-than-it-says-and-not-below-the-floor", (4, 2, 0), (2, 1, 0, 0), (8, 0, 0), Some(105), 0x76e6b055ba81c2cb),
+        ("the-kept-image-is-damaged", (2, 1, 2), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xee976ba89954477a),
+        ("the-kept-image-is-damaged-and-an-image-never-staged-does-not-run", (1, 1, 2), (1, 0, 0, 0), (3, 0, 0), Some(100), 0x17002b89c3347e81),
+        ("damaged-during-a-trial", (1, 2, 2), (1, 0, 0, 0), (5, 0, 0), Some(100), 0xfd975e8b9925471c),
+        ("an-image-that-gave-its-trial-up-and-the-kept-one-is-damaged", (2, 1, 2), (1, 0, 1, 0), (4, 0, 0), Some(100), 0xaf98903c9a7bd0bf),
+        ("the-trial-image-is-damaged", (3, 1, 0), (1, 0, 0, 0), (4, 0, 0), Some(100), 0xe1bdec0546041bd5),
+        ("every-kind-of-write-cut-at-every-field", (13, 24, 0), (12, 12, 0, 0), (60, 36, 0), Some(112), 0x642c128c2f129c01),
+        ("stagings-cut-at-every-field", (13, 1, 0), (1, 1, 0, 0), (16, 12, 0), Some(105), 0x3fd850b43c1ae2a0),
+        ("the-keeping-cut-short", (2, 2, 0), (1, 1, 0, 0), (5, 1, 0), Some(105), 0xe7983cde621675af),
+        ("the-keeping-cut-after-its-last-byte", (2, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa03dd8a29ad7b25b),
+        ("the-staging-cut-short", (3, 1, 0), (1, 0, 0, 0), (3, 1, 0), Some(100), 0x02cd43bae659f372),
+        ("a-start-cut-short", (3, 1, 0), (1, 0, 0, 0), (4, 1, 0), Some(100), 0x58203eb6e83b33e3),
+        ("settled-twice", (4, 1, 0), (1, 1, 0, 0), (6, 1, 0), Some(105), 0x7c0e4609f3c4f825),
+        ("a-store-nearly-spent", (1, 1, 2), (1, 0, 0, 1), (3, 0, 4), Some(100), 0xd40a1fe17ce071e8),
+        ("a-store-of-zeros", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("a-store-erased-to-ones", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("one-whole-copy-and-one-erased", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("one-erased-and-one-whole-copy", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-trial-as-found", (2, 2, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0x1c97bef8ec9e86e5),
+        ("two-copies-whose-numbers-are-not-neighbours", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("the-newer-copy-has-the-lower-floor", (0, 0, 4), (0, 0, 0, 0), (0, 0, 0), None, 0x05c46dafc9fdb8ce),
+        ("a-floor-above-every-image", (0, 0, 4), (0, 0, 0, 1), (0, 0, 0), Some(200), 0xc3714929d8e89b1c),
+        ("a-copy-with-one-bit-changed", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-a-slot-that-is-not-there", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-starts-left-and-no-trial", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-the-number-zero", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-a-trial-in-the-kept-slot", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-another-layout", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-the-layout-before-this-one", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-over-a-mark-that-is-not-one", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-right-checksum-and-the-number-not-the-same-at-both-ends", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-copy-written-out-byte-by-byte", (3, 1, 0), (1, 1, 0, 0), (4, 0, 0), Some(105), 0xa3d238758e4b0035),
+        ("a-trial-written-out-byte-by-byte", (2, 2, 0), (0, 0, 0, 1), (3, 0, 0), Some(100), 0x1c97bef8ec9e86e5),
+        ("a-second-copy-of-the-factory-image-runs", (3, 0, 0), (0, 0, 0, 0), (1, 0, 0), Some(100), 0x56050d1abdb6220b),
+        ("a-marked-slot-written-out-byte-by-byte", (1, 0, 2), (0, 0, 0, 0), (0, 0, 0), Some(100), 0x80b843ebac98f9c2),
+        ("a-store-written-for-the-first-time", (2, 1, 1), (1, 1, 0, 0), (5, 0, 0), Some(105), 0x52eb6b1de25e2af3),
+        ("the-first-write-cut-short", (2, 0, 2), (0, 0, 0, 0), (2, 1, 0), Some(100), 0x452b17c60300880b),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "update_store").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), lives.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(lives) {
+        let r = rf_fuzz::update_under(&seed.bytes);
+        let got: Life = (expected.0, (r.kept_starts, r.trial_starts, r.recovery_starts), (r.staged, r.kept, r.given_up, r.refused), (r.writes, r.cut, r.spent), r.floor, r.digest);
+        assert_eq!(got, expected, "{:#018x}", r.digest);
+    }
+    let digest = |name: &str| lives.iter().find(|s| s.0 == name).unwrap().5;
+    // a write cut after its last byte is a whole write
+    assert_eq!(digest("the-keeping-cut-after-its-last-byte"), digest("an-update-kept"));
+    // a copy that is not whole is as good as an erased one, whatever its checksum
+    for name in ["one-erased-and-one-whole-copy", "a-copy-written-out-byte-by-byte", "a-right-checksum-over-a-trial-in-the-kept-slot", "a-right-checksum-over-the-layout-before-this-one", "a-right-checksum-over-a-mark-that-is-not-one", "a-copy-with-one-bit-changed", "a-right-checksum-over-a-slot-that-is-not-there", "a-right-checksum-over-starts-left-and-no-trial", "a-right-checksum-over-the-number-zero", "a-right-checksum-over-another-layout", "a-right-checksum-and-the-number-not-the-same-at-both-ends"] {
+        assert_eq!(digest(name), digest("one-whole-copy-and-one-erased"), "{name}");
+    }
+    assert_eq!(digest("a-trial-written-out-byte-by-byte"), digest("a-trial-as-found"));
+    // every count is above nothing in some seed
+    for (at, what) in ["recovery", "given up", "refused", "cut", "spent"].iter().enumerate() {
+        assert!(lives.iter().any(|s| [s.1 .2, s.2 .2, s.2 .3, s.3 .1, s.3 .2][at] > 0), "{what}");
+    }
+    // a second copy of the factory's image runs when the first is damaged; marked as
+    // holding nothing proven, the same slot does not
+    let starts = |name: &str| lives.iter().find(|s| s.0 == name).unwrap().1;
+    assert_eq!((starts("a-second-copy-of-the-factory-image-runs"), starts("a-marked-slot-written-out-byte-by-byte")), ((3, 0, 0), (1, 0, 2)));
+}
+
+#[test]
+fn the_seeds_for_the_tracks_hold_the_pairs_they_are_named_for() {
+    use track_check::Verdict as V;
+    // (name, metres the two places are at least apart, the verdict with the least speed
+    // that joins them in tenths of a knot)
+    type Pair = (&'static str, Option<u64>, V);
+    let pairs: [Pair; 24] = [
+        ("the-same-place", Some(0), V::Possible { at_least_knots10: 0 }),
+        ("six-degrees-along-the-equator", Some(659432), V::Possible { at_least_knots10: 148 }),
+        ("three-degrees-along-a-meridian", Some(329829), V::Possible { at_least_knots10: 74 }),
+        ("pole-to-pole", Some(11652886), V::Possible { at_least_knots10: 2621 }),
+        ("half-way-round-the-equator", Some(11652886), V::Possible { at_least_knots10: 2621 }),
+        ("the-other-side-of-the-earth", Some(11894560), V::Possible { at_least_knots10: 2676 }),
+        ("across-the-date-line", Some(1299), V::Possible { at_least_knots10: 42 }),
+        ("across-the-date-line-on-the-equator", Some(1319), V::Possible { at_least_knots10: 42 }),
+        ("across-the-prime-meridian-on-the-equator", Some(659432), V::Possible { at_least_knots10: 148 }),
+        ("from-the-equator-to-60-north-half-way-round", Some(8577931), V::Possible { at_least_knots10: 1929 }),
+        ("the-other-side-of-the-earth-in-a-millisecond", Some(11894560), V::ImplausibleTrack { at_least_knots10: 4294967295 }),
+        ("round-a-pole", Some(50863), V::Possible { at_least_knots10: 11 }),
+        ("off-the-globe-to-the-north", None, V::Unknown),
+        ("off-the-globe-to-the-east", None, V::Unknown),
+        ("no-time-can-have-passed", Some(329), V::Unknown),
+        ("the-longest-time", Some(98959), V::Possible { at_least_knots10: 0 }),
+        ("a-ship-that-jumps", Some(98959), V::ImplausibleTrack { at_least_knots10: 32053 }),
+        ("a-ship-that-takes-a-day-over-it", Some(98959), V::Possible { at_least_knots10: 22 }),
+        ("a-ship-under-way", Some(329), V::Possible { at_least_knots10: 100 }),
+        ("a-step-north-and-a-step-east", Some(134), V::Possible { at_least_knots10: 260 }),
+        ("an-airliner", Some(2528), V::Possible { at_least_knots10: 4875 }),
+        ("an-airliner-that-jumps", Some(13194), V::ImplausibleTrack { at_least_knots10: 25608 }),
+        ("an-error-larger-than-the-distance", Some(109), V::Possible { at_least_knots10: 0 }),
+        ("a-millisecond-apart", Some(466), V::ImplausibleTrack { at_least_knots10: 9058315 }),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "track_pair").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), pairs.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(pairs) {
+        let r = rf_fuzz::track_under(&seed.bytes);
+        assert_eq!((expected.0, r.metres, r.verdict), expected);
+    }
+    // every verdict is among the seeds
+    assert!(pairs.iter().any(|s| s.2 == V::Unknown) && pairs.iter().any(|s| matches!(s.2, V::Possible { .. })) && pairs.iter().any(|s| matches!(s.2, V::ImplausibleTrack { .. })));
+}
+
+#[test]
+fn the_seeds_for_the_clock_hold_the_lives_they_are_named_for() {
+    use evidence_time::State as S;
+    // (name; readings taken with a bound, taken with none, found apart from the clock;
+    // readings refused for no source, no authentication, too large a step, being no
+    // better; the clock at the end: its state, whether its bounds hold, its bound in
+    // microseconds; every answer to a reading folded together)
+    type Life = (&'static str, (u32, u32, u32), [u32; 4], S, bool, u64, u64);
+    let lives: [Life; 22] = [
+        ("never-set", (0, 0, 0), [1, 0, 0, 0], S::Never, true, 18446744073709551615, 0xf3035a6ef9352110),
+        ("set-once-and-left-for-a-year", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 3162942293, 0x3663f7e5365c8980),
+        ("a-reading-early-by-all-it-states", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 740073, 0x2f74d17f2be00531),
+        ("a-reading-late-by-all-it-states", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 740073, 0x1e71076ed9023dcb),
+        ("dated-back-from-when-it-was-set", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 20000, 0xd2d7ef72a7c9e8e2),
+        ("set-again-and-narrower", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 20101, 0x58d1fe5a25dfc0fd),
+        ("no-better-and-refused", (1, 0, 0), [0, 0, 0, 1], S::Synchronised, true, 20101, 0x0148b229e5adfe18),
+        ("an-estimate-with-no-bound-then-a-bound", (1, 2, 0), [0, 2, 0, 0], S::Synchronised, true, 20000, 0xcd5ff20110cdb71d),
+        ("a-true-clock-and-an-untrue-reading-found-apart", (2, 0, 1), [0, 0, 0, 0], S::Synchronised, true, 3600380639, 0x7732cffe3399f436),
+        ("an-untrue-reading-first-and-a-true-one-found-apart", (2, 0, 1), [0, 0, 0, 0], S::Synchronised, true, 3600361139, 0xa78e69f1f3b4c55f),
+        ("an-untrue-reading-taken-unnoticed", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, false, 601, 0x1442628c1b0e2c1f),
+        ("an-untrue-reading-taken-unnoticed-and-found-by-the-next", (3, 0, 1), [0, 0, 0, 0], S::Synchronised, true, 2101, 0xdb37a6c528022cd8),
+        ("too-large-a-step", (1, 0, 0), [0, 0, 1, 0], S::Synchronised, true, 380037, 0xd37ce2d35cf38024),
+        ("no-step-allowed", (2, 0, 0), [0, 0, 1, 0], S::Synchronised, true, 6002, 0x8cdd988be4d08b56),
+        ("the-most-drift-a-configuration-may-state", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 500, 0x64214d0dd94ef48e),
+        ("the-least-drift", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 63072065, 0xdcf900c3fdb1a25a),
+        ("five-microseconds-after-the-epoch", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 8660865, 0xbab2d0a067a73440),
+        ("to-the-last-time-there-is", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 6307850784, 0xfa6fc6cfe07f15c5),
+        ("a-reading-that-states-almost-no-bound", (1, 0, 0), [0, 0, 1, 0], S::Synchronised, true, 18446744073709551615, 0x65036d2e041c967e),
+        ("a-reading-that-states-no-bound-at-all", (1, 1, 0), [0, 1, 0, 0], S::Synchronised, true, 20000, 0xfe5f2378fd68ee84),
+        ("the-limit-is-passed", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 740073, 0x513087ea6b2b01d5),
+        ("a-bound-that-is-exactly-the-limit", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 60000000, 0x5e3f41accf297b39),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "clock_life").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::clock_under(&seed.bytes);
+        let got: Life = (expected.0, (r.taken, r.provisional, r.disagreements), r.refused, r.state, r.sound, r.bound_us, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    assert_eq!((life("never-set").3, life("never-set").5), (S::Never, u64::MAX));
+    // found apart, the clock is right afterwards if either was
+    for name in ["a-true-clock-and-an-untrue-reading-found-apart", "an-untrue-reading-first-and-a-true-one-found-apart", "an-untrue-reading-taken-unnoticed-and-found-by-the-next"] {
+        assert!(life(name).1 .2 == 1 && life(name).4, "{name}");
+    }
+    // an untrue reading that states less than the clock's bound and lies inside it is
+    // taken, and nothing here can know: this check knows only because it keeps the world
+    assert_eq!((life("an-untrue-reading-taken-unnoticed").1, life("an-untrue-reading-taken-unnoticed").4), ((2, 0, 0), false));
+    // every kind of refusal is among them, and an estimate with no bound
+    for (at, why) in ["no source", "not authenticated", "too large a step", "no better"].iter().enumerate() {
+        assert!(lives.iter().any(|l| l.2[at] > 0), "{why}");
+    }
+    assert!(lives.iter().any(|l| l.1 .1 > 0));
+    // two hours at 100 parts in a million on top of the 20 ms the reading stated
+    assert_eq!(life("the-limit-is-passed").5, 20_000 + 720_073);
+    // a bound of exactly the limit (`rf_fuzz::CLOCK_LIMIT_US`), which is not above it
+    assert_eq!(life("a-bound-that-is-exactly-the-limit").5, rf_fuzz::CLOCK_LIMIT_US[1]);
+    // a bound too large to hold is no bound, from a clock that counts as synchronised
+    assert_eq!((life("a-reading-that-states-almost-no-bound").3, life("a-reading-that-states-almost-no-bound").5), (S::Synchronised, u64::MAX));
+}
+
+#[test]
+fn the_seeds_for_time_on_air_hold_the_lives_they_are_named_for() {
+    // (name; windows counted, and readings of a window already counted; readings that
+    // counted for nothing: in no slice, refused, out of order, too old, not measured;
+    // restarts; times a sum went above and came back; each slice's sum at the end in
+    // microseconds; every change folded together)
+    type Air = (&'static str, (u32, u32), [u64; 5], u64, (u64, u64), [u64; 3], u64);
+    let lives: [Air; 18] = [
+        ("a-thousandth-on-air-is-never-above", (70, 0), [0, 0, 0, 0, 0], 0, (0, 0), [0, 3540000, 0], 0xcbf29ce484222325),
+        ("always-on-air-is-above-after-one-window", (1, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 10000000, 0], 0xc1f6ba369b272fe6),
+        ("above-until-the-hour-has-passed", (1, 0), [0, 0, 0, 0, 0], 0, (1, 1), [0, 0, 0], 0xf2e4a46e079fa8a6),
+        ("above-and-the-unit-starts-again", (2, 0), [0, 0, 0, 0, 0], 1, (1, 1), [0, 1000000, 0], 0x11df6b77128ef2c7),
+        ("two-spans-of-one-window-count-once", (1, 3), [0, 0, 0, 0, 0], 0, (0, 0), [29970000, 0, 0], 0xcbf29ce484222325),
+        ("a-window-that-began-inside-the-last", (2, 0), [0, 0, 1, 0, 0], 0, (0, 0), [11000000, 0, 0], 0xcbf29ce484222325),
+        ("a-reading-from-the-boot-before", (1, 0), [0, 0, 1, 0, 0], 0, (0, 0), [1000000, 0, 0], 0xcbf29ce484222325),
+        ("readings-that-count-for-nothing", (1, 0), [2, 3, 0, 0, 1], 0, (0, 0), [1000000, 0, 0], 0xcbf29ce484222325),
+        ("reported-late-and-counted-where-it-began", (2, 0), [0, 0, 1, 0, 0], 0, (0, 0), [2000000, 0, 0], 0xcbf29ce484222325),
+        ("reported-later-than-the-hour-keeps", (2, 0), [0, 0, 0, 1, 0], 0, (0, 0), [1000000, 0, 0], 0xcbf29ce484222325),
+        ("nine-times-the-limit-of-the-widest-slice", (58, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 0, 3480000000], 0x267ddceea590e591),
+        ("half-on-air-in-stretches-cut-to-whole-per-cents", (24, 0), [0, 0, 0, 0, 0], 0, (1, 0), [120000000, 0, 0], 0xa79f94bdf00aaf1a),
+        ("the-time-of-another-boot-changes-nothing", (1, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 10000000, 0], 0xc1f6ba369b272fe6),
+        ("three-slices-a-tenth-of-the-time-on-air", (60, 0), [0, 0, 0, 0, 0], 0, (2, 0), [120000000, 118800000, 120000000], 0xbbc6690b13e56fa2),
+        ("windows-twenty-minutes-apart", (6, 0), [0, 0, 0, 0, 0], 0, (1, 0), [90000000, 0, 0], 0x29079f2a4de3660f),
+        ("windows-that-are-not-whole-milliseconds", (3, 0), [0, 0, 0, 0, 0], 0, (0, 0), [5991, 0, 0], 0xcbf29ce484222325),
+        ("back-to-exactly-the-limit", (37, 0), [0, 0, 0, 0, 0], 0, (1, 1), [0, 3600000, 0], 0xb90241e2f877a5e1),
+        ("between-the-limit-and-twice-the-limit", (8, 0), [0, 0, 0, 0, 0], 0, (1, 0), [0, 4000000, 0], 0x6f872d58f548da20),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "airtime").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::airtime_under(&seed.bytes);
+        let got: Air = (expected.0, (r.counted, r.again), r.dropped, r.restarts, (r.above, r.no_longer), r.on_air_us, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    // 70 minutes at a thousandth: the sum is the last 59 parts' 60 ms each, and never above
+    assert_eq!((life("a-thousandth-on-air-is-never-above").4, life("a-thousandth-on-air-is-never-above").5), ((0, 0), [0, 59 * 60_000, 0]));
+    assert_eq!(life("always-on-air-is-above-after-one-window").4, (1, 0));
+    for name in ["above-until-the-hour-has-passed", "above-and-the-unit-starts-again"] {
+        assert_eq!(life(name).4, (1, 1), "{name}");
+    }
+    // 10 s cut to a whole per cent, then the same window again in full, over 30 s a
+    // thousandth less, and over 1 s: once, by the largest
+    assert_eq!((life("two-spans-of-one-window-count-once").1, life("two-spans-of-one-window-count-once").5[0]), ((1, 3), 29_970_000));
+    assert_eq!(life("readings-that-count-for-nothing").2, [2, 3, 0, 0, 1]);
+    // every way of counting for nothing is among them, and a restart
+    for (at, why) in ["in no slice", "refused", "out of order", "too old", "not measured"].iter().enumerate() {
+        assert!(lives.iter().any(|l| l.2[at] > 0), "{why}");
+    }
+    assert!(lives.iter().any(|l| l.3 > 0));
+    // the 55th minute passes nine times the limit, and the sum goes on to 58 minutes
+    assert_eq!((life("nine-times-the-limit-of-the-widest-slice").4, life("nine-times-the-limit-of-the-widest-slice").5[2]), ((1, 0), 58 * 60_000_000));
+    assert_eq!(life("the-time-of-another-boot-changes-nothing").4, (1, 0));
+    assert_eq!(life("windows-that-are-not-whole-milliseconds").5[0], 3 * 1_997);
+    // back at the limit itself is no longer above; between the limit and twice the limit
+    // nothing more is said
+    assert_eq!((life("back-to-exactly-the-limit").4, life("back-to-exactly-the-limit").5[1]), ((1, 1), 3_600_000));
+    assert_eq!((life("between-the-limit-and-twice-the-limit").4, life("between-the-limit-and-twice-the-limit").5[1]), ((1, 0), 4_000_000));
+}
+
+#[test]
+fn the_seeds_for_the_meter_hold_the_lives_they_are_named_for() {
+    // (name; windows, and slices that hold a whole bin; windows that gave a share, and
+    // those that gave none for want of a floor, for a floor that moved, for frames that
+    // were not the ones counted; in measured windows, the frames in which a whole bin
+    // of each slice was on air, and those in which anything in the slice was; what a
+    // tally holds for each slice at the end, in microseconds; every share folded together)
+    type Metered = (&'static str, (u32, u32), (u32, [u32; 3]), [u32; 3], [u32; 3], [u64; 3], u64);
+    let lives: [Metered; 21] = [
+        ("no-share-before-a-floor", (1, 3), (0, [1, 0, 0]), [0, 0, 0], [0, 0, 0], [0, 0, 0], 0xd582fcb94ad7e744),
+        ("on-air-in-the-lowest-bin-of-each-slice", (2, 3), (1, [1, 0, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x36998037cdcc934e),
+        ("on-air-in-the-highest-bin-of-each-slice", (2, 3), (1, [1, 0, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x36998037cdcc934e),
+        ("at-the-limit-is-on-air-and-a-tenth-under-is-not", (2, 3), (1, [1, 0, 0]), [4, 4, 4], [4, 4, 4], [40000, 40000, 40000], 0x6472515edad41b04),
+        ("the-bin-below-reaches-over-the-edge", (2, 3), (1, [1, 0, 0]), [0, 0, 0], [3, 3, 3], [0, 0, 0], 0x07e74546cb507a97),
+        ("the-bin-below-ends-on-the-edge", (2, 3), (1, [1, 0, 0]), [0, 0, 0], [0, 0, 0], [0, 0, 0], 0x07e74546cb507a97),
+        ("a-floor-that-moved", (3, 3), (1, [1, 1, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x0818d23006a2004f),
+        ("frames-that-are-not-the-ones-counted", (5, 3), (1, [1, 0, 3]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x89b35f7ac53d250f),
+        ("spectra-of-another-length-in-between", (2, 3), (1, [1, 0, 0]), [1, 0, 0], [1, 0, 0], [9990, 0, 0], 0x26541d779b8c725d),
+        ("a-floor-that-drops", (3, 3), (2, [1, 0, 0]), [2, 2, 2], [2, 2, 2], [19980, 19980, 19980], 0xbf2ff6372d568750),
+        ("a-floor-that-rises", (3, 3), (2, [1, 0, 0]), [2, 2, 2], [2, 2, 2], [19980, 19980, 19980], 0xbf2ff6372d568750),
+        ("a-floor-as-high-as-a-level-goes", (3, 3), (2, [1, 0, 0]), [3, 3, 3], [3, 3, 3], [30000, 30000, 30000], 0x6e973f91d3927c11),
+        ("a-threshold-nothing-reaches", (2, 3), (1, [1, 0, 0]), [0, 0, 0], [0, 0, 0], [0, 0, 0], 0x07e74546cb507a97),
+        ("a-threshold-only-the-loudest-reaches", (2, 3), (1, [1, 0, 0]), [1, 0, 0], [1, 0, 0], [9990, 0, 0], 0x26541d779b8c725d),
+        ("on-air-at-the-floor-itself", (2, 3), (1, [1, 0, 0]), [1, 0, 1], [1, 0, 1], [9990, 0, 9990], 0x9786eff073e2fc0f),
+        ("one-bin-in-the-widest-slice-and-none-in-the-others", (3, 1), (2, [1, 0, 0]), [3, 0, 0], [6, 0, 0], [30000, 0, 0], 0x2a40c3f2b4b034de),
+        ("edges-on-half-hertz", (2, 1), (1, [1, 0, 0]), [2, 0, 0], [3, 0, 0], [19980, 0, 0], 0xb0bbb2037a75adfb),
+        ("one-frame-in-three", (2, 3), (1, [1, 0, 0]), [1, 1, 1], [1, 1, 1], [9990, 9990, 9990], 0xc91cdc4caba1c38d),
+        ("one-frame-in-forty", (2, 3), (1, [1, 0, 0]), [0, 1, 0], [0, 1, 0], [0, 10000, 0], 0xd4305e8ff2c3678e),
+        ("a-window-of-one-frame", (3, 3), (2, [1, 0, 0]), [1, 1, 1], [1, 1, 1], [10000, 10000, 10000], 0xa5c4a574a889dc1d),
+        ("a-minute-between-windows-and-the-unit-starts-again", (5, 3), (4, [1, 0, 0]), [32, 32, 32], [32, 32, 32], [160000, 160000, 160000], 0xea757a0be2c8e38c),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "airtime_meter").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::meter_under(&seed.bytes);
+        let got: Metered = (expected.0, (r.windows, r.watched), (r.measured, r.unmeasured), r.on_frames, r.true_frames, r.on_air_us, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    assert_eq!(life("no-share-before-a-floor").2, (0, [1, 0, 0]));
+    // three frames of 10 ms, all on air in every slice
+    for name in ["on-air-in-the-lowest-bin-of-each-slice", "on-air-in-the-highest-bin-of-each-slice"] {
+        assert_eq!((life(name).3, life(name).5), ([3, 3, 3], [30_000, 30_000, 30_000]), "{name}");
+    }
+    assert_eq!((life("at-the-limit-is-on-air-and-a-tenth-under-is-not").3, life("at-the-limit-is-on-air-and-a-tenth-under-is-not").5), ([4, 4, 4], [40_000, 40_000, 40_000]));
+    // on air in the slice, in a bin that reaches over its edge: not counted
+    assert_eq!((life("the-bin-below-reaches-over-the-edge").3, life("the-bin-below-reaches-over-the-edge").4), ([0, 0, 0], [3, 3, 3]));
+    assert_eq!((life("the-bin-below-ends-on-the-edge").3, life("the-bin-below-ends-on-the-edge").4), ([0, 0, 0], [0, 0, 0]));
+    assert_eq!(life("a-floor-that-moved").2, (1, [1, 1, 0]));
+    assert_eq!(life("frames-that-are-not-the-ones-counted").2, (1, [1, 0, 3]));
+    // every reason for no share is among them
+    for (at, why) in ["no floor yet", "the floor moved", "not the frames counted"].iter().enumerate() {
+        assert!(lives.iter().any(|l| l.2 .1[at] > 0), "{why}");
+    }
+    assert_eq!(life("spectra-of-another-length-in-between").3, [1, 0, 0]);
+    for name in ["a-floor-that-drops", "a-floor-that-rises"] {
+        assert_eq!((life(name).2 .0, life(name).3), (2, [2, 2, 2]), "{name}");
+    }
+    // nothing is as loud as the highest floor and six decibels, or as the highest threshold
+    assert_eq!(life("a-floor-as-high-as-a-level-goes").3, [3, 3, 3]);
+    assert_eq!((life("a-threshold-nothing-reaches").2 .0, life("a-threshold-nothing-reaches").3), (1, [0, 0, 0]));
+    assert_eq!(life("a-threshold-only-the-loudest-reaches").3, [1, 0, 0]);
+    assert_eq!(life("on-air-at-the-floor-itself").3, [1, 0, 1]);
+    assert_eq!(life("one-bin-in-the-widest-slice-and-none-in-the-others").1, (3, 1));
+    // one frame in three is 333 thousandths of 30 ms, cut to 9 990 µs; one in forty is 25 of 400 ms
+    assert_eq!(life("one-frame-in-three").5, [9_990, 9_990, 9_990]);
+    assert_eq!(life("one-frame-in-forty").5, [0, 10_000, 0]);
+    assert_eq!(life("a-window-of-one-frame").3, [1, 1, 1]);
+    // what was counted before the unit started again is not in the sum
+    assert_eq!(life("a-minute-between-windows-and-the-unit-starts-again").5, [160_000, 160_000, 160_000]);
+}
+
+#[test]
+fn the_seeds_for_the_ledger_hold_the_lives_they_are_named_for() {
+    // (name; writes that stored an edge, that found it there, and that were refused for
+    // the node quota, for want of a place, for the edge quota; edges replaced by their own
+    // writer, pushed out, pushed out inside the window, and expired; nodes and edges held
+    // at the end; what they are, folded together)
+    type Kept = (&'static str, (u32, u32, [u32; 3]), (u32, u32, u32, u32), (u32, u32), u64);
+    let lives: [Kept; 22] = [
+        ("every-window-a-node", (12, 0, [0, 0, 0]), (0, 0, 0, 0), (13, 12), 0xf5191eaf94d2c624),
+        ("on-use-one-standing-edge", (1, 11, [0, 0, 0]), (0, 0, 0, 0), (2, 1), 0xc9d4f0a9fd2ff9de),
+        ("every-kind-of-record", (15, 3, [0, 0, 0]), (0, 0, 0, 0), (12, 15), 0x63a9bfe09be03f1c),
+        ("again-a-second-before-the-window-ends", (1, 1, [0, 0, 0]), (0, 0, 0, 0), (2, 1), 0xddcf6a435de8389f),
+        ("again-when-the-window-has-passed", (2, 0, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0xb2834c7a5343a298),
+        ("a-sweep-a-second-early-takes-nothing", (1, 0, [0, 0, 0]), (0, 0, 0, 0), (2, 1), 0x7e584e862a337a4f),
+        ("a-sweep-at-the-window-takes-it", (2, 0, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0x266f49c6e11b3ff8),
+        ("a-writer-at-its-node-quota", (3, 0, [5, 0, 0]), (0, 0, 0, 0), (4, 3), 0xe0aa25d60eeab6f1),
+        ("a-writer-at-its-edge-quota-replaces-its-own", (6, 0, [0, 0, 0]), (1, 0, 0, 0), (5, 5), 0xa21a7d71d237a2d4),
+        ("a-writer-at-its-edge-quota-with-none-in-reach", (11, 0, [0, 0, 5]), (8, 0, 0, 0), (5, 3), 0xa8a76384edc58c36),
+        ("two-full-sets-lose-the-oldest", (17, 0, [0, 0, 0]), (0, 1, 1, 0), (10, 16), 0x0a2993169bfecafb),
+        ("two-full-sets-lose-one-past-the-window", (17, 0, [0, 0, 0]), (0, 1, 0, 0), (10, 16), 0xba1dd6fe8ff21a5f),
+        ("the-edge-that-makes-room-is-the-last-at-a-node-that-is-needed", (17, 0, [0, 0, 0]), (0, 1, 1, 0), (9, 16), 0x1edf4cb30039d80e),
+        ("no-place-for-two-nodes-and-nobody-pays", (16, 0, [0, 1, 0]), (0, 0, 0, 0), (15, 16), 0x1e95508380874d98),
+        ("a-node-table-that-is-full", (15, 0, [0, 5, 0]), (0, 0, 0, 0), (16, 15), 0xdd3ebb319f45083e),
+        ("an-edge-from-a-node-to-itself", (1, 1, [0, 0, 0]), (0, 0, 0, 1), (0, 0), 0xcbf29ce484222325),
+        ("a-node-outlives-the-edge-that-brought-it", (2, 0, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0x38732bfdc2364c1a),
+        ("two-kinds-of-edge-between-the-same-nodes", (2, 1, [0, 0, 0]), (0, 0, 0, 1), (2, 1), 0xdf4f4a65cb4c2f29),
+        ("no-place-for-a-node-is-said-before-the-edge-quota", (14, 0, [0, 10, 0]), (0, 0, 0, 0), (16, 14), 0x0add2c3c106dda62),
+        ("a-window-of-a-second", (3, 1, [0, 0, 0]), (0, 0, 0, 3), (0, 0), 0xcbf29ce484222325),
+        ("four-writers-over-one-storage", (11, 20, [25, 42, 0]), (0, 0, 0, 0), (16, 11), 0xf5394eed19cd021d),
+        ("four-writers-with-room", (34, 34, [26, 0, 4]), (7, 0, 0, 0), (27, 27), 0xd1bbcc36578c4db7),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "graph_ledger").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::ledger_under(&seed.bytes);
+        let got: Kept = (expected.0, (r.stored, r.seen, r.refused), (r.replaced, r.evicted, r.premature, r.expired), (r.nodes, r.edges), r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    // twelve windows: a node each and their sensor, or one edge from the band to the sensor
+    assert_eq!((life("every-window-a-node").3, life("on-use-one-standing-edge").3), ((13, 12), (2, 1)));
+    assert_eq!(life("on-use-one-standing-edge").1, (1, 11, [0, 0, 0]));
+    assert_eq!((life("again-a-second-before-the-window-ends").1, life("again-a-second-before-the-window-ends").2), ((1, 1, [0, 0, 0]), (0, 0, 0, 0)));
+    assert_eq!((life("again-when-the-window-has-passed").1, life("again-when-the-window-has-passed").2), ((2, 0, [0, 0, 0]), (0, 0, 0, 1)));
+    assert_eq!((life("a-sweep-a-second-early-takes-nothing").3, life("a-sweep-at-the-window-takes-it").3), ((2, 1), (2, 1)));
+    // four nodes: the sensor and three windows
+    assert_eq!((life("a-writer-at-its-node-quota").1, life("a-writer-at-its-node-quota").3), ((3, 0, [5, 0, 0]), (4, 3)));
+    assert_eq!(life("a-writer-at-its-edge-quota-replaces-its-own").2, (1, 0, 0, 0));
+    assert!(life("a-writer-at-its-edge-quota-with-none-in-reach").1 .2[2] > 0);
+    assert_eq!((life("two-full-sets-lose-the-oldest").2, life("two-full-sets-lose-one-past-the-window").2), ((0, 1, 1, 0), (0, 1, 0, 0)));
+    assert_eq!(life("the-edge-that-makes-room-is-the-last-at-a-node-that-is-needed").2, (0, 1, 1, 0));
+    // refused for want of a place, and all sixteen edges are still there
+    assert_eq!((life("no-place-for-two-nodes-and-nobody-pays").1, life("no-place-for-two-nodes-and-nobody-pays").3), ((16, 0, [0, 1, 0]), (15, 16)));
+    assert_eq!((life("a-node-table-that-is-full").1, life("a-node-table-that-is-full").3), ((15, 0, [0, 5, 0]), (16, 15)));
+    assert_eq!((life("an-edge-from-a-node-to-itself").1, life("an-edge-from-a-node-to-itself").3), ((1, 1, [0, 0, 0]), (0, 0)));
+    assert_eq!(life("a-node-outlives-the-edge-that-brought-it").3, (2, 1));
+    // stored twice, once for each kind, and the first is swept alone
+    assert_eq!((life("two-kinds-of-edge-between-the-same-nodes").1, life("two-kinds-of-edge-between-the-same-nodes").3), ((2, 1, [0, 0, 0]), (2, 1)));
+    assert_eq!(life("no-place-for-a-node-is-said-before-the-edge-quota").1, (14, 0, [0, 10, 0]));
+}
+
+#[test]
+fn the_seeds_for_the_band_plan_hold_the_spans_they_are_named_for() {
+    // (name; spans, and those cut at zero; bands that hold a span, bands a span reaches
+    // into, stated frequencies a span covers; every answer folded together)
+    type Looked = (&'static str, (u32, u32), (u32, u32, u32), u64);
+    let lives: [Looked; 14] = [
+        ("a-band-edge-to-edge", (1, 0), (2, 2, 0), 0x9464e1698e38a3ca),
+        ("a-hertz-over-either-edge", (2, 0), (2, 6, 0), 0x55644fae30fb6210),
+        ("a-hertz-inside-both-edges", (1, 0), (2, 2, 0), 0x9464e1698e38a3ca),
+        ("the-widest-band-of-the-slices", (1, 0), (1, 13, 3), 0x8add4c0e8054e0df),
+        ("one-frequency-on-each-edge", (4, 0), (10, 10, 0), 0x09400e1336ac44d2),
+        ("a-stated-frequency-by-itself", (3, 0), (0, 0, 1), 0x8b2de55a4af806c4),
+        ("a-stated-frequency-as-the-lower-edge", (2, 0), (0, 0, 5), 0x7a2de06653469e43),
+        ("a-stated-frequency-as-the-upper-edge", (2, 0), (0, 0, 1), 0x581cd0fa58d99645),
+        ("far-under-and-far-over", (1, 0), (0, 15, 5), 0x6d922981fe93d39f),
+        ("every-band-by-itself", (35, 0), (49, 67, 7), 0x973901cb552fbd07),
+        ("cut-at-zero", (3, 1), (0, 23, 10), 0x19ddbf32e565b0e3),
+        ("half-of-everything-around-one-band", (2, 2), (0, 70, 28), 0x7dd8a8e4232c4282),
+        ("the-highest-centre-there-is", (3, 0), (0, 0, 0), 0x81d23fd7003c2305),
+        ("the-lowest-centres", (4, 2), (0, 37, 18), 0x8b71694164f229d8),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "band_lookup").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::spans_under(&seed.bytes);
+        let got: Looked = (expected.0, (r.spans, r.clipped), (r.contained, r.met, r.covered), r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    let table = band_plan::BANDS.len() as u32;
+    // the alarm slice and the wide short-range band hold it, and still do a hertz inside
+    assert_eq!((life("a-band-edge-to-edge").2 .0, life("a-hertz-inside-both-edges").2 .0), (2, 2));
+    // a hertz over an edge only the wide band does, each time
+    assert_eq!(life("a-hertz-over-either-edge").2 .0, 2);
+    assert_eq!((life("every-band-by-itself").1 .0, life("every-band-by-itself").2 .0 >= table), (table, true));
+    // half of everything reaches into every band and covers every stated frequency
+    assert_eq!(life("half-of-everything-around-one-band").2, (0, 2 * table, 2 * band_plan::CENTRES.len() as u32));
+    assert_eq!(life("cut-at-zero").1, (3, 1));
+    // on the frequency it is covered, a hertz off it is not; above it lie the two of the ships
+    assert_eq!(life("a-stated-frequency-by-itself").2, (0, 0, 1));
+    assert_eq!(life("a-stated-frequency-as-the-lower-edge").2, (0, 0, 3 + 2));
+    assert_eq!(life("a-stated-frequency-as-the-upper-edge").2, (0, 0, 1));
 }
