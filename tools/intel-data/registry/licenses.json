@@ -2,6 +2,21 @@
  "schema": "heqk.license/1",
  "entries": [
   {
+   "id": "1hosts-terms",
+   "name": "1Hosts: MPL-2.0 stated, collected lists under their own terms",
+   "spdx": null,
+   "url": "https://github.com/badmojr/1Hosts",
+   "class": "UNKNOWN",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "derivatives": "unclear",
+   "share_alike": false,
+   "attribution_required": true,
+   "notes": "The repository's list of inputs contains MVPS and someonewhocares.org (non-commercial) and URLhaus (abuse.ch terms).",
+   "verified_on": "2026-12-28"
+  },
+  {
    "id": "abusech-cc0-ai-clause",
    "name": "abuse.ch CC0 projects (Feodo Tracker, SSLBL, YARAify) under the Platforms ToU AI clause",
    "spdx": "CC0-1.0",
@@ -165,6 +180,21 @@
    "attribution_required": true,
    "notes": "Terms page (2026-12-10) covers reporter accounts only; no grant for list use, redistribution or training.",
    "verified_on": "2026-12-10"
+  },
+  {
+   "id": "blocklistproject-terms",
+   "name": "The Block List Project: Unlicense stated, collected lists under their own terms",
+   "spdx": null,
+   "url": "https://github.com/blocklistproject/Lists/blob/main/LICENSE",
+   "class": "UNKNOWN",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "derivatives": "unclear",
+   "share_alike": false,
+   "attribution_required": true,
+   "notes": "Unlicense on the repository, but its configuration takes entries from hagezi (GPL-3.0) and from another collection.",
+   "verified_on": "2026-12-28"
   },
   {
    "id": "bot-iot-terms",
@@ -1622,6 +1652,21 @@
    "verified_on": "2026-11-18"
   },
   {
+   "id": "oisd-terms",
+   "name": "oisd: GPL-3.0 stated, collected lists under their own terms",
+   "spdx": null,
+   "url": "https://oisd.nl/faq",
+   "class": "UNKNOWN",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "derivatives": "unclear",
+   "share_alike": false,
+   "attribution_required": true,
+   "notes": "The FAQ names GPL v3.0. The site's own list of inputs contains abuse.ch URLhaus, whose terms restrict commercial use.",
+   "verified_on": "2026-12-28"
+  },
+  {
    "id": "openintel-terms",
    "name": "CC BY-NC-SA 4.0",
    "spdx": null,
@@ -2010,6 +2055,21 @@
    "attribution_required": true,
    "notes": "Per-source terms from the feeds research pass.",
    "verified_on": "2026-11-18"
+  },
+  {
+   "id": "stevenblack-hosts-terms",
+   "name": "StevenBlack/hosts: MIT for the project, own terms for each collected list",
+   "spdx": null,
+   "url": "https://github.com/StevenBlack/hosts/blob/master/readme.md",
+   "class": "RESTRICTED",
+   "commercial_use": "no",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "derivatives": "unclear",
+   "share_alike": true,
+   "attribution_required": true,
+   "notes": "MIT covers the project. The unified file contains lists for non-commercial use only (someonewhocares.org; MVPS, CC BY-NC-SA) and one under CC BY-SA 4.0 (KADhosts).",
+   "verified_on": "2026-12-28"
   },
   {
    "id": "stratosphere-mcfp-captures-terms",
