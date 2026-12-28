@@ -368,6 +368,7 @@ impl<const N: usize> Desk<N> {
     }
 
     /// Like [`approve`](Self::approve), with the second admin's touch.
+    #[allow(clippy::too_many_arguments)] // the ones of `approve`, and the change that waits
     pub fn approve_second<const U: usize, const K: usize>(&mut self, log: &mut Log<U, K>, visitor: Visitor, w: &Waiting, touch: &Touch, time: Time, site: &Site, out: &mut [u8]) -> Result<Step, Refusal> {
         let q = self.answered(visitor, log.tenant(), time)?;
         let Goal::Second { user } = q.goal else { return Err(Why::NotAsked.into()) };
