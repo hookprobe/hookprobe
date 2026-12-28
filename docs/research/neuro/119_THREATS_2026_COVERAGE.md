@@ -155,6 +155,24 @@ QEMU **without** the four points: **0 of 11 attacks seen, 8 of 8 look-alikes qui
 
 "Quiet" speaks for the rule under test: 20 tries of one port at an even pace raise rule 116, as before.
 
+### 5.2 The four points in the replay (2026-12-28)
+
+HomePods put them on the branch `fix/rule127-own-address` (8ca17dff8, not on main at the time of this test). Replayed through that kernel in QEMU:
+
+| | Main, 818faa93c | The branch as it is | The branch, replay corrected |
+|---|---|---|---|
+| Attacks seen, of 11 | 0 | 9 | **11** |
+| Harmless look-alikes quiet, of 8 | 8 | 8 | **8** |
+
+- **The two misses of the second column are the replay's, not the rule's.** Both are for rule 127, which must know the router's own address. The router registers it at
+  start-up, the replay never did. The correction is two lines in the replay, made in a throwaway copy and proposed to HomePods.
+- **Recorded lab attacks** (§4): rule 117 now sees three spreads that were missed (one sweep and two spreads over ports 5555 and 23). With the corrected replay, rule 127 sees the lab's
+  real ARP attack, which was missed before. No alert disappeared, and ordinary traffic raised none.
+- For that, the lab's own router was given the replay's hardware address in the recordings. Before, rule 127 rightly took it for an impostor.
+- **Open:** whether a frame that the router itself sent can come back in on a real board, where rule 127 would then report it. Not tested on a board.
+
+`tools/neuro-research/lab/check_branch.py REF FOLDER` repeats all of this for any kernel branch in about two minutes and lists every alert that changed.
+
 ## 6. What we should say openly
 
 heqk cannot see an account that is linked by a QR code, a password typed into a false page on a new name, an add-on that
