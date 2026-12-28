@@ -97,6 +97,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::channels_under(b);
             run.counted + run.by_reading + run.when_asked
         }
+        "channel_change" => {
+            let run = rf_fuzz::changes_under(b);
+            run.used + run.occupied + run.quiet
+        }
         "two_nodes" => {
             let run = rf_fuzz::pair_under(b);
             run.taken[0] + run.taken[1] + run.proposals[0] + run.proposals[1]
@@ -2269,4 +2273,99 @@ fn the_seeds_for_the_readings_of_the_channels_are_what_they_are_named_for() {
     assert_eq!((row("refused-readings-between-good-ones").1, row("refused-readings-between-good-ones").4), (5, (1, 1, 0)));
     // twelve of the thirty-four have a refusal in them
     assert_eq!(rows.iter().filter(|r| r.2.iter().sum::<u32>() == 0).count(), 22);
+}
+
+#[test]
+fn the_seeds_for_what_the_channels_show_are_what_they_are_named_for() {
+    // (name; shares used; refused: no such channel, unfit, out of order; shares that were
+    // neither; channels first shown quiet and occupied; changes to occupied and to quiet;
+    // everything folded together)
+    type Row = (&'static str, u32, [u32; 3], u32, [u32; 2], (u32, u32), u64);
+    let rows: [Row; 34] = [
+        ("nothing-at-all", 0, [0, 0, 0], 0, [0, 0], (0, 0), 0xa8c7f832281a39c5),
+        ("one-share", 1, [0, 0, 0], 0, [0, 0], (0, 0), 0x09aef66dfb73318e),
+        ("quiet-and-then-occupied", 12, [0, 0, 0], 0, [1, 0], (1, 0), 0x83c99b80ad3871c7),
+        ("first-seen-occupied-and-then-quiet", 14, [0, 0, 0], 0, [0, 1], (0, 1), 0xf75022665ba85b88),
+        ("occupied-quiet-and-occupied-again", 20, [0, 0, 0], 0, [1, 0], (2, 1), 0x8a0180e4ce6496e2),
+        ("three-seconds-are-not-longer-than-three", 13, [0, 0, 0], 0, [1, 0], (0, 0), 0x112af15039b84e1a),
+        ("a-share-between-the-two-ends-a-stretch", 18, [0, 0, 0], 2, [1, 0], (1, 0), 0xd1ad75d4163c96ae),
+        ("a-quiet-share-ends-a-stretch", 14, [0, 0, 0], 0, [1, 0], (1, 0), 0xf4be4a6c8f8e24cd),
+        ("an-occupied-share-ends-a-quiet-stretch", 16, [0, 0, 0], 0, [0, 1], (0, 1), 0xd490d01d262cb33e),
+        ("a-gap-that-is-passed-over", 10, [0, 0, 0], 0, [1, 0], (1, 0), 0xeda0f4a6f6961f67),
+        ("a-gap-too-long", 12, [0, 0, 0], 0, [1, 0], (1, 0), 0x9513e707f39aeee0),
+        ("a-long-silence-and-what-was-shown-stands", 17, [0, 0, 0], 0, [1, 0], (1, 1), 0x5c0fc8efc944de00),
+        ("a-restart-in-a-stretch", 13, [0, 0, 0], 0, [1, 0], (1, 0), 0xfb275cd8b4ab8c47),
+        ("a-change-across-a-restart", 16, [0, 0, 0], 0, [1, 0], (1, 1), 0x26f3f11758955e17),
+        ("a-share-of-the-boot-before", 10, [0, 0, 2], 0, [1, 0], (1, 0), 0x285482bf26cca044),
+        ("the-boot-before-on-a-channel-not-seen-since", 9, [0, 0, 1], 0, [1, 0], (0, 0), 0x098bb263cf9b227d),
+        ("a-share-before-the-last-ended", 10, [0, 0, 2], 0, [1, 0], (1, 0), 0x2b0444c9b3f0d32a),
+        ("no-such-channel", 1, [5, 0, 0], 0, [0, 0], (0, 0), 0x09aef66dfb73318e),
+        ("shares-that-do-not-fit", 10, [0, 3, 0], 0, [1, 0], (1, 0), 0xf1ee2838a960854b),
+        ("every-refusal-in-its-order", 2, [1, 2, 1], 0, [0, 0], (0, 0), 0xfc21d038fe614646),
+        ("refused-shares-in-a-stretch", 10, [1, 1, 1], 0, [1, 0], (1, 0), 0xb728aed2870e57f1),
+        ("all-sixteen-channels-at-once", 256, [0, 0, 0], 0, [16, 0], (16, 16), 0xa1a96d71db408b3a),
+        ("two-channels-take-turns", 36, [0, 0, 0], 0, [1, 1], (2, 2), 0x94e296fb332d2b9c),
+        ("windows-of-a-quarter-second", 34, [0, 0, 0], 0, [1, 0], (1, 0), 0xc4853191b8378be5),
+        ("one-window-longer-than-the-time", 5, [0, 0, 0], 0, [1, 0], (1, 1), 0x17a00758dce4f459),
+        ("the-longest-window-there-is", 3, [0, 0, 0], 0, [1, 0], (1, 1), 0x677725fe93b95863),
+        ("no-time-to-wait", 7, [0, 0, 0], 1, [1, 0], (2, 2), 0x2980e3887f30103f),
+        ("no-gap-allowed", 12, [0, 0, 0], 0, [1, 0], (1, 0), 0xd8c63e4ffdb2a445),
+        ("the-two-shares-one-apart", 8, [0, 0, 0], 0, [1, 0], (2, 1), 0x572bef9bbceaf108),
+        ("the-whole-or-nothing", 9, [0, 0, 0], 3, [1, 0], (1, 1), 0x4947baedb4f7af7c),
+        ("any-sample-at-the-level-is-occupied", 6, [0, 0, 0], 0, [1, 0], (1, 1), 0xb2402084e95d336f),
+        ("long-times-and-long-windows", 10, [0, 0, 0], 0, [1, 0], (1, 1), 0x8efee1bf3ffe06b6),
+        ("the-end-of-the-clock", 13, [0, 0, 1], 0, [1, 0], (0, 0), 0xc408c1e97dcadfb8),
+        ("shares-by-the-byte", 11, [0, 1, 0], 5, [0, 1], (0, 0), 0xe32b1e33814f130a),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "channel_change").collect();
+    assert_eq!(seeds.len(), rows.len());
+    for (seed, want) in seeds.iter().zip(rows) {
+        let r = rf_fuzz::changes_under(&seed.bytes);
+        assert_eq!((r.used, r.refused, r.between, r.first, (r.occupied, r.quiet), r.digest), (want.1, want.2, want.3, want.4, want.5, want.6), "{}", seed.name);
+        assert_eq!(seed.name, want.0);
+        // every step is a share used or a share refused
+        assert_eq!(r.used as usize + r.refused.iter().sum::<u32>() as usize, (seed.bytes.len() - 1) / 3, "{}", seed.name);
+    }
+    let row = |name: &str| *rows.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no seed named {name}"));
+    // a channel shown quiet and then occupied is one change, and one first seen occupied
+    // is none until it goes quiet
+    assert_eq!((row("quiet-and-then-occupied").4, row("quiet-and-then-occupied").5), ([1, 0], (1, 0)));
+    assert_eq!((row("first-seen-occupied-and-then-quiet").4, row("first-seen-occupied-and-then-quiet").5), ([0, 1], (0, 1)));
+    assert_eq!(row("occupied-quiet-and-occupied-again").5, (2, 1));
+    // a stretch as long as the time, and no longer, says nothing
+    assert_eq!((row("three-seconds-are-not-longer-than-three").4, row("three-seconds-are-not-longer-than-three").5), ([1, 0], (0, 0)));
+    // what ends a stretch, and what does not
+    assert_eq!((row("a-share-between-the-two-ends-a-stretch").3, row("a-share-between-the-two-ends-a-stretch").5), (2, (1, 0)));
+    assert_eq!((row("a-quiet-share-ends-a-stretch").5, row("an-occupied-share-ends-a-quiet-stretch").5), ((1, 0), (0, 1)));
+    assert_eq!((row("a-gap-that-is-passed-over").1, row("a-gap-that-is-passed-over").5), (10, (1, 0)));
+    assert_eq!((row("a-gap-too-long").1, row("a-gap-too-long").5), (12, (1, 0)));
+    assert_eq!((row("a-restart-in-a-stretch").1, row("a-restart-in-a-stretch").5), (13, (1, 0)));
+    // what was shown stands through a silence and through a restart
+    assert_eq!((row("a-long-silence-and-what-was-shown-stands").5, row("a-change-across-a-restart").5), ((1, 1), (1, 1)));
+    // each refusal, alone; and a share of the boot before is in order on a channel that
+    // has not been seen since
+    assert_eq!((row("no-such-channel").1, row("no-such-channel").2), (1, [5, 0, 0]));
+    assert_eq!((row("shares-that-do-not-fit").2, row("shares-that-do-not-fit").5), ([0, 3, 0], (1, 0)));
+    assert_eq!((row("a-share-before-the-last-ended").2, row("a-share-before-the-last-ended").5), ([0, 0, 2], (1, 0)));
+    assert_eq!((row("a-share-of-the-boot-before").2, row("a-share-of-the-boot-before").5), ([0, 0, 2], (1, 0)));
+    assert_eq!((row("the-boot-before-on-a-channel-not-seen-since").1, row("the-boot-before-on-a-channel-not-seen-since").2), (9, [0, 0, 1]));
+    // with two things wrong, the first that applies
+    assert_eq!((row("every-refusal-in-its-order").1, row("every-refusal-in-its-order").2), (2, [1, 2, 1]));
+    // what was refused leaves the stretch as it would have been
+    assert_eq!((row("refused-shares-in-a-stretch").2, row("refused-shares-in-a-stretch").5), ([1, 1, 1], (1, 0)));
+    // every channel on its own
+    assert_eq!((row("all-sixteen-channels-at-once").1, row("all-sixteen-channels-at-once").4, row("all-sixteen-channels-at-once").5), (256, [16, 0], (16, 16)));
+    assert_eq!((row("two-channels-take-turns").4, row("two-channels-take-turns").5), ([1, 1], (2, 2)));
+    // windows of other lengths
+    assert_eq!((row("windows-of-a-quarter-second").5, row("one-window-longer-than-the-time").5, row("the-longest-window-there-is").5), ((1, 0), (1, 1), (1, 1)));
+    assert_eq!((row("long-times-and-long-windows").4, row("long-times-and-long-windows").5), ([1, 0], (1, 1)));
+    // the other set-ups
+    assert_eq!((row("no-time-to-wait").3, row("no-time-to-wait").5, row("no-gap-allowed").5), (1, (2, 2), (1, 0)));
+    assert_eq!((row("the-two-shares-one-apart").3, row("the-two-shares-one-apart").5), (0, (2, 1)));
+    assert_eq!((row("the-whole-or-nothing").3, row("the-whole-or-nothing").5, row("any-sample-at-the-level-is-occupied").5), (3, (1, 1), (1, 1)));
+    // nothing is said of shares that stand alone at the end of the clock
+    assert_eq!((row("the-end-of-the-clock").2, row("the-end-of-the-clock").5), ([0, 0, 1], (0, 0)));
+    assert_eq!((row("shares-by-the-byte").2, row("shares-by-the-byte").3, row("shares-by-the-byte").4), ([0, 1, 0], 5, [0, 1]));
+    // twenty-six of the thirty-four say a change
+    assert_eq!(rows.iter().filter(|r| r.5 != (0, 0)).count(), 26);
 }

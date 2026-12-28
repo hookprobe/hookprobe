@@ -44,6 +44,11 @@
 //! radio listens to one channel at a time the shares of all channels add up to no more
 //! than the whole.
 //!
+//! # What has changed
+//!
+//! [`change::Follow`] takes the shares window after window and says when a channel that
+//! was quiet has been occupied for longer than a set time, and the other way round.
+//!
 //! # Where the numbers come from
 //!
 //! Channels 11 to 26 at 2405 to 2480 MHz, 5 MHz apart, are the plan in
@@ -52,6 +57,8 @@
 //! to state ([`Setup`]): nothing has been measured, and there is no default.
 
 use sensor_ingest::{Detail, Observation, Unit};
+
+pub mod change;
 
 /// The first and the last channel of the plan, and how many there are.
 pub const FIRST: u8 = 11;
@@ -67,6 +74,18 @@ pub const fn centre_khz(channel: u8) -> Option<u32> {
         return None;
     }
     Some(FIRST_CENTRE_KHZ + (channel - FIRST) as u32 * SPACING_KHZ)
+}
+
+/// The channel with this centre. `None` for any other frequency.
+pub const fn channel_of(centre_khz: u32) -> Option<u8> {
+    if centre_khz < FIRST_CENTRE_KHZ || !(centre_khz - FIRST_CENTRE_KHZ).is_multiple_of(SPACING_KHZ) {
+        return None;
+    }
+    let steps = (centre_khz - FIRST_CENTRE_KHZ) / SPACING_KHZ;
+    if steps >= CHANNELS as u32 {
+        return None;
+    }
+    Some(FIRST + steps as u8)
 }
 
 /// What the radio measured while it listened to one channel.
@@ -380,8 +399,11 @@ mod tests {
     fn the_channels_are_the_plan_and_each_lies_in_a_published_band() {
         assert_eq!((centre_khz(11), centre_khz(26), centre_khz(10), centre_khz(27)), (Some(2_405_000), Some(2_480_000), None, None));
         assert_eq!((LAST - FIRST) as usize + 1, CHANNELS);
+        // a frequency is a channel's only when it is its centre
+        assert_eq!((channel_of(2_405_000), channel_of(2_480_000), channel_of(2_400_000), channel_of(2_485_000), channel_of(2_407_500), channel_of(0)), (Some(11), Some(26), None, None, None, None));
         for channel in FIRST..=LAST {
             let centre = centre_khz(channel).unwrap();
+            assert_eq!(channel_of(centre), Some(channel));
             assert_eq!((centre - FIRST_CENTRE_KHZ) % SPACING_KHZ, 0);
             assert!(band_plan::containing(centre as u64 * 1_000, SETUP.width_khz as u64 * 1_000).next().is_some(), "channel {channel} lies in no band of the plan");
         }

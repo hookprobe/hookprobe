@@ -35,3 +35,5 @@ sensor-unit = { path = "../sensor-unit" }
 rf-correlate = { path = "../rf-correlate" }
 # the tally of a slice's time on air, to show a slice's share crossing the link
 slice-airtime = { path = "../slice-airtime" }
+# the meter of the 802.15.4 channels, to show its figures crossing the link and what follows them
+channel-occupancy = { path = "../channel-occupancy" }

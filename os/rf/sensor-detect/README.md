@@ -312,6 +312,12 @@ source and no actor; the module has no word for either, and a test holds it to t
 raises no alert and writes no record: it reports a change, and what follows is the rule
 path's. It has no default range and no default time, since no receiver has been calibrated.
 
+**The 802.15.4 channels** (`tests/channels.rs`): the lowest level of each of the sixteen
+channels, as [`channel-occupancy`](../channel-occupancy/) hands it on, through a simulated
+unit, a link and the path into a watch with a range a channel. Made-up readings; that
+crate's README has the table, and the limit: a level that rises over the level its samples
+are counted from leaves the watch with no reading at all.
+
 **The whole way** (`tests/reception.rs`): spectra whose level is stepped at 2 s and back at
 4 s, through `burst-extract`, whose learned floor the simulated unit reads every 100 ms and
 sends as a record; the node's table, the path and a watch with a range 5 dB either side of

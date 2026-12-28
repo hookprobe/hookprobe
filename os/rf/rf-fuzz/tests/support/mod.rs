@@ -180,6 +180,7 @@ pub fn seeds() -> Vec<Seed> {
     restart_seeds(&mut out);
     peers_seeds(&mut out);
     channel_seeds(&mut out);
+    change_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -2318,4 +2319,60 @@ fn channel_seeds(out: &mut Vec<Seed>) {
     life("shares-that-do-not-divide", usual, &[vec![reading(11, at_once, ten_ms, three, 6, 2); 3], vec![reading(12, at_once, ten_ms, sixteen, 5, 2); 3], vec![reading(13, at_once, ten_ms, three, 11, 0); 3]]);
     life("the-shortest-dwells-are-too-little", setup(0, 0, 0, false, false), &[(0..48).map(|k| reading(11 + k % 16, at_once, shortest, sixteen, (k % 5) * 4, 1)).collect()]);
     life("the-longest-window-and-the-least-share", setup(3, 2, 0, true, false), &[round(&|c| c % 3 * 8), round(&|c| c % 2 * 16), vec![asked(a_window)]]);
+}
+
+fn change_seeds(out: &mut Vec<Seed>) {
+    // shares of the sixteen channels in the form `rf_fuzz::changes_under` reads: a set-up,
+    // then steps of three bytes
+    let setup = |shares: u8, hold: u8, clear: u8, gap: u8| shares | hold << 2 | clear << 4 | gap << 6;
+    // occupied from a quarter and quiet up to a twentieth; occupied for longer than 3 s,
+    // quiet for longer than 5 s; shares no more than 1.5 s apart
+    let usual = setup(0, 0, 0, 0);
+    // when a share begins after the channel's last one ended, and how long its window was
+    let (at_once, a_moment, the_gap, past_the_gap, a_long_silence, before, far) = (0u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8);
+    let (a_second, a_quarter, four_seconds, the_longest, no_time) = (0u8, 4u8, 5u8, 6u8, 7u8);
+    // what share it has
+    let (nothing, quiet, over_quiet, under_busy, busy, whole, over_the_whole) = (0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8);
+    let share = |channel: u8, when: u8, window: u8, share: u8| [channel - 11, when | window << 3, share];
+    let next = |channel: u8, what: u8| share(channel, at_once, a_second, what);
+    // whatever measures starts again before this share; and a share said to be of the boot before
+    let restarted = |step: [u8; 3]| [step[0] | 0x20, step[1], step[2]];
+    let of_before = |step: [u8; 3]| [step[0] | 0x40, step[1], step[2]];
+    let mut life = |name: &str, setup: u8, steps: &[Vec<[u8; 3]>]| add(out, "channel_change", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+
+    life("nothing-at-all", usual, &[]);
+    life("one-share", usual, &[vec![next(11, nothing)]]);
+    life("quiet-and-then-occupied", usual, &[vec![next(15, quiet); 6], vec![next(15, busy); 6]]);
+    life("first-seen-occupied-and-then-quiet", usual, &[vec![next(20, whole); 6], vec![next(20, nothing); 8]]);
+    life("occupied-quiet-and-occupied-again", usual, &[vec![next(12, nothing); 6], vec![next(12, busy); 4], vec![next(12, quiet); 6], vec![next(12, whole); 4]]);
+    life("three-seconds-are-not-longer-than-three", usual, &[vec![next(13, nothing); 6], vec![next(13, busy); 3], vec![next(13, nothing)], vec![next(13, busy); 3]]);
+    life("a-share-between-the-two-ends-a-stretch", usual, &[vec![next(11, nothing); 6], vec![next(11, busy); 3], vec![next(11, under_busy)], vec![next(11, busy); 3], vec![next(11, over_quiet)], vec![next(11, busy); 4]]);
+    life("a-quiet-share-ends-a-stretch", usual, &[vec![next(14, nothing); 6], vec![next(14, busy); 3], vec![next(14, quiet)], vec![next(14, busy); 4]]);
+    life("an-occupied-share-ends-a-quiet-stretch", usual, &[vec![next(14, whole); 4], vec![next(14, nothing); 5], vec![next(14, busy)], vec![next(14, nothing); 6]]);
+    life("a-gap-that-is-passed-over", usual, &[vec![next(16, nothing); 6], vec![next(16, busy); 2], vec![share(16, the_gap, a_second, busy), next(16, busy)]]);
+    life("a-gap-too-long", usual, &[vec![next(16, nothing); 6], vec![next(16, busy); 2], vec![share(16, past_the_gap, a_second, busy), next(16, busy), next(16, busy), next(16, busy)]]);
+    life("a-long-silence-and-what-was-shown-stands", usual, &[vec![next(17, nothing); 6], vec![next(17, busy); 4], vec![share(17, a_long_silence, a_second, busy)], vec![next(17, nothing); 6]]);
+    life("a-restart-in-a-stretch", usual, &[vec![next(18, nothing); 6], vec![next(18, busy); 3], vec![restarted(next(18, busy))], vec![next(18, busy); 3]]);
+    life("a-change-across-a-restart", usual, &[vec![next(18, nothing); 6], vec![restarted(next(18, busy))], vec![next(18, busy); 3], vec![next(18, nothing); 6]]);
+    life("a-share-of-the-boot-before", usual, &[vec![next(19, nothing); 6], vec![restarted(next(19, busy)), next(19, busy)], vec![of_before(next(19, busy)), of_before(share(19, far, a_second, busy))], vec![next(19, busy); 2]]);
+    life("the-boot-before-on-a-channel-not-seen-since", usual, &[vec![next(19, nothing); 6], vec![restarted(next(20, nothing))], vec![of_before(next(19, nothing)), of_before(share(19, before, a_second, nothing)), next(19, busy)]]);
+    life("a-share-before-the-last-ended", usual, &[vec![next(21, nothing); 6], vec![next(21, busy); 3], vec![share(21, before, a_second, busy); 2], vec![next(21, busy)]]);
+    life("no-such-channel", usual, &[vec![[16, 0, 4], [17, 0, 4], [18, 0, 4], [19, 0, 4], [31, 0, 0]], vec![next(11, nothing)]]);
+    life("shares-that-do-not-fit", usual, &[vec![next(22, nothing); 6], vec![next(22, busy); 3], vec![next(22, over_the_whole), share(22, at_once, no_time, busy), share(22, at_once, no_time, over_the_whole)], vec![next(22, busy)]]);
+    // each with two things wrong: the first that applies is the one counted
+    life("every-refusal-in-its-order", usual, &[vec![next(23, nothing); 2], vec![[16, before | no_time << 3, over_the_whole], share(23, before, no_time, busy), share(23, before, a_second, over_the_whole), share(23, before, a_second, busy)]]);
+    life("refused-shares-in-a-stretch", usual, &[vec![next(24, nothing); 6], vec![next(24, busy), [17, 0, 4], next(24, busy), next(24, over_the_whole), next(24, busy), share(24, before, a_second, nothing), next(24, busy)]]);
+    life("all-sixteen-channels-at-once", usual, &[(0..6).flat_map(|_| (11..=26).map(|c| next(c, nothing))).collect(), (0..4).flat_map(|_| (11..=26).map(|c| next(c, whole))).collect(), (0..6).flat_map(|_| (11..=26).map(|c| next(c, quiet))).collect()]);
+    life("two-channels-take-turns", usual, &[(0..6).flat_map(|_| [next(11, nothing), next(26, whole)]).collect(), (0..6).flat_map(|_| [next(11, whole), next(26, nothing)]).collect(), (0..6).flat_map(|_| [next(11, nothing), next(26, whole)]).collect()]);
+    life("windows-of-a-quarter-second", usual, &[vec![share(25, at_once, a_quarter, nothing); 21], vec![share(25, at_once, a_quarter, busy); 12], vec![share(25, at_once, a_quarter, busy)]]);
+    life("one-window-longer-than-the-time", usual, &[vec![share(26, at_once, four_seconds, nothing); 2], vec![share(26, at_once, four_seconds, busy), share(26, at_once, four_seconds, nothing), share(26, at_once, four_seconds, quiet)]]);
+    life("the-longest-window-there-is", usual, &[vec![share(11, at_once, the_longest, nothing), share(11, at_once, the_longest, busy), share(11, a_moment, the_longest, quiet)]]);
+    life("no-time-to-wait", setup(0, 1, 1, 0), &[vec![next(12, nothing), next(12, busy), next(12, under_busy), next(12, quiet), next(12, busy), next(12, busy), next(12, nothing)]]);
+    life("no-gap-allowed", setup(0, 0, 0, 1), &[vec![next(13, nothing); 6], vec![next(13, busy); 2], vec![share(13, a_moment, a_second, busy)], vec![next(13, busy); 3]]);
+    life("the-two-shares-one-apart", setup(3, 2, 2, 0), &[vec![next(14, quiet); 2], vec![next(14, busy); 2], vec![next(14, under_busy); 2], vec![next(14, over_quiet); 2]]);
+    life("the-whole-or-nothing", setup(1, 2, 2, 0), &[vec![next(15, nothing); 2], vec![next(15, whole); 2], vec![next(15, under_busy); 3], vec![next(15, quiet); 2]]);
+    life("any-sample-at-the-level-is-occupied", setup(2, 2, 2, 0), &[vec![next(16, nothing); 2], vec![next(16, busy); 2], vec![next(16, nothing); 2]]);
+    life("long-times-and-long-windows", setup(0, 3, 3, 3), &[vec![share(17, a_long_silence, four_seconds, nothing)], vec![share(17, the_gap, four_seconds, nothing); 2], vec![share(17, the_gap, four_seconds, busy); 2], vec![share(17, past_the_gap, four_seconds, nothing)], vec![next(17, nothing); 2], vec![share(17, at_once, four_seconds, nothing); 2]]);
+    life("the-end-of-the-clock", usual, &[vec![next(18, nothing); 6], vec![share(18, far, a_second, busy); 5], vec![next(18, busy); 2], vec![share(18, before, a_second, busy)]]);
+    life("shares-by-the-byte", usual, &[[0x07u8, 0x0F, 0x17, 0x27, 0x2F, 0x37].iter().map(|b| next(19, *b)).collect(), [0x3Fu8, 0x47, 0x7F, 0xF7, 0xFF, 0x4F].iter().map(|b| next(19, *b)).collect()]);
 }

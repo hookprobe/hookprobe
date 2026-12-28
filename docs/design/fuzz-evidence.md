@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-ninth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a thirtieth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -594,3 +594,20 @@ seed 5: 403932 runs in 61 s, cov 205 to 212
 ```
 
 It has not run in CI. No radio was connected, and the form of a reading is a proposal.
+
+A thirtieth target, `channel_change`, followed the same day: the module `change` of that crate, which is handed each channel's
+share window after window and says when a channel that was quiet has been occupied for longer than a set time, and the other
+way round. It names nothing that was on the channel. The check reads a second account back from the list of shares. It found
+nothing in the module. Of 41 faults put in, 39 were stopped by a stated property in the first run and two change nothing that
+can be seen (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its thirty-four seeds (made up
+here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 525109 runs in 61 s, cov 149 to 156
+seed 2: 549816 runs in 61 s, cov 149 to 156
+seed 3: 525129 runs in 61 s, cov 149 to 156
+seed 4: 509634 runs in 61 s, cov 149 to 156
+seed 5: 547231 runs in 61 s, cov 149 to 156
+```
+
+It has not run in CI. The shares are made up.

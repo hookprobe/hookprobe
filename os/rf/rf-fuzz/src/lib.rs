@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 29] = [
+pub const TARGETS: [(&str, Check); 30] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -87,6 +87,7 @@ pub const TARGETS: [(&str, Check); 29] = [
     ("node_restarts", node_restarts),
     ("station_peers", station_peers),
     ("channel_occupancy", channel_occupancy),
+    ("channel_change", channel_change),
 ];
 
 const SENSOR: u32 = 7;
@@ -9207,4 +9208,250 @@ pub fn channels_under(data: &[u8]) -> ChannelsRun {
 ///   channel's centre, and none is said to single out a device.
 pub fn channel_occupancy(data: &[u8]) {
     channels_under(data);
+}
+
+/// The steps of one [`channel_change()`] run.
+pub const CHANGE_STEPS: usize = 256;
+/// The shares that count as occupied and as quiet, and the times a run chooses from.
+pub const CHANGE_SHARES_PM: [(u16, u16); 4] = [(250, 50), (1_000, 0), (1, 0), (500, 499)];
+pub const CHANGE_HOLD_US: [u64; 4] = [3_000_000, 0, 1_000_000, 10_000_000];
+pub const CHANGE_CLEAR_US: [u64; 4] = [5_000_000, 0, 1_000_000, 10_000_000];
+pub const CHANGE_MAX_GAP_US: [u64; 4] = [1_500_000, 0, 500_000, 60_000_000];
+
+/// What one [`channel_change()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeRun {
+    /// Shares used, and refused: no such channel, unfit, out of order.
+    pub used: u32,
+    pub refused: [u32; 3],
+    /// Shares used that were neither occupied nor quiet.
+    pub between: u32,
+    /// Channels whose first stretch showed them quiet, and occupied.
+    pub first: [u32; 2],
+    /// Changes said: to occupied, and to quiet.
+    pub occupied: u32,
+    pub quiet: u32,
+    pub digest: u64,
+}
+
+/// The shares of the sixteen channels, window after window, through
+/// `channel_occupancy::change`, beside a second account worked out here from the list of
+/// shares that were used.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the two shares ([`CHANGE_SHARES_PM`]), 2 and 3 how
+/// long occupied ([`CHANGE_HOLD_US`]), 4 and 5 how long quiet ([`CHANGE_CLEAR_US`]), 6
+/// and 7 the longest gap ([`CHANGE_MAX_GAP_US`]).
+///
+/// Then steps of three bytes, up to [`CHANGE_STEPS`]:
+///
+/// - the channel: bits 0 to 4, under 16 one of the sixteen, else 10, 27, 0 or 255; bit 5,
+///   whatever measures has started again before this share, so a boot begins; bit 6, the
+///   share is said to be of the boot before;
+/// - the time: bits 0 to 2 how long after the channel's last share of that boot ended
+///   this one begins (nothing, nothing, 1 µs, the longest gap, 1 µs more, three times
+///   that, 1 µs before it ended, a quarter of the clock later); bits 3 to 5 how long its
+///   window was (a second four times in eight, 250 ms, 4 s, the longest there is, none);
+/// - the share: by its low three bits nothing, the quiet share, one above it, one under
+///   the occupied share, that share, the whole, one above the whole, or four times the
+///   byte.
+///
+/// Panics where a property in [`channel_change()`] does not hold.
+pub fn changes_under(data: &[u8]) -> ChangeRun {
+    use channel_occupancy::change::{Became, Change, Follow, Kind, Refused, Share, Status, Times};
+    use channel_occupancy::{CHANNELS, FIRST, LAST};
+
+    let first = data.first().copied().unwrap_or(0);
+    let (busy_pm, quiet_pm) = CHANGE_SHARES_PM[(first & 3) as usize];
+    let times = Times {
+        busy_pm,
+        quiet_pm,
+        hold_us: CHANGE_HOLD_US[(first >> 2 & 3) as usize],
+        clear_us: CHANGE_CLEAR_US[(first >> 4 & 3) as usize],
+        max_gap_us: CHANGE_MAX_GAP_US[(first >> 6) as usize],
+    };
+    let mut follow = Follow::new(times).expect("two shares in order");
+    let mut run = ChangeRun { used: 0, refused: [0; 3], between: 0, first: [0; 2], occupied: 0, quiet: 0, digest: 0xCBF2_9CE4_8422_2325 };
+
+    // The second account: every share that was used, in the order it came, with what it
+    // showed; and of each channel what stands and what was last said of it.
+    #[derive(Clone, Copy)]
+    struct Used {
+        channel: u8,
+        boot: u32,
+        start_us: u64,
+        until_us: u64,
+        kind: Option<Kind>,
+    }
+    // the shares of one channel, the last one first
+    fn mine(used: &[Used], channel: u8) -> impl Iterator<Item = &Used> + Clone {
+        used.iter().rev().filter(move |u| u.channel == channel)
+    }
+    let mut used = [Used { channel: 0, boot: 0, start_us: 0, until_us: 0, kind: None }; CHANGE_STEPS];
+    let mut n = 0usize;
+    let mut shown: [Option<(Kind, u32, u64)>; CHANNELS] = [None; CHANNELS];
+    let mut last_said: [Option<Kind>; CHANNELS] = [None; CHANNELS];
+    let mut boot = 1u32;
+
+    for step in data.get(1..).unwrap_or(&[]).as_chunks::<3>().0.iter().take(CHANGE_STEPS) {
+        let [which, when, share] = *step;
+        if which & 0x20 != 0 {
+            boot += 1;
+        }
+        let said_boot = if which & 0x40 != 0 { boot - 1 } else { boot };
+        let channel = match which & 0x1F {
+            c @ 0..=15 => FIRST + c,
+            16 | 20 | 24 | 28 => 10,
+            17 | 21 | 25 | 29 => 27,
+            18 | 22 | 26 | 30 => 0,
+            _ => 255,
+        };
+        // the channel's last share that was used, if it was of the boot this one names
+        let last = mine(&used[..n], channel).next().copied();
+        let ended = last.filter(|u| u.boot == said_boot).map_or(0, |u| u.until_us);
+        let start_us = match when & 7 {
+            0 | 1 => ended,
+            2 => ended.saturating_add(1),
+            3 => ended.saturating_add(times.max_gap_us),
+            4 => ended.saturating_add(times.max_gap_us).saturating_add(1),
+            5 => ended.saturating_add(3 * times.max_gap_us + 1),
+            6 => ended.saturating_sub(1),
+            _ => ended.saturating_add(1 << 62),
+        };
+        let span_us = [1_000_000, 1_000_000, 1_000_000, 1_000_000, 250_000, 4_000_000, u32::MAX, 0][(when >> 3 & 7) as usize];
+        let occupancy_pm = [0, quiet_pm, quiet_pm + 1, busy_pm - 1, busy_pm, 1_000, 1_001, share as u16 * 4][(share & 7) as usize];
+        let given = Share { channel, boot: said_boot, start_us, span_us, occupancy_pm };
+
+        // What becomes of it, said here from the rules: the first that applies.
+        let follows = match last {
+            Some(u) if u.boot == said_boot => start_us >= u.until_us,
+            Some(u) => said_boot > u.boot,
+            None => true,
+        };
+        let refused = if !(FIRST..=LAST).contains(&channel) {
+            Some(Refused::NoSuchChannel)
+        } else if span_us == 0 || occupancy_pm > 1_000 {
+            Some(Refused::Unfit)
+        } else if !follows {
+            Some(Refused::OutOfOrder)
+        } else {
+            None
+        };
+        let before: [Status; CHANNELS] = core::array::from_fn(|i| follow.status().nth(i).expect("sixteen channels"));
+        let books = follow.stats();
+        let got = follow.share(&given);
+        if let Some(why) = refused {
+            assert_eq!(got, Err(why), "a share was used, or refused for another reason than the first that applies");
+            let after: [Status; CHANNELS] = core::array::from_fn(|i| follow.status().nth(i).expect("sixteen channels"));
+            assert_eq!(before, after, "a share that was refused changed what is known of a channel");
+            let now = follow.stats();
+            assert_eq!((now.shares, now.between, now.occupied, now.quiet, now.first_quiet, now.first_occupied), (books.shares, books.between, books.occupied, books.quiet, books.first_quiet, books.first_occupied), "a share that was refused was counted as used");
+            run.refused[why as usize] += 1;
+            continue;
+        }
+        let got = got.expect("a share that fits was refused");
+        let kind = if occupancy_pm >= busy_pm {
+            Some(Kind::Occupied)
+        } else if occupancy_pm <= quiet_pm {
+            Some(Kind::Quiet)
+        } else {
+            None
+        };
+        let until_us = start_us.saturating_add(span_us as u64);
+        (used[n], n) = (Used { channel, boot: said_boot, start_us, until_us, kind }, n + 1);
+        run.used += 1;
+        run.between += kind.is_none() as u32;
+        let slot = (channel - FIRST) as usize;
+
+        // The stretch this share ends, read back from the list: the shares of its channel
+        // before it that showed the same, each no further from the next than the gap and
+        // of the same boot. One that showed anything else is where it stops.
+        let stretch = kind.map(|kind| {
+            let (mut from, mut boot_of, mut count) = (start_us, said_boot, 1u32);
+            for u in mine(&used[..n], channel).skip(1) {
+                if u.kind != Some(kind) || u.boot != boot_of || from - u.until_us > times.max_gap_us {
+                    break;
+                }
+                (from, boot_of, count) = (u.start_us, u.boot, count + 1);
+            }
+            (kind, from, count)
+        });
+        // It moves what is said when it shows something other than what stands and is
+        // longer than its time.
+        let want = stretch.and_then(|(kind, from, _)| {
+            let longer_than = if kind == Kind::Occupied { times.hold_us } else { times.clear_us };
+            (shown[slot].is_none_or(|(stands, ..)| stands != kind) && until_us - from > longer_than).then_some((kind, from))
+        });
+        let change = want.and_then(|(kind, from)| {
+            let (_, boot_before, since) = shown[slot].replace((kind, said_boot, from))?;
+            let became = Became { channel, boot: said_boot, since_us: from, at_us: start_us, occupancy_pm, after_us: (boot_before == said_boot).then(|| from - since) };
+            Some(if kind == Kind::Occupied { Change::Occupied(became) } else { Change::Quiet(became) })
+        });
+        if let (Some((kind, _)), None) = (want, change) {
+            run.first[kind as usize] += 1;
+        }
+        assert_eq!(got, change, "channel {channel}: a change was said that the shares do not show, or one they show was not");
+        assert_eq!(follow.status().nth(slot), Some(Status { channel, shown: shown[slot], last_share: Some((said_boot, until_us)) }), "channel {channel}: not what the shares have shown");
+        for (i, status) in follow.status().enumerate().filter(|(i, _)| *i != slot) {
+            assert_eq!(status, before[i], "a share changed what is known of another channel");
+        }
+
+        if let Some(change) = got {
+            let b = *change.became();
+            let now = if matches!(change, Change::Occupied(_)) { Kind::Occupied } else { Kind::Quiet };
+            // said once: what was last said of the channel, or what its first stretch
+            // showed, was the other
+            assert_ne!(last_said[slot], Some(now), "channel {channel}: the same was said twice in a row");
+            last_said[slot] = Some(now);
+            // every share of the channel from where the stretch began showed it, and none
+            // of them was needed less: without this one it was not yet long enough
+            let (longer_than, shows): (u64, fn(u16, Times) -> bool) = match now {
+                Kind::Occupied => (times.hold_us, |pm, t| pm >= t.busy_pm),
+                Kind::Quiet => (times.clear_us, |pm, t| pm <= t.quiet_pm),
+            };
+            assert!(shows(b.occupancy_pm, times) && b.at_us == start_us && b.since_us <= b.at_us && b.boot == said_boot);
+            let of_it = || mine(&used[..n], channel).take_while(move |u| u.boot == b.boot && u.start_us >= b.since_us);
+            assert!(of_it().all(|u| u.kind == Some(now)) && of_it().last().is_some_and(|u| u.start_us == b.since_us), "channel {channel}: a share of the stretch did not show what was said");
+            assert!(until_us - b.since_us > longer_than, "channel {channel}: said before the stretch was longer than its time");
+            assert!(of_it().nth(1).is_none_or(|u| u.until_us - b.since_us <= longer_than), "channel {channel}: said later than the first share that made it long enough");
+            match now {
+                Kind::Occupied => run.occupied += 1,
+                Kind::Quiet => run.quiet += 1,
+            }
+            fold(&mut run.digest, (channel as u64) << 56 ^ (now as u64) << 48 ^ b.since_us ^ b.at_us.rotate_left(17) ^ b.after_us.map_or(u64::MAX, |a| a.rotate_left(31)));
+        } else if let (Some((kind, _)), true) = (want, last_said[slot].is_none()) {
+            // a first stretch is not a change; the next thing said is the other
+            last_said[slot] = Some(kind);
+        }
+        fold(&mut run.digest, (channel as u64) << 56 ^ (said_boot as u64) << 40 ^ start_us ^ (occupancy_pm as u64) << 20);
+    }
+
+    let stats = follow.stats();
+    assert_eq!((stats.shares, stats.between), (run.used as u64, run.between as u64), "the books do not say what was used");
+    assert_eq!([stats.no_such_channel, stats.unfit, stats.out_of_order], run.refused.map(u64::from), "the books do not say what was refused");
+    assert_eq!((stats.first_quiet, stats.first_occupied, stats.occupied, stats.quiet), (run.first[0] as u64, run.first[1] as u64, run.occupied as u64, run.quiet as u64), "the books do not say what was shown");
+    // a channel is said to have changed only after it was shown to be something
+    assert!(stats.occupied + stats.quiet == 0 || stats.first_quiet + stats.first_occupied > 0);
+    assert!(stats.first_quiet + stats.first_occupied <= CHANNELS as u64, "more first stretches than channels");
+    fold(&mut run.digest, stats.shares);
+    run
+}
+
+/// For any bytes read as [`changes_under`] reads them: what the shares of the sixteen
+/// 802.15.4 channels show, window after window.
+///
+/// - Nothing stops it.
+/// - **Every share is used, or refused for the first reason that applies**, and the books
+///   say which. One that is refused changes nothing that is known of any channel.
+/// - A share changes what is known of its own channel and of no other.
+/// - **A change is said exactly when the shares show it**: read back from the list of
+///   shares that were used, the ones of the channel before this one that showed the same,
+///   each no further from the next than the gap and in one boot, reach back further than
+///   the set time, and the channel stood as the other.
+/// - It is said at the first share that makes the stretch long enough, with the start of
+///   the stretch, and every share of the channel since then showed it.
+/// - **A channel's first stretch is not a change**, and after it the two changes take
+///   turns: the same is never said twice in a row.
+/// - How long after is given only within one boot.
+pub fn channel_change(data: &[u8]) {
+    changes_under(data);
 }

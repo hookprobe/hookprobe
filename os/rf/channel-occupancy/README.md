@@ -6,11 +6,11 @@ radio took on one channel at a time. See the workspace [README](../README.md) fo
 verification status and boundaries.
 
 ```
-cargo test -p channel-occupancy           # 9 tests
+cargo test -p channel-occupancy           # 17 tests
 ```
 
 `no_std`, no heap, no floating point. It is backlog item U-8 (use case H-4 of the matrix)
-at its first level. **Nothing calls it, and no radio was connected**: the firmware that
+at host level. **Nothing calls it, and no radio was connected**: the firmware that
 would give the readings is not written, and the board whose radio it would run on does
 not exist yet (step R1).
 
@@ -71,6 +71,42 @@ window is then as long as that dwell makes it. So every microsecond listened and
 sample lies in exactly one window, and since the radio listens to one channel at a time
 the shares of all channels add up to no more than the whole.
 
+## What has changed on a channel (`change`)
+
+`change::Follow` is handed each channel's share window after window, and says when a
+channel that was quiet has been occupied for longer than a set time, and the other way
+round.
+
+- A share at or above one set share is occupied, one at or below another is quiet, and
+  one between the two is neither and ends a stretch.
+- Nothing is known of a channel until a first stretch of one kind was long enough. That
+  first stretch is not a change: a channel that was busy when the node began to look has
+  not become busy.
+- After that the two changes take turns, each with the start of its stretch. What was
+  shown stands through a silence and through a restart of whatever measures.
+- A window in which a channel got no figure says nothing for or against.
+
+**It names nothing.** A network that starts on a channel would show as a change to
+occupied, and so would anything else that puts energy there. No frame is read, so nothing
+here could tell them apart, and the module has no word for what was on the channel. It
+raises no condition and no alert: the schema's list of operational conditions is closed
+and has none for this. The two shares and the three times have no default.
+
+`sensor-detect/tests/channels.rs` runs made-up readings through this crate, a simulated
+unit, a link, the node's table and path, and then both this follower and the reception
+watch of [`sensor-detect`](../sensor-detect/), a window a second:
+
+| What the readings do from 10 s to 25 s | The follower says | The reception watch says |
+|---|---|---|
+| Nothing | nothing; all sixteen shown quiet | nothing |
+| Channel 15 has four samples in ten at −60 dBm | channel 15 occupied from 10 s, said at 13 s; quiet from 25 s, said at 30 s | nothing |
+| Every channel 8 dB up, still under the counting level | nothing | every channel's floor outside its range from 10 s, said at 13 s; inside from 25 s, said at 30 s |
+| Every channel 15 dB up, over the counting level | all sixteen occupied from 10 s, and quiet again | **nothing** |
+| Channel 15 busy, one record in six lost on the link | the same two things, no earlier | nothing |
+| Channel 15 busy, the radio's side restarts at 20 s | occupied in the first boot; quiet in the second, with no figure for how long after | nothing |
+
+The fourth row is a limit and not a result to rely on: see below.
+
 ## What the caller states
 
 `Setup` has no default, because nothing has been measured: the length of a window, the
@@ -90,8 +126,18 @@ radio's maker to state.
   band.
 - A window that begins less than its length before the end of the clock is never closed.
   The clock is 64 bits of microseconds.
-- It raises nothing: no condition, no event and no alert. The matrix's "a new network"
-  and "reception degraded" for H-4 are not here.
+- **A level that rises over the counting level looks like sixteen busy channels, and the
+  reception watch is then blind.** A channel where every sample is at the level has no
+  floor, so no floor reading reaches the watch while it lasts, and the follower says every
+  channel became occupied. Nothing here tells that from sixteen channels that are in use.
+  All sixteen changing in the same window is what it looks like; no code acts on that.
+- The floor handed to the reception watch is the lowest level stated in a window, not an
+  estimate of a noise floor. A range for it has to be calibrated for that figure.
+- It raises nothing: no condition, no event and no alert. `change` says that a channel's
+  occupancy changed, never that a network is new. The matrix's count of devices on a
+  network needs frames and is not here.
+- The follower's times are in windows that arrived. With records lost on the way a change
+  is said later, or not at all while more than one window in a row is missing.
 
 ## Source
 
