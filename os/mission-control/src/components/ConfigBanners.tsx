@@ -1,14 +1,16 @@
 /**
- * ConfigBanners — two device-wide states every screen must show (ADR 0059):
- *   red    "Configuration unprotected": the device accepts unsigned configuration files (GET /api/anchor
+ * ConfigBanners — the device-wide states every screen must show (ADR 0059):
+ *   amber  this address is not on the device certificate (GET /api/health tls.request_host_covered = false).
+ *   red   "Configuration unprotected": the device accepts unsigned configuration files (GET /api/anchor
  *          state = "CONFIG UNPROTECTED") — fix: make your key the owner key.
  *   amber  a configuration trial is running (GET /api/config state = "trial"): a countdown, Keep it (confirm)
  *          and Roll back. The automatic rollback is promised only when the device reports auto_rollback.
- * Both read device state only; nothing shows on a device that does not serve these endpoints.
+ * All read device state only; nothing shows on a device that does not serve these endpoints or keys.
  */
 import { type Component, Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { anchorView, refreshAnchor } from '../store/anchor';
 import { configView, refreshConfig, secondsLeft, confirmConfig, rollbackConfig } from '../store/configState';
+import { deviceCert } from '../store/deviceCert';
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
@@ -29,6 +31,14 @@ const ConfigBanners: Component = () => {
         <div class="hp-banner hp-banner--danger" role="alert">
           <strong>Configuration unprotected</strong> This device accepts internet, Wi-Fi and firewall files that nobody signed, so anyone with its boot card can change them.{' '}
           <a href="/admin/identity">Make the device trust your signing key</a> to protect it.
+        </div>
+      </Show>
+      <Show when={deviceCert()?.requestHostCovered === false}>
+        <div class="hp-banner hp-banner--sample" role="status" aria-label="Device certificate address" style={{ 'overflow-wrap': 'anywhere' }}>
+          <strong>This address is not on the device certificate</strong>{' '}
+          <Show when={[...deviceCert()!.names, ...deviceCert()!.ips].length > 0} fallback={<>The device reports no name or address that is on it.</>}>
+            Use one of these instead: {[...deviceCert()!.names, ...deviceCert()!.ips].join(', ')}
+          </Show>
         </div>
       </Show>
       <Show when={configView()?.live?.phase === 'applying' || configView()?.live?.phase === 'reverting'}>
