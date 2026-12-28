@@ -65,7 +65,7 @@ manifest; a chunk under another key, index, object, generation or namespace; 9,9
 a fixed vector, also computed by a separate script written from RFC 5869 and RFC 8439; a whole object (three chunks and the stored manifest) against `hsp-vectors.md`, whose script is kept beside it; the tree against
 Certificate Transparency's published roots for 1 to 8 leaves and against the RFC's recursive definition for every
 count up to 300. Keys are wiped when
-dropped (`zeroize`); that is not tested. Section 8's list is otherwise open.
+dropped (`zeroize`); tested since 2026-12-28 by looking at the memory after the drop, for a namespace or object key and for a member's two secret keys (`secret_keys_are_wiped_when_dropped`). It does not cover copies a caller makes with `expose`, the stack of a function that derived a key, or a platform key store. Section 8's list, item by item, is at the end of this document.
 
 ## 3. Distributing a namespace key
 
@@ -289,3 +289,17 @@ RFC vectors for every primitive and for HPKE; an interoperability test of HPKE a
 implementation; tampering with every field of a chunk, a manifest and an envelope; uniqueness of key and nonce
 pairs across a large generated corpus; replay of an enrolment; revocation followed by an attempt with the old
 epoch; a full recovery from the recovery key alone; zeroisation of keys in memory.
+
+As it stands 2026-12-28 (all in `os/conductor/hsp-client/tests`, on a build machine; none of it is a review):
+
+| Required | State | Where |
+|---|---|---|
+| RFC vectors for every primitive | **Partial**: HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), Ed25519 (RFC 8032), X25519 (RFC 7748) pass in the separate script, and the code agrees with the script byte for byte on whole records; the code's primitives are their crates' and are not run against the RFC vectors one by one | `hsp-vectors.py`, `seal.rs`, `keys.rs` |
+| RFC vectors for HPKE | Done: RFC 9180 appendix A.2.1 | `hpke_is_rfc_9180s` |
+| HPKE against an independent implementation | **Partial**: the separate script's HPKE, written from the RFC, gives the same envelope. Same author; no one else's implementation was run | `an_envelope_is_stored_as_the_vectors_say` |
+| Tampering with every field of a chunk, a manifest and an envelope | Done, one bit at every byte of a chunk and a manifest, every bit of an envelope; also every bit of a roster entry, a link, a checkpoint and the recovery record | `seal.rs`, `keys.rs` |
+| Uniqueness of key and nonce pairs across a large generated corpus | **Partial**: 9,900 derived keys without a repeat. Each key is used with one fixed nonce, so a repeated key is the only way to repeat a pair; not a corpus of real files | `derived_keys_do_not_repeat_across_places_and_uses` |
+| Replay of an enrolment | Done at the roster: refused while the device is a member, after it was revoked, in the chain begun anew, in another node's and another namespace's roster | `an_enrolment_replayed_is_refused` |
+| Revocation followed by an attempt with the old epoch | Done | `a_revocation_makes_a_new_epoch_the_revoked_device_cannot_read`; loopback in `hsp-sync/tests/sync.rs` |
+| A full recovery from the recovery key alone | Done in loopback, with the limit section 5a states (nothing about entries after the record) | `the_recovery_key_alone_brings_a_new_device_in`; `hsp-sync/tests/sync.rs` |
+| Zeroisation of keys in memory | **Partial**: the key types' own memory, see section 2a | `secret_keys_are_wiped_when_dropped` |
