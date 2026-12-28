@@ -153,6 +153,8 @@ export interface DeviceRow {
   active?: boolean;
   source?: string;
   policy?: string;
+  /** where `policy` comes from: default | signed | owner_rule | new_device; absent on older devices */
+  policy_basis?: string;
   label?: string | null;
   /** discovery D1: identification + the key that links private-MAC rotations */
   model?: string | null;

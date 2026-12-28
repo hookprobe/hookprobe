@@ -44,6 +44,13 @@ const SAMPLE: DeviceRow[] = [
   S('7', 'Network printer', '10.66.0.51', 'lan_only', 'Printer'),
   S('8', 'Kitchen camera', '10.66.0.42', 'quarantine', 'Camera'),
 ];
+/** Why the device is in its zone, by `policy_basis`; a missing or unknown value gets no sentence. */
+const BASIS = new Map<string, string>([
+  ['default', 'No rule applies to this device, so it has full access.'],
+  ['signed', 'A line in your signed DEVICES.TXT puts it in this zone.'],
+  ['owner_rule', 'A rule you made in Mission Control puts it in this zone.'],
+  ['new_device', 'It is restricted because it is new and you have not approved it yet.'],
+]);
 
 function zoneOf(d: DeviceRow): string {
   return d.policy && ZONES.some((z) => z.key === d.policy) ? d.policy : 'full';
@@ -174,7 +181,9 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
           return (
             <>
               <div class="dev-facts">
-                <p class="l0-card-sub">Zone<b>{ZONES.find((z) => z.key === zoneOf(d()))?.label}</b></p>
+                <p class="l0-card-sub">Zone<b>{ZONES.find((z) => z.key === zoneOf(d()))?.label}</b>
+                  <Show when={BASIS.get(d().policy_basis ?? '')}>{(why) => <span>{why()}</span>}</Show>
+                </p>
                 <p class="l0-card-sub">Identified as<b>{kindOf(d())}{d().confidence ? ` (${d().confidence}% via ${d().id_source})` : ''}</b></p>
                 <p class="l0-card-sub">Address<b>{d().ip}</b></p>
                 <p class="l0-card-sub">Hardware address<b>{d().mac ?? '—'}{d().private_mac ? ' (private)' : ''}</b></p>
