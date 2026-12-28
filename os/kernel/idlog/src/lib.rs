@@ -532,7 +532,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
 impl User {
     fn role_at(&self, now: u64) -> Role {
         match self.lent {
-            Some((role, until)) if now < until => role.max(self.role),
+            Some((role, until)) if now < until => role, // always higher: a new role ends the loan
             _ => self.role,
         }
     }

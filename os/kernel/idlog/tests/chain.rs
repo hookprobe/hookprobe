@@ -597,3 +597,38 @@ fn the_owner_and_the_last_admin() {
         assert_ne!(w.role(1), Some(Role::Admin));
     }
 }
+
+/// Losing something is complete: a new role ends a loan, a recovery ends it too, and a removed person's keys are gone.
+#[test]
+fn what_is_taken_is_gone() {
+    let (mut w, ana, bob, cid) = office();
+    let by = || By::Key(1, &ana);
+    let lend = Op::Lend { user: 5, role: Role::Responder, until: T0 + HOUR };
+    w.go(by(), lend).unwrap();
+    w.go(by(), Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
+    assert_eq!(w.role(5), Some(Role::Viewer));
+    w.go(by(), lend).unwrap();
+    w.go(by(), Op::Recover { user: 5, key: *invite(24).pk, until: T0 + HOUR }).unwrap();
+    w.go(By::Enrol(5, 24, &cid), Op::Enrol { key: cid.key() }).unwrap();
+    assert_eq!(w.role(5), Some(Role::Viewer));
+    assert!(w.log.credential(&bob.id).is_some());
+    w.go(by(), Op::RemoveUser { user: 3 }).unwrap();
+    assert!(w.log.credential(&bob.id).is_none());
+    // the key itself may come back with a new invitation
+    w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(25).pk, until: T0 + HOUR }).unwrap();
+    let new = w.log.head().number;
+    w.go(By::Enrol(new, 25, &bob), Op::Enrol { key: bob.key() }).unwrap();
+    assert_eq!((w.role(3), w.role(new)), (None, Some(Role::Viewer)));
+}
+
+/// A record has one form: nothing may follow the proof.
+#[test]
+fn nothing_behind_the_proof() {
+    let (mut w, ana, ..) = office();
+    let by = By::Key(1, &ana);
+    let mut rec = sealed(&w.change(&by, Op::RemoveUser { user: 3 }), &by);
+    rec.push(0);
+    assert_eq!(w.put(rec.clone()), Err(Refused::Malformed));
+    rec.pop();
+    assert_eq!(w.put(rec), Ok(()));
+}
