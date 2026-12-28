@@ -55,15 +55,20 @@ StevenBlack's list is one of dnsXai's sources and Pi-hole's standard list. It co
 
 **Only the parts with free terms** (intel-data read the terms of each part, see §6), cut out of the same file:
 
-| List | Names in Shield | Smart TVs | Office | Smart-home devices |
+| Set | Names in Shield | Smart TVs | Office | Smart-home devices |
 |---|---|---|---|---|
-| **Free parts** | 11,300 | **14.5%** | **35.2%** | 0.7% |
-| of these, without adaway.org and tiuxo, which ask for credit | 6,196 | 7.9% | 1.5% | 0.7% |
-| AdGuard's list | 209,360 | 18.3% | 37.1% | 0.0% |
-| Free parts and AdGuard's list | 217,756 | 20.0% | 42.4% | 0.7% |
+| 1. MIT and CC0: StevenBlack's own, FadeMind (add.*, UncheckyAds), Badd-Boyz, hostsVN, minecraft | 6,196 | 7.9% (10) | 1.5% (152) | 0.7% (3) |
+| **2. Set 1 and those that ask for credit: adaway.org, tiuxo** | 11,300 | **14.5% (234)** | **35.2% (2,552)** | 0.7% (10) |
+| 3. Set 2 and yoyo.org, licence not found | 13,105 | 14.6% (242) | 37.9% (3,164) | 0.7% (10) |
+| 4. Set 2 and KADhosts, CC BY-SA | 33,049 | 14.5% (234) | 35.2% (2,560) | 0.7% (10) |
+| AdGuard's list | 209,360 | 18.3% (173) | 37.1% (3,641) | 0.0% (6) |
+| AdGuard's list and set 2 | 217,756 | 20.0% (291) | 42.4% (4,233) | 0.7% (11) |
 
-Per cent of lookups blocked. **The free parts reach most of what AdGuard's list does here, with a twentieth of the names**, and nearly all of it comes from adaway.org. Two limits: our recordings are from 2016 to 2026 and the office is from 2017, so they favour old, well-known advert names; and
-the file names a domain only once, under its first source, so the parts taken from their makers would hold a little more. 
+Per cent of lookups blocked, in brackets different names (of 890, 15,873 and 223). **Set 2 reaches most of what AdGuard's list does here, with a twentieth of the names**, and nearly all of it comes from adaway.org. Two limits: our recordings are from 2016 to 2026 and the office is from 2017, so they favour old, well-known advert names; and
+the parts are what is left after StevenBlack's merge removes duplicates, so a name can be counted under another
+part, and the makers' own files can block more or less than these cuts. FadeMind's lists are archived and get no updates.
+
+- **yoyo.org is worth a question to its maker:** 612 more office names. **KADhosts is not worth its licence trouble here:** 8 more names for 21,749 more entries. 
 
 Of the 8,926 smart-home lookups, 8,792 are one Amazon Echo sending usage data to `device-metrics-us.amazon.com`, which AdGuard's list has only as a pattern Shield cannot read.
 
