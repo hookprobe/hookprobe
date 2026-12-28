@@ -23,8 +23,14 @@ $UP --hsh "wifi heal-test status" > "$T/st" 2>&1; grep -q "injection mode=off" "
 grep -qE "bounces=0 reloads=[01]( |$)" "$T/st" || { echo "this boot has no reload left, or bounced: $(tail -1 "$T/st")"; exit 2; }
 IF=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$PI" "ip -4 -o addr | awk '\$4 ~ /^10\\.99\\.0\\./ {print \$2; exit}'"); [ -n "$IF" ] || { echo "the Pi is not on the access point"; exit 2; }
 mark=$(stat -c %s "$LOG")
-# five pings a second from the station for 80 s; -D gives the time of each answer
-ssh -o BatchMode=yes "$PI" "ping -D -n -i 0.2 -W 1 -w 80 -I $IF 10.99.0.1" > "$T/ping" 2>&1 &
+# About four probes a second from the station for 80 s, each its own ping: one long ping does not send again after its
+# interface lost and regained its address, and then reads as an outage that never ends. A = an answer, E = the end of
+# the probing, both on the station's clock.
+ssh -o BatchMode=yes "$PI" "IF=$IF bash -s" > "$T/ping" 2>&1 <<'STA' &
+e=$((SECONDS + 80))
+while [ $SECONDS -lt $e ]; do ping -n -c 1 -W 1 -I "$IF" 10.99.0.1 > /dev/null 2>&1 && echo "A $EPOCHREALTIME"; sleep 0.2; done
+echo "E $EPOCHREALTIME"
+STA
 sleep 10; $UP --hsh "wifi heal-test freeze-dead" 2>&1 | grep -q accepted; chk $? "0 'wifi heal-test freeze-dead' accepted"
 wait
 tail -c +$((mark + 1)) "$LOG" | tr -d '\r\000' > "$T/s"
@@ -41,11 +47,16 @@ i = S.find("step=reload"); chk(i > 0 and "diagnostics before recovery" in S[:i],
 m = re.search(r"firmware reload: bring-up step (\d+) \(0 = ready\), PMKID correction (.+?), BSS serve-ready=(\w+)", S)
 chk(m is not None and m.groups() == ("0", "Some(true)", "true"), f"4 the radio came back serve-ready ({m.groups() if m else None})")
 chk("cleared by the firmware reload" in S and "[SELF-HEAL]" not in S and "[CRASH]" not in S, "5 nothing after it: no second step, no reset")
-a = [float(x) for x in re.findall(r"^\[(\d+\.\d+)\] \d+ bytes from", P, re.M)]
-gap, at = max(((b - c, c) for c, b in zip(a, a[1:])), default=(None, None))
-chk(gap is not None and a[-1] - at > 10, f"6 the station is back and stays: longest gap without an answer {gap if gap is None else round(gap, 2)} s, {len(a)} answers")
-if gap is not None and r: chk(gap + r[2] / 1000 <= 8.0, f"7 freeze {r[2] / 1000:.1f} s + station outage {gap:.1f} s = {gap + r[2] / 1000:.1f} s (mark: at most 8 s)")
-else: chk(False, "7 no outage could be measured")
+P = P.replace(",", ".")
+a = [float(x) for x in re.findall(r"^A (\d+\.\d+)", P, re.M)]
+e = re.search(r"^E (\d+\.\d+)", P, re.M)
+# the silence after the last answer counts as well: a station that never comes back is the longest outage of all
+t = a + [float(e[1])] if e else a
+gap, at = max(((b - c, c) for c, b in zip(t, t[1:])), default=(None, None))
+back = bool(e) and gap is not None and a[-1] - at > 10 and float(e[1]) - a[-1] < 3
+chk(back, f"6 the station is back and stays: longest gap without an answer {gap if gap is None else round(gap, 2)} s, {len(a)} answers")
+if back and r: chk(gap + r[2] / 1000 <= 8.0, f"7 freeze {r[2] / 1000:.1f} s + station outage {gap:.1f} s = {gap + r[2] / 1000:.1f} s (mark: at most 8 s)")
+else: chk(False, "7 no outage could be measured: the station was not back within the window")
 PY
 while IFS= read -r l; do chk "${l%%|*}" "${l#*|}"; done < "$T/out"
 [ $n = 8 ] && [ $ok = $n ] && v=PASS || v=FAIL; echo "HEAL-DEAD: $v ($ok/$n)"; [ $v = PASS ]
