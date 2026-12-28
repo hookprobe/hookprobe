@@ -70,6 +70,8 @@ pub mod code {
     pub const FULL: u64 = 13;
     pub const UNKNOWN_COMMAND: u64 = 3;
     pub const NOT_FOUND: u64 = 6;
+    /// The object is not at the generation the request names: another device stored it. The detail is the one it is at.
+    pub const CONFLICT: u64 = 7;
     pub const UNAVAILABLE: u64 = 15;
     pub const BUSY: u64 = 16;
     /// A snapshot of that number exists, and it is not the one asked for.

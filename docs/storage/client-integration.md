@@ -333,6 +333,18 @@ node. A client shell uses the platform's own interfaces because the system loads
   - A node on an older disk ends the command before anything is sent or fetched. An object listed older or
     not listed is named and left alone until the owner decides (`check --accept-gone` for the second). A
     file another device stored a newer generation of is not written over.
+  - **Several devices at the same moment** (2026-12-28, `hsp-sync/tests/together.rs`, loopback, a test node
+    with one buffer):
+    - Two new files can want the same object number. The node keeps the first; the other device lists again,
+      takes another number and sends its file again under a new key.
+    - The checkpoints are one shared record. A device refused there reads it again and adds its own.
+    - Two changes to one file: the first stored is kept, the other device is told and nothing is written
+      over. Its folder keeps its own version.
+    - A listing that moves while it is read is taken again once and then used. It can lack a file stored in
+      that moment, which the next run sees. Before, a run ended with an error beside a device that stored
+      without a pause.
+    - Two members who change the member list at the same moment: the later one is told to run again (not
+      tested).
   - A fetched file is written beside its place and takes its name only after `Opening::finish`.
   - `remove --name FILE` deletes one object by the name this state stored it under. It is refused when the
     node lists the object older or not at all, and when another device has stored a newer generation. The

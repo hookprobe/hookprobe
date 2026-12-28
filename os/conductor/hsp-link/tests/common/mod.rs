@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A node for the device's tests, played from the pieces a node has: `pair::Window`, the responder and the
-//! record functions of `htp-noise` (the crate the kernel links), `hsp_link::Server`, and the command core on
-//! the storage engine. It can also be deaf, ask for a cookie first, or spoil its answer.
+//! record functions of `htp-noise` (the crate the kernel links), `hsp_link::desk::Desk` (one buffer for all
+//! sessions, taken in turns), and the command core on the storage engine. Several devices can use it at once
+//! ([`Node::take`]). It can also be deaf, ask for a cookie first, or spoil its answer.
 #![allow(dead_code)]
 use hpsf::sim::Ram;
 use hpsf::{Fs, BLOCK};
@@ -9,7 +10,8 @@ use hsp_core::{Authority, Core, Rights, Volume};
 use hsp_link::device::{Device, Error, OUT_MAX};
 use hsp_link::pairing::KEY_DATAGRAM;
 use hsp_link::remote::Event;
-use hsp_link::{Server, ACK, FRAME_MAX, STREAM_MAX};
+use hsp_link::desk::Desk;
+use hsp_link::{ACK, FRAME_MAX, STREAM_MAX};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::htp_hs::{self, Hs};
 use htp_noise::{htp_rec, responder_read_msg1_suites, responder_read_msg1_with, responder_write_msg2, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
@@ -20,6 +22,9 @@ pub const WINDOW: u32 = 16;
 pub const MSG_MAX: usize = 1400;
 pub const BULK: usize = WINDOW as usize * BLOCK;
 pub const CODE: [u8; CODE_LEN] = [0x5a; CODE_LEN];
+/// Sessions at once, and of one device, as the kernel's table has them (`htpnode::SLOTS`, `PER_DEVICE`).
+pub const SLOTS: usize = 8;
+pub const PER_DEVICE: usize = 2;
 /// What a storage frame is called inside a record (specification section 6).
 pub const STORAGE: u8 = 3;
 /// What a control message is called there.
@@ -119,9 +124,10 @@ pub struct Sess {
     pub device: u32,
     tx: RecordTx,
     rx: RecordRx,
-    server: Server,
-    request: Vec<u8>,
-    answer: Vec<u8>,
+    /// Its place at the desk, its own while it is open.
+    slot: usize,
+    /// When a record of it last opened.
+    heard: i64,
     pub commands: usize,
     /// The device closed it, or the node did: its keys are gone and its records are dropped.
     pub closed: bool,
@@ -136,8 +142,14 @@ pub struct Node {
     pub others: Vec<[u8; 32]>,
     pub removed: Vec<u64>,
     pub name: String,
-    reasm: HsReasm,
+    /// Handshakes under way, by the index their device chose.
+    reasm: std::collections::HashMap<u32, HsReasm>,
     pub sessions: Vec<Sess>,
+    /// The one buffer for requests and answers, and whose turn it is.
+    desk: Desk<SLOTS>,
+    buffer: Vec<u8>,
+    /// Frames the desk took or refused because the buffer was another's.
+    pub busy: usize,
     fs: Fs<'static, Ram>,
     core: Core<'static>,
     pub dropped: usize,
@@ -179,8 +191,11 @@ pub fn node() -> Node {
         others: vec![],
         removed: vec![],
         name: String::new(),
-        reasm: HsReasm::new(),
+        reasm: Default::default(),
         sessions: vec![],
+        desk: Desk::new(),
+        buffer: vec![0; STREAM_MAX],
+        busy: 0,
         fs,
         core: Core::new([7; 32], hashes),
         dropped: 0,
@@ -227,23 +242,54 @@ impl Node {
         out[..n].to_vec()
     }
 
-    /// A datagram arrived on the node's port: what it sends back.
+    /// A datagram arrived on the node's port: what it sends back. For a test with one device.
     pub fn datagram(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
+        self.take(now, d).1.into_iter().map(|(_, d)| d).collect()
+    }
+
+    /// The same with several devices: the session the datagram belongs to (`None`: none yet, or none), and what
+    /// the node sends, each with its session. `None` there: back to where the datagram came from.
+    pub fn take(&mut self, now: i64, d: &[u8]) -> (Option<usize>, Vec<(Option<usize>, Vec<u8>)>) {
         if self.deaf {
-            return vec![];
+            return (None, vec![]);
         }
+        let back = |v: Vec<Vec<u8>>| v.into_iter().map(|d| (None, d)).collect();
         match d.first() {
             Some(5) => {
                 let mut out = vec![0u8; KEY_DATAGRAM];
-                self.window.answer(now, d, &self.public(), &mut out).map(|_| vec![out]).unwrap_or_default()
+                (None, back(self.window.answer(now, d, &self.public(), &mut out).map(|_| vec![out]).unwrap_or_default()))
             }
-            Some(1 | 7) => self.hello(now, d),
+            Some(1 | 7) => {
+                let before = self.sessions.len();
+                let out = back(self.hello(now, d));
+                ((self.sessions.len() > before).then_some(before), out)
+            }
             Some(4) => self.record(now, d),
             _ => {
                 self.dropped += 1;
-                vec![]
+                (None, vec![])
             }
         }
+    }
+
+    /// Session `i` is over: its keys are not used again and its place at the desk is free.
+    fn over(&mut self, i: usize) {
+        if !core::mem::replace(&mut self.sessions[i].closed, true) {
+            self.desk.ended(self.sessions[i].slot);
+        }
+    }
+
+    /// A place for a new session of the device with this key: a third session of one device ends its least
+    /// recently heard one, and a full table ends the quietest, as the kernel's does.
+    fn place(&mut self, key: &[u8; 32]) -> usize {
+        let open: Vec<usize> = (0..self.sessions.len()).filter(|i| !self.sessions[*i].closed).collect();
+        let mine: Vec<usize> = open.iter().copied().filter(|i| self.sessions[*i].key == *key).collect();
+        let quietest = |of: &[usize]| of.iter().copied().min_by_key(|i| self.sessions[*i].heard);
+        let gone = if mine.len() >= PER_DEVICE { quietest(&mine) } else if open.len() >= SLOTS { quietest(&open) } else { None };
+        if let Some(i) = gone {
+            self.over(i);
+        }
+        (0..SLOTS).find(|slot| self.sessions.iter().all(|s| s.closed || s.slot != *slot)).expect("a place is free")
     }
 
     fn hello(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
@@ -256,12 +302,13 @@ impl Node {
         };
         if self.cookie.is_some() && cookie != self.cookie {
             // Nothing is buffered and nothing is computed for a sender that has not shown where it is.
-            self.reasm.reset();
+            self.reasm.remove(&index);
             return self.cookie.map(|c| htp_hs::cookie_reply(index, &c).to_vec()).into_iter().collect();
         }
-        if !matches!(self.reasm.feed(chunk), Ok(Some(_))) {
+        if !matches!(self.reasm.entry(index).or_insert_with(HsReasm::new).feed(chunk), Ok(Some(_))) {
             return vec![];
         }
+        let reasm = self.reasm.remove(&index).unwrap();
         // An enrolled device, or any device while the pairing window is open.
         let (enrolled, open) = (self.enrolled, self.window.is_open(now));
         let (others, removed) = (self.others.clone(), self.removed.clone());
@@ -269,15 +316,14 @@ impl Node {
         let paired = |k: &[u8; 32]| (enrolled == Some(*k) || others.contains(k)) && !removed.contains(&number(enrolled, k));
         // A device is known by its handle: the key itself (suite 1), or a hash of suite and key (suite 2).
         let read = if suites {
-            responder_read_msg1_suites(&self.keys, |id| enrolled.map_or(open, |_| paired(&id.handle())), self.reasm.message())
+            responder_read_msg1_suites(&self.keys, |id| enrolled.map_or(open, |_| paired(&id.handle())), reasm.message())
                 .map(|(pending, id)| (pending, (Suite::P256, id.key().to_vec())))
         } else {
-            responder_read_msg1_with(&self.keys, |pk| enrolled.map_or(open, |_| paired(pk)), self.reasm.message()).map(|pending| {
+            responder_read_msg1_with(&self.keys, |pk| enrolled.map_or(open, |_| paired(pk)), reasm.message()).map(|pending| {
                 let key = pending.initiator_identity().to_vec();
                 (pending, (Suite::Ed25519, key))
             })
         };
-        self.reasm.reset();
         let Ok((pending, (suite, key))) = read else {
             self.dropped += 1;
             return vec![];
@@ -298,7 +344,8 @@ impl Node {
         // Rekey is mandatory on HTP v2: an armed sender, a receiver that follows epochs.
         let mut tx = RecordTx::new(session.send.clone(), now, RekeyPolicy::DEFAULT);
         tx.arm();
-        self.sessions.push(Sess { key: proved, own, device: index, tx, rx: session.recv.into_record_rx(), server: Server::new(), request: vec![0; STREAM_MAX], answer: vec![0; MSG_MAX + BULK], commands: 0, closed: false });
+        let slot = self.place(&proved);
+        self.sessions.push(Sess { key: proved, own, device: index, tx, rx: session.recv.into_record_rx(), slot, heard: now, commands: 0, closed: false });
         let mut out = vec![];
         assert!(htp_hs::chunk(htp_hs::RESPONSE, index, Some(own), msg2.as_slice(), |d| {
             out.push(d.to_vec());
@@ -332,116 +379,130 @@ impl Node {
         let mut d = vec![0u8; n + htp_rec::OVERHEAD];
         let len = htp_rec::seal_tx(&mut s.tx, s.device, CONTROL, &msg[..n], &mut d, now).unwrap();
         d.truncate(len);
-        s.closed = true;
+        self.over(i);
         d
     }
 
     /// The node's own timer: parts of answers that were not acknowledged, sent again.
     pub fn tick(&mut self, now: i64) -> Vec<Vec<u8>> {
+        self.due(now).into_iter().map(|(_, d)| d).collect()
+    }
+
+    /// The same with several devices: every frame that is due, sealed in its session.
+    pub fn due(&mut self, now: i64) -> Vec<(Option<usize>, Vec<u8>)> {
         let mut out = vec![];
         if self.deaf {
             return out;
         }
-        for s in self.sessions.iter_mut().filter(|s| !s.closed) {
-            let mut f = [0u8; FRAME_MAX];
-            while let Ok(Some(n)) = s.server.poll(now, &s.answer, &mut f) {
-                let mut d = vec![0u8; n + htp_rec::OVERHEAD];
-                let len = htp_rec::seal_tx(&mut s.tx, s.device, STORAGE, &f[..n], &mut d, now).unwrap();
-                d.truncate(len);
-                out.push(d);
-            }
+        let mut f = [0u8; FRAME_MAX];
+        while let Some((slot, n)) = self.desk.poll(now, &self.buffer, &mut f) {
+            let i = self.sessions.iter().position(|s| !s.closed && s.slot == slot).expect("the desk knows open sessions only");
+            out.push((Some(i), self.seal(now, i, &f[..n])));
         }
         out
+    }
+
+    fn seal(&mut self, now: i64, i: usize, frame: &[u8]) -> Vec<u8> {
+        let s = &mut self.sessions[i];
+        let mut d = vec![0u8; frame.len() + htp_rec::OVERHEAD];
+        let n = htp_rec::seal_tx(&mut s.tx, s.device, STORAGE, frame, &mut d, now).unwrap();
+        d.truncate(n);
+        d
     }
 
     /// When [`Node::tick`] has something to do.
     pub fn deadline(&self) -> Option<i64> {
-        self.sessions.iter().filter(|s| !s.closed).filter_map(|s| s.server.deadline()).min()
+        self.desk.deadline()
     }
 
-    fn record(&mut self, now: i64, d: &[u8]) -> Vec<Vec<u8>> {
+    fn record(&mut self, now: i64, d: &[u8]) -> (Option<usize>, Vec<(Option<usize>, Vec<u8>)>) {
         let own = u32::from_le_bytes(d[4..8].try_into().unwrap());
         let Some(i) = self.sessions.iter().position(|s| s.own == own && !s.closed) else {
             self.dropped += 1;
-            return vec![];
+            return (None, vec![]);
         };
-        let pending = self.pending;
-        let Some(s) = self.sessions.get_mut(i) else {
-            self.dropped += 1;
-            return vec![];
-        };
+        let s = &mut self.sessions[i];
         let mut plain = [0u8; FRAME_MAX];
         let Ok((kind, n)) = htp_rec::open_rx(&mut s.rx, own, d, &mut plain, now) else {
             self.dropped += 1;
-            return vec![];
+            return (None, vec![]);
         };
+        s.heard = now;
         if kind == CONTROL {
             // `CLOSE` inside the session: the slot is free, and nothing is answered.
             if matches!(Message::decode(&plain[..n]), Ok(Message::Close(_))) {
-                (s.closed, self.closes) = (true, self.closes + 1);
+                self.closes += 1;
+                self.over(i);
             }
-            return vec![];
+            return (Some(i), vec![]);
         }
         if kind != STORAGE {
-            return vec![];
+            return (Some(i), vec![]);
         }
-        if pending {
+        if self.pending {
             // Not confirmed by the owner: the frame is not read, and one small record says why.
-            return vec![self.wait(now, i)];
+            return (Some(i), vec![(Some(i), self.wait(now, i))]);
         }
-        let mut out = vec![];
-        let mut send = |s: &mut Sess, frame: &[u8]| {
-            let mut d = vec![0u8; frame.len() + htp_rec::OVERHEAD];
-            let n = htp_rec::seal_tx(&mut s.tx, s.device, STORAGE, frame, &mut d, now).unwrap();
-            d.truncate(n);
-            out.push(d);
-        };
-        let mut reply = [0u8; ACK];
+        let (slot, mut out, mut reply) = (self.sessions[i].slot, vec![], [0u8; ACK]);
         let mut gone: Vec<u64> = vec![];
-        let Ok(t) = s.server.receive(now, &plain[..n], &mut s.request, &mut reply) else { return vec![] };
-        if t.reply_len > 0 {
-            send(s, &reply[..t.reply_len]);
-        }
-        if let Some((message, total)) = t.whole {
-            let (answer, data_out) = s.answer.split_at_mut(MSG_MAX);
-            let (msg, data) = s.request[..total].split_at(message);
-            s.commands += 1;
-            let paired: Vec<u64> = self.enrolled.iter().chain(&self.others).map(|k| number(self.enrolled, k)).filter(|n| !self.removed.contains(n)).collect();
-            let asked = core::cell::RefCell::new(vec![]);
-            let grants = self.grants.lock().unwrap().clone();
-            let who = Asking { device: number(self.enrolled, &s.key), volume: self.volume, grants: &grants, paired: &paired, removed: &asked };
-            let at = now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed);
-            if let Some(liar) = &mut self.liar {
-                let (core, fs) = (&mut self.core, &mut self.fs);
-                let mut honest = |msg: &[u8], data: &[u8]| {
-                    let r = core.handle(fs, &who, at, msg, data, answer, data_out).expect("a direct engine never waits");
-                    (answer[..r.len].to_vec(), data_out[..r.data].to_vec())
-                };
-                let (mut said, bulk) = liar(msg, data, &mut honest);
-                let message = said.len();
-                said.extend(bulk);
-                assert!(message > 0 && said.len() <= s.answer.len(), "an answer the link cannot carry is not a lie, it is silence");
-                s.answer[..said.len()].copy_from_slice(&said);
-                s.server.answer(message, said.len()).unwrap();
-            } else {
-                let r = self.core.handle(&mut self.fs, &who, at, msg, data, answer, data_out).expect("a direct engine never waits");
-                s.answer.copy_within(MSG_MAX..MSG_MAX + r.data, r.len);
-                s.server.answer(r.len, r.len + r.data).unwrap();
+        match self.desk.receive(slot, now, &plain[..n], &mut self.buffer, &mut reply) {
+            Ok(t) => {
+                if t.reply_len > 0 {
+                    out.push((Some(i), self.seal(now, i, &reply[..t.reply_len])));
+                }
+                if let Some((message, total)) = t.whole {
+                    let (len, all);
+                    (len, all, gone) = self.command(now, i, message, total);
+                    self.desk.answer(slot, now, len, all).unwrap();
+                }
             }
-            gone = asked.into_inner();
+            Err(hsp_link::Error::Busy) => self.busy += 1,
+            Err(_) => {}
         }
-        let mut f = [0u8; FRAME_MAX];
-        while let Ok(Some(n)) = s.server.poll(now, &s.answer, &mut f) {
-            send(s, &f[..n]);
-        }
+        out.extend(self.due(now));
         // The owner had a device removed: its key is forgotten and every session of it is over. (The real
-        // node also says `CLOSE` reason 1 in each; this one has a single peer to send to.)
+        // node also says `CLOSE` reason 1 in each; this one does not.)
         let first = self.enrolled;
         for g in gone {
             self.removed.push(g);
-            self.sessions.iter_mut().filter(|s| number(first, &s.key) == g).for_each(|s| s.closed = true);
+            for i in 0..self.sessions.len() {
+                if number(first, &self.sessions[i].key) == g {
+                    self.over(i);
+                }
+            }
         }
-        out
+        (Some(i), out)
+    }
+
+    /// Run the request in the buffer for session `i` and put its answer there: the message's length, the whole
+    /// length, and the devices the owner had removed by it.
+    fn command(&mut self, now: i64, i: usize, message: usize, total: usize) -> (usize, usize, Vec<u64>) {
+        let (mut answer, mut data_out) = (vec![0u8; MSG_MAX], vec![0u8; BULK]);
+        let (msg, data) = self.buffer[..total].split_at(message);
+        self.sessions[i].commands += 1;
+        let paired: Vec<u64> = self.enrolled.iter().chain(&self.others).map(|k| number(self.enrolled, k)).filter(|n| !self.removed.contains(n)).collect();
+        let asked = core::cell::RefCell::new(vec![]);
+        let grants = self.grants.lock().unwrap().clone();
+        let who = Asking { device: number(self.enrolled, &self.sessions[i].key), volume: self.volume, grants: &grants, paired: &paired, removed: &asked };
+        let at = now as u64 / 1000 + self.ahead.load(std::sync::atomic::Ordering::Relaxed);
+        let (said, bulk) = if let Some(liar) = &mut self.liar {
+            let (core, fs) = (&mut self.core, &mut self.fs);
+            let mut honest = |msg: &[u8], data: &[u8]| {
+                let r = core.handle(fs, &who, at, msg, data, &mut answer, &mut data_out).expect("a direct engine never waits");
+                (answer[..r.len].to_vec(), data_out[..r.data].to_vec())
+            };
+            liar(msg, data, &mut honest)
+        } else {
+            let r = self.core.handle(&mut self.fs, &who, at, msg, data, &mut answer, &mut data_out).expect("a direct engine never waits");
+            answer.truncate(r.len);
+            data_out.truncate(r.data);
+            (answer, data_out)
+        };
+        let all = said.len() + bulk.len();
+        assert!(!said.is_empty() && all <= STREAM_MAX, "an answer the link cannot carry is not a lie, it is silence");
+        self.buffer[..said.len()].copy_from_slice(&said);
+        self.buffer[said.len()..all].copy_from_slice(&bulk);
+        (said.len(), all, asked.into_inner())
     }
 }
 

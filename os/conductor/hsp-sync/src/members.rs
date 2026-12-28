@@ -38,7 +38,7 @@ use hsp_client::seal::Key;
 use std::collections::BTreeMap;
 use hsp_client::index::Index;
 use hsp_client::keys::{envelope, fingerprint, recovery_text, Entry, Keys, Kind, Public, Roster, ENTRY, ENVELOPE};
-use hsp_client::{Client, Download, Got, Sent, Source, Upload, BLOCK};
+use hsp_client::{code, Client, Download, Got, Sent, Source, Upload, BLOCK};
 use hsp_measure::{why, Shell, MSG_MAX};
 use htp_noise::entropy::EntropySource;
 use std::io::Write;
@@ -64,6 +64,9 @@ pub fn link_object(number: u64) -> u32 {
     hsp_client::LINK_FIRST | (number & 0xFFFF) as u32
 }
 
+/// How often a run tries again when other devices store at the same moment.
+pub(crate) const RACES: u32 = 16;
+
 struct Raw<'a>(&'a [u8]);
 
 impl Source for Raw<'_> {
@@ -83,6 +86,14 @@ impl Source for Raw<'_> {
 /// Store `bytes` as the next generation of the record `object`: one chunk, its length in the manifest. The
 /// record is not sealed: what is in it is signed, or sealed to its reader, by itself.
 fn put(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>, object: u32, bytes: &[u8]) -> Result<(), String> {
+    match put_over(shell, cfg, client, index, object, bytes)? {
+        true => Ok(()),
+        false => Err("the record is not stored: another device stored it at the same moment. Run again".into()),
+    }
+}
+
+/// The same; `false`: another device stored a newer generation than the index knows, and nothing is changed.
+fn put_over(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>, object: u32, bytes: &[u8]) -> Result<bool, String> {
     let mut padded = bytes.to_vec();
     padded.resize(bytes.len().div_ceil(BLOCK).max(1) * BLOCK, 0);
     let manifest = u32::try_from(bytes.len()).map_err(|_| "a record too long")?.to_be_bytes();
@@ -90,7 +101,13 @@ fn put(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: 
     let mut upload = Upload::new(*client, object, index.floor(object), cfg.window, &manifest, &mut hashes);
     let mut tries = 0;
     let generation = loop {
-        let s = upload.next(&mut Raw(&padded), &mut msg, &mut bulk).map_err(|e| why("the record is not stored", e))?;
+        let s = match upload.next(&mut Raw(&padded), &mut msg, &mut bulk) {
+            Ok(s) => s,
+            Err(e) => {
+                *client = upload.client();
+                return if matches!(e, hsp_client::Error::Refused(code::CONFLICT, _)) { Ok(false) } else { Err(why("the record is not stored", e)) };
+            }
+        };
         let (message, _) = ask(shell, &msg[..s.msg], &bulk[..s.bulk])?;
         match upload.answer(&shell.answer[..message]) {
             Ok(Sent::Done { generation }) => break generation,
@@ -115,7 +132,8 @@ fn put(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: 
     if let Some(root) = root {
         index.see(root).map_err(index_why)?;
     }
-    save_index(cfg, index)
+    save_index(cfg, index)?;
+    Ok(true)
 }
 
 /// The record `object` as the node holds it now, at no older a generation than the index knows. `None`: the
@@ -125,25 +143,40 @@ fn get(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: 
     if held == 0 {
         return Ok(None);
     }
+    // Stored again by another device between its record and its bytes: read from the start, a bounded number of times.
+    for _ in 0..RACES {
+        if let Some(read) = get_once(shell, cfg, client, held, object)? {
+            return Ok(read);
+        }
+    }
+    Err("the record is not read: another device keeps storing it. Run again".into())
+}
+
+/// One reading of the record; `None`: it changed under it.
+#[allow(clippy::type_complexity)]
+fn get_once(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, held: u64, object: u32) -> Result<Option<Option<Vec<u8>>>, String> {
     let mut msg = vec![0u8; MSG_MAX];
     let mut download = Download::new(*client, object, cfg.window).at_least(held);
     let (mut len, mut bytes, mut tries) = (None, vec![], 0);
     while let Some(s) = download.next(&mut msg).map_err(|e| why("the record is not read", e))? {
         let (message, total) = ask(shell, &msg[..s.msg], &[])?;
         let (answer, data) = shell.answer[..total].split_at(message);
-        match download.answer(answer, data) {
+        let got = download.answer(answer, data);
+        *client = download.client();
+        match got {
             Ok(Got::Info { manifest, .. }) => len = Some(u32::from_be_bytes(manifest.try_into().map_err(|_| "the record's manifest is not a length")?) as usize),
             Ok(Got::Part { .. }) => bytes.extend_from_slice(data),
             Err(e) if again(&e, &mut tries) => {}
             // Deleted since: any device with a session can. Nothing was read, and each caller says what that means.
-            Err(hsp_client::Error::Refused(hsp_client::code::NOT_FOUND, _)) if len.is_none() => return Ok(None),
+            Err(hsp_client::Error::Refused(hsp_client::code::NOT_FOUND, _)) if len.is_none() => return Ok(Some(None)),
+            Err(hsp_client::Error::Changed) => return Ok(None),
             Err(e) => return Err(why("the record is not read", e)),
         }
     }
     *client = download.client();
     let len = len.filter(|l| *l <= bytes.len()).ok_or("the record is shorter than its manifest says")?;
     bytes.truncate(len);
-    Ok(Some(bytes))
+    Ok(Some(Some(bytes)))
 }
 
 /// This device's keys, from the state's `device` file.
@@ -340,11 +373,28 @@ fn marks(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index
 }
 
 /// After a run that stored: sign what this device has seen and put it in its place among the checkpoints.
-/// What other members signed is kept, from the node or from this device's copy, whichever is newer.
+/// What other members signed is kept, from the node or from this device's copy, whichever is newer. Devices
+/// that store at the same moment write the same record: the later one reads it again and adds itself.
 pub(crate) fn mark(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(), String> {
     if known(cfg.state).is_none() {
         return Ok(());
     }
+    for race in 0..RACES {
+        if race > 0 {
+            // Devices that met once do not meet again at the same distance: each waits its own time.
+            let own = device(cfg.state)?.public().sign[0];
+            std::thread::sleep(std::time::Duration::from_millis(u64::from(race) * (5 + u64::from(own % 16))));
+            refresh(shell, client, index)?;
+            save_index(cfg, index)?;
+        }
+        if mark_once(shell, cfg, client, index)? {
+            return Ok(());
+        }
+    }
+    Err("the files are stored; this device's checkpoint is not: other devices keep storing theirs. The next run that stores writes it".into())
+}
+
+fn mark_once(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<bool, String> {
     let (roster, me) = (current(shell, cfg, client, index)?, device(cfg.state)?);
     let (epoch, _) = newest_key(cfg.state)?;
     let signer = me.public().sign;
@@ -352,8 +402,11 @@ pub(crate) fn mark(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cli
     // Dropped: this device's last. What is no member's is not among them.
     let mut all: Vec<u8> = old.chunks(CHECKPOINT).filter(|c| checkpoint::read(&roster, c).is_ok_and(|c| c.signer != signer)).flatten().copied().collect();
     all.extend_from_slice(&checkpoint::sign(&roster, &me, epoch, index.newest()));
-    put(shell, cfg, client, index, CHECKPOINTS, &all)?;
-    replace(&cfg.state.join("marks"), &all)
+    if !put_over(shell, cfg, client, index, CHECKPOINTS, &all)? {
+        return Ok(false);
+    }
+    replace(&cfg.state.join("marks"), &all)?;
+    Ok(true)
 }
 
 /// For `check`: the newest root generation a member signed that it saw, if the node answers an older one;

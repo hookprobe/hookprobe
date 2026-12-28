@@ -81,35 +81,39 @@ impl Served {
             if let Some(wall) = wall {
                 node.set_wall(wall);
             }
-            let (t0, mut buf, mut peer) = (Instant::now(), [0u8; 2048], None);
+            let (t0, mut buf) = (Instant::now(), [0u8; 2048]);
+            // Where each session was last heard: several devices may be there at once.
+            let mut peers: Vec<Option<SocketAddr>> = vec![];
             while !s.load(Ordering::Relaxed) {
                 let now = t0.elapsed().as_millis() as i64;
                 let wait = node.deadline().map_or(20, |d| (d - now).clamp(1, 20));
                 sock.set_read_timeout(Some(Duration::from_millis(wait as u64))).unwrap();
-                let mut out = vec![];
+                let mut out: Vec<(SocketAddr, Vec<u8>)> = vec![];
                 if let Ok((n, from)) = sock.recv_from(&mut buf) {
-                    peer = Some(from);
                     if let Some(all) = w.lock().unwrap().as_mut() {
                         all.push(buf[..n].to_vec());
                     }
                     if n >= 8 && h.fetch_add(1, Ordering::Relaxed) < d.load(Ordering::Relaxed) {
-                        out = node.datagram(t0.elapsed().as_millis() as i64, &buf[..n]);
+                        let (session, sent) = node.take(t0.elapsed().as_millis() as i64, &buf[..n]);
+                        peers.resize(node.sessions.len(), None);
+                        if let Some(i) = session {
+                            peers[i] = Some(from);
+                        }
+                        out.extend(sent.into_iter().map(|(to, d)| (to.map_or(from, |i| peers[i].unwrap()), d)));
                     }
                 }
-                out.extend(node.tick(t0.elapsed().as_millis() as i64));
+                out.extend(node.due(t0.elapsed().as_millis() as i64).into_iter().map(|(to, d)| (peers[to.unwrap()].unwrap(), d)));
                 // The storage core's own timer, when the test moved its clock.
                 let at = c.load(Ordering::Relaxed);
                 if at != ticked {
                     node.core_tick(at);
                     ticked = at;
                 }
-                if let Some(p) = peer {
-                    for d in out {
-                        if let Some(all) = w.lock().unwrap().as_mut() {
-                            all.push(d.clone());
-                        }
-                        sock.send_to(&d, p).unwrap();
+                for (to, d) in out {
+                    if let Some(all) = w.lock().unwrap().as_mut() {
+                        all.push(d.clone());
                     }
+                    sock.send_to(&d, to).unwrap();
                 }
             }
         });
