@@ -113,7 +113,7 @@ const AutomateApp: Component = () => {
 
         <div class="auto-grid">
           <nav class="pcard obs-sources" aria-label="Playbooks">
-            <p class="l0-label" style={{ padding: '0 8px 6px' }}>Playbooks</p>
+            <p class="l0-label" style={{ padding: '0 var(--hp-space-8) var(--hp-space-8)' }}>Playbooks</p>
             <Show when={sample()} fallback={
               <button class="shell-rail-item is-active" aria-pressed="true" style={{ 'flex-direction': 'column', 'align-items': 'flex-start', gap: '2px', 'min-height': '52px' }}>
                 <span>Built-in response</span><span class="pcard-note">ADR 0023 · always on</span>
@@ -129,7 +129,7 @@ const AutomateApp: Component = () => {
           </nav>
 
           <section class="pcard" aria-label="Pipeline" style={{ 'min-width': 0 }}>
-            <h2 style={{ margin: 0, 'font-size': '18px' }}>{sample() ? SAMPLE_BOOKS[book()].name : 'Built-in response'}</h2>
+            <h2 style={{ margin: 0, 'font-size': '16px' }}>{sample() ? SAMPLE_BOOKS[book()].name : 'Built-in response'}</h2>
             <div role="list" aria-label="Stages" style={{ display: 'grid', 'grid-template-columns': 'repeat(auto-fill, minmax(120px, 1fr))', gap: '8px' }}>
               <For each={stages()}>{(s, i) => (
                 <button class="pcard" role="listitem" aria-pressed={stage() === i()} onClick={() => setStage(i())}
@@ -141,7 +141,7 @@ const AutomateApp: Component = () => {
                 </button>
               )}</For>
             </div>
-            <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', 'flex-direction': 'column', gap: 'var(--hp-space-8)' }}>
               <p class="l0-label">Stage · {sel().name}</p>
               <p style={{ margin: 0 }}>{sel().why}</p>
               <span class="gate gate--off">

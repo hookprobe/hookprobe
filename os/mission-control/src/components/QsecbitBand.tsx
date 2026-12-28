@@ -2,9 +2,9 @@
  * QsecbitBand — the QSECBIT status band on Mission Control and, behind "Dig deeper", its sliding
  * window: samples per band, the band shifts, and the detections behind each drop.
  *
- *   🟢 GREEN  All clear · Protected      risk < 0.30   (resilience 71–100)
- *   🟡 AMBER  Monitoring · Stay alert    risk < 0.70   (resilience 31–70)
- *   🔴 RED    Under attack · Defending   risk ≥ 0.70   (resilience 0–30)
+ *   GREEN  All clear · Protected      risk < 0.30   (resilience 71–100)
+ *   AMBER  Monitoring · Stay alert    risk < 0.70   (resilience 31–70)
+ *   RED    Under attack · Defending   risk ≥ 0.70   (resilience 0–30)
  *
  * Thresholds are the device's own (`mcstate.rs::band`); the band string the device sends wins.
  * The device sends no sub-scores, so a shift is explained by the detections in the 5 minutes
@@ -37,7 +37,7 @@ export const QsecbitBanner: Component<Props> = (p) => {
       <div class="qs-band" role="status"><span class="qs-band-word">QSecBit</span><span class="pcard-note">{p.loaded ? 'No score yet: the device has not scored its risk window.' : 'Waiting for the device score…'}</span></div>
     }>
       <div class={`qs-band qs-band--${band()}`} role="status" aria-label={`QSecBit ${band()}: ${BAND_TEXT[band()!].line}`}>
-        <span aria-hidden="true">{BAND_TEXT[band()!].mark}</span>
+        <span class={`qs-band-dot qs-band-dot--${band()}`} aria-hidden="true" />
         <span class="qs-band-word">{band()}</span>
         <span>{BAND_TEXT[band()!].line}</span>
         <span class="pcard-note">{p.sample ? 'Sample data' : `updated ${formatTime(latest()!.ts)}`}</span>
@@ -60,7 +60,7 @@ export const QsecbitDeep: Component<Props> = (p) => {
           <span class="prow"><span>Lowest · highest · average</span><span>{w().min} · {w().max} · {w().mean}</span></span>
           <div class="qs-bands">
             <For each={ORDER}>{(b) => (
-              <span><b>{BAND_TEXT[b].mark} {b}</b><span>{BAND_TEXT[b].line}</span><span class="pcard-note">{RANGE[b]} · {w().inBand[b]} sample{w().inBand[b] === 1 ? '' : 's'}</span></span>
+              <span><b><span class={`qs-band-dot qs-band-dot--${b}`} aria-hidden="true" /> {b}</b><span>{BAND_TEXT[b].line}</span><span class="pcard-note">{RANGE[b]} · {w().inBand[b]} sample{w().inBand[b] === 1 ? '' : 's'}</span></span>
             )}</For>
           </div>
         </Show>

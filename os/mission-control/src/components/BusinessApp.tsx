@@ -43,7 +43,7 @@ const BusinessApp: Component = () => {
           <div class="bento">
             <div class="pcard span-6">
               <p class="l0-label">This device</p>
-              <p class="pcard-kpi" style={{ 'font-size': '22px' }}>HookProbe OS · Home and Research</p>
+              <p class="pcard-kpi" style={{ 'font-size': '20px' }}>HookProbe OS · Home and Research</p>
               <p class="l0-card-sub">Free for home use and non-commercial university research under the HookProbe Home and Research License. No account, no cloud, works air-gapped.</p>
               <p class="pcard-note">Businesses, governments and service providers, and the cloud / account layer, need a commercial licence.</p>
             </div>

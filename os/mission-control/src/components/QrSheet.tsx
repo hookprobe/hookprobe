@@ -53,8 +53,8 @@ const QrSheet: Component<{ ssid: string; security: string; psk?: string; onClose
         </Show>
         <Show when={qr()} fallback={<p class="pcard-note" style={{ margin: 0 }}>{ssid() ? 'The code appears once the password is at least 8 characters.' : 'Enter the Wi-Fi name.'}</p>}>
           <svg class="qr-code" viewBox={`0 0 ${qr()!.n} ${qr()!.n}`} role="img" aria-label={`QR code to join ${ssid()}`} shape-rendering="crispEdges">
-            <rect width={qr()!.n} height={qr()!.n} fill="#fff" />
-            <path d={qr()!.d} fill="#000" />
+            <rect width={qr()!.n} height={qr()!.n} fill="var(--hp-color-surface-inverse)" />
+            <path d={qr()!.d} fill="var(--hp-color-text-inverse)" />
           </svg>
           <p class="pcard-note" style={{ margin: 0, 'text-align': 'center' }}>{ssid()}</p>
         </Show>

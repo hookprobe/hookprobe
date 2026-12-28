@@ -34,6 +34,8 @@ import { buildBundle, fromLegacy } from '../store/hqcfg';
 import { bundleInForce, takesBundles, bundleGen, deviceIdHex, deviceIdBytes } from '../store/bundle';
 import { configView, refreshConfig, restNote } from '../store/configState';
 import { anchorView, refreshAnchor } from '../store/anchor';
+import Icon from './Icon';
+import PlanStep from './PlanStep';
 
 type Sec = 'internet' | 'wifi' | 'firewall';
 const SECS: [Sec, string, string][] = [['internet', 'Internet', '/network/wan/advanced'], ['wifi', 'Wi-Fi', '/network/wifi'], ['firewall', 'Firewall and routes', '/protect/policies']];
@@ -400,7 +402,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
                       <td><input style={cellW('150px')} value={a.src} onInput={(e) => setAcl(i(), { src: e.currentTarget.value })} aria-label="Source" /></td>
                       <td><input style={cellW('150px')} value={a.dst} onInput={(e) => setAcl(i(), { dst: e.currentTarget.value })} aria-label="Destination" /></td>
                       <td><input style={cellW('84px')} value={a.port} onInput={(e) => setAcl(i(), { port: e.currentTarget.value })} aria-label="Port" /></td>
-                      <td><button class="hp-btn" style={{ 'min-height': '36px' }} onClick={() => setPol({ ...pol(), acls: pol().acls.filter((_, j) => j !== i()) })} aria-label="Remove rule">✕</button></td>
+                      <td><button class="hp-btn" style={{ 'min-height': '36px' }} onClick={() => setPol({ ...pol(), acls: pol().acls.filter((_, j) => j !== i()) })} aria-label="Remove rule"><Icon name="close" size={16} /></button></td>
                     </tr>
                   )}</For></tbody>
                 </table></div>
@@ -428,11 +430,11 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
 
           <aside class="tl-side" aria-label="Draft file">
             <div class="pcard" style={{ 'border-width': '2px', padding: 0, overflow: 'hidden', gap: 0 }}>
-              <span class="prow" style={{ padding: '10px 14px' }}><span style={{ 'font-weight': 600 }}>{FILE[sec()].name} · draft</span><span>{takesBundles() ? `bundle generation ${bundleGen() - 1} → ${bundleGen()}` : `generation ${activeGen() || '?'} → ${genNum()}`}</span></span>
-              <pre style={{ margin: 0, padding: '14px', font: '13px/1.7 var(--hp-font-mono)', background: 'rgba(255,255,255,.03)', 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' }}>{text().replace(/(pppoe_pass|psk)=.*/g, '$1=••••••••')}</pre>
+              <span class="prow" style={{ padding: 'var(--hp-space-8) var(--hp-space-16)' }}><span style={{ 'font-weight': 600 }}>{FILE[sec()].name} · draft</span><span>{takesBundles() ? `bundle generation ${bundleGen() - 1} → ${bundleGen()}` : `generation ${activeGen() || '?'} → ${genNum()}`}</span></span>
+              <pre style={{ margin: 0, padding: '14px', font: '13px/1.7 var(--hp-font-mono)', background: 'var(--hp-color-surface-sunken)', 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' }}>{text().replace(/(pppoe_pass|psk)=.*/g, '$1=••••••••')}</pre>
             </div>
             <Show when={errors().length > 0}>
-              <ul style={{ margin: 0, 'padding-left': '18px' }} aria-label="Problems">
+              <ul style={{ margin: 0, 'padding-left': 'var(--hp-space-16)' }} aria-label="Problems">
                 <For each={errors()}>{(e) => <li class={/^Password:/.test(e) && sec() === 'wifi' && !wifi().psk ? 'pcard-note' : 'plan-diff-warn'}>{/^Password:/.test(e) && sec() === 'wifi' && !wifi().psk ? 'Type the Wi-Fi password: the device never shows the current one.' : e}</li>}</For>
               </ul>
             </Show>
@@ -472,7 +474,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
           <For each={[['review', 'Review'], ['sign', 'Sign'], ['upload', 'Upload and check'], ['done', 'Apply']] as [Step, string][]}>{([s, label], i) => {
             const order: Step[] = ['review', 'sign', 'upload', 'done'];
             const cur = order.indexOf(step() === 'card' ? 'upload' : step());
-            return <li class={`plan-step${i() < cur || step() === 'done' ? ' plan-step--done' : i() === cur ? ' plan-step--now' : ''}`}>{label}</li>;
+            return <PlanStep cls={`plan-step${i() < cur || step() === 'done' ? ' plan-step--done' : i() === cur ? ' plan-step--now' : ''}`}>{label}</PlanStep>;
           }}</For>
         </ol>
 
@@ -497,21 +499,21 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
         </Show>
 
         <Show when={step() === 'upload'}>
-          <p class="go-state--up" style={{ margin: 0 }}>✓ Signed in the browser</p>
+          <p class="go-state--up" style={{ margin: 0 }}><Icon name="check" inline /> Signed in the browser</p>
           <p class="l0-card-sub">Upload it: the device checks your signature and that the generation is newer, then stages it for the next boot (device password to send; your signing key authorises it).</p>
           <button class="hp-btn hp-btn--primary" onClick={() => void upload()}>Upload to the device</button>
         </Show>
 
         <Show when={step() === 'done'}>
-          <Show when={staged()} fallback={<p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}>✓ Applied</p>}>
-            <p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}>✓ Staged: takes effect at the next restart</p>
+          <Show when={staged()} fallback={<p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}><Icon name="check" inline /> Applied</p>}>
+            <p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}><Icon name="check" inline /> Staged: takes effect at the next restart</p>
             <p class="l0-card-sub">Restart now, or let it apply at the next restart.</p>
             <RestartButton primary />
           </Show>
         </Show>
 
         <Show when={step() === 'card' && signed()}>
-          <p class="go-state--up" style={{ margin: 0 }}>✓ Signed in the browser</p>
+          <p class="go-state--up" style={{ margin: 0 }}><Icon name="check" inline /> Signed in the browser</p>
           <p class="l0-card-sub">{sample() ? 'Preview: no device is connected.' : 'This device cannot take this file over the network yet (ADR 0058).'} Copy both files to the device's boot card (replacing the old ones), then restart it — no build machine needed.</p>
           <div class="l0-card-foot">
             <button class="hp-btn hp-btn--primary" onClick={() => download(FILE[sec()].name, signed()!.txt, 'text/plain')}>Download {FILE[sec()].name}</button>
@@ -535,7 +537,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
         <p class="l0-card-sub">The bundle is the complete configuration for the sections it carries: a section left out is removed. {takesBundles() ? 'It applies live, without a restart, then runs as a trial' : 'After the restart it runs as a trial'}: the device keeps it once the internet works, or goes back to the previous settings by itself. Changes to the Wi-Fi or the management network must be kept by you within the window.</p>
         <Show when={bStep() === 'review'}>
           <For each={(['wan', 'wifi', 'policy'] as const)}>{(k) => (
-            <div class="pcard" style={{ padding: '10px 12px', gap: '6px' }}>
+            <div class="pcard" style={{ padding: 'var(--hp-space-8) var(--hp-space-12)', gap: 'var(--hp-space-8)' }}>
               <p class="l0-label">{k === 'wan' ? 'Internet' : k === 'wifi' ? 'Wi-Fi' : 'Firewall'}</p>
               <Show when={k === 'policy' || carry(k)} fallback={
                 <p class="l0-card-sub" aria-label={`${k} not included`} style={{ margin: 0 }}>Not included: it keeps its settings from the device's own files (the bundle in force has none for it). Change it in its tab to include it.</p>
@@ -569,7 +571,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
             <input style={field} type="password" autocomplete="new-password" value={wifi().psk} onInput={(e) => editWifi({ ...wifi(), psk: e.currentTarget.value })} /></label>
           </Show>
           <Show when={bundleProblems().length > 0}>
-            <ul style={{ margin: 0, 'padding-left': '18px' }} aria-label="Bundle problems"><For each={bundleProblems()}>{(e) => <li class="plan-diff-warn">{e}</li>}</For></ul>
+            <ul style={{ margin: 0, 'padding-left': 'var(--hp-space-16)' }} aria-label="Bundle problems"><For each={bundleProblems()}>{(e) => <li class="plan-diff-warn">{e}</li>}</For></ul>
           </Show>
           <p class="pcard-note" aria-label="Device binding">{deviceIdHex() ? `Bound to this device (id ${deviceIdHex().slice(0, 8)}…): any other device refuses it.` : 'Not bound to a device: this device does not report an identity, so the bundle would be accepted by any device that trusts your key.'}</p>
           <p class="pcard-note" aria-label="At rest">{restNote()}</p>
@@ -580,16 +582,16 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
         </Show>
         <Show when={bStep() === 'done'}>
           <Show when={bLive()} fallback={<>
-            <p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}>✓ Staged as a trial for the next restart</p>
+            <p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}><Icon name="check" inline /> Staged as a trial for the next restart</p>
             <p class="l0-card-sub">After the restart a banner shows the trial with a countdown: keep it, or let it go back by itself.</p>
             <RestartButton primary />
           </>}>
-            <p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}>✓ Applied live: on trial now</p>
+            <p class="go-state--up" style={{ margin: 0, 'font-weight': 600 }}><Icon name="check" inline /> Applied live: on trial now</p>
             <p class="l0-card-sub">No restart needed. The banner at the top shows the countdown{bNeedsConfirm() ? ': press Keep it within the window, or the device switches back by itself.' : ': the device keeps it once the internet works, or switches back by itself.'}</p>
           </Show>
         </Show>
         <Show when={bStep() === 'files' && bFiles()}>
-          <p class="go-state--up" style={{ margin: 0 }}>✓ Signed in the browser</p>
+          <p class="go-state--up" style={{ margin: 0 }}><Icon name="check" inline /> Signed in the browser</p>
           <p class="l0-card-sub">{sample() ? 'Preview: no device is connected.' : 'This device does not take configuration bundles yet.'} The signed bundle can be checked with <code>hqcfg.py verify</code>.</p>
           <div class="l0-card-foot">
             <button class="hp-btn" onClick={() => download('HQCFG1.BIN', bFiles()!.bin)}>Download HQCFG1.BIN</button>

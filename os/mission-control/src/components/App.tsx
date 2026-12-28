@@ -112,7 +112,7 @@ const App: Component = () => {
           <Show when={!waiting()} fallback={<div class="home-orb" role="img" aria-label="Checking the device"><div class="home-orb-num"><b>…</b><span>Checking</span></div></div>}>
           <div class="home-orb" role="img" aria-label={`QSecBit score ${qsecbitShown()} out of 100: ${VERDICT[protectionStatus()]}`}>
             <svg viewBox="0 0 200 200" aria-hidden="true">
-              <circle cx="100" cy="100" r={R} fill="none" stroke="rgba(255,255,255,.08)" stroke-width="8" />
+              <circle cx="100" cy="100" r={R} fill="none" stroke="var(--hp-color-data-grid)" stroke-width="8" />
               <circle cx="100" cy="100" r={R} fill="none" stroke-width="8" stroke-linecap="round"
                 stroke={protectionStatus() === 'protected' ? 'var(--hp-green)' : protectionStatus() === 'needs-attention' ? 'var(--hp-amber)' : protectionStatus() === 'unknown' ? 'var(--hp-text-muted)' : 'var(--hp-red)'}
                 stroke-dasharray={`${(qsecbitGauge() / 100) * C} ${C}`} />

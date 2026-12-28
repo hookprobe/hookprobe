@@ -35,6 +35,7 @@ RAW_COLOUR = re.compile(r"(?<!&)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![0-
                         r"|(?<![\w.-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|device-cmyk)\(\s*(?:[-+.]?\d|none\b)"
                         r"|(?<![\w.-])color\(\s*(?:srgb|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz)", re.I)
 # The properties that take a colour, in CSS, in a style object and as an SVG attribute. A variable of one's own counts as one.
+THEME_COLOUR = re.compile(r"""<meta\s+name=["']theme-color["']\s+content=["']([^"']*)["']""", re.I)
 COLOUR_PROP = re.compile(r"(?<![\w-])(?:(?:[a-z]+(?:-[a-z]+)*-|[a-z]+(?:[A-Z][a-z]+)*)?[cC]olor|background(?:-image|Image)?|border(?:-[a-z]+)*|border(?:[A-Z][a-z]+)*"
                          r"|outline|fill|stroke|(?:box-|text-|drop-)shadow|(?:box|text)Shadow|column-rule|text-decoration|--[\w-]+)[\"']?\s*(?P<op>:|=(?!=))")
 WORD = re.compile(r"(?<![\w./#-])[a-zA-Z]+(?![\w./(-])")
@@ -137,8 +138,12 @@ class Source:
 
     @functools.lru_cache(maxsize=512)
     def colours(self) -> tuple:
-        """Where each hard-coded colour starts: hex, a colour function, or a colour name where a colour is expected."""
+        """Where each hard-coded colour starts: hex, a colour function, or a colour name where a colour is expected.
+
+        Not the browser's own colour (`theme-color`): that tag cannot read a variable, so the lint compares its value."""
         out = {m.start() for m in RAW_COLOUR.finditer(self.code)}
+        for m in THEME_COLOUR.finditer(self.code):
+            out -= set(range(m.start(1), m.end(1)))
         for m in COLOUR_PROP.finditer(self.code):
             v, at = self.value(m.end(), m.group("op")), m.end()
             v = COMPARED.sub(lambda c: " " * len(c.group(0)), v)            # state === 'red' names a state

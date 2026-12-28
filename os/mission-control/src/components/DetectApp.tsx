@@ -20,6 +20,7 @@ import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref } from '../store/routes';
 import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
+import Icon from './Icon';
 
 type Tab = 'feed' | 'rules' | 'mitre';
 type Sev = 'all' | 'critical' | 'high' | 'medium' | 'low';
@@ -97,7 +98,7 @@ const DetectApp: Component = () => {
               </button>
             )}</For>
             <Show when={tactic()}>
-              <button class="l0-chip is-on" onClick={() => setTactic(null)} aria-label={`Clear tactic filter ${tactic()}`}>Tactic: {tactic()} ✕</button>
+              <button class="l0-chip is-on" onClick={() => setTactic(null)} aria-label={`Clear tactic filter ${tactic()}`}>Tactic: {tactic()} <Icon name="close" inline /></button>
             </Show>
           </div>
 
@@ -114,7 +115,7 @@ const DetectApp: Component = () => {
                       <span><span class={`sev sev--${severityLabel(d.severity)}`}>{severityLabel(d.severity).toUpperCase()}</span>{d.mitre ? mitreLabel(d.mitre) : 'No ATT&CK mapping'}</span>
                       <span>{d.category} · {formatTime(d.ts)}</span>
                     </span>
-                    <span class="det-title story-title" style={{ 'white-space': 'normal', 'font-size': '15px' }}>{d.rule_msg}</span>
+                    <span class="det-title story-title" style={{ 'white-space': 'normal', 'font-size': '14px' }}>{d.rule_msg}</span>
                     <span class="pcard-note">
                       {sample() ? `Asset: ${d.src_ip}` : `${d.src_ip || '—'} → ${d.dst_ip ? `${d.dst_ip}${d.dst_port ? `:${d.dst_port}` : ''}` : '—'}`}
                       {` · confidence ${pct(d.confidence)}%`}
@@ -172,7 +173,7 @@ const DetectApp: Component = () => {
               const n = () => heat().get(t) ?? 0;
               return (
                 <button class="pcard span-4" role="listitem" onClick={() => { setTactic(t); setTab('feed'); }}
-                  style={{ background: n() ? `rgba(168, 85, 247, ${0.12 + 0.5 * (n() / maxHeat())})` : undefined }}
+                  style={{ background: n() ? `color-mix(in srgb, var(--hp-color-data-series-1) ${8 + 22 * (n() / maxHeat())}%, transparent)` : undefined }}
                   aria-label={`${t}: ${n()} detection${n() === 1 ? '' : 's'}`}>
                   <span style={{ 'font-size': '13px' }}>{t}</span>
                   <span class="pcard-kpi" style={{ 'font-size': '20px' }}>{n()}</span>

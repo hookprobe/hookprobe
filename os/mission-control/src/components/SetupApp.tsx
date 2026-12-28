@@ -27,6 +27,7 @@ import { buildWan, buildWifi, checkWifi, checkWan, type WanForm } from '../store
 import SampleDataNotice from './SampleDataNotice';
 import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
+import Icon from './Icon';
 
 type Step = 'hi' | 'internet' | 'wifi' | 'key' | 'review' | 'launch' | 'done';
 const ORDER: Step[] = ['hi', 'internet', 'wifi', 'key', 'review', 'launch', 'done'];
@@ -40,7 +41,7 @@ function strength(pw: string): number {
   return s;
 }
 
-const field = { font: 'inherit', 'font-size': '16px', 'min-height': '48px', padding: '0 14px', background: 'var(--hp-surface)', color: 'var(--hp-text-primary)', border: '1px solid var(--hp-border)', 'border-radius': 'var(--hp-radius)', width: '100%', 'box-sizing': 'border-box' } as const;
+const field = { font: 'inherit', 'font-size': '16px', 'min-height': '48px', padding: '0 var(--hp-space-16)', background: 'var(--hp-surface)', color: 'var(--hp-text-primary)', border: '1px solid var(--hp-border)', 'border-radius': 'var(--hp-radius)', width: '100%', 'box-sizing': 'border-box' } as const;
 
 const SetupApp: Component = () => {
   const [step, setStep] = createSignal<Step>('hi');
@@ -248,13 +249,13 @@ const SetupApp: Component = () => {
         </Show>
 
         <Show when={step() === 'done' && bundleDone()}>
-          <div class="setup-orb setup-orb--done" role="img" aria-label="Done">✓</div>
+          <div class="setup-orb setup-orb--done" role="img" aria-label="Done"><Icon name="check" size={32} /></div>
           <h1 class="setup-h1">{bundleLive() ? 'Trying your settings now.' : 'Ready. Restart to try your settings.'}</h1>
           <p class="setup-p">{bundleDone()}</p>
           <p class="setup-p" style={{ 'font-size': '14px' }}>{bundleLive() ? 'Join' : 'After the restart, join'} "{ssid()}" with your new password and come back to this page: it shows the trial and a countdown. Mission Control stays reachable on the device's Wi-Fi during the trial.</p>
           <Show when={!bundleLive()}><RestartButton primary label="Restart and try them" /></Show>
           <ConfigBanners />
-          <Show when={configView()?.state === 'committed'}><p class="go-state--up" role="status" style={{ margin: 0, 'font-weight': 600 }}>✓ Kept: you're online with your new settings.</p></Show>
+          <Show when={configView()?.state === 'committed'}><p class="go-state--up" role="status" style={{ margin: 0, 'font-weight': 600 }}><Icon name="check" inline /> Kept: you're online with your new settings.</p></Show>
           <div class="setup-grow" />
           <a class="hp-btn hp-btn--primary setup-cta" href="/">Open HookProbe</a>
         </Show>
@@ -276,7 +277,7 @@ const SetupApp: Component = () => {
             </>
           }>
             <div class="setup-grow" />
-            <div class="setup-orb setup-orb--done" role="img" aria-label="Done">✓</div>
+            <div class="setup-orb setup-orb--done" role="img" aria-label="Done"><Icon name="check" size={32} /></div>
             <h1 class="setup-h1">Ready. Restart to go online.</h1>
             <p class="setup-p">Your internet and Wi-Fi settings are staged. After the restart, join "{ssid()}". You can change any of this later in Get Online.</p>
             <RestartButton primary label="Restart and go online" />

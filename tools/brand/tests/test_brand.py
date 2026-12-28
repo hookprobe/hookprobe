@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The brand gate must fail when it should. Each test breaks one thing and expects its rule to say so."""
+import contextlib
 import copy
+import io
 import json
 import os
 import re
@@ -362,15 +364,15 @@ class Repository(unittest.TestCase):
     def test_a_debt_paid_to_zero_cannot_come_back(self):
         css = "os/mission-control/src/styles/global.css"
         path, base = os.path.join(self.root, css), os.path.join(self.root, lint.BASELINE)
-        with open(path, encoding="utf-8") as fh:
-            was = fh.read()
-        self.assertIn("outline: none", was)
-        for dirpath, _dirs, files in os.walk(os.path.join(self.root, lint.UI)):
-            for f in files:
-                with open(os.path.join(dirpath, f), encoding="utf-8") as fh:
-                    text = fh.read()
-                with open(os.path.join(dirpath, f), "w", encoding="utf-8") as fh:
-                    fh.write(re.sub(r"outline:\s*(none|0)\b", "outline-offset: 0", text))
+        with open(path, encoding="utf-8") as fh, open(base, encoding="utf-8") as was:
+            clean, kept = fh.read(), json.load(was)
+        kept["debt"]["S7"] = {css: 1}                                    # one removed outline is allowed ...
+        with open(base, "w", encoding="utf-8") as fh:
+            json.dump(kept, fh)
+        self.append(css, ".x { outline: none; }\n")
+        self.assertEqual(lint.check(self.root), [])
+        with open(path, "w", encoding="utf-8") as fh:                    # ... and then it is paid
+            fh.write(clean)
         self.assertEqual(lint.update_baseline(self.root), 0)
         with open(base, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["debt"]["S7"], {})
@@ -379,9 +381,14 @@ class Repository(unittest.TestCase):
         self.assertEqual(rules_hit(lint.check(self.root)), {"S7"})
 
     def test_a_paid_debt_shows_as_a_baseline_to_lower(self):
-        t = tk.Tokens(tk.load(self.root))
-        counts = lint.ui_debt(self.root, t)
-        f = max(counts["D1"], key=counts["D1"].get)                      # a file this small copy holds in full
+        f, base = "os/mission-control/src/styles/global.css", os.path.join(self.root, "tools/brand/baseline.json")
+        self.append(f, "\n.x { color: #123456; }\n")                      # a debt of its own: the real one may be paid
+        with open(base, encoding="utf-8") as fh:
+            kept = json.load(fh)
+        counts = lint.ui_debt(self.root, tk.Tokens(tk.load(self.root)))
+        kept["debt"]["D1"] = dict(counts["D1"])
+        with open(base, "w", encoding="utf-8") as fh:
+            json.dump(kept, fh)
         self.assertFalse(any(line.startswith(f"D1 {f}:") for line in lint.lowerable(self.root, counts)))
         counts["D1"][f] -= 1
         self.assertTrue(any(line.startswith(f"D1 {f}:") for line in lint.lowerable(self.root, counts)))
@@ -403,6 +410,22 @@ class Repository(unittest.TestCase):
     def test_new_off_scale_value_and_symbol(self):
         self.append("os/mission-control/src/styles/global.css", "\n.x { font-size: 12.5px; }\n.x::before { content: '\u2713'; }\n")
         self.assertEqual(rules_hit(lint.check(self.root)), {"S1", "E1"})
+
+    def test_the_browser_colour_is_the_canvas(self):
+        self.assertEqual(lint.check_theme_colour(tk.repo_root(), tk.Tokens(TREE)), [])
+        page = "os/mission-control/src/layouts/Shell.astro"
+        os.makedirs(os.path.dirname(os.path.join(self.root, page)), exist_ok=True)
+        self.append(page, '<meta name="theme-color" content="#202020" />\n')
+        self.assertEqual(lint.check(self.root), [])
+        self.append(page, '<meta name="theme-color" content="#0d1221" />\n')
+        self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})
+
+    def test_the_drift_report_survives_a_rule_with_no_debt(self):
+        for rel in list(lint.ui_sources(self.root)):
+            os.remove(os.path.join(self.root, rel))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(lint.drift(self.root), 0)
+        self.assertIn("D1: 0\n", out.getvalue())
 
     def test_a_template_gets_no_allowance(self):
         self.append("brand/templates/layout.css", ".x { padding: 7px; color: #123456; }\n")
