@@ -1,7 +1,7 @@
 {
   "id": "dns-filter-levels",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "753fd194f6470d97"},
   "claim": "Shield, the DNS filter of HookProbe OS, can use a different level for each device.",
   "status": "Proven on hardware",
   "evidence": [

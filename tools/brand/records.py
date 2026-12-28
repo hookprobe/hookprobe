@@ -10,6 +10,7 @@ lint.py runs the same check in gate g0. A folder without records passes. Standar
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,7 @@ STATES = {"draft": (), "review": (), "approved": ("approval",), "published": ("a
           "rejected": ("reason",), "restricted": ("restriction",), "superseded": ("supersededBy",)}
 EXTRA = {f for need in STATES.values() for f in need} | {"link"}
 LIVE = ("draft", "review", "approved", "published", "restricted")
+HEIR = ("approved", "published", "restricted", "superseded")     # a record that may take the place of another
 # What a status needs, and where proof of each kind is kept. A run on the device is a written record of that run.
 PROOF = {"Proven on hardware": ("hardware",), "Tested in QEMU": ("qemu", "hardware"), "Built, not proven": ("code", "qemu", "hardware"),
          "Planned": ("plan",), "Retired": ("code", "qemu", "hardware", "plan")}
@@ -92,7 +94,12 @@ def form(rec: dict) -> list:
     return out
 
 
-def state_findings(rec: dict, ids) -> list:
+def seal(rec: dict) -> str:
+    """A fingerprint of what was approved: the sentence and its status."""
+    return hashlib.sha256(f"{rec['status']}\n{rec['claim']}".encode("utf-8")).hexdigest()[:16]
+
+
+def state_findings(rec: dict, recs: dict) -> list:
     state = rec["state"]
     if state not in STATES:
         return [f"the state is one of {', '.join(STATES)}"]
@@ -100,12 +107,18 @@ def state_findings(rec: dict, ids) -> list:
     pull = rec.get("approval")
     if pull and not (isinstance(pull, dict) and PULL.fullmatch(str(pull.get("pullRequest")))):
         out.append("approval names the pull request: {\"pullRequest\": \"https://github.com/hookprobe/...\"}")
+    elif pull and not pull.get("seal"):
+        out.append(f"approval has no seal. For this sentence and status it is \"seal\": \"{seal(rec)}\"")
+    elif pull and pull["seal"] != seal(rec):
+        out.append("the claim or its status is not what was approved. Take the change back, and write a new record that replaces this one")
     seen = rec.get("published")
     if seen and not (isinstance(seen, dict) and str(seen.get("where", "")).startswith("https://") and day(seen.get("since"))):
         out.append("published says where (an https address) and since (a day)")
     then = rec.get("supersededBy")
-    if then and (then == rec["id"] or then not in ids):
+    if then and (then == rec["id"] or then not in recs):
         out.append(f"supersededBy names a record that does not exist: {then}")
+    elif then and recs[then].get("state") not in HEIR:
+        out.append(f"supersededBy names a record that may not be used: {then} is {recs[then].get('state')}")
     if "link" in rec and not str(rec["link"]).startswith("https://"):
         out.append("link is an https address")
     return out
@@ -172,7 +185,8 @@ def findings(root: str, rules: dict, words) -> list:
                 if rec["id"] != name or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
                     wrong.append("the id is the name of the file: small letters, digits and hyphens")
                 wrong += state_findings(rec, recs) + text_findings(rec, rules, words)
-                out += [f"K3 {at}: {w}" for w in proof_findings(rec, read)]
+                if rec["state"] not in STATES or rec["state"] in LIVE:      # a claim that nobody may use any more needs no proof
+                    out += [f"K3 {at}: {w}" for w in proof_findings(rec, read)]
             out += [f"K2 {at}: {w}" for w in wrong]
     return out
 
@@ -185,13 +199,13 @@ def label(e: dict) -> str:
 
 
 def rows(kinds: dict, rules: dict) -> list:
-    """The table of brand/02-voice.md: strongest proof first."""
+    """The table of brand/02-voice.md: strongest proof first. A draft is not in it, and a limit stands beside its claim."""
     order, out = [c["status"] for c in rules["claims"]], []
     for rec in kinds.get("claims", {}).values():
-        if form(rec) or rec["status"] not in order or rec["state"] not in LIVE:
+        if form(rec) or rec["status"] not in order or rec["state"] not in LIVE[1:]:
             continue
         proof = dict.fromkeys(f"[{label(e)}](../{e['file']})" for e in rec["evidence"])
-        out.append([order.index(rec["status"]), rec["id"], rec["claim"], rec["status"], ", ".join(proof), rec["state"]])
+        out.append([order.index(rec["status"]), rec["id"], rec["claim"], rec["status"], ", ".join(proof), rec["state"] + (f": {rec.get('restriction')}" if rec["state"] == "restricted" else "")])
     return [[f"`{r[1]}`"] + r[2:] for r in sorted(out)]
 
 

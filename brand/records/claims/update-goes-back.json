@@ -1,7 +1,7 @@
 {
   "id": "update-goes-back",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "8e28417bcaf1b44f"},
   "claim": "An update of HookProbe OS starts as a trial, and the device returns to the previous version if the trial fails.",
   "status": "Proven on hardware",
   "evidence": [

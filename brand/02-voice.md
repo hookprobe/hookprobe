@@ -108,7 +108,7 @@ sentence, 25 words at most. If a technical term is needed, explain it the first 
 ### What we may say today
 
 Each row is a record in [`records/claims/`](records/claims/). Use its sentence as it is, with the status beside it. A row in `review` waits for the operator: do not
-publish it yet. If you need a sentence that is not here, find the proof first and add a record ([the format](08-brand-brain.md)).
+publish it yet. A `restricted` row may be used only as its last column says. If you need a sentence that is not here, find the proof first and add a record ([the format](08-brand-brain.md)).
 
 <!-- BEGIN GENERATED:claim-records -->
 | Id | What we may say | Status | Proof | State |

@@ -29,7 +29,7 @@ CODE = {"file": "os/kernel/kernel/src/rules.rs", "ref": "124 => brute force", "s
 PLAN = {"file": "README.md", "ref": "Passkey signing is still to come", "shows": "plan"}
 GOOD = {"id": "brute-force", "state": "review", "claim": "HookProbe OS notices repeated login attempts on a service.", "status": "Proven on hardware",
         "evidence": [HARDWARE], "checked": "2026-12-28", "never": ["stops every attack"], "about": "HookProbe OS"}
-PULL = {"approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/1"}}
+PULL = {"approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/1", "seal": records.seal(GOOD)}}
 
 
 class Records(unittest.TestCase):
@@ -128,8 +128,22 @@ class Records(unittest.TestCase):
     def test_links_between_records(self):
         old = {**GOOD, "state": "superseded", "supersededBy": "logins"}
         self.assertEqual([e.split()[0] for e in self.found(old)], ["K2"])
-        self.assertEqual(self.found(old, {**GOOD, "id": "logins"}), [])
+        for state, more in (("draft", {}), ("review", {}), ("archived", {}), ("rejected", {"reason": "It is not what we do."})):
+            out = self.found(old, {**GOOD, "id": "logins", "state": state, **more})
+            self.assertTrue(len(out) == 1 and "may not be used" in out[0], (state, out))
+        self.assertEqual(self.found(old, {**GOOD, "id": "logins", "state": "approved", **PULL}), [])
         self.assertEqual(len(self.found({**old, "supersededBy": GOOD["id"]})), 1)
+
+    def test_an_approved_claim_does_not_change(self):
+        self.assertEqual(self.one(state="approved", **PULL), [])
+        self.says("K2", "is not what was approved", state="approved", claim="HookProbe OS notices every repeated login attempt.", **PULL)
+        self.says("K2", "is not what was approved", state="approved", status="Tested in QEMU", **PULL)
+        self.says("K2", f'"seal": "{records.seal(GOOD)}"', state="approved", approval={"pullRequest": PULL["approval"]["pullRequest"]})
+
+    def test_a_claim_that_nobody_may_use_needs_no_proof(self):
+        gone = [{**HARDWARE, "file": "docs/design/metal-evidence/gone.md"}]
+        self.assertEqual(self.one(state="archived", evidence=gone), [])
+        self.assertEqual({e.split()[0] for e in self.one(state="draft", evidence=gone)}, {"K3"})
 
     def test_files(self):
         self.write(f"{records.FOLDER}/claims/other.json", json.dumps(GOOD))
@@ -170,9 +184,11 @@ class Records(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 1)
 
     def test_the_table_shows_what_may_be_used_and_survives_a_broken_record(self):
-        kinds = {"claims": {"a": {**GOOD, "id": "a", "status": "Tested in QEMU", "evidence": [QEMU, {**QEMU, "ref": "[P-two] PASS"}]}, "b": GOOD, "c": {**GOOD, "state": "rejected"}, "d": {"id": 4}}}
+        kinds = {"claims": {"a": {**GOOD, "id": "a", "status": "Tested in QEMU", "evidence": [QEMU, {**QEMU, "ref": "[P-two] PASS"}]}, "b": GOOD, "c": {**GOOD, "state": "rejected"}, "d": {"id": 4},
+                            "e": {**GOOD, "state": "draft"}, "f": {**GOOD, "id": "f", "status": "Planned", "state": "restricted", "restriction": "Only in talks."}}}
         rows = records.rows(kinds, RULES)
-        self.assertEqual([r[0] for r in rows], ["`brute-force`", "`a`"])
+        self.assertEqual([r[0] for r in rows], ["`brute-force`", "`a`", "`f`"])
+        self.assertEqual([r[4] for r in rows], ["review", "review", "restricted: Only in talks."])
         self.assertEqual(rows[1][3], "[`[P-one] PASS`](../os/kernel/validate.sh), [`[P-two] PASS`](../os/kernel/validate.sh)")
         self.assertEqual(records.label({"file": "docs/design/metal-evidence/20261209-x.md", "ref": "x", "shows": "hardware"}), "2026-12-09")
 

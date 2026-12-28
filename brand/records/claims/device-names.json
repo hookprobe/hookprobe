@@ -1,7 +1,7 @@
 {
   "id": "device-names",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "ee6e9e3a406a2c90"},
   "claim": "HookProbe OS names the devices on your network from what they announce and the maker of their network card.",
   "status": "Proven on hardware",
   "evidence": [

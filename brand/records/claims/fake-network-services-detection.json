@@ -1,7 +1,7 @@
 {
   "id": "fake-network-services-detection",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "943db560936f061f"},
   "claim": "HookProbe OS notices a device that poses as your router or DHCP server, or that claims another device's IPv6 address.",
   "status": "Tested in QEMU",
   "evidence": [

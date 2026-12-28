@@ -1,7 +1,7 @@
 {
   "id": "post-quantum-https",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "6140a26da3d61384"},
   "claim": "Mission Control accepts HTTPS with a hybrid post-quantum key exchange (X25519MLKEM768).",
   "status": "Proven on hardware",
   "evidence": [

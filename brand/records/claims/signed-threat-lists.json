@@ -1,7 +1,7 @@
 {
   "id": "signed-threat-lists",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "58b84570f6d14e65"},
   "claim": "HookProbe OS compares addresses and TLS fingerprints (JA4) with signed threat lists, and decrypts nothing.",
   "status": "Proven on hardware",
   "evidence": [

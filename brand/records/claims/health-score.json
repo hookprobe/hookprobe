@@ -1,7 +1,7 @@
 {
   "id": "health-score",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "7872f3b80160e1a4"},
   "claim": "QSecBit turns recent alerts and their severity into one score for your network.",
   "status": "Tested in QEMU",
   "evidence": [

@@ -1,7 +1,7 @@
 {
   "id": "signed-rule-packs",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "6621854608f8222f"},
   "claim": "HookProbe OS loads new detection rules as a signed pack, without a restart.",
   "status": "Proven on hardware",
   "evidence": [

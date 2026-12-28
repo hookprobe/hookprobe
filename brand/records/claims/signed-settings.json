@@ -1,7 +1,7 @@
 {
   "id": "signed-settings",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "390ad3001c957cd0"},
   "claim": "Once you enrol your key, internet settings must carry its signature, and a change that breaks the connection reverts by itself.",
   "status": "Proven on hardware",
   "evidence": [

@@ -1,7 +1,7 @@
 {
   "id": "dns-filter-bypass-detection",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "3d64df6b5bc00b9a"},
   "claim": "HookProbe OS notices a device that goes around the DNS filter to reach a blocked name.",
   "status": "Proven on hardware",
   "evidence": [

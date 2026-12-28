@@ -1,7 +1,7 @@
 {
   "id": "inspection-cost",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "73a0630eb572d81b"},
   "claim": "Inspecting a packet with all detection tiers took about 0.3 µs on one core of a Compute Module 5.",
   "status": "Proven on hardware",
   "evidence": [

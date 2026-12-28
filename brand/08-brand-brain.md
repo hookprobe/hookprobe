@@ -32,14 +32,15 @@ If two sources disagree about the product, the code and its tests win. Then corr
 |---|---|---|
 | `draft` | Being made | Anyone, a run included |
 | `review` | Ready for a person to look at | Anyone, a run included |
-| `approved` | May be used. `approval` names the pull request | The approver |
+| `approved` | May be used. `approval` names the pull request and holds the `seal` of what was approved | The approver |
 | `published` | In use in public. `published` says where and since when | The publisher |
 | `archived` | No longer used. Kept | The owner |
 | `rejected` | Not to be proposed again. `reason` says why | The approver |
 | `restricted` | May be used only as `restriction` says | The approver |
-| `superseded` | Replaced. `supersededBy` names the new record | The owner |
+| `superseded` | Replaced. `supersededBy` names the new record, which is approved | The owner |
 
-An approved record never goes back to `draft`. A change is a new record.
+An approved record never goes back to `draft`. A change is a new record. The `seal` holds this: it is made from the sentence and its status, so a later
+edit of either fails the check. The check prints the seal when it is missing. A record that nobody may use any more needs no proof.
 
 ## Claims
 

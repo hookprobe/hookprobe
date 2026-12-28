@@ -1,7 +1,7 @@
 {
   "id": "planned-several-devices",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "d4e8881c0b50a0ca"},
   "claim": "Sharing detections between devices, and one view over several devices, are planned.",
   "status": "Planned",
   "evidence": [
