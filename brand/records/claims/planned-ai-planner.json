@@ -1,7 +1,7 @@
 {
   "id": "planned-ai-planner",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "63c0022c746d95b3"},
   "claim": "An AI planner that proposes changes for you to approve is planned; it will never enforce.",
   "status": "Planned",
   "evidence": [

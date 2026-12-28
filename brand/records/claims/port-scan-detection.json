@@ -1,7 +1,7 @@
 {
   "id": "port-scan-detection",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "cd4a628db3434109"},
   "claim": "HookProbe OS notices port scans, including NULL, FIN, Xmas and SYN-FIN probes.",
   "status": "Proven on hardware",
   "evidence": [

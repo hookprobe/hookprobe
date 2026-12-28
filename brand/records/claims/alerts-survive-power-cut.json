@@ -1,7 +1,7 @@
 {
   "id": "alerts-survive-power-cut",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "8b6363afe88ec6ef"},
   "claim": "The sealed alert log of HookProbe OS survives a power cut.",
   "status": "Proven on hardware",
   "evidence": [

@@ -1,7 +1,7 @@
 {
   "id": "signed-start",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "1089399c820ca0da"},
   "claim": "HookProbe OS checks two signatures, Ed25519 and SLH-DSA, on its image at every start, and refuses a corrupted update.",
   "status": "Proven on hardware",
   "evidence": [

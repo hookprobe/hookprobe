@@ -1,7 +1,7 @@
 {
   "id": "planned-outside-sources",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "9c5979f52d0a6027"},
   "claim": "Outside threat feeds such as MISP and TAXII, and logs from your other machines, are planned.",
   "status": "Planned",
   "evidence": [

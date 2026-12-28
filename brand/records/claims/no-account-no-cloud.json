@@ -1,7 +1,7 @@
 {
   "id": "no-account-no-cloud",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "990594ad66e40965"},
   "claim": "HookProbe OS detects, alerts and blocks without an account and without a cloud service.",
   "status": "Proven on hardware",
   "evidence": [

@@ -1,7 +1,7 @@
 {
   "id": "lateral-movement-detection",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "0fc5cce0e6f93f55"},
   "claim": "HookProbe OS notices when one device tries to reach many others inside your network.",
   "status": "Tested in QEMU",
   "evidence": [

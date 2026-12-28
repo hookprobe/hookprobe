@@ -1,7 +1,7 @@
 {
   "id": "brute-force-detection",
   "state": "approved",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "060b22dbd9669ffb"},
   "claim": "HookProbe OS notices repeated login attempts on a service.",
   "status": "Proven on hardware",
   "evidence": [
