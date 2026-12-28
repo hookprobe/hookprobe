@@ -1,0 +1,27 @@
+# Open gaps of docs/security/component-watch.toml: "<component> <question>". Remove a line when its gap is closed; never add one.
+detection-engine alive
+el0-hsh detection
+el0-hsh normal
+el0-lansvc detection
+el0-neuro alive
+el0-neuro detection
+el0-tlshost detection
+el0-wifi alive
+el0-wifi detection
+el0-wpa detection
+sign-in alive
+sign-in detection
+sign-in events
+storage-service alive
+storage-service detection
+storage-service events
+storage-service failure
+storage-service normal
+supervisor alive
+supervisor detection
+updates alive
+updates detection
+web-server alive
+web-server detection
+web-server events
+wifi detection
