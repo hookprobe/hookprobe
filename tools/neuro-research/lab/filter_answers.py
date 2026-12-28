@@ -19,21 +19,23 @@ LOCAL = {"local", "lan", "home", "internal", "arpa", "localhost", "localdomain",
 
 
 def rules(lines):
-    """[blocked, allowed, blocked and important, allowed and important] domains, lines not used: only whole-domain lines, ||name^ and @@||name^, with $important or nothing"""
+    """[blocked, allowed, blocked and important, allowed and important] domains, lines not used: whole-domain lines ||name^ and ||name^|, and |name^| for one name alone (kept as =name), with @@ and
+    $important or nothing. Until 2026-12-28 the forms with a closing | were not read, and with them most exceptions of AdGuard's list (docs 129 and 130, corrections)"""
     S, odd = [set(), set(), set(), set()], 0
     for l in lines:
         l = l.strip()
         if not l or l[0] in "!#": continue
         k, l = (1, l[2:]) if l.startswith("@@") else (0, l)
         body, _, opt = l.partition("$")
-        if body.startswith("||") and body.endswith("^") and opt in ("", "important") and not set(body[2:-1]) & set("*/|^"): S[k + 2 * (opt == "important")].add(body[2:-1].lower())
+        name = body.removesuffix("|").removesuffix("^"); one = body.startswith("|") and not body.startswith("||")
+        if body.startswith("|") and body.endswith("^|" if one else ("^", "^|")) and opt in ("", "important") and not set(name.lstrip("|")) & set("*/|^") and name.lstrip("|"): S[k + 2 * (opt == "important")].add("=" * one + name.lstrip("|").lower())
         else: odd += 1
     return S, odd
 
 
 def blocked(n, S):
     """an important line beats one that is not; an exception beats a block of the same rank"""
-    p = n.lower().rstrip(".").split("."); up = [".".join(p[i:]) for i in range(len(p))]
+    p = n.lower().rstrip(".").split("."); up = [".".join(p[i:]) for i in range(len(p))] + ["=" + ".".join(p)]
     no, yes, no1, yes1 = (any(x in s for x in up) for s in S)
     return not yes1 and (no1 or (no and not yes))
 
@@ -107,6 +109,8 @@ def selftest():
     S, odd = rules(["! note", "||adsx.com^", "||t.example.org^$important", "@@||good.adsx.com^", "/x.*/", "||a*.net^", "||y.com^$dnstype=A", "||Big.COM^", "@@||x.t.example.org^", "@@||z.t.example.org^$important"])
     assert S == [{"adsx.com", "big.com"}, {"good.adsx.com", "x.t.example.org"}, {"t.example.org"}, {"z.t.example.org"}] and odd == 3
     B = lambda n: blocked(n, S); assert B("adsx.com") and B("x.ADSX.com.") and not B("myadsx.com") and not B("a.good.adsx.com") and B("t.example.org") and not B("example.org") and B("x.t.example.org") and not B("z.t.example.org")
+    T, odd = rules(["||adsx.com^", "@@||good.adsx.com^|", "@@|one.adsx.com^|", "||two.com^|", "|three.com^|", "@@|four.com^", "@@||a*.com^|", "||^|"]); C = lambda n: blocked(n, T)
+    assert odd == 3 and not C("x.good.adsx.com") and not C("one.adsx.com") and C("x.one.adsx.com") and C("a.two.com") and C("three.com") and not C("x.three.com")
     A = [(0, "a", "x.adsx.com"), (299, "a", "y.adsx.com"), (300, "a", "x.adsx.com"), (310, "b", "big.com"), (400, "a", "ok.com")]; per, f = count(A, S)
     assert per == {"a": (4, 3, 2, 1, 2), "b": (1, 1, 1, 1, 1)} and f == [0, 310]
     assert [inside(x) for x in ("0.0.0.0", "::", "127.0.0.2", "192.168.1.1", "172.32.0.1", "fd00::1", "::ffff:10.0.0.1", "8.8.8.8", "2001:db8::1")] == ["zero", "zero", "loopback", "home", None, "home", "home", None, None]

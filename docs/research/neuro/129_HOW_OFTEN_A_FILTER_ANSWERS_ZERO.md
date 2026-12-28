@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # 129: How often does a home with an advert filter get the answer 0.0.0.0? (2026-12-28)
 
+- **Corrected on 2026-12-28, after the result (§8): most of the list's exceptions had not been read. The figures move by 1 to 2%, no conclusion changes.**
 - **Status:** counted (§7). With such a filter an office computer would raise about 50 events in a working day and a smart TV 20 to 120 a day; smart-home devices almost none. §1 to §6 are as written before the count.
 - **Why:** rule 151 reports a public name that is answered with an inside address. Some DNS services answer blocked adverts with `0.0.0.0` (doc 119 §5.3, doc 123). HomePods asks how often that happens for
   computers and phones, and reports that the operator wants it investigated. The number decides whether the rule needs more than it has.
@@ -104,3 +105,21 @@ rule 151 these answers, together with the loopback ones, would be 6 to 20 events
 
 **Recount:** intel-data's own program gave the same for all 32 devices of the table part. The office part is equal too: all ten groups,
 the minutes, the inside answers and the look afterwards. The step from the recordings to the saved files was not recounted, because the drive was read only once; the registered-domain function is shared.
+
+## 8. Correction after the result (2026-12-28)
+
+**The fault:** AdGuard's list writes most of its exceptions as `@@||name^|` or `@@|name^|`. The counter read only `@@||name^`: 11 of 204. The rest stood among the "lines not used". intel-data found it while checking doc 132; its first recount was equal
+because its program had the same gap. The counter is repaired, and the same saved files were counted once more. Exceptions with a `*` (9) and one with a pattern are still not read.
+
+| | As published | Corrected |
+|---|---|---|
+| Lookups on the list, Monday to Friday, computers | 41.7 / 36.1 / 39.1 / 35.3 / 36.6% | 41.2 / 35.5 / 38.5 / 34.7 / 35.9% |
+| Blocked lookups, Monday, computers | 58,981 | 58,254 |
+| Events a computer and day, median and highest | 50 to 58, 73 | the same |
+| Different blocked domains a computer, median, Monday | 291 | 289.5 |
+| Fire TV: blocked lookups, domains, events a day | 5,257, 76, 120.3 | 5,194, 75, 120.3 |
+| TCL: blocked lookups, domains, events a day | 1,864, 62, 89.8 | 1,769, 61, 89.8 |
+| The other three TVs, all smart-home devices | | the same |
+
+Outputs: tables `83308ef9f6fb8b7b1a250a962a55dbc57ed77ee44160ee7e4b0868f1ff06ba47`, office `d782910cf593054727e6ba4f22109018661d650d888e650478b3cfc3e9891acd`; counter `14834f34139f4d07d9de20dc3c7019c8ea0fa9fa32bcf4bd89923110e0f6a953`.
+**Recount of the corrected figures:** open.
