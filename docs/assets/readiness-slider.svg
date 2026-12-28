@@ -3,9 +3,9 @@
   <title id="t">HookProbe OS production readiness: 76 %</title>
   <desc id="d">Progress bar at 76 percent. Milestones: Bring-Up, Datapath, Security / IPS, current: Hardening, Production. Source: tools/release-gate/score.toml</desc>
   <style>
-    .txt  { font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-    .sub  { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-    .pct  { font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .txt  { font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, Roboto, sans-serif; }
+    .sub  { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, Roboto, sans-serif; }
+    .pct  { font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, Roboto, sans-serif; }
     .tick { stroke-width: 3; }
     .txt, .mark { fill: #1B2B36; } .sub { fill: #5B6267; } .pct, .fill { fill: #04624E; }
     .track { fill: #CAD2D8; } .tick { stroke: #FFFFFF; }

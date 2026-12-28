@@ -2,7 +2,7 @@
 
 > The heqk kernel is the Hardened Edge Quantum-safe Kernel of the HookProbe project. This guide covers project-wide contribution rules; for HEQK-specific build and development instructions see [HACKING.md](HACKING.md).
 
-> **"One node's detection → Everyone's protection"**
+> **"One node's detection. Everyone's protection."**
 
 ## 🤝 Welcome to the Family
 
@@ -18,7 +18,7 @@ Thank you for your interest in contributing to HookProbe! You're not just contri
 - We share knowledge freely (no paywalls on protection)
 - We help each other (stuck? ask. know something? teach)
 - We build together (your contribution makes everyone stronger)
-- We protect each other (one node's detection → everyone's protection)
+- We protect each other (One node's detection. Everyone's protection.)
 
 **Read our [Manifesto](https://github.com/hookprobe/hookprobe/blob/main/MANIFESTO.md)** to understand the full vision.
 

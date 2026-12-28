@@ -1,6 +1,6 @@
 # Contributor Covenant Code of Conduct
 
-> **"One node's detection -> Everyone's protection"**
+> **"One node's detection. Everyone's protection."**
 > *This principle extends beyond security to how we treat each other.*
 
 ---

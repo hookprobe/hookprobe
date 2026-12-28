@@ -14,6 +14,7 @@ Start from one of these. They use the generated CSS, so a token change reaches t
 | Card that holds the metal pin, 55 by 85 mm | [`pin-card.html`](templates/pin-card.html) |
 | The two pages the kernel serves itself; the build puts them there | [`sign-in.html`](templates/sign-in.html), [`not-claimed.html`](templates/not-claimed.html) |
 | One-pager, A4 or Letter | [`one-pager.html`](templates/one-pager.html) |
+| Social pages, video, television, paper, events | [Everywhere people meet us](09-channels.md) |
 
 ## Component recipes
 

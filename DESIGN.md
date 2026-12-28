@@ -162,7 +162,7 @@ The system is deep; a screen, a page or a diagram is not. In this order:
 | **Precise** | Numbers, names and mechanisms, not adjectives. | Blocked 214 SYN packets from 203.0.113.7 in 2 s. | Blocked some suspicious traffic. |
 | **Calm** | Steady when the network is not. The worse the news, the plainer the sentence. | Critical: printer-2 is contacting a known command server. Quarantine it? | URGENT!!! Your network is under attack! |
 | **Candid** | Says what is unfinished and what it cannot see, before the reader finds out. | Local retention: 9 days. Older events are gone unless you offload them. | Unlimited history. |
-| **Plain** | Short words, one idea per sentence, no vendor dialect. | Say what you want. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
+| **Plain** | Short words, one idea per sentence, no vendor dialect. | Pick the change. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
 <!-- END GENERATED:traits -->
 
 - Write names exactly as the terminology table in `@brand/rules.json` gives them: HookProbe OS, Mission Control, heqk (the kernel),
@@ -377,4 +377,5 @@ or "Simulated data" next to it.
 <!-- END GENERATED:scenarios-visual -->
 
 More examples: product and marketing in [`brand/04-applications.md`](brand/04-applications.md), words in
-[`brand/02-voice.md`](brand/02-voice.md).
+[`brand/02-voice.md`](brand/02-voice.md), and social pages, video, television and paper in
+[`brand/09-channels.md`](brand/09-channels.md).

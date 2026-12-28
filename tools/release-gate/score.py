@@ -197,9 +197,9 @@ def render_svg(pct, changed, n_gate):
   <title id="t">HookProbe OS production readiness: {pct} %</title>
   <desc id="d">Progress bar at {pct} percent. Milestones: {desc}. Source: tools/release-gate/score.toml</desc>
   <style>
-    .txt  {{ font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
-    .sub  {{ font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
-    .pct  {{ font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
+    .txt  {{ font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, Roboto, sans-serif; }}
+    .sub  {{ font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, Roboto, sans-serif; }}
+    .pct  {{ font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, Roboto, sans-serif; }}
     .tick {{ stroke-width: 3; }}
 {picture_colours("light")}
     @media (prefers-color-scheme: dark) {{
