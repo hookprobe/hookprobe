@@ -111,17 +111,3 @@ def next_ui(sources, t) -> str:
                   f"`{f}` writes these colours by hand, so they did not follow when the palette changed. Each one below has a name in "
                   "`brand/dist/tokens.css`, chosen by what the colour means.", "Use", [(n, lit, f"`var({name})`") for n, lit, name in rows], "D1",
                   f"the count for this file in rule D1 falls by {len(rows)}")
-
-
-def next_doc(found: dict) -> str:
-    """The document with the most wrong words. `found`: lint.docs_words()."""
-    if not found:
-        return ""
-    f = max(sorted(found), key=lambda f: len(found[f]))
-    rows = []
-    for rule, rest in found[f][:BATCH]:
-        m = re.match(re.escape(f) + r":(\d+): '(.*?)'(?: should be '(.*?)'|\. .*?Write instead: (.*))$", rest)
-        rows.append((m.group(1), m.group(2), f"`{m.group(3)}`" if m.group(3) else m.group(4)))
-    return _issue(f"docs: {len(rows)} wrong names or words in {f.rsplit('/', 1)[-1]}", "factory:docs-fix",
-                  f"`{f}` uses names or words that `brand/rules.json` replaces.", "Write instead", rows, "V1" if found[f][0][0] == "V1" else "V2",
-                  f"`{CHECK} --text {f}` no longer lists them")

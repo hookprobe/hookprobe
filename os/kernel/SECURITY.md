@@ -2,7 +2,7 @@
 
 ## 🔒 HookProbe Security
 
-HEQK (Hardened Edge Quantum-safe Kernel) is the microkernel at the base of the HookProbe platform. Security is our top priority, both in the design of the system and in how we handle security reports.
+The heqk kernel (Hardened Edge Quantum-safe Kernel) is the microkernel at the base of the HookProbe platform. Security is our top priority, both in the design of the system and in how we handle security reports.
 
 ---
 
@@ -14,7 +14,7 @@ We actively support the following versions with security updates:
 | ------- | ------------------ |
 | main (pre-1.0) | ✅ All security reports actively triaged |
 
-HEQK is pre-release; every security report is triaged against `main`.
+The heqk kernel is pre-release; every security report is triaged against `main`.
 
 ---
 
@@ -342,7 +342,7 @@ BREACH_NOTIFICATION_EMAIL="security@example.com"
 
 #### Privacy-Preserving Security Analysis
 
-**Qsecbit detects threats using patterns, not identities**:
+**QSecBit detects threats using patterns, not identities**:
 - DDoS detection works with anonymized IPs (subnet-level analysis)
 - Port scanning detection doesn't need exact IPs
 - Protocol anomaly detection requires no PII
@@ -578,7 +578,7 @@ Changes to this policy will be announced via:
 ## 📝 Acknowledgments
 
 HookProbe security is built on:
-- **Qsecbit Algorithm**: Developed by Andrei Toma
+- **QSecBit Algorithm**: Developed by Andrei Toma
 - **OWASP Best Practices**: Web application security
 - **NIST Guidelines**: Cybersecurity framework
 - **CIS Benchmarks**: Configuration hardening
@@ -624,7 +624,7 @@ prevent), trapping the register page (prevents, costs throughput), or hardware w
 P17 sets `CNTKCTL_EL1.EL0PCTEN = 1`, granting EL0 read access to the monotonic
 `CNTPCT_EL0` counter (needed for the IP-overlay service's timekeeping). This is a
 **timing side-channel primitive** — EL0 code can measure durations at counter
-resolution. It is **accepted** on HEQK's single-tenant edge-appliance model (there is
+resolution. It is **accepted** on heqk's single-tenant edge-appliance model (there is
 no mutually-distrusting second EL0 tenant to attack), and it grants the counter
 *only* — no compare registers, no timer control, no event stream. It is revocable
 (clear EL0PCTEN, fall back to the kernel-published `time_us` word) if a future

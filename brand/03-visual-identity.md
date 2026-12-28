@@ -227,6 +227,13 @@ Light theme:
 | `status.inactive-fg` | `#5B6267` | 5.19:1 AA | 5.58:1 AA | 6.19:1 AA | 6.19:1 AA |
 <!-- END GENERATED:contrast-light -->
 
+### More contrast on request
+
+A reader can ask the system for more contrast (`prefers-contrast: more`). Each faint role then takes the value of the
+next stronger one: `text.muted` reads as `text.secondary`, a border as `border.control`. Text you read reaches 7:1,
+disabled text 4.5:1 and a line 3:1, in both themes. No colour is added. The pairs are `moreContrast` in `tokens.json`,
+and rule C1 checks them.
+
 ### Contrast: fills on surfaces
 
 Dark theme:

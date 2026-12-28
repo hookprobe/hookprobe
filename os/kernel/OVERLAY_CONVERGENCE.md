@@ -1,7 +1,7 @@
 # P17 — Overlay convergence: a smoltcp IP service at EL0 — frozen design
 
 Status: **DESIGNED, not yet implemented.** Researched against smoltcp 0.13 and
-validated against the existing HEQK EL0 machinery.
+validated against the existing heqk EL0 machinery.
 
 ## The decisive finding
 
@@ -13,12 +13,12 @@ let mut storage = [SocketStorage::EMPTY; 4];
 let mut sockets = SocketSet::new(&mut storage[..]);
 ```
 
-This matters because **EL0 tasks on HEQK have no heap at all** (the kernel's bump
+This matters because **EL0 tasks on heqk have no heap at all** (the kernel's bump
 allocator is `AP_RW_EL1`, and there is no `brk`/mmap syscall) — and P17 must not
 introduce one. Build with `default-features = false`, features
 `medium-ethernet, proto-ipv4, socket-{udp,icmp,tcp}` only.
 
-The `phy::Device` trait's **token** design maps one-to-one onto HEQK's existing
+The `phy::Device` trait's **token** design maps one-to-one onto heqk's existing
 "inspect in place, never copy through the ring" doctrine: `receive()` only reserves
 a slot; the frame is read in place inside `RxToken::consume`. And `receive()`
 returns an RxToken *paired* with a TxToken precisely so a reply can be generated

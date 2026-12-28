@@ -22,7 +22,7 @@ Fixes #
 ## 🔧 Component(s) Affected
 
 - [ ] Deployment scripts (`setup.sh`, `uninstall.sh`, `network-config.sh`)
-- [ ] Security features (Qsecbit, WAF, IDS/IPS)
+- [ ] Security features (QSecBit, WAF, IDS/IPS)
 - [ ] Networking (VXLAN, OVS, OpenFlow)
 - [ ] Containers/PODs
 - [ ] Monitoring (Grafana, VictoriaMetrics)

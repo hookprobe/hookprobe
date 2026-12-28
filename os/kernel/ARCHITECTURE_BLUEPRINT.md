@@ -1,4 +1,4 @@
-# HookProbe-OS Microkernel — Architecture Blueprint
+# HookProbe OS Microkernel — Architecture Blueprint
 
 **A capability-secured microkernel whose only job is to verify permissions and route messages, wrapped around a zero-copy datapath purpose-built for line-rate IDS/IPS, able to host SOC services plus custom VMs and containers.**
 

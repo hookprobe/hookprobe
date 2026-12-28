@@ -37,7 +37,7 @@ Severity: **A** damages trust or legibility today, **B** is inconsistency that w
 | 11 | Duplicate and drifting tokens | `--hp-cyan` and `--hp-blue` hold the same value. `--hp-text-muted` is `#7a7a8a` in the requirements and `#8a8a9a` in the code. | C | One source file. |
 | 12 | A second palette crept in | 141 `rgba()` literals, 113 distinct, among them a green, a blue and a red that match no token. 26 hex literals outside the token block. | B | **Done.** The count per file can only fall. |
 | 13 | Scales are not scales | 241 `font-size` declarations with 20 distinct values, some with half pixels and some as small as 8.5 px. 125 `border-radius` declarations, 59 from tokens. 25 distinct gaps, 15 ad hoc `z-index` values, 19 shadows, 10 breakpoints. | B | Closed scales in `tokens.json`. The count per file can only fall (rules S1 to S7). |
-| 14 | Accessibility gaps | 6 `:focus-visible` rules, 6 reduced-motion rules, no `forced-colors` rule. 30 text pictographs stand in for icons. | A | Focus ring recipe, motion tokens that zero themselves, the icon rule. |
+| 14 | Accessibility gaps | 6 `:focus-visible` rules, 6 reduced-motion rules, no `forced-colors` rule. 30 text pictographs stand in for icons. | A | **Done.** Focus ring recipe, motion tokens that zero themselves, the icon rule, a high-contrast view and forced colours. |
 | 15 | Fonts are specified but not shipped | The requirements call for bundled fonts; the product uses the system stack. | C | A decision; see section 5. |
 | 16 | No brand governance | No design file, no token file, no prose check in CI. | B | **Done.** This system, in gate g0. |
 

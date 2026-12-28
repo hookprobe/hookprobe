@@ -28,6 +28,8 @@ What D9 asks for, and what is reported:
                                    each built gap `seen` with its evidence, or `not yet`
   factory readiness (section 8)    tools/factory/readiness.py, offline (no drill log): Blocked, Restricted or
                                    Ready, the task types that may run, and every check with its status and expiry
+  the reviewer and people (9)      what a person did with each change the independent review let through: merged as
+                                   it was, merged after a change by a person, or closed
 """
 import argparse
 import datetime
@@ -107,7 +109,7 @@ def summarise(lines) -> dict:
     s = {"trace_id": first["trace"]["trace_id"], "kind": first["run"]["kind"], "type": first["run"]["type"],
          "attempt": max(e["run"]["attempt"] for e in evs), "correlation": first["run"]["correlation_id"],
          "started": min(e["time"]["occurred_at"] for e in evs), "state": None, "reconstructed": False,
-         "complete": True, "gates": [], "costs": [], "pr": None, "lessons": None}
+         "complete": True, "gates": [], "costs": [], "pr": None, "lessons": None, "review": None}
     for e in evs:
         name, status, attrs = e["op"]["name"], e["op"]["status"], e.get("attrs") or {}
         if status == "not_recorded":
@@ -120,6 +122,8 @@ def summarise(lines) -> dict:
             s["complete"] = False
         elif name == "gate.ran":
             s["gates"].append((attrs.get("gate"), status))
+        elif name == "review.ended":
+            s["review"] = status
         elif name == "model.result" and isinstance(attrs.get("cost"), dict):
             s["costs"].append(attrs["cost"])
         elif name == "pr.opened":
@@ -261,10 +265,12 @@ def fetch(month: str, out_dir: str, repo: str, known: set, gh=run_cmd, download:
 
 
 def pr_facts(number: int, repo: str, gh=run_cmd):
-    raw = gh(["gh", "pr", "view", str(number), "--repo", repo, "--json", "state,mergedAt,mergeCommit,files"])
+    raw = gh(["gh", "pr", "view", str(number), "--repo", repo, "--json", "state,mergedAt,mergeCommit,files,commits"])
     d = json.loads(raw)
     return {"number": number, "state": d.get("state"), "merged_at": d.get("mergedAt"),
-            "merge_commit": (d.get("mergeCommit") or {}).get("oid"), "files": [f["path"] for f in d.get("files") or []]}
+            "merge_commit": (d.get("mergeCommit") or {}).get("oid"), "files": [f["path"] for f in d.get("files") or []],
+            "commits": sum(not str(c.get("messageHeadline", "")).startswith("Merge ") for c in d["commits"])
+            if isinstance(d.get("commits"), list) else None}          # without the merges that only bring main in
 
 
 def after_merge(pr: dict, git=run_cmd, ref: str = "origin/main") -> tuple:
@@ -396,6 +402,32 @@ def readiness_section(compute=None) -> list:
         out += readiness_mod().summary_lines(result, "offline, no drill log: the drill checks say missing")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         out.append(f"- not checked ({type(e).__name__})")
+    return out
+
+
+def reviewer_section(in_month: list, facts: dict, checked: bool) -> list:
+    """Does the independent review agree with people? A run proposes one commit, so another one on the pull request
+    is a correction. What the review stopped was never proposed, so no person judged it: counted, not rated."""
+    out = ["## 9. The reviewer and people"]
+    judged = [s for s in in_month if s.get("review")]
+    through = [s for s in judged if s["review"] == "ok" and s["pr"]]
+    out.append(f"- reviews that ended: {len(judged)}; let through to a pull request: {len(through)}; "
+               f"stopped (no person saw them): {sum(s['review'] == 'failed' for s in judged)}")
+    if not checked:
+        return out + ["- what people did with them: not checked (--offline)"]
+    known = {s["pr"]: facts[s["pr"]] for s in through if facts.get(s["pr"])}
+    merged = {n: f for n, f in known.items() if f["state"] == "MERGED"}
+    closed = sorted(n for n, f in known.items() if f["state"] == "CLOSED")
+    changed = sorted(n for n, f in merged.items() if (f["commits"] or 0) > 1)
+    unread = sum(f["commits"] is None for f in merged.values())
+    out.append(f"- merged as they were: {rate(len(merged) - len(changed) - unread, len(merged) + len(closed))}")
+    for what, prs in (("merged after another commit", changed), ("closed without a merge", closed)):
+        out.append(f"- {what}: {len(prs)}" + (f" ({', '.join(f'#{n}' for n in prs)})" if prs else ""))
+    if changed or closed:
+        out.append("- read why in each: only some of them are something the review should have seen")
+    waiting = len({s["pr"] for s in through}) - len(merged) - len(closed)
+    if waiting or unread:
+        out.append(f"- not decided yet or unknown: {waiting + unread}")
     return out
 
 
@@ -534,6 +566,8 @@ def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None,
     out += liveness_section(liveness)
     out.append("")
     out += readiness_section(readiness)
+    out.append("")
+    out += reviewer_section(in_month, facts, gh is not None)
     out.append("")
     out.append("Not measured (D9): the number of agents, lines of code, PR counts on their own.")
     return "\n".join(out) + "\n"

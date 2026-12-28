@@ -148,15 +148,14 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   border-color: var(--hp-color-status-ok-border);
 }
 .organism-pill--needs-attention { color: var(--hp-amber); border-color: var(--hp-color-status-attention-border); background: var(--hp-color-status-attention-subtle); }
-.organism-pill--needs-attention .organism-pill-dot { background: var(--hp-amber); box-shadow: 0 0 6px var(--hp-amber); }
+.organism-pill--needs-attention .organism-pill-dot { background: var(--hp-amber); }
 .organism-pill--critical { color: var(--hp-color-status-critical-fg); border-color: var(--hp-color-status-critical-border); background: var(--hp-color-status-critical-subtle); }
-.organism-pill--critical .organism-pill-dot { background: var(--hp-red); box-shadow: 0 0 6px var(--hp-red); }
+.organism-pill--critical .organism-pill-dot { background: var(--hp-red); }
 .organism-pill-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--hp-green);
-  box-shadow: 0 0 6px var(--hp-green);
   animation: pulse-dot var(--hp-motion-duration-pulse) ease-in-out infinite;
   flex-shrink: 0;
 }
@@ -457,7 +456,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 
 /* detail */
 .inv-detail { display: flex; flex-direction: column; gap: var(--hp-space-12); min-width: 0; }
-.inv-headline { background: var(--hp-glass); border: 1px solid var(--hp-border-accent); border-radius: var(--hp-radius-lg); padding: var(--hp-space-16) var(--hp-space-16); box-shadow: var(--hp-glow-cyan); }
+.inv-headline { background: var(--hp-glass); border: 1px solid var(--hp-border-accent); border-radius: var(--hp-radius-lg); padding: var(--hp-space-16); box-shadow: var(--hp-glow-cyan); }
 .inv-headline-top { display: flex; align-items: center; gap: var(--hp-space-8); }
 .inv-title { font-size: 16px; font-weight: 700; color: var(--hp-text-primary); flex: 1; }
 .inv-status { font-size: 11px; font-weight: 600; color: var(--hp-amber); }
@@ -564,7 +563,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 
 .det-engines { list-style: none; display: flex; flex-direction: column; gap: var(--hp-space-8); }
 .det-eng { display: flex; align-items: center; gap: var(--hp-space-8); }
-.det-eng-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hp-green); box-shadow: 0 0 6px var(--hp-green); flex-shrink: 0; }
+.det-eng-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hp-green); flex-shrink: 0; }
 .det-eng-body { flex: 1; min-width: 0; }
 .det-eng-name { font-size: 12px; color: var(--hp-text-primary); }
 .det-eng-kind { font-size: 11px; color: var(--hp-text-muted); }
@@ -807,4 +806,4 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .net-flag { color: var(--hp-color-status-critical-fg); font-weight: 600; }
 /* A device that has not reported a score yet: neutral, never green (mock.ts protectionStatus 'unknown'). */
 .organism-pill--unknown { color: var(--hp-text-secondary); border-color: var(--hp-border); background: transparent; }
-.organism-pill--unknown .organism-pill-dot { background: var(--hp-text-muted); box-shadow: none; }
+.organism-pill--unknown .organism-pill-dot { background: var(--hp-text-muted); }

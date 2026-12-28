@@ -321,6 +321,28 @@
   color-scheme: dark;
 }
 
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme="light"] {
+    --hp-color-text-secondary: #1b2b36;
+    --hp-color-text-muted: #444a4f;
+    --hp-color-text-disabled: #5b6267;
+    --hp-color-border-subtle: #787f85;
+    --hp-color-border-default: #787f85;
+    --hp-color-border-control: #5b6267;
+    --hp-color-data-grid: #787f85;
+  }
+  [data-theme="dark"] {
+    --hp-color-text-secondary: #f3f3f3;
+    --hp-color-text-muted: #cad2d8;
+    --hp-color-text-disabled: #9ea6ab;
+    --hp-color-border-subtle: #787f85;
+    --hp-color-border-default: #787f85;
+    --hp-color-border-control: #cad2d8;
+    --hp-color-data-grid: #787f85;
+  }
+}
+
 @media print {
   :root,
   [data-theme] {

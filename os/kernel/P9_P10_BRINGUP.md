@@ -35,7 +35,7 @@ Add to `config.txt`: **`dtparam=pciex1`** (optionally `dtparam=pciex1_gen=2`).
 The Pi bootloader then does RESCAL + SERDES + PERST + link training (exactly as
 for NVMe boot), the same division of labor that made RC2/GEM work. This retires
 the two highest bare-metal risks (RESCAL PHY calibration, 54 MHz refclk MDIO).
-HEQK then does only: inbound window + enumeration + MAC init.
+The heqk kernel then does only: inbound window + enumeration + MAC init.
 
 **Stage 0 proof-point:** read `PCIE_STATUS` (base+`0x4068`); `& 0x30 == 0x30`
 (DL_ACTIVE|PHYLINKUP) ⇒ firmware already trained it → skip Track B entirely.
@@ -140,7 +140,7 @@ PHY firmware `rtl8168h-2.fw` + ephy/OCP tuning are OPTIONAL (basic autoneg works
   `dtparam=pciex1` (node enabled) + **`PCIE_PROBE=1`** (flashed into the CM5 EEPROM via
   `usbboot/recovery5`) + **`pciex1_reset=0`** all tested on metal — RC1 `PCIE_STATUS`
   stays `0x0001e08f` (RC-mode bit7 set, DL_ACTIVE|PHYLINKUP=0). The firmware trains RC2
-  (RP1, essential) but NOT RC1 for a NIC. ⇒ **Path B (HEQK trains RC1) is required.**
+  (RP1, essential) but NOT RC1 for a NIC. ⇒ **Path B (heqk trains RC1) is required.**
 - Everything else stays healthy across all these boots (secure boot PASS, P8 verify+run
   PASS, EL0 driver server + crash-restart) — the EEPROM/config changes are safe.
 
@@ -168,7 +168,7 @@ mailbox `SET/GET_CLOCK_RATE` you already drive.
 | **B** FW+NVRAM upload | write `.bin`@`0x198000`, NVRAM@RAM-top, reset-vector@0, ARMCR4 out of reset | **F2 ready** (IORx bit2) = firmware alive | **Highest** | CHIPCLKCSR ALP/HT + KSO; ARMCR4 halt-clear order; verifymemory round-trip |
 | **C** Country ★ | BCDC on F2; `clmload` the CM5 `.clm_blob`; set + read `country` iovar | `country` read-back = real ISO (`"GB"`,rev N), **not 00/99**; `clmver` non-empty | Med | `(ccode,rev)` present in CLM; SDPCM seq correctness |
 | **D** scan+assoc | escan, `WLC_SET_SSID`, WPA2 iovars, event demux | join AP, `E_SET_SSID` success, L2 link up | High | escan parse; event channel; EAPOL 4-way |
-| **E** data | BDC framing, SDPCM credits | DHCP/ping through the HEQK BPF path | High | credit flow-control; glom; RX headroom |
+| **E** data | BDC framing, SDPCM credits | DHCP/ping through the heqk BPF path | High | credit flow-control; glom; RX headroom |
 
 ### The regdomain fix (Stage C — the concrete backlog target)
 Why it's `00`/`99` today: firmware boots with only a built-in world locale; skipping

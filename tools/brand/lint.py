@@ -7,7 +7,7 @@
     tools/brand/lint.py --css FILE...     check the style values of the given files, strictly
     tools/brand/lint.py --explain RULE    why a rule exists, what to do instead, and an example
     tools/brand/lint.py --drift           list the brand debt that is allowed today: the queue of work. Never fails
-    tools/brand/lint.py --next            the next two pieces of that work, each written as an issue to file
+    tools/brand/lint.py --next            the next piece of that work, written as an issue to file
     tools/brand/lint.py --update-baseline record LOWER counts for Mission Control (it refuses to raise one)
 
 Standard library only, no network.
@@ -39,8 +39,10 @@ UI = "os/mission-control/src"
 BASELINE = "tools/brand/baseline.json"
 UI_FILES = (".css", ".tsx", ".ts", ".astro")
 DEBT_RULES = ("D1", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "E1", "W1")       # counted per file; every one stays in the baseline
-# dated records: they keep the words of their day
+# Not our words of today: dated records keep the words of their day, legacy/ is frozen, the rest is copied or built.
 RECORDS = ("docs/adr/", "docs/factory/", "docs/research/", "docs/design/metal-evidence/", "docs/architecture/adr-proposals/RATIFICATION")
+NOT_OURS = {".git", ".claude", "legacy", "node_modules", "target", "dist", "out", "vendor", "third_party"}
+NOTICES = ("LICENSE", "NOTICE", "THIRD_PARTY")
 PICTURES = ("assets/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
 SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
@@ -76,6 +78,19 @@ def check_contrast(t) -> list:
                     c = colorlab.contrast(t.opaque(theme, fg), t.opaque(theme, bg))
                     if c < rule["min"]:
                         out.append(f"C1 {theme}: {fg} on {bg} is {c:.2f}:1, needs {rule['min']}:1 ({rule['why']})")
+    return out
+
+
+def check_more_contrast(t) -> list:
+    """What a reader gets who asks for more contrast: never weaker than before; text you read at 7:1, a faint one at 4.5:1, a line at 3:1."""
+    out = []
+    for role, to in build.more_contrast(t):
+        floor = 4.5 if role == "text.disabled" else 7 if role.startswith("text.") else 3
+        for theme in tk.THEMES:
+            for bg in ("surface.canvas", "surface.raised", "surface.sunken"):
+                was, now = (colorlab.contrast(t.opaque(theme, x), t.opaque(theme, bg)) for x in (role, to))
+                if now < max(floor, was):
+                    out.append(f"C1 {theme}: with more contrast {role} takes {to}, {now:.2f}:1 on {bg}; it needs {max(floor, was):.2f}:1")
     return out
 
 
@@ -262,6 +277,15 @@ def public_files(root) -> list:
     return sorted(found)
 
 
+def documents(root) -> list:
+    """Every document we write: all Markdown but the records, frozen and copied folders, and licence notices."""
+    found = set(public_files(root))
+    for at, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in NOT_OURS]
+        found.update(os.path.relpath(os.path.join(at, f), root) for f in files if f.endswith(".md") and not f.startswith(NOTICES))
+    return sorted(f for f in found if not f.replace(os.sep, "/").startswith(RECORDS))
+
+
 def check_logos(root) -> list:
     assets = json.loads(read(root, "brand/assets.json"))["assets"]
     out, approved = [], {a["path"] for a in assets}
@@ -348,19 +372,6 @@ def ui_words(root, rules) -> dict:
                 at = m.end(1)
             text = "".join(keep)
         hits = word_hits(text, rules)
-        if hits:
-            found[rel] = hits
-    return found
-
-
-def docs_words(root, rules) -> dict:
-    """Report only: the documents gate g0 does not check yet, dated records left out."""
-    found, gated = {}, set(public_files(root))
-    for path in sorted(glob.glob(os.path.join(root, "docs/**/*.md"), recursive=True)):
-        rel = os.path.relpath(path, root)
-        if rel in gated or rel.startswith(RECORDS):
-            continue
-        hits = [e.split(" ", 1) for e in check_text(read(root, rel), rules, rel)]
         if hits:
             found[rel] = hits
     return found
@@ -537,7 +548,7 @@ def explain(rules, rule) -> str:
 def drift(root) -> int:
     """The queue: what the gate tolerates today and a factory run, or a person, can pay down."""
     t, rules = tk.Tokens(tk.load(root)), json.loads(read(root, "brand/rules.json"))
-    debt, ui, docs = ui_debt(root, t), ui_words(root, rules), docs_words(root, rules)
+    debt, ui = ui_debt(root, t), ui_words(root, rules)
     print("# Brand drift\n\n## Mission Control, per rule (gate g0: a count per file may only fall)")
     for rule, files in debt.items():
         print(f"{rule}: {sum(files.values())}" + (f" in {len(files)} files; most in {max(files, key=files.get)} ({max(files.values())})" if files else ""))
@@ -550,10 +561,6 @@ def drift(root) -> int:
     for f, hits in ui.items():
         for rule, n, msg in hits:
             print(f"{f}:{n}: {rule} {msg.split('. ')[0]}")
-    print(f"\n## Words in documents: {sum(map(len, docs.values()))} in {len(docs)} files (not gated; dated records left out)")
-    for f, hits in docs.items():
-        for rule, rest in hits:
-            print(f"{rest.split('. ')[0]} ({rule})")
     return 0
 
 
@@ -563,8 +570,8 @@ def check(root) -> list:
     if errs:
         return errs         # nothing else can be trusted while the tokens do not resolve
     errs = [f"G1 {rel}: out of date. Run tools/brand/build.py and commit the result" for rel in build.stale(root)]
-    errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
-    for rel in public_files(root):
+    errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
+    for rel in documents(root):
         errs += check_text(read(root, rel), rules, rel)
     return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_names(root) + check_text_colour(root, t)
 
@@ -576,7 +583,7 @@ def main(argv=None) -> int:
     ap.add_argument("--css", nargs="+", metavar="FILE", help="check only the style values of these files")
     ap.add_argument("--explain", metavar="RULE", help="why a rule exists, what to do instead, and an example")
     ap.add_argument("--drift", action="store_true", help="list the brand debt that is allowed today; exit 0")
-    ap.add_argument("--next", action="store_true", help="write the next pieces of that work as issues to file; exit 0")
+    ap.add_argument("--next", action="store_true", help="write the next piece of that work as an issue to file; exit 0")
     ap.add_argument("--update-baseline", action="store_true", help="record lower counts for Mission Control")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root) if a.root else tk.repo_root()
@@ -587,7 +594,7 @@ def main(argv=None) -> int:
     rules = json.loads(read(root, "brand/rules.json"))
     if a.next:
         t = tk.Tokens(tk.load(root))
-        print("\n----\n".join(filter(None, (work.next_ui(ui_sources(root), t), work.next_doc(docs_words(root, rules))))) or "Nothing has a sure answer. A person decides what is left: see --drift.")
+        print(work.next_ui(ui_sources(root), t) or "Nothing has a sure answer. A person decides what is left: see --drift.")
         return 0
     if a.explain:
         card = explain(rules, a.explain)

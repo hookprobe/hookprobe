@@ -1,4 +1,4 @@
-# HEQK Core — Security Audit & Fixes (2026-07-20)
+# The heqk core — Security Audit & Fixes (2026-07-20)
 
 A deep vulnerability audit of the kernel source (a parallel adversarial review of every file, plus targeted fixes). Five findings; four fixed, one partially mitigated with the full fix deferred to a named larger effort. Each fix is validated (`./validate.sh` green, P0–P6b + DRV).
 
@@ -23,7 +23,7 @@ A deep vulnerability audit of the kernel source (a parallel adversarial review o
 
 ---
 
-# HEQK Core — Round 2: Deep End-to-End Audit (2026-07-21)
+# The heqk core — Round 2: Deep End-to-End Audit (2026-07-21)
 
 Trigger: after the RP1 GEM datapath reached metal (real Ethernet frame → IDS
 verdict on the microkernel), a **four-agent parallel adversarial review** of the

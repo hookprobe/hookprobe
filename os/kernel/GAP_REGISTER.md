@@ -1,4 +1,4 @@
-# HEQK Gap Register — deep sweep 2026-07-24
+# The heqk Gap Register — deep sweep 2026-07-24
 
 > **Historical (July 2026).** Current gap tracking lives at the repo root: heqk-parity-gaps.md (legacy
 > parity + the fix loop, every item with its validate phase) and heqk-metal-test-plan.md (what awaits the

@@ -2,9 +2,9 @@
 
 _Live investigation. Ground truth = the working hookprobe-os image's dmesg._
 
-## ✅✅ P9 COMPLETE ON METAL (2026-07-22): HEQK trains RC1 + enumerates the RTL8111H
+## ✅✅ P9 COMPLETE ON METAL (2026-07-22): heqk trains RC1 + enumerates the RTL8111H
 
-Both PHYs up in one HEQK boot:
+Both PHYs up in one heqk boot:
 - **phy0 (GEM/end0):** reachable + 3 real RX frames + IDS verdicts + isolated EL0 driver — works.
 - **phy1 (RTL8111H/PCIe):**
   ```
@@ -27,17 +27,17 @@ window to the RTL BAR2 + inbound DMA window + RX ring (rtl8111::pcie_inbound_win
 
 The external PCIe (RC1) runs over the CM5↔carrier board-to-board connector. The CM5
 wasn't housed deeply enough → the carrier-side PCIe never mated → `1000110000.pcie:
-link down` under BOTH Linux and HEQK, while everything inside the CM5/RP1 (GEM
+link down` under BOTH Linux and heqk, while everything inside the CM5/RP1 (GEM
 `end0`, WiFi `wlan0`) worked fine. **After reseating the CM5, the RTL trains:**
 ```
 brcm-pcie 1000110000.pcie: clkreq-mode set to default
 brcm-pcie 1000110000.pcie: link up, 2.5 GT/s PCIe x1
 pci 0001:01:00.0: [10ec:8168]   ← RTL8111H enumerated; enP1p1s0 netdev present
 ```
-Implications: **HEQK's `rc1_train()` was correct all along** — the only failure was
-physical. With the link now good, HEQK should train + enumerate the RTL too.
+Implications: **heqk's `rc1_train()` was correct all along** — the only failure was
+physical. With the link now good, heqk should train + enumerate the RTL too.
 Linux trains it at **Gen1 x1 (2.5 GT/s)** with **clkreq-mode "default"** (sets
-L1SS, clears CLKREQ_DEBUG) — NOT "safe"/REFCLK_OVRD. Match that in HEQK.
+L1SS, clears CLKREQ_DEBUG) — NOT "safe"/REFCLK_OVRD. Match that in heqk.
 
 Reference-capture TODO (optional): to read the trained RC1 controller regs
 (0x4304 etc.) need `iomem=relaxed` on cmdline (STRICT_DEVMEM blocks it otherwise).
@@ -45,7 +45,7 @@ Reference-capture TODO (optional): to read the trained RC1 controller regs
 ## P9 — external PCIe RC1 (RTL8111H, eth1/enP1p1s0)
 
 ### Confirmed facts
-- HEQK `rtl8111::rc1_train()` runs every stage correctly (RESCAL done, SERDES up,
+- The heqk `rtl8111::rc1_train()` runs every stage correctly (RESCAL done, SERDES up,
   8/8 refclk MDIO writes land, PERST 0x0->0x4) but `PCIE_STATUS 0x4068` stuck at
   `0x0001e08f` (DL_ACTIVE|PHYLINKUP both 0 = link down).
 - Register offsets verified against real `pcie-brcmstb.c`: HARD_DEBUG=0x4304 (2712),
@@ -65,21 +65,21 @@ Reference-capture TODO (optional): to read the trained RC1 controller regs
   earlier observe boot — they're Pi5-Model-B fixups, wrong for the CM5-IO dtb.)
 - **TEST IN PROGRESS:** flash the clean, validated v8 image and read dmesg. If it
   shows `1000110000.pcie: link up` + `r8169` → capture its trained RC1 registers
-  and mirror in HEQK. If it shows `link down` too → current failure is physical.
+  and mirror in heqk. If it shows `link down` too → current failure is physical.
 
 ### RESULT (clean v8 image, 2026-07-22) — DEFINITIVE
 - Flashed the pristine validated **hookprobe-os-pi-debug-v8.img** (same kernel
   `6.12.94-v8-16k-hookprobe-edge` that the user validated). dmesg:
   `brcm-pcie 1000110000.pcie: link down` + `pci_bus 0001:01: [bus 01] is released`,
   NO `r8169`. So even the clean validated image CANNOT train RC1 on THIS board.
-- **Therefore P9 is PHYSICAL on this unit** — not HEQK, not my config hacks, not the
-  overlay. HEQK runs the correct sequence; there's just no PCIe link to train.
+- **Therefore P9 is PHYSICAL on this unit** — not heqk, not my config hacks, not the
+  overlay. The heqk kernel runs the correct sequence; there's just no PCIe link to train.
 - **Crucial reframe:** the "2 interfaces up, validated" = **`end0` (wired GEM) +
   `wlan0` (WiFi)**, BOTH up on v8. The RTL8111H (`enP1p1s0`) is a THIRD/optional
   interface, and it is the one that's down. It is NOT part of the validated pair.
 - OPEN Q for user: was the RTL (`eth1`/`enP1p1s0`) EVER up on THIS specific board,
   or only on another unit? If never here → this board's RTL/PCIe path is faulty
-  (reseat/RMA). HEQK's rc1_train can't beat a dead physical link.
+  (reseat/RMA). The heqk kernel's rc1_train can't beat a dead physical link.
 
 ## WiFi (CYW43455 / brcmfmac, wlan0)
 

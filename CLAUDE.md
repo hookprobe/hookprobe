@@ -7,7 +7,7 @@
 
 The canonical architecture lives in:
 - `docs/adr/0047-heqk-everywhere-on-device-mission-control.md` + `os/kernel/ARCHITECTURE.md` — the current product: heqk replaces Linux everywhere, Mission Control served on-device.
-- `docs/architecture/MissionControl.md` — **the target dashboard/UI spec.** This is what Mission Control should look like; all UI work adapts to it (workspaces, evidence graph, telemetry fabric, route map).
+- `docs/architecture/MissionControl.md` — **the target dashboard/UI spec.** This is what Mission Control should look like; all UI work adapts to it (workspaces, evidence graph, Telemetry Fabric, route map).
 - Status source of truth: `docs/design/heqk-parity-gaps.md` (gap register) + `docs/design/heqk-decisions-2026-11-08.md` (decision register). Gates: `os/kernel/validate.sh` (QEMU) + `os/kernel/tools/mc-e2e.sh` (API + browser).
 - The **legacy Linux-tier** OS architecture (bootc, Podman, cosign) was `docs/architecture/Readme.md`, removed 2026-11-20 (#1386); read it from history with `git show 2600afdb3^:docs/architecture/Readme.md`. Historical; not canon for heqk.
 
@@ -56,7 +56,7 @@ Everything above "Substrate" is identical **from the operator's view** on every 
 | **NAPSE** | Network IDS/IPS sensor | **Detect** |
 | **AEGIS** | Deterministic reconciler + pluggable AI planner | **Investigate** (and the intent layer everywhere) |
 | **HYDRA** | Threat-intelligence & enrichment pipeline (IOC/STIX/TAXII/MISP, CVE, anomaly, predictor — the production 11-service `ids-hydra-*` stack) | **Intelligence** |
-| **QSECBIT** | Composite cyber-resilience score (Mahalanobis + ML attack prob. + entropy) | Security Score / the **Organism Status** orb |
+| **QSecBit** | Composite cyber-resilience score (Mahalanobis + ML attack prob. + entropy) | Security Score / the **Organism Status** orb |
 | **Platform Manifest** | Signed source of truth (capabilities, crypto posture, modules) | — |
 | **Supervisor** | Resolves module `requires`/`grants`/`provides` vs manifest; reconciles modules; *is* the Marketplace backend | — |
 | **Mission Control** | Manifest-driven operator UX | — |

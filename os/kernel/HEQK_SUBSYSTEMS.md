@@ -1,6 +1,6 @@
-# HEQK Core — Subsystem Architecture
+# The heqk core — Subsystem Architecture
 
-**HEQK = Hardened · Edge · Quantum-safe · Kernel.** The name states the purpose, and the subsystem set follows from it: a tiny hardened microkernel TCB, sized for edge silicon, quantum-safe at the integrity/attestation layer, purpose-built to sense and stop threats. Each subsystem below maps to a lifecycle phase (`LIFECYCLE.md`) and to real code.
+**The name: heqk = Hardened · Edge · Quantum-safe · Kernel.** The name states the purpose, and the subsystem set follows from it: a tiny hardened microkernel TCB, sized for edge silicon, quantum-safe at the integrity/attestation layer, purpose-built to sense and stop threats. Each subsystem below maps to a lifecycle phase (`LIFECYCLE.md`) and to real code.
 
 ```
                               HEQK Core
@@ -14,7 +14,7 @@
 
 Why each fits the purpose (and where it is today):
 
-| Subsystem | What it is / why it fits HEQK | Status | Code / phase |
+| Subsystem | What it is / why it fits heqk | Status | Code / phase |
 |---|---|---|---|
 | **Scheduler** | Priority preemptive scheduler with thread lifecycle + blocking. The **Hardened/real-time** floor: bounded, deterministic, un-starvable (priority + budgets). | ✅ **built** | `kernel/src/scheduler.rs` — P1 |
 | **Capability Model** | Object-capability authority (untyped→retype, CNode/CSpace, CDT, revoke). The **Hardened** core — no ambient authority; a breached component can't even *address* what it doesn't hold. | ✅ **built** | `kernel/src/caps.rs` — P2 (real-frame-backed) |

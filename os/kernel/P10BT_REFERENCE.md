@@ -60,10 +60,10 @@ IER@0x04, FCR@0x08, LCR@0x0C, MCR@0x10, LSR@0x14, MSR@0x18, SCR@0x1C.
 ## The SError (still the open question)
 
 Even with correct pins, the *register access* to 0x7d50c000 external-aborted under
-HEQK and surfaced as a **deferred SError at the next EL0 entry**, killing the next
-phase. Linux accesses this block fine; HEQK accesses `gio 0x7d508500` and
+heqk and surfaced as a **deferred SError at the next EL0 entry**, killing the next
+phase. Linux accesses this block fine; heqk accesses `gio 0x7d508500` and
 `pinctrl 0x7d504100` (same AON region) fine — only the UART faults. Leading theory:
-the firmware gates the uarta clock and HEQK's boot (`os_check=0`, bare metal) leaves
+the firmware gates the uarta clock and heqk's boot (`os_check=0`, bare metal) leaves
 it off. Not proven — the firmware is closed and `/dev/mem` is lockdown-blocked.
 
 **Containment is mandatory regardless of the cause:** a BT fault must never poison

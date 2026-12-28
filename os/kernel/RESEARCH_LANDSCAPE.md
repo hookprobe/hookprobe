@@ -1,4 +1,4 @@
-# HookProbe-OS Microkernel — Research Landscape
+# HookProbe OS Microkernel — Research Landscape
 
 **A grounded survey of the microkernels, dataplane systems, and capability research that a security-first, IDS/IPS-native OS should stand on. Every non-obvious claim carries a source.**
 

@@ -1,4 +1,4 @@
-# tools/intel-data — HEQK Security Intelligence data foundation
+# tools/intel-data — heqk Security Intelligence data foundation
 
 This tool builds the training and evaluation data that HookProbe's intelligence tiers learn from. Every
 record can be traced to its source and has a recorded licence decision. Design and rationale are in

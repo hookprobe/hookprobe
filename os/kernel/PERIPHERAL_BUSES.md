@@ -1,13 +1,13 @@
 # P13 — RP1 peripheral buses (GPIO/pinmux, I²C, SPI, UART) — frozen design
 
 Status: **DESIGNED, not yet implemented.** Researched against the RP1 datasheet and
-the Linux RP1 drivers, validated against the working HEQK RP1 code.
+the Linux RP1 drivers, validated against the working heqk RP1 code.
 
 ## The single most important fact
 
-HEQK's bare-metal RP1 window base is **`0x1C_0000_0000`**, not Linux's
-`0x1F_0000_0000`. The firmware HEQK boots under (`pciex4_reset=0`) programs the
-prefetchable 64-bit outbound window, which lands at `0x1c_..`. Every working HEQK
+The heqk kernel's bare-metal RP1 window base is **`0x1C_0000_0000`**, not Linux's
+`0x1F_0000_0000`. The firmware heqk boots under (`pciex4_reset=0`) programs the
+prefetchable 64-bit outbound window, which lands at `0x1c_..`. Every working heqk
 RP1 access already uses it (`uart.rs`, `gem.rs`, `boot_cm5.s`).
 
 ```

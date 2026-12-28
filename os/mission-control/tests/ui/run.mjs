@@ -16,6 +16,8 @@ const dir = join(here, process.env.UI_SPEC_DIR || (token ? 'specs/live' : 'specs
 
 const specs = readdirSync(dir).filter((f) => f.endsWith('.mjs')).map((f) => f.replace(/\.mjs$/, '')).sort()
   .filter((s) => only.length === 0 || only.includes(s));
+const unknown = only.filter((s) => !specs.includes(s));
+if (unknown.length || !specs.length) { console.log(`UI-SUITE: FAIL — no such spec: ${unknown.join(', ') || '(none found)'}`); process.exit(1); }
 
 const browser = await chromium.launch();
 let fails = 0, passes = 0;
