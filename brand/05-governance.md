@@ -35,9 +35,10 @@ down what is missing, propose an answer, and wait.
 | **S7** | Mission Control removes another focus outline |
 | **E1** | Mission Control gains a text symbol or emoji where an icon belongs |
 | **W1** | Mission Control source gains a wrong name or a banned word |
+| **N1** | Mission Control reads a `--hp-*` name that nothing defines, or one the bridge retires |
 
 D1, S1 to S7, E1 and W1 count findings per file against `tools/brand/baseline.json`. A count may fall and never rise, and a new file
-starts at zero. After a clean-up run `python3 tools/brand/lint.py --update-baseline`. Files in `brand/templates/` get no allowance.
+starts at zero. After a clean-up run `python3 tools/brand/lint.py --update-baseline`; `--drift` lists a baseline that is above its count. N1 has no allowance. Files in `brand/templates/` get no allowance.
 
 To check a draft: `python3 tools/brand/lint.py --css page.css` for styles, `--text page.md` for wording.
 
