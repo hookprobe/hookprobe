@@ -164,6 +164,19 @@ Two earlier rounds do not count: one ran on a filtered line, in the other the br
 
 A copy with one character changed after signing was refused; no name was loaded from it. Not covered: a real network with real answers, the pages of Mission Control, and aliases.
 
+**The second bench list, and answers that lead over an alias (2026-12-28).** The bench list with the ten own names (8,317 names, sha256 `af9a655c089ed0414829b1937704350cd00600e0ce90416517fcc7bae1980397`) went through the same QEMU test, with the same result as the table above. Eight made-up answers were added, each put through Shield's reply check on main `66bcb010b`, before HomePods' alias fix:
+
+| answer | on | paused | profile off | on again | wanted |
+|---|---|---|---|---|---|
+| address only | address | address | address | address | as it is |
+| alias to a listed ad name, to a name below one, or over two aliases | refused | address | **refused** | refused | open when off |
+| alias to the made-up malware name | refused | **address** | refused | refused | refused always |
+| alias to a name on the allow list | address | address | address | address | as it is |
+| allow-list name in front, alias to an ad name | address | address | address | address | as it is |
+| allow-list name in front, alias to the malware name | **address** | **address** | **address** | **address** | refused always |
+
+The three bold rows are the faults HomePods are repairing: a profile set to off does not open ad names behind an alias, a pause lets malware behind an alias through, and so does an allow-list name in front. A refused alias answer is a plain "no such name" without the Extended DNS Error 15, so `check_box.py` cannot tell it from a real one. The same eight answers are the test for the fix.
+
 **Ready for a bench box:** `tools/shield-lists/check_box.py ADDRESS on|paused|off` asks a device's DNS whether an ad name, an exception, an ordinary site and a made-up malware name get the answer its state promises. It tells Shield's own refusal (Extended DNS Error 15) from any other "no such name". It has not run against a device yet.
 
 **Disclosure:** the shares were counted once before and once after the exceptions, on the names section 3 uses, the sealed office set among them. The second count was reported to intel-data only afterwards.
