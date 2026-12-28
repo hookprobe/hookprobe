@@ -51,6 +51,8 @@ for t in http_req dns_wire tls_hello frame_meta cfg_bundle owner_journal p0_node
 done
 # the control channel's record layer (securechannel.rs: rekey epochs, replay windows, key retirement) — W4
 fuzz_one heqk-securechannel record_rx 4096
+# a passkey registration / sign-in as a hostile browser could send it (os/kernel/passkey, ADR 0092)
+fuzz_one heqk-passkey passkey 2048
 # ADR 0089 D7 / KN-7: a client's QUIC Initials (hal::quicinit: header, AEAD, CRYPTO reassembly) into tlshello (JA4 'q')
 fuzz_one heqk-kernel quic_initial 8192
 # Receive-only RF sensing (os/rf; backlog R0-2 and "malformed event inputs"): the Remote ID message decoder, the
