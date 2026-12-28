@@ -126,8 +126,8 @@ fn a_made_up_object_does_not_push_a_new_file_among_the_shells_records() {
     init(&state.0, &mut entropy()).unwrap();
     folder.write("new.txt", b"a file that must not be stored where files are not looked for");
     let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
-    // Said, and nothing sent: never stored as one of the records.
-    assert!(p.stored.is_empty() && p.skipped.len() == 1 && p.skipped[0].1.contains("no object number is left"), "{p:?}");
+    // Stored under the device's own next number, never as one of the records.
+    assert_eq!(p.stored.iter().map(|f| f.1).collect::<Vec<_>>(), [1], "{p:?}");
 }
 
 #[test]

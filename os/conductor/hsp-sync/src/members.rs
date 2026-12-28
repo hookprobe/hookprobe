@@ -119,7 +119,7 @@ fn put(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: 
 }
 
 /// The record `object` as the node holds it now, at no older a generation than the index knows. `None`: the
-/// index knows no such object.
+/// index knows no such object, or the node holds it no longer.
 fn get(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, object: u32) -> Result<Option<Vec<u8>>, String> {
     let held = index.floor(object);
     if held == 0 {
@@ -135,6 +135,8 @@ fn get(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: 
             Ok(Got::Info { manifest, .. }) => len = Some(u32::from_be_bytes(manifest.try_into().map_err(|_| "the record's manifest is not a length")?) as usize),
             Ok(Got::Part { .. }) => bytes.extend_from_slice(data),
             Err(e) if again(&e, &mut tries) => {}
+            // Deleted since: any device with a session can. Nothing was read, and each caller says what that means.
+            Err(hsp_client::Error::Refused(hsp_client::code::NOT_FOUND, _)) if len.is_none() => return Ok(None),
             Err(e) => return Err(why("the record is not read", e)),
         }
     }
@@ -356,17 +358,21 @@ pub(crate) fn mark(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cli
 
 /// For `check`: the newest root generation a member signed that it saw, if the node answers an older one;
 /// and how many members' checkpoints the node no longer serves as new as this device read them.
-pub(crate) fn behind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(Option<(u64, u64)>, usize), String> {
+/// Third, what is wrong with the node's roster, if anything is: the look goes on with this device's copy.
+#[allow(clippy::type_complexity)]
+pub(crate) fn behind(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &mut Index<'_>) -> Result<(Option<(u64, u64)>, usize, Option<String>), String> {
     if known(cfg.state).is_none() {
-        return Ok((None, 0));
+        return Ok((None, 0, None));
     }
-    let roster = current(shell, cfg, client, index)?;
+    // Every member's number, read while it is there to read: a device that turns later takes its own away.
+    note_bindings(shell, cfg, client, index)?;
+    let (roster, wrong) = standing(shell, cfg, client, index)?;
     let (all, withheld) = marks(shell, cfg, client, index, &roster)?;
     // With what other devices handed this one directly ([`take_carried`]): the node never held those, so
     // they do not count as withheld, and a node on an older disk cannot leave them out.
     let carried = std::fs::read(cfg.state.join("carried")).unwrap_or_default();
     let seen = all.chunks(CHECKPOINT).chain(carried.chunks(CHECKPOINT)).filter_map(|c| checkpoint::read(&roster, c).ok()).map(|c| c.root_generation).max().unwrap_or(0);
-    Ok(((seen > index.newest()).then_some((seen, index.newest())), withheld))
+    Ok(((seen > index.newest()).then_some((seen, index.newest())), withheld, wrong))
 }
 
 /// Refuse `roster` if a member signed that it saw a longer one. A checkpoint names the roster's length when
@@ -510,6 +516,21 @@ fn current(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, ind
     roster_of(cfg, &chain, Some(mine))
 }
 
+/// The roster to name a member by when the node's copy may have been written over: the node's if it is good,
+/// or the one this device kept, with what is wrong with the node's. **Only for looking and for putting a
+/// device out**: the kept one can be short of entries made since, so nothing is sealed or signed by it.
+///
+/// A device with a session can write anything over the node's copy, and a member can write an entry that
+/// takes this device off it. Neither may keep the owner from seeing that, or from ending that device's access.
+fn standing(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>) -> Result<(Roster, Option<String>), String> {
+    let wrong = match current(shell, cfg, client, index) {
+        Ok(roster) if roster.member(&device(cfg.state)?.public().sign) => return Ok((roster, None)),
+        Ok(_) => "this device is on the roster no longer: a member revoked it".to_string(),
+        Err(e) => e,
+    };
+    kept_roster(cfg).map(|roster| (roster, Some(wrong)))
+}
+
 /// Read the chain the node holds and check every entry. With `known`, the chain must pass through it.
 fn roster_of(cfg: &Config<'_>, chain: &[u8], known: Option<(u32, [u8; 32])>) -> Result<Roster, String> {
     if chain.is_empty() || !chain.len().is_multiple_of(ENTRY) {
@@ -642,7 +663,8 @@ pub struct Listed {
     pub at_node: Option<u64>,
 }
 
-/// The members now.
+/// The members now. If the node's roster was written over, or takes this device off it, the members as this
+/// device last read them: `check` says what is wrong.
 pub fn list(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Vec<Listed>, String> {
     let me = device(cfg.state)?.public();
     let mut room = vec![(0u32, 0u64); ROOM];
@@ -650,7 +672,7 @@ pub fn list(shell: &mut Shell<'_, '_>, cfg: &Config<'_>) -> Result<Vec<Listed>, 
     let mut client = Client::new(cfg.namespace);
     refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
-    let roster = current(shell, cfg, &mut client, &index)?;
+    let (roster, _) = standing(shell, cfg, &mut client, &index)?;
     let (all, _) = marks(shell, cfg, &mut client, &index, &roster)?;
     let marks: Vec<_> = all.chunks(CHECKPOINT).filter_map(|c| checkpoint::read(&roster, c).ok()).collect();
     note_bindings(shell, cfg, &mut client, &index)?;
@@ -796,6 +818,10 @@ fn numbers(cfg: &Config<'_>, roster: &Roster, links: &[u8], sign: &[u8; 32], own
 /// - The node takes it only from a device with the owner's right, and never for the asking device.
 /// - The number it names is the one the device stated ([`bind`]). An honest node lets a device state only
 ///   its own; a number two members name is still not used.
+/// - **Nothing at the node that a device can write over stops this**: the device is named by the roster and the
+///   links this device kept, if the node's no longer read. Whether the asking device is still on the roster is
+///   not asked either: a member can revoke any other, the owner's device included, and the node decides by
+///   the owner's right it gave.
 pub fn remove_at_node(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str) -> Result<AtNode, String> {
     let me = device(cfg.state)?;
     let mut room = vec![(0u32, 0u64); ROOM];
@@ -803,8 +829,7 @@ pub fn remove_at_node(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, shown: &str) 
     let mut client = Client::new(cfg.namespace);
     refresh(shell, &mut client, &mut index)?;
     save_index(cfg, &index)?;
-    keep_up(shell, cfg, &mut client, &mut index)?;
-    let roster = current(shell, cfg, &mut client, &index)?;
+    let (roster, _) = standing(shell, cfg, &mut client, &index)?;
     let gone = roster.members().find(|(m, recovery)| !recovery && print(&fingerprint(m)).eq_ignore_ascii_case(shown.trim())).ok_or("no device on the roster has that fingerprint (`hsp-sync members` lists them)")?.0;
     if gone.sign == me.public().sign {
         return Err("a device does not remove itself: do it from another device".into());
@@ -894,13 +919,20 @@ pub fn new_recovery(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut d
 /// no longer passes through what the device saw; every link it can make; and the newest key wrapped to every
 /// member again. For after a device with a session, a revoked one among them, wrote over the records.
 /// Returns whether the roster was put back, and how many members were given the key.
+///
+/// Records that were deleted, or that the node lists older, are stored anew: what they said is checked
+/// against this device's copies and not against their number.
 pub fn repair(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, entropy: &mut dyn EntropySource) -> Result<(bool, usize), String> {
     let me = device(cfg.state)?;
     let mine = known(cfg.state).ok_or("this device has seen no roster")?;
     let mut room = vec![(0u32, 0u64); ROOM];
     let mut index = open_index(cfg, &mut room)?;
     let mut client = Client::new(cfg.namespace);
-    refresh(shell, &mut client, &mut index)?;
+    for f in refresh(shell, &mut client, &mut index)? {
+        if matches!(f, super::Finding::Gone { object, .. } | super::Finding::Stale { object, .. } if object >= RESERVED) {
+            index.accept(f).map_err(index_why)?;
+        }
+    }
     save_index(cfg, &index)?;
     // The node's roster is used if it is good: it may be longer than this device's copy.
     let theirs = get(shell, cfg, &mut client, &index, ROSTER).ok().flatten().filter(|c| roster_of(cfg, c, Some(mine)).is_ok());
