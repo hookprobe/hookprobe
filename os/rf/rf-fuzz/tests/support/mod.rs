@@ -143,6 +143,46 @@ pub fn pack_of_every_kind() -> Vec<u8> {
     pack
 }
 
+/// Message packs that carry more than one value of a kind: two different ones of each of
+/// the four kinds a record takes a value from, and one where a value comes again
+/// unchanged between two others.
+pub fn packs_with_values_beside() -> [Vec<u8>; 2] {
+    let id = |serial: &[u8]| {
+        message(kind::BASIC_ID, |m| {
+            m[1] = (1 << 4) | 2;
+            m[2..2 + serial.len()].copy_from_slice(serial);
+        })
+    };
+    let place = |lat: i32, lon: i32| {
+        message(kind::LOCATION, |m| {
+            m[1] = 2 << 4;
+            m[5..9].copy_from_slice(&lat.to_le_bytes());
+            m[9..13].copy_from_slice(&lon.to_le_bytes());
+        })
+    };
+    let operator_at = |lat: i32, lon: i32| {
+        message(kind::SYSTEM, |m| {
+            m[2..6].copy_from_slice(&lat.to_le_bytes());
+            m[6..10].copy_from_slice(&lon.to_le_bytes());
+        })
+    };
+    let operator = |name: &[u8]| message(kind::OPERATOR_ID, |m| m[2..2 + name.len()].copy_from_slice(name));
+    let pack = |members: &[[u8; 25]]| [&[(kind::PACK << 4) | remoteid_decoder::PROTOCOL_VERSION, 25, members.len() as u8][..], members.as_flattened()].concat();
+    [
+        pack(&[
+            id(b"HP-SEED-FIRST"),
+            id(b"HP-SEED-OTHER"),
+            place(444_310_000, 261_070_000),
+            place(444_320_000, 261_070_000),
+            operator_at(444_300_000, 261_060_000),
+            operator_at(444_300_000, 261_050_000),
+            operator(b"HP-SEED-OPER"),
+            operator(b"HP-SEED-OPER-2"),
+        ]),
+        pack(&[id(b"HP-SEED-FIRST"), place(444_310_000, 261_070_000), place(444_320_000, 261_070_000), place(444_310_000, 261_070_000), place(444_330_000, 261_070_000), id(b"HP-SEED-FIRST")]),
+    ]
+}
+
 fn add(out: &mut Vec<Seed>, target: &'static str, name: String, bytes: &[u8]) {
     if !bytes.is_empty() && !out.iter().any(|s| s.target == target && s.bytes == bytes) {
         out.push(Seed { target, name, bytes: bytes.to_vec() });
@@ -244,6 +284,9 @@ pub fn seeds() -> Vec<Seed> {
 
     // ---- every kind of message, alone, in a pack, and in each transport's wrapping ----
     let pack = pack_of_every_kind();
+    let [two_of_each, again_between] = packs_with_values_beside();
+    add(&mut out, "rid_message", "payload-two-of-each-kind".into(), &two_of_each);
+    add(&mut out, "rid_message", "payload-a-value-again-between-two-others".into(), &again_between);
     add_payload(&mut out, "every-kind", &pack);
     let mut advertisement = vec![(pack.len() + 5) as u8, remoteid_decoder::AD_TYPE_SERVICE_DATA_16];
     advertisement.extend_from_slice(&remoteid_decoder::BT_SERVICE_UUID.to_le_bytes());

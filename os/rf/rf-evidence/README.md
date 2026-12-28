@@ -6,7 +6,10 @@ The interconnect: maps Remote ID, DJI DroneID and ExpressLRS outputs into one
 identifiers, emitter summary). See the workspace [README](../README.md).
 
 - `from_remote_id_payload` — one Remote ID transport payload → one Observation merging
-  every message it carried. Where it carries two values of one kind, the first is kept.
+  every message it carried. Where it carries two values of one kind, the first is kept, and
+  `from_remote_id_payload_counted` says how many other values there were of each kind
+  (`Unreported`). That is a count and no finding: nothing here says a sender may not
+  carry two, and the same value twice is not counted.
 - `update_from_remote_id_payload` — a further payload from the same transmitter, read the
   same way: its values replace the ones held, and the same payload a second time moves
   the provenance and nothing else.

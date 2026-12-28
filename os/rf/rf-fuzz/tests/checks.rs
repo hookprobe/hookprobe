@@ -402,6 +402,15 @@ fn there_is_a_seed_corpus_for_every_target_and_it_is_what_it_says() {
     assert_eq!(ev.aircraft_id.unwrap().as_bytes(), b"HP-SEED-EVERY");
     assert_eq!(ev.operator_id.unwrap().as_bytes(), b"HP-SEED-OPER");
     assert!(ev.drone_position.is_some() && ev.operator_position.is_some());
+    // the packs with more than one value of a kind: the first is the record's, and every
+    // other value is counted, where one that comes again unchanged is not
+    let [two_of_each, again_between] = support::packs_with_values_beside();
+    let (ev, beside) = rf_evidence::from_remote_id_payload_counted(&two_of_each, PROV).unwrap();
+    assert_eq!((ev.aircraft_id.unwrap().as_bytes(), ev.operator_id.unwrap().as_bytes()), (&b"HP-SEED-FIRST"[..], &b"HP-SEED-OPER"[..]));
+    assert_eq!(beside, rf_evidence::Unreported { aircraft_ids: 1, drone_positions: 1, operator_positions: 1, operator_ids: 1 });
+    let (_, beside) = rf_evidence::from_remote_id_payload_counted(&again_between, PROV).unwrap();
+    assert_eq!(beside, rf_evidence::Unreported { aircraft_ids: 0, drone_positions: 2, operator_positions: 0, operator_ids: 0 });
+    assert_eq!(rf_evidence::from_remote_id_payload_counted(&pack, PROV).unwrap().1.total(), 0);
     // and it reaches the ingest path whole, through a legacy report
     let twice = &seeds.iter().find(|s| s.target == "rid_ingest" && s.name == "every-kind-twice").unwrap().bytes;
     let mut ingest: rid_ingest::Ingest<4> = rid_ingest::Ingest::new(1, 50, 2_000_000);

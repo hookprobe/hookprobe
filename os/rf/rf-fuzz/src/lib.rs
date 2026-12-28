@@ -220,6 +220,23 @@ fn payload_holds(payload: &[u8]) {
     }
     assert!(n <= PACK_MAX_MESSAGES);
     let later = Provenance { rx_time_us: PROV.rx_time_us + 1, ..PROV };
+    let counted = rf_evidence::from_remote_id_payload_counted(payload, PROV);
+    assert_eq!(counted.map(|c| c.0), rf_evidence::from_remote_id_payload(payload, PROV), "the record is another when its payload is counted");
+    assert_eq!(counted.map_or(rf_evidence::Unreported::default(), |c| c.1), rf_evidence::unreported_in_remote_id_payload(payload));
+    if let Some((ev, beside)) = counted {
+        // A second account, message by message: every usable value that is not the one
+        // the record holds was carried beside it, and nothing else was.
+        let mut want = rf_evidence::Unreported::default();
+        for m in remoteid_decoder::messages(payload).flatten() {
+            let Some(one) = rf_evidence::from_remote_id_message(&m, PROV) else { continue };
+            want.aircraft_ids += (one.aircraft_id.is_some() && one.aircraft_id != ev.aircraft_id) as u8;
+            want.drone_positions += (one.drone_position.is_some() && one.drone_position != ev.drone_position) as u8;
+            want.operator_positions += (one.operator_position.is_some() && one.operator_position != ev.operator_position) as u8;
+            want.operator_ids += (one.operator_id.is_some() && one.operator_id != ev.operator_id) as u8;
+        }
+        assert_eq!(beside, want, "a value a payload carried beside the one kept was not counted, or one was counted that was not there");
+        assert!((beside.total() as usize) < n.max(1), "more values counted beside the first than there were messages after it");
+    }
     match rf_evidence::from_remote_id_payload(payload, PROV) {
         Some(ev) => {
             evidence_is_a_claim(&ev, Source::RemoteId);

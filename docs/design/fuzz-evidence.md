@@ -631,3 +631,9 @@ seed 5: 2253389 runs in 61 s, cov 278 to 354
 ```
 
 It has not run in CI. The reports are made up; no receiver was connected.
+
+The same day the checks of the Remote ID payload took one more property: `os/rf/rf-evidence` keeps the first value of a kind a
+payload carries and now counts the others, and `rid_message`, `rid_framing` and `rid_ingest` hold that count to a second
+account taken message by message. Of 11 faults put into the count, all were stopped by a stated property. `rid_message` was
+run by hand in that form, five runs of 60 s side by side from its seeds (two of them new), each under a memory limit of
+2048 MB, **without the address sanitizer**: 16,164,887 runs, cov 222 to 388, no crash. It has not run in CI in this form.

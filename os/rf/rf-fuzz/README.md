@@ -30,7 +30,7 @@ same way. This crate and
 
 | Check | Code under test | Beyond "it does not crash" |
 |---|---|---|
-| `rid_message` | `remoteid-decoder`: messages, message packs, authentication pages | A message is refused only for the stated reasons; bytes after it change nothing; a pack yields the number of messages it declares; a refused or repeated authentication page changes nothing; joined data only for a complete set |
+| `rid_message` | `remoteid-decoder`: messages, message packs, authentication pages | A message is refused only for the stated reasons; bytes after it change nothing; a pack yields the number of messages it declares; a refused or repeated authentication page changes nothing; joined data only for a complete set. Of a payload's values, the first of each kind is the record's, and **every other value that is not the one kept is counted, and nothing else is**, against a second account taken message by message |
 | `rid_framing` | `remoteid-decoder` and `rid-ingest`: Bluetooth advertising data, HCI report events, Wi-Fi beacon elements, scan results, NAN frames | Whatever a reader hands back is a part of its input; a payload sits behind the identifiers the reader documents, in a structure whose own length covers exactly that payload; reports stay inside the event's own length; a fragment is never read as a payload; a scan result has a name, of at most 32 bytes, exactly when it is taken, and a node's own-name watch calls it ours, outside or not its name by the name and address alone |
 | `rid_ingest` | `rid-ingest`: the whole path with its state, on a sequence of events at times that may jump or go back | The count returned is the number of tracks handed on; every track is an unverified claim with positions on the globe; the table never holds more than its size (run at two and at eight); the joiner's counters never go down; after the time to live, nobody is followed |
 | `radio_environment` | `radio-environment`: the count of what the scans see, on a sequence of Bluetooth reports and Wi-Fi scan results in passes that end, are given up, or end before they began | One census per pass, after at most one record per class; the census counts the reports fed and never more addresses than reports; a baseline once per class and no change before it; every change starts where the last record left off and is at or over the threshold; hearing every report twice changes no record (run at a threshold of one and at the starting values) |
@@ -96,7 +96,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-733 inputs, written by `examples/seeds.rs` and never stored in the repository:
+735 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -1171,6 +1171,23 @@ stretch said as a change; a change said with another boot, start or name, or wit
 for how long after across two clocks; and the bands kept in another order than they were
 given. The first run stopped 19, each by a stated property. The other names the band by
 the aggregate's own centre and width in place of the stored ones, which are equal.
+
+### What the checks stop in the count of values beside the first
+
+`rf-evidence` keeps the first value of a kind that a Remote ID payload carries. Since
+2026-12-29 it also counts every other one, and `rid_message`, `rid_framing` and
+`rid_ingest` hold that count, on every payload they read, to a second account taken one
+message at a time. Two seeds were added for it: a pack with two different values of each
+of the four kinds, and one where a value comes again unchanged between two others.
+
+11 faults were put into the count one at a time, in scratch copies: the same value
+counted and another not; every second value counted, or none; a message with no usable
+value counted; the first value counted as well; the second value taken into the record
+in place of the first; a value counted under another kind, for three of the four kinds;
+a count that stops at one; and one kind left out of the count a caller gets without the
+record. All 11 were stopped by a stated property. Run by hand on `rid_message`, five
+runs of 60 s side by side, without the sanitizer, each under a memory limit of 2048 MB:
+16,164,887 runs, cov 222 to 388, no crash. It has not run in CI in this form.
 
 ### What the `tracks_several` check stops
 

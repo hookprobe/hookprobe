@@ -43,6 +43,10 @@ pub struct Track {
     pub first_seen_us: u64,
     /// Frames folded in that carried a usable message.
     pub frames: u32,
+    /// Values those frames carried beside the ones `evidence` took from them: a second
+    /// identifier or position in one payload that was another than the first
+    /// (`rf_evidence::Unreported`). A count and no finding.
+    pub unreported: u32,
     /// Where this transmitter's Authentication pages stand, if it sent any. A summary
     /// only; the bytes are read with [`Reassembler::auth`]. Never verified.
     pub auth: Option<AuthStatus>,
@@ -131,11 +135,12 @@ impl<const N: usize> Reassembler<N> {
             }
             slot.last_seen_us = now;
             slot.track.frames = slot.track.frames.saturating_add(1);
+            slot.track.unreported = slot.track.unreported.saturating_add(beside(payload));
             return Some(slot.track);
         }
 
         let evidence = rf_evidence::from_remote_id_payload(payload, provenance)?;
-        let track = Track { evidence, first_seen_us: now, frames: 1, auth: None };
+        let track = Track { evidence, first_seen_us: now, frames: 1, unreported: beside(payload), auth: None };
         let mut slot = Slot { key, last_seen_us: now, track, auth: AuthAssembler::new() };
         slot.fold_auth(payload);
         let track = slot.track;
@@ -158,4 +163,9 @@ impl<const N: usize> Reassembler<N> {
         }
         best.map(|(i, _)| i)
     }
+}
+
+/// How many values a payload carried beside the ones a record takes from it.
+fn beside(payload: &[u8]) -> u32 {
+    rf_evidence::unreported_in_remote_id_payload(payload).total()
 }

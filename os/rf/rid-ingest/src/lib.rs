@@ -453,6 +453,25 @@ mod tests {
     }
 
     #[test]
+    fn a_second_value_in_one_payload_is_counted_on_the_track_and_one_in_the_next_frame_is_not() {
+        let mut table: Reassembler<4> = Reassembler::new(10_000_000);
+        // two identifiers and two positions in one pack: the first of each is the record's
+        let both = pack(&[basic_id(b"SN9"), basic_id(b"REG7"), location(470_000_000, 280_000_000), location(471_000_000, 280_000_000)]);
+        let first = table.ingest(bt(A), &both, at(1_000)).unwrap();
+        assert_eq!(first.evidence.aircraft_id.unwrap().as_bytes(), b"SN9");
+        assert_eq!((first.frames, first.unreported), (1, 2));
+        // the same pack again adds its two again; a pack with one of each adds none
+        assert_eq!(table.ingest(bt(A), &both, at(2_000)).unwrap().unreported, 4);
+        let plain = pack(&[basic_id(b"SN9"), location(472_000_000, 280_000_000)]);
+        assert_eq!(table.ingest(bt(A), &plain, at(3_000)).unwrap().unreported, 4);
+        // a position that moves from one frame to the next is a track, and is not counted
+        let moved = table.ingest(bt(A), &location(473_000_000, 280_000_000), at(4_000)).unwrap();
+        assert_eq!((moved.frames, moved.unreported), (4, 4));
+        // and another transmitter's count is its own
+        assert_eq!(table.ingest(bt(B), &plain, at(5_000)).unwrap().unreported, 0);
+    }
+
+    #[test]
     fn the_latest_position_replaces_the_older_one_and_a_lost_fix_keeps_it() {
         let mut table: Reassembler<4> = Reassembler::new(10_000_000);
         table.ingest(bt(A), &location(470_000_000, 280_000_000), at(1)).unwrap();
