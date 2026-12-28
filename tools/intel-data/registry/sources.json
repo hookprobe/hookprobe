@@ -397,6 +397,56 @@
    "notes": "Community YARA rules each carry their author's licence; hunting requires authentication. Platform terms as in abusech-urlhaus notes (non-profit free tier; commercial via Spamhaus; s.7.3 AI-training ban without Spamhaus written consent; Auth-Key mandatory since 2025-06-30)."
   },
   {
+   "id": "adaway-hosts",
+   "name": "AdAway default blocklist",
+   "organisation": "AdAway",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/AdAway/adaway.github.io",
+   "download_url": "https://raw.githubusercontent.com/AdAway/adaway.github.io/master/hosts.txt",
+   "api_endpoint": null,
+   "description": "Hosts file against mobile adverts and some analytics.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "cc-by-3.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "attribution": "Kicelo, Dominik Schuermann and contributors; licence link; note of changes",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "candidate for Shield's first list, with credit",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "verified",
+   "evidence": [
+    "https://github.com/AdAway/adaway.github.io",
+    "https://raw.githubusercontent.com/AdAway/adaway.github.io/master/hosts.txt"
+   ],
+   "notes": "CC BY 3.0 by the header of the file itself; the repository's website is GPL. Acquired 2026-12-28 by Neuro (operator: \"Yes, free lists\"), copies of 2025-12 (commit 7b5368f0, SHA-256 8c925c37a5eaa5e1c582c76e12301797861addee5ad0fa0e6e46c9dd0136fe55) and of that day (40757f16, ab12df220d2c20e659b66e65f8a015cb4c6eafa863d7312c605d7efefbe93d55), hashed by intel-data, equal. Doc 133 taught a name model with the old copy, in memory only, not saved."
+  },
+  {
    "id": "adguard-cname-trackers",
    "name": "AdGuard CNAME-cloaked trackers",
    "organisation": "AdGuard",
@@ -442,7 +492,7 @@
    "evidence": [
     "https://github.com/AdguardTeam/cname-trackers"
    ],
-   "notes": "MIT (licence file, 'Copyright 2021 Adguard Software Ltd'). By the README the names come from AdGuard DNS itself; no other list is named as an input. The README warns that blocking the 'clickthroughs' and 'microsites' groups can break pages: take 'ads' and 'trackers' first. Not acquired."
+   "notes": "MIT (licence file, 'Copyright 2021 Adguard Software Ltd'). By the README the names come from AdGuard DNS itself; no other list is named as an input. The README warns that blocking the 'clickthroughs' and 'microsites' groups can break pages: take 'ads' and 'trackers' first. Acquired 2026-12-28 by Neuro (operator: \"Yes, free lists\"): ads, SHA-256 37cd35607c4673f54b743726a64725b3a5e083f3eb559ab9d5fcbf75bb14feed, and trackers, 327011aaa009e42f87332297589c5cbdfbe9b30bd4beeca7722a921af4b67c6d (Neuro's sums)."
   },
   {
    "id": "adguard-dns-filter",
@@ -1848,7 +1898,7 @@
     "https://github.com/GintsEngelen/WTMC2021-Code",
     "https://intrusion-detection.distrinet-research.be/WTMC2021/"
    ],
-   "notes": "The licence section on the dataset page only says the data is 'publicly available for researchers' and asks for citation of the ICISSP paper. UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. The download link leads to a registration form. Kaggle re-uploads carry conflicting licence fields (chethuhn/network-intrusion-dataset says 'CC0: Public Domain'; dhoogla/cicids2017 says 'CC BY-NC-SA 4.0'). Neither overrides UNB's terms. READ 2026-12-28 (planned before the read): all five days once for doc 127 (many ports of an inside device without an answer), 0 alerts in 19.94 device-days on machines that count; the machine taken over on Thursday alerted 12 times. Now spent for it. Evaluation only. Earlier reads: see sealed.json. Doc 129 (2026-12-28, operator: yes): DNS packets of all five days read once; with an advert filter an office computer would get a median of 50 to 58 events a working day. Doc 130, from the same saved lookups: the missing-names rule would alert in 310 hours of 16.58 device-days (first published as 311; corrected the same day, exceptions of the list not read). Estimates on scripted users; no rule was tuned. Evaluation only. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards.",
+   "notes": "The licence section on the dataset page only says the data is 'publicly available for researchers' and asks for citation of the ICISSP paper. UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. The download link leads to a registration form. Kaggle re-uploads carry conflicting licence fields (chethuhn/network-intrusion-dataset says 'CC0: Public Domain'; dhoogla/cicids2017 says 'CC BY-NC-SA 4.0'). Neither overrides UNB's terms. READ 2026-12-28 (planned before the read): all five days once for doc 127 (many ports of an inside device without an answer), 0 alerts in 19.94 device-days on machines that count; the machine taken over on Thursday alerted 12 times. Now spent for it. Evaluation only. Earlier reads: see sealed.json. Doc 129 (2026-12-28, operator: yes): DNS packets of all five days read once; with an advert filter an office computer would get a median of 50 to 58 events a working day. Doc 130, from the same saved lookups: the missing-names rule would alert in 310 hours of 16.58 device-days (first published as 311; corrected the same day, exceptions of the list not read). Estimates on scripted users; no rule was tuned. Evaluation only. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards. Doc 133 (2026-12-28), two more looks at the saved names, both before intel-data answered: false alarms of a name model (1,525 of 11,171 unlisted names stopped, FAIL), whose plan did not name the earlier uses; and 1,500 sampled names through an old classifier, without a plan. Evaluation, no teaching.",
    "adapter": "cicflowmeter_csv"
   },
   {
@@ -3223,6 +3273,55 @@
    "verification_status": "partially_verified",
    "evidence": [],
    "notes": "Last push 2026-11-17. Not an OWASP flagship project (independent)."
+  },
+  {
+   "id": "easylist",
+   "name": "EasyList and EasyPrivacy",
+   "organisation": "The EasyList authors",
+   "country": null,
+   "geographic_coverage": "global",
+   "source_url": "https://github.com/easylist/easylist",
+   "download_url": "https://easylist.to/easylist/easylist.txt",
+   "api_endpoint": null,
+   "description": "Filter rules against adverts and trackers, made for browsers; some lines name whole domains.",
+   "category": "threat_intel",
+   "subcategories": [
+    "adverts",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT (adblock syntax)"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "easylist-dual-terms",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "attribution": "The EasyList authors (https://easylist.to/)",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "local measurement only; shipping needs a lawyer (share-alike)",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2026-12-28",
+   "verification_status": "verified",
+   "evidence": [
+    "https://easylist.to/pages/licence.html",
+    "https://github.com/easylist/easylist"
+   ],
+   "notes": "Dual licence by its own page. Acquired 2026-12-28 by Neuro after the operator's \"not just free lists, what adblock pihole list use?\", which Neuro took as the word for it; the copies of 2025-12 were not named by the operator. easylist_adservers.txt of 2025-12 (commit 3539cc59, SHA-256 814ddc8c36567561bfcf557aa5bcbeac9f62677db8308c83f0c54948a401f289) and of that day (17fee9cf, 1566eed9141eac7b4004e261b286f285ab5b5a98de72d622ac188b17a6da2171), hashed by intel-data, equal. Doc 133 taught a name model with the old copy, in memory only, not saved; nothing of it ships. Also the full EasyList (d11da8d0ada71791aab70272b65b3bc90df16d1ff3a14bf7847c39c495f715b2) and EasyPrivacy (5dac4a25bf7218caf5da35805859b7d66f290044690e2e25105bc3220f8bdb1e) of 2026-12-28, Neuro's sums."
   },
   {
    "id": "elastic-protections-artifacts",
@@ -9125,7 +9224,7 @@
     "https://archive.ics.uci.edu/dataset/967/phiusiil+phishing+url+dataset",
     "https://archive.ics.uci.edu/api/dataset?id=967"
    ],
-   "notes": "The UCI API license field is null, but the rendered page states CC BY 4.0. Phishing URLs are typically sourced from PhishTank/OpenPhish-type feeds; I did not verify their terms for this dataset."
+   "notes": "The UCI API license field is null, but the rendered page states CC BY 4.0. Phishing URLs are typically sourced from PhishTank/OpenPhish-type feeds; I did not verify their terms for this dataset. Counted 2026-12-28: all 134,850 names with label 1 begin with 'www.' and are bare homepages; a model can learn that instead of the content, so cut 'www.' and do not trust a held-out half alone. Doc 133 taught with one half of label 1 and counted false alarms on the other."
   },
   {
    "id": "pl-certpl-warning-list",
@@ -10528,7 +10627,7 @@
     "https://winhelp2002.mvps.org/hosts.htm",
     "https://github.com/FiltersHeroes/KADhosts"
    ],
-   "notes": "GitHub shows MIT, which covers the project, not every list in it. Terms of the parts, from the project's update.json files, with the lines of each part in the file of 2026-12-26 (86,048 names): someonewhocares.org 11,487, 'free to copy and distribute this file for non-commercial uses' (its own header); MVPS 6,799, CC BY-NC-SA; KADhosts 46,221, CC BY-SA 4.0; adaway.org 7,192, CC BY 3.0; tiuxo 1,363, CC BY 4.0; yoyo.org 2,711, no licence stated by the project; StevenBlack's own 2,954, FadeMind's, Badd-Boyz-Hosts and hostsVN, MIT; minecraft-hosts 9, CC0. So the non-commercial parts are 18,286 lines, about a fifth. Parts can be taken from their own makers instead. Acquired 2026-12-28 by Neuro for doc 132, measurement only, kept on the Mac: SHA-256 12cb67399844e296c5b9b73ce7e139131f248d887a4909e296b6098ab9e03dd5 (intel-data hashed it, equal)."
+   "notes": "GitHub shows MIT, which covers the project, not every list in it. Terms of the parts, from the project's update.json files, with the lines of each part in the file of 2026-12-26 (86,048 names): someonewhocares.org 11,487, 'free to copy and distribute this file for non-commercial uses' (its own header); MVPS 6,799, CC BY-NC-SA; KADhosts 46,221, CC BY-SA 4.0; adaway.org 7,192, CC BY 3.0; tiuxo 1,363, CC BY 4.0; yoyo.org 2,711, no licence stated by the project; StevenBlack's own 2,954, FadeMind's, Badd-Boyz-Hosts and hostsVN, MIT; minecraft-hosts 9, CC0. So the non-commercial parts are 18,286 lines, about a fifth. Parts can be taken from their own makers instead. Acquired 2026-12-28 by Neuro for doc 132, measurement only, kept on the Mac: SHA-256 12cb67399844e296c5b9b73ce7e139131f248d887a4909e296b6098ab9e03dd5 (intel-data hashed it, equal). StevenBlack's own part (MIT), copies of 2025-12 (commit c9d4adf2, SHA-256 e1e117a53b94a25edcce0021f5420cc616c724b6fac94345f8ae0495d104a99d) and of 2026-12-28 (93493ee0, e22c4e20575a71e8a82763bb95c7bda721836cc3703c058225d1409de59b466d), used by doc 133."
   },
   {
    "id": "stratosphere-mcfp-captures",
@@ -11558,7 +11657,7 @@
     "https://datadryad.org/api/v2/versions/392848/files",
     "https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b"
    ],
-   "notes": "Licence checked 2026-11-22 on the pages. The Dryad API licence field and the dataset page both say CC0 1.0. The README asks only for a citation. personal_data: full payloads, lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache. pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted, the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Frame headers counted 2026-12-26: of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag; 7 are cut short. READS (\"halves\" = each device's days before and after its cut; recounted by intel-data, equal, from doc 120 on, where doc 127's homes were rescored only). Second half used before by docs 61, 98-105. Docs 110, 111 (2026-12-25): first half dev, second half once, 0 alerts in 1,053 device-days. 2026-12-27: doc 115 all days, rules 117 and 118, 0 alerts in 1,497.03 device-days (117 not tested: no inside admin connection); docs 117, 119 first half (web rules v6; DNS answers, inside contacts); doc 120 first half, minutes with a sent frame; doc 122 uploads to new places, doc 123 missing names (0 in 583.9), doc 124 many places (0 in 769.5): first half dev, second half once, PASS on used data. 2026-12-28: doc 127 ports without answer, all days once, 0 in 1,497.03, PASS; doc 128 hours at a new place, first half only, FAIL, second half unread for it. Spent for each of these questions. Docs 129 and 130 (2026-12-28), saved name tables, both halves, estimates of what an advert filter would cause: 23 blocked lookups in all, from 2 of 27 devices; missing-names rule 0 hours with an alert in 1,567.46 device-days. No rule was tuned. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards."
+   "notes": "Licence checked 2026-11-22 on the pages. The Dryad API licence field and the dataset page both say CC0 1.0. The README asks only for a citation. personal_data: full payloads, lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache. pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Moved 2026-12-25 (operator, in the Neuro session): pcaps.zip is now at /Volumes/THINKPAD/hookprobe-archive/neuro/dna-v2/data/unsw-iotraffic/pcaps.zip, re-hashed there by intel-data, equal; the 26 extracted .pcap files were deleted, the one .pcapng was moved with the zip. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md. Not sealed. Frame headers counted 2026-12-26: of 95,543,405 frames none has a public IPv6 address, IP length 0 or a second VLAN tag; 7 are cut short. READS (\"halves\" = each device's days before and after its cut; recounted by intel-data, equal, from doc 120 on, where doc 127's homes were rescored only). Second half used before by docs 61, 98-105. Docs 110, 111 (2026-12-25): first half dev, second half once, 0 alerts in 1,053 device-days. 2026-12-27: doc 115 all days, rules 117 and 118, 0 alerts in 1,497.03 device-days (117 not tested: no inside admin connection); docs 117, 119 first half (web rules v6; DNS answers, inside contacts); doc 120 first half, minutes with a sent frame; doc 122 uploads to new places, doc 123 missing names (0 in 583.9), doc 124 many places (0 in 769.5): first half dev, second half once, PASS on used data. 2026-12-28: doc 127 ports without answer, all days once, 0 in 1,497.03, PASS; doc 128 hours at a new place, first half only, FAIL, second half unread for it. Spent for each of these questions. Docs 129 and 130 (2026-12-28), saved name tables, both halves, estimates of what an advert filter would cause: 23 blocked lookups in all, from 2 of 27 devices; missing-names rule 0 hours with an alert in 1,567.46 device-days. No rule was tuned. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards. Doc 133: false alarms only, 8 of 181 names."
   },
   {
    "id": "unsw-nb15",
@@ -11815,7 +11914,7 @@
     "https://zenodo.org/api/records/22709549",
     "https://watchingthewatchers.github.io/watchingthewatchers/paper.pdf"
    ],
-   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Six of the files are sealed, see sealed.json. Read for doc 125 on 2026-12-27: the five development files in full by Neuro and by intel-data (own program, equal figures); the six once, for one rule. Facts for users: Sony (both) and Hisense use encrypted DNS (port 853), so 51 to 82% of their bytes have no name; Sony and Fire each hold two network addresses that never send in the same hour; exact repeated rows occur (13.0 million in Fire, 5.7 million in Sony); Roku, TCL (Roku OS) and Xumo hold no DNS answer with code 3. Read again on 2026-12-27 for doc 126 (upload volume): the five development files only, by Neuro and by intel-data with its own program, equal figures; no rule came of it. The exact repeats are on the outgoing side only (26% of outgoing rows in Sony, 51% in Fire): drop them before any upload count. Docs 129 and 130 (2026-12-28), name tables of the five development files, estimates of what an advert filter would cause: 20 to 120 events a day; missing-names rule 19 hours with an alert in 35.58 device-days (Fire 15, TCL 4; first published as 21, corrected the same day). No rule was tuned. The six sealed files stay closed. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards."
+   "notes": "All eleven Zenodo records read by intel-data on 2026-12-27: licence field cc-by-4.0, open access. Paper: PoPETs 2027, CC BY 4.0. Other records of the same project (raw captures) carry cc-zero or no licence field: check each before use. personal_data is a judgement: lab TVs, no residents; device addresses are in the files. Acquired 2026-12-27 by Neuro on the operator's words in its session, \"Yes, download them\" (11 files, 6.9 GB, Hugging Face, to the Mac), into Neuro's cache tv-watchers-2026. Those are re-packed copies (Zenodo-ML), smaller than the originals, some with the licence tag \"other\": their published sums prove the copy, not equality with the Zenodo files. Six of the files are sealed, see sealed.json. Read for doc 125 on 2026-12-27: the five development files in full by Neuro and by intel-data (own program, equal figures); the six once, for one rule. Facts for users: Sony (both) and Hisense use encrypted DNS (port 853), so 51 to 82% of their bytes have no name; Sony and Fire each hold two network addresses that never send in the same hour; exact repeated rows occur (13.0 million in Fire, 5.7 million in Sony); Roku, TCL (Roku OS) and Xumo hold no DNS answer with code 3. Read again on 2026-12-27 for doc 126 (upload volume): the five development files only, by Neuro and by intel-data with its own program, equal figures; no rule came of it. The exact repeats are on the outgoing side only (26% of outgoing rows in Sony, 51% in Fire): drop them before any upload count. Docs 129 and 130 (2026-12-28), name tables of the five development files, estimates of what an advert filter would cause: 20 to 120 events a day; missing-names rule 19 hours with an alert in 35.58 device-days (Fire 15, TCL 4; first published as 21, corrected the same day). No rule was tuned. The six sealed files stay closed. Doc 132 (2026-12-28) used the names in these saved files once more, as questions to filter programs on the Mac; no rule tested, entered afterwards. Doc 133: false alarms only, 62 of 589 names."
   },
   {
    "id": "yara-forge",

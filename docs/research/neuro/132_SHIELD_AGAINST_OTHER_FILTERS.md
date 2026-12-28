@@ -107,3 +107,43 @@ It makes `BLOCK.TXT` and `ALLOW.TXT` out of local files, by category. It downloa
 - Whether blocking breaks sites: needs real browsing.
 
 **Doc 131, now run and not only read:** Pi-hole's "no such name" carries no SOA record; AdGuard Home and blocky add one that names the asked name itself. The sign of doc 131 holds for all three.
+
+## 7. The first two lists (2026-12-28)
+
+The operator chose the free lists first, then asked for the lists Pi-hole and AdBlock use as well. Read from each program's own source: Pi-hole offers StevenBlack's unified list, AdGuard Home switches on the AdGuard DNS filter, uBlock Origin uses EasyList, EasyPrivacy, its own lists, an URLhaus list and Peter Lowe's list. Adblock Plus' source was not found in its old place; that it uses EasyList is general knowledge, not read here.
+
+Two lists were built from files fetched that day. Neither is signed or on a device.
+
+| Build | Names | Televisions | Office | Smart home | May it ship? |
+|---|---|---|---|---|---|
+| AdGuard DNS filter alone, for comparison | | 18.3% | 37.1% | 0.0% | GPL-3.0 |
+| **Free:** AdAway, tiuxo, StevenBlack's own, FadeMind, Badd-Boyz, hostsVN, AdGuard's original trackers | 11,103 | 14.6% | 36.1% | 0.7% | yes, with credits (our reading of the terms, not legal advice) |
+| **Full:** the free list, StevenBlack unified, EasyList, EasyPrivacy, AdGuard | 262,144 | 20.1% | 45.0% | 0.7% | no: non-commercial and GPL parts |
+
+The shares are of lookups in the recordings of section 3. The full build fills Shield's table; 653 tracker names did not fit. Peter Lowe's list was not fetched.
+
+**EasyList is easier than section 3 assumed for a GPL list:** its licence page offers GPL-3.0-or-later **or** CC BY-SA 3.0-or-later. Under the second the list file would carry the same licence and credit "The EasyList authors (https://easylist.to/)". Whether that suits the product is for the operator and a lawyer.
+
+**Free does not mean fresh.** Between 2025-12 and 2026-12 AdAway gained no name, StevenBlack's own list 380 and EasyList's ad servers 39,516 that no older entry covered.
+
+**A fault in the builder, repaired.** Lines such as `news.example##.banner` hide a box on a page. Shield's reader, and so the builder, took `##` for a comment and would have blocked the whole site. With EasyList that made 48.9% of television lookups look blocked instead of 20.1%. The builder now drops such lines, with ten self-test cases. Shield's own reader still takes them that way, so a raw EasyList file must never be given to it. The counts in sections 2 and 3 used no such list.
+
+**On real websites.** `tools/shield-lists/gate.py` and `visit.mjs` open sites in Firefox through a local gate that refuses what a list blocks. The gate asked a public DNS service (`GATE_DNS=1.1.1.1`). 60 well-known sites, each visited twice without a list, with the free and with the full list; doubtful ones again three times. The browser clicks nothing and logs in nowhere.
+
+| | No list | Free | Full |
+|---|---|---|---|
+| Pages that loaded with text, of 60, both rounds | 49, 45 | 46, 47 | 47, 47 |
+| Names refused, both rounds | 0 | 437 | 548 |
+
+- **One site broke: `www.ups.com`** stayed empty in 9 of 9 visits with a list. It needs `tags.tiqcdn.com`, which AdAway and StevenBlack's unified list, so Pi-hole's standard, block; AdGuard's does not. With that name allowed it loads, also in the runs of the table.
+- **Otherwise only cookie questions went missing for good:** Netflix, Healthline, Duolingo, and OLX until `cdn.cookielaw.org` was allowed.
+- 42 of the 60 kept at least 80% of their text with both lists. The rest change from visit to visit or turn the test browser away also without a list (Amazon, IMDb, Reuters, Stack Overflow, TripAdvisor, YouTube, Forbes). For those this test says nothing.
+- Loading was not clearly faster: middle times of 11.0, 10.5 and 10.3 seconds with three browsers at once.
+
+Two earlier rounds do not count: one ran on a filtered line, in the other the browsers stopped opening pages.
+
+**Shield's own exceptions.** `tools/shield-lists/exceptions.txt` holds names a list must not block, each with the date and the test behind it. The first two are `tags.tiqcdn.com` and `cdn.cookielaw.org`. They cost 0.1 points of the office share (36.1% to 36.0%) and nothing elsewhere. This is where Shield can be better than a plain list: what broke once stays repaired. The lists in the table above were built before the exceptions; sums of the final builds: free `BLOCK.TXT` `46e47017aba9046271de1dfe61f2ba901b8c1f1b42dec72876b1ab7d0b52d9b8`, full `83daeb823ea26ac90b667cfd5bf0b5b36e1c007fff49411fb7fbdc442f89ccbd`.
+
+**Disclosure:** the shares were counted once before and once after the exceptions, on the names section 3 uses, the sealed office set among them. The second count was reported to intel-data only afterwards.
+
+**Credits a shipped free list needs:** AdAway (Kicelo, Dominik Schuermann and contributors, CC BY 3.0), tiuxo (CC BY 4.0), each with its licence link and "changed: merged, shortened"; the MIT notices of StevenBlack, FadeMind, Badd-Boyz-Hosts, hostsVN and AdGuard's cname-trackers.
