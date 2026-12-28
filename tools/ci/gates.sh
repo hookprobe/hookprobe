@@ -162,6 +162,7 @@ gate_g1() {
   # ADR 0092 step 3: the passkey check; its lints (no indexing, no unwrap, no unchecked arithmetic) are in the crate.
   step "host tests: passkey check (W3C examples + attacks)" bash -c "cd os/kernel/passkey && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir passkey) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: signed identity changes (ADR 0092 D9)" bash -c "cd os/kernel/idlog && CARGO_TARGET_DIR=$(tdir idlog) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir idlog) cargo +stable test --release --locked --target $HOST_TRIPLE"
+  step "host tests: signing in, sessions, approvals (ADR 0092 D1, D5, D6)" bash -c "cd os/kernel/iam && CARGO_TARGET_DIR=$(tdir iam) cargo +stable clippy --release --locked --target $HOST_TRIPLE -- -D warnings && CARGO_TARGET_DIR=$(tdir iam) cargo +stable test --release --locked --target $HOST_TRIPLE"
   step "host tests: responder-sim"     bash -c "cd onboarding/enrollment/responder-sim && CARGO_TARGET_DIR=$(tdir responder-sim) cargo +stable test --release"
   step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"

@@ -105,8 +105,11 @@ impl World {
     fn put(&mut self, rec: Vec<u8>) -> Result<(), Refused> {
         let before = (self.log.head(), dump(&self.log, self.now));
         let raw = &rec[2..2 + u16::from_be_bytes([rec[0], rec[1]]) as usize];
+        // what `check` says before the record is written is what `apply` says after it
+        let checked = self.log.check(&rec, &Site { origin: "https://hookprobe.example", rp_id_hash: &rp() }).map(|_| ());
         self.log.announce(raw);
         let r = self.log.apply(&rec, &Site { origin: "https://hookprobe.example", rp_id_hash: &rp() }).map(|_| ());
+        assert_eq!(checked, r);
         match r {
             Ok(()) => self.records.push(rec),
             Err(_) => assert_eq!(before, (self.log.head(), dump(&self.log, self.now)), "a refused change left a trace"),

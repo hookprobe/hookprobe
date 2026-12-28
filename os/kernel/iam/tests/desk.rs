@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! People signing in and changing things, and everything somebody else could try.
+use heqk_iam::*;
+use heqk_idlog::{Log, Op, Proof, Refused, Role, Site, Touch, MAX_INVITE_SECS, MAX_RECORD};
+use p256::ecdsa::{signature::hazmat::PrehashSigner, Signature, SigningKey};
+use sha2::{Digest, Sha256};
+
+const T: [u8; 16] = *b"customer-number1";
+const T0: u64 = 1_800_000_000;
+const HOUR: u64 = 3600;
+const ORIGIN: &str = "https://hookprobe.example";
+type Chain = Log<8, 12>;
+
+fn sha(b: &[u8]) -> [u8; 32] {
+    Sha256::digest(b).into()
+}
+fn site(rp: &[u8; 32]) -> Site<'_> {
+    Site { origin: ORIGIN, rp_id_hash: rp }
+}
+fn ed(n: u8) -> ed25519_compact::KeyPair {
+    ed25519_compact::KeyPair::from_seed([n; 32].into())
+}
+fn at(up: u64) -> Time {
+    Time { up, clock: Some(T0 + up) }
+}
+fn who(n: u8) -> Visitor {
+    Visitor { id: [n; 16], address: [n; 16] }
+}
+
+/// A passkey in software.
+#[derive(Clone)]
+struct Pk {
+    id: Vec<u8>,
+    k: SigningKey,
+    flags: u8,
+    counter: u32,
+}
+fn pk(n: u8) -> Pk {
+    Pk { id: vec![n; 20], k: SigningKey::from_slice(&[n; 32]).unwrap(), flags: 5, counter: 0 }
+}
+struct Answer {
+    id: Vec<u8>,
+    client: Vec<u8>,
+    auth: Vec<u8>,
+    sig: Vec<u8>,
+}
+impl Answer {
+    fn touch(&self) -> Touch<'_> {
+        Touch { credential_id: &self.id, client_data: &self.client, auth_data: &self.auth, signature: &self.sig }
+    }
+}
+fn client(kind: &str, challenge: &[u8], origin: &str) -> Vec<u8> {
+    const S: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let bits: String = challenge.iter().map(|b| format!("{b:08b}")).collect();
+    let b64: String = bits.as_bytes().chunks(6).map(|c| S[usize::from_str_radix(&format!("{:0<6}", std::str::from_utf8(c).unwrap()), 2).unwrap()] as char).collect();
+    format!(r#"{{"type":"{kind}","challenge":"{b64}","origin":"{origin}"}}"#).into_bytes()
+}
+impl Pk {
+    fn get_at(&self, challenge: &[u8], origin: &str) -> Answer {
+        let client = client("webauthn.get", challenge, origin);
+        let auth = [&sha(b"hookprobe.example")[..], &[self.flags], &self.counter.to_be_bytes()].concat();
+        let s: Signature = self.k.sign_prehash(&sha(&[&auth[..], &sha(&client)].concat())).unwrap();
+        Answer { id: self.id.clone(), client, auth, sig: s.to_der().as_bytes().to_vec() }
+    }
+    fn get(&self, challenge: &[u8]) -> Answer {
+        self.get_at(challenge, ORIGIN)
+    }
+    /// (client data, attestation object) of a registration
+    fn create(&self, challenge: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let point = self.k.verifying_key().to_sec1_point(false);
+        let (x, y) = (&point.as_bytes()[1..33], &point.as_bytes()[33..65]);
+        let cose = [&[0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32][..], x, &[0x22, 0x58, 32], y].concat();
+        let auth = [&sha(b"hookprobe.example")[..], &[self.flags | 0x40], &[0; 4], &[0; 16], &[0, self.id.len() as u8], &self.id, &cose].concat();
+        let att = [&b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58"[..], &[auth.len() as u8], &auth].concat();
+        (client("webauthn.create", challenge, ORIGIN), att)
+    }
+}
+
+struct World {
+    desk: Desk<16>,
+    log: Chain,
+    up: u64,
+    n: u8,
+    written: Vec<Vec<u8>>,
+    rp: [u8; 32],
+}
+impl World {
+    fn new() -> Self {
+        World { desk: Desk::new(), log: Log::new(T, *ed(1).pk), up: 10, n: 0, written: vec![], rp: sha(b"hookprobe.example") }
+    }
+    fn random(&mut self) -> [u8; 32] {
+        self.n += 1;
+        sha(&[self.n])
+    }
+    /// The whole way of an approved record, as a caller must do it.
+    fn finish(&mut self, visitor: Visitor, proof: &Proof) -> Result<u64, Refusal> {
+        let mut out = [0; MAX_RECORD];
+        let (head, rp) = (self.log.head(), self.rp);
+        let a = self.desk.approve(&mut self.log, visitor, proof, at(self.up), &site(&rp), &mut out).inspect_err(|_| assert_eq!(head, self.log.head()))?;
+        assert_eq!((a.memory.head, self.log.memory()), (head, a.memory));
+        self.written.push(out[..a.len].to_vec());
+        assert_eq!(self.log.apply(&out[..a.len], &site(&rp)).unwrap().number, a.number);
+        assert_eq!(self.log.memory().next, None);
+        Ok(a.number)
+    }
+    fn owner(&mut self, op: Op) -> Result<u64, Refusal> {
+        self.desk.ask_change(&self.log, Author::Owner, who(200), op, at(self.up))?;
+        let sig = *ed(1).sk.sign(self.desk.asked(who(200)).unwrap().0, None);
+        self.finish(who(200), &Proof::Owner(sig))
+    }
+    fn change(&mut self, s: &Session, key: &Pk, op: Op) -> Result<u64, Refusal> {
+        let c = self.desk.ask_change(&self.log, Author::Person(s), who(201), op, at(self.up))?;
+        self.finish(who(201), &Proof::Touch(key.get(&c).touch()))
+    }
+    fn enrol(&mut self, user: u64, invite: u8, key: &Pk) -> Result<u64, Refusal> {
+        let (r, v, rp) = (self.random(), who(202), self.rp);
+        let c = self.desk.ask_new_key(v, T, Author::Invited(user), at(self.up), r)?;
+        let (cd, att) = key.create(&c);
+        let c = self.desk.new_key(&self.log, v, &cd, &att, at(self.up), &site(&rp))?;
+        let sig = *ed(invite).sk.sign(self.desk.asked(v).unwrap().0, None);
+        self.finish(v, &Proof::Enrol(sig, key.get(&c).touch()))
+    }
+    fn ask(&mut self, v: Visitor) -> [u8; 32] {
+        let r = self.random();
+        self.desk.ask_sign_in(v, T, at(self.up), r).unwrap()
+    }
+    fn answer(&mut self, v: Visitor, a: &Answer) -> Result<(Session, Role), Refusal> {
+        let rp = self.rp;
+        self.desk.sign_in(&mut self.log, v, &a.touch(), at(self.up), &site(&rp))
+    }
+    fn sign_in(&mut self, key: &Pk) -> Result<(Session, Role), Refusal> {
+        let c = self.ask(who(203));
+        self.answer(who(203), &key.get(&c))
+    }
+    fn role(&self, s: &mut Session) -> Result<Role, Ended> {
+        s.check(&self.log, at(self.up))
+    }
+}
+fn elsewhere(mut s: Session) -> Session {
+    s.tenant = [9; 16];
+    s
+}
+fn why<X: std::fmt::Debug>(r: Result<X, Refusal>) -> Why {
+    r.unwrap_err().why
+}
+
+/// Ana (1) is admin, Bob (3) analyst.
+fn office() -> (World, Pk, Pk, Session, Session) {
+    let (mut w, ana, bob) = (World::new(), pk(11), Pk { flags: 13, ..pk(12) });
+    let until = T0 + HOUR;
+    assert_eq!(w.owner(Op::Invite { role: Role::Admin, key: *ed(21).pk, until }), Ok(1));
+    w.enrol(1, 21, &ana).unwrap();
+    let (a, role) = w.sign_in(&ana).unwrap();
+    assert_eq!((a.user, role), (1, Role::Admin));
+    assert_eq!(w.change(&a, &ana, Op::Invite { role: Role::Analyst, key: *ed(22).pk, until }), Ok(3));
+    w.enrol(3, 22, &bob).unwrap();
+    let (b, role) = w.sign_in(&bob).unwrap();
+    assert_eq!((b.user, role), (3, Role::Analyst));
+    (w, ana, bob, a, b)
+}
+
+#[test]
+fn an_ordinary_day() {
+    let (mut w, ana, bob, mut a, mut b) = office();
+    assert_eq!((w.role(&mut a), w.role(&mut b)), (Ok(Role::Admin), Ok(Role::Analyst)));
+    // Bob is lent a higher role, and the running session has it at once and loses it by itself
+    w.change(&a, &ana, Op::Lend { user: 3, role: Role::Responder, until: T0 + w.up + 600 }).unwrap();
+    assert_eq!(w.role(&mut b), Ok(Role::Responder));
+    w.up += 600;
+    assert_eq!(w.role(&mut b), Ok(Role::Analyst));
+    // Bob adds a second passkey: a new key, and a touch of the old one
+    let bob2 = pk(13);
+    let (v, rp, r) = (who(4), w.rp, w.random());
+    let c = w.desk.ask_new_key(v, T, Author::Person(&b), at(w.up), r).unwrap();
+    let (cd, att) = bob2.create(&c);
+    let c = w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp)).unwrap();
+    assert!(matches!(w.desk.asked(v).unwrap().1.op, Op::AddKey { .. }));
+    w.finish(v, &Proof::Touch(bob.get(&c).touch())).unwrap();
+    let (mut b2, _) = w.sign_in(&bob2).unwrap();
+    // the first key goes: its session ends, the other goes on
+    w.change(&b2, &bob2, Op::RemoveKey { user: 3, id: &bob.id }).unwrap();
+    assert_eq!((w.role(&mut b), w.role(&mut b2)), (Err(Ended::Key), Ok(Role::Analyst)));
+    assert_eq!(why(w.sign_in(&bob)), Why::Unknown);
+    // Bob leaves: all sessions end at once
+    w.change(&a, &ana, Op::RemoveUser { user: 3 }).unwrap();
+    assert_eq!(w.role(&mut b2), Err(Ended::Person));
+    assert_eq!(why(w.sign_in(&bob2)), Why::Unknown);
+    // everything that was written loads again
+    let mut l: Chain = Log::new(T, *ed(1).pk);
+    l.remember(w.log.memory());
+    for r in &w.written {
+        l.apply(r, &site(&w.rp)).unwrap();
+    }
+    assert_eq!(a.check(&l, at(w.up)), Ok(Role::Admin));
+}
+
+#[test]
+fn sign_in_attacks() {
+    let (mut w, ana, bob, ..) = office();
+    let v = who(5);
+    // without a question; twice; the answer to an older question; another visitor's
+    assert_eq!(why(w.answer(v, &ana.get(&[0; 32]))), Why::NotAsked);
+    let c = w.ask(v);
+    assert!(w.answer(v, &ana.get(&c)).is_ok());
+    assert_eq!(why(w.answer(v, &ana.get(&c))), Why::NotAsked);
+    let old = w.ask(v);
+    let new = w.ask(v);
+    assert_ne!(old, new);
+    assert!(matches!(why(w.answer(v, &ana.get(&old))), Why::Answer(heqk_passkey::Refused::Challenge)));
+    // that wrong answer has used the question up: no second try
+    assert_eq!(why(w.answer(v, &ana.get(&new))), Why::NotAsked);
+    let c = w.ask(v);
+    let theirs = w.ask(who(6));
+    assert!(matches!(why(w.answer(who(6), &ana.get(&c))), Why::Answer(_)));
+    assert_eq!(why(w.answer(who(6), &ana.get(&theirs))), Why::NotAsked);
+    // another site; another key under Ana's name; a key nobody knows; no PIN
+    let c = w.ask(v);
+    assert_eq!(w.answer(v, &ana.get_at(&c, "https://hookprobe.example.evil.example")).unwrap_err(), Refusal { why: Why::Answer(heqk_passkey::Refused::Origin), user: Some(1) });
+    let c = w.ask(v);
+    let forged = Answer { id: ana.id.clone(), ..bob.get(&c) };
+    assert_eq!(why(w.answer(v, &forged)), Why::CopiedKey); // Bob's key says it can be synced, Ana's never did
+    let c = w.ask(v);
+    let forged = Answer { id: ana.id.clone(), ..pk(77).get(&c) };
+    assert_eq!(w.answer(v, &forged).unwrap_err(), Refusal { why: Why::Answer(heqk_passkey::Refused::Signature), user: Some(1) });
+    assert_eq!(why(w.sign_in(&pk(77))), Why::Unknown);
+    assert_eq!(why(w.sign_in(&Pk { flags: 1, ..ana.clone() })), Why::Answer(heqk_passkey::Refused::NotVerified));
+    // too late, to the second
+    let c = w.ask(v);
+    w.up += ANSWER_SECS - 1;
+    assert!(w.answer(v, &ana.get(&c)).is_ok());
+    let c = w.ask(v);
+    w.up += ANSWER_SECS;
+    assert_eq!(why(w.answer(v, &ana.get(&c))), Why::TooLate);
+    // a question about another customer
+    let r = w.random();
+    let c = w.desk.ask_sign_in(v, [9; 16], at(w.up), r).unwrap();
+    assert_eq!(why(w.answer(v, &ana.get(&c))), Why::Tenant);
+}
+
+#[test]
+fn a_copied_key() {
+    let (mut w, ana, ..) = office();
+    assert!(w.sign_in(&Pk { counter: 5, ..ana.clone() }).is_ok());
+    assert!(w.sign_in(&Pk { counter: 6, ..ana.clone() }).is_ok());
+    for counter in [6, 5, 0] {
+        assert_eq!(why(w.sign_in(&Pk { counter, ..ana.clone() })), Why::CopiedKey);
+    }
+    // the same counter guards changes and confirmations
+    let (a, _) = w.sign_in(&Pk { counter: 7, ..ana.clone() }).unwrap();
+    let op = Op::RemoveUser { user: 3 };
+    assert_eq!(why(w.change(&a, &Pk { counter: 7, ..ana.clone() }, op)), Why::CopiedKey);
+    w.change(&a, &Pk { counter: 8, ..ana.clone() }, op).unwrap();
+    assert_eq!(why(w.sign_in(&Pk { counter: 8, ..ana.clone() })), Why::CopiedKey);
+}
+
+/// One question cannot be answered with the answer to another kind of question.
+#[test]
+fn kinds_do_not_mix() {
+    let (mut w, ana, _, a, _) = office();
+    let (v, rp) = (who(5), w.rp);
+    let s = site(&rp);
+    let ask = |w: &mut World, kind: usize| {
+        let r = w.random();
+        match kind {
+            0 => w.desk.ask_sign_in(v, T, at(w.up), r),
+            1 => w.desk.ask_confirm(v, &a, [3; 32], at(w.up), r),
+            2 => w.desk.ask_new_key(v, T, Author::Person(&a), at(w.up), r),
+            _ => w.desk.ask_change(&w.log, Author::Person(&a), v, Op::RemoveUser { user: 3 }, at(w.up)),
+        }
+        .unwrap()
+    };
+    for asked in 0..4 {
+        for answered in 0..4 {
+            let c = ask(&mut w, asked);
+            let (t, time) = (ana.get(&c), at(w.up));
+            let r = match answered {
+                0 => w.desk.sign_in(&mut w.log, v, &t.touch(), time, &s).map(|_| ()),
+                1 => w.desk.confirm(&mut w.log, v, &t.touch(), time, &s).map(|x| assert_eq!(x, [3; 32])),
+                2 => {
+                    let (cd, att) = pk(50).create(&c);
+                    w.desk.new_key(&w.log, v, &cd, &att, time, &s).map(|_| ())
+                }
+                _ if asked == 3 => continue, // the honest one is tested elsewhere
+                _ => w.desk.approve(&mut w.log, v, &Proof::Touch(t.touch()), time, &s, &mut [0; MAX_RECORD]).map(|_| ()),
+            };
+            if asked == answered { r.unwrap() } else { assert_eq!(why(r), Why::NotAsked, "{asked} {answered}") }
+        }
+    }
+}
+
+#[test]
+fn confirming() {
+    let (mut w, ana, bob, a, _) = office();
+    let (v, rp) = (who(5), w.rp);
+    let go = |w: &mut World, key: &Pk| {
+        let r = w.random();
+        let c = w.desk.ask_confirm(v, &a, sha(b"block 192.0.2.1"), at(w.up), r).unwrap();
+        w.desk.confirm(&mut w.log, v, &key.get(&c).touch(), at(w.up), &site(&rp))
+    };
+    assert_eq!(go(&mut w, &ana), Ok(sha(b"block 192.0.2.1")));
+    assert_eq!(go(&mut w, &bob), Err(Refusal { why: Why::Unknown, user: Some(3) })); // somebody else's touch
+}
+
+#[test]
+fn changes() {
+    let (mut w, ana, bob, a, b) = office();
+    let (v, rp) = (who(5), w.rp);
+    let gone = Op::RemoveUser { user: 3 };
+    // refused before anybody touches a key
+    assert_eq!(why(w.desk.ask_change(&w.log, Author::Person(&b), v, gone, at(w.up))), Why::Change(Refused::NotAllowed));
+    assert_eq!(why(w.desk.ask_change(&w.log, Author::Person(&elsewhere(a)), v, gone, at(w.up))), Why::Tenant);
+    assert_eq!(why(w.desk.ask_change(&w.log, Author::Person(&a), v, gone, Time { up: w.up, clock: None })), Why::NoClock);
+    assert!(w.desk.asked(v).is_none());
+    // Bob's touch for Ana's change; Ana's touch for another change; an owner's signature by another key
+    let ask = |w: &mut World, op| w.desk.ask_change(&w.log, Author::Person(&a), v, op, at(w.up)).unwrap();
+    let c = ask(&mut w, gone);
+    assert_eq!(why(w.finish(v, &Proof::Touch(bob.get(&c).touch()))), Why::Change(Refused::Proof));
+    let other = ask(&mut w, Op::SetRole { user: 3, role: Role::Viewer });
+    ask(&mut w, gone);
+    assert_eq!(why(w.finish(v, &Proof::Touch(ana.get(&other).touch()))), Why::Change(Refused::Proof));
+    w.desk.ask_change(&w.log, Author::Owner, v, gone, at(w.up)).unwrap();
+    let sig = *ed(9).sk.sign(w.desk.asked(v).unwrap().0, None);
+    assert_eq!(why(w.finish(v, &Proof::Owner(sig))), Why::Change(Refused::Proof));
+    // two people ask at the same time: the first is written, the second has to ask again
+    let c1 = ask(&mut w, Op::SetRole { user: 3, role: Role::Viewer });
+    let v2 = who(6);
+    let c2 = w.desk.ask_change(&w.log, Author::Person(&a), v2, gone, at(w.up)).unwrap();
+    let mut out = [0; MAX_RECORD];
+    let done = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c1).touch()), at(w.up), &site(&rp), &mut out).unwrap();
+    assert_eq!(why(w.desk.approve(&mut w.log, v2, &Proof::Touch(ana.get(&c2).touch()), at(w.up), &site(&rp), &mut [0; MAX_RECORD])), Why::Writing);
+    assert_eq!(w.log.role(3, T0), Some(Role::Analyst)); // not before the store has kept it
+    w.log.apply(&out[..done.len], &site(&rp)).unwrap();
+    assert_eq!(w.log.role(3, T0), Some(Role::Viewer));
+    let c2 = w.desk.ask_change(&w.log, Author::Person(&a), v2, gone, at(w.up)).unwrap();
+    let c1 = ask(&mut w, Op::SetRole { user: 3, role: Role::Analyst });
+    w.finish(v, &Proof::Touch(ana.get(&c1).touch())).unwrap();
+    assert_eq!(why(w.finish(v2, &Proof::Touch(ana.get(&c2).touch()))), Why::Change(Refused::Order));
+    // no room for the record: refused, and nothing is announced
+    let c = ask(&mut w, gone);
+    assert_eq!(why(w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c).touch()), at(w.up), &site(&rp), &mut [0; 100])), Why::Space);
+    assert_eq!(w.log.memory().next, None);
+    w.change(&a, &ana, gone).unwrap();
+}
+
+#[test]
+fn enrolling() {
+    let (mut w, ana, bob, a, _) = office();
+    let until = T0 + w.up + MAX_INVITE_SECS;
+    let n = w.change(&a, &ana, Op::Invite { role: Role::Viewer, key: *ed(30).pk, until }).unwrap();
+    assert_eq!(why(w.enrol(n, 31, &pk(40))), Why::Change(Refused::Proof)); // without the invitation
+    assert_eq!(why(w.enrol(n, 30, &bob)), Why::Change(Refused::Duplicate));
+    assert_eq!(why(w.enrol(3, 30, &pk(40))), Why::Change(Refused::NotAllowed)); // Bob is in already
+    assert_eq!(why(w.enrol(99, 30, &pk(40))), Why::Change(Refused::Unknown));
+    // a passkey made for another question
+    let (v, rp, r) = (who(5), w.rp, w.random());
+    w.desk.ask_new_key(v, T, Author::Invited(n), at(w.up), r).unwrap();
+    let (cd, att) = pk(40).create(&[1; 32]);
+    assert!(matches!(why(w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp))), Why::Answer(_)));
+    // one key registered, another one touched
+    let r = w.random();
+    let c = w.desk.ask_new_key(v, T, Author::Invited(n), at(w.up), r).unwrap();
+    let (cd, att) = pk(40).create(&c);
+    let c = w.desk.new_key(&w.log, v, &cd, &att, at(w.up), &site(&rp)).unwrap();
+    let sig = *ed(30).sk.sign(w.desk.asked(v).unwrap().0, None);
+    assert_eq!(why(w.finish(v, &Proof::Enrol(sig, pk(41).get(&c).touch()))), Why::Change(Refused::Proof));
+    w.enrol(n, 30, &pk(40)).unwrap();
+    assert_eq!(why(w.enrol(n, 30, &pk(41))), Why::Change(Refused::NotAllowed)); // an invitation works once
+}
+
+#[test]
+fn how_long_a_session_lasts() {
+    let (w, .., a, b) = office();
+    let up = w.up;
+    let check = |s: &Session, steps: &[u64]| {
+        let (mut s, mut last) = (*s, Ok(Role::Viewer));
+        for t in steps {
+            last = s.check(&w.log, at(up + t));
+        }
+        last
+    };
+    // (session, unused at most, at most)
+    for (s, unused, most) in [(&a, 900, 12 * HOUR), (&b, HOUR, 24 * HOUR)] {
+        assert!(check(s, &[unused - 1]).is_ok());
+        assert_eq!(check(s, &[unused]), Err(Ended::Idle));
+        let busy: Vec<u64> = (0..most).step_by(600).chain([most - 1]).collect();
+        assert!(check(s, &busy).is_ok());
+        assert_eq!(check(s, &[&busy[..], &[most]].concat()), Err(Ended::Age));
+    }
+    // clocks: one that is not set, one that went back
+    assert_eq!(a.clone().check(&w.log, Time { up, clock: None }), Err(Ended::NoClock));
+    assert_eq!(a.clone().check(&w.log, at(up - 1)), Err(Ended::Age));
+    let mut s = a;
+    s.check(&w.log, at(up + 50)).unwrap();
+    assert_eq!(s.check(&w.log, at(up + 49)), Err(Ended::Idle));
+    // another customer's people, and a chain that is not loaded
+    assert_eq!(elsewhere(a).check(&w.log, at(up)), Err(Ended::Person));
+    let mut l: Chain = Log::new(T, *ed(1).pk);
+    l.remember(w.log.memory());
+    assert_eq!(a.clone().check(&l, at(up)), Err(Ended::Person));
+}
+
+/// Nobody signs in while the clock is not set or the customer's chain is not loaded.
+#[test]
+fn not_ready() {
+    let (mut w, ana, ..) = office();
+    let (v, rp) = (who(5), w.rp);
+    let c = w.ask(v);
+    assert_eq!(why(w.desk.sign_in(&mut w.log, v, &ana.get(&c).touch(), Time { up: w.up, clock: None }, &site(&rp))), Why::NoClock);
+    let mut l: Chain = Log::new(T, *ed(1).pk);
+    l.remember(w.log.memory());
+    let c = w.ask(v);
+    assert_eq!(why(w.desk.sign_in(&mut l, v, &ana.get(&c).touch(), at(w.up), &site(&rp))), Why::Unknown);
+}
+
+#[test]
+fn many_strangers() {
+    let (mut w, ana, _, a, _) = office();
+    let me = who(5);
+    // Ana is in the middle of a change when they come
+    let c = w.desk.ask_change(&w.log, Author::Person(&a), me, Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
+    // one address gets four open questions
+    let same = |n| Visitor { id: [n; 16], address: [99; 16] };
+    for n in 100..104 {
+        w.ask(same(n));
+    }
+    let r = w.random();
+    assert_eq!(why(w.desk.ask_sign_in(same(104), T, at(w.up), r)), Why::TooMany);
+    w.ask(same(103)); // the same browser may ask again
+    // many addresses fill the table: the oldest sign-in goes, Ana's change stays
+    w.up += 1;
+    for n in 110..160 {
+        w.ask(who(n));
+    }
+    assert_eq!(why(w.answer(same(100), &ana.get(&c))), Why::NotAsked);
+    w.finish(me, &Proof::Touch(ana.get(&c).touch())).unwrap();
+    // and they are forgotten after two minutes
+    w.up += ANSWER_SECS;
+    for n in 100..104 {
+        w.ask(same(n));
+    }
+    // a table full of work of people inside is not touched
+    let mut d: Desk<4> = Desk::new();
+    for n in 0..4 {
+        d.ask_confirm(who(n), &a, [0; 32], at(1), [n; 32]).unwrap();
+    }
+    assert_eq!(why(d.ask_sign_in(who(9), T, at(1), [9; 32])), Why::TooMany);
+}

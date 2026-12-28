@@ -15,6 +15,7 @@
 //! * a person's number is the number of the change that invited them, so it is never used twice.
 //!
 //! What the CALLER must do, because this crate cannot:
+//! * [`Log::check`] a new record before it is written;
 //! * keep the [`Memory`] outside the database: [`Log::announce`] a change and store the memory, write the record, then
 //!   [`Log::apply`] it and store the memory again. When loading, [`Log::remember`] comes first. That is what tells the
 //!   real chain from an older copy, from one that ends differently, and from one that somebody made longer with a
@@ -207,6 +208,13 @@ impl Stored {
     }
 }
 
+struct Examined<'a> {
+    change: Change<'a>,
+    digest: [u8; 32],
+    /// The passkey that was touched, and its counter.
+    counted: Option<(&'a [u8], u32)>,
+}
+
 /// One customer after all changes so far, with room for `USERS` people and `KEYS` passkeys.
 #[derive(Clone)]
 pub struct Log<const USERS: usize, const KEYS: usize> {
@@ -247,6 +255,10 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.head.number >= self.memory.head.number
     }
 
+    pub fn tenant(&self) -> &[u8; 16] {
+        &self.tenant
+    }
+
     pub fn head(&self) -> Head {
         self.head
     }
@@ -281,10 +293,13 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.users.iter().flatten().map(|u| (u.number, u.role))
     }
 
-    /// Check the next record and take it over. Refused: nothing has changed.
-    pub fn apply<'a>(&mut self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
-        let (raw, proof) = wire::split(record).ok_or(Refused::Malformed)?;
-        let change = decode(raw).ok_or(Refused::Malformed)?;
+    /// The ids of a person's passkeys, as far as the chain has been read.
+    pub fn keys(&self, user: u64) -> impl Iterator<Item = &[u8]> {
+        self.keys_of(user).map(Stored::id)
+    }
+
+    /// Would this be a permitted next change, once somebody proves it? Ask before asking a person to touch their key.
+    pub fn may(&self, change: &Change) -> Result<(), Refused> {
         if change.tenant != self.tenant {
             return Err(Refused::Tenant);
         }
@@ -294,27 +309,49 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         if change.time < self.time && change.author != OWNER {
             return Err(Refused::Time);
         }
-        let digest: [u8; 32] = Sha256::digest(raw).into();
-        let known = self.memory.head;
-        if change.number == known.number && digest != known.digest {
-            return Err(Refused::OtherChain);
-        }
-        if change.number > known.number && self.memory.next != Some(digest) {
-            return Err(Refused::Unannounced);
-        }
-        self.allowed(&change)?;
-        let counted = self.proven(&change, raw, &digest, &proof, site)?;
+        self.allowed(change)
+    }
+
+    /// Everything [`apply`](Self::apply) checks, except that the change was announced. A record that passes will be
+    /// taken over. **Call it before a new record is written:** the store never deletes, so a record that heqk refuses
+    /// afterwards would end the customer's chain for good.
+    pub fn check<'a>(&self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
+        self.examine(record, site, false).map(|e| e.change)
+    }
+
+    /// Check the next record and take it over. Refused: nothing has changed.
+    pub fn apply<'a>(&mut self, record: &'a [u8], site: &Site) -> Result<Change<'a>, Refused> {
+        let Examined { change, digest, counted } = self.examine(record, site, true)?;
         self.take_over(&change)?;
         if let Some((id, counter)) = counted {
             self.seen(id, counter);
         }
         self.end_the_impossible(change.time);
         self.head = Head { number: change.number, digest };
-        if change.number > known.number {
+        if change.number > self.memory.head.number {
             self.memory = Memory { head: self.head, next: None };
         }
         self.time = change.time;
         Ok(change)
+    }
+
+    fn examine<'a>(&self, record: &'a [u8], site: &Site, announced: bool) -> Result<Examined<'a>, Refused> {
+        let (raw, proof) = wire::split(record).ok_or(Refused::Malformed)?;
+        let change = decode(raw).ok_or(Refused::Malformed)?;
+        let digest: [u8; 32] = Sha256::digest(raw).into();
+        let known = self.memory.head;
+        // Only for a record in its place: another place is `Order`, below.
+        if self.head.number.checked_add(1) == Some(change.number) && change.tenant == self.tenant && change.previous == self.head.digest {
+            if change.number == known.number && digest != known.digest {
+                return Err(Refused::OtherChain);
+            }
+            if announced && change.number > known.number && self.memory.next != Some(digest) {
+                return Err(Refused::Unannounced);
+            }
+        }
+        self.may(&change)?;
+        let counted = self.proven(&change, raw, &digest, &proof, site)?;
+        Ok(Examined { change, digest, counted })
     }
 
     fn user(&self, number: u64) -> Option<&User> {
@@ -349,7 +386,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         match c.op {
             Op::Invite { until, .. } => {
                 gives?;
-                within(until, MAX_INVITE_SECS)
+                within(until, MAX_INVITE_SECS)?;
+                room(self.users.iter().any(Option::is_none))
             }
             Op::Enrol { key } => {
                 let (_, until) = self.user(c.author).and_then(|u| u.invite).ok_or(Refused::NotAllowed)?;
@@ -418,7 +456,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         if self.find(key.id).is_some() {
             return Err(Refused::Duplicate);
         }
-        Ok(())
+        room(self.keys.iter().any(Option::is_none))
     }
 
     fn hardware_keys(&self, user: u64, role: Role) -> Result<(), Refused> {
@@ -536,6 +574,10 @@ impl User {
             _ => self.role,
         }
     }
+}
+
+fn room(yes: bool) -> Result<(), Refused> {
+    if yes { Ok(()) } else { Err(Refused::Full) }
 }
 
 fn signed(key: &[u8; 32], raw: &[u8], sig: &[u8; 64]) -> Result<(), Refused> {
