@@ -175,6 +175,7 @@ pub fn seeds() -> Vec<Seed> {
     span_seeds(&mut out);
     exchange_seeds(&mut out);
     both_seeds(&mut out);
+    link_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1878,6 +1879,7 @@ fn exchange_seeds(out: &mut Vec<Seed>) {
     life("over-the-rate-and-sent-again", setup(room_16, short, true), &[&[plain; 6], &[send, arrives, arrives, arrives, arrives, pass(half_a_second), pass(half_a_second), whole, pass(second), whole]]);
     life("a-lie-is-taken-as-a-lie", normal, &[&[second_restarts(0, 1), lie(1, 0, 0), lie(1, 1, 0), lie(1, 1, 0), lie(0, 0, 0), lie(1, 2, 0), lie(2, 4, 2)]]);
     life("a-lie-with-the-highest-numbers", normal, &[&[lie(1, 0, 0), lie(1, 6, 0), lie(1, 6, 6), lie(1, 7, 0), lie(2, 5, 3), lie(3, 3, 7)]]);
+    life("a-window-past-the-end-of-either-clock", normal, &[&[lie(2, 3, 0), lie(3, 2, 0), lie(3, 3, 0)]]);
     life("a-lie-from-the-future", normal, &[&[second_restarts(0, 2), lie(1, 0, 0), lie(1, 1, 1), lie(1, 2, 1), lie(1, 3, 1), second_restarts(0, 0), lie(2, 2, 0), lie(2, 3, 1)]]);
     let heads: Vec<[u8; 2]> = [0, 4, 8, 16, 24].iter().flat_map(|b| [lie(1, 0, 0), turn_bit(*b, 0), turn_bit(*b, 2)]).collect();
     life("a-bit-turned-in-the-head", normal, &[&heads]);
@@ -1950,5 +1952,54 @@ fn both_seeds(out: &mut Vec<Seed>) {
     // not with each other
     air("the-nodes-span-slips-and-the-peers-stays", setup(0, 2, 0, false), &[turns(1, w(own), w(peer)), turns(1, W { inward: 3, ..w(own) }, w(peer))].concat());
     air("the-peers-span-slips-and-the-nodes-stays", setup(0, 2, 0, false), &[turns(1, W { inward: 3, ..w(own) }, w(peer)), turns(1, W { inward: 3, ..w(own) }, W { inward: 3, ..w(peer) })].concat());
+    air("told-by-steady-clocks", setup(1, 0, 2, false) | 0x80, &turns(4, W { own_off: 1, ..w(own) }, w(peer)));
     air("noise-floors-are-not-spans", setup(0, 0, 0, false), &turns(3, W { floor: 1, ..w(own) }, w(peer)));
+}
+
+fn link_seeds(out: &mut Vec<Seed>) {
+    // two clocks and a link in the form `rf_fuzz::link_under` reads: a set-up, then steps of
+    // three bytes
+    let setup = |drift: u8, own_from: u8, peer_from: u8, worse: bool| drift | own_from << 2 | peer_from << 4 | (worse as u8) << 6;
+    let (microsecond, far_less, while_on_its_way, a_while, second, minute, hour, day) = (3u8, 0u8, 6u8, 8u8, 10u8, 12u8, 14u8, 15u8);
+    // both rates: 0 the least, 1 the most, 2 none, for this node and for the peer
+    let pass = |how_long: u8, own: u8, peer: u8| [0, how_long, own | peer << 3];
+    let ask = |place: u8| [2, place, 0];
+    let comes = |place: u8| [3, place, 0];
+    let answers = |place: u8| [4, place, 0];
+    let back = |place: u8| [5, place, 0];
+    let turned = |byte: u8, bits: u8| [5, 0x80 | byte << 2, bits];
+    let measures = |place: u8, within: u8, off: u8| [6, place, within | off << 2];
+    let (peer_starts, own_starts) = (|from: u8| [7, from, 0], [8u8, 0, 0]);
+    let once = |on_its_way: u8| [ask(0), pass(on_its_way, 2, 2), comes(0), pass(microsecond, 2, 2), answers(0), pass(on_its_way, 2, 2), back(0)].to_vec();
+    let mut link = |name: &str, setup: u8, steps: &[Vec<[u8; 3]>]| add(out, "peer_clock", name.into(), &[&[setup][..], steps.concat().as_flattened()].concat());
+
+    link("one-question-and-a-record", setup(1, 1, 0, false), &[once(while_on_its_way), vec![measures(0, 0, 1)]]);
+    link("a-record-from-before-the-answer", setup(1, 1, 0, false), &[vec![measures(0, 1, 2), pass(minute, 0, 1)], once(while_on_its_way)]);
+    link("no-time-passes-at-all", setup(0, 1, 1, false), &[once(far_less), vec![measures(0, 0, 1)]]);
+    link("an-hour-with-the-clocks-running-apart", setup(2, 1, 1, false), &[once(while_on_its_way), vec![measures(0, 0, 1), pass(hour, 0, 1), measures(1, 0, 1), pass(hour, 1, 0), measures(2, 0, 1)]]);
+    link("a-day-at-the-largest-drift", setup(3, 1, 1, false), &[once(while_on_its_way), vec![pass(day, 1, 0), measures(0, 3, 0)], once(a_while), vec![pass(day, 0, 1), measures(1, 3, 2)]]);
+    link("a-day-the-other-way", setup(3, 2, 0, false), &[once(while_on_its_way), vec![pass(day, 0, 1), measures(0, 2, 0)], once(a_while), vec![pass(day, 1, 0), measures(1, 2, 2)]]);
+    link("the-question-is-held-up", setup(1, 1, 1, false), &[vec![ask(0), pass(second, 2, 2), comes(0), answers(0), back(0), measures(0, 0, 1)]]);
+    link("the-answer-is-held-up", setup(1, 1, 1, false), &[vec![ask(0), comes(0), answers(0), pass(second, 2, 2), back(0), measures(0, 0, 1)]]);
+    link("the-peer-keeps-it-for-a-minute", setup(2, 1, 1, false), &[vec![ask(0), comes(0), pass(minute, 0, 1), answers(0), back(0), measures(0, 0, 1)], vec![ask(1), comes(1), pass(minute, 1, 0), answers(1), back(1), measures(1, 0, 1)]]);
+    link("a-poor-answer-and-then-a-good-one", setup(1, 1, 1, false), &[once(second), once(microsecond), vec![measures(0, 0, 1)]]);
+    link("a-good-answer-and-then-a-poor-one", setup(1, 1, 1, false), &[once(microsecond), once(second), vec![measures(0, 0, 1)]]);
+    link("an-answer-that-comes-twice", setup(1, 1, 1, false), &[once(while_on_its_way), vec![back(0), pass(second, 2, 2), back(0), measures(0, 0, 1)]]);
+    link("an-answer-to-a-question-given-up", setup(1, 1, 1, false), &[vec![ask(0), comes(0), answers(0), ask(1), pass(second, 2, 2), back(0), comes(1), answers(1), back(1), measures(0, 0, 1)]]);
+    link("the-peer-starts-again", setup(1, 1, 2, false), &[once(while_on_its_way), vec![measures(0, 0, 1), peer_starts(1), measures(1, 0, 1)], once(while_on_its_way)]);
+    link("an-answer-from-the-peers-life-before", setup(1, 1, 1, false), &[vec![ask(0), comes(0), answers(0)], vec![peer_starts(1), ask(1), comes(1), answers(1), back(1), ask(2), comes(2), answers(2), measures(1, 0, 1)], vec![back(0), back(2)]]);
+    link("an-old-lifes-answer-in-its-turn", setup(1, 1, 1, false), &[vec![ask(0), comes(0), answers(0), back(0), ask(1), comes(1), answers(1), peer_starts(0), back(1), measures(0, 0, 1)], once(while_on_its_way)]);
+    link("this-node-starts-again", setup(1, 1, 1, false), &[vec![ask(0), comes(0), answers(0)], vec![own_starts, ask(1), back(0), pass(second, 2, 2), comes(1), answers(1), back(1), pass(minute, 2, 2), measures(0, 0, 1)]]);
+    link("a-record-from-before-this-node-began", setup(1, 0, 2, false), &[vec![measures(0, 3, 0)], once(microsecond), vec![pass(a_while, 2, 2), measures(1, 3, 0)]]);
+    link("clocks-late-in-their-count", setup(2, 3, 3, false), &[once(while_on_its_way), vec![measures(0, 1, 0), pass(day, 0, 1), measures(1, 1, 2)]]);
+    link("oscillators-worse-than-stated", setup(2, 1, 1, true), &[once(microsecond), vec![pass(hour, 0, 1), measures(0, 0, 1)], once(microsecond), vec![pass(hour, 1, 0)], once(microsecond)]);
+    link("a-peer-that-had-it-for-longer-than-we-waited", setup(0, 1, 1, true), &[vec![ask(0), comes(0), pass(day, 0, 1), answers(0), back(0), measures(0, 0, 1)]]);
+    let mut every_byte = vec![once(while_on_its_way)];
+    for byte in 0..32 {
+        // the third byte's bit 3 reaches the last eight
+        every_byte.push(vec![ask(0), comes(0), answers(0), turned(byte, if byte >= 24 { 0x0A } else { 0x02 })]);
+    }
+    every_byte.push(vec![measures(0, 0, 1)]);
+    link("a-bit-turned-in-each-byte-one", setup(1, 1, 1, false), &every_byte[..18]);
+    link("a-bit-turned-in-each-byte-two", setup(1, 1, 1, false), &[&every_byte[..1], &every_byte[18..]].concat());
 }

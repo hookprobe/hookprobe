@@ -60,6 +60,27 @@ same frequencies. Once that is long enough, and in enough pairs of windows, it g
 
 A silent peer is not evidence: nothing here says that a node did **not** hear something.
 
+## How the two clocks lie to each other
+
+Two nodes need no source of common time to compare what they measured. They need to know
+how their own clocks lie to each other, and they can measure that over the channel between
+them. [`clocks`](src/clocks.rs) does: this node asks, the peer says when the question came
+and when its answer left, and the four readings bound the difference. Each record carries
+its window's start on its sender's steady clock beside the common time, and
+`PeerClock::window` gives that window on this node's steady clock, for `together`.
+
+- **A delay widens the bound and cannot make it wrong.** Nothing is assumed of how the time
+  on the way divides between the two directions, so whoever delays, loses or repeats a
+  datagram gains only a wider bound.
+- **The bound widens with time** by the most the two oscillators may differ. At 100 parts in
+  a million each that is 720 ms in an hour either way, so a record held through a long
+  break is placed poorly. Only another answer narrows it.
+- **This node's clock is never set from a peer's.** A peer that lies misplaces its own
+  records and nothing else.
+- **A steady clock lasts one life of its node.** A record of a life that was not measured
+  has no place, and neither has one from before this node started. Its common time is what
+  is left.
+
 ## What the caller has to do
 
 - **Open the datagram.** The peer's channel authenticates and decrypts. That a record came
@@ -71,7 +92,12 @@ A silent peer is not evidence: nothing here says that a node did **not** hear so
   same peer, epoch and number.
 - **Set up a new channel when the position was lost**, so that nothing sent before still
   comes in. Otherwise what the node had and forgot could be counted as missing.
-- **Set the limits.** There is no default: nothing has been measured.
+- **Set the limits**, and the drift of both oscillators. There is no default: nothing has
+  been measured.
+- **Ask for the peer's clock** as often as the bound needs, and read the steady clock before
+  a question or an answer leaves and after one has come.
+- **Tell `together` every window on one scale**: common time for both nodes, or this node's
+  steady clock for both.
 
 ## Limits
 
@@ -84,10 +110,13 @@ A silent peer is not evidence: nothing here says that a node did **not** hear so
 - Rule firings are not exchanged. The schema has them recorded by the kernel's rule path,
   and what a peer's firing would be here is not decided.
 - `together` compares occupied spans only, not occupancy or noise floors. It writes no edge:
-  whether a proposal becomes one, and of what kind, is for the graph's owner. It rests on a
-  time service at both nodes, which no node has: a clock further off than it says gives a
-  wrong proposal, and nothing here can tell. A window's length is taken as stated. Its
+  whether a proposal becomes one, and of what kind, is for the graph's owner. It rests on
+  the bounds it is given: a clock further off than it says, or an oscillator that drifts
+  more than stated, gives a wrong proposal, and nothing here can tell. A window's length is taken as stated. Its
   thresholds have no default, because nothing has been measured. An emitter that pauses
   for more than about half the time is never proposed, however often both nodes hear it.
+- **A record still needs a common time**, however poor: one with no source of it is not a
+  record here. A node that was never told the time cannot send one yet.
+- No oscillator's drift has been measured, and no clock of a device is read here.
 - The buffer is in memory. What a node had not sent when its power went is lost, and only
   the change of epoch says so.

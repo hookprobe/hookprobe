@@ -10,7 +10,7 @@ const LIMITS: Limits = Limits { rate_per_s: 1_000, burst: 1_000, max_uncertainty
 const NODE: u32 = 0x0A0B_0C0D;
 
 fn floor(value_cdb: i16) -> Summary {
-    Summary { receiver: 2, start_us: 1_000 * S, uncertainty_us: 5_000, source: TimeSource::Sntp, window_us: 60_000_000, centre_khz: 866_500, width_khz: 7_000, value_cdb, uncertainty_cdb: 150, unit: Unit::CentiDbm, detail: Detail::Floor { covered_pm: 900 } }
+    Summary { receiver: 2, start_us: 1_000 * S, uncertainty_us: 5_000, source: TimeSource::Sntp, steady_us: 77 * S, steady_within_us: 40, window_us: 60_000_000, centre_khz: 866_500, width_khz: 7_000, value_cdb, uncertainty_cdb: 150, unit: Unit::CentiDbm, detail: Detail::Floor { covered_pm: 900 } }
 }
 
 fn occupancy() -> Summary {
@@ -82,6 +82,8 @@ fn a_record_reads_back_as_it_was_written() {
     by_hand[48..52].copy_from_slice(&7_000u32.to_le_bytes());
     by_hand[52..56].copy_from_slice(&[0xFE, 0xFF, 150, 0]);
     by_hand[56..60].copy_from_slice(&[1, 2, 0x84, 0x03]);
+    by_hand[64..72].copy_from_slice(&77_000_000u64.to_le_bytes());
+    by_hand[72] = 40;
     assert_eq!(bytes, by_hand);
 }
 
@@ -93,7 +95,7 @@ fn a_record_that_cannot_be_is_not_read() {
         b[at] = v;
         b
     };
-    assert_eq!(head(&good[..63]), None);
+    assert_eq!(head(&good[..RECORD_LEN - 1]), None);
     assert_eq!(head(&with(0, 1)), None);
     assert_eq!(head(&with(16, 4)), None, "a number below the lowest held");
     assert_eq!(head(&frame(1, u64::MAX, 0, &floor(0))), None);
@@ -105,6 +107,7 @@ fn a_record_that_cannot_be_is_not_read() {
         (Summary { centre_khz: 0, ..floor(0) }, Field::Band),
         (Summary { width_khz: 0, ..floor(0) }, Field::Band),
         (Summary { start_us: u64::MAX, ..floor(0) }, Field::Time),
+        (Summary { steady_us: u64::MAX, ..floor(0) }, Field::Time),
         (Summary { source: TimeSource::None, ..floor(0) }, Field::Time),
         (Summary { detail: Detail::Floor { covered_pm: 0 }, ..floor(0) }, Field::Share),
         (Summary { detail: Detail::Occupancy { peak_cdb: 0, occupancy_pm: 1_001 }, ..floor(0) }, Field::Share),
@@ -121,7 +124,8 @@ fn a_record_that_cannot_be_is_not_read() {
 #[test]
 fn only_an_aggregate_is_exchanged() {
     let seen = |detail| si::Observation { gain: 1, uncertainty_cdb: 150, centre_khz: 866_500, width_khz: 7_000, window_us: 60_000_000, value_cdb: -9_600, unit: Unit::CentiDbm, detail };
-    let of = |detail| Summary::of(2, &seen(detail), 1_000 * S, 5_000, TimeSource::Sntp);
+    let when = When { start_us: 1_000 * S, uncertainty_us: 5_000, source: TimeSource::Sntp, steady_us: 77 * S, steady_within_us: 40 };
+    let of = |detail| Summary::of(2, &seen(detail), when);
     assert_eq!(of(si::Detail::Floor { covered_pm: 900 }), Ok(floor(-9_600)));
     assert_eq!(of(si::Detail::Aggregate { peak_cdb: -4_000, occupancy_pm: 12 }).unwrap().detail, Detail::Occupancy { peak_cdb: -4_000, occupancy_pm: 12 });
     let on_off = si::Detail::Span { above_floor_cdb: 2_000, on_air_pm: Some(100), clipped: true, starts: 9, period_us: Some(1_000) };
@@ -132,7 +136,7 @@ fn only_an_aggregate_is_exchanged() {
     assert_eq!(of(si::Detail::Bursts(list)), Err(NotExchanged::NotAnAggregate));
     assert_eq!(of(si::Detail::Message { protocol: 1, bytes: &[0; 25] }), Err(NotExchanged::Identifying));
     // a node with no common time has nothing another node could place
-    assert_eq!(Summary::of(2, &seen(si::Detail::Floor { covered_pm: 900 }), 0, 0, TimeSource::None), Err(NotExchanged::Field(Field::Time)));
+    assert_eq!(Summary::of(2, &seen(si::Detail::Floor { covered_pm: 900 }), When { source: TimeSource::None, ..when }), Err(NotExchanged::Field(Field::Time)));
 }
 
 #[test]

@@ -21,7 +21,9 @@
 //!   and the spans of one window do not either. Two spans match when what they have in
 //!   common is more than half of the wider, so at most one span of a window can match.
 //!
-//! When a window began, and how far off that may be, is each node's own statement. A clock
+//! Every [`Window`] told to one [`Together`] is on one scale: common time as each node
+//! estimates it, or this node's steady clock, on which [`PeerClock`](crate::clocks::PeerClock)
+//! places a peer's. When a window began, and how far off that may be, is a statement. One
 //! further off than it says gives a wrong proposal, and nothing here can tell. The length of
 //! a window is taken as stated too: a receiver's oscillator makes it wrong by some
 //! millionths, which is not counted.
@@ -86,12 +88,37 @@ pub struct Bounds {
     pub at_most_us: u64,
 }
 
-/// How long two windows overlapped. Each starts where it says to within its uncertainty.
-pub fn windows_overlap(a: &Summary, b: &Summary) -> Bounds {
-    let (len_a, len_b) = (a.window_us as i128, b.window_us as i128);
+/// When a span was measured, on whatever scale the caller compares by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub start_us: u64,
+    /// How far off the start may be, either way.
+    pub within_us: u64,
+    pub length_us: u32,
+}
+
+impl Window {
+    /// In common time, as the node that measured it estimates it.
+    pub const fn common(s: &Summary) -> Window {
+        Window { start_us: s.start_us, within_us: s.uncertainty_us as u64, length_us: s.window_us }
+    }
+
+    /// On the steady clock of the node that measured it: for this node's own.
+    pub const fn steady(s: &Summary) -> Window {
+        Window { start_us: s.steady_us, within_us: s.steady_within_us as u64, length_us: s.window_us }
+    }
+
+    const fn end_us(&self) -> u64 {
+        self.start_us.saturating_add(self.length_us as u64)
+    }
+}
+
+/// How long two windows overlapped. Each starts where it says to within its bound.
+pub fn windows_overlap(a: &Window, b: &Window) -> Bounds {
+    let (len_a, len_b) = (a.length_us as i128, b.length_us as i128);
     // where b begins, seen from the start of a
     let begins = b.start_us as i128 - a.start_us as i128;
-    let off = a.uncertainty_us as i128 + b.uncertainty_us as i128;
+    let off = a.within_us as i128 + b.within_us as i128;
     let at = |begins: i128| (len_a.min(begins + len_b) - begins.max(0)).max(0);
     // The overlap rises, stays at the shorter window's length and falls: the least is at an
     // end of the range. So is the most, unless the range holds all of the level part, which
@@ -103,12 +130,12 @@ pub fn windows_overlap(a: &Summary, b: &Summary) -> Bounds {
 
 /// How long two spans were on air at once, within the overlap of their windows. A share in
 /// per mille may be off by one either way.
-pub fn on_air_together(a: &Summary, b: &Summary) -> Bounds {
-    let windows = windows_overlap(a, b);
+pub fn on_air_together(a: (&Window, &Detail), b: (&Window, &Detail)) -> Bounds {
+    let windows = windows_overlap(a.0, b.0);
     // the longest it may have paused in its window, and the longest it was on air
-    let of = |s: &Summary| {
-        let window = s.window_us as u64;
-        match s.detail {
+    let of = |(window, detail): (&Window, &Detail)| {
+        let window = window.length_us as u64;
+        match *detail {
             Detail::Span { on_air_pm: Some(pm), .. } => {
                 let (least, most) = (pm.saturating_sub(1) as u64, (pm as u64 + 1).min(1_000));
                 ((window * (1_000 - least)).div_ceil(1_000), (window * most).div_ceil(1_000))
@@ -142,8 +169,8 @@ pub struct HeardByBoth {
     /// Pairs of windows in which both were surely on air at once, and for how long in all.
     pub pairs: u32,
     pub together: Bounds,
-    /// From the first of this node's windows to the end of the last, in its own estimate of
-    /// common time.
+    /// From the first of this node's windows to the end of the last, on the scale they were
+    /// told on.
     pub from_us: u64,
     pub to_us: u64,
     /// The records of the pair that completed it, with the levels they state.
@@ -174,6 +201,7 @@ impl HeardByBoth {
 struct Kept<I> {
     id: I,
     summary: Summary,
+    window: Window,
 }
 
 /// The last `K` spans of one side.
@@ -188,17 +216,16 @@ struct Ring<I, const K: usize> {
 impl<I: Copy, const K: usize> Ring<I, K> {
     const EMPTY: Self = Ring { kept: [const { None }; K], at: 0, let_go_us: None };
 
-    fn keep(&mut self, id: I, summary: Summary) {
-        if let Some(old) = self.kept[self.at].replace(Kept { id, summary }) {
-            let s = old.summary;
-            self.let_go_us = self.let_go_us.max(Some((s.start_us + s.window_us as u64).saturating_add(s.uncertainty_us as u64)));
+    fn keep(&mut self, new: Kept<I>) {
+        if let Some(old) = self.kept[self.at].replace(new) {
+            self.let_go_us = self.let_go_us.max(Some(old.window.end_us().saturating_add(old.window.within_us)));
         }
         self.at = (self.at + 1) % K;
     }
 
     /// Whether a window that is no longer kept may have overlapped this one.
-    fn may_have_lost(&self, s: &Summary) -> bool {
-        self.let_go_us.is_some_and(|end| end > s.start_us.saturating_sub(s.uncertainty_us as u64))
+    fn may_have_lost(&self, w: &Window) -> bool {
+        self.let_go_us.is_some_and(|end| end > w.start_us.saturating_sub(w.within_us))
     }
 }
 
@@ -256,50 +283,53 @@ impl<const K: usize, const S: usize> Together<K, S> {
         self.stats
     }
 
-    /// A summary of one of this node's receivers, with the node's own number for it.
+    /// A summary of one of this node's receivers, with the node's own number for it and when
+    /// it was measured ([`Window::common`] or [`Window::steady`]).
     /// Whatever is no span is passed over, and so is one that cannot be.
-    pub fn own(&mut self, number: u64, summary: &Summary, mut sink: impl FnMut(HeardByBoth)) {
+    pub fn own(&mut self, number: u64, summary: &Summary, window: &Window, mut sink: impl FnMut(HeardByBoth)) {
         if !matches!(summary.detail, Detail::Span { .. }) || summary.check().is_err() {
             return;
         }
+        let new = Kept { id: number, summary: *summary, window: *window };
         self.stats.own += 1;
-        self.stats.late += self.declared.may_have_lost(summary) as u64;
+        self.stats.late += self.declared.may_have_lost(window) as u64;
         for at in 0..K {
             if let Some(theirs) = self.declared.kept[at] {
-                self.pair(number, summary, theirs.id, &theirs.summary, &mut sink);
+                self.pair(&new, &theirs, &mut sink);
             }
         }
-        self.own.keep(number, *summary);
+        self.own.keep(new);
     }
 
-    /// What a peer declared.
-    pub fn declared(&mut self, d: &Declared, mut sink: impl FnMut(HeardByBoth)) {
+    /// What a peer declared, and when that was: [`Window::common`], or on this node's steady
+    /// clock as [`PeerClock::window`](crate::clocks::PeerClock::window) places it.
+    pub fn declared(&mut self, d: &Declared, window: &Window, mut sink: impl FnMut(HeardByBoth)) {
         if !matches!(d.summary.detail, Detail::Span { .. }) {
             return;
         }
-        let id = Theirs { peer: d.peer, epoch: d.epoch, number: d.number };
+        let new = Kept { id: Theirs { peer: d.peer, epoch: d.epoch, number: d.number }, summary: d.summary, window: *window };
         self.stats.declared += 1;
-        self.stats.late += self.own.may_have_lost(&d.summary) as u64;
+        self.stats.late += self.own.may_have_lost(window) as u64;
         for at in 0..K {
             if let Some(own) = self.own.kept[at] {
-                self.pair(own.id, &own.summary, id, &d.summary, &mut sink);
+                self.pair(&own, &new, &mut sink);
             }
         }
-        self.declared.keep(id, d.summary);
+        self.declared.keep(new);
     }
 
-    fn pair(&mut self, own_number: u64, own: &Summary, theirs: Theirs, declared: &Summary, sink: &mut impl FnMut(HeardByBoth)) {
-        let extents = (Extent::of(own), Extent::of(declared));
-        let together = on_air_together(own, declared);
+    fn pair(&mut self, own: &Kept<u64>, theirs: &Kept<Theirs>, sink: &mut impl FnMut(HeardByBoth)) {
+        let extents = (Extent::of(&own.summary), Extent::of(&theirs.summary));
+        let together = on_air_together((&own.window, &own.summary.detail), (&theirs.window, &theirs.summary.detail));
         if together.at_least_us == 0 || !extents.0.matches(&extents.1) {
             return;
         }
         self.stats.pairs += 1;
         self.clock += 1;
-        let receivers = (own.receiver, declared.receiver);
-        let (from, to) = (own.start_us, own.start_us + own.window_us as u64);
-        let new = Series { peer: theirs.peer, receivers, extents, pairs: 0, together: Bounds::default(), from_us: from, to_us: to, given: false, touched: 0 };
-        let same = |s: &Series| s.peer == theirs.peer && s.receivers == receivers && s.extents.0.matches(&extents.0) && s.extents.1.matches(&extents.1);
+        let receivers = (own.summary.receiver, theirs.summary.receiver);
+        let (from, to) = (own.window.start_us, own.window.end_us());
+        let new = Series { peer: theirs.id.peer, receivers, extents, pairs: 0, together: Bounds::default(), from_us: from, to_us: to, given: false, touched: 0 };
+        let same = |s: &Series| s.peer == theirs.id.peer && s.receivers == receivers && s.extents.0.matches(&extents.0) && s.extents.1.matches(&extents.1);
         let gap = self.cfg.gap_us;
         // near enough in time, whichever of the two came first
         let near = |s: &Series| from <= s.to_us.saturating_add(gap) && s.from_us <= to.saturating_add(gap);
@@ -334,10 +364,10 @@ impl<const K: usize, const S: usize> Together<K, S> {
             together: s.together,
             from_us: s.from_us,
             to_us: s.to_us,
-            own_number,
-            theirs,
-            own_level: (own.value_cdb, own.unit),
-            peer_level: (declared.value_cdb, declared.unit),
+            own_number: own.id,
+            theirs: theirs.id,
+            own_level: (own.summary.value_cdb, own.summary.unit),
+            peer_level: (theirs.summary.value_cdb, theirs.summary.unit),
         });
     }
 }
@@ -353,17 +383,25 @@ mod tests {
     const CFG: Config = Config { min_together_us: 5 * S, min_pairs: 2, gap_us: 10 * S };
 
     fn span(start_us: u64, uncertainty_us: u32, window_us: u32, on_air_pm: Option<u16>) -> Summary {
-        Summary { receiver: 1, start_us, uncertainty_us, source: TimeSource::Sntp, window_us, centre_khz: 5_800_000, width_khz: 18_000, value_cdb: -6_000, uncertainty_cdb: 200, unit: Unit::CentiDbm, detail: Detail::Span { above_floor_cdb: 2_000, on_air_pm, clipped: false } }
+        Summary { receiver: 1, start_us, uncertainty_us, source: TimeSource::Sntp, steady_us: 0, steady_within_us: 0, window_us, centre_khz: 5_800_000, width_khz: 18_000, value_cdb: -6_000, uncertainty_cdb: 200, unit: Unit::CentiDbm, detail: Detail::Span { above_floor_cdb: 2_000, on_air_pm, clipped: false } }
     }
 
     fn declared(number: u64, summary: Summary) -> Declared {
         Declared { peer: 9, epoch: 1, number, receipt: number, received_us: 0, missing_before: 0, first: false, restarted: false, time_checked: true, summary }
     }
 
+    fn own<const K: usize, const S: usize>(both: &mut Together<K, S>, number: u64, s: &Summary, sink: impl FnMut(HeardByBoth)) {
+        both.own(number, s, &Window::common(s), sink);
+    }
+
+    fn told<const K: usize, const S: usize>(both: &mut Together<K, S>, d: &Declared, sink: impl FnMut(HeardByBoth)) {
+        both.declared(d, &Window::common(&d.summary), sink);
+    }
+
     #[test]
     fn windows_overlap_for_the_least_and_the_most_their_starts_allow() {
         let bounds = |a: (u64, u32, u32), b: (u64, u32, u32)| {
-            let (a, b) = (span(a.0, a.1, a.2, None), span(b.0, b.1, b.2, None));
+            let (a, b) = (Window::common(&span(a.0, a.1, a.2, None)), Window::common(&span(b.0, b.1, b.2, None)));
             let one = windows_overlap(&a, &b);
             assert_eq!(one, windows_overlap(&b, &a));
             (one.at_least_us, one.at_most_us)
@@ -387,7 +425,8 @@ mod tests {
     #[test]
     fn a_pause_may_lie_where_the_two_overlap() {
         let of = |a, b| {
-            let t = on_air_together(&span(0, 0, 1_000_000, a), &span(0, 0, 1_000_000, b));
+            let (a, b) = (span(0, 0, 1_000_000, a), span(0, 0, 1_000_000, b));
+            let t = on_air_together((&Window::common(&a), &a.detail), (&Window::steady(&b), &b.detail));
             (t.at_least_us, t.at_most_us)
         };
         // never pausing, as a share in per mille can say it
@@ -419,8 +458,8 @@ mod tests {
         // windows of 3 s, 1 s apart in their starts, 50 ms off either way at both nodes:
         // surely 1.9 s together each, less 6 ms for what a share cannot say
         for n in 0..8 {
-            both.own(100 + n, &span(1_000 * S + 3 * S * n, 50_000, 3_000_000, Some(1_000)), |h| out.push(h));
-            both.declared(&declared(n, Summary { receiver: 4, value_cdb: -7_100, ..span(1_001 * S + 3 * S * n, 50_000, 3_000_000, Some(1_000)) }), |h| out.push(h));
+            own(&mut both, 100 + n, &span(1_000 * S + 3 * S * n, 50_000, 3_000_000, Some(1_000)), |h| out.push(h));
+            told(&mut both, &declared(n, Summary { receiver: 4, value_cdb: -7_100, ..span(1_001 * S + 3 * S * n, 50_000, 3_000_000, Some(1_000)) }), |h| out.push(h));
         }
         assert_eq!(out.len(), 1);
         let h = out[0];
@@ -433,8 +472,8 @@ mod tests {
         assert_eq!(both.stats(), Stats { own: 8, declared: 8, pairs: 15, proposals: 1, late: 0, crowded_out: 0 });
         // after a longer silence than the gap it is another series
         for n in 20..23 {
-            both.declared(&declared(n, span(1_000 * S + 3 * S * n, 0, 3_000_000, Some(1_000))), |h| out.push(h));
-            both.own(100 + n, &span(1_000 * S + 3 * S * n, 0, 3_000_000, Some(1_000)), |h| out.push(h));
+            told(&mut both, &declared(n, span(1_000 * S + 3 * S * n, 0, 3_000_000, Some(1_000))), |h| out.push(h));
+            own(&mut both, 100 + n, &span(1_000 * S + 3 * S * n, 0, 3_000_000, Some(1_000)), |h| out.push(h));
         }
         assert_eq!((out.len(), out[1].from_us, out[1].pairs), (2, 1_060 * S, 2));
     }
@@ -442,12 +481,12 @@ mod tests {
     #[test]
     fn nothing_is_proposed_from_what_may_not_have_been_at_once() {
         // proposals, and pairs surely at once
-        let run = |own: Summary, theirs: Summary| {
+        let run = |ours: Summary, theirs: Summary| {
             let (mut both, mut n) = (Together::<8, 4>::new(CFG).unwrap(), 0);
             for w in 0..8 {
                 let at = |s: Summary| Summary { start_us: s.start_us + 3 * S * w, ..s };
-                both.own(w, &at(own), |_| n += 1);
-                both.declared(&declared(w, at(theirs)), |_| n += 1);
+                own(&mut both, w, &at(ours), |_| n += 1);
+                told(&mut both, &declared(w, at(theirs)), |_| n += 1);
             }
             (n, both.stats().pairs)
         };
@@ -467,15 +506,15 @@ mod tests {
     fn a_record_that_comes_after_its_match_was_let_go_is_counted_as_late() {
         let mut both = Together::<2, 1>::new(CFG).unwrap();
         for n in 0..4 {
-            both.own(n, &span(1_000 * S + 3 * S * n, 0, 3_000_000, Some(1_000)), |_| ());
+            own(&mut both, n, &span(1_000 * S + 3 * S * n, 0, 3_000_000, Some(1_000)), |_| ());
         }
         // windows 0 and 1 were let go; the second ended at 1 006 s
-        both.declared(&declared(0, span(1_005 * S, 0, 1_000_000, Some(1_000))), |_| ());
+        told(&mut both, &declared(0, span(1_005 * S, 0, 1_000_000, Some(1_000))), |_| ());
         assert_eq!((both.stats().late, both.stats().pairs), (1, 0));
-        both.declared(&declared(1, span(1_006 * S, 0, 1_000_000, Some(1_000))), |_| ());
+        told(&mut both, &declared(1, span(1_006 * S, 0, 1_000_000, Some(1_000))), |_| ());
         assert_eq!((both.stats().late, both.stats().pairs), (1, 1));
         // one place for a series: another receiver's takes it
-        both.own(4, &Summary { receiver: 2, ..span(1_006 * S, 0, 1_000_000, Some(1_000)) }, |_| ());
+        own(&mut both, 4, &Summary { receiver: 2, ..span(1_006 * S, 0, 1_000_000, Some(1_000)) }, |_| ());
         assert_eq!((both.stats().crowded_out, both.stats().pairs), (1, 2));
         assert!(Together::<0, 1>::new(CFG).is_none() && Together::<1, 0>::new(CFG).is_none());
         assert!(Together::<1, 1>::new(Config { min_together_us: 0, ..CFG }).is_none() && Together::<1, 1>::new(Config { min_pairs: 0, ..CFG }).is_none());

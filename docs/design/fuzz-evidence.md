@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-fourth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a twenty-fifth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -442,3 +442,21 @@ seed 5: 273856 runs in 61 s, cov 261 to 336
 ```
 
 It has not run in CI.
+
+A twenty-fifth target, `peer_clock`, followed: how one node measures another's steady clock over their channel and places
+the other's records on its own (`os/rf/node-exchange`, module `clocks`), on two made-up oscillators and a link that delays,
+loses and repeats. It found nothing. Of 67 faults put into the module one at a time, the first run stopped 64, thirteen only
+by pinned values; the check was given a second account of every answer and place, and all 67 were stopped, each by a stated
+property (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its twenty-three seeds (made up here),
+each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+
+```
+seed 1: 1956472 runs in 61 s, cov 133 to 146
+seed 2: 2136629 runs in 61 s, cov 133 to 146
+seed 3: 1780175 runs in 61 s, cov 133 to 146
+seed 4: 1934840 runs in 61 s, cov 133 to 146
+seed 5: 1934178 runs in 61 s, cov 133 to 146
+```
+
+It has not run in CI. The record and the comparison changed with it, so `node_exchange` and `heard_by_both` were run again the
+same way: 2,664,706 and 755,373 runs, no crash.

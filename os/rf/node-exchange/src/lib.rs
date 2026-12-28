@@ -28,18 +28,20 @@
 //! lowest number held (8), start (8), its uncertainty in microseconds (4), centre in kHz
 //! (4), width in kHz (4), value (2, signed), measurement uncertainty (2), unit (1: 1 dBm,
 //! 2 dB below full scale), time source (1: 1 real-time clock, 2 SNTP, 3 PTP, 4 GNSS), two
-//! fields of the kind (2, 2), flags (1), reserved (1). An acknowledgement, [`ACK_LEN`]
+//! fields of the kind (2, 2), flags (1), reserved (1), start on the sender's steady clock (8),
+//! how far off that may be (4). An acknowledgement, [`ACK_LEN`]
 //! bytes: version (1), `0xA1` (1), reserved (2), origin of the records (4), epoch (4),
 //! reserved (4), the next number expected (8).
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod clocks;
 pub mod together;
 
 use sensor_ingest::{Observation, TimeSource, Unit};
 
 pub const VERSION: u8 = 0;
-pub const RECORD_LEN: usize = 64;
+pub const RECORD_LEN: usize = 76;
 pub const ACK_LEN: usize = 24;
 /// Records on their way at once, not yet acknowledged.
 pub const IN_FLIGHT: u64 = 8;
@@ -79,6 +81,11 @@ pub struct Summary {
     pub uncertainty_us: u32,
     /// Where the node's clock was set from. Never [`TimeSource::None`].
     pub source: TimeSource,
+    /// The window's start on the node's own steady clock, which runs from one start of the
+    /// node to the next and is never set, and how far off that may be: what [`clocks`]
+    /// places on another node's.
+    pub steady_us: u64,
+    pub steady_within_us: u32,
     pub window_us: u32,
     pub centre_khz: u32,
     pub width_khz: u32,
@@ -87,6 +94,16 @@ pub struct Summary {
     pub uncertainty_cdb: u16,
     pub unit: Unit,
     pub detail: Detail,
+}
+
+/// When a window began: a [`Summary`]'s first five fields of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct When {
+    pub start_us: u64,
+    pub uncertainty_us: u32,
+    pub source: TimeSource,
+    pub steady_us: u64,
+    pub steady_within_us: u32,
 }
 
 /// The field of a [`Summary`] that cannot be.
@@ -116,10 +133,9 @@ pub enum NotExchanged {
 }
 
 impl Summary {
-    /// The aggregate in an observation of one of this node's own receivers, whose window
-    /// began at `start_us` in common time. When a span came on air and how regularly is
-    /// left behind.
-    pub fn of(receiver: u16, seen: &Observation<'_>, start_us: u64, uncertainty_us: u32, source: TimeSource) -> Result<Summary, NotExchanged> {
+    /// The aggregate in an observation of one of this node's own receivers. When a span came
+    /// on air and how regularly is left behind.
+    pub fn of(receiver: u16, seen: &Observation<'_>, when: When) -> Result<Summary, NotExchanged> {
         use sensor_ingest::Detail as Seen;
         let detail = match seen.detail {
             Seen::Aggregate { peak_cdb, occupancy_pm } => Detail::Occupancy { peak_cdb, occupancy_pm },
@@ -130,9 +146,11 @@ impl Summary {
         };
         let summary = Summary {
             receiver,
-            start_us,
-            uncertainty_us,
-            source,
+            start_us: when.start_us,
+            uncertainty_us: when.uncertainty_us,
+            source: when.source,
+            steady_us: when.steady_us,
+            steady_within_us: when.steady_within_us,
             window_us: seen.window_us,
             centre_khz: seen.centre_khz,
             width_khz: seen.width_khz,
@@ -150,7 +168,8 @@ impl Summary {
         if self.window_us == 0 {
             return Err(Field::Window);
         }
-        if self.source == TimeSource::None || self.start_us.checked_add(self.window_us as u64).is_none() {
+        let ends = |start_us: u64| start_us.checked_add(self.window_us as u64).is_some();
+        if self.source == TimeSource::None || !ends(self.start_us) || !ends(self.steady_us) {
             return Err(Field::Time);
         }
         if self.centre_khz == 0 || self.width_khz == 0 {
@@ -234,6 +253,8 @@ pub fn encode(head: &Head, s: &Summary) -> [u8; RECORD_LEN] {
     put(&mut out, 58, a.to_le_bytes());
     put(&mut out, 60, b.to_le_bytes());
     out[62] = flags;
+    put(&mut out, 64, s.steady_us.to_le_bytes());
+    put(&mut out, 72, s.steady_within_us.to_le_bytes());
     out
 }
 
@@ -278,6 +299,8 @@ pub fn body(bytes: &[u8]) -> Result<Summary, Field> {
             4 => TimeSource::Gnss,
             _ => return Err(Field::Time),
         },
+        steady_us: u64::from_le_bytes(get(bytes, 64)),
+        steady_within_us: u32::from_le_bytes(get(bytes, 72)),
         window_us: u32::from_le_bytes(get(bytes, 12)),
         centre_khz: u32::from_le_bytes(get(bytes, 44)),
         width_khz: u32::from_le_bytes(get(bytes, 48)),

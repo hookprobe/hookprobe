@@ -182,3 +182,10 @@ path = "fuzz_targets/heard_by_both.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "peer_clock"
+path = "fuzz_targets/peer_clock.rs"
+test = false
+doc = false
+bench = false
