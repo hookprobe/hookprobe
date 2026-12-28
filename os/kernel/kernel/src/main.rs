@@ -289,6 +289,8 @@ mod edge; #[cfg(feature = "htprt")] mod htpnode; #[cfg(feature = "htprt")] mod h
 mod notify;
 mod packet;
 mod ratelimit;
+#[allow(dead_code)] // finding F-07: the boot hook is CM5 AP only, the policy self-test runs in QEMU
+mod rstbackoff;
 mod rtwdog;
 #[cfg(feature = "ctdudect")]
 mod ctdudect; // PS-31 bench: the SAE P-256 dudect run on the CM5
@@ -857,6 +859,11 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     // pump never reaches the prod loop).
     #[cfg(not(all(feature = "late-confirm", not(feature = "apmode"))))]
     boot_confirm();
+    // Finding F-07: restart backoff. After the confirm (the boot watchdog is off, so the wait can pet and then disarm
+    // it), before the Ethernet ports, the IOMMU, Wi-Fi and every service start: count the previous boot's crash for
+    // this slot and, from the fourth crash in a row of a committed boot, wait here (60 / 300 / 900 s).
+    #[cfg(all(feature = "hboot", feature = "p15-write", feature = "netsvc", feature = "apmode"))]
+    rstbackoff::at_boot();
     #[cfg(all(feature = "late-confirm", not(feature = "apmode")))]
     kprint!(" [HBoot-AB] confirm DEFERRED to the healthy prod loop (late-confirm) — t=+{} ms\n", boot_ms());
 
@@ -6378,6 +6385,7 @@ fn cm5_p10_probe() {
                                     #[cfg(feature = "conring")]
                                     arch_aarch64::console_defer::drain(32); // one FIFO-full per iteration, never waits
                                     if t.wrapping_sub(last_beat) > 5 * freq {
+                                        rstbackoff::stable_tick(t, freq); // F-07: 15 min of running clear the count of crashes in a row
                                         #[cfg(feature = "conring")]
                                         {
                                             let (bytes, full) = arch_aarch64::console_defer::stats();
@@ -8987,6 +8995,8 @@ pub extern "C" fn kmain() -> ! {
         };
         kprint!(" [P-crashrec] {} — crash record (phase 3): the panic / fatal-fault path writes the reason into a reserved, cache-cleaned page; the next boot takes it once (a second take is empty), a flipped byte or a bare magic never reads as a crash, the message is made JSON-safe\n",
             if cr { "PASS" } else { "FAIL" });
+        kprint!(" [P-restart-backoff] {} — restart backoff after repeated crashes (finding F-07): crashes 1 to 3 in a row restart at once, the boot after the 4th / 5th / 6th and every later one waits 60 / 300 / 900 s (never more); 15 min of running clear the count, so the next crash is number one again; a self-heal reset (kind 3) and a reset with no crash record leave the count, a planned reset clears it; a record with the other slot's letter is not counted, a boot on trial never waits, a damaged record or an unknown slot counts as none (every input combination checked); the counter record beside the crash record reads back and a flipped bit, a slot that is no letter or a bare magic read as none; the wait loop on an injected clock ends on time, pets the watchdog once a second, reports the time left once a minute and ends at once without a clock or on a clock running backwards\n",
+            if rstbackoff::selftest() { "PASS" } else { "FAIL" });
         let w = rtwdog::selftest();
         kprint!(" [P-rtwdog] {} — runtime watchdog (production phase 3a): armed only when HBoot advertises hvc #3 (an older HBoot, no EL2 gate or no handoff never arms), worst loop gap tracked for the heartbeat\n",
             if w { "PASS" } else { "FAIL" });
