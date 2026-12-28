@@ -45,6 +45,9 @@
 //!   once a first acknowledgement has been timed it is the smoothed time plus four times its variation (RFC
 //!   6298), never under [`RTO_MIN_MS`]. A time is taken once a message, from its first part to its first
 //!   acknowledgement, and never from a message that had a part sent again.
+//! - **Turns.** A node with one buffer for all its sessions takes one exchange at a time ([`desk`]). When a waiting
+//!   device's turn comes, the node sends an acknowledgement that names no part: "I hold nothing of this
+//!   request, send it now".
 //! - **Repeats.** A part already held is acknowledged and not written again. A request that is whole is
 //!   acknowledged again and not run again.
 //!
@@ -79,6 +82,9 @@ pub mod device;
 pub mod pairing;
 #[cfg(feature = "suite2")]
 pub mod suite2;
+
+/// The node's sessions around one buffer, and whose turn it is.
+pub mod desk;
 
 /// Bytes of a part, except the last of a stream.
 pub const PART: usize = 1360;
@@ -140,6 +146,8 @@ pub enum Error {
     TooLarge,
     /// The other side acknowledged nothing for [`TRIES`] waits in a row.
     Timeout,
+    /// The node's buffer is in use ([`desk::Desk`]): the part is dropped and the device sends it again.
+    Busy,
 }
 
 /// A frame as read.
@@ -309,7 +317,8 @@ fn wait(path: &Path) -> u16 {
 #[derive(Clone, Copy, Debug)]
 struct Outgoing {
     exchange: u32,
-    total: usize,
+    /// At most [`STREAM_MAX`].
+    total: u32,
     message: u16,
     count: u8,
     acked: u64,
@@ -333,6 +342,8 @@ struct Outgoing {
     first_parts: u8,
     /// A wait ran out for this message.
     resent: bool,
+    /// Times the receiver said that it holds nothing ([`Outgoing::again`]).
+    calls: u8,
 }
 
 impl Outgoing {
@@ -342,7 +353,8 @@ impl Outgoing {
         }
         let message = u16::try_from(message).map_err(|_| Error::TooLarge)?;
         let count = u8::try_from(total.div_ceil(PART)).map_err(|_| Error::TooLarge)?;
-        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, fast: 0, rto: wait(path), deadline: 0, tries: 0, started: i64::MIN, pace_at: 0, paced: 0, held: false, first_ms: 0, first_parts: 0, resent: false })
+        let total = u32::try_from(total).map_err(|_| Error::TooLarge)?;
+        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, fast: 0, rto: wait(path), deadline: 0, tries: 0, started: i64::MIN, pace_at: 0, paced: 0, held: false, first_ms: 0, first_parts: 0, resent: false, calls: 0 })
     }
 
     fn done(&self) -> bool {
@@ -436,7 +448,8 @@ impl Outgoing {
         }
         let index = waiting.trailing_zeros();
         let from = index as usize * PART;
-        let bytes = stream.get(..self.total).and_then(|s| s.get(from..(from + PART).min(self.total))).ok_or(Error::TooLarge)?;
+        let total = self.total as usize;
+        let bytes = stream.get(..total).and_then(|s| s.get(from..(from + PART).min(total))).ok_or(Error::TooLarge)?;
         let o = out.get_mut(..HEAD + bytes.len()).ok_or(Error::TooLarge)?;
         let (head, body) = o.split_at_mut(HEAD);
         let (i, m) = (u8::try_from(index).map_err(|_| Error::TooLarge)?, self.message.to_le_bytes());
@@ -657,7 +670,12 @@ impl Call {
         let mine = self.out.exchange;
         match Frame::parse(frame)? {
             Frame::Ack { answer: false, exchange, held } if exchange == mine => {
-                self.out.ack(held, now, &mut self.path);
+                if held == 0 {
+                    // The node was busy, holds nothing of this request and is ready for it now.
+                    self.out.again();
+                } else {
+                    self.out.ack(held, now, &mut self.path);
+                }
                 Ok(Taken { reply_len: 0, whole: None })
             }
             Frame::Part { answer: true, exchange, index, count, message, bytes } if exchange == mine => {

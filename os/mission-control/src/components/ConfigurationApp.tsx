@@ -19,6 +19,7 @@ import { configView, refreshConfig, restNote, type ConfigView } from '../store/c
 import { anchorView, refreshAnchor, type AnchorView } from '../store/anchor';
 import { uploadView, refreshUploads, rollbackPack } from '../store/packUpload';
 import { approve } from '../store/approve';
+import { deviceCert } from '../store/deviceCert';
 import { createSignal } from 'solid-js';
 
 const STATE: Record<string, string> = { none: 'No bundle (per-file settings)', committed: 'Committed', trial: 'On trial', reverted: 'Switched back', refused: 'Refused at boot' };
@@ -42,6 +43,17 @@ function describe(detail: string): string {
   m = detail.match(/^(\S+) gen (\d+)\s*(.*)$/);
   if (m) return `${m[1]} · generation ${m[2]}${m[3] ? ` · ${m[3]}` : ''}`;
   return detail;
+}
+
+const SOON_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Where the certificate's expiry stands against this browser's clock. */
+function expiry(notAfter: number | null): { head: string; note: string } {
+  if (notAfter === null) return { head: 'Expiry not recorded', note: '' };
+  const left = notAfter - Date.now();
+  if (left < 0) return { head: 'Expired', note: 'This certificate has expired, by the clock of this browser.' };
+  if (left <= SOON_MS) return { head: 'Expires within 30 days', note: 'This certificate expires within 30 days, by the clock of this browser.' };
+  return { head: 'Not expired', note: '' };
 }
 
 const ConfigurationApp: Component = () => {
@@ -134,6 +146,19 @@ const ConfigurationApp: Component = () => {
                 </Show>
                 <RestartButton />
               </div>
+            </div>
+
+            <div class="pcard" aria-label="Mission Control certificate">
+              <p class="l0-label">Mission Control certificate</p>
+              <Show when={!sample() && deviceCert()} fallback={<p class="pcard-note">{sample() ? 'No device is answering, so there is no certificate to show.' : healthChecked() ? 'The device reported no certificate.' : 'Not reported'}</p>}>{(cert) => (
+                <>
+                  <span class="cfg-big">{expiry(cert().notAfter).head}</span>
+                  <Show when={expiry(cert().notAfter).note}><p class="pcard-note cfg-refused">{expiry(cert().notAfter).note}</p></Show>
+                  <span class="prow"><span>Expiry date (UTC)</span><span>{cert().notAfter === null ? 'not recorded' : new Date(cert().notAfter!).toISOString().slice(0, 10)}</span></span>
+                  <p class="pcard-note" style={{ 'overflow-wrap': 'anywhere' }}>Names: {cert().names.join(', ') || 'not recorded'}</p>
+                  <p class="pcard-note" style={{ 'overflow-wrap': 'anywhere' }}>Addresses: {cert().ips.join(', ') || 'not recorded'}</p>
+                </>
+              )}</Show>
             </div>
           </div>
       </main>

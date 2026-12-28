@@ -148,7 +148,7 @@ Two earlier rounds do not count: one ran on a filtered line, in the other the br
 
 **The free list as it stands:** AdAway, tiuxo, StevenBlack's own, hostsVN and AdGuard's original trackers, 8,306 names, sha256 `9d7a78d578c48a1e9576957dab9a1fd9270e2508c32ff6b3c976721eaf055353`. It blocks **14.6% of television, 35.9% of office (2,600 different names) and 0.7% of smart-home lookups.** The office figure is one count agreed with intel-data beforehand; intel-data recounted all three with its own reader, equal. Afterwards the names of section 3 went through the list once more by mistake, only to compare two sums; no figure came of it. The site test ran with the older, larger list; the new one blocks nothing that one did not, and 95 instead of 96 of the 515 names the sites asked for.
 
-**Since 2026-12-28 a sixth source:** ten tracker names of our own (doc 134, section 9), by the operator's decision. The recipe is in `tools/shield-lists/README.md`.
+**Since 2026-12-28 a sixth source:** ten tracker names of our own (doc 134, section 9), by the operator's decision. Eleven more followed the same day (doc 134, section 11). The recipe is in `tools/shield-lists/README.md`.
 
 **The credits travel inside the list.** `build_list.py build --credits FILE` writes the makers' credits and licence texts into `BLOCK.TXT` as comments, so they are signed with it and go wherever it goes. With them the same 8,306 names have sha256 `38561198ea004e594a291b95de42ec138c62b26765cbc74333a7991dcc6d6035`.
 
