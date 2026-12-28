@@ -94,8 +94,8 @@ pub struct Response {
 /// `brand/templates/sign-in.html` and run `python3 tools/brand/build.py` (gate g0 refuses a stale copy).
 pub const LOGIN_HTML: &[u8] = include_bytes!("login.html");
 
-/// Shown instead of the UI on a device that was never claimed.
-pub const UNCLAIMED_HTML: &[u8] = br#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>HookProbe - not claimed</title></head><body style="font:15px system-ui;background:#0b0f14;color:#e6edf3;display:grid;place-items:center;min-height:100vh;margin:0"><p style="max-width:420px;line-height:1.5">This device has no owner key, so it refuses access. Flash it with the HookProbe flasher to set one. There is no default password.</p></body></html>"#;
+/// Shown instead of the UI on a device that was never claimed. Generated from `brand/templates/not-claimed.html`.
+pub const UNCLAIMED_HTML: &[u8] = include_bytes!("unclaimed.html");
 
 fn json(scratch: &mut [u8], f: impl FnOnce(&mut JsonBuf)) -> Response {
     let mut w = JsonBuf::new(scratch);

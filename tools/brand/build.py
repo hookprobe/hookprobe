@@ -16,7 +16,8 @@ Outputs (never edit):       brand/dist/tokens.css         semantic tokens, dark 
                             brand/dist/palette.svg        the ramps as a picture
                             brand/dist/themes.svg         both themes as a picture
                             brand/logo/*.svg              the logo files, framed to the artwork in assets/hookprobe-logo.svg
-                            os/kernel/kernel/src/login.html  the sign-in page the device serves, from brand/templates/sign-in.html
+                            os/kernel/kernel/src/{login,unclaimed}.html  the pages the kernel serves, from brand/templates/
+                            the colours in tools/factory/view.py  the pages that show a factory run
                             brand/assets.json             every approved asset with its use, limits and SHA-256
                             brand/dist/figcraft-*.json    scripts for the design tool: the variables alone, and the whole library
                             the YAML front matter of DESIGN.md
@@ -33,6 +34,7 @@ import math
 import os
 import re
 import sys
+import textwrap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -855,12 +857,36 @@ def small_path(shapes: list) -> str:
 
 
 SHAPE = re.compile(r' d="([^"]+)"')
-SIGN_IN = ("brand/templates/sign-in.html", "os/kernel/kernel/src/login.html")
+DEVICE_PAGES = {"os/kernel/kernel/src/login.html": "brand/templates/sign-in.html",
+                "os/kernel/kernel/src/unclaimed.html": "brand/templates/not-claimed.html"}
 
 
-def gen_sign_in(root: str, css: str, logos: dict) -> str:
-    """The template as one file for the kernel: token values in place of names, the logo in place of its file."""
-    with open(os.path.join(root, SIGN_IN[0]), encoding="utf-8") as fh:
+# The page that shows a factory run carries its colours, because it must stand alone. Its name for each, and our role.
+VIEWER = "tools/factory/view.py"
+VIEWER_COLOURS = collections.OrderedDict((
+    ("bg", "surface.canvas"), ("panel", "surface.raised"), ("line", "border.default"), ("fg", "text.primary"), ("mute", "text.muted"),
+    ("ok", "status.ok-fg"), ("failed", "status.critical"), ("blocked", "status.attention-border"), ("started", "status.info-fg"),
+    ("skipped", "status.inactive-fg"), ("unknown", "status.inactive-fg"), ("nr", "border.control"), ("hi", "status.info-subtle"),
+    ("focus", "border.focus"), ("attention", "status.attention"), ("on-attention", "status.on-attention")))
+VIEWER_BLOCK = re.compile(r"(# BEGIN GENERATED:colours[^\n]*\n)(.*?)(# END GENERATED:colours\n)", re.S)
+
+
+def gen_viewer(root: str, t: tk.Tokens) -> str:
+    """The viewer with its colours written in: light first, dark for a reader whose system is dark."""
+    with open(os.path.join(root, VIEWER), encoding="utf-8") as fh:
+        code = fh.read()
+    light, dark = (textwrap.fill("; ".join(f"--{name}: {t.opaque(theme, role)}" for name, role in VIEWER_COLOURS.items()), 116)
+                   for theme in ("light", "dark"))
+    block = f'COLOURS = """\n:root {{\n{light} }}\n@media (prefers-color-scheme: dark) {{ :root {{\n{dark} }} }}\n"""\n'
+    new, found = VIEWER_BLOCK.subn(lambda m: m.group(1) + block + m.group(3), code)
+    if found != 1:
+        raise SystemExit(f"{VIEWER}: found {found} blocks of generated colours, not one")
+    return new
+
+
+def gen_device_page(root: str, template: str, css: str, logos: dict) -> str:
+    """A template as one file for the kernel: token values in place of names, the logo in place of its file."""
+    with open(os.path.join(root, template), encoding="utf-8") as fh:
         page = re.sub(r"<!--.*?-->|<link [^>]*>| data-theme=\"dark\"", "", fh.read(), flags=re.S)
     values = {}
     for selector in (":root {", '[data-theme="dark"] {'):
@@ -1030,7 +1056,9 @@ def outputs(root: str) -> dict:
     logos = gen_logos(root, t)
     out.update(logos)
     out["brand/assets.json"] = gen_assets(t, logos)
-    out[SIGN_IN[1]] = gen_sign_in(root, out["brand/dist/tokens.css"], logos)
+    for rel, template in DEVICE_PAGES.items():
+        out[rel] = gen_device_page(root, template, out["brand/dist/tokens.css"], logos)
+    out[VIEWER] = gen_viewer(root, t)
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)
     out["brand/dist/figcraft-library.json"] = gen_figcraft_library(t)
     with open(os.path.join(root, "tokens.json"), "rb") as fh:
