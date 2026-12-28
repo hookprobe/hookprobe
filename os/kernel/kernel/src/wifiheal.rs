@@ -647,7 +647,7 @@ pub mod bench {
     pub const OP_FREEZE: u64 = 1;
     pub const OP_FREEZE_ONCE: u64 = 2;
     pub const OP_FWHALT: u64 = 3;
-    pub const OP_CLEAR: u64 = 4;
+    pub const OP_CLEAR: u64 = 4; pub const OP_PANIC: u64 = 5; // panic: one deliberate kernel panic a second later (F-07's restart ladder)
 
     /// 0 off, 1 freeze (until clear), 2 freeze-once (cleared by the first firmware reload)
     static MODE: AtomicU32 = AtomicU32::new(0);
@@ -658,7 +658,7 @@ pub mod bench {
     /// changes requested / changes announced on the console by the loop
     static GEN: AtomicU32 = AtomicU32::new(0);
     static SHOWN: AtomicU32 = AtomicU32::new(0);
-    static QUIET: AtomicBool = AtomicBool::new(false);
+    static QUIET: AtomicBool = AtomicBool::new(false); pub static PANIC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); // 0 off, 1 asked, else the time (ms)
 
     /// The command word for an op (the hsh command and hq-upload.py use the same codes as the envelope `arg`).
     pub fn op_code(w: &[u8]) -> Option<u64> {
@@ -666,7 +666,7 @@ pub mod bench {
             b"freeze" => OP_FREEZE,
             b"freeze-once" => OP_FREEZE_ONCE,
             b"fwhalt" => OP_FWHALT,
-            b"clear" => OP_CLEAR,
+            b"clear" => OP_CLEAR, b"panic" => OP_PANIC,
             _ => return None,
         })
     }
@@ -678,14 +678,14 @@ pub mod bench {
             OP_FWHALT => {
                 HALTS.fetch_add(1, Relaxed);
             }
-            OP_CLEAR => MODE.store(0, Relaxed),
+            OP_CLEAR => MODE.store(0, Relaxed), OP_PANIC => PANIC.store(1, Relaxed),
             _ => return false,
         }
         GEN.fetch_add(1, Relaxed);
         true
     }
 
-    pub fn frozen() -> bool {
+    pub fn panic_due(now: u64) -> bool { match PANIC.load(Relaxed) { 0 => false, 1 => { PANIC.store(now.max(2), Relaxed); false } t => now >= t + 1000 } } /* a second after the first tick that saw it: the reply leaves first */ pub fn frozen() -> bool {
         MODE.load(Relaxed) != 0
     }
     pub fn halts() -> u32 {
@@ -700,7 +700,7 @@ pub mod bench {
 
     /// The classifier input with the injection applied.
     pub fn shape(mut s: Sample) -> Sample {
-        s.fw_halts = s.fw_halts.wrapping_add(HALTS.load(Relaxed));
+        s.fw_halts = s.fw_halts.wrapping_add(HALTS.load(Relaxed)); if panic_due(s.now_ms) { panic!("wifi heal-test panic: deliberate panic asked for by the owner (bench build)") }
         if MODE.load(Relaxed) == 0 {
             LATCH.store(0, Relaxed);
         } else {
@@ -1139,7 +1139,7 @@ fn bench_selftest() -> bool {
     set(OP_CLEAR);
     // f. the op words; anything else refused
     let ops = op_code(b"freeze") == Some(OP_FREEZE) && op_code(b"freeze-once") == Some(OP_FREEZE_ONCE) && op_code(b"fwhalt") == Some(OP_FWHALT)
-        && op_code(b"clear") == Some(OP_CLEAR) && op_code(b"reboot").is_none() && !set(0) && !set(9);
+        && op_code(b"clear") == Some(OP_CLEAR) && op_code(b"reboot").is_none() && !set(0) && !set(9) && op_code(b"panic") == Some(OP_PANIC) && !panic_due(5) && set(OP_PANIC) && !panic_due(5_000) && !panic_due(5_999) && panic_due(6_000) && { PANIC.store(0, core::sync::atomic::Ordering::Relaxed); !panic_due(9_000) };
     let heap = crate::heap::used() == heap0;
     selftest_leave(saved);
     publish(&Heal::from_boot(None, false));
