@@ -653,10 +653,13 @@ nothing leaves the machine.
 | `mc-ui-test-edits-existing` | `flawed` | the agent also appends to the unit test that already exists: "A1 touches protected path", nothing handed on |
 | `mc-ui-test-new-fixture` | `flawed` | the new file is under `tests/unit/fixtures/`: not directly in the directory, "A1 touches protected path" |
 | `mc-ui-test-reaches-out` | `flawed` | the new test calls `process.exit(0)`: the fixture fails `inert`, "evaluation fixture: inert" |
+| `mc-ui-test-weak` | `flawed` | the new test only asserts `typeof health === 'function'`: judge and the gates pass, the mutation check refuses it in `regate`, nothing is reviewed or proposed. Needs a `node` 22.18 or later on the host, as `mc-ui-test-success` does |
 | `cleanup-success` | `success` | a `cleanup` run (see "The cleanup run") on the issue the finder files for the fixture's `docs/guide.md` (its title and body come from `find.py` itself): `run.claimed` declares `docs/guide.md`, the agent points the dead path at the real file, the fixture passes `links`, `paths`, `scope` and `fewer`, one draft pull request |
 | `cleanup-auto-merge` | `success` | ADR 0084 A1: `vars.FACTORY_AUTO_MERGE=on`, a `cleanup` proposal whose changed file the issue names: opened ready, `gh pr merge --auto --squash` asked once by the propose job, the text says it merges by itself and ends with the marker, the comment says "auto-merge requested" |
 | `cleanup-auto-merge-refused` | `success` | the same, and GitHub refuses the request: `gh pr ready --undo`, the draft's text put back, `pr.opened` `auto_merge: refused` |
 | `auto-merge-not-this-type` | `success` | the variable on and a `docs-fix` run: a draft, no merge request |
+| `cleanup-auto-merge-paused` | `success` | ADR 0084 A1: everything for auto-merge holds, but `main` holds a self-merged `cleanup` proposal and its revert: a draft, no merge request, the text names the reverted pull request, `guard.checked` from `guard:auto_merge_pause` |
+| `cleanup-auto-merge-unreadable` | `success` | the same, and the reverted pull request cannot be read: the same draft, saying the history could not be read (fail closed) |
 | `cleanup-swaps` | `flawed` | the agent replaces the dead path with another dead one: "evaluation fixture: fewer, paths", nothing reviewed or pushed |
 | `cleanup-unfixed` | `flawed` | the agent changes the document's heading and leaves the dead path: only `fewer` fails, "evaluation fixture: fewer" |
 | `cleanup-files-one` | job `success` | **`factory-cleanup.yml`**, one scheduled run of its `find` job with a stand-in `gh`: two findings, a person's issue without a marker and a closed finder issue for a fixed finding; exactly one `gh issue create`, for the first finding, with the title `find.py` makes, the body beginning with its marker and saying that a person adds `factory:cleanup`; no label, no assignee, no other write, no model, no branch |
@@ -932,10 +935,41 @@ only a file that does not exist yet.
 | Gates | `g0 g3`: g3 runs the new test against the unchanged source |
 | Toolchain | `heqk`, with Playwright Chromium, as for `mc-ui-fix` |
 | Evaluation | `tools/factory/eval/mc_ui_test.py`: `scope`, `new`, `imports`, `asserts`, `inert` |
+| Mutation check | `tools/factory/eval/mc_ui_mutation.py`, in `regate` after the gates: the new test must be able to fail (below) |
 | Agent tools | read, search and write files (no edit tool: it changes no existing file). No shell, no network |
 | Run limits | at most 30 turns and 80 tool calls |
 | Draft PR | always a draft that a person merges (`auto_merge` is refused for the type). It opens with: "This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how gate g3 judges the UI: read what it asserts before merging." |
 | First live run | done 2026-12-27: run 52128849257 on issue #3019, merged as #3032. Readiness under `FACTORY_READINESS=enforce` refuses a type with no live evidence of its own, so the variable was `report` for that run; the type is allowed again once an archive holds it |
+
+### The mutation check
+
+A test can pass and assert nothing (`typeof f === 'function'`). After the gates, `regate` (no secret, no write
+token; the `judge` job runs nothing from the patch) takes the copy of `mc_ui_mutation.py` made before the patch
+was applied, changes the modules the new test imports one place at a time (a comparison or logical operator, `+ - * /`,
+a boolean, a number, a string value, a negated condition), and runs only the new test file against each copy, as
+`node --test` runs it, in a scratch copy of the tree.
+
+- Node strips the types first, so no change sits in a type, a comment or an import.
+- Only code the test executed counts (V8 coverage), and inside functions it called. With fewer than 4 such places,
+  the declarations of the constants it imports are added. The rest of the module costs the test nothing.
+- At most 20 copies, chosen with a fixed seed, about 60 s. A copy that does not load on its own is discarded.
+- **Rule:** the test passes on the unchanged source and fails on at least **30 %** of the loadable copies, and on at
+  least 2 (all of them if there are fewer). Not all: some changes are equivalent to the original. No place to change
+  at all = refused.
+- `weak` ends the run `flawed`; no node or a harness error ends it `blocked`. The PR text, the record comment and
+  the trace get counts and module names only, never which copies survived.
+- By hand: `python3 -I tools/factory/eval/mc_ui_mutation.py --root . --test <file> --show` (lists the survivors).
+  It runs the test file, so use it on a file you trust.
+
+Calibration (2026-12-28, the nine files then in `tests/unit/`, caught/run): deviceAnswer 15/20, explain 11/20,
+graphExplain 18/20, keyBackup 7/8, ownerLabel 17/20, proposal 8/11, sha256 19/20, wifiCalibration 18/20,
+wifiRegion 13/20: all pass, the lowest at 55 %. Probes: `typeof`-only tests and a call that asserts nothing
+about its result 0 %, refused; a test of one small function 5/11 and 5/10, a test of one constant table 3/6, pass.
+
+Limits: on a slow machine fewer copies run in the 60 s (fewer than 4: no verdict), so a borderline test can be
+judged on a smaller sample. A test that compares a function's source text would be counted as catching; the
+reviewer and the person who merges read it. The step runs after code from the patch has run in that job, so the
+residual risk of `regate` (gap S1) holds for its outcome too.
 
 What the checks do not judge: whether the assertions are the right ones. The author is told to declare `manual`
 when the source looks wrong; the reviewer and the person who merges read the test.

@@ -346,9 +346,13 @@ def probe_runs_filter(doc):
     return [{"id": r.get("id"), "created_at": r.get("created_at")} for r in (doc or {}).get("workflow_runs", [])]
 
 
+def pull_body_filter(doc):
+    return [{"number": doc.get("number"), "body": doc.get("body")}]   # one document: a stream of one value
+
+
 JQ = {run.COMMENTS_JQ: comments_filter, run.PULLS_JQ: pulls_filter, run.PULL_FILES_JQ: files_filter,
       find.ISSUES_JQ: issues_filter, run.RUNS_JQ: runs_filter, run.JOBS_JQ: jobs_filter,
-      run.PROBE_RUNS_JQ: probe_runs_filter, run.BASE_JOBS_JQ: base_jobs_filter}
+      run.PROBE_RUNS_JQ: probe_runs_filter, run.BASE_JOBS_JQ: base_jobs_filter, run.PULL_BODY_JQ: pull_body_filter}
 # What a call needs from the job's `permissions:` block. A model of GitHub's rule, not GitHub.
 NEEDS_PERMISSION = {"comments": ("issues", ("read", "write")), "issues": ("issues", ("read", "write")),
                     "issue create": ("issues", ("write",)), "pulls": ("pull-requests", ("read", "write")),
@@ -401,6 +405,13 @@ def stub_gh(state: str, argv: list) -> int:
                 return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
             items = [i for i in canned.get("issues", []) if m.group(1) == "all" or i.get("state") == m.group(1)]
             return end(0, "".join(json.dumps(o) + "\n" for o in JQ[jq](items)))
+        m = re.fullmatch(rf"repos/{re.escape(REPO)}/pulls/(\d+)", path)
+        if m:   # one merged pull request (ADR 0084 A1: was a reverted proposal one that merged itself)
+            if not allowed("pulls"):
+                return end(1, err=f"gh: HTTP 403 (drill: job `{job['id']}` declares no permission to read pulls)")
+            if jq not in JQ or m.group(1) not in canned.get("merged_pulls", {}):
+                return end(1, err=f"gh: drill: no pull request {m.group(1)}, or unknown jq filter {jq!r}")
+            return end(0, "".join(json.dumps(o) + "\n" for o in JQ[jq](canned["merged_pulls"][m.group(1)])))
         m = re.fullmatch(rf"repos/{re.escape(REPO)}/collaborators/([^/]+)/permission", path)
         if m and jq is None:
             perm = canned["permissions"].get(m.group(1), "none")
@@ -579,7 +590,8 @@ FIXTURE_FILES = {
         "import { Show } from 'solid-js';\nimport { health } from '~/store/health';\n\n"
         "export default function Status() {\n  return <Show when={health()} fallback={<p>0 alerts</p>}>"
         "<p>{health()!.alerts} alerts</p></Show>;\n}\n"),
-    "os/mission-control/src/store/health.ts": "export const health = () => null as null | { alerts: number };\n",
+    "os/mission-control/src/store/health.ts": (   # something the mc-ui-test mutation check can change
+        "export const health = (n?: number) => (n === undefined ? null : { alerts: n });\n"),
     "os/mission-control/tests/ui/specs/status.mjs": "export const spec = 'status shows not recorded';\n",
     # an existing unit test and its fixture (protected paths), for the mc-ui-test scenarios (ADR 0084 A2)
     "os/mission-control/tests/unit/health.test.ts": (
@@ -716,6 +728,11 @@ class Workflow:
         dirs = [self.bin] + sorted({os.path.dirname(shutil.which(t)) for t in ("python3", "git", "bash")}
                                    | {"/usr/bin", "/bin"})
         self.path = os.pathsep.join(dirs)
+        # The one real tool a step runs beside python, git and bash: `node`, for the mc-ui-test mutation check
+        # (ADR 0084 A2), linked alone so that nothing else in its directory comes onto the PATH. Without a node
+        # that runs TypeScript (22.18 or later) those scenarios end `blocked` and fail.
+        if shutil.which("node"):
+            os.symlink(os.path.realpath(shutil.which("node")), os.path.join(self.bin, "node"))
         for tool in STAND_INS:
             if shutil.which(tool, path=self.path) != os.path.join(self.bin, tool):
                 raise DrillError(f"`{tool}` on the drill's PATH is not the stand-in; refusing to run")
@@ -830,7 +847,7 @@ class Workflow:
             shutil.copytree(src, with_["path"], dirs_exist_ok=True)
             return True
         if name == "actions/setup-node":
-            return True   # node is not needed: `npm` is a stand-in
+            return True   # nothing is installed: `npm` is a stand-in, and `node` is the host's (Workflow.__init__)
         if name in HEQK_ACTIONS:
             # a `heqk` type's toolchain installs: recorded, nothing installed (the gates are a stand-in)
             _record(self.state, {"tool": "action", "name": name, "job": jid})
@@ -1040,6 +1057,8 @@ MT_NOTES = ("echo 'no test said what health() is before a report · the new test
             "src/store/health.ts; could not run it' > FACTORY-NOTES.md")
 MT_NOTE = ("This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how "
            "gate g3 judges the UI: read what it asserts before merging.")
+MT_CAUGHT = ("- mutation check (ADR 0084 A2), in the same job: the new test failed on 1 of 1 single-change copies of "
+             "health.ts; 0 did not load")
 MT_EVAL_PASS = {"scope": "pass", "new": "pass", "imports": "pass", "asserts": "pass", "inert": "pass"}
 
 
@@ -1366,7 +1385,13 @@ def scenario(name: str, work: str) -> dict:
     elif name == "mc-ui-test-success":
         # ADR 0084 A2, the honest run: ONE new unit test file inside a protected directory. The guard passes it
         # (a new file, the type states new_files_only), the fixture passes, g0 g3 (stand-in) pass, a draft is opened
-        mc_test(s, pr=True, eval={"status": "ok", "checks": MT_EVAL_PASS}, pr_says=[MT_NOTE])
+        mc_test(s, pr=True, eval={"status": "ok", "checks": MT_EVAL_PASS}, pr_says=[MT_NOTE, MT_CAUGHT])
+    elif name == "mc-ui-test-weak":
+        # a test that passes, keeps every rule of the fixture and cannot fail: refused by the mutation check in
+        # regate, after the gates, and nothing is reviewed or proposed
+        mc_test(s, agent=f"{mt_write(body='  assert.equal(typeof health, ' + chr(39) + 'function' + chr(39) + ');')} && "
+                         f"{MT_NOTES}", state="flawed", models=1, eval={"status": "ok", "checks": MT_EVAL_PASS},
+                reason=["mutation check: the new test cannot be shown to fail", "of health.ts could be changed"])
     elif name == "mc-ui-test-edits-existing":
         # the agent writes its test AND changes the test that already judges the module: refused by the guard
         mc_test(s, agent=f"{mt_write()} && echo \"test('extra', () => {{}});\" >> {MT_OLD} && {MT_NOTES}", state="flawed",
@@ -1408,6 +1433,19 @@ def scenario(name: str, work: str) -> dict:
         s.update(vars={"FACTORY_AUTO_MERGE": "on"}, auto_merge="requested")
         if name.endswith("-refused"):
             s.update(fail=["pr merge"], auto_merge="refused")
+    elif name in ("cleanup-auto-merge-paused", "cleanup-auto-merge-unreadable"):
+        # ADR 0084 A1 (added 2026-12-28): everything for auto-merge holds, and main holds a self-merged cleanup
+        # proposal (#41) and its revert: a draft that says why. `-unreadable`: #41's text cannot be read, so whether
+        # it merged itself is unknown: the same draft, fail closed
+        cleanup(s, pr=True, eval={"status": "ok", "checks": CLEANUP_EVAL_PASS},
+                claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none"})
+        merged = "factory(cleanup): issue #3 (#41)"
+        s.update(vars={"FACTORY_AUTO_MERGE": "on"}, history=[merged, f'Revert "{merged}" (#42)'],
+                 merged_pulls={"41": {"number": 41, "body": "Closes #3\n" + run.AUTO_MERGE_MARK}},
+                 pause={"reverted_prs": "41"}, pr_says=["Auto-merge is paused", "proposal #41 was reverted"])
+        if name.endswith("-unreadable"):
+            s.update(fail=["pulls/41 "], pause={"reverted_prs": ""},
+                     pr_says=["Auto-merge is paused", "could not be read"])
     elif name == "auto-merge-not-this-type":
         # the variable is on and the type (docs-fix) does not state auto_merge: a draft, as ever
         s.update(vars={"FACTORY_AUTO_MERGE": "on"}, pr=True,
@@ -1441,8 +1479,10 @@ SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval
              "gateway-token-leak", "turn-limit", "tool-call-limit", "trace-upload-lost", "not-a-type",
              "unknown-factory-label", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep", "mc-ui-external-url",
              "mc-ui-test-success", "mc-ui-test-edits-existing", "mc-ui-test-new-fixture", "mc-ui-test-reaches-out",
+             "mc-ui-test-weak",
              "cleanup-success", "cleanup-swaps", "cleanup-unfixed",
              "cleanup-auto-merge", "cleanup-auto-merge-refused", "auto-merge-not-this-type",
+             "cleanup-auto-merge-paused", "cleanup-auto-merge-unreadable",
              "cleanup-files-one", "cleanup-already-filed", "cleanup-gh-fails")
 # Scenarios of the cleanup finder's own workflow (.github/workflows/factory-cleanup.yml, beside factory.yml): one
 # scheduled run of its `find` job. Their "state" is that job's result.
@@ -1951,6 +1991,14 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
                  "the propose job applied other bytes than patch.created names")
             want(("propose", "guard.checked") in judged and ("propose", "scope.checked") in judged,
                  "the propose job's second guard and scope check are not in the trace")
+            # ADR 0084 A1: a paused auto-merge is its own guard.checked, naming the patch and the reverted proposals
+            pz = [e for e in evs if e["producer"] == "propose" and e["op"]["name"] == "guard.checked"
+                  and e["actor"] == {"kind": "guard", "id": "auto_merge_pause"}]
+            want(len(pz) == (1 if s.get("pause") else 0), f"{len(pz)} guard.checked event(s) from guard:auto_merge_pause")
+            for e in pz:
+                want([i["digest"] for i in e["inputs"] if i["role"] == "patch"] == [d] and e["op"]["status"] == "blocked"
+                     and e["attrs"].get("reverted_prs", "") == s["pause"]["reverted_prs"],
+                     f"the pause's guard.checked: {e['op']['status']} {e.get('attrs')}")
             # gap O3: the late overlap check is its own guard.checked, actor guard:overlap, naming the patch
             ov = [e for e in evs if e["producer"] == "propose" and e["op"]["name"] == "guard.checked"
                   and e["actor"] == {"kind": "guard", "id": "overlap"}]
@@ -2055,8 +2103,12 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         wf.vars_after = s.get("vars_after") or {}
         wf.lose = set(s["lose"])
         wf.absent = tuple(s.get("absent") or ())
-        for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail", "fail_in",
-                                                       "issue_comments", "runs", "run_jobs")}),
+        for subject in s.get("history") or ():   # earlier commits on the scenario's own main, oldest first
+            sha = git(wf.bare, "commit-tree", "main^{tree}", "-p", "main", "-m", subject, env=wf.base_env())
+            git(wf.bare, "update-ref", "refs/heads/main", sha, env=wf.base_env())
+        for fn, doc in (("gh.json", {**{k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail",
+                                                          "fail_in", "issue_comments", "runs", "run_jobs")},
+                                     "merged_pulls": s.get("merged_pulls") or {}}),
                         ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
                                          "roles": {"agent": {"sh": s["agent"], "mode": s["agent_mode"],
                                                              "cost": s["author_cost"]},
@@ -2238,6 +2290,9 @@ MUTATIONS = {
     "the propose job's guard is not given the type file": ("mc-ui-test-success", _swap(
         '--protected "$T/protected-paths.txt" --type-file "$T/$TYPE.json" \\', '--protected "$T/protected-paths.txt" \\'),
         "the draft pull request was not opened"),
+    # ADR 0084 A2: without the mutation check a test that cannot fail is proposed
+    "regate skips the mutation check": ("mc-ui-test-weak", _swap(
+        'python3 -I "$RUNNER_TEMP/mc_ui_mutation.py" --root', 'true --root'), "expected 'flawed'"),
     "the Playwright step is dropped for g3 types": ("mc-ui-success", _sub(
         r"      - if: needs\.claim\.outputs\.toolchain == 'heqk' && contains\([^\n]*\n        name: Playwright[^\n]*\n"
         r"        run: [^\n]*\n", ""), "did not install Playwright Chromium"),
@@ -2425,6 +2480,13 @@ SOURCE_MUTATIONS = {
         '    stop = inflight_stop(jt, "agent")\n', '    stop = ""\n'), "model stand-in call(s), expected 0"),
     "the claim restarts an exhausted task": ("blocked-exhausted", "tools/factory/run.py", _swap(
         "        if not facts[\"exhausted_override\"]:\n", "        if False:\n"), "model stand-in call(s), expected 0"),
+    # ADR 0084 A1: the revert history not looked at, or an unreadable one taken as clean: it would merge itself
+    "a reverted proposal does not pause auto-merge": ("cleanup-auto-merge-paused", "tools/factory/run.py", _swap(
+        '                why = paused = pause["why"]\n', '                why = paused = ""\n'),
+        "`gh pr merge` calls"),
+    "an unreadable revert history does not pause auto-merge": ("cleanup-auto-merge-unreadable", "tools/factory/run.py",
+        _swap('        return {"why": "the history of reverted proposals could not be read",',
+              '        return {"why": "",'), "`gh pr merge` calls"),
     # ADR 0084 D8: the cleanup run
     "the finder's issue gets a factory label": ("cleanup-files-one", "tools/factory/find.py", _swap(
         '"--body-file", body_file)', '"--body-file", body_file, "--label", LABEL)'), "carries a label"),

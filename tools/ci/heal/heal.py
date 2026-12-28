@@ -203,11 +203,11 @@ def lessons_for(decision):
 
 def render_prompt(decision, log_text, parts=None):
     """The agent's prompt. `parts`, when given, receives what went into it (the trace, ADR 0085 D3): the template,
-    the lessons block, the failure evidence and the log tail."""
+    the lessons block, the failure evidence and the log excerpt."""
     with open(os.path.join(HERE, "prompt.md")) as f:
         t = f.read()
     prot = ", ".join(autofix_guard.load_protected())
-    tail = "\n".join(log_text.splitlines()[-80:])
+    tail = classify.log_excerpt(log_text)   # where the patterns matched, then the last lines
     rep = {"GATE": decision["gate"], "GATE_DESC": GATE_DESC.get(decision["gate"], "?"),
            "CATEGORY": decision["category"], "SIGNATURE": decision["signature"],
            "IDS": ", ".join(decision["ids"]) or "-", "EVIDENCE": "\n".join(decision["evidence"]),

@@ -291,6 +291,10 @@ AUTO_MERGE_VAR = "FACTORY_AUTO_MERGE"      # repository variable: exactly `on` e
 AUTO_MERGE_ROOTS = ("docs/",)              # every `allow` pattern of such a type starts with one of these
 AUTO_MERGE_MAX_LINES, AUTO_MERGE_MAX_FILES = 60, 3
 AUTO_MERGE_MARK = "<!-- factory-auto-merge -->"
+# A1, added 2026-12-28: a self-merged proposal of a type, reverted on the default branch, pauses self-merging of
+# that type for this long, counted from the revert. Only the window ends it: no switch, so nothing to forget on.
+AUTO_MERGE_PAUSE_DAYS = 28
+PULL_BODY_JQ = "{number, body}"
 # `pr_notes`: plain sentences the harness puts at the top of every draft PR body of the type (mc-ui-fix: the
 # shipping-payload rule). Trusted (the type file is reviewed and is a protected path), and still kept to plain text.
 PR_NOTES_MAX = 5
@@ -383,6 +387,84 @@ def auto_merge_reason(t: dict, env, paths, declared) -> str:
     if extra:
         return f"{len(extra)} changed file(s) the issue did not name"
     return ""
+
+
+def factory_reverts(type_name: str, repo: str, log: str, since: int) -> list:
+    """Pure. [(pull request, revert commit, its time)]: factory merges of `type_name` that a commit made at or after
+    `since` (epoch seconds) reverts, newest revert first. `log` is the default branch as
+    `git log --format=%H%x00%ct%x00%s%x00%b%x1e`. A merge is known by the harness's title and the squash suffix
+    "(#N)"; a revert as metrics.after_merge knows it ("This reverts commit <id>", or a "Revert" subject naming
+    "(#N)", which survives a history rewrite), or by the "Reverts owner/repo#N" line of GitHub's revert button."""
+    commits = [r.lstrip("\n").split("\0", 3) for r in log.split("\x1e") if r.strip()]
+    if any(len(c) != 4 or not c[1].isdigit() for c in commits):
+        raise ValueError("the git log is not in the expected shape")
+    title = re.compile(rf"factory\({re.escape(type_name)}\): .*\(#([1-9][0-9]{{0,8}})\)\s*")
+    merges = {int(m.group(1)): c[0] for c in commits for m in [title.fullmatch(c[2])] if m}
+    out = []
+    for sha, when, subject, body in commits:
+        if int(when) < since:
+            continue
+        for n, merge in merges.items():
+            if sha != merge and (f"This reverts commit {merge}" in body
+                                 or (re.match(r"(?i)revert\b", subject) and f"(#{n})" in subject)
+                                 or re.search(rf"(?m)^Reverts {re.escape(repo)}#{n}\b", body)):
+                out.append((n, sha, int(when)))
+    return sorted(out, key=lambda x: -x[2])
+
+
+def auto_merge_pause(type_name: str, repo: str, base: str, cwd: str = None, gh_fn=None, now=None) -> dict:
+    """Read only. ADR 0084 A1 (added 2026-12-28): {"why": "" or the reason this type may not merge by itself now,
+    "prs": the reverted pull requests, "error": what could not be read}. Paused when a commit on `base` (the default
+    branch) of the last AUTO_MERGE_PAUSE_DAYS reverts a factory merge of this type whose pull request text carries
+    AUTO_MERGE_MARK, that is one the factory opened to merge itself. Fail closed: a shallow checkout, a git or gh
+    call that fails or an answer of another shape is a reason too. It can only turn a yes into a no."""
+    try:
+        if not REPO_RX.match(repo or "") or not base:
+            raise ValueError("no repository or base commit was given")
+
+        def git(*args) -> str:
+            return subprocess.run(["git", *args], capture_output=True, check=True, cwd=cwd).stdout.decode("utf-8", "replace")
+        if git("rev-parse", "--is-shallow-repository").strip() != "false":
+            raise ValueError("the checkout is shallow")
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        window = datetime.timedelta(days=AUTO_MERGE_PAUSE_DAYS)
+        log = git("log", "--format=%H%x00%ct%x00%s%x00%b%x1e", "--end-of-options", base, "--")
+        mine = []
+        for n, sha, when in factory_reverts(type_name, repo, log, int((now - window).timestamp())):
+            doc = json.loads((gh_fn or gh)("api", f"repos/{repo}/pulls/{n}", "-q", PULL_BODY_JQ))
+            if not isinstance(doc, dict) or doc.get("number") != n or not isinstance(doc.get("body"), (str, type(None))):
+                raise ValueError(f"pull request {n} is not in the expected shape")
+            if AUTO_MERGE_MARK in (doc["body"] or ""):
+                mine.append((n, sha, when))
+    except Exception as e:  # noqa: BLE001  (fail closed)
+        return {"why": "the history of reverted proposals could not be read", "prs": [], "error": str(e)[:200]}
+    if not mine:
+        return {"why": "", "prs": [], "error": ""}
+    prs = list(dict.fromkeys(n for n, _, _ in mine))
+    ends = datetime.datetime.fromtimestamp(mine[0][2], datetime.timezone.utc) + window
+    return {"why": f"self-merged `{type_name}` proposal {', '.join(f'#{n}' for n in prs[:5])} was reverted on the "
+                   f"default branch (commit {mine[0][1][:9]}) within {AUTO_MERGE_PAUSE_DAYS} days; the pause ends "
+                   f"after {ends:%Y-%m-%d %H:%M} UTC", "prs": prs, "error": ""}
+
+
+def trace_auto_merge_pause(pause: dict, meta_path: str) -> None:
+    """The pause in the propose job's trace: guard.checked, actor guard:auto_merge_pause, naming the patch. Written
+    through the trusted copy of trace.py the job made at its start (this file runs there as a lone copy). Best
+    effort (ADR 0085 D8): a trace that cannot be kept never changes the answer."""
+    tool = os.path.join(os.environ.get("RUNNER_TEMP") or "", "trace-tool", "trace.py")
+    if not os.environ.get("RUNNER_TEMP") or not os.path.isfile(tool):
+        return
+    attrs = {"verdict": "block", "result": "block", "reason": pause["why"][:300],
+             "reverted_prs": ",".join(map(str, pause["prs"][:5]))}
+    cmd = [sys.executable, "-I", tool, "emit", "--job", "propose", "--name", "guard.checked", "--status", "blocked",
+           "--actor", "guard:auto_merge_pause",
+           "--input", "patch=" + os.path.join(os.path.dirname(os.path.abspath(meta_path)), "factory.patch")]
+    for k, v in attrs.items():
+        cmd += ["--attr", f"{k}={v}"]
+    try:
+        subprocess.run(cmd, check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def type_problems(stem: str, doc, root: str = None, protected: list = None) -> list:
@@ -605,6 +687,19 @@ def eval_failed(raw: str, rc: int) -> str:
         return "error"
     names = [n for n in names if isinstance(n, str) and EVAL_CHECK_RX.match(n)][:5]
     return ",".join(names) or "error"
+
+
+# The note of the mc-ui-test mutation check (eval/mc_ui_mutation.py). It left the regate job, which runs agent code,
+# so only these two sentences of it are ever shown: counts and module file names, never a mutant.
+MUTATION_NOTE_RX = re.compile(
+    r"the new test failed on [0-9]{1,3} of [0-9]{1,3} single-change copies of [A-Za-z0-9._?, -]{1,180}; "
+    r"[0-9]{1,4} did not load"
+    r"|no executed code of [A-Za-z0-9._?, -]{1,180} could be changed: nothing shows that the test can fail")
+
+
+def mutation_note(raw) -> str:
+    """Pure. The note if it has one of the two forms, else ""."""
+    return raw if isinstance(raw, str) and MUTATION_NOTE_RX.fullmatch(raw) else ""
 
 
 def load_type_file(path: str) -> dict:
@@ -2573,7 +2668,7 @@ MERGE_AFTER_CI = ("**Merge after `ci-ok` has finished on this pull request, not 
 
 
 def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=None, review_notes=None,
-            declared=None, auto_merge: bool = False) -> str:
+            declared=None, auto_merge: bool = False, mutation: str = None, paused: str = "") -> str:
     """The draft PR text. `auto_merge` (ADR 0084 A1, decided by auto_merge_reason in the propose job): the text
     says the pull request merges by itself once the required check passes, and ends with AUTO_MERGE_MARK.
     The rest: the draft PR text. `meta` came out of the agent job, so it is data: only a string `notes` is used,
@@ -2591,6 +2686,8 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
         # Twice (2026-12-23, 2026-12-24) a proposal was merged minutes after it was opened, before CI had finished
         # on it: the merge was then not bound to a verified head (readiness: approval-binding failed).
         out += [MERGE_AFTER_CI, ""]
+        if paused:   # A1, added 2026-12-28: this one would have merged by itself (auto_merge_pause)
+            out += [f"**Auto-merge is paused (ADR 0084 A1):** {paused}. A person reads and merges this one.", ""]
     # The type's own notes (trusted: the type file, checked by `types check`), before anything a model wrote.
     for line in t.get("pr_notes") or []:
         out += [line, ""]
@@ -2600,6 +2697,8 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
            f"limits {t['limits']['max_lines']} lines / {t['limits']['max_files']} files: PASS (twice, from trusted copies)",
            "- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)",
            f"- gate(s) `{' '.join(t['gates'])}` re-ran green on the change, in a job that holds no secrets",
+           *([f"- mutation check (ADR 0084 A2), in the same job: {mutation_note(mutation)}"]
+             if mutation_note(mutation) else []),
            ("- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. "
             "That is not an approval; see below." if review_notes is not None else
             "- independent review (ADR 0084 D2): not part of this text (it was built outside a factory run).")]
@@ -2670,6 +2769,14 @@ def final_state(f: dict) -> tuple:
                                "on; nothing was run")
         if g("regate_gates") == "failure":
             return "flawed", f"gate(s) {g('gates') or '?'} did not pass with the change"
+        if g("regate_mutation") == "failure":
+            # ADR 0084 A2: the gates passed, then the mutation check did not. `weak` is a judgement of the test;
+            # anything else is a harness that reached none, and fails just as closed.
+            if g("regate_mutation_result") != "weak":
+                return "blocked", "mutation check: it did not reach a verdict (a tool error, not a judgement of the test)"
+            note = mutation_note(g("regate_mutation_note"))
+            return "flawed", ("mutation check: the new test cannot be shown to fail when the code it tests changes"
+                              + (f" ({note})" if note else ""))
         return "blocked", f"the regate job did not complete (result: {g('regate_result') or 'none'})"
     # The independent review (D2) stands between the gates and the proposal. Only `no-objection`, written by
     # the harness in a review job that itself succeeded, lets the run go on.
@@ -2833,6 +2940,67 @@ def trace_record(a, f: dict, state: str, reason: str) -> dict:
                          results, STATE_STATUS.get(state, "unknown"), attrs)
     except Exception as e:  # noqa: BLE001
         return {"head": None, "complete": False, "reasons": [f"the trace could not be finished ({type(e).__name__})"]}
+
+
+# ---------------------------------------------------------------- heal: is it already fixed on the default branch?
+MAIN_FIXED = "main already fixed"   # how the reason begins (heal_trace.heal_state passes it on)
+
+
+def main_fixed(repo: str, gate: str, branch: str, failed_run_id, failed_sha: str, gh_fn=None) -> tuple:
+    """Read only. (reason, check): reason is "" unless a finished ci push run of the default branch, NEWER than the
+    failed run and on another commit, has `gate` green: the failure is then already fixed there (#3044 repaired a
+    test that #3031 had fixed 80 minutes before). `check` is what the trace records. This saves a run and guards
+    nothing, so an answer that cannot be read gives no reason: check `unreadable`."""
+    g = gh_fn or gh
+    try:
+        base = base_gates_red(repo, [gate], branch, g)
+        if base["run"] is None:
+            return "", "none"      # ci has no verdict for this gate (g2 and g4r run nightly only)
+        if base["red"]:
+            return "", "red"
+        if base["run"] <= int(failed_run_id):
+            return "", "green_not_newer"
+        sha = str(json.loads(g("api", f"repos/{repo}/actions/runs/{base['run']}", "-q", "{head_sha}"))["head_sha"])
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("the newer run's head is not a full commit id")
+        if sha == failed_sha:
+            return "", "green_same_commit"   # another workflow of the same push: nothing changed in between
+    except Exception:  # noqa: BLE001
+        return "", "unreadable"
+    return (f"{MAIN_FIXED}: gate {gate} is green on `{branch}` at {sha[:12]}, newer than the failed run (ci run "
+            f"{base['run']}: https://github.com/{repo}/actions/runs/{base['run']})"), "fixed"
+
+
+def heal_propose_stop(jt, env=None, gh_fn=None) -> str:
+    """main_fixed asked again just before a heal proposal is pushed (the agent, the gate and the review take long).
+    "" = go on. The failed run comes from the workflow_run event file, the gate from the step's GATE. A heal canary
+    is never asked: the default branch is green by construction there. The trace never changes the answer."""
+    env = os.environ if env is None else env
+    if env.get("CANARY_BRANCH"):
+        return ""
+    gate, why, check = str(env.get("GATE") or ""), "", "unreadable"
+    try:
+        with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            event = json.load(f)
+        failed = event["workflow_run"]
+        if gate:
+            why, check = main_fixed(env["GITHUB_REPOSITORY"], gate, str(event["repository"]["default_branch"]),
+                                    failed["id"], str(failed["head_sha"]), gh_fn)
+    except Exception:  # noqa: BLE001
+        pass
+    print(f"is gate {gate or '?'} already fixed on the default branch: {check}")
+    if jt is not None:
+        try:
+            jt.emit("scope.checked", {"fixed": "blocked", "unreadable": "unknown"}.get(check, "ok"),
+                    actor={"kind": "guard", "id": "main_fixed"},
+                    attrs={"main_check": check, "gate": gate, "where": "propose job"})
+            if why:
+                jt.emit("run.blocked", "blocked", attrs={"state": "blocked", "reason": why[:300],
+                                                         "stopped_at": "main_fixed", "route": "main_fixed",
+                                                         "job": "propose"})
+        except Exception as e:  # noqa: BLE001  (D8)
+            jt.problem(f"the default-branch check was not recorded ({type(e).__name__})")
+    return why
 
 
 # ---------------------------------------------------------------- command line
@@ -3083,8 +3251,18 @@ def main(argv=None) -> int:
             why = auto_merge_reason(t, os.environ, paths, declared) if a.auto_merge_out else "not asked"
             if not why and any(ln.startswith("  FLAG ") for ln in guard_out.splitlines()):
                 why = "the change edits assertions"
+            # Last, and only for a proposal that would merge by itself: was one of its kind reverted? (auto_merge_pause)
+            paused = ""
+            if not why:
+                pause = auto_merge_pause(t["name"], os.environ.get("GITHUB_REPOSITORY", ""), a.base)
+                why = paused = pause["why"]
+                if paused:
+                    if pause["error"]:
+                        print(f"auto-merge pause: {public(pause['error'], 200)}")
+                    trace_auto_merge_pause(pause, a.meta)
             f.write(pr_body(t, meta, guard_out, a.issue, os.environ.get("R_RUN_URL", ""), paths,
-                            os.environ.get("REVIEW_NOTES"), declared, auto_merge=not why))
+                            os.environ.get("REVIEW_NOTES"), declared, auto_merge=not why, paused=paused,
+                            mutation=os.environ.get("MUTATION_NOTE")))
         if a.auto_merge_out:
             with open(a.auto_merge_out, "w", encoding="utf-8") as f:
                 f.write("yes\n" if not why else f"no: {public(why, 200)}\n")
@@ -3114,7 +3292,11 @@ def main(argv=None) -> int:
         why = inflight_stop(jt, a.job)
         if not why:
             print("kill switch: on (FACTORY_AGENTS unset or on): the job goes on")
-            return 0
+            # heal's propose job ends the same way (output `stopped`, the same exit) when the gate is already green
+            # on the default branch: asked here so that autoheal.yml needs no step of its own
+            why = heal_propose_stop(jt) if (a.kind, a.job) == ("heal", "propose") else ""
+            if not why:
+                return 0
         emit_outputs(stopped=why)
         print(why)
         return KILL_SWITCH_EXIT

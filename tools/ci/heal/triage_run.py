@@ -368,6 +368,22 @@ def concurrency_allows(repo: str, gh_fn=None, env=None) -> tuple:
         return False, f"the runs in progress could not be counted ({type(e).__name__}: {str(e)[:200]})"
 
 
+def main_allows(repo: str, gate: str, default_branch: str, run: dict, gh_fn=None) -> tuple:
+    """(ok, reason, check). tools/factory/run.py main_fixed: not ok when a newer ci push run of the default branch has
+    the failed gate green. NOT fail closed, unlike the checks around it: it saves a run and guards nothing, so an
+    answer that cannot be read lets the repair go on (check `unreadable`, in the trace)."""
+    fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+    try:
+        if fdir not in sys.path:
+            sys.path.insert(0, fdir)
+        import run as factory_run
+        why, check = factory_run.main_fixed(repo, gate, default_branch, run.get("id"), str(run.get("head_sha") or ""),
+                                            gh_fn or gh)
+        return (not why), why, check
+    except Exception:  # noqa: BLE001
+        return True, "", "unreadable"
+
+
 def gateway_allows(env=None) -> tuple:
     """(ok, reason). The optional model gateway (tools/factory/gateway.py). This job holds no secret, so it
     checks the two repository variables only: both unset, or both set and valid (an allow-listed base URL, a
@@ -545,6 +561,10 @@ def main() -> int:
             ok, why = readiness_allows(facts=facts)
             if not ok:
                 model_ok, facts["readiness_refused"] = "false", True
+        if ok and not canary:   # already fixed on the default branch? Then no agent and no attempt (not asked for a
+            ok, why, facts["main_check"] = main_allows(a.repo, top["gate"], default_branch, run)   # canary: main is green)
+            if not ok:
+                model_ok, facts["main_fixed"] = "false", True
         if ok:
             ok, why, open_pr = proposal_allows(a.repo, top["signature"])
             proposal_ok = "true" if ok else "false"

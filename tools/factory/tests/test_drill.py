@@ -36,6 +36,7 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "eval-fails": "flawed", "brand-word-added": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-kill-switch": "blocked", "blocked-readiness": "blocked", "cleanup-auto-merge": "success",
             "cleanup-auto-merge-refused": "success", "auto-merge-not-this-type": "success", "blocked-spend": "blocked",
+            "cleanup-auto-merge-paused": "success", "cleanup-auto-merge-unreadable": "success",
             "blocked-daily-cap": "blocked", "blocked-concurrency": "blocked", "blocked-base-red": "blocked", "blocked-exhausted": "blocked",
             "exhausted-override": "success", "kill-switch-in-flight": "blocked", "kill-switch-before-review": "blocked",
             "kill-switch-before-propose": "blocked", "blocked-probe-spend": "blocked",
@@ -51,7 +52,7 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "unknown-factory-label": "(none)", "mc-ui-success": "success", "mc-ui-spec-edit": "flawed",
             "mc-ui-new-dep": "flawed", "mc-ui-external-url": "flawed",
             "mc-ui-test-success": "success", "mc-ui-test-edits-existing": "flawed", "mc-ui-test-new-fixture": "flawed",
-            "mc-ui-test-reaches-out": "flawed",
+            "mc-ui-test-reaches-out": "flawed", "mc-ui-test-weak": "flawed",
             "cleanup-success": "success", "cleanup-swaps": "flawed", "cleanup-unfixed": "flawed",
             # the cleanup finder's own workflow: the state is its one job's result
             "cleanup-files-one": "success", "cleanup-already-filed": "success", "cleanup-gh-fails": "failure"}
@@ -258,7 +259,8 @@ class StandIns(unittest.TestCase):
 
     def test_the_stand_in_answers_exactly_the_filters_run_py_asks(self):
         self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ, drill.find.ISSUES_JQ,
-                                         run.RUNS_JQ, run.JOBS_JQ, run.PROBE_RUNS_JQ, run.BASE_JOBS_JQ})
+                                         run.RUNS_JQ, run.JOBS_JQ, run.PROBE_RUNS_JQ, run.BASE_JOBS_JQ,
+                                         run.PULL_BODY_JQ})
         self.assertEqual(drill.runs_filter(self.RAW_RUNS), [{"id": 5, "status": "in_progress"}])
         self.assertEqual(drill.probe_runs_filter(self.RAW_RUNS), [{"id": 5, "created_at": None}])
         self.assertEqual(drill.jobs_filter(self.RAW_JOBS), [{"name": "agent", "status": "queued"}])
@@ -274,7 +276,8 @@ class StandIns(unittest.TestCase):
         # `gh api -q` runs a jq program. The drill answers with Python; this checks the two agree.
         for prog, raw in ((run.COMMENTS_JQ, self.RAW_COMMENTS), (run.PULLS_JQ, self.RAW_PULLS),
                           (run.PULL_FILES_JQ, self.RAW_FILES), (drill.find.ISSUES_JQ, self.RAW_ISSUES),
-                          (run.RUNS_JQ, self.RAW_RUNS), (run.JOBS_JQ, self.RAW_JOBS), (run.PROBE_RUNS_JQ, self.RAW_RUNS)):
+                          (run.RUNS_JQ, self.RAW_RUNS), (run.JOBS_JQ, self.RAW_JOBS), (run.PROBE_RUNS_JQ, self.RAW_RUNS),
+                          (run.PULL_BODY_JQ, {"number": 5, "body": None, "title": "t"})):
             p = subprocess.run(["jq", "-c", prog], input=json.dumps(raw), capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(run.json_stream(p.stdout), drill.JQ[prog](raw), prog)

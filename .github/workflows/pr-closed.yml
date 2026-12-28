@@ -1,0 +1,33 @@
+# =============================================================================
+# pr-closed.yml — a merged or closed pull request gives its machines back.
+#
+# Its checks went on for up to an hour after the merge, next to main's own run of the same code: on 2026-12-28, 13 of
+# the 47 runs in the queue belonged to pull requests that were already merged. Each job below joins the group of one
+# workflow's run for this pull request, and joining cancels what runs or waits there (cancel-in-progress). GitHub does
+# that when the job is created, before it needs a machine, so it should work with a full queue too.
+#
+# No permission, no checkout, no secret: a job that only prints a line. main's run of the merge is not touched: its
+# group is the commit.
+# =============================================================================
+name: pr-closed
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  release:
+    name: "stop ${{ matrix.workflow }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        workflow: [ci, build-heqk, codeql]
+    concurrency:
+      group: ${{ matrix.workflow }}-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "the checks of this closed pull request are stopped"
