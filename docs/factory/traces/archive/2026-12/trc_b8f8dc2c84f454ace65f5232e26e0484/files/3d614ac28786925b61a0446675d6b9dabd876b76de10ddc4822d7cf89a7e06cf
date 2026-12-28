@@ -1,0 +1,49 @@
+From 0637f2f5b68d3c12992609b80427b37645aa7176 Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:22:47 +0000
+Subject: [PATCH] factory(mc-ui-test): issue #3019
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ os/mission-control/tests/unit/sha256.test.ts | 29 ++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+ create mode 100644 os/mission-control/tests/unit/sha256.test.ts
+
+diff --git a/os/mission-control/tests/unit/sha256.test.ts b/os/mission-control/tests/unit/sha256.test.ts
+new file mode 100644
+index 000000000..9708bf30a
+--- /dev/null
++++ b/os/mission-control/tests/unit/sha256.test.ts
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
++// Unit tests for src/store/sha256.ts: the pure SHA-256 gives the FIPS 180-4 known answers.
++// Run: npm run test:unit
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { sha256Pure, sha256HexSync } from '../../src/store/sha256.ts';
++
++const ABC = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
++
++test('the empty string', () => {
++  assert.equal(sha256HexSync(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
++});
++
++test('a one-block message', () => {
++  assert.equal(sha256HexSync('abc'), ABC);
++});
++
++test('a message that pads to two blocks', () => {
++  assert.equal(
++    sha256HexSync('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'),
++    '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
++  );
++});
++
++test('sha256Pure returns the 32 digest bytes', () => {
++  const digest = sha256Pure(new Uint8Array([0x61, 0x62, 0x63]));
++  assert.equal(digest.length, 32);
++  assert.equal([...digest].map((b) => b.toString(16).padStart(2, '0')).join(''), ABC);
++});
+-- 
+2.56.1
+

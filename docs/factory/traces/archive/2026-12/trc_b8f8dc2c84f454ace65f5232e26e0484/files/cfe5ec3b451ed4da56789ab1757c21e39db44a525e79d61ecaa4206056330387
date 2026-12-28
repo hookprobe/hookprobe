@@ -1,0 +1,50 @@
+**Factory proposal, type `mc-ui-test` (ADR 0084). DRAFT: a person reviews and merges.**
+
+**Merge after `ci-ok` has finished on this pull request, not before.** Mark it ready and choose "Enable auto-merge" (or `gh pr merge --auto --squash`): GitHub then merges it when the check passes.
+
+This adds a test and changes no UI source, so the CM5 shipping payload does not change. A unit test is how gate g3 judges the UI: read what it asserts before merging.
+
+### Notes from the agent
+
+**Behaviour with no test:** no unit test in `os/mission-control/tests/unit/` imported `src/store/sha256.ts`, so `sha256Pure` and `sha256HexSync` were not checked against known answers.
+
+**What the test asserts:** `sha256HexSync` gives the known digests for the empty string, `abc` and the 56-character two-block message. `sha256Pure` on the bytes of `abc` returns 32 bytes with the same hex digest.
+
+**How the expected values were derived:** I read `os/mission-control/src/store/sha256.ts` (UTF-8 encoding, lower-case hex, padding, 32-byte output). The digests are the published FIPS 180-4 example answers for SHA-256, written from my knowledge of them rather than computed here. I could not run the test: the gates will.
+
+### Run evidence
+
+- scope: allowed `os/mission-control/tests/unit/*.test.ts`, denied `-`; limits 150 lines / 1 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0 g3` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/52128849257
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The patch adds one 29-line test file in scope, and the three expected digests match the standard FIPS 180-4 SHA-256 known answers as I recall them. I could not run the test or read the source, so please confirm that the gates pass, that `sha256HexSync` takes a string and `sha256Pure` a Uint8Array, and that `sha256HexSync` actually exercises the pure implementation rather than a native path. Also check that the SPDX header and `npm run test:unit` comment match the neighbouring tests.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #3019
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-27
+    paths:
+      - os/mission-control/tests/unit/sha256.test.ts
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #3019
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

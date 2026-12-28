@@ -1,0 +1,23 @@
+From 0a48f3127bd089b520abfd0e66e2e244ddbd618f Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:30:45 +0000
+Subject: [PATCH] factory(docs-fix): issue #3026
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ docs/design/mission-control-ui-requirements.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/docs/design/mission-control-ui-requirements.md b/docs/design/mission-control-ui-requirements.md
+index 300de9791..ea094e3b5 100644
+--- a/docs/design/mission-control-ui-requirements.md
++++ b/docs/design/mission-control-ui-requirements.md
+@@ -1,4 +1,4 @@
+-# Hookprobe UI Layouts & Technical Requirements
++# HookProbe UI Layouts & Technical Requirements
+ 
+ > Imported from the team's shared doc "Hookprobe UI Layouts & Technical Requirements" (revision 12, 10 Nov 2026), together with the "Hookprobe Wireframes" design canvas (incl. the "Advanced · signed configuration" page). `docs/architecture/MissionControl.md` stays canonical; this doc adds breakpoints, phone rules, the numbered requirements (TR, FR, DR, NFR) and the configuration journey. Repo-side decisions and verification notes are in the appendix at the end.
+ 
+-- 
+2.56.1
+

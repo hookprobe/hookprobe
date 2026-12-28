@@ -1,0 +1,50 @@
+**Factory proposal, type `cleanup` (ADR 0084 Amendment A1): GitHub auto-merge is on.**
+
+This pull request merges by itself when the required check `ci-ok` passes on this commit. The person's decision was the label on the issue; every changed file is one the issue names. To stop it, close the pull request or turn auto-merge off before CI finishes.
+
+### Notes from the agent
+
+**What was dead.** The header of `docs/architecture/network-segmentation.md` (line 6) said the code it names "now lives under" `legacy/linux-tier/`, which is not in the checkout.
+
+**What it changed to.** Marked removed: "lived under `legacy/linux-tier/` (since removed from the repository; path map: ...)". This is the wording `docs/architecture/network-fabric.md` already uses. "now lives" became "lived" on line 5 so the sentence does not contradict the note. The path map link is kept.
+
+**How it was verified.** A file search for `legacy/linux-tier/**` found nothing. `.gitignore` also records that the directory was removed. The link target `docs/PATHS.md` was searched and holds the old-to-new path map.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**, docs/research/**`; limits 60 lines / 3 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/52179548454
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The patch changes only the dead reference and its sentence, and keeps the historical banner and status link. I could not check the tree or history, so please confirm that `legacy/linux-tier/` was removed rather than moved elsewhere, and that `docs/PATHS.md` still describes this path consistently.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Closes #3090
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-27
+    paths:
+      - docs/architecture/network-segmentation.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #3090
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**
+
+<!-- factory-auto-merge -->

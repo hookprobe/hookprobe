@@ -1,0 +1,28 @@
+From 6839c1fbbc3fa9fd3390efd9f6001d780072cfa9 Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 18:27:26 +0000
+Subject: [PATCH] factory(cleanup): issue #3047
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ docs/architecture/network-fabric.md | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/docs/architecture/network-fabric.md b/docs/architecture/network-fabric.md
+index 4d8889fff..e3f375981 100644
+--- a/docs/architecture/network-fabric.md
++++ b/docs/architecture/network-fabric.md
+@@ -2,8 +2,8 @@
+ 
+ > 🛑 **Historical — Linux tier (ADR 0047).** This document describes the bootc/Debian/OVS/nftables/systemd
+ > Linux tier, which ADR [0047](../adr/0047-heqk-everywhere-on-device-mission-control.md) (2026-10-09) replaced
+-> with heqk on every platform. It is kept as a dated record; the code it names now lives under
+-> `legacy/linux-tier/` (path map: [`docs/PATHS.md`](../PATHS.md)). Current status:
++> with heqk on every platform. It is kept as a dated record; the code it names lived under
++> `legacy/linux-tier/` (since removed from the repository; path map: [`docs/PATHS.md`](../PATHS.md)). Current status:
+ > [`heqk-parity-gaps.md`](../design/heqk-parity-gaps.md).
+ 
+ > One declarative fabric model that scales from a 4-port edge LAN (the N100) to a
+-- 
+2.56.1
+

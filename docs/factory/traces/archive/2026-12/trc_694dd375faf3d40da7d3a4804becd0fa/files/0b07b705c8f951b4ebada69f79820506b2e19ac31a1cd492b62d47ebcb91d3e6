@@ -1,0 +1,37 @@
+From 2f969df599d8f24fc151d3a1da67a1601ba903a5 Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 17:04:50 +0000
+Subject: [PATCH] autofix(test_failure): heal g1 [test_failure-9dd87ba74fd6]
+
+**Root cause:** in `os/conductor/hsp-sync/tests/sync.rs`, two tests both created `Dir::new("j-third")`. The path was built from the process ID and that tag only, and tests run as parallel threads of one process, so both used one folder. `Dir::new` and `Drop` delete it, so one test could wipe or fill the other's device state, and `join` then failed with an error other than "not on the roster" (line 577).
+
+**Fix:** `Dir::new` adds a per-process counter to the path, so every `Dir` is its own folder. Test code only; no assertion and no product code changed.
+
+**How verified:** `cargo test -p hsp-sync` passes (27/27), and `tools/ci/gates.sh g1` passes (798 s). The collision is established by reading the code; the intermittent failure itself was not reproduced here.
+
+**Residual risk:** low. The exact error on the failing run is not in the log, so the link between the shared folder and that run is inferred, though it is the only shared state found for that test.
+
+Generated-by: tools/ci/heal (ADR 0063)
+---
+ os/conductor/hsp-sync/tests/sync.rs | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/os/conductor/hsp-sync/tests/sync.rs b/os/conductor/hsp-sync/tests/sync.rs
+index 1d769b5cf..1e47e2de4 100644
+--- a/os/conductor/hsp-sync/tests/sync.rs
++++ b/os/conductor/hsp-sync/tests/sync.rs
+@@ -129,7 +129,10 @@ impl Drop for Served {
+ struct Dir(PathBuf);
+ impl Dir {
+     fn new(name: &str) -> Dir {
+-        let p = std::env::temp_dir().join(format!("hsp-sync-test-{}-{name}", std::process::id()));
++        // Tests run as threads of one process: the count keeps two that pick the same name apart.
++        static MADE: AtomicUsize = AtomicUsize::new(0);
++        let n = MADE.fetch_add(1, Ordering::Relaxed);
++        let p = std::env::temp_dir().join(format!("hsp-sync-test-{}-{n}-{name}", std::process::id()));
+         let _ = std::fs::remove_dir_all(&p);
+         std::fs::create_dir_all(&p).unwrap();
+         Dir(p)
+-- 
+2.56.1
+

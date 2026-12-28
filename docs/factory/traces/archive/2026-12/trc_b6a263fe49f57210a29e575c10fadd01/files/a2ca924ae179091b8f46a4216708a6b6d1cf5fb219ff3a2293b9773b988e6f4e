@@ -1,0 +1,48 @@
+**Factory proposal, type `docs-fix` (ADR 0084). DRAFT: a person reviews and merges.**
+
+**Merge after `ci-ok` has finished on this pull request, not before.** Mark it ready and choose "Enable auto-merge" (or `gh pr merge --auto --squash`): GitHub then merges it when the check passes.
+
+### Notes from the agent
+
+**What was wrong.** The heading of `docs/design/mission-control-ui-requirements.md` wrote the brand name as `Hookprobe`. `brand/rules.json` (`terms`) gives `HookProbe` and lists `Hookprobe` under `never`.
+
+**What changed.** Line 1 only: the heading now reads `# HookProbe UI Layouts & Technical Requirements`. The quoted source titles on line 3 are unchanged, as the issue asks.
+
+**How it was verified.** Read the document's opening lines and the `terms` entry in `brand/rules.json`. A search of the checkout found no links to this document's heading anchor. `tools/brand/lint.py` was not run, because this task has file editing only.
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**`; limits 200 lines / 10 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/52128948948
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The patch changes only the line 1 heading from `Hookprobe` to `HookProbe`, as the issue asks, and leaves the quoted source titles on line 3 unchanged. I could not check `brand/rules.json`, the brand lint output, or the claim that no document links to the heading's anchor.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #3026
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-27
+    paths:
+      - docs/design/mission-control-ui-requirements.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #3026
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**

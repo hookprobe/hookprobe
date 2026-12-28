@@ -1,0 +1,1 @@
+{"verdict": "no-objection", "reasons": [], "notes": "The patch changes only the line 1 heading from `Hookprobe` to `HookProbe`, as the issue asks, and leaves the quoted source titles on line 3 unchanged. I could not check `brand/rules.json`, the brand lint output, or the claim that no document links to the heading's anchor."}

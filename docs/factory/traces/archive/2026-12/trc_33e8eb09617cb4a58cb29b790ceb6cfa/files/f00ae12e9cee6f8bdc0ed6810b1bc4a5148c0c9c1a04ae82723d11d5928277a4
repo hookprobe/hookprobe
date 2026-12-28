@@ -1,0 +1,50 @@
+**Factory proposal, type `cleanup` (ADR 0084 Amendment A1): GitHub auto-merge is on.**
+
+This pull request merges by itself when the required check `ci-ok` passes on this commit. The person's decision was the label on the issue; every changed file is one the issue names. To stop it, close the pull request or turn auto-merge off before CI finishes.
+
+### Notes from the agent
+
+**What was dead.** `docs/architecture/network-fabric.md` line 6 named `legacy/linux-tier/` as where the described code "now lives". The repository does not hold that directory.
+
+**What changed.** The reference is marked removed: "`legacy/linux-tier/` (since removed from the repository; path map: ...)". On line 5, "now lives under" became "lived under", so the sentence does not contradict the marker. The wording matches `docs/architecture/driver-strategy.md`.
+
+**How it was verified.** A file search for `legacy/linux-tier/**` found nothing. `.gitignore` records that the directory was removed. Searches for `modules/ovs` and `fabric.rs`, which the document names, found no files that would indicate a new location. The finder was not run here (file tools only).
+
+### Run evidence
+
+- scope: allowed `docs/**`, denied `docs/adr/**, docs/factory/**, docs/research/**`; limits 60 lines / 3 files: PASS (twice, from trusted copies)
+- autofix guard (protected paths, weakened checks, suppressions): PASS (twice, from trusted copies)
+- gate(s) `g0` re-ran green on the change, in a job that holds no secrets
+- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below.
+- run: https://github.com/hookprobe/hookprobe/actions/runs/52151824992
+
+### Independent review (model, cannot approve)
+
+Notes from the reviewer: The change only marks `legacy/linux-tier/` as removed and shifts 'lives under' to 'lived under', leaving the historical banner and caveat intact. I could not check the tree, so please confirm that the directory was removed rather than moved elsewhere (e.g. with `git log -- legacy/linux-tier`) and that `docs/PATHS.md` still says something useful about it, since the line still points readers there as a path map.
+
+This was a second model call with no tools. It saw the task type's rules, the issue and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. "No objection" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it.
+
+Refs #3047
+### Lesson to file (reviewer)
+
+Did this run show something a later run should start from? If so, copy the block below to
+`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull
+request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is
+given to no run.
+
+    ---
+    id: NNNN
+    title: (one sentence, the rule itself)
+    status: candidate
+    date: 2026-12-27
+    paths:
+      - docs/architecture/network-fabric.md
+    evidence:
+      - PR #NNNN (this pull request)
+      - issue #3047
+    ---
+    **What happened.** (the reviewer writes this)
+    **Rule.**
+    **How to apply.**
+
+<!-- factory-auto-merge -->

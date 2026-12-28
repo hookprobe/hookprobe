@@ -1,0 +1,7 @@
+**Root cause:** in `os/conductor/hsp-sync/tests/sync.rs`, two tests both created `Dir::new("j-third")`. The path was built from the process ID and that tag only, and tests run as parallel threads of one process, so both used one folder. `Dir::new` and `Drop` delete it, so one test could wipe or fill the other's device state, and `join` then failed with an error other than "not on the roster" (line 577).
+
+**Fix:** `Dir::new` adds a per-process counter to the path, so every `Dir` is its own folder. Test code only; no assertion and no product code changed.
+
+**How verified:** `cargo test -p hsp-sync` passes (27/27), and `tools/ci/gates.sh g1` passes (798 s). The collision is established by reading the code; the intermittent failure itself was not reproduced here.
+
+**Residual risk:** low. The exact error on the failing run is not in the log, so the link between the shared folder and that run is inferred, though it is the only shared state found for that test.
