@@ -2858,6 +2858,67 @@ def trace_record(a, f: dict, state: str, reason: str) -> dict:
         return {"head": None, "complete": False, "reasons": [f"the trace could not be finished ({type(e).__name__})"]}
 
 
+# ---------------------------------------------------------------- heal: is it already fixed on the default branch?
+MAIN_FIXED = "main already fixed"   # how the reason begins (heal_trace.heal_state passes it on)
+
+
+def main_fixed(repo: str, gate: str, branch: str, failed_run_id, failed_sha: str, gh_fn=None) -> tuple:
+    """Read only. (reason, check): reason is "" unless a finished ci push run of the default branch, NEWER than the
+    failed run and on another commit, has `gate` green: the failure is then already fixed there (#3044 repaired a
+    test that #3031 had fixed 80 minutes before). `check` is what the trace records. This saves a run and guards
+    nothing, so an answer that cannot be read gives no reason: check `unreadable`."""
+    g = gh_fn or gh
+    try:
+        base = base_gates_red(repo, [gate], branch, g)
+        if base["run"] is None:
+            return "", "none"      # ci has no verdict for this gate (g2 and g4r run nightly only)
+        if base["red"]:
+            return "", "red"
+        if base["run"] <= int(failed_run_id):
+            return "", "green_not_newer"
+        sha = str(json.loads(g("api", f"repos/{repo}/actions/runs/{base['run']}", "-q", "{head_sha}"))["head_sha"])
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("the newer run's head is not a full commit id")
+        if sha == failed_sha:
+            return "", "green_same_commit"   # another workflow of the same push: nothing changed in between
+    except Exception:  # noqa: BLE001
+        return "", "unreadable"
+    return (f"{MAIN_FIXED}: gate {gate} is green on `{branch}` at {sha[:12]}, newer than the failed run (ci run "
+            f"{base['run']}: https://github.com/{repo}/actions/runs/{base['run']})"), "fixed"
+
+
+def heal_propose_stop(jt, env=None, gh_fn=None) -> str:
+    """main_fixed asked again just before a heal proposal is pushed (the agent, the gate and the review take long).
+    "" = go on. The failed run comes from the workflow_run event file, the gate from the step's GATE. A heal canary
+    is never asked: the default branch is green by construction there. The trace never changes the answer."""
+    env = os.environ if env is None else env
+    if env.get("CANARY_BRANCH"):
+        return ""
+    gate, why, check = str(env.get("GATE") or ""), "", "unreadable"
+    try:
+        with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            event = json.load(f)
+        failed = event["workflow_run"]
+        if gate:
+            why, check = main_fixed(env["GITHUB_REPOSITORY"], gate, str(event["repository"]["default_branch"]),
+                                    failed["id"], str(failed["head_sha"]), gh_fn)
+    except Exception:  # noqa: BLE001
+        pass
+    print(f"is gate {gate or '?'} already fixed on the default branch: {check}")
+    if jt is not None:
+        try:
+            jt.emit("scope.checked", {"fixed": "blocked", "unreadable": "unknown"}.get(check, "ok"),
+                    actor={"kind": "guard", "id": "main_fixed"},
+                    attrs={"main_check": check, "gate": gate, "where": "propose job"})
+            if why:
+                jt.emit("run.blocked", "blocked", attrs={"state": "blocked", "reason": why[:300],
+                                                         "stopped_at": "main_fixed", "route": "main_fixed",
+                                                         "job": "propose"})
+        except Exception as e:  # noqa: BLE001  (D8)
+            jt.problem(f"the default-branch check was not recorded ({type(e).__name__})")
+    return why
+
+
 # ---------------------------------------------------------------- command line
 def _type_arg(a) -> dict:
     return load_type_file(a.type_file) if getattr(a, "type_file", None) else load_type(a.type)
@@ -3138,7 +3199,11 @@ def main(argv=None) -> int:
         why = inflight_stop(jt, a.job)
         if not why:
             print("kill switch: on (FACTORY_AGENTS unset or on): the job goes on")
-            return 0
+            # heal's propose job ends the same way (output `stopped`, the same exit) when the gate is already green
+            # on the default branch: asked here so that autoheal.yml needs no step of its own
+            why = heal_propose_stop(jt) if (a.kind, a.job) == ("heal", "propose") else ""
+            if not why:
+                return 0
         emit_outputs(stopped=why)
         print(why)
         return KILL_SWITCH_EXIT
