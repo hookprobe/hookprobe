@@ -68,6 +68,7 @@ Per cent of lookups blocked, in brackets different names (of 890, 15,873 and 223
 the parts are what is left after StevenBlack's merge removes duplicates, so a name can be counted under another
 part, and the makers' own files can block more or less than these cuts. FadeMind's lists are archived and get no updates.
 
+- **By breadth the free set is weaker than by lookups.** Different registered domains it blocks: office 694 against 1,155 with AdGuard's list, about 60%; TVs 72 against 82. It knows the big names, and misses many small ones.
 - **yoyo.org is worth a question to its maker:** 612 more office names. **KADhosts is not worth its licence trouble here:** 8 more names for 21,749 more entries. 
 
 Of the 8,926 smart-home lookups, 8,792 are one Amazon Echo sending usage data to `device-metrics-us.amazon.com`, which AdGuard's list has only as a pattern Shield cannot read.
@@ -94,7 +95,8 @@ It makes `BLOCK.TXT` and `ALLOW.TXT` out of local files, by category. It downloa
 ## 6. Open
 
 - **Which lists.** intel-data read the terms on 2026-12-28. This is what the texts say, not legal advice.
-  - **Free enough to ship:** AdGuard's list of disguised trackers (MIT; its names below other sites' own domains could not be tested here), and the free parts above: StevenBlack's own, FadeMind, hostsVN, Badd-Boyz, minecraft; adaway.org and tiuxo with credit.
+  - **Free enough to ship:** AdGuard's list of disguised trackers (MIT; its names below other sites' own domains could not be tested here), and the free parts above: StevenBlack's own, FadeMind, hostsVN, Badd-Boyz, minecraft; adaway.org and tiuxo with credit (adaway.org: the authors named in
+    its header, the licence's link, and a note that the file was changed).
     CERT Polska's phishing list allows any use; whether it may be passed on needs a question to them.
   - **StevenBlack's file as a whole: no.** 18,286 of its 86,048 lines are for non-commercial use only, 46,221 more are under CC BY-SA. An earlier version of this text called it MIT; that covers the project, not the lines.
   - **AdGuard's DNS filter and hagezi (GPL-3.0):** may be shipped under conditions. The builder makes one file, so the whole file would be under the GPL and not under our licence. Needs a lawyer. AdGuard's list was used here for measuring only.
