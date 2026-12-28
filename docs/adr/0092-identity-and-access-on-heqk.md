@@ -1,0 +1,161 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# ADR 0092 — Identity and access on heqk, and every component watched
+
+**Status:** ✅ Accepted by the operator 2026-12-28 (proposed the same day), with the three answers at the end. It changes no code. `os/kernel/**` belongs to the kernel session, which reviewed the outline the
+same day; its corrections are in D1, D2 and D4.
+**Direction given by the operator, 2026-12-28:** build identity and access management on heqk, in place of an external identity server;
+check it against the best in class (Keycloak, privileged access, RBAC); keep every component under the watch of our own security features.
+**Relates to:** [0008](0008-rbac-admin-operator.md) (roles), [0023](0023-enforcement-separation.md) (observe by default),
+[0055](0055-owner-policy-journal.md) (owner journal), [0058](0058-owner-signed-runtime-config.md) and
+[0059](0059-secure-configuration-management.md) (the owner signs), [0089](0089-evidence-graph-and-service-contracts.md) (one graph).
+
+## Context: what heqk has today
+
+| | State |
+|---|---|
+| Sign-in | One owner, one random key, stored only as a salted hash |
+| Sessions | 128-bit id, `HttpOnly`, `SameSite=Strict`; form tokens against cross-site requests |
+| Guessing | Limited per address and for all addresses together |
+| Several users, roles, passkeys | No plan and no code (confirmed by the kernel session) |
+| A refused sign-in | Counted for the limit only. **No event, no detection** |
+
+The part that decides who gets in is the part we watch least.
+
+## Decision
+
+### D1. Three parts, so no single fault opens the door
+
+| Part | Does | When it fails |
+|---|---|---|
+| `el0-iam`, a new isolated server | Checks passkeys and recovery codes. Holds no session | No new sign-in |
+| Kernel | Keeps sessions and roles, and gives the final yes or no on every request | Nothing is served |
+| Owner key | Always signs in on the device itself, and alone signs network, Wi-Fi and policy files | The device must be claimed again |
+
+It is not part of the HTTPS server: the code that reads bytes from strangers must not share memory with the code that checks identities.
+**A signed-in user, admin included, can never replace the owner's signature.**
+
+### D2. Two ways in
+
+| Where | Sign-in |
+|---|---|
+| A standalone device, reached by address or local name | The owner key, as today. No account and no internet |
+| A service with its own domain name | Passkeys. **No password is stored anywhere** |
+
+Browsers do not accept a passkey for a bare address, so passkeys cannot replace the owner key at home. A synced passkey is enough for
+normal work; it is not enough for the highest NIST level, which needs a key that cannot leave its hardware. Admin roles therefore need a
+hardware-bound key.
+
+### D3. Roles from ADR 0008, read inside a tenant
+
+viewer, analyst, responder, tenant-admin, admin. The default is no. Two additions:
+
+- **Separated duties:** whoever asks for a higher role cannot approve it.
+- **No role reaches another tenant,** except by an assignment written for that tenant.
+
+### D4. Where things are kept
+
+Users, passkeys and roles become new record types in the owner journal of ADR 0055. There is no second store. Sign-in events go to the
+evidence graph, never to the journal. The journal holds about 500 entries, which suits one organisation and **not a public service with
+many customers.** That needs the storage service and is not part of this decision.
+
+### D5. Higher rights only for a while
+
+| Practice | Here |
+|---|---|
+| Higher role for a limited time | An analyst asks for responder, for at most 4 hours; it ends by itself |
+| Second person | Needed for a higher role when the tenant has two admins or more. With one admin, the owner key |
+| Check again before a dangerous action | A fresh passkey touch for users, roles, keys and blocking |
+| Stop someone now | Ending a user ends all their sessions at once |
+| Emergency access | The owner key, kept offline in two places, tested every 90 days. **Every use raises an alert** |
+| Review | Every 90 days a list of who can do what, confirmed by an admin; unconfirmed roles end |
+| Record of what was done | Every change: who, what, before, after |
+
+### D6. Sessions
+
+| | Normal | Admin |
+|---|---|---|
+| Ends after | 24 hours | 12 hours |
+| Ends when idle | 1 hour | 15 minutes |
+
+These are the values of NIST SP 800-63B-4 for its levels 2 and 3. Recovery codes work once, have at least 64 random bits, are stored as a
+hash, and their use always notifies the user and the owner.
+
+### D7. Every component is watched, or it does not ship
+
+Each component answers five questions in one table that the build reads. **An empty answer fails the build.**
+
+| Column | Question |
+|---|---|
+| Alive | Which test proves that it does its work, not only that it answers? |
+| Normal | Which numbers describe normal use? |
+| Events | Which security events does it write? |
+| Detection | Which rule reads them? |
+| Failure | What happens when it stops: refuse, or let through? |
+
+The first table covers sign-in, HTTPS, web server, network services, Wi-Fi, WPA keys, management shell, detection engine, storage, updates and
+the supervisor itself.
+
+### D8. What sign-in reports
+
+| Event | Seen as an attack when | ATT&CK |
+|---|---|---|
+| Sign-in refused or slowed down | Many from one address, or a few each from many | T1110 Brute Force |
+| Sign-in accepted | After many refusals, or at an unusual time or place | T1078 Valid Accounts |
+| Session used | It appears from a second address or browser | T1539 Steal Web Session Cookie |
+| Passkey added, recovery code used | Soon after refusals, or from a new address | T1098 Account Manipulation |
+| User or role changed | Always shown to the owner | T1098 |
+| Permission refused | One user is refused in many areas | T1078 |
+| Sign-in settings changed, `el0-iam` restarted or answered wrongly | Always | T1556 Modify Authentication Process |
+
+Events carry a user number, never a name, key or code. They observe; ADR 0023 decides about blocking. They count toward the security
+score only after their false alarms are measured. User, session and sign-in are new kinds of node, so ADR 0089 needs an amendment first.
+
+## Checked against Keycloak
+
+| Keycloak has | Here |
+|---|---|
+| Users, roles, organisations, sessions, admin events, brute-force protection, recovery codes, step-up, key rotation, limited admin rights | Yes, in D1 to D8 |
+| Passwords, password rules, one-time codes from an app | No. Passkeys replace them |
+| Groups, roles made of other roles | Not at first; five roles are easy to check |
+| Sign-in for other programs (OpenID Connect), service accounts, consent | Later, when one of our own services needs it |
+| SAML, LDAP, Kerberos, sign-in with other providers | No |
+| An admin acting as another user | No, on purpose: it blurs who did what |
+
+## Order, and the proof for each step
+
+| Step | Proof |
+|---|---|
+| 1. Events and a detection for sign-ins with today's owner key | A guessing run on QEMU raises one detection; a week of normal use raises none |
+| 2. The component table and its build check | Removing one answer turns the build red |
+| 3. `el0-iam`, passkeys, one admin | Altered, replayed and foreign-site sign-ins are refused; with `el0-iam` stopped nobody new gets in and the owner key works |
+| 4. Roles, tenants, limited-time rights | A test for every role and action, in both directions, and across tenants |
+| 5. Move the users | Each person is invited and creates a passkey. Old passwords are not copied |
+
+**Before step 3 on a cloud machine:** a disk driver, and a secret of its own per machine. Today every build except the CM5's uses a fixed test
+key for HTTPS.
+
+## Consequences
+
+- We own a security-critical part. It needs a review by someone outside before it guards anything on the public internet.
+- The present identity server runs until step 5. Nothing is switched off early.
+
+## Not checked
+
+- Whether the CM5 has room in its address window for one more isolated server, and how large it would be.
+- The parts of Keycloak's guide on brute-force modes and events could not be read in full.
+- NIST's limit on failed attempts was read only in summary.
+
+## Decided by the operator, 2026-12-28
+
+1. The direction is accepted.
+2. Step 1 may add a detection for many refused sign-ins. It reports and blocks nothing.
+3. Every admin gets a hardware security key (D2).
+
+## Sources
+
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) ·
+[Keycloak administration guide](https://www.keycloak.org/docs/latest/server_admin/index.html) ·
+[Teleport access requests](https://goteleport.com/docs/identity-governance/access-requests/) ·
+[Microsoft Entra emergency access](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access) ·
+[Entra privileged identity management](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure) ·
+[MITRE ATT&CK](https://attack.mitre.org/) · the 4-hour limit in D5 and its two-admin rule are our own choice.
