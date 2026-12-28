@@ -15,9 +15,12 @@
 //! - `key`: the namespace key, 64 hex digits. **A file, because nothing else is built**: how a device gets a
 //!   namespace key, its epochs and its recovery are `docs/storage/key-management.md`, and wait for decisions.
 //!   Whoever has this file reads every object; without it no object opens.
-//! - `index`: the index, written to a new file and renamed over the old one after every object stored.
+//! - `index`: the index, written to a new file and renamed over the old one.
 //! - `table`: which file is which object, with the SHA-256 of what was last stored. A convenience: it can be
 //!   lost. [`pull`] needs only the key, because the names are in the manifests.
+//! - `index.log`, `table.log`, `fetched.log`: what changed in those files during a run, a record for each object
+//!   stored or fetched. The run's end writes the files whole and removes these; after a run that was cut off, the
+//!   next command does.
 //!
 //! - `highest`: the highest object number this state has used, so the number of a removed object is not given
 //!   to a new one (another device would see the new object as an older version of the old one).
@@ -32,8 +35,7 @@
 //! - `roster`: the length and head of the roster as this device last saw it.
 //!
 //! What it does not do: it removes an object only when told to by name ([`remove`]), never because a file is
-//! missing from the folder; it does not take up a transfer that stopped (a file is
-//! sent again from its start, under a new key), it reads a file whole into memory. Two devices that store
+//! missing from the folder. Two devices that store
 //! new files at the same moment can pick the same object number: the later one is refused, takes another
 //! number and sends its file again. Two that change the same file: the first one's version is kept, and the
 //! other is told.
@@ -53,8 +55,8 @@ pub mod members;
 
 use files::{replace, replace_private};
 
-/// The most objects the index of this shell holds.
-pub const ROOM: usize = 65_536;
+/// The most objects the index of this shell holds: 16 MB while a command runs.
+pub const ROOM: usize = 1 << 20;
 /// The longest file name, in bytes: it goes into the manifest, and a stored manifest is at most 1,024 bytes.
 pub const NAME_MAX: usize = 512;
 /// The most epochs a state is taken through in one run: a bound on what a node's records can make it do.
@@ -160,11 +162,66 @@ fn index_why(e: index::Error) -> String {
 }
 
 fn open_index<'r>(cfg: &Config<'_>, room: &'r mut [(u32, u64)]) -> Result<Index<'r>, String> {
-    match std::fs::read(cfg.state.join("index")) {
-        Ok(stored) => Index::open(&stored, cfg.node, cfg.namespace, room).map_err(index_why),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Index::new(cfg.node, cfg.namespace, room)),
-        Err(e) => Err(format!("the index file: {e}")),
+    let mut index = match std::fs::read(cfg.state.join("index")) {
+        Ok(stored) => Index::open(&stored, cfg.node, cfg.namespace, room).map_err(index_why)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Index::new(cfg.node, cfg.namespace, room),
+        Err(e) => return Err(format!("the index file: {e}")),
+    };
+    let path = journal(cfg.state, "index");
+    if path.exists() {
+        for record in records(&path)? {
+            let n: Vec<u64> = record.split('\t').filter_map(|n| n.parse().ok()).collect();
+            let [object, generation, root] = n[..] else { return Err(damaged(&path)) };
+            let object = u32::try_from(object).map_err(|_| damaged(&path))?;
+            // A journal left beside an index that already has it changes nothing.
+            if generation > index.floor(object) {
+                index.hold(object, generation).map_err(index_why)?;
+            }
+            if root > index.newest() {
+                index.see(root).map_err(index_why)?;
+            }
+        }
+        save_index(cfg, &index)?;
     }
+    Ok(index)
+}
+
+/// Where `file` (the index or a table) keeps what changed since it was last written whole. A run that stores or
+/// fetches many files adds a record for each and writes the file whole once, at its end; after a run that was cut
+/// off, the next command does. Writing it whole each time costs, over a run, the square of the number of files.
+fn journal(state: &Path, file: &str) -> PathBuf {
+    state.join(format!("{file}.log"))
+}
+
+fn damaged(path: &Path) -> String {
+    format!("{}: a record that is not one. Nothing was changed: what this device has seen is not forgotten for it", path.display())
+}
+
+/// One record: the first eight bytes of its hash, and it. It holds no line break.
+fn record(text: &str) -> Vec<u8> {
+    format!("{}\t{text}\n", hex(&Sha256::digest(text.as_bytes())[..8])).into_bytes()
+}
+
+/// The whole records of a journal, in order. A last one cut short is one whose run was cut off in it.
+fn records(path: &Path) -> Result<Vec<String>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (mut out, mut rest) = (vec![], &bytes[..]);
+    while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+        let (line, after) = (&rest[..end], &rest[end + 1..]);
+        match std::str::from_utf8(line).ok().and_then(|l| l.split_once('\t')).filter(|(_, text)| record(text) == rest[..=end]) {
+            Some((_, text)) => out.push(text.to_string()),
+            None if after.is_empty() => break,
+            None => return Err(damaged(path)),
+        }
+        rest = after;
+    }
+    Ok(out)
+}
+
+/// The object is at this generation and the node answered this root: [`save_index`] for one file of many.
+fn note_index(cfg: &Config<'_>, object: u32, generation: u64, index: &Index<'_>) -> Result<(), String> {
+    note_root(cfg.state, index.newest());
+    files::append(&journal(cfg.state, "index"), &record(&format!("{object}\t{generation}\t{}", index.newest())))
 }
 
 fn save_index(cfg: &Config<'_>, index: &Index<'_>) -> Result<(), String> {
@@ -172,7 +229,8 @@ fn save_index(cfg: &Config<'_>, index: &Index<'_>) -> Result<(), String> {
     note_root(cfg.state, index.newest());
     let mut out = vec![0u8; index::stored_len(index.len())];
     let n = index.store(&mut out).map_err(index_why)?;
-    replace(&cfg.state.join("index"), &out[..n])
+    replace(&cfg.state.join("index"), &out[..n])?;
+    files::remove_for_good(&journal(cfg.state, "index"))
 }
 
 /// One file of the folder as it was last stored.
@@ -183,44 +241,139 @@ struct Row {
     sha: [u8; 32],
 }
 
-/// The table: file name to its row. A line is `object generation sha256 name`, tab-separated.
-fn open_table(state: &Path, file: &str) -> Result<BTreeMap<String, Row>, String> {
+/// File names and their rows.
+#[derive(Default)]
+struct Table {
+    rows: BTreeMap<String, Row>,
+    /// The names of each object.
+    names: BTreeMap<u32, BTreeSet<String>>,
+    /// The names that changed since the table was last written or noted.
+    changed: BTreeSet<String>,
+}
+
+impl std::ops::Deref for Table {
+    type Target = BTreeMap<String, Row>;
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
+impl Table {
+    fn insert(&mut self, name: String, row: Row) {
+        self.remove(&name);
+        self.names.entry(row.object).or_default().insert(name.clone());
+        self.changed.insert(name.clone());
+        self.rows.insert(name, row);
+    }
+
+    fn remove(&mut self, name: &str) -> Option<Row> {
+        let row = self.rows.remove(name)?;
+        if let Some(names) = self.names.get_mut(&row.object) {
+            names.remove(name);
+            if names.is_empty() {
+                self.names.remove(&row.object);
+            }
+        }
+        self.changed.insert(name.into());
+        Some(row)
+    }
+
+    fn retain(&mut self, keep: impl Fn(&Row) -> bool) {
+        let gone: Vec<String> = self.rows.iter().filter(|(_, r)| !keep(r)).map(|(n, _)| n.clone()).collect();
+        for name in gone {
+            self.remove(&name);
+        }
+    }
+
+    /// The rows of one object.
+    fn of(&self, object: u32) -> impl Iterator<Item = (&String, &Row)> {
+        self.names.get(&object).into_iter().flatten().filter_map(|n| self.rows.get_key_value(n))
+    }
+
+    /// `name` is this version of this object, and the object has no other name.
+    fn set(&mut self, name: &str, row: Row) {
+        let others: Vec<String> = self.of(row.object).map(|(n, _)| n.clone()).filter(|n| n != name).collect();
+        for other in others {
+            self.remove(&other);
+        }
+        self.insert(name.into(), row);
+    }
+}
+
+/// The table `file`. A line is `object generation sha256 name`, tab-separated.
+fn open_table(state: &Path, file: &str) -> Result<Table, String> {
     let path = state.join(file);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let mut table = BTreeMap::new();
+    let mut table = Table::default();
+    let row = |f: &mut dyn Iterator<Item = &str>| Some((Row { object: f.next()?.parse().ok()?, generation: f.next()?.parse().ok()?, sha: unhex32(f.next()?)? }, f.next()?.to_string()));
     for line in text.lines() {
-        let mut f = line.splitn(4, '\t');
-        let row = (|| Some((Row { object: f.next()?.parse().ok()?, generation: f.next()?.parse().ok()?, sha: unhex32(f.next()?)? }, f.next()?.to_string())))();
-        let (row, name) = row.ok_or_else(|| format!("{}: a line that is not one", path.display()))?;
+        let (row, name) = row(&mut line.splitn(4, '\t')).ok_or_else(|| format!("{}: a line that is not one", path.display()))?;
         table.insert(name, row);
     }
+    let path = journal(state, file);
+    if path.exists() {
+        // Each record says what a name is now, so a journal left beside a table that already has it changes nothing.
+        for record in records(&path)? {
+            let mut f = record.split('\t');
+            while let Some(what) = f.next() {
+                match what {
+                    "+" => {
+                        let (row, name) = row(&mut f).ok_or_else(|| damaged(&path))?;
+                        table.insert(name, row);
+                    }
+                    "-" => drop(table.remove(f.next().ok_or_else(|| damaged(&path))?)),
+                    _ => return Err(damaged(&path)),
+                }
+            }
+        }
+        table.changed.clear();
+        save_table(state, file, &mut table)?;
+    }
+    table.changed.clear();
     Ok(table)
 }
 
-fn save_table(state: &Path, file: &str, table: &BTreeMap<String, Row>) -> Result<(), String> {
+fn save_table(state: &Path, file: &str, table: &mut Table) -> Result<(), String> {
+    let path = journal(state, file);
+    if path.exists() {
+        // The journal goes after the table is written. Cut off in between, it is read once more on top of it, and
+        // must say the same.
+        note_table(state, file, table)?;
+    }
     let text: String = table.iter().map(|(name, r)| format!("{}\t{}\t{}\t{name}\n", r.object, r.generation, hex(&r.sha))).collect();
-    replace(&state.join(file), text.as_bytes())
+    replace(&state.join(file), text.as_bytes())?;
+    table.changed.clear();
+    files::remove_for_good(&path)
 }
 
-type Table = BTreeMap<String, Row>;
+/// What changed in the table, as one record: [`save_table`] for one file of many.
+fn note_table(state: &Path, file: &str, table: &mut Table) -> Result<(), String> {
+    let ops: Vec<String> = table.changed.iter().map(|name| match table.rows.get(name) {
+        Some(r) => format!("+\t{}\t{}\t{}\t{name}", r.object, r.generation, hex(&r.sha)),
+        None => format!("-\t{name}"),
+    }).collect();
+    if !ops.is_empty() {
+        files::append(&journal(state, file), &record(&ops.join("\t")))?;
+    }
+    table.changed.clear();
+    Ok(())
+}
+
+/// The end of a run: the table whole, if there is a journal.
+fn settle_table(state: &Path, file: &str, table: &mut Table) -> Result<(), String> {
+    if journal(state, file).exists() { save_table(state, file, table) } else { Ok(()) }
+}
 
 /// What this state fetched, without the rows of objects the table has: such a name is from before the object was
 /// renamed here.
 fn only_fetched(state: &Path, table: &Table) -> Result<Table, String> {
-    let own: BTreeSet<u32> = table.values().map(|r| r.object).collect();
     let mut fetched = open_table(state, "fetched")?;
-    fetched.retain(|_, r| !own.contains(&r.object));
+    fetched.retain(|r| !table.names.contains_key(&r.object));
     Ok(fetched)
-}
-
-/// `name` is this version of this object, and the object has no other name.
-fn set_row(table: &mut Table, name: &str, row: Row) {
-    table.retain(|n, r| r.object != row.object || n == name);
-    table.insert(name.into(), row);
 }
 
 /// The folder the last `push` stored from, as the system names it: the table is about the files in it.
@@ -695,11 +848,11 @@ fn removal_done(cfg: &Config<'_>, index: &mut Index<'_>, findings: &mut Vec<Find
     index.forget(object);
     findings.retain(|f| *f != asked);
     let mut table = open_table(cfg.state, "table")?;
-    table.retain(|_, r| (r.object, r.generation) != (object, generation));
-    save_table(cfg.state, "table", &table)?;
+    table.retain(|r| (r.object, r.generation) != (object, generation));
+    save_table(cfg.state, "table", &mut table)?;
     let mut fetched = open_table(cfg.state, "fetched")?;
-    fetched.retain(|_, r| (r.object, r.generation) != (object, generation));
-    save_table(cfg.state, "fetched", &fetched)?;
+    fetched.retain(|r| (r.object, r.generation) != (object, generation));
+    save_table(cfg.state, "fetched", &mut fetched)?;
     save_index(cfg, index)?;
     files::remove(&path);
     Ok(Some((object, generation)))
@@ -754,9 +907,9 @@ pub fn remove(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str) -> Result
     index.see(root).map_err(index_why)?;
     save_index(cfg, &index)?;
     table.remove(name);
-    save_table(cfg.state, "table", &table)?;
+    save_table(cfg.state, "table", &mut table)?;
     if fetched.remove(name).is_some() {
-        save_table(cfg.state, "fetched", &fetched)?;
+        save_table(cfg.state, "fetched", &mut fetched)?;
     }
     files::remove(&cfg.state.join("removing"));
     Ok((row.object, held))
@@ -931,7 +1084,7 @@ pub struct Pushed {
 /// The upload `p` was stored, and this device did not hear so: the node lists the object at the generation the
 /// upload was for, and its record opens to the key drawn for this one upload, which nobody else has. The table
 /// takes it as stored. The generation, or `None`: it is not there, or it is another device's.
-fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, p: &Pending, table: &mut BTreeMap<String, Row>) -> Result<Option<u64>, String> {
+fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, index: &Index<'_>, p: &Pending, table: &mut Table) -> Result<Option<u64>, String> {
     let generation = p.base + 1;
     if index.floor(p.object) != generation {
         return Ok(None);
@@ -958,7 +1111,7 @@ fn stored_after_all(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
     if !ours {
         return Ok(None);
     }
-    set_row(table, &p.name, Row { object: p.object, generation, sha: p.sha });
+    table.set(&p.name, Row { object: p.object, generation, sha: p.sha });
     save_table(cfg.state, "table", table)?;
     forget_pending(cfg.state);
     Ok(Some(generation))
@@ -1043,7 +1196,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
         }
     }
     if taken {
-        save_table(cfg.state, "table", &table)?;
+        save_table(cfg.state, "table", &mut table)?;
     }
     // Files this folder had and has no more. One that is there under a new name with the same bytes was renamed. Only
     // in the folder of the last run: another folder never had them.
@@ -1285,9 +1438,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 if let Some(root) = root {
                     index.see(root).map_err(index_why)?;
                 }
-                save_index(cfg, &index)?;
-                set_row(&mut table, &name, Row { object, generation, sha });
-                save_table(cfg.state, "table", &table)?;
+                note_index(cfg, object, generation, &index)?;
+                table.set(&name, Row { object, generation, sha });
+                note_table(cfg.state, "table", &mut table)?;
                 forget_pending(cfg.state);
                 done.renamed.extend(was.map(|(old, _)| (old, name.clone())));
                 done.stored.push((name, object, generation, len));
@@ -1297,7 +1450,9 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             Err(None) => done.skipped.push((name, "written while it was read: not stored, the next run stores it".into())),
         }
     }
+    settle_table(cfg.state, "table", &mut table)?;
     if !done.stored.is_empty() {
+        save_index(cfg, &index)?;
         members::mark(shell, cfg, &mut client, &mut index)?;
     }
     done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
@@ -1620,7 +1775,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
         None => {}
     }
     for (object, held) in order {
-        let have = fetched.iter().chain(&table).find(|(_, r)| r.object == object && r.generation == held).map(|(n, r)| (n.clone(), r.sha));
+        let have = fetched.of(object).chain(table.of(object)).find(|(_, r)| r.generation == held).map(|(n, r)| (n.clone(), r.sha));
         if let Some((name, sha)) = have {
             // Renamed here and not stored since: the old name does not come back, and `push` stores the new one.
             if home && sha != EMPTY && table.contains_key(&name) && there(to, &name).is_none() {
@@ -1641,7 +1796,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 if home && table.get(&name).is_some_and(|r| r.object == object && r.generation < held) {
                     // Fetched into another folder and put here by hand since.
                     table.insert(name, Row { object, generation: held, sha });
-                    save_table(cfg.state, "table", &table)?;
+                    note_table(cfg.state, "table", &mut table)?;
                 }
                 done.same += 1;
                 continue;
@@ -1735,10 +1890,10 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                 let live = |r: &Row, name: &str| {
                     r.object != object && r.sha != new && index.floor(r.object) != 0
                         && !findings.iter().any(|f| matches!(f, Finding::Gone { object, .. } if *object == r.object))
-                        && ![&table, &fetched].iter().any(|t| t.iter().any(|(n, o)| n != name && o.object == r.object && o.generation > r.generation))
+                        && ![&table, &fetched].iter().any(|t| t.of(r.object).any(|(n, o)| n != name && o.generation > r.generation))
                 };
                 let taken = [&table, &fetched].iter().filter_map(|t| t.get(&name)).any(|r| live(r, &name));
-                let taken = taken || !table.contains_key(&name) && !fetched.contains_key(&name) && there(to, &name).is_some_and(|p| table.iter().chain(&fetched).any(|(n, r)| *n != name && files::one_file(&to.join(n), &p) && live(r, n)));
+                let taken = taken || !table.contains_key(&name) && !fetched.contains_key(&name) && there(to, &name).is_some_and(|p| digest(&p).is_ok_and(|d| d.0 != new) && table.iter().chain(fetched.iter()).any(|(n, r)| *n != name && files::one_file(&to.join(n), &p) && live(r, n)));
                 // The newer of two objects has the name, as a deleted one can be listed again at any time: the older
                 // file goes aside, noted before it is written over. Only a file the stored folder has keeps its name.
                 let aside = fetched.get(&name).filter(|r| taken && r.object < object && !table.contains_key(&name) && live(r, &name)).cloned().map(|r| (beside(&name, r.object), r));
@@ -1755,7 +1910,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                     }
                     fetched.remove(&name);
                     fetched.insert(n.clone(), row);
-                    save_table(cfg.state, "fetched", &fetched)?;
+                    note_table(cfg.state, "fetched", &mut fetched)?;
                     moved = Some((name.clone(), n));
                 }
                 if !name_ok(&name) {
@@ -1769,7 +1924,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                     Err(_) => None,
                 };
                 // The object's name before, and its file here if that is still the version this state knows.
-                let before: Vec<(String, bool)> = table.iter().chain(&fetched).filter(|(n, r)| r.object == object && **n != name).map(|(n, r)| (n.clone(), there(to, n).is_some_and(|p| digest(&p).is_ok_and(|d| d.0 == r.sha)))).collect();
+                let before: Vec<(String, bool)> = table.of(object).chain(fetched.of(object)).filter(|(n, _)| **n != name).map(|(n, r)| (n.clone(), there(to, n).is_some_and(|p| digest(&p).is_ok_and(|d| d.0 == r.sha)))).collect();
                 let old: BTreeSet<&str> = before.iter().filter(|b| b.1).map(|b| b.0.as_str()).collect();
                 let respelled = old.iter().find(|n| files::one_file(&to.join(n), &path));
                 let row = table.get(&name).map(|r| r.sha);
@@ -1805,14 +1960,13 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
         match whole {
             Ok(f) => {
                 // One row a name and one an object: the row of what this object or this name was before goes.
-                fetched.retain(|n, r| r.object != object && *n != f.0);
                 let row = Row { object, generation: f.2, sha: hash.finalize().into() };
                 if follows {
-                    set_row(&mut table, &f.0, row.clone());
-                    save_table(cfg.state, "table", &table)?;
+                    table.set(&f.0, row.clone());
+                    note_table(cfg.state, "table", &mut table)?;
                 }
-                fetched.insert(f.0.clone(), row);
-                save_table(cfg.state, "fetched", &fetched)?;
+                fetched.set(&f.0, row);
+                note_table(cfg.state, "fetched", &mut fetched)?;
                 done.files.push(f);
                 done.moved.extend(moved);
                 done.resumed += usize::from(resumed);
@@ -1823,6 +1977,8 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
             }
         }
     }
+    settle_table(cfg.state, "table", &mut table)?;
+    settle_table(cfg.state, "fetched", &mut fetched)?;
     done.checked = Checked { findings, objects: index.len(), newest: index.newest(), behind: None, withheld: 0, records: None, schedule_changed: None, schedule_broken: None };
     Ok(done)
 }
@@ -1913,7 +2069,8 @@ pub fn snapshot_files(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8) -
     let now: BTreeMap<u32, u64> = index.known().iter().copied().filter(|k| k.0 < members::RESERVED).collect();
     let mut found = SnapshotFiles::default();
     let held = snapshot_listing(shell, cfg, &mut client, number)?;
-    found.newer = now.keys().filter(|o| !held.iter().any(|h| h.0 == **o)).count();
+    let there: BTreeSet<u32> = held.iter().map(|h| h.0).collect();
+    found.newer = now.keys().filter(|o| !there.contains(o)).count();
     for (object, generation, record) in held {
         match record {
             Ok((name, bytes)) => {
