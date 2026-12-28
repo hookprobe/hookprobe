@@ -255,7 +255,7 @@ class Repository(unittest.TestCase):
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(self.root, "assets"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, *build.DEVICE_PAGES, build.VIEWER):
+        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg", *lint.LOGO_COPIES, *build.DEVICE_PAGES, *build.SCRIPTS):
             os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
@@ -353,22 +353,47 @@ class Repository(unittest.TestCase):
             self.assertEqual(rules_hit(lint.check(self.root)), {rule}, rel)
             os.remove(os.path.join(self.root, rel))
 
-    def test_the_factory_viewer_has_no_colour_of_its_own(self):
-        path = os.path.join(self.root, build.VIEWER)
-        with open(path, encoding="utf-8") as fh:
-            code = fh.read()
-        block = build.VIEWER_BLOCK.search(code)
-        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\s*[;}\"']|rgba?\(|hsla?\(", code.replace(block[2], "")))
-        self.assertEqual(set(re.findall(r"var\(--([a-z-]+)\)", code)), set(build.VIEWER_COLOURS))
-        t = build.tk.Tokens(build.tk.load(self.root))
-        for theme in build.tk.THEMES:       # what tells one state from another must be seen on the page and on a panel
-            for name in ("ok", "failed", "blocked", "started", "skipped", "unknown", "nr", "focus"):
-                for ground in ("surface.canvas", "surface.raised"):
-                    seen = colorlab.contrast(t.opaque(theme, build.VIEWER_COLOURS[name]), t.opaque(theme, ground))
-                    self.assertGreaterEqual(round(seen, 1), 3, (theme, name, ground))
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(code.replace("--ok: ", "--ok: #00ff00; --old: ", 1))
-        self.assertEqual(rules_hit(lint.check(self.root)), {"G1"})
+    def test_a_script_that_draws_has_no_colour_of_its_own(self):
+        t = tk.Tokens(tk.load(self.root))
+        for rel, names in build.SCRIPTS.items():
+            path = os.path.join(self.root, rel)
+            with open(path, encoding="utf-8") as fh:
+                code = fh.read()
+            used = set(re.findall(r"var\(--([a-z0-9-]+)\)|c\['([a-z]+)'\]", code))
+            self.assertEqual({a or b for a, b in used} - {"mono", "sans"}, set(names), rel)
+            block = build.COLOUR_BLOCK.search(code)[2]
+            for change, stale, own in ((code.replace(block, block.replace("#1B2B36", "#00FF00", 1)), [rel], 0),
+                                       (code + '\nX = "color: #00ff00;"\n', [], 1), (code, [], 0)):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(change)
+                self.assertEqual(build.stale(self.root), stale, rel)
+                self.assertEqual(len(lint.check_shown_colours(self.root, t)), own, rel)
+        # What tells one state from another must be seen on the page and on a panel; what is read as text needs more.
+        for rel, floor, names in (("tools/factory/view.py", 3, "ok failed blocked started skipped unknown nr focus"),
+                                  ("os/kernel/tools/gen-validation.py", 3, "metal qemu block"),
+                                  ("os/kernel/tools/gen-validation.py", 4.5, "metal qemu ink ink-dim ink-faint"),
+                                  ("tools/pi4-wsensor/wsensor-dashboard.py", 3, "off-line bad-line"),
+                                  ("tools/pi4-wsensor/wsensor-dashboard.py", 4.5, "ok off fg mute"),
+                                  ("tools/release-gate/score.py", 4.5, "txt sub done")):
+            for theme in tk.THEMES:
+                for name in names.split():
+                    for ground in ("surface.canvas", "surface.raised"):
+                        seen = colorlab.contrast(t.opaque(theme, build.SCRIPTS[rel][name]), t.opaque(theme, ground))
+                        self.assertGreaterEqual(round(seen, 1), floor, (rel, theme, name, ground))
+
+    def test_a_drawing_holds_only_colours_of_the_palette(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" fill="%s"/></svg>'
+        os.makedirs(os.path.join(self.root, "docs/assets"))
+        t = tk.Tokens(tk.load(self.root))
+        for rel in ("assets/x.svg", "docs/assets/x.svg"):
+            for colour, want in (("#D33F49", set()), ("rgb(255,255,255)", set()), ("#00e08a", {"D1"}), ("#0f8", {"D1"}),
+                                 ("rgb(1, 2, 3)", {"D1"}), ("hsl(120, 50%, 50%)", {"D1"})):
+                with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
+                    fh.write(svg % colour)
+                self.assertEqual(rules_hit(lint.check_shown_colours(self.root, t)), want, (rel, colour))
+            os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last.svg"))
+        os.rename(os.path.join(self.root, "last.svg"), os.path.join(self.root, rel))
+        self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})      # and the gate asks for it
 
     def test_a_page_the_kernel_serves_is_one_file_with_the_approved_logo(self):
         with open(os.path.join(self.root, "brand/logo/hookprobe-logo-white.svg"), encoding="utf-8") as fh:

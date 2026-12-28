@@ -51,6 +51,12 @@ class Tmp(unittest.TestCase):
             return f.read()
 
 
+class NotATrace(Tmp):
+    def test_an_event_without_a_producer_gets_a_lane_and_the_page_is_drawn(self):
+        page = self.render(self.write("x.jsonl", ['{"a": 1}', '{"b": 2}']))
+        self.assertEqual(data_of(page)["lanes"], ["None"])
+
+
 class RenderCommitted(Tmp):
     def test_each_committed_trace_is_one_self_contained_page(self):
         self.assertGreaterEqual(len(ALL), 3, "the 0001-0003 traces are committed")   # later live runs add more

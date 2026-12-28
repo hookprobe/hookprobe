@@ -125,27 +125,37 @@ def load_token() -> str | None:
         return None
 
 
+# BEGIN GENERATED:colours (from tokens.json by tools/brand/build.py; gate g0 refuses a stale copy)
+COLOURS = {
+    "light": {
+        "bg": "#F3F3F3", "panel": "#FFFFFF", "line": "#CAD2D8", "fg": "#1B2B36", "mute": "#5B6267", "ok": "#04624E",
+        "off": "#1B2B36", "off-line": "#787F85", "bad-line": "#D33F49"},
+    "dark": {
+        "bg": "#202020", "panel": "#2C2C2C", "line": "#444A4F", "fg": "#F3F3F3", "mute": "#9EA6AB", "ok": "#7EBC89",
+        "off": "#EEB868", "off-line": "#EEB868", "bad-line": "#D33F49"},
+}
+# END GENERATED:colours
+LIGHT, DARK = (";".join(f"--{k}:{v}" for k, v in COLOURS[theme].items()) for theme in ("light", "dark"))
 PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Pi4 Wireless Sensor</title>
 <style>
-:root{--bg:#0b0f14;--card:#10161d;--bd:#223;--fg:#e6edf3;--mut:#8aa;--ok:#22c55e;--off:#f59e0b;--bad:#ef4444;--ac:#22d3ee}
+:root{color-scheme:light dark;""" + LIGHT + """}@media (prefers-color-scheme:dark){:root{""" + DARK + """}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
-header{padding:14px 18px;border-bottom:1px solid var(--bd);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
-h1{font-size:16px;margin:0}.sub{color:var(--mut);font-size:12px}
+header{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:16px;margin:0}.sub{color:var(--mute);font-size:12px}
 main{padding:16px;display:grid;gap:16px;max-width:1100px;margin:0 auto}
 .banner{padding:12px 16px;border-radius:10px;font-weight:600;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.on{background:#052e16;color:var(--ok);border:1px solid #14532d}.offb{background:#2a1a02;color:var(--off);border:1px solid #713f12}
-.unb{background:#2a0a0a;color:var(--bad);border:1px solid #7f1d1d}
+.on,.offb,.unb{background:var(--panel);border:1px solid var(--ok)}.offb{border-color:var(--off-line)}.unb{border-color:var(--bad-line)}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px}
-.k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.04em}.v{font-size:20px;margin-top:4px;font-variant-numeric:tabular-nums}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--bd)}
-th{color:var(--mut);font-weight:500;font-size:11px;text-transform:uppercase}td{font-variant-numeric:tabular-nums}
-.tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--bd)}
-.sec-open,.sec-WEP,.sec-WPA1{color:var(--bad)} .sec-trans{color:var(--off)} .sec-wpa3{color:var(--ok)}
-.fresh{font-size:12px}.live{color:var(--ok)}.stale{color:var(--off)}.un{color:var(--bad)}
-h2{font-size:13px;color:var(--mut);margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em}
-.note{color:var(--mut);font-size:12px;line-height:1.5}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.k{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.04em}.v{font-size:20px;margin-top:4px;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:500;font-size:11px;text-transform:uppercase}td{font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line)}
+.sec-open,.sec-WEP,.sec-WPA1,.un{text-decoration:underline 2px var(--bad-line);text-underline-offset:3px} .sec-trans{color:var(--off)} .sec-wpa3{color:var(--ok)}
+.fresh{font-size:12px}.live{color:var(--ok)}.stale{color:var(--off)}
+h2{font-size:13px;color:var(--mute);margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em}
+.note{color:var(--mute);font-size:12px;line-height:1.5}
 </style></head><body>
 <header><h1>Pi 4 Wireless Sensor</h1><span class=sub id=host></span><span class="fresh" id=fresh></span></header>
 <main>

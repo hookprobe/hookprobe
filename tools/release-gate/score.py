@@ -166,6 +166,22 @@ def band_labels(pct):
     return out
 
 
+# BEGIN GENERATED:colours (from tokens.json by tools/brand/build.py; gate g0 refuses a stale copy)
+COLOURS = {
+    "light": {
+        "txt": "#1B2B36", "sub": "#5B6267", "done": "#04624E", "track": "#CAD2D8", "tick": "#FFFFFF"},
+    "dark": {
+        "txt": "#F3F3F3", "sub": "#9EA6AB", "done": "#7EBC89", "track": "#444A4F", "tick": "#2C2C2C"},
+}
+# END GENERATED:colours
+
+
+def picture_colours(theme):
+    c = COLOURS[theme]
+    return (f"    .txt, .mark {{ fill: {c['txt']}; }} .sub {{ fill: {c['sub']}; }} .pct, .fill {{ fill: {c['done']}; }}\n"
+            f"    .track {{ fill: {c['track']}; }} .tick {{ stroke: {c['tick']}; }}")
+
+
 def render_svg(pct, changed, n_gate):
     x = 40 + pct * 8
     labels = band_labels(pct)
@@ -181,21 +197,13 @@ def render_svg(pct, changed, n_gate):
   <title id="t">HookProbe OS production readiness: {pct} %</title>
   <desc id="d">Progress bar at {pct} percent. Milestones: {desc}. Source: tools/release-gate/score.toml</desc>
   <style>
-    .txt  {{ font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }}
-    .sub  {{ font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; }}
-    .pct  {{ font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1a7f37; }}
-    .track {{ fill: #d1d9e0; }}
-    .fill  {{ fill: #1f883d; }}
-    .tick  {{ stroke: #ffffff; stroke-width: 3; }}
-    .mark  {{ fill: #1f2328; }}
+    .txt  {{ font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
+    .sub  {{ font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
+    .pct  {{ font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
+    .tick {{ stroke-width: 3; }}
+{picture_colours("light")}
     @media (prefers-color-scheme: dark) {{
-      .txt  {{ fill: #f0f6fc; }}
-      .sub  {{ fill: #9198a1; }}
-      .pct  {{ fill: #3fb950; }}
-      .track {{ fill: #3d444d; }}
-      .fill  {{ fill: #2ea043; }}
-      .tick  {{ stroke: #0d1117; }}
-      .mark  {{ fill: #f0f6fc; }}
+{picture_colours("dark")}
     }}
   </style>
 
