@@ -1,0 +1,12 @@
+---
+/**
+ * /admin/health — Administration → Device health.
+ */
+
+import Shell from '../../layouts/Shell.astro';
+import DeviceHealthApp from '../../components/DeviceHealthApp';
+---
+
+<Shell title="Device health — HookProbe OS" description="Why the device last started and what it repaired by itself.">
+  <DeviceHealthApp client:only="solid-js" />
+</Shell>
