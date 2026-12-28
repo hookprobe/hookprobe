@@ -122,3 +122,10 @@ pub fn selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, quiet_learning, known_ok, new_fires, capped, again, phone_quiet, busy_quiet));
     pass
 }
+
+/// Bench `newplace`: the class the baseline gave `ip` (0 = not classed yet or unknown, 1 = single-purpose, 2 = general).
+#[cfg(feature = "newplace")]
+pub fn kind_of(ip: u32) -> u8 {
+    let t = unsafe { &*core::ptr::addr_of!(T) };
+    t.iter().find(|d| d.ip == ip && d.first != 0).map_or(0, |d| d.kind)
+}

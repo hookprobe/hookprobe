@@ -391,7 +391,7 @@ pub fn forward4<N: ApNic>(
     if act == Act::Allow && frame.len() >= 34 {
         let src = u32::from_be_bytes([frame[26], frame[27], frame[28], frame[29]]);
         let dst = u32::from_be_bytes([frame[30], frame[31], frame[32], frame[33]]);
-        let _ = crate::rules::exfil_verdict(src, dst, u16::from_be_bytes([frame[16], frame[17]]) as u64);
+        let _ = crate::rules::exfil_verdict(src, dst, u16::from_be_bytes([frame[16], frame[17]]) as u64); #[cfg(feature = "newplace")] crate::newplace::sent4(src, dst, u16::from_be_bytes([frame[16], frame[17]]) as u64);
     }
     // Shield v2 (ADR 0052): every client DNS query (any resolver, UDP and TCP), DoT, DoH names.
     if act == Act::Allow {
@@ -1532,7 +1532,7 @@ pub fn client6<N: ApNic>(
                     }
                     crate::rules::behavioral_observe6(frame, lease);
                 }
-                #[cfg(feature = "quictap")] crate::quictap::observe6(frame, lease); let _ = crate::rules::ioc_v6_hit(lease, &d6); // + ADR 0089 D7 QUIC (bench)
+                #[cfg(feature = "quictap")] crate::quictap::observe6(frame, lease); #[cfg(feature = "newplace")] crate::newplace::sent6(lease, &d6, 40 + u16::from_be_bytes([frame[18], frame[19]]) as u64); let _ = crate::rules::ioc_v6_hit(lease, &d6); // + ADR 0089 D7 QUIC (bench)
             }
             // The device's declared policy, an operator isolation (both keyed on the MAC) and a hold on the device's
             // IPv4 address apply to IPv6 as to IPv4 (`forward4`): everything forwarded here goes to the internet.
