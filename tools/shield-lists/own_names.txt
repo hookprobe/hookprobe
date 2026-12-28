@@ -43,3 +43,25 @@ c.dpgmedia.net
 beacon.viafoura.io
 # Usercentrics counting pixel, 35 bytes; the cookie question and its stored answer come from other names
 uct.service.usercentrics.eu
+# Added 2026-12-28 from three sets of websites (doc 134, section 14), by the operator's decision.
+# Dotmetrics audience measurement: its pixel, and its script
+rm-script.dotmetrics.net
+script.dotmetrics.net
+# Upscore reading statistics
+hit-pool.upscore.com
+# k-words, keywords for advertising
+back.k-words.io
+# TikTok's pixel
+analytics-ipv6.tiktokw.us
+# NMO, Dutch audience measurement
+end.nmo-ep.nl
+# LiveIntent visitor matching
+idx.liadm.com
+# Reports of three video players (Connatix, JW Player, Arc); the videos come from other names
+pl.connatix.com
+placement-prd.jwpltx.com
+powa-ingest-prod-us-east-1.video-player.arcpublishing.com
+# Outbrain's counting pixel
+widget-pixels.outbrainimg.com
+# Usercentrics counting pixel, sister of uct.service.usercentrics.eu
+uct.eu.usercentrics.eu
