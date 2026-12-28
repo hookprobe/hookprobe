@@ -86,6 +86,10 @@ pub struct Stats {
     /// replaced, deleted. The 16-byte event record has no room for the counts: they are here.
     pub mass_notes: u32,
     pub mass_last: (u64, u32, u32, u32),
+    /// After the service's last call: uploads that have not committed, and the 4 KiB blocks they hold until they
+    /// commit, are given up or go idle. An upload that was dropped is no longer counted, although its blocks are free
+    /// only at the next reclaim.
+    pub staged: (u32, u64),
 }
 
 struct Server {
@@ -158,7 +162,7 @@ static mut HOST: Host = Host {
     seeds: 0,
     seed_fail_next: false,
     last_fold: 0,
-    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, req_max: 0, read_max: 0, seed_given: 0, seed_refused: 0, seed_failed: 0, mass_notes: 0, mass_last: (0, 0, 0, 0) },
+    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, req_max: 0, read_max: 0, seed_given: 0, seed_refused: 0, seed_failed: 0, mass_notes: 0, mass_last: (0, 0, 0, 0), staged: (0, 0) },
 };
 fn host() -> &'static mut Host {
     // SAFETY: core 0 only (the AP loop and the boot self-tests); no reference is held across a call.
@@ -504,9 +508,11 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
         let h = host();
         h.st.restarts = h.st.restarts.wrapping_add(1);
         (h.start, h.deadline) = (true, NO_DEADLINE);
+        h.st.staged = (0, 0); // the new service knows no upload
         return true;
     }
     host().deadline = deadline;
+    host().st.staged = (s.r32(H_STAGED_UPLOADS), s.r64(H_STAGED_BLOCKS).min(vol_blocks)); // the service's word, shown only
     // operator 2026-12-15: a device that replaced or deleted many DIFFERENT objects in this window is an event (rule 149,
     // observe only); the service tells each device once per window
     if s.r32(H_NOTES) & NOTE_MASS != 0 {
@@ -1742,6 +1748,7 @@ pub fn hsp_selftest() -> bool {
         hashes[i as usize] = bytes32(&pr, 1);
         staged &= p.0 == 0 && uint(&pr, 5, 0) == Some(i as u64) && hashes[i as usize] != [0; 32];
     }
+    staged &= stats().staged == (1, 17); // what the status page shows: one unfinished upload, 16 + 1 blocks
     let fl0 = vol.flushes;
     let mut commit = |vol: &mut RamVol, base: u64| {
         call(vol, 0x22, NS, 0, &mut |w| {
@@ -1765,7 +1772,7 @@ pub fn hsp_selftest() -> bool {
     let c = commit(&mut vol, 0);
     let cr = (c.2, c.3);
     let generation = uint(&cr, 5, 1).unwrap_or(0);
-    let committed = staged && c.0 == 0 && uint(&cr, 7, 0).is_none() && uint(&cr, 5, 0) == Some(OBJECT) && generation != 0 && vol.flushes > fl0;
+    let committed = staged && c.0 == 0 && uint(&cr, 7, 0).is_none() && uint(&cr, 5, 0) == Some(OBJECT) && generation != 0 && vol.flushes > fl0 && stats().staged == (0, 0);
     // the same commit again (its answer was lost): the same generation, not a second object
     let c2 = commit(&mut vol, 0);
     let duplicate = c2.0 == 0 && uint(&(c2.2, c2.3), 5, 1) == Some(generation);
@@ -2304,7 +2311,7 @@ pub fn hsp_selftest() -> bool {
     let stack_ok = stack > 0 && stack <= STACK_SIZE * 3 / 4;
     let pass = stack_ok && parts_up && out_of_order && parts_down && began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && hourly && wall && sched && no_seed && deleted && mass;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | the node's own snapshots: none while the clock is not synced, one for the day once it is (locked 30 days), none twice, the next day's on the next day, a device's delete is denied={} ({} {} {} {}) | a 40-block chunk goes up in parts of 16, 16 and 8 blocks and is committed={} | a part out of order is refused (code 20)={} | it comes down in the same parts, every byte equal={} | the service's stack, deepest since load: {} of {} bytes, at most three quarters={} | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={} | a mass change is DIFFERENT objects (Conductor #2486): the kernel's bound 10 (default 100, the core's): one object saved 16 times in a new hour tells nothing ({}), then 16 different objects made and deleted are told once ({}) at the {}th delete (9 to 16: the saved object is one of the 10), as rule 149 for (device, objects, replaced, deleted) {:?} ({} puts committed of 32, first refusal step/status {:?})={}\n",
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered, one unfinished upload of 17 blocks shown until the commit={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | the node's own snapshots: none while the clock is not synced, one for the day once it is (locked 30 days), none twice, the next day's on the next day, a device's delete is denied={} ({} {} {} {}) | a 40-block chunk goes up in parts of 16, 16 and 8 blocks and is committed={} | a part out of order is refused (code 20)={} | it comes down in the same parts, every byte equal={} | the service's stack, deepest since load: {} of {} bytes, at most three quarters={} | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={} | a mass change is DIFFERENT objects (Conductor #2486): the kernel's bound 10 (default 100, the core's): one object saved 16 times in a new hour tells nothing ({}), then 16 different objects made and deleted are told once ({}) at the {}th delete (9 to 16: the saved object is one of the 10), as rule 149 for (device, objects, replaced, deleted) {:?} ({} puts committed of 32, first refusal step/status {:?})={}\n",
         if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, sched, s0.0, s1.0, s2.0, s3.0, parts_up, out_of_order, parts_down, stack, STACK_SIZE, stack_ok, no_seed, deleted, quiet, told, at, last, puts, why, mass
     ));
     pass
@@ -3538,8 +3545,8 @@ pub fn cm5_live_render(w: &mut crate::mcstate::JsonBuf) {
     match cm5live::live() {
         Some(l) => {
             let (avg, worst) = cm5live::times(l);
-            let _ = write!(w, "{{\"volume\":true,\"blocks\":{},\"open\":{},\"generation\":{},\"changes_held\":{},\"turn\":{{\"calls\":{},\"avg_us\":{},\"worst_us\":{},\"budget_us\":{}}},\"service\":{{\"calls\":{},\"restarts\":{},\"reopened\":{},\"unanswered\":{},\"frames_in\":{},\"frames_dropped\":{},\"frames_out\":{},\"blk_ok\":{},\"blk_failed\":{},\"blk_retries\":{}}}}}",
-                l.vol.blocks(), l.open, l.generation, l.held, l.calls, avg, worst, cm5live::LIVE_BUDGET_US, st.calls, st.restarts, l.reopened, l.unanswered, st.rx, st.rx_dropped, st.tx, st.blk_ok, st.blk_failed, st.blk_retries);
+            let _ = write!(w, "{{\"volume\":true,\"blocks\":{},\"open\":{},\"generation\":{},\"changes_held\":{},\"staged_uploads\":{},\"staged_blocks\":{},\"turn\":{{\"calls\":{},\"avg_us\":{},\"worst_us\":{},\"budget_us\":{}}},\"service\":{{\"calls\":{},\"restarts\":{},\"reopened\":{},\"unanswered\":{},\"frames_in\":{},\"frames_dropped\":{},\"frames_out\":{},\"blk_ok\":{},\"blk_failed\":{},\"blk_retries\":{}}}}}",
+                l.vol.blocks(), l.open, l.generation, l.held, st.staged.0, st.staged.1, l.calls, avg, worst, cm5live::LIVE_BUDGET_US, st.calls, st.restarts, l.reopened, l.unanswered, st.rx, st.rx_dropped, st.tx, st.blk_ok, st.blk_failed, st.blk_retries);
         }
         None => w.raw("{\"volume\":false,\"open\":false}"),
     }

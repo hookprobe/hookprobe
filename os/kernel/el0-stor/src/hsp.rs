@@ -258,6 +258,12 @@ pub fn data(off: usize, len: usize) -> Option<&'static [u8]> {
     }
 }
 
+/// The uploads that have not committed and the blocks they hold (`Core::staged`); 0 and 0 with no core.
+pub fn staged() -> (usize, u64) {
+    // SAFETY: as for `open`.
+    unsafe { if *core::ptr::addr_of!(READY) { (*core::ptr::addr_of!(CORE)).staged() } else { (0, 0) } }
+}
+
 /// A device that replaced or deleted at least [`MASS_CHANGE`] DIFFERENT objects in this window (`Activity::objects`,
 /// Conductor #2486: a notes app saving one object all hour is not ransomware) and was not told yet: told once per
 /// device and window (operator 2026-12-15: an event, it stops nothing). Of several, the one with most objects.

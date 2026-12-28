@@ -122,7 +122,12 @@ pub const H_MASS_OBJECTS: usize = 0x6C;
 /// In: how many different objects make a mass change (0 = the core's own `hsp_core::MASS_CHANGE`, 100, a starting
 /// value). The kernel holds it so it can be tuned without a new service; the gate uses a small one.
 pub const H_MASS_LEAST: usize = 0x70;
-const _: () = assert!(H_WALL_FLAGS + 4 <= H_NOTES && H_NOTES + 4 <= H_MASS_DEVICE && H_MASS_LEAST + 4 <= H_SEED);
+/// Out, at every call: the uploads that have not committed, and the blocks their staged chunks hold
+/// (`hsp_core::Core::staged`, a count in the service's memory). 0 and 0 without an open store. For the status page only.
+pub const H_STAGED_UPLOADS: usize = 0x74;
+pub const H_STAGED_BLOCKS: usize = 0x78;
+const _: () = assert!(H_WALL_FLAGS + 4 <= H_NOTES && H_NOTES + 4 <= H_MASS_DEVICE && H_MASS_LEAST + 4 <= H_STAGED_UPLOADS);
+const _: () = assert!(H_STAGED_UPLOADS + 4 <= H_STAGED_BLOCKS && H_STAGED_BLOCKS + 8 <= H_SEED);
 
 /// In, valid only when [`EV_SEED`] is set: `SEED_LEN` bytes of fresh entropy from the kernel's source, for the
 /// service's own DRBG (K9). The kernel wipes them from the page when the call returns.
