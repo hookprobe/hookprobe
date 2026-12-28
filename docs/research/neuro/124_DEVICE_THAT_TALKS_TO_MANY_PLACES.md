@@ -123,6 +123,9 @@ One run on 2026-12-27, 20:18:45 UTC, with the numbers of `dbbf53332` and the not
    the highest daily count per device, as a total without names.
 6. The operator's yes in the HomePods session.
 
+**Test sequences for the kernel (2026-12-28).** `tools/neuro-research/lab/rule_cases.py` prints 13 made-up sequences for this rule and four points to check by hand, among them the
+window: ours starts at the first contact, a count over the last 24 hours reports in more cases.
+
 ## 10. Smart TVs: the limit of 48 does not hold (added after the result, 2026-12-27)
 
 The operator asked for the published answer instead of a home measurement. Read on 2026-12-27:
