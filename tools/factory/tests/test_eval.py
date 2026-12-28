@@ -295,6 +295,11 @@ class Fixture(unittest.TestCase):
         self.assertIn("ERROR:", p.stdout)
 
 
+def mc_ui_fix_mod():
+    import mc_ui_fix
+    return mc_ui_fix
+
+
 class Pure(unittest.TestCase):
     def test_added_lines_counts_new_file_line_numbers(self):
         diff = ("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3,0 +4,2 @@\n+one\n+two\n@@ -9 +11 @@\n-old\n+new\n"
@@ -309,6 +314,10 @@ class Pure(unittest.TestCase):
         self.assertEqual(r("docs/b.md", "my%20file.md"), "docs/my file.md")
         for t in ("https://x", "mailto:a", "#top", "", "<>", "ftp://y", "//cdn/x"):
             self.assertIsNone(r("docs/b.md", t), t)
+
+    def test_a_form_feed_does_not_end_an_added_line(self):
+        for mod in (docs_fix, mc_ui_fix_mod()):
+            self.assertEqual(mod.added_lines("@@ -0,0 +1,2 @@\n+a\x0cb\u2028c\n+d\r\n"), [(1, "a\x0cb\u2028c"), (2, "d")])
 
     def test_fenced_lines(self):
         text = "a\n```\nb\n````\nc\n```\nd\n~~~\ne\n"

@@ -432,6 +432,16 @@ def gh(*args, input_text=None):
     return p.stdout
 
 
+ATTEMPT_AUTHOR = "github-actions"   # how `gh issue list --json comments` names the workflow token's account
+
+
+def attempts_made(issues: list) -> int:
+    """Pure. The attempts recorded on these issues, by the workflow's own account only: anyone may comment on an issue
+    of a public repository, and the hidden marker in a stranger's comment must not use up the budget."""
+    return sum(1 for i in issues for c in i.get("comments") or []
+               if ATTEMPT_MARK in (c.get("body") or "") and (c.get("author") or {}).get("login") == ATTEMPT_AUTHOR)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
@@ -503,7 +513,7 @@ def main() -> int:
                 hist = same_drill(hist, title)
             found = [i for i in hist if i.get("state", "").upper() == "OPEN"]
             body = issue_body(d, run_url, run)
-            n_att = sum(1 for i in hist for c in i.get("comments", []) if ATTEMPT_MARK in (c.get("body") or ""))
+            n_att = attempts_made(hist)
             if found:
                 num = found[0]["number"]
                 gh("issue", "comment", str(num), "--repo", a.repo, "--body", "Recurred.\n\n" + body)

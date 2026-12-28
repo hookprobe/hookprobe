@@ -77,7 +77,8 @@ def plain(text, cap: int = TEXT_CAP) -> str:
 def fenced_lines(text: str) -> set:
     """1-based numbers of the lines inside a fenced code block, the fence lines included."""
     out, fence = set(), None
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.removesuffix("\n").split("\n"), 1):      # numbered as git numbers them (added_lines)
+        line = line.removesuffix("\r")
         m = FENCE_RX.match(line)
         if fence is None:
             if m:
@@ -93,7 +94,8 @@ def fenced_lines(text: str) -> set:
 def added_lines(diff: str) -> list:
     """[(line number in the new file, text)] of the `+` lines of a one-file unified diff."""
     out, n, in_hunk = [], 0, False
-    for line in diff.splitlines():
+    for line in diff.split("\n"):      # the newline only: splitlines() would lose text after a form feed (autofix_guard.py)
+        line = line.removesuffix("\r")
         m = HUNK_RX.match(line)
         if m:
             n, in_hunk = int(m.group(1)), True
@@ -274,11 +276,10 @@ def judge(changed: list, docs: dict, tree_files, scope: dict = None, brand=None)
 
 # ---------------------------------------------------------------- git
 def git(root: str, *args) -> str:
-    p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, capture_output=True, text=True,
-                       errors="replace")
+    p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, capture_output=True)
     if p.returncode != 0:
-        raise RuntimeError(f"git {args[0]} failed: {plain(p.stderr.strip(), 300)}")
-    return p.stdout
+        raise RuntimeError(f"git {args[0]} failed: {plain(p.stderr.decode('utf-8', 'replace').strip(), 300)}")
+    return p.stdout.decode("utf-8", "replace")      # bytes, so that no newline is translated
 
 
 def commit(root: str, ref: str) -> str:

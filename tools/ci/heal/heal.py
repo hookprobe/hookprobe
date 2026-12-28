@@ -152,6 +152,9 @@ def run_gates(gates, cwd, ci_out):
     return p.returncode, os.path.join(ci_out, "gate-results.json"), p.stdout
 
 
+TAMPERED = "the agent modified the trusted gate machinery / git hooks / git config — aborted, nothing proposed"
+
+
 def trusted_snapshot():
     """sha256 of everything that judges an autofix (gate machinery + git hooks/config) in the TRUSTED
     tree. Compared before/after the agent and the re-gate: any change = tamper → no proposal."""
@@ -385,6 +388,10 @@ def autofix(decision, log_text, args, state, outdir):
 
     base = sh(["git", "rev-parse", args.base], check=True).stdout.strip()
     branch = f"autofix/{sig}-a{n}"
+    # An earlier agent of this process may have changed the machinery after its own check (a process it left behind).
+    trusted = getattr(args, "trusted_before", None)
+    if trusted is not None and trusted_snapshot() != trusted:
+        return {"status": "tamper_detected", "detail": TAMPERED}
     # Worktrees live OUTSIDE the repository, so no relative path from the agent's cwd reaches the
     # trusted tree; the tamper snapshot catches absolute-path writes.
     wt = os.path.join(args.wt_root, f"{sig}-a{n}")
@@ -398,7 +405,7 @@ def autofix(decision, log_text, args, state, outdir):
     sh(["git", "branch", "-D", branch])
     os.makedirs(args.wt_root, exist_ok=True)
     sh(GIT + ["worktree", "add", "-q", "-b", branch, wt, base], check=True)
-    before = trusted_snapshot()
+    before = args.trusted_before = trusted_snapshot()   # main() compares it again after this call, whatever its outcome
     args.agent_invoked = True   # from here on a model may have run (and spent): this is an attempt
     emit_invoked(True)          # now, not at exit: a job timeout mid-agent must still count
     if gw["on"]:
@@ -452,6 +459,9 @@ def autofix(decision, log_text, args, state, outdir):
         with open(log_path, "w") as f:
             f.write(LEAK_LOG)
         return credential_leaked(res, jt, "output")
+    if trusted_snapshot() != before:   # before the limit and the exit code: a stopped agent may have tampered too
+        res.update(status="tamper_detected", detail=TAMPERED)
+        return res
     if spend.get("limit"):
         # ADR 0085 D6: the agent reached its turn or tool-call limit. It did not finish; nothing it produced is
         # committed, guarded, re-gated or proposed, whatever its exit code. The note files were removed above.
@@ -466,10 +476,6 @@ def autofix(decision, log_text, args, state, outdir):
         if gw["on"]:   # a rate limit, the day's allowance, an upstream error: say where it stopped
             res["detail"] = GATEWAY.failed_reason(rc, "", res["detail"])
         return res
-    if trusted_snapshot() != before:
-        res.update(status="tamper_detected",
-                   detail="the agent modified the trusted gate machinery / git hooks / git config — aborted, nothing proposed")
-        return res
     if blocked is not None:
         res.update(status="blocked_needs_human", detail=blocked)
         return res
@@ -480,7 +486,10 @@ def autofix(decision, log_text, args, state, outdir):
         said = " ".join((agent_out or "").split())[-NO_CHANGE_SAID_MAX:]
         res.update(status="no_change", detail="agent made no change" + (f". Its last output: {said}" if said else ""))
         return res
-    msg = f"autofix({decision['category']}): heal {decision['gate']} [{sig}]\n\n{notes}\n\nGenerated-by: tools/ci/heal (ADR 0063)"
+    # No word of the agent's in the message: a closing keyword would act on merge, and a line `---` or `diff --git`
+    # ends the message for `git am`. Its notes are in the pull request, defused.
+    msg = (f"autofix({decision['category']}): heal {decision['gate']} [{sig}]\n\n"
+           "Proposed by tools/ci/heal (ADR 0063). The agent's notes are in the pull request.")
     sh(GIT + ["-c", f"user.name={AUTOFIX_NAME}", "-c", f"user.email={AUTOFIX_EMAIL}",
               "commit", "-q", "--no-verify", "-m", msg], cwd=wt, check=True)
     # The patch, once: the trace names these bytes, and --emit-patch hands on the same bytes.
@@ -530,9 +539,11 @@ def autofix(decision, log_text, args, state, outdir):
         res["patch"] = os.path.join(args.emit_patch, "autofix.patch")
     if args.push:
         pr = sh(GIT + ["push", "--no-verify", "-q", "-u", "origin", branch], cwd=wt)
+        args.trusted_before = trusted_snapshot()   # `push -u` writes git config; everything was compared just above
         res["pushed"] = pr.returncode == 0
         if pr.returncode == 0 and shutil.which("gh"):
-            body = f"**Autofix proposal (ADR 0063 L2)** — DRAFT, needs human review.\n\n{notes}\n\n" \
+            said = FACTORY_RUN.defuse_notes(notes) if FACTORY_RUN is not None else "(the agent's notes are in the heal report)"
+            body = f"**Autofix proposal (ADR 0063 L2)** — DRAFT, needs human review.\n\n{said}\n\n" \
                    f"- signature: `{sig}`\n- guard: PASS\n- gate `{decision['gate']}` re-ran green in isolation\n"
             if flags:
                 body += "\n**Reviewer: this change edits assertions — check each still tests something.**\n\n" + \
@@ -680,6 +691,9 @@ def main() -> int:
                 r = autofix(d, log_text, a, state, a.out)
             except Exception as e:  # noqa: BLE001
                 r = {"status": "harness_error", "detail": f"{type(e).__name__}: {str(e)[-1200:]}"}
+            if (r["status"] != LEAK_STATUS and getattr(a, "trusted_before", None) is not None
+                    and trusted_snapshot() != a.trusted_before):
+                r.update(status="tamper_detected", detail=TAMPERED)
         else:
             r = {"status": "escalated_to_human", "detail": "classified as a decision, not a defect"}
         if r["status"] in NO_MODEL:
@@ -690,6 +704,9 @@ def main() -> int:
             {"ts": r["ts"], "status": r["status"]})
         report.append(r)
         print(f"[heal]   => {r['status']}" + (f": {r['error']}" if r.get("error") else ""))
+        if getattr(a, "trusted_before", None) is not None and trusted_snapshot() != a.trusted_before:
+            print("[heal] stopped: the trusted gate machinery changed, so nothing after this could be judged")
+            break
     emit_invoked(a.agent_invoked)
     emit_status([r["status"] for r in report])
     with open(state_p, "w") as f:

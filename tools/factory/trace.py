@@ -1613,8 +1613,13 @@ def finish(in_dir: str, out_dir: str, jt: JobTrace, results: dict, run_status: s
                 continue
             if len(found[prod]) > 1:
                 reasons.append(f"{len(found[prod])} trace files for producer {prod}; only the first was used")
+            try:   # one unreadable file must not cost the other jobs' records
+                lines = read_lines(found[prod][0])
+            except (OSError, ValueError) as e:
+                reasons.append(f"the trace from the {prod} job could not be read ({type(e).__name__}); left out")
+                continue
             files.append(found[prod][0])
-            for p in validate(read_lines(found[prod][0]), across=False):
+            for p in validate(lines, across=False):
                 reasons.append(f"{prod}: {p[len('incomplete: '):] if p.startswith('incomplete: ') else p}")
         for prod in ran:
             if prod not in found:

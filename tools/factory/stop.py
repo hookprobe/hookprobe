@@ -24,7 +24,7 @@ import subprocess
 import sys
 
 WORKFLOWS = ("factory.yml", "autoheal.yml", "factory-probe.yml")   # the workflows that can start a model
-LIVE = ("queued", "in_progress", "waiting", "requested", "pending")
+LIVE = ("requested", "waiting", "pending", "queued", "in_progress")   # in the order a run passes through them
 SWITCH = "FACTORY_AGENTS"
 
 
@@ -33,14 +33,19 @@ def gh(*args) -> str:
 
 
 def live_runs(repo: str, gh_fn=gh) -> list:
-    """[{id, workflow, status}] of the runs to cancel, oldest first. Raises when a list cannot be read."""
-    out = []
+    """[{id, workflow, status}] of the runs to cancel, oldest first. Raises when a list cannot be read.
+
+    GitHub is asked for each live status by name. The newest runs of any status would not do: autoheal.yml starts a
+    (mostly skipped) run for every completed CI run, and on a busy day those push a long live run off the list."""
+    out = {}
     for wf in WORKFLOWS:
-        rows = json.loads(gh_fn("run", "list", "--repo", repo, "--workflow", wf, "--limit", "50",
-                                "--json", "databaseId,status"))
-        out += [{"id": int(r["databaseId"]), "workflow": wf, "status": r["status"]}
-                for r in rows if r.get("status") in LIVE]
-    return sorted(out, key=lambda r: r["id"])
+        for status in LIVE:
+            rows = json.loads(gh_fn("run", "list", "--repo", repo, "--workflow", wf, "--status", status,
+                                    "--limit", "500", "--json", "databaseId,status"))
+            for r in rows:
+                if r.get("status") in LIVE:
+                    out[int(r["databaseId"])] = {"id": int(r["databaseId"]), "workflow": wf, "status": r["status"]}
+    return sorted(out.values(), key=lambda r: r["id"])
 
 
 def stop(repo: str, yes: bool, gh_fn=gh, say=print) -> int:

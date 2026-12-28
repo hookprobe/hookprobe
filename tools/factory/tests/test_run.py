@@ -152,6 +152,10 @@ class Types(unittest.TestCase):
                 ("docs/a.md", "docs/adr/0001-x.md", "docsx/a.md", "./docs/a.md", "docs", "tools/ci/x.py", "docs/a/b/c.md"),
                 ("docs/**", "docs/adr/**", "docs/*.md", "docs/a.md", "tools/**")):
             self.assertEqual(run.glob_match(path, pat), lessons.glob_match(path, pat), (path, pat))
+        for f in (run.glob_match, lessons.glob_match):
+            self.assertFalse(f(".docs/x.md", "docs/**"))                      # a hidden directory is not its namesake
+            self.assertTrue(f(".github/workflows/ci.yml", ".github/**"))
+            self.assertTrue(f("./docs/a.md", "docs/**"))
 
     def test_types_check_runs_in_g0(self):
         with open(os.path.join(ROOT, "tools", "ci", "gates.sh")) as f:

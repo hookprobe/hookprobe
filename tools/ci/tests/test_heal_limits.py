@@ -104,7 +104,7 @@ class Invoke(unittest.TestCase):
 
 
 class Autofix(unittest.TestCase):
-    def autofix(self, spend, rc=0):
+    def autofix(self, spend, rc=0, snapshot=lambda: "s"):
         calls = []
 
         def fake_sh(cmd, cwd=None, env=None, timeout=None, check=False):
@@ -116,7 +116,7 @@ class Autofix(unittest.TestCase):
         gho = os.path.join(out.name, "gho")
         args = SimpleNamespace(agent="claude", max_attempts=1, agent_invoked=False, base="HEAD", wt_root=out.name,
                                agent_timeout=5, emit_patch=os.path.join(out.name, "patch"), push=False, pr_base="main")
-        with patch.object(heal, "sh", fake_sh), patch.object(heal, "trusted_snapshot", return_value="s"), \
+        with patch.object(heal, "sh", fake_sh), patch.object(heal, "trusted_snapshot", side_effect=snapshot), \
                 patch.object(heal, "read_agent_file", return_value=None) as raf, \
                 patch.object(heal, "run_gates") as gates, \
                 patch.object(heal, "invoke_agent", return_value=(rc, "agent log", spend)), \
@@ -126,6 +126,32 @@ class Autofix(unittest.TestCase):
         with open(gho) as f:
             outs = dict(ln.rstrip("\n").split("=", 1) for ln in f)
         return res, outs, calls, gates, raf, args
+
+    def test_tampering_is_reported_whatever_ended_the_attempt(self):
+        for rc, limit in ((0, None), (1, None), (0, "turns")):
+            spend = {"cost_usd": 0.1, "usage": None, "limit": limit, "limit_reason": "stopped" if limit else None}
+            self.snaps = iter(["before", "after", "after"])
+            res, _, calls, gates, _, args = self.autofix(spend, rc, snapshot=lambda: next(self.snaps))
+            self.assertEqual((res["status"], res["detail"]), ("tamper_detected", heal.TAMPERED), (rc, limit))
+            gates.assert_not_called()
+            self.assertEqual(args.trusted_before, "before")               # main() compares with it and stops
+
+    def test_no_attempt_starts_on_machinery_an_earlier_one_changed(self):
+        args = SimpleNamespace(agent="claude", max_attempts=1, agent_invoked=False, base="HEAD", wt_root="/nonexistent",
+                               agent_timeout=5, emit_patch=None, push=False, pr_base="main", trusted_before="before")
+        with tempfile.TemporaryDirectory() as t, patch.object(heal, "trusted_snapshot", return_value="after"), \
+                patch.object(heal, "sh", return_value=SimpleNamespace(returncode=0, stdout="a" * 40, stderr="")), \
+                patch.object(heal, "invoke_agent") as agent, \
+                patch.dict(os.environ, {"FACTORY_GATEWAY_TOKEN": "", "FACTORY_MODEL_BASE_URL": "", "FACTORY_MODEL": ""}):
+            self.assertEqual(heal.autofix(decision(), "log", args, {}, t)["status"], "tamper_detected")
+            agent.assert_not_called()
+
+    def test_the_agents_words_are_not_in_the_commit_message(self):
+        with open(os.path.join(CI, "heal", "heal.py")) as f:
+            src = f.read()
+        msg = src[src.index("    msg = (f\"autofix("):src.index('"commit", "-q", "--no-verify"')]
+        self.assertNotIn("{notes}", msg)
+        self.assertIn("FACTORY_RUN.defuse_notes(notes)", src)
 
     def test_an_attempt_at_its_limit_proposes_nothing_whatever_its_exit_code(self):
         for rc, limit, cost in ((0, "turns", 0.75), (1, "turns", 0.75), (-15, "tool_calls", None)):

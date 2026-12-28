@@ -182,7 +182,7 @@ def scan_doc(doc: str, text: str, tree: tuple, generated=None) -> list:
             out.append(dict({"file": doc, "line": n, "kind": kind, "token": tok, "id": finding_id(kind, doc, tok)},
                             **extra))
     fenced = docs_fix.fenced_lines(text)
-    lines = text.splitlines()
+    lines = [ln.removesuffix("\r") for ln in text.split("\n")]      # numbered as docs_fix.fenced_lines numbers them
     for n, line in enumerate(lines, 1):
         if n in fenced or DATED_ROW_RX.match(line) or exempt(context(lines, n - 1)):
             continue

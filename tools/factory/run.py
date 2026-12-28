@@ -315,7 +315,7 @@ PLACEHOLDERS_REQUIRED = ("ISSUE_TITLE", "ISSUE_BODY", "FENCE_OPEN", "FENCE_CLOSE
 def glob_match(path: str, pattern: str) -> bool:
     """`dir/**` covers everything under dir; otherwise fnmatch on the repo-relative path. The same rule as
     tools/factory/lessons.py glob_match (kept in step by a test), repeated so this file runs on its own."""
-    path = path.lstrip("./")
+    path = path.removeprefix("./")      # one prefix; lstrip("./") also turned `.github/x` into `github/x`
     if pattern.endswith("/**"):
         return path.startswith(pattern[:-2])
     return fnmatch.fnmatchcase(path, pattern)
@@ -1084,7 +1084,11 @@ def exhausted_reason(issue: int, line: str) -> str:
 def agent_runs_busy(repo: str, gh_fn=None, own_run_id: str = "") -> list:
     """Read only. ["<workflow>#<run id>"] of the OTHER runs of factory.yml and autoheal.yml that are in progress,
     whose deciding job (claim, triage) has finished, and that have a model job (agent, review) not yet finished:
-    a run that holds, or is about to hold, a model. Raises when anything cannot be read or is not the expected
+    a run that holds, or is about to hold, a model. A model job GitHub does not list yet has not finished.
+
+    Two claims that decide at the same moment cannot both leave it to the other: the one with the higher run id
+    counts a factory run still in its claim, the one with the lower id does not. A heal run still in triage is not
+    counted (most of them find nothing to do). Raises when anything cannot be read or is not the expected
     shape (the caller fails closed)."""
     g, busy = gh_fn or gh, []
     for wf in AGENT_WORKFLOWS:
@@ -1101,8 +1105,10 @@ def agent_runs_busy(repo: str, gh_fn=None, own_run_id: str = "") -> list:
                 raise ValueError("the job list is not in the expected shape")
             by = {j["name"]: str(j.get("status") or "") for j in jobs}
             if by.get(GATE_JOBS[wf]) != "completed":
-                continue   # still deciding: its own claim counts this run when it does
-            if any(by.get(m, "completed") != "completed" for m in MODEL_JOBS):
+                if wf == AGENT_WORKFLOWS[0] and str(own_run_id or "").isdigit() and r["id"] < int(own_run_id):
+                    busy.append(f"{wf}#{r['id']}")
+                continue
+            if any(by.get(m) != "completed" for m in MODEL_JOBS):
                 busy.append(f"{wf}#{r['id']}")
     return busy
 

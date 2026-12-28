@@ -68,6 +68,12 @@ class FakeGh:
                   if (not p.get("event") or r["event"] == p["event"])
                   and (not p.get("branch") or r["head_branch"] == p["branch"])
                   and (not p.get("head_sha") or r["head_sha"] == p["head_sha"])]
+            if p.get("status") in archive.UNFINISHED:
+                return json.dumps([r["id"] for r in rs if r["status"] == p["status"]]).encode()
+            rs = [r for r in rs if r["status"] == "completed"]
+            if "created" in p:
+                a_, b_ = p["created"].split("..")
+                rs = [r for r in rs if a_ <= r["created_at"] <= b_]
             if "status=success" in q:           # the factory listing (metrics.list_runs): none here
                 rs = []
             if "--paginate" in a:
@@ -197,6 +203,19 @@ class Retention(Base):
         self.assertEqual(ln["status"], "archived")
         self.assertEqual(len([c for c in gh2.calls if c[1:3] == ["run", "download"]]), 4)
         self.assertEqual(sorted(ln["artifacts_missing"]), ["gates-g1", "gates-g3", "gates-g4-sbom"])
+
+    def test_a_run_that_has_not_finished_is_named_and_a_bench_run_is_taken_later(self):
+        waiting = dict(run(70, created="2026-12-15T04:41:00Z"), status="waiting", conclusion=None)
+        late = dict(run(71, created="2026-12-15T05:00:00Z"), status="in_progress", conclusion=None)
+        res = self.collect(FakeGh({"metal.yml": [waiting], "nightly.yml": [late]}))
+        said = [x["problem"] for x in res["index"] if x["entry"] == "listing"]
+        self.assertTrue(any("metal.yml run 70 had not finished (waiting)" in s and "looks back" in s for s in said), said)
+        self.assertTrue(any("nightly.yml run 71" in s and "Collect again from 2026-12-14" in s for s in said), said)
+        # the reviewer approved it after the window: the next week's collection takes it
+        done = run(72, created="2026-12-10T04:41:00Z")
+        self.out = os.path.join(self.t, "out2")
+        res = self.collect(FakeGh({"metal.yml": [done], "nightly.yml": [dict(done, id=73)]}))
+        self.assertEqual([x["run"] for x in res["index"] if x["entry"] == "run"], [72])
 
     def test_a_merged_pr_with_no_ci_run_is_named(self):
         gh = FakeGh({}, merged=[{"number": 14, "headRefOid": "6" * 40, "mergedAt": "2026-12-15T09:00:00Z"}])

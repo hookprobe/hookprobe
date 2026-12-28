@@ -19,7 +19,10 @@ class Gh:
         if any(f in args for f in self.fail):
             raise RuntimeError("gh: HTTP 502")
         if args[:2] == ("run", "list"):
-            return json.dumps(self.runs.get(args[args.index("--workflow") + 1], []))
+            rows = self.runs.get(args[args.index("--workflow") + 1], [])     # newest first, as GitHub returns them
+            if "--status" in args:
+                rows = [r for r in rows if r["status"] == args[args.index("--status") + 1]]
+            return json.dumps(rows[:int(args[args.index("--limit") + 1])])
         return ""
 
 
@@ -43,6 +46,12 @@ class Stop(unittest.TestCase):
         self.assertEqual(cancelled, ["11", "12"])                       # not the completed one, not ci.yml's
         self.assertNotIn("ci.yml", [c[c.index("--workflow") + 1] for c in gh.calls if "--workflow" in c])
         self.assertEqual(set(stop.WORKFLOWS), {"factory.yml", "autoheal.yml", "factory-probe.yml"})
+
+    def test_a_live_run_behind_many_newer_ones_is_still_cancelled(self):
+        busy = [{"databaseId": n, "status": "completed"} for n in range(2000, 1000, -1)]
+        gh = Gh({"autoheal.yml": busy + [{"databaseId": 7, "status": "in_progress"}]})
+        self.assertEqual(stop.stop("o/r", True, gh, lambda s: None), 0)
+        self.assertIn(("run", "cancel", "7", "--repo", "o/r"), gh.calls)
 
     def test_a_switch_that_cannot_be_set_cancels_nothing_and_says_so(self):
         gh, said = Gh(RUNS, fail=("variable",)), []

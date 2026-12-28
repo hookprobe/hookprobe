@@ -50,21 +50,25 @@ PROBLEMS_CAP = 20
 TEXT_CAP = 160
 
 # Every module specifier of a file, wherever its statement breaks across lines: `... from 'x'`, `import 'x'`.
-FROM_RX = re.compile(r"""\bfrom\s*(['"])(?P<spec>[^'"\n]*)\1""")
-BARE_IMPORT_RX = re.compile(r"""\bimport\s*(['"])(?P<spec>[^'"\n]*)\1""")
-DYNAMIC_RX = re.compile(r"\bimport\s*\(")
-REQUIRE_RX = re.compile(r"\brequire\s*\(")
+# _S: what JavaScript allows between two tokens, comments included (`from /* */ 'x'` is an import). _STR: a quoted
+# string with the other kind of quote and escapes inside it; a specifier written with either is on no allowed list.
+_S = r"(?:[\s\ufeff]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n\r\u2028\u2029]*[\n\r\u2028\u2029])*"
+_STR = r"""(['"])(?P<spec>(?:(?!\1)[^\\\n]|\\[\s\S])*)\1"""
+FROM_RX = re.compile(r"\bfrom" + _S + _STR)
+BARE_IMPORT_RX = re.compile(r"\bimport" + _S + _STR)
+DYNAMIC_RX = re.compile(r"\bimport" + _S + r"\(")
+REQUIRE_RX = re.compile(r"\brequire" + _S + r"\(")
 TEST_RX = re.compile(r"\b(?:test|it)\s*\(")
 ASSERT_RX = re.compile(r"\bassert\s*[.(]")
 NOT_RUN_RX = re.compile(r"\.\s*(?:skip|only|todo)\b|\b(?:skip|only|todo)\s*:")
 INERT = (
     (re.compile(r"\bprocess\b"), "`process`"),
     (re.compile(r"\bglobalThis\b|\bglobal\s*[.\[]"), "the global object"),
-    (re.compile(r"\bfetch\s*\("), "`fetch`"),
-    (re.compile(r"\beval\s*\("), "`eval`"),
-    (re.compile(r"\bFunction\s*\("), "`Function`"),
+    (re.compile(r"\bfetch" + _S + r"\("), "`fetch`"),
+    (re.compile(r"\beval" + _S + r"\("), "`eval`"),
+    (re.compile(r"\bFunction" + _S + r"\("), "`Function`"),
     (re.compile(r"\.\s*constructor\b|\[\s*['\"]constructor['\"]\s*\]"), "`.constructor`"),
-    (re.compile(r"\bimport\s*\.\s*meta\b"), "`import.meta`"),
+    (re.compile(r"\bimport" + _S + r"\." + _S + r"meta\b"), "`import.meta`"),
     (re.compile(r"\bWebSocket\b|\bXMLHttpRequest\b"), "a network client"),
 )
 

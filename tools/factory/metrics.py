@@ -139,7 +139,8 @@ def _is_decision(first_line: str) -> bool:
 
 
 def load(paths) -> tuple:
-    """({trace_id: run summary}, [(path, problem)]). An invalid trace is reported, never counted."""
+    """({trace_id: run summary}, [(path, problem)]). An invalid trace is reported, never counted. An incomplete one
+    is valid (`incomplete:` notes say what is missing) and is counted; the report names it (`complete`)."""
     tr = tracemod()
     runs, bad = {}, []
     for path in trace_files(paths):
@@ -147,7 +148,8 @@ def load(paths) -> tuple:
             lines = tr.read_lines(path)
             if lines and _is_decision(lines[0]):
                 continue      # a decision trace (ADR 0088, archived weekly) is the history of an ADR, not a run
-            probs = tr.validate(lines)
+            notes = tr.validate(lines)
+            probs = [p for p in notes if not p.startswith("incomplete:")]
         except (OSError, ValueError) as e:
             probs = [f"cannot read: {type(e).__name__}"]
         if probs:
@@ -156,6 +158,7 @@ def load(paths) -> tuple:
         if not lines:
             continue
         s = summarise(lines)
+        s["complete"] = s["complete"] and not notes
         s["path"] = os.path.relpath(path, ROOT) if path.startswith(ROOT) else path
         runs.setdefault(s["trace_id"], s)
     return runs, bad

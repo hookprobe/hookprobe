@@ -143,7 +143,7 @@ def load(directory: str = LESSONS) -> list:
 
 def glob_match(path: str, pattern: str) -> bool:
     """`dir/**` covers everything under dir; otherwise fnmatch on the repo-relative path."""
-    path = path.lstrip("./")
+    path = path.removeprefix("./")      # one prefix; lstrip("./") also turned `.github/x` into `github/x`
     if pattern.endswith("/**"):
         return path.startswith(pattern[:-2])
     return fnmatch.fnmatchcase(path, pattern)

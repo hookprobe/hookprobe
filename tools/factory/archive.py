@@ -468,6 +468,7 @@ def collect(since: str, until: str, out_dir: str, repo: str, gh=None, archive_di
     sealed = checkpointed_months(checkpoints_dir)
     index, skipped, listing = [], [], []
     budget = {"total": 0}
+    note_unfinished(repo, [*m.WORKFLOWS, *(CI_WORKFLOWS if ci else ())], start, end, gh, listing)
     with tempfile.TemporaryDirectory(prefix="factory-archive-") as tmp:
         for wf, artifact in m.WORKFLOWS.items():
             ids = set()
@@ -598,6 +599,31 @@ def list_ci_runs(repo: str, wf: str, query: str, start, end, gh, problems: list)
     return out
 
 
+UNFINISHED = ("in_progress", "queued", "waiting")
+WAITS_FOR_A_PERSON = ("release.yml", "metal.yml")   # an environment's reviewer may start the job days later
+LOOK_BACK = datetime.timedelta(days=7)
+
+
+def note_unfinished(repo: str, workflows, start, end, gh, problems: list) -> None:
+    """Say which runs created in [start, end] have not finished: their traces are not in this collection, and the
+    next one starts after they were created. A run of WAITS_FOR_A_PERSON is taken then all the same (LOOK_BACK)."""
+    m = _metrics()
+    window = f"{start.strftime(m.STAMP)}..{end.strftime(m.STAMP)}"
+    for wf in workflows:
+        for status in UNFINISHED:
+            q = f"repos/{repo}/actions/workflows/{wf}/runs?created={window}&status={status}&per_page=100"
+            try:
+                ids = json.loads(gh(["gh", "api", q, "-q", "[.workflow_runs[].id]"]) or b"null")
+                ids = [i for i in ids if isinstance(i, int)]
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, TypeError) as e:
+                problems.append(f"{wf} {status} {window}: not listed ({type(e).__name__})")
+                continue
+            for i in ids:
+                problems.append(f"{wf} run {i} had not finished ({status}): not collected. " + (
+                    "The next weekly collection looks back for it" if wf in WAITS_FOR_A_PERSON else
+                    f"Collect again from {start.date().isoformat()} once it has"))
+
+
 def merged_prs(repo: str, since: str, until: str, gh, problems: list) -> list:
     """[(number, head sha)] of the pull requests merged in [since, until] (read-only search)."""
     try:
@@ -635,8 +661,9 @@ def ci_candidates(repo: str, start, end, gh, listing: list, index: list) -> list
     pushes to main, then arm-gates (one run per push to main, as ci.yml), then every completed factory-probe.yml run
     (operator-dispatched, phase 13)."""
     def every(wf, query=""):
+        since = start - LOOK_BACK if wf in WAITS_FOR_A_PERSON else start   # a run already archived is skipped
         return [(wf, r, {"commits": [r["head_sha"]] if SHA_RX.match(str(r.get("head_sha"))) else [], "pr": None})
-                for r in list_ci_runs(repo, wf, query, start, end, gh, listing)
+                for r in list_ci_runs(repo, wf, query, since, end, gh, listing)
                 if not query or (r.get("event") == "push" and r.get("head_branch") == CI_MAIN)]
     res = every("release.yml") + every("metal.yml") + every("nightly.yml")
     for n, sha in merged_prs(repo, start.date().isoformat(), end.date().isoformat(), gh, listing):
