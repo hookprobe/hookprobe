@@ -16,6 +16,7 @@
 //! | [`Candidate::ControlLinkWithoutBroadcast`] | An ExpressLRS control link has been on air for some time and no location broadcast was received | The link's firings, and the absence of any broadcast |
 //! | [`Candidate::ControlLinkWithSteadyEmitter`] | An ExpressLRS control link and a steady emitter that was seen to come on air have been on air together for some time, and are two links of one system | The link's firings and the steady emitter's |
 //! | [`Candidate::ControlLinkWithPeriodicEmitter`] | The same, for an emitter that switches on and off at a fixed period | The link's firings and the periodic emitter's |
+//! | [`Candidate::EmitterAtTwoReceivers`] | The firings of one rule with matching settings at two receivers, on air together for some time, are one transmitter that both heard | Each receiver's firings, apart |
 //!
 //! ## What a hypothesis is not
 //!
@@ -47,13 +48,21 @@
 //! - **Nor is an emitter that keeps a period.** The periodic rule matches every
 //!   transmitter with a fixed frame timing, and there are more of those than of
 //!   transmitters that never pause. It is paired on the same two conditions, with the
-//!   lowest confidence of the five. No frame timing is compared with anything: the
+//!   lowest confidence of all. No frame timing is compared with anything: the
 //!   period only tells one such emitter from another where two receivers measured it.
 //!   A steady emitter and a periodic one that both came on air beside a link are two
 //!   candidates for one place, and each pairing says so by its confidence.
 //!
-//! Only an ExpressLRS detection counts as a control link for the last four hypotheses.
-//! An unknown frequency hopper does not: that rule also matches Bluetooth.
+//! - **Two receivers that hear matching settings have not been shown to hear one
+//!   transmitter.** The sixth hypothesis proposes it and joins nothing: each receiver's
+//!   firings stay an activity of their own, with their own hypotheses, and
+//!   [`Hypothesis::elsewhere`] only names the other. Two transmitters with the same
+//!   settings, one near each receiver, give the same hypothesis, and it says so first
+//!   among its alternatives. It is made once for a pair of activities; three receivers
+//!   are three pairs.
+//!
+//! Only an ExpressLRS detection counts as a control link for the four hypotheses about
+//! one. An unknown frequency hopper does not: that rule also matches Bluetooth.
 //!
 //! The correlator learns when watching began from the first thing it is told, so the
 //! caller should [`tick`](Correlator::tick) it from the start, not only once something is
@@ -76,7 +85,9 @@
 //!   firings and each saying in [`Hypothesis::receivers`] how many receivers had a
 //!   matching activity then. Nothing joins them: matching settings are a similarity, not
 //!   a key. They are counted as one link, not two, where a pairing asks how many links
-//!   there are.
+//!   there are. Once the two have surely been on air together for
+//!   [`Config::min_overlap_us`], [`Candidate::EmitterAtTwoReceivers`] proposes that they
+//!   are one transmitter, and still joins nothing.
 //! - **A bound is the caller's statement.** A clock further off than its bound gives a
 //!   wrong pairing, and nothing here can tell.
 //! - **Receiver 0 is the correlator's own**: the node that reads spectra itself. When
@@ -102,7 +113,7 @@ use spectrum_ingest::{Detection, PeriodicDetection, SteadyDetection};
 
 /// The method every hypothesis names, as the schema requires.
 pub const METHOD_NAME: &str = "rf-correlate";
-pub const METHOD_VERSION: u16 = 5;
+pub const METHOD_VERSION: u16 = 6;
 /// The class of every record this crate could give rise to (ADR 0089 D2).
 pub const EVIDENCE_CLASS: &str = "Inferred";
 
@@ -112,6 +123,7 @@ pub const MAX_WITH_BROADCAST: u8 = 30;
 pub const MAX_WITHOUT_BROADCAST: u8 = 25;
 pub const MAX_WITH_STEADY: u8 = 20;
 pub const MAX_WITH_PERIODIC: u8 = 16;
+pub const MAX_AT_TWO_RECEIVERS: u8 = 20;
 
 /// Thresholds. All are heuristics.
 #[derive(Debug, Clone, Copy)]
@@ -203,6 +215,7 @@ pub enum Candidate {
     ControlLinkWithoutBroadcast,
     ControlLinkWithSteadyEmitter,
     ControlLinkWithPeriodicEmitter,
+    EmitterAtTwoReceivers,
 }
 
 /// An explanation the hypothesis could not rule out.
@@ -232,6 +245,7 @@ impl Candidate {
             Candidate::ControlLinkWithSteadyEmitter | Candidate::ControlLinkWithPeriodicEmitter => {
                 &[Alternative::UnrelatedTransmitters, Alternative::AnotherSignalThatMatchesTheRule]
             }
+            Candidate::EmitterAtTwoReceivers => &[Alternative::SeveralEmittersWithTheSameSettings, Alternative::AnotherSignalThatMatchesTheRule],
         }
     }
 
@@ -243,6 +257,7 @@ impl Candidate {
             Candidate::ControlLinkWithoutBroadcast => MAX_WITHOUT_BROADCAST,
             Candidate::ControlLinkWithSteadyEmitter => MAX_WITH_STEADY,
             Candidate::ControlLinkWithPeriodicEmitter => MAX_WITH_PERIODIC,
+            Candidate::EmitterAtTwoReceivers => MAX_AT_TWO_RECEIVERS,
         }
     }
 }
@@ -286,6 +301,10 @@ pub struct Hypothesis {
     /// The periodic emitter it rests on, for
     /// [`Candidate::ControlLinkWithPeriodicEmitter`], with the same meaning of its times.
     pub periodic: Option<Support>,
+    /// The other receiver's firings it rests on, for
+    /// [`Candidate::EmitterAtTwoReceivers`]. They stay that receiver's own activity:
+    /// the hypothesis joins nothing.
+    pub elsewhere: Option<Support>,
     /// The most firings with these settings seen in a single window. Above 1, the
     /// "several emitters" alternative has direct support.
     pub concurrent: u8,
@@ -344,7 +363,8 @@ struct Activity {
     without_broadcast_reported: bool,
     /// Any broadcast frame at all was heard while it was on air.
     heard_a_broadcast: bool,
-    /// Broadcast slots it has been paired with.
+    /// Slots it has been paired with: a broadcast, a span, or the same settings at
+    /// another receiver.
     paired: u32,
 }
 
@@ -778,6 +798,7 @@ impl<const A: usize> Correlator<A> {
             broadcast: other.filter(|_| candidate == Candidate::BroadcastWithControlLink),
             steady: other.filter(|_| candidate == Candidate::ControlLinkWithSteadyEmitter),
             periodic: other.filter(|_| candidate == Candidate::ControlLinkWithPeriodicEmitter),
+            elsewhere: other.filter(|_| candidate == Candidate::EmitterAtTwoReceivers),
             concurrent: a.concurrent_max,
             receivers,
             confidence_pct: core::cmp::min(confidence, candidate.max_confidence()),
@@ -793,7 +814,37 @@ impl<const A: usize> Correlator<A> {
             sink(hypothesis(Candidate::ContinuingEmitter, &a, None, confidence));
         }
 
-        // the remaining four concern a control link, which only ExpressLRS is known to be
+        // The same settings at another receiver, surely on air together for long enough:
+        // proposed as one transmitter heard twice, once for the pair, by whichever of the
+        // two is judged first. Both stay activities of their own.
+        let mut pairs = 0u32;
+        for (j, x) in self.acts.iter().enumerate() {
+            let Some(x) = x else { continue };
+            if j == i || x.sightings < min_firings || a.paired & (1 << j) != 0 || !a.heard_also_as(x, tol) || a.sure_overlap_us(x) < self.cfg.min_overlap_us {
+                continue;
+            }
+            a.paired |= 1 << j;
+            pairs |= 1 << j;
+            // a rule that names a protocol says more than one that names none; coming on
+            // air together says more than overlapping; and a receiver that had two firings
+            // in one window has shown that more than one transmitter has these settings
+            let apart = a.first_us.abs_diff(x.first_us).saturating_add(a.first_bound_us).saturating_add(x.first_bound_us);
+            let mut confidence = if a.source == Source::ElrsSignature { MAX_AT_TWO_RECEIVERS } else { MAX_AT_TWO_RECEIVERS / 2 };
+            if apart > self.cfg.onset_tol_us {
+                confidence /= 2;
+            }
+            if a.concurrent_max > 1 || x.concurrent_max > 1 {
+                confidence /= 2;
+            }
+            sink(hypothesis(Candidate::EmitterAtTwoReceivers, &a, Some(x.support()), confidence));
+        }
+        for (j, x) in self.acts.iter_mut().enumerate() {
+            if let (Some(x), true) = (x, pairs & (1 << j) != 0) {
+                x.paired |= 1 << i;
+            }
+        }
+
+        // the next four concern a control link, which only ExpressLRS is known to be
         if a.source == Source::ElrsSignature {
             // one link heard by two receivers is counted once: by the first of its activities
             let is_link = |x: &Activity| x.source == Source::ElrsSignature && x.sightings >= min_firings;
@@ -916,7 +967,7 @@ mod tests {
         assert_eq!(got.len(), 1);
         let h = got[0];
         assert_eq!((h.candidate, h.confidence_pct, h.concurrent), (Candidate::ContinuingEmitter, 30, 1));
-        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 5 });
+        assert_eq!(h.method, RuleRef { name: "rf-correlate", version: 6 });
         assert!(h.alternatives.contains(&Alternative::SeveralEmittersWithTheSameSettings));
         assert_eq!(
             h.emitter,
@@ -1431,12 +1482,20 @@ mod tests {
             c.broadcast_placed(Source::RemoteId, 5, Placed { receiver: 0, at_us: seq as u64 * WINDOW_US + 100 * MS, bound_us: 0 }, |h| got.push(h));
         }
         assert_eq!(c.live(), 3);
-        assert_eq!(kinds(&got), [Candidate::ContinuingEmitter, Candidate::ContinuingEmitter, Candidate::BroadcastWithControlLink, Candidate::BroadcastWithControlLink]);
+        assert_eq!(
+            kinds(&got),
+            [Candidate::ContinuingEmitter, Candidate::ContinuingEmitter, Candidate::EmitterAtTwoReceivers, Candidate::BroadcastWithControlLink, Candidate::BroadcastWithControlLink]
+        );
         // Each receiver's firings are its own activity: no two "at once", full confidence.
         // The first to be formed did not yet know of the second.
-        assert_eq!(got.iter().map(|h| (h.emitter.receiver, h.receivers, h.concurrent, h.confidence_pct)).collect::<Vec<_>>(), [(1, 1, 1, 30), (2, 2, 1, 30), (1, 2, 1, 20), (2, 2, 1, 20)]);
+        assert_eq!(
+            got.iter().map(|h| (h.emitter.receiver, h.receivers, h.concurrent, h.confidence_pct)).collect::<Vec<_>>(),
+            [(1, 1, 1, 30), (2, 2, 1, 30), (2, 2, 1, 20), (1, 2, 1, 20), (2, 2, 1, 20)]
+        );
+        // that the two are one transmitter is proposed once, and joins nothing
+        assert_eq!(got[2].elsewhere.map(|s| s.receiver), Some(1));
         // one link and one broadcast: the clear case, said for each receiver's firings
-        assert!(got[2..].iter().all(|h| h.broadcast.unwrap().handle == Some(5) && h.emitter.sightings >= 3));
+        assert!(got[3..].iter().all(|h| h.broadcast.unwrap().handle == Some(5) && h.emitter.sightings >= 3 && h.elsewhere.is_none()));
 
         // The same firings handed over as one receiver's are two transmitters at once.
         let mut c = Correlator::<8>::new(Config::default()).unwrap();
@@ -1458,6 +1517,167 @@ mod tests {
         }
         let pairs: Vec<_> = got.iter().filter(|h| h.candidate == Candidate::BroadcastWithControlLink).map(|h| (h.emitter.receiver, h.receivers, h.confidence_pct)).collect();
         assert_eq!(pairs, [(1, 1, 10), (2, 1, 10)]);
+    }
+
+    /// Every hypothesis that two receivers heard one transmitter: (the receiver judged,
+    /// the other, confidence, the window of the judged receiver's it was formed in).
+    fn at_two(got: &[Hypothesis]) -> Vec<(u8, u8, u8, u32)> {
+        got.iter()
+            .filter(|h| h.candidate == Candidate::EmitterAtTwoReceivers)
+            .map(|h| (h.emitter.receiver, h.elsewhere.expect("the other receiver's firings").receiver, h.confidence_pct, h.emitter.last_window))
+            .collect()
+    }
+
+    #[test]
+    fn matching_settings_at_two_receivers_are_proposed_as_one_transmitter_once_for_the_pair() {
+        // Receivers 1 and 2 hear a link with the same settings for twenty windows, 137 ms
+        // apart, each time good to 2 ms.
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..20u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 2, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+        }
+        // Once, from the first of the two to be judged when they had surely been on air
+        // together for two seconds. They began at 0.137 s for sure by 0.139 s. When
+        // receiver 1's sixth window ends at 2.4 s, receiver 2 was last heard at 2.137 s:
+        // 1.996 s. Receiver 2's sixth window ends at 2.537 s, and that is when.
+        assert_eq!(at_two(&got), [(2, 1, 20, 5)]);
+        let h = got.iter().find(|h| h.candidate == Candidate::EmitterAtTwoReceivers).unwrap();
+        assert_eq!((h.alternatives, h.receivers, h.concurrent), (&[Alternative::SeveralEmittersWithTheSameSettings, Alternative::AnotherSignalThatMatchesTheRule][..], 2, 1));
+        assert!(!h.may_open_alert() && !h.establishes_identity() && h.confidence_pct <= MAX_AT_TWO_RECEIVERS);
+        assert!(h.broadcast.is_none() && h.steady.is_none() && h.periodic.is_none());
+        let (mine, theirs) = (h.emitter, h.elsewhere.unwrap());
+        assert_eq!((mine.source, theirs.source, mine.rule, mine.sightings, theirs.sightings), (Source::ElrsSignature, Source::ElrsSignature, theirs.rule, 6, 6));
+        // it joined nothing: two activities, each with its own receiver's firings
+        assert_eq!(c.live(), 2);
+        assert_eq!(c.activities().map(|a| (a.receiver, a.sightings)).collect::<Vec<_>>(), [(1, 20), (2, 20)]);
+
+        // Times good to no better than a second: the two were on air together for sure
+        // only from 1.137 s to a second before the last sighting, which makes two seconds
+        // when receiver 1's eleventh window ends at 4.4 s
+        let late = |bound: u64, windows: u32| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            for seq in 0..windows {
+                heard(&mut c, 1, seq, 0, bound, 4_000, &mut got);
+                heard(&mut c, 2, seq, 137 * MS, bound, 4_000, &mut got);
+            }
+            at_two(&got)
+        };
+        assert_eq!(late(1_000 * MS, 20), [(1, 2, 20, 10)]);
+        // and with times good to five seconds, never in twenty windows
+        assert_eq!(late(5_000 * MS, 20), []);
+
+        // A hopper of unknown protocol at two receivers: half, since its rule names nothing
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            for (receiver, shift) in [(1u8, 0), (2, 137 * MS)] {
+                c.detection_placed(&unknown(seq), Placed { receiver, at_us: seq as u64 * WINDOW_US + shift, bound_us: 2 * MS }, |h| got.push(h));
+            }
+        }
+        assert_eq!(at_two(&got), [(2, 1, 10, 5)]);
+
+        // Other settings at the second receiver, or a link beside a hopper: nothing
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 2, seq, 137 * MS, 2 * MS, 2_000, &mut got);
+            c.detection_placed(&unknown(seq), Placed { receiver: 3, at_us: seq as u64 * WINDOW_US, bound_us: 2 * MS }, |h| got.push(h));
+        }
+        assert_eq!((c.live(), at_two(&got)), (3, vec![]));
+    }
+
+    #[test]
+    fn what_makes_one_transmitter_at_two_receivers_less_likely() {
+        // The second receiver begins to hear it four seconds after the first: it may have
+        // come into range, or it may be another transmitter that came on air then
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..30u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            if seq >= 10 {
+                heard(&mut c, 2, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+            }
+        }
+        assert_eq!(at_two(&got), [(2, 1, 10, 15)]);
+
+        // One receiver had two firings with these settings in one window: more than one
+        // transmitter has them, and which of them the other receiver hears is not known
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 2, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+        }
+        assert_eq!(at_two(&got), [(2, 1, 10, 5)]);
+        // and the same when it is the other receiver that had them
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 2, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+            heard(&mut c, 2, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+        }
+        assert_eq!(at_two(&got), [(2, 1, 10, 5)]);
+
+        // First heard 2.9 s apart is together, if the times are good enough to say so:
+        // with each good to 100 ms, they may have been 3.1 s apart
+        let apart = |bound: u64| {
+            let mut c = Correlator::<8>::new(Config::default()).unwrap();
+            let mut got = Vec::new();
+            for seq in 0..30u32 {
+                heard(&mut c, 1, seq, 0, bound, 4_000, &mut got);
+                if seq >= 7 {
+                    heard(&mut c, 2, seq, 100 * MS, bound, 4_000, &mut got);
+                }
+            }
+            at_two(&got).iter().map(|&(.., confidence, _)| confidence).collect::<Vec<_>>()
+        };
+        assert_eq!((apart(2 * MS), apart(100 * MS)), (vec![20], vec![10]));
+
+        // A receiver's firings count only once the rule has fired there in enough windows,
+        // however short the time the two must overlap for
+        let mut c = Correlator::<8>::new(Config { min_overlap_us: 300_000, ..Config::default() }).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..5u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            if seq >= 3 {
+                heard(&mut c, 2, seq, 0, 2 * MS, 4_000, &mut got);
+            }
+        }
+        assert_eq!(at_two(&got), [], "two windows at the second receiver, which overlap the first's for long enough");
+        heard(&mut c, 2, 5, 0, 2 * MS, 4_000, &mut got);
+        assert_eq!(at_two(&got).len(), 1);
+
+        // Three receivers are three pairs, each proposed once
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..12u32 {
+            for receiver in 1..=3u8 {
+                heard(&mut c, receiver, seq, receiver as u64 * 50 * MS, 2 * MS, 4_000, &mut got);
+            }
+        }
+        let mut pairs: Vec<(u8, u8)> = at_two(&got).iter().map(|&(a, b, ..)| (a.min(b), a.max(b))).collect();
+        pairs.sort_unstable();
+        assert_eq!(pairs, [(1, 2), (1, 3), (2, 3)]);
+        assert!(at_two(&got).iter().all(|&(.., confidence, _)| confidence == 20));
+
+        // The second receiver's link stops and is dropped; one with the same settings
+        // begins there eight seconds in. That is a new activity and a new pair, of two
+        // that did not come on air together
+        let mut c = Correlator::<8>::new(Config::default()).unwrap();
+        let mut got = Vec::new();
+        for seq in 0..40u32 {
+            heard(&mut c, 1, seq, 0, 2 * MS, 4_000, &mut got);
+            if !(10..20).contains(&seq) {
+                heard(&mut c, 2, seq, 137 * MS, 2 * MS, 4_000, &mut got);
+            }
+        }
+        assert_eq!(at_two(&got).iter().map(|&(a, b, confidence, _)| (a, b, confidence)).collect::<Vec<_>>(), [(2, 1, 20), (2, 1, 10)]);
     }
 
     #[test]
@@ -1765,7 +1985,7 @@ mod tests {
         assert_eq!(kinds(&got), [Candidate::ContinuingEmitter, WITH_PERIODIC]);
         let h = got[1];
         assert_eq!((h.confidence_pct, h.broadcast, h.steady, h.concurrent), (16, None, None, 1));
-        assert_eq!((h.emitter.source, h.method), (Source::ElrsSignature, RuleRef { name: "rf-correlate", version: 5 }));
+        assert_eq!((h.emitter.source, h.method), (Source::ElrsSignature, RuleRef { name: "rf-correlate", version: 6 }));
         let p = h.periodic.unwrap();
         assert_eq!((p.source, p.rule, p.handle, p.receiver), (Source::PeriodicEmitter, Some(PERIODIC_RULE), None, 0));
         // it rests on when the span was first measured, and is said once the two had
