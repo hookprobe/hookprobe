@@ -112,7 +112,8 @@ Whether decoding and retaining Remote ID fields is lawful for a given customer i
 |---|---|
 | Handshake and record protection (`htp-noise`: X25519 + ML-KEM-768, anti-replay window, rekey) | Code, tested under QEMU; device-to-control-plane use proven further |
 | Device-to-control-plane link and enrolment | Code; partly on metal |
-| Node-to-node exchange of observations | **Nothing exists** |
+| Node-to-node exchange of observations | A host library for radio aggregates, tested on a made-up link and called by nothing (`os/rf/node-exchange`, 2026-12-28). No two nodes have exchanged anything |
+| Comparison of two nodes' records | The arithmetic for occupied spans, in the same library: for how long both were surely on air at once, with both nodes' time uncertainty against it. It writes no edge. The two nodes' clocks can be measured against each other over their channel, so it needs no source of common time. One node's whole side is there too, and two of them have found on made-up air what both heard, through breaks in a made-up link and restarts. All of it is a host library and called by nothing |
 | Consensus (DSM) and node identity scheme (NEURO) of ADR 0004 | Design only |
 | Conductor (ADR 0071): workers compute under single-use capabilities | Bench only; not an observation mesh |
 
