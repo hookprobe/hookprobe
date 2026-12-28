@@ -1,0 +1,56 @@
+From 93c60c70aa708982d6287a3246cf846bcc7421cc Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:13:49 +0000
+Subject: [PATCH] factory(mc-ui-feature): issue #3140
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ os/mission-control/src/components/NetworkLive.tsx | 11 ++++++++++-
+ os/mission-control/src/store/api.ts               |  2 ++
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/os/mission-control/src/components/NetworkLive.tsx b/os/mission-control/src/components/NetworkLive.tsx
+index c564a9d98..f8ff8d564 100644
+--- a/os/mission-control/src/components/NetworkLive.tsx
++++ b/os/mission-control/src/components/NetworkLive.tsx
+@@ -44,6 +44,13 @@ const SAMPLE: DeviceRow[] = [
+   S('7', 'Network printer', '10.66.0.51', 'lan_only', 'Printer'),
+   S('8', 'Kitchen camera', '10.66.0.42', 'quarantine', 'Camera'),
+ ];
++/** Why the device is in its zone, by `policy_basis`; a missing or unknown value gets no sentence. */
++const BASIS = new Map<string, string>([
++  ['default', 'No rule applies to this device, so it has full access.'],
++  ['signed', 'A line in your signed DEVICES.TXT puts it in this zone.'],
++  ['owner_rule', 'A rule you made in Mission Control puts it in this zone.'],
++  ['new_device', 'It is restricted because it is new and you have not approved it yet.'],
++]);
+ 
+ function zoneOf(d: DeviceRow): string {
+   return d.policy && ZONES.some((z) => z.key === d.policy) ? d.policy : 'full';
+@@ -174,7 +181,9 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
+           return (
+             <>
+               <div class="dev-facts">
+-                <p class="l0-card-sub">Zone<b>{ZONES.find((z) => z.key === zoneOf(d()))?.label}</b></p>
++                <p class="l0-card-sub">Zone<b>{ZONES.find((z) => z.key === zoneOf(d()))?.label}</b>
++                  <Show when={BASIS.get(d().policy_basis ?? '')}>{(why) => <span>{why()}</span>}</Show>
++                </p>
+                 <p class="l0-card-sub">Identified as<b>{kindOf(d())}{d().confidence ? ` (${d().confidence}% via ${d().id_source})` : ''}</b></p>
+                 <p class="l0-card-sub">Address<b>{d().ip}</b></p>
+                 <p class="l0-card-sub">Hardware address<b>{d().mac ?? '—'}{d().private_mac ? ' (private)' : ''}</b></p>
+diff --git a/os/mission-control/src/store/api.ts b/os/mission-control/src/store/api.ts
+index b3b2f3653..42fdebc4c 100644
+--- a/os/mission-control/src/store/api.ts
++++ b/os/mission-control/src/store/api.ts
+@@ -153,6 +153,8 @@ export interface DeviceRow {
+   active?: boolean;
+   source?: string;
+   policy?: string;
++  /** where `policy` comes from: default | signed | owner_rule | new_device; absent on older devices */
++  policy_basis?: string;
+   label?: string | null;
+   /** discovery D1: identification + the key that links private-MAC rotations */
+   model?: string | null;
+-- 
+2.56.1
+

@@ -1,0 +1,40 @@
+From 8641656093838e5110946e1bb3f0422261403fcd Mon Sep 17 00:00:00 2001
+From: homepods <3350272+homepods@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:06:45 +0000
+Subject: [PATCH] factory(mc-ui-fix): issue #3097
+
+Proposed by tools/factory (ADR 0084). Notes are in the pull request.
+---
+ os/mission-control/src/styles/layer0.css | 2 +-
+ os/mission-control/src/styles/shell.css  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/os/mission-control/src/styles/layer0.css b/os/mission-control/src/styles/layer0.css
+index e51a970b8..ab5d5ad95 100644
+--- a/os/mission-control/src/styles/layer0.css
++++ b/os/mission-control/src/styles/layer0.css
+@@ -101,7 +101,7 @@
+ .l0-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+ .l0-chip { font: inherit; font-size: 13px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--hp-border); background: none; color: var(--hp-text-secondary); cursor: pointer; }
+ .l0-chip:hover { color: var(--hp-text-primary); }
+-.l0-chip.is-on { background: rgba(0,180,255,.14); border-color: var(--hp-cyan); color: #fff; }
++.l0-chip.is-on { background: var(--hp-color-state-selected); border-color: var(--hp-cyan); color: var(--hp-text-primary); }
+ 
+ /* Timeline */
+ .tl { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; align-items: start; }
+diff --git a/os/mission-control/src/styles/shell.css b/os/mission-control/src/styles/shell.css
+index 83174ff2c..a6429b12c 100644
+--- a/os/mission-control/src/styles/shell.css
++++ b/os/mission-control/src/styles/shell.css
+@@ -112,7 +112,7 @@
+ 
+ /* ── Banners ────────────────────────────────────────────────────────────── */
+ .hp-banner { margin: 12px 20px 0; padding: 8px 14px; border-radius: var(--hp-radius); font-size: 13px; line-height: 1.4; }
+-.hp-banner--sample { background: rgba(255, 170, 0, 0.10); border: 1px solid rgba(255, 170, 0, 0.5); color: #ffd27a; }
++.hp-banner--sample { background: var(--hp-color-status-attention-subtle); border: 1px solid var(--hp-color-status-attention-border); color: var(--hp-color-status-attention-fg); }
+ .hp-banner strong { margin-right: 6px; }
+ 
+ /* ── Buttons shared by Drawer / PlanDiff ────────────────────────────────── */
+-- 
+2.56.1
+

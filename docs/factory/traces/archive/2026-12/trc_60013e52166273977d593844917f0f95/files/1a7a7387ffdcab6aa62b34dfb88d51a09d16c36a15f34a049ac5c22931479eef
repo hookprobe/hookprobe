@@ -1,0 +1,5 @@
+**What was wrong.** Two style rules still wrote retired colours as literals: the "Sample data" banner (`.hp-banner--sample`, amber) and the selected filter chip (`.l0-chip.is-on`, cyan tint and white text).
+
+**What changed.** In `os/mission-control/src/styles/shell.css` the banner's background, border and text now use the `--hp-color-status-attention-subtle`, `-border` and `-fg` variables. In `os/mission-control/src/styles/layer0.css` the selected chip uses `--hp-color-state-selected` and `--hp-text-primary`; its `border-color` is unchanged. No markup or wording changed.
+
+**How it was verified.** I read both rules, checked that the variables are defined in `brand/dist/tokens.css` (including the dark theme that `layouts/Shell.astro` sets and imports) and that `brand/dist/legacy-bridge.css` maps `--hp-text-primary`. I could not run the UI, the tests or `tools/brand/lint.py`: the gates will.
