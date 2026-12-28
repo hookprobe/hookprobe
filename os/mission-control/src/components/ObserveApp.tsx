@@ -131,7 +131,7 @@ const ObserveApp: Component = () => {
 
         <div class="obs-grid">
           <nav class="pcard obs-sources" aria-label="Sources">
-            <p class="l0-label" style={{ padding: '0 8px 6px' }}>Sources</p>
+            <p class="l0-label" style={{ padding: '0 var(--hp-space-8) var(--hp-space-8)' }}>Sources</p>
             <For each={['All', ...SOURCES] as (Src | 'All')[]}>{(s) => (
               <button class={`shell-rail-item${src() === s ? ' is-active' : ''}`} aria-pressed={src() === s} onClick={() => setSrc(s)} style={{ 'justify-content': 'space-between' }}>
                 <span>{s}</span><span class="l0-num" style={{ 'font-weight': 400, 'font-size': '12px' }}>{counts()[s] ?? 0}</span>

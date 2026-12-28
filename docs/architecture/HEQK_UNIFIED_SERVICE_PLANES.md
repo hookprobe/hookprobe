@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# HEQK unified service planes
+# Unified service planes of heqk
 
 **Status:** proposal for review, 2026-12-24. Nothing here is decided. Baseline: `main` at `dbe43b8`.
 Companion to [`HOOKPROBE_FULL_STACK_VS_HEQK_ONLY.md`](HOOKPROBE_FULL_STACK_VS_HEQK_ONLY.md).

@@ -20,7 +20,7 @@ export default async function (t) {
   await go('/admin/identity');
   ok(await page.locator('[aria-label="Settings"] button.shell-rail-item').count() === 8 && await page.locator('nav[aria-label="Administration pages"] a').count() === 3, 'admin: eight sections, Configuration and keys and Shell');
   ok(await vis(page.getByText(/Platform manifest/)), 'admin: manifest card');
-  ok(await page.locator('.inc-status', { hasText: '✓' }).count() >= 5, 'admin: granted capabilities listed');
+  ok(await page.locator('.inc-status:has(svg)').count() >= 5, 'admin: granted capabilities listed');
   await page.click('[aria-label="Settings"] >> text=Signed packs'); await page.waitForTimeout(150);
   ok(await page.locator('[aria-label="Pack type"] .l0-chip').count() === 10, 'admin: ten pack types (incl. internet, Wi-Fi, firewall, OS image)');
   ok(await page.locator('button:has-text("Upload and verify")').isDisabled(), 'admin: upload disabled in preview');

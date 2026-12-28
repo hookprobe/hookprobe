@@ -51,7 +51,7 @@ const CustomersApp: Component = () => {
         }>
           <div class="obs-grid obs-grid--wide">
             <nav class="pcard obs-sources" aria-label="Tenant tree">
-              <p class="l0-label" style={{ padding: '0 8px 6px' }}>Tenant tree</p>
+              <p class="l0-label" style={{ padding: '0 var(--hp-space-8) var(--hp-space-8)' }}>Tenant tree</p>
               <For each={TREE}>{(x, i) => (
                 <button class={`shell-rail-item${sel() === i() ? ' is-active' : ''}`} aria-pressed={sel() === i()} onClick={() => setSel(i())}
                   style={{ 'padding-left': `${12 + x.depth * 16}px`, 'justify-content': 'space-between' }}>

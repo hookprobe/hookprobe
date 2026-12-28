@@ -117,13 +117,13 @@ export function buildShieldChange(
       return {
         kind, domain: p.domain,
         summary:   `"${p.domain}" will be allowed on all devices — never blocked, even by a list.`,
-        technical: `whitelist += ${p.domain} (source: user) · dnsXai cache purge for domain · reload`,
+        technical: `allowlist += ${p.domain} (source: user) · dnsXai cache purge for domain · reload`,
       };
     case 'remove-allow':
       return {
         kind, domain: p.domain,
         summary:   `"${p.domain}" removed from your allow list — normal filtering resumes for it.`,
-        technical: `whitelist -= ${p.domain} · dnsXai cache purge · reload`,
+        technical: `allowlist -= ${p.domain} · dnsXai cache purge · reload`,
       };
     case 'add-block':
       return {

@@ -28,6 +28,8 @@ import { approve, askOwnerKey } from '../store/approve';
 import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
 import { startNetworkLive } from '../store/networkLive';
+import Icon from './Icon';
+import PlanStep from './PlanStep';
 
 type Sec = 'edge' | 'packs' | 'signing' | 'identity' | 'ai' | 'audit' | 'feedback' | 'reset';
 /** The device's refusals for a password change, in words (kernel ownerapi::rotate_owner_key). */
@@ -150,7 +152,7 @@ const AdministrationApp: Component = () => {
                 <div class="pcard span-12">
                   <p class="l0-label">Platform manifest · {caps().source === 'device' ? 'reported by this device' : 'sample (the device has not reported its own)'}</p>
                   <div class="l0-chips">
-                    <For each={caps().granted}>{(c) => <span class="inc-status" style={{ color: 'var(--hp-text-primary)' }}>✓ {c}</span>}</For>
+                    <For each={caps().granted}>{(c) => <span class="inc-status" style={{ color: 'var(--hp-text-primary)' }}><Icon name="check" inline /> {c}</span>}</For>
                   </div>
                   <Show when={caps().denied.length > 0}>
                     <p class="l0-label" style={{ 'margin-top': '8px' }}>Not granted on this hardware</p>
@@ -210,7 +212,7 @@ const AdministrationApp: Component = () => {
                   <ol class="plan-steps" aria-label="Upload progress">
                     <For each={STEPS}>{([s, label]) => {
                       const i = STEPS.findIndex(([x]) => x === s), cur = STEPS.findIndex(([x]) => x === step());
-                      return <li class={`plan-step${i < cur || step() === 'done' ? ' plan-step--done' : i === cur ? ' plan-step--now' : ''}`}>{label}{s === 'upload' && step() === 'upload' && file() ? ` ${Math.round((sent() / file()!.size) * 100)}%` : ''}</li>;
+                      return <PlanStep cls={`plan-step${i < cur || step() === 'done' ? ' plan-step--done' : i === cur ? ' plan-step--now' : ''}`}>{label}{s === 'upload' && step() === 'upload' && file() ? ` ${Math.round((sent() / file()!.size) * 100)}%` : ''}</PlanStep>;
                     }}</For>
                   </ol>
                 </Show>
@@ -330,7 +332,7 @@ const AdministrationApp: Component = () => {
             </Show>
 
             <Show when={sec() === 'reset'}>
-              <div class="pcard" style={{ 'border-color': 'rgba(255,107,107,.45)' }}>
+              <div class="pcard" style={{ 'border-color': 'var(--hp-color-status-critical-border)' }}>
                 <p class="l0-label" style={{ color: 'var(--hp-color-status-critical-fg)' }}>Factory reset</p>
                 <p class="l0-card-sub">Erases owner settings (owner rules, a rotated sign-in key, alert hook, uploaded packs) and restarts the device as shipped. Sign in afterwards with the key on its label. Not touched: your signed boot files and an enrolled signing (owner) key — only re-flashing the device removes that.</p>
                 <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>Type ERASE to confirm

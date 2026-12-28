@@ -45,4 +45,4 @@ ADR 0023 D4 gains the RF finding classes in its observe-only list: `decide()` ma
 
 ## Open items
 1. Whether the five-stage progression applies to network detections as well. This draft assumes RF only.
-2. Whether a provisional RF alert changes Qsecbit. Proposed: no.
+2. Whether a provisional RF alert changes QSecBit. Proposed: no.

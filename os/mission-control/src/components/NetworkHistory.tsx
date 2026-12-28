@@ -47,10 +47,10 @@ const NetworkHistory: Component<{ related: string[] }> = (p) => {
           <div data-address={h.address}>
             <p style={{ margin: '0 0 4px' }}><strong>{h.address}</strong></p>
             <Show when={h.connections.length + h.names.length > 0} fallback={<p class="pcard-note">{h.note || 'Nothing is held about this device and this address.'}</p>}>
-              <For each={h.connections}>{(c) => <p data-row style={{ margin: '0 0 6px' }}>This device connected: {connectionText(c)}.</p>}</For>
+              <For each={h.connections}>{(c) => <p data-row style={{ margin: '0 0 var(--hp-space-8)' }}>This device connected: {connectionText(c)}.</p>}</For>
               <Show when={h.connections.length === 0}><p class="pcard-note">No connection from this device to it is held.</p></Show>
               <For each={h.names}>{(n) => (
-                <p data-row style={{ margin: '0 0 6px', 'overflow-wrap': 'anywhere' }}>{n.inferred ? 'Probably' : 'Known as'} <strong>{n.name}</strong><br /><span class="l0-muted">{nameText(n)}</span></p>
+                <p data-row style={{ margin: '0 0 var(--hp-space-8)', 'overflow-wrap': 'anywhere' }}>{n.inferred ? 'Probably' : 'Known as'} <strong>{n.name}</strong><br /><span class="l0-muted">{nameText(n)}</span></p>
               )}</For>
               <p class="pcard-note">{othersText(h.others)}{h.complete ? '' : ' The device could not give everything it holds.'}</p>
             </Show>

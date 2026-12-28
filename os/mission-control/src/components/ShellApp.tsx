@@ -20,7 +20,7 @@ const COMMANDS = ['help', 'version', 'info', 'uptime', 'interface show wan', 'qs
 const PRIVILEGED: Record<string, number> = { 'config confirm': MSG.CFG_CONFIRM, 'config rollback': MSG.CFG_ROLLBACK };
 
 const ShellApp: Component = () => {
-  const [lines, setLines] = createSignal<string[]>(['HEQK Management Environment · type help', '']);
+  const [lines, setLines] = createSignal<string[]>(['heqk management environment · type help', '']);
   const [cmd, setCmd] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [unavailable, setUnavailable] = createSignal('');

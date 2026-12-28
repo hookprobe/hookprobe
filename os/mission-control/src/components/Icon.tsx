@@ -1,6 +1,7 @@
 /**
  * Icon — the shell's bundled stroke icons (TR-03: no icon font or CDN; works air-gapped).
  * Decorative by default (aria-hidden); the label always sits next to it.
+ * `inline`: as tall as the text it stands in.
  */
 import { type Component } from 'solid-js';
 
@@ -22,12 +23,16 @@ const PATHS: Record<string, string> = {
   knowledge: 'M5 4h11l3 3v13H5zM9 9h6M9 13h6M9 17h4',
   admin:     'M12 15m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1',
   approvals: 'M4 12l5 5L20 6',
+  check:     'M4 12l5 5L20 6',
+  close:     'M6 6l12 12M18 6L6 18',
+  warning:   'M12 4l9 16H3zM12 10v4M12 17v.5',
+  star:      'M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.3l1.2-6.3L3 9.6l6.3-.8z',
   more:      'M5 12h.01M12 12h.01M19 12h.01',
   pro:       'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
 };
 
-const Icon: Component<{ name: string; size?: number }> = (props) => (
-  <svg width={props.size ?? 18} height={props.size ?? 18} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+const Icon: Component<{ name: string; size?: number; inline?: boolean; filled?: boolean }> = (props) => (
+  <svg class={props.inline ? 'icon-inline' : undefined} width={props.inline ? '1em' : props.size ?? 18} height={props.inline ? '1em' : props.size ?? 18} viewBox="0 0 24 24" fill={props.filled ? 'currentColor' : 'none'} stroke="currentColor"
        stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d={PATHS[props.name] ?? PATHS.more} />
   </svg>

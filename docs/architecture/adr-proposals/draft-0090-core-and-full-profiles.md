@@ -26,7 +26,7 @@ hardware profile of ADR 0003 keeps its meaning.
 ### D2 · `heqk-only` is complete alone **[operator's decision; the line itself is vision]**
 It boots, serves management, forwards packets, heals and updates with no HookProbe service present. No HookProbe
 service is on its boot path, in its supervisor's critical set, in `decide()` or in the packet path (extends
-ADR 0089 D4). Which functions are HEQK and which are HookProbe services is listed in the matrix.
+ADR 0089 D4). Which functions are heqk and which are HookProbe services is listed in the matrix.
 
 ### D3 · A signed, versioned manifest selects the profile **[vision]**
 The manifest names the deployment profile, a version counter that only increases, the release it applies to, the

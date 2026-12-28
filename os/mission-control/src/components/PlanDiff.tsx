@@ -13,6 +13,8 @@
  * the reconciler's progress; without it the plan honestly stays at Staged.
  */
 import { type Component, For, Show, createSignal, onCleanup } from 'solid-js';
+import Icon from './Icon';
+import PlanStep from './PlanStep';
 
 export interface DiffLine { kind: 'added' | 'removed' | 'unchanged' | 'changed'; text: string }
 
@@ -89,14 +91,14 @@ const PlanDiff: Component<Props> = (props) => {
           </div>
         )}</For>
       </div>
-      <For each={props.warnings ?? []}>{(w) => <p class="plan-diff-warn" role="note">⚠ {w}</p>}</For>
+      <For each={props.warnings ?? []}>{(w) => <p class="plan-diff-warn" role="note"><Icon name="warning" inline /> {w}</p>}</For>
 
       {/* Progress: one step list, so the current state is never colour-only. */}
       <Show when={phase() !== 'idle' && phase() !== 'rejected'}>
         <ol class="plan-steps" aria-label="Plan progress">
-          <li class={stepClass(phase(), 'staged', wasStaged())}>Staged</li>
-          <li class={stepClass(phase(), 'applying', wasStaged())}>Applying</li>
-          <li class={stepClass(phase(), 'verified', wasStaged())}>{phase() === 'volatile' ? 'Not kept across restart' : 'Applied and verified'}</li>
+          <PlanStep cls={stepClass(phase(), 'staged', wasStaged())}>Staged</PlanStep>
+          <PlanStep cls={stepClass(phase(), 'applying', wasStaged())}>Applying</PlanStep>
+          <PlanStep cls={stepClass(phase(), 'verified', wasStaged())}>{phase() === 'volatile' ? 'Not kept across restart' : 'Applied and verified'}</PlanStep>
         </ol>
       </Show>
 
@@ -106,7 +108,7 @@ const PlanDiff: Component<Props> = (props) => {
           ? 'Staged. Waiting for the reconciler to start.'
           : 'Staged. Nothing is live yet; this updates when the reconciler applies it.')}
         {phase() === 'applying' && 'Applying. The reconciler is making the change.'}
-        {phase() === 'verified' && '✓ Applied and verified.'}
+        {phase() === 'verified' && <><Icon name="check" inline /> Applied and verified.</>}
         {phase() === 'volatile' && 'Applied, but not kept across a restart.'}
         {phase() === 'failed' && 'Failed. Nothing new was applied.'}
         {note() && ` ${note()}`}

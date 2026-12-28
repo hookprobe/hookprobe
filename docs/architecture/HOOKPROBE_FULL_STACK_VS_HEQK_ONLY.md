@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# HookProbe Full Stack and HEQK Only: two profiles of one system
+# HookProbe Full Stack and heqk Only: two profiles of one system
 
 **Status:** proposal for review, 2026-12-24. Baseline: `main` at `dbe43b8`.
 
@@ -32,7 +32,7 @@ that already exist, and flags the wording for the operator to settle (ADR draft 
 
 | Term in the request | Proposed meaning | Existing mechanism |
 |---|---|---|
-| HEQK Only | The **core profile**: the smallest feature set that is a useful, self-healing appliance | A feature list like `tools/ci/shipping-features.txt` |
+| heqk Only | The **core profile**: the smallest feature set that is a useful, self-healing appliance | A feature list like `tools/ci/shipping-features.txt` |
 | HookProbe Full Stack | The **full profile**: core plus optional planes | The same, with more features, and capability grants per ADR 0003 (`grant = presence ∧ known-good ∧ policy`) |
 
 Neither profile contains Linux.

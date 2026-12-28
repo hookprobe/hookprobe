@@ -304,10 +304,10 @@ export function rowBand(r: QsecbitScoreRow): Band {
   return r.band === 'GREEN' || r.band === 'AMBER' || r.band === 'RED' ? r.band : bandOf(r.score);
 }
 
-export const BAND_TEXT: Record<Band, { mark: string; word: string; line: string }> = {
-  GREEN: { mark: '🟢', word: 'GREEN', line: 'All clear · Protected' },
-  AMBER: { mark: '🟡', word: 'AMBER', line: 'Monitoring · Stay alert' },
-  RED: { mark: '🔴', word: 'RED', line: 'Under attack · Defending' },
+export const BAND_TEXT: Record<Band, { word: string; line: string }> = {
+  GREEN: { word: 'GREEN', line: 'All clear · Protected' },
+  AMBER: { word: 'AMBER', line: 'Monitoring · Stay alert' },
+  RED: { word: 'RED', line: 'Under attack · Defending' },
 };
 
 export function resilience(risk: number): number {

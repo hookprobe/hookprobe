@@ -25,7 +25,7 @@ const RestartButton: Component<{ sample?: boolean; primary?: boolean; label?: st
     } finally { setBusy(false); }
   };
   return (
-    <span style={{ display: 'inline-flex', 'flex-direction': 'column', gap: '6px' }}>
+    <span style={{ display: 'inline-flex', 'flex-direction': 'column', gap: 'var(--hp-space-8)' }}>
       <button class={`hp-btn${props.primary ? ' hp-btn--primary' : ''}`} disabled={props.sample || busy()} onClick={() => void run()}>{props.label ?? 'Restart now'}</button>
       <Show when={props.sample}><span class="gate-reason">Preview: on a device this restarts it (device password).</span></Show>
       <Show when={msg()}><span class="pro-sub" role="status">{msg()}</span></Show>

@@ -509,7 +509,7 @@ const InvestigateApp: Component = () => {
                           </Show>
                         </Show>
 
-                        <div class="inv-hyp-label" style={{ 'margin-top': '14px' }}>Retention &amp; storage</div>
+                        <div class="inv-hyp-label" style={{ 'margin-top': 'var(--hp-space-12)' }}>Retention &amp; storage</div>
                         <Show when={evidenceStatsStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading evidence stats…" />}>
                           <Show when={evidenceStatsStatus() !== 'error'} fallback={<LiveState kind="error" label="Evidence stats unavailable" reason={evidenceStatsError() ?? undefined} />}>
                             {(() => {

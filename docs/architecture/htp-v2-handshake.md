@@ -202,7 +202,7 @@ MUST-level rules surfaced by the independent adversarial review; they close gaps
 - **Tenant binding (Finding 8).** Include `identity.tenant` (+ LDevID issuer/serial) in the signed auth transcripts; the gateway verifies the handshake realm matches its own (defence-in-depth for recursive multi-tenancy).
 - **Data nonces & epochs (Finding 7).** Data AEAD uses per-direction, **per-epoch counter** nonces, reset to 0 on each rekey (the key changes, so no reuse); add a `rekey_id`/epoch tag to the data frame (or document trial-decryption during the `OLD_KEY_TTL` grace). State the per-key record cap.
 - **REKEY public-value binding (Finding 9).** Fold `rekey_id || gw_epk' || client_epk' || ct_pq'` into `PRK'` (Extract salt or Expand info), matching the initial handshake's ciphertext+pubkey binding (X-Wing-style). Compute every transcript over the **reassembled, fragment-header-stripped** logical message.
-- **Software-PUF tier custody (Finding 5).** On TPM-less boards use **hedged ML-DSA** signing (deterministic keygen + fault attacks → online key recovery otherwise); document that the `software` tier offers **no clone resistance** (a single PUF + public-helper-data leak permanently clones the identity, with no key to rotate), and have QSECBIT down-weight its trust accordingly.
+- **Software-PUF tier custody (Finding 5).** On TPM-less boards use **hedged ML-DSA** signing (deterministic keygen + fault attacks → online key recovery otherwise); document that the `software` tier offers **no clone resistance** (a single PUF + public-helper-data leak permanently clones the identity, with no key to rotate), and have QSecBit down-weight its trust accordingly.
 - **XX role assignment.** For symmetric mesh peers, fix initiator=client-role / responder=gateway-role deterministically (e.g., by node-id ordering) so the `*-auth`/`*-id` context strings cannot be confused under simultaneous open.
 
 ---
@@ -246,7 +246,7 @@ IDevID_pub  = { ed25519_pub, ml_dsa_pub }                         # the hybrid b
 | **DICE** | SoCs exposing a DICE/CDI chain | `dice` | Identity derived along the DICE measured-boot chain; `sealed:true`. |
 | **Software-PUF** | Pi 5 / CM5 / RK3588 (no TPM) | `software` | **Never stored**; regenerated each boot from PUF + helper data via fuzzy extractor; `sealed:false` but hardware-anchored. This is the common Pi path (ADR 0003 notes `type=software` is typical for Pi 5/CM5). |
 
-The handshake is **identical** across tiers — it always authenticates the same hybrid `IDevID_pub`/LDevID bundle. The tier only changes *where the private key is custodied and how strongly it is sealed*, surfaced honestly in the manifest so the operator (and QSECBIT scoring) can weight trust accordingly. Capabilities, not branches: the handshake code reads `crypto.device_identity` + the LDevID, never "is this a Pi?".
+The handshake is **identical** across tiers — it always authenticates the same hybrid `IDevID_pub`/LDevID bundle. The tier only changes *where the private key is custodied and how strongly it is sealed*, surfaced honestly in the manifest so the operator (and QSecBit scoring) can weight trust accordingly. Capabilities, not branches: the handshake code reads `crypto.device_identity` + the LDevID, never "is this a Pi?".
 
 ---
 
@@ -318,7 +318,7 @@ A fresh cryptanalyst pass (web-grounded vs SIGMA / TLS 1.3 / Noise / X-Wing / FI
 3. **[fixed · MED] Residual asymmetric DoS after the cookie (Finding 3)** → §2.9 (cookie bound to `node_id`+`H(ek_pq)`, single-use, rate-limit).
 4. **[fixed · MED] X25519 all-zero / KEM input validation unspecified (Finding 4)** → §2.9.
 5. **[fixed · MED] Suite floor implicit (Finding 6)** → §2.9 (reject below-floor, require both hybrid legs).
-6. **[fixed · MED] Software-PUF clone-once + deterministic ML-DSA fault risk (Finding 5)** → §2.9 (hedged ML-DSA; honest no-clone-resistance note; QSECBIT down-weight).
+6. **[fixed · MED] Software-PUF clone-once + deterministic ML-DSA fault risk (Finding 5)** → §2.9 (hedged ML-DSA; honest no-clone-resistance note; QSecBit down-weight).
 7. **[fixed · LOW→MED] Data-nonce contradiction / no epoch tag (Finding 7); tenant not bound (Finding 8); REKEY public values not folded + frag-transcript (Finding 9); XX role assignment** → §2.9.
 
 **Confirmed sound by the second review:** SIGMA sign/MAC split, role/reflection separation (distinct context strings + fresh nonces), KCI (IK responder side), hybrid-KEM combiner binding (ciphertext+pubkey via the transcript salt — more conservative than X-Wing), ephemeral-KEM forward secrecy, ML-KEM implicit-rejection (no decap oracle), key-schedule domain separation, PSK fail-closed demotion, negotiation-tamper detection.

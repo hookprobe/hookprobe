@@ -39,7 +39,8 @@ UI = "os/mission-control/src"
 BASELINE = "tools/brand/baseline.json"
 UI_FILES = (".css", ".tsx", ".ts", ".astro")
 DEBT_RULES = ("D1", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "E1", "W1")       # counted per file; every one stays in the baseline
-RECORDS = ("docs/adr/", "docs/factory/", "docs/research/")      # dated records: they keep the words of their day
+# dated records: they keep the words of their day
+RECORDS = ("docs/adr/", "docs/factory/", "docs/research/", "docs/design/metal-evidence/", "docs/architecture/adr-proposals/RATIFICATION")
 PICTURES = ("assets/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
 SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")
@@ -517,6 +518,13 @@ def lowerable(root, counts) -> list:
             for rule, files in sorted(base.items()) for f, allowed in sorted(files.items()) if counts.get(rule, {}).get(f, 0) < allowed]
 
 
+def check_theme_colour(root, t) -> list:
+    """The colour Mission Control gives the browser's own bars must be its canvas."""
+    want = t.hex("color.dark.surface.canvas").lower()
+    return [f"D1 {f}:{src.line(m.start())}: theme-color is {m.group(1)}; the canvas is {want}"
+            for f, src in ui_sources(root).items() for m in source.THEME_COLOUR.finditer(src.code) if m.group(1).lower() != want]
+
+
 def explain(rules, rule) -> str:
     """The card of one rule; empty when there is no such rule."""
     for c in rules["checks"]:
@@ -532,7 +540,7 @@ def drift(root) -> int:
     debt, ui, docs = ui_debt(root, t), ui_words(root, rules), docs_words(root, rules)
     print("# Brand drift\n\n## Mission Control, per rule (gate g0: a count per file may only fall)")
     for rule, files in debt.items():
-        print(f"{rule}: {sum(files.values())} in {len(files)} files; most in {max(files, key=files.get)} ({max(files.values())})")
+        print(f"{rule}: {sum(files.values())}" + (f" in {len(files)} files; most in {max(files, key=files.get)} ({max(files.values())})" if files else ""))
     named, raw = work.adoption(ui_sources(root))
     print(f"Colours that come from a token: {named} of {named + raw} ({100 * named // max(1, named + raw)}%)")
     low = lowerable(root, debt)
@@ -558,7 +566,7 @@ def check(root) -> list:
     errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_briefs(root, rules)
     for rel in public_files(root):
         errs += check_text(read(root, rel), rules, rel)
-    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_names(root) + check_text_colour(root, t)
+    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_names(root) + check_text_colour(root, t)
 
 
 def main(argv=None) -> int:

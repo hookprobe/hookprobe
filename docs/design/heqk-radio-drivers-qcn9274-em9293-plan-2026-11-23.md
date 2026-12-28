@@ -64,7 +64,7 @@ authenticator stay in their own EL0 component (the `el0-wpa` pattern). Keys stay
 | **M4 data path** | NTB16/32 + NDP `IPS0` session framing over bulk, giving raw IPv4/IPv6 (no L2). The modem appears as an **L3 point-to-point WAN**, like `ppp0`. | `cdc_ncm` (BSD) + spec | M |
 | **M5 integration** | WAN failover in the existing `uplink` logic (the V1 `fts-wan-failover` behaviour is the spec); IPv6 from IP_CONFIGURATION + SLAAC on the link; SIM PIN sealed; manifest capability `cellular`; Mission Control signal/registration views | existing heqk logic | M |
 
-Leverage: M1/M2 give heqk **USB on every platform**. That includes CM5 (RP1's xHCI), RK3588, USB
+What it opens: M1/M2 give heqk **USB on every platform**. That includes CM5 (RP1's xHCI), RK3588, USB
 serial consoles and USB Ethernet. Modem firmware updates stay an off-device operator procedure for now.
 
 **Development path** (evidence class in brackets):

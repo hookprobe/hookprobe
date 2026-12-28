@@ -6,7 +6,7 @@ Status: **DECIDED 2026-11-12 — option D** (owner-key-signed command envelopes;
 
 1. Replace `hsh-dev` with a production transport, not a production build of the development protocol.
 2. The management plane stays separate from the packet dataplane.
-3. Authenticate the owner; authorise **each** privileged operation through HEQK capabilities.
+3. Authenticate the owner; authorise **each** privileged operation through heqk capabilities.
 4. Diagnostics are read-only by default; changes use an explicit elevated transaction.
 5. Confirmation is bound to the staged change, with a timeout, a connectivity check and automatic rollback.
 6. The transport is never a trust anchor: the signed kernel and the owner identity stay authoritative.

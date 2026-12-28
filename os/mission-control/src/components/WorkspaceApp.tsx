@@ -6,6 +6,7 @@
 import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { workItems, loadWork, togglePin, clearUnpinned, type WorkType } from '../store/recents';
 import AppShell from './AppShell';
+import Icon from './Icon';
 
 type Filter = 'All' | 'Pinned' | WorkType;
 const FILTERS: Filter[] = ['All', 'Pinned', 'Incident', 'Screen'];
@@ -65,7 +66,7 @@ const WorkspaceApp: Component = () => {
                   <tr>
                     <td>
                       <button class="tb-icon" style={{ 'min-height': '36px', 'min-width': '36px' }} aria-pressed={!!w.pinned}
-                        aria-label={w.pinned ? `Unpin ${w.title}` : `Pin ${w.title}`} onClick={() => togglePin(w.key)}>{w.pinned ? '★' : '☆'}</button>
+                        aria-label={w.pinned ? `Unpin ${w.title}` : `Pin ${w.title}`} onClick={() => togglePin(w.key)}><Icon name="star" size={16} filled={w.pinned} /></button>
                     </td>
                     <td><span class="inc-status">{w.type}</span></td>
                     <td><a href={w.href} style={{ color: 'var(--hp-text-primary)', 'font-weight': 500 }}>{w.title}</a></td>

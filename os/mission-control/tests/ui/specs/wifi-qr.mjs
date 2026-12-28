@@ -30,8 +30,12 @@ export default async function (t) {
   const want = GOLD.find((c) => c.text === 'WIFI:T:SAE;S:HookProbe-Home;P:correct horse battery;;').rows;
   const got = await rendered(page);
   ok(got.length === want.length && got.every((r, i) => r === want[i]), `Share QR: the rendered code is the expected ${want.length}×${want.length} matrix for WIFI:T:SAE;S:HookProbe-Home;…`);
-  ok(await page.evaluate(() => getComputedStyle(document.querySelector('svg.qr-code rect')).fill || document.querySelector('svg.qr-code rect').getAttribute('fill')) !== null
-    && await page.locator('svg.qr-code rect').getAttribute('fill') === '#fff' && await page.locator('svg.qr-code path').getAttribute('fill') === '#000', 'Share QR: dark modules on a white quiet zone (scannable in the dark theme)');
+  // a phone camera needs dark modules on a light ground: measure the colours as drawn, not their names
+  const [ground, module] = await page.evaluate(() => ['rect', 'path'].map((e) => {
+    const [r, g, b] = getComputedStyle(document.querySelector(`svg.qr-code ${e}`)).fill.match(/[\d.]+/g).map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }));
+  ok(ground > 0.8 && (ground + 0.05) / (module + 0.05) >= 12, 'Share QR: dark modules on a white quiet zone (scannable in the dark theme)');
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);
   ok(!(await vis(sheet)), 'Share QR: Esc closes it');
 }

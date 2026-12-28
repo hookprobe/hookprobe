@@ -37,6 +37,7 @@ import {
   type PlannerStatus, type PlannerResponse,
 } from '../store/plannerApi';
 import PlanDiff from './PlanDiff';
+import Icon from './Icon';
 
 type Phase = 'checking' | 'not-configured' | 'unreachable' | 'idle' | 'loading' | 'answered' | 'error';
 
@@ -212,7 +213,7 @@ const CommandPalette: Component<Props> = (props) => {
                     </div>
 
                     <For each={resp().warnings}>
-                      {(w) => <div class="cmd-warning">⚠ {w}</div>}
+                      {(w) => <div class="cmd-warning"><Icon name="warning" inline /> {w}</div>}
                     </For>
 
                     {/* The plan-as-diff — deterministically computed by aegis::reconcile_network, never

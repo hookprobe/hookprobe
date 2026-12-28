@@ -195,7 +195,7 @@ at TC cost, self-reverts, and a concurrent legit client is never dropped.
 ## Phase 4 — Detection acceleration (A76 AOT dotprod + DGA unstub)
 
 **Goal.** Give the A76 AOT blob `+dotprod`/`+fp16`, and ship the `dga-lm` int8 char-level DGA classifier
-as a **pure-CPU** signed Wasm module — no NPU — so QSECBIT's `p_attack` stops returning 0.0 on the
+as a **pure-CPU** signed Wasm module — no NPU — so QSecBit's `p_attack` stops returning 0.0 on the
 flagship.
 
 **Changes.**
@@ -206,7 +206,7 @@ flagship.
   intrinsic. CI quantization/model-card stage next to AOT precompile (x86 CI, signed OCI model artifact).
 - A72 / no-dotprod fallback: same module recompiled with widening NEON (SMULL/SADALP semantics),
   int8 weights L2-resident.
-- Wire QSECBIT `p_attack` to the `dga-lm` score. New flat token **`ml_cpu`**.
+- Wire QSecBit `p_attack` to the `dga-lm` score. New flat token **`ml_cpu`**.
 
 **Must-fix (#2) baked into acceptance.** Two-stage SDOT gate (see top).
 
@@ -214,13 +214,13 @@ flagship.
 | Gate | Check |
 |---|---|
 | **SDOT two-stage (#2)** | `.wat` has `relaxed_dot`; `.a76.cwasm` disasm has `SDOT`. If (b) fails: ship without the throughput claim. |
-| A76 budget | `dga-lm` ≤ 5 ms per epoch batch, model ≤ 256 KB (L2-resident), within the 50 ms QSECBIT epoch. |
+| A76 budget | `dga-lm` ≤ 5 ms per epoch batch, model ≤ 256 KB (L2-resident), within the 50 ms QSecBit epoch. |
 | **A72 budget-gate** (ADR 0014 D6) | if the A72 NEON path misses the epoch, `ml_cpu` is **not granted** there (`present_unsafe`/`absent`) and `p_attack` stays 0.0 — scoped, not global. Do not force it. |
 | Determinism | `dga-lm` is advisory/observe-only (C9) → relaxed-SIMD OK per ADR 0021 D7; any persisted training label is re-scored off-device, never taken from the device's fast-path number. |
-| Score | QSECBIT composite exceeds the ~AMBER (0.50) ceiling on a genuine DGA input on the flagship. |
+| Score | QSecBit composite exceeds the ~AMBER (0.50) ceiling on a genuine DGA input on the flagship. |
 | Signing | `dga-lm` cosign + ML-DSA signed, model-carded (SBOM), digest-pinned. |
 
-**Definition of done.** On a Pi 5/CM5, a DGA domain drives `p_attack > 0` and lifts the QSECBIT score; on
+**Definition of done.** On a Pi 5/CM5, a DGA domain drives `p_attack > 0` and lifts the QSecBit score; on
 Pi 4 the term is honestly scoped-out if it misses budget.
 
 ---
@@ -241,7 +241,7 @@ Pi 4 the term is honestly scoped-out if it misses budget.
 | T1 tests | workspace tests + clippy green (incl. the #1 refill regression + #2 SDOT-disasm check). |
 | T2 qemu-user | per-arch smoke. |
 | T3 arm64 system VM | boots, self-provisions, manifest classifies `edge-*`/`bcm2712`. |
-| **T4 metal (Pi 5/CM5)** | SELFTEST PASS; **tokens granted exactly**: `tc_bpf`, `resource_shed_v2`, `ml_cpu`, `ptp_hw` **granted**; `xdp_native`/`xdp_zerocopy`/NPU **absent** (base tier). Pentest matrix (attack caught + legit passes, both directions). Shed-v2 engages under flood + self-reverts + legit passes. macb HW timestamps live. QSECBIT `p_attack` live. Mirror-liveness selftest green. |
+| **T4 metal (Pi 5/CM5)** | SELFTEST PASS; **tokens granted exactly**: `tc_bpf`, `resource_shed_v2`, `ml_cpu`, `ptp_hw` **granted**; `xdp_native`/`xdp_zerocopy`/NPU **absent** (base tier). Pentest matrix (attack caught + legit passes, both directions). Shed-v2 engages under flood + self-reverts + legit passes. macb HW timestamps live. QSecBit `p_attack` live. Mirror-liveness selftest green. |
 
 **Definition of done.** A signed base-tier image boots on stock Pi 5/CM5, grants exactly the base-tier
 tokens, catches the attack matrix while never dropping a legit client, sheds a flood sub-second, and runs

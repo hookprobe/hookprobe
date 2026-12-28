@@ -163,7 +163,7 @@ The spine maps onto the Readme's target layout:
 
 ## 6. Phased build plan
 
-**Phase 1 — the Readme core (highest leverage; build this first).**
+**Phase 1 — the Readme core (unblocks the most; build this first).**
 Prove the spine's hinge end to end on one board:
 1. Debian **bootc base** image (`base/`) that builds with `podman build`, signs with cosign, and `bootc upgrade`/`rollback` works (UEFI tier; Pi-native updates via OCI-derived A/B image-sync from the same image — ADR 0019).
 2. **Bootstrap probe** (`bootstrap/`): one-shot scanner + classifier (DT/DMI/virt tree) → writes the **signed Platform Manifest** (`manifest/` schema 2) to the persistent partition, exposed over the **RO manifest UDS**.

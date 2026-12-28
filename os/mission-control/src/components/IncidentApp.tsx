@@ -231,7 +231,7 @@ const IncidentApp: Component = () => {
                   </Show>
 
                   <Show when={tab() === 'summary'}>
-                    <h2 style={{ margin: 0, 'font-size': '18px' }}>Executive summary</h2>
+                    <h2 style={{ margin: 0, 'font-size': '16px' }}>Executive summary</h2>
                     <Show when={!sample()} fallback={
                       <p>A camera in the kitchen tried to reach a known malware server and probe other devices. HookProbe isolated it within seconds. No data left the network. Recommended next step: update or replace the camera.</p>
                     }>

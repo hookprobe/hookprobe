@@ -17,6 +17,7 @@ import { isEncryptedPem } from '../store/keyBackup';
 import { anchorView, anchorState, refreshAnchor, enroll, rotate } from '../store/anchor';
 import { networkView } from '../store/networkLive';
 import { approve, askOwnerKey } from '../store/approve';
+import Icon from './Icon';
 
 const input = { font: 'inherit', 'font-size': '16px', 'min-height': '44px', padding: '0 12px', background: 'var(--hp-surface)', color: 'var(--hp-text-primary)', border: '1px solid var(--hp-border)', 'border-radius': 'var(--hp-radius)', width: '100%', 'box-sizing': 'border-box' } as const;
 const LOSS = 'If you lose both this browser’s key and the backup, getting control back needs physical access to the device: re-flashing its boot card. A factory reset does not change which signing key the device trusts.';
@@ -118,7 +119,7 @@ const SigningKeyPanel: Component<{ compact?: boolean }> = (props) => {
           <span class="prow"><span>Fingerprint</span><span>{fp()}…</span></span>
           <span class="prow"><span>Origin</span><span>{ownerKey()!.source === 'generated' ? 'created in this browser' : 'imported'} · {new Date(ownerKey()!.created).toLocaleDateString()}</span></span>
           <Show when={!backupOk()}>
-            <div class="pcard" aria-label="Check your backup" style={{ 'border-color': 'rgba(255,170,0,.5)', padding: '12px' }}>
+            <div class="pcard" aria-label="Check your backup" style={{ 'border-color': 'var(--hp-color-status-attention-border)', padding: '12px' }}>
               <p class="l0-label">Check your backup</p>
               <p class="l0-card-sub" style={{ margin: 0 }}>This key cannot be copied out of the browser, so the downloaded file is its only other copy. Pick it and enter its passphrase to prove it opens before the device is told to trust this key.</p>
               <Show when={limitedBrowser()}><p class="plan-diff-warn" style={{ margin: 0 }}>This looks like a sign-in or in-app browser, which often blocks downloads and forgets keys. Open this page in your normal browser first.</p></Show>
@@ -129,7 +130,7 @@ const SigningKeyPanel: Component<{ compact?: boolean }> = (props) => {
             </div>
           </Show>
           <Show when={trust()}>
-            <p class={trust()!.ok ? 'go-state--up' : 'plan-diff-warn'} role="status" style={{ margin: 0 }}>{trust()!.ok ? '✓ ' : '⚠ '}{trust()!.text}</p>
+            <p class={trust()!.ok ? 'go-state--up' : 'plan-diff-warn'} role="status" style={{ margin: 0 }}><Icon name={trust()!.ok ? 'check' : 'warning'} inline /> {trust()!.text}</p>
           </Show>
 
           <Show when={!props.compact && anchorView()}>

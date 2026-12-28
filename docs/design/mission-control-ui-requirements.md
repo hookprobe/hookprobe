@@ -63,7 +63,7 @@ There are 14 workspaces plus the always-on Copilot. Users without Pro view see o
 | 9 | Customers | Recursive multi-tenant portal | My org, managed customers, dashboard, assets, users, sites, billing, SLA, compliance, score, reports, API | No | Yes |
 | 10 | Business | Commercial layer | Dashboard, licenses, billing, marketplace, quotes, usage, contracts, revenue, costs, SLA, AI cost, reports | Licensing only | Yes |
 | 11 | Knowledge | Content and growth engine | Blog CMS, SEO AI, keywords, page and video generators, LinkedIn, newsletter, docs, wiki, runbooks, SOP, AI writer | Yes | Yes |
-| 12 | Administration | Identity, infrastructure, OS lifecycle | Identity and access, infrastructure, OS lifecycle (builder, images, modules, provisioning, enrollment, edge nodes), telemetry fabric, AI models, logging, audit, backup, settings, feedback | Yes | Yes |
+| 12 | Administration | Identity, infrastructure, OS lifecycle | Identity and access, infrastructure, OS lifecycle (builder, images, modules, provisioning, enrollment, edge nodes), Telemetry Fabric, AI models, logging, audit, backup, settings, feedback | Yes | Yes |
 | 13 | AI Copilot | Overlay on every screen (⌘/Ctrl-K) | Ask, explain, predict, recommend, investigate, generate, automate, document, search, learn | Yes | Yes |
 
 The device-local flows are not `/admin` routes. They are the first-boot captive **setup portal**, the persistent `setup.hookprobe.local` (Get Online for non-technical users) and the full console at `os.hookprobe.local`, all served over mDNS with a stable-IP fallback.

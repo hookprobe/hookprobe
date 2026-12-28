@@ -114,7 +114,7 @@ const MissionControlApp: Component = () => {
             <span class="mc-orb">
               <span class="mc-orb-ring" role="img" aria-label={`QSecBit ${qsecbitShown()}`}>
                 <svg viewBox="0 0 100 100" aria-hidden="true">
-                  <circle cx="50" cy="50" r={R} fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6" />
+                  <circle cx="50" cy="50" r={R} fill="none" stroke="var(--hp-color-data-grid)" stroke-width="6" />
                   <circle cx="50" cy="50" r={R} fill="none" stroke-width="6" stroke-linecap="round"
                     stroke={protectionStatus() === 'protected' ? 'var(--hp-green)' : protectionStatus() === 'needs-attention' ? 'var(--hp-amber)' : protectionStatus() === 'unknown' ? 'var(--hp-text-muted)' : 'var(--hp-red)'}
                     stroke-dasharray={`${(qsecbitGauge() / 100) * C} ${C}`} />
@@ -122,7 +122,7 @@ const MissionControlApp: Component = () => {
                 <b aria-hidden="true">{qsecbitShown()}</b>
               </span>
               <span style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-                <span style={{ 'font-size': '18px', 'font-weight': 700 }}>{WORD[protectionStatus()]}</span>
+                <span style={{ 'font-size': '16px', 'font-weight': 700 }}>{WORD[protectionStatus()]}</span>
                 <span class="pcard-note">
                   {sample() ? 'Detection 96 · Posture 88 · Exposure 91' : `${n(ds()?.rulesActive)} rules armed · ${n(ds()?.hostsActive)} devices watched`}
                 </span>

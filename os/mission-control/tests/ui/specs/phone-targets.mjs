@@ -16,5 +16,16 @@ export default async function (t) {
     });
     ok(res.small.length === 0 && res.tiny.length === 0, `${r} on a phone: 44 px targets, text ≥ 11 px${res.small.length ? ` (small: ${res.small.slice(0, 3).join(', ')})` : ''}${res.tiny.length ? ` (tiny: ${res.tiny.slice(0, 3).join(', ')})` : ''}`);
   }
+  // the floating "Dig deeper" button can be pressed, and covers neither the bottom tabs nor the plan bar
+  for (const [w, r] of [[390, '/mission'], [390, '/investigate/incident'], [820, '/investigate/incident']]) {
+    await page.setViewportSize({ width: w, height: 844 }); await go(r, 1100);
+    const res = await page.evaluate(() => {
+      const fab = document.querySelector('.dig-fab'); if (!fab) return { fab: false };
+      const a = fab.getBoundingClientRect(), top = document.elementFromPoint(a.x + a.width / 2, a.y + a.height / 2);
+      const hits = ['.shell-tabs', '.inc-plan-bar'].filter((q) => { const e = document.querySelector(q), b = e?.getBoundingClientRect(); return b && b.height > 0 && a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left; });
+      return { fab: true, onTop: fab.contains(top), hits };
+    });
+    ok(res.fab && res.onTop && res.hits.length === 0, `${r} at ${w} px: "Dig deeper" is on top and covers no bar${res.hits?.length ? ` (${res.hits.join(', ')})` : ''}`);
+  }
   await page.evaluate(() => { try { localStorage.removeItem('hp.proView'); } catch { /* */ } });
 }

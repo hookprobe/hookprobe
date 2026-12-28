@@ -24,7 +24,7 @@ branch = main + Shield v2). Every heqk claim was checked in code; phase tags are
 | G3 | Exfil detector not wired (only the selftest calls it); NAT already counts bytes per flow | S | **closed** `fb417999` |
 | G11 | AP image has no wall clock (`set_clock(0)` + `disable_sntp`) → every AP timestamp is boot-relative | S | **closed** `fb417999` [P-wanntp] |
 | G13 | Investigate calls `/api/reports`, `/api/evidence/graph`, `/api/evidence/stats` → 404 on heqk; `/api/engines` always `[]`; no `/api/manifest`, `/api/verdicts/dns`; SampleDataNotice marks Investigate fully live | S each | **done** (`fb417999`; all four routes served and covered by mc-e2e — register row was stale. `/api/manifest` and `/api/verdicts/dns` are still not served, and nothing in Mission Control calls them (checked 2026-11-18), so they are dropped from this gap rather than done) |
-| G5 | QSECBIT only scores wire-DROPPED detections → observe-only threats (beacon, lateral, IOC, ARP spoof) leave it GREEN | M | **closed** `fb417999` (severity scoring + 5-min decay) |
+| G5 | QSecBit only scores wire-DROPPED detections → observe-only threats (beacon, lateral, IOC, ARP spoof) leave it GREEN | M | **closed** `fb417999` (severity scoring + 5-min decay) |
 | G0 | Extract the AP loop into a pure `apcore` (NIC trait) + QEMU harness | L | **done** (QEMU, 2026-12-17; steps 1–5 of `docs/design/heqk-apcore-plan.md`): client IPv4 forwarding `apcore::forward4`, the WAN legs `wan4` / `wan6`, the Wi-Fi and eth1 client chains `client4` / `client6`, station relay, the management inbound path `on_mgmt_frame`, the tick state machines (`v6_lan_step`, `siem_export`, `WedgeWatch` / `CreditEpisode` / `WanProbe`), and last the Wi-Fi transmit queue `WifiQ` over a `WifiRadio` trait (`[P-apcore]`, `[P-apcore-wan]`, `[P-apcore-wan6]`, `[P-apcore-lan]`, `[P-apcore-relay]`, `[P-apcore-mgmt]`, `[P-apcore-tick]`, `[P-apcore-siem]`, `[P-apcore-timers]`, `[P-apcore-wifiq]`). The loop keeps only driver calls and logging. Still in the loop by design: the WAN-health probe / SNTP replies (clock, evlog, RTC). On metal 2026-12-17 (`docs/design/metal-evidence/20261217-wifiq-tput-metal.md`): `[M-NAT1]` and AP NAT throughput with `WifiQ` within 2.3 % of the loop before it, same day, same client |
 | G7 | Threat intel = 4 hard-coded CIDRs; need a signed IOC pack (CIDR v4/v6, domains), LPM, per-entry expiry | M | **closed** `4b23f618` [P-ioc] |
 | G8 | No DGA/lookalike scoring on Shield queries (detect-only; score the registrable label — V1's `parts[0]` bug) | S/M | **closed** `fb417999` [P-dga] |
@@ -76,7 +76,7 @@ path broke subdomain matching · V1 HTP VPN fell back to an all-zero Kyber key �
 
 Legacy inventory (agents, path:line evidence): V1 NAPSE ran as a per-packet Python sniffer on a mirror port
 (IPv4 + DNS name only, ~10 thresholds), XDP in monitor mode on the mirror, Zig/Mojo scaffolds, three
-QSECBIT formulas with stubbed inputs, no measured benchmark anywhere. heqk inspects inline; first measured
+QSecBit formulas with stubbed inputs, no measured benchmark anywhere. heqk inspects inline; first measured
 cost: ~0.8 µs/pkt for every tier on the CM5 A76 (`metal-evidence/20261108-ids-bench-baseline.md`).
 
 | # | Gap | Size | Status |

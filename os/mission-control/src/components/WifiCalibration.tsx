@@ -49,7 +49,7 @@ const WifiCalibration: Component = () => {
                 )}
               </For>
             </Show>
-            <span style={{ display: 'inline-flex', 'flex-direction': 'column', gap: '6px' }}>
+            <span style={{ display: 'inline-flex', 'flex-direction': 'column', gap: 'var(--hp-space-8)' }}>
               <button class="hp-btn" disabled={busy() || v().busy} onClick={() => void run()}>{v().busy ? 'Checking…' : 'Check now'}</button>
               <Show when={msg()}><span class="pro-sub" role="status">{msg()}</span></Show>
             </span>
