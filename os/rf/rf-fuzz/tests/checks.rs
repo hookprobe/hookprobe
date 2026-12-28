@@ -917,6 +917,41 @@ fn the_seeds_for_ships_lines_hold_the_scenes_they_are_named_for() {
     let limits = Limits { max_knots10: 600, place_error_m: 10 };
     assert!(matches!(verdict(places[0], places[1], 60_000, &limits), Verdict::Possible { .. }));
     assert!(matches!(verdict(places[1], places[2], 60_000, &limits), Verdict::ImplausibleTrack { .. }));
+
+    // lines of several ships mixed, a second a line, through the tracker of several senders:
+    // what each line with a place came to, and how many were together after it
+    use ais_decoder::track::{Setup, Step, Tracker};
+    let setup = Setup { limits: Limits { max_knots10: 600, place_error_m: 10 }, time_slack_ms: 2_000, forget_after_ms: u64::MAX, together_ms: 60_000 };
+    let through = |name: &str| {
+        let mut tracker = Tracker::<8>::new(setup).unwrap();
+        let said: Vec<_> = seed(name)
+            .split_inclusive(|c| *c == b'\n')
+            .enumerate()
+            .filter_map(|(n, line)| decode(&parse(line).unwrap()).unwrap().sighting(n as u64 * 1_000))
+            .map(|sighting| {
+                let step = tracker.report(&sighting).unwrap();
+                (sighting.key % 10, match step {
+                    Step::First => 'f',
+                    Step::Possible { .. } => 'p',
+                    Step::Implausible { .. } => 'i',
+                    Step::Unknown => 'u',
+                }, tracker.together())
+            })
+            .collect();
+        (said, tracker.stats().most_together)
+    };
+    // ten lines: the first and the second ship are put half a degree east a second apart,
+    // the third goes on, and the first goes on from where it was put
+    let (said, most) = through("three-ships-two-jump-together");
+    assert_eq!(said, [(1, 'f', 0), (2, 'f', 0), (3, 'f', 0), (1, 'p', 0), (2, 'p', 0), (3, 'p', 0), (1, 'i', 1), (2, 'i', 2), (3, 'p', 2), (1, 'p', 2)]);
+    assert_eq!(most, 2);
+    // the second ship's jump is found though two other ships' lines and a line that is no
+    // report lie between its two: seven lines with a place of eight
+    let (said, most) = through("one-ship-jumps-between-the-lines-of-two-others");
+    assert_eq!(said, [(1, 'f', 0), (2, 'f', 0), (3, 'f', 0), (2, 'i', 1), (1, 'p', 1), (3, 'p', 1), (2, 'p', 1)]);
+    assert_eq!(most, 1);
+    // a line that says "no position" is not handed over: three of four
+    assert_eq!(through("no-position-between-two-reports").0, [(1, 'f', 0), (1, 'p', 0), (2, 'f', 0)]);
 }
 
 #[test]

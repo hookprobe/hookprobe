@@ -399,6 +399,9 @@ pub fn seeds() -> Vec<Seed> {
     add(&mut out, "ais_line", "report-too-short".into(), ais_line(b'A', &under_way[..under_way.len() - 1], 1, 1).as_bytes());
     let track = [ais_line(b'A', &under_way, 1, 1), ais_line(b'B', &moved_on, 1, 1), ais_line(b'A', &jumped, 1, 1)].concat();
     add(&mut out, "ais_line", "track-with-a-jump".into(), track.as_bytes());
+    for (name, lines) in ais_several() {
+        add(&mut out, "ais_line", name.into(), lines.as_bytes());
+    }
     let mut wrong_sum = ais_line(b'A', &under_way, 1, 1).into_bytes();
     wrong_sum[20] ^= 1;
     add(&mut out, "ais_line", "wrong-checksum".into(), &wrong_sum);
@@ -2469,4 +2472,21 @@ fn several_seeds(out: &mut Vec<Seed>) {
     life("forgotten-at-once", setup(0, false, false, 2, 0), &[vec![near(1, at_once, 0, 0), far(1, at_once, 60, 20), near(1, a_second, 0, 0), far(1, a_second, 60, 20), near(2, at_once, 0, 0)]]);
     life("never-forgotten-and-always-together", setup(0, false, false, 3, 3), &[all_here(1..=3), vec![far(1, ten_minutes, 60, 20), far(2, past_ten_minutes, 61, 20), far(3, past_ten_minutes, 62, 20), near(1, past_ten_minutes, 0, 0)]]);
     life("together-only-at-the-same-moment", setup(0, false, false, 0, 1), &[all_here(1..=3), vec![far(1, ten_seconds, 60, 20), far(2, at_once, 61, 20), far(3, a_second, 62, 20)]]);
+}
+
+/// Lines of several ships mixed, a second a line: three ships of which two are reported
+/// half a degree east within a few seconds; one ship that jumps between the lines of two
+/// others, with a line that is no report among them; and a ship that says it has no
+/// position between two of its own reports.
+pub fn ais_several() -> [(&'static str, String); 3] {
+    let (lon, lat) = (16_839_000i64, 26_410_500i64);
+    let a = |ship: i64, east: i64, north: i64| ais_line(b'A', &ais_class_a(219_000_010 + ship, lon + ship * 2_000 + east, lat + north, 87), 1, 1);
+    let b = |ship: i64, east: i64, north: i64| ais_line(b'B', &ais_class_b(219_000_010 + ship, lon + ship * 2_000 + east, lat + north), 1, 1);
+    let other = ais_line(b'B', &[(5, 6), (0, 54), (0, 54), (0, 54)], 1, 1);
+    let nowhere = ais_line(b'A', &ais_class_a(219_000_011, 181 * 600_000, 91 * 600_000, 1_023), 1, 1);
+    [
+        ("three-ships-two-jump-together", [a(1, 0, 0), b(2, 0, 0), a(3, 0, 0), a(1, 0, 50), b(2, 0, 50), a(3, 0, 50), a(1, 300_000, 100), b(2, 300_000, 100), a(3, 0, 100), a(1, 300_000, 150)].concat()),
+        ("one-ship-jumps-between-the-lines-of-two-others", [a(1, 0, 0), a(2, 0, 0), other.clone(), a(3, 0, 0), a(2, 300_000, 0), a(1, 0, 50), a(3, 0, 50), a(2, 300_000, 50)].concat()),
+        ("no-position-between-two-reports", [a(1, 0, 0), nowhere, a(1, 0, 100), b(2, 0, 0)].concat()),
+    ]
 }

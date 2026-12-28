@@ -49,6 +49,13 @@ pub mod track {
     pub const UNITS_PER_DEGREE: i64 = 600_000;
     /// A reported place in that unit.
     pub type Place = track_check::Place<UNITS_PER_DEGREE>;
+
+    pub use track_check::several::{Refused, Setup, Stats, Step};
+    /// The last report of up to `N` senders, and how many had an implausible step within
+    /// a set time: `track_check::several`, in the unit of these reports.
+    pub type Tracker<const N: usize> = track_check::several::Tracker<N, UNITS_PER_DEGREE>;
+    /// What the tracker is handed for one position report: see [`crate::Report::sighting`].
+    pub type Sighting = track_check::several::Report<UNITS_PER_DEGREE>;
 }
 
 #[cfg(test)]
@@ -376,6 +383,28 @@ pub enum Report {
     ClassB(ClassB),
     /// A message of another type, 0 to 63. Not read.
     Other { message_type: u8 },
+}
+
+impl Report {
+    /// What [`track::Tracker`] is handed for this report, received at `at_ms` on the
+    /// receiver's clock: `None` for a message that is not a position report, and for a
+    /// report with no place on the globe (a sender that says it has no position, or
+    /// sent something it should not have).
+    ///
+    /// The key is the sender's number. The tracker compares it and nothing else, wipes
+    /// it when the sender has not been heard for the set time, and never hands it on. A
+    /// caller that wants something else held puts its own number in `key`.
+    ///
+    /// A report a repeater passed on is received later than it was sent, and is handed
+    /// over like any other: this crate does not know by how much.
+    pub fn sighting(&self, at_ms: u64) -> Option<track::Sighting> {
+        let (mmsi, fix) = match self {
+            Report::ClassA(a) => (a.mmsi, &a.fix),
+            Report::ClassB(b) => (b.mmsi, &b.fix),
+            Report::Other { .. } => return None,
+        };
+        Some(track::Sighting { key: mmsi, place: fix.place()?, at_ms })
+    }
 }
 
 /// Why a payload was not read as a report.

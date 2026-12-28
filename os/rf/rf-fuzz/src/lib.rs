@@ -1445,7 +1445,7 @@ pub fn sensor_detect(data: &[u8]) {
 }
 
 /// What must hold for one line read by `ais-decoder`, and the report in it.
-fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
+fn ais_report(text: &[u8]) -> Option<(u32, ais_decoder::track::Place)> {
     use ais_decoder::{decode, parse, Course, Heading, LineError, Report, Speed, Stamp, Turn, MAX_PAYLOAD_CHARS, REPORT_BITS, REPORT_BITS_OVER};
     let line = match parse(text) {
         Ok(line) => line,
@@ -1487,6 +1487,7 @@ fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
         Ok(Report::Other { message_type }) => {
             assert!(message_type < 64 && !matches!(message_type, 1..=3 | 18));
             assert_eq!(p.message_type(), Some(message_type));
+            assert_eq!(Report::Other { message_type }.sighting(0), None, "a message that is no position report was handed to the tracker");
             return None;
         }
         Err(ais_decoder::Error::Fragmented) => {
@@ -1511,8 +1512,18 @@ fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
     let place = fix.place();
     assert_eq!(place.is_some(), ais_decoder::track::Place { lat: fix.lat, lon: fix.lon }.is_on_globe());
     assert!(!(fix.says_no_position() && place.is_some()));
-    place
+    // what the tracker is handed is this sender's number, this place and the time given, or nothing
+    let handed = decode(&line).ok().and_then(|report| report.sighting(AIS_AT_MS));
+    assert_eq!(handed, place.map(|place| ais_decoder::track::Sighting { key: mmsi, place, at_ms: AIS_AT_MS }), "the tracker was handed something else than the report says");
+    place.map(|place| (mmsi, place))
 }
+
+/// A time for a report in [`ais_line`], to see that it is handed on as given.
+const AIS_AT_MS: u64 = 0x0123_4567_89AB;
+/// What the tracker in [`ais_line`] is held to: 60 knots, 10 m, 2 s on the clock, nobody
+/// forgotten, steps within a minute together.
+const AIS_SHIPS: ais_decoder::track::Setup =
+    ais_decoder::track::Setup { limits: ais_decoder::track::Limits { max_knots10: 600, place_error_m: 10 }, time_slack_ms: 2_000, forget_after_ms: u64::MAX, together_ms: 60_000 };
 
 /// **Lines from a receiver of ships' position broadcasts** (`ais-decoder`): the input is
 /// lines of text, one after another.
@@ -1525,11 +1536,40 @@ fn ais_report(text: &[u8]) -> Option<ais_decoder::track::Place> {
 /// - A place is given exactly when it is on the globe.
 /// - Two places in a row go to the track check: the distance is the same both ways, a
 ///   verdict is given whatever the time, and no time at all is no verdict.
+/// - What the tracker of several senders is handed for a report is the sender's number,
+///   its place and the time given, and nothing for any other line. Every report with a
+///   place is ruled on against **the same sender's** last one, however many senders'
+///   lines lie between, and there is one place in the tracker for every sender heard.
 pub fn ais_line(data: &[u8]) {
-    use ais_decoder::track::{metres_at_least, verdict, Limits, Verdict};
+    use ais_decoder::track::{metres_at_least, verdict, Limits, Sighting, Step, Tracker, Verdict};
     let mut before = None;
+    // every sender has a place in the tracker, and a line here: where it was last, and when
+    let mut tracker = Tracker::<64>::new(AIS_SHIPS).expect("a table with places");
+    let mut last: [Option<(u32, ais_decoder::track::Place, u64)>; 64] = [None; 64];
     for (n, text) in data.split_inclusive(|c| *c == b'\n').take(64).enumerate() {
-        let Some(place) = ais_report(text) else { continue };
+        let Some((mmsi, place)) = ais_report(text) else { continue };
+        // the line's place among the lines is its time: a second a line
+        let at_ms = n as u64 * 1_000;
+        let step = tracker.report(&Sighting { key: mmsi, place, at_ms }).expect("a place on the globe, in order, was refused");
+        let known = last.iter_mut().find(|l| l.is_none_or(|l| l.0 == mmsi)).expect("no more senders than lines");
+        match (*known, step) {
+            (None, Step::First) => {}
+            (Some((_, was, then)), step) => {
+                // the same sender's last place and this one, with the time between them and the clock's allowance
+                let want = verdict(was, place, at_ms - then + AIS_SHIPS.time_slack_ms as u64, &AIS_SHIPS.limits);
+                match (want, step) {
+                    (Verdict::Possible { at_least_knots10: want }, Step::Possible { at_least_knots10 }) => assert_eq!(at_least_knots10, want),
+                    (Verdict::ImplausibleTrack { at_least_knots10: want }, Step::Implausible { at_least_knots10, together }) => {
+                        assert_eq!(at_least_knots10, want);
+                        assert!(together >= 1 && together as usize <= tracker.senders());
+                    }
+                    (want, step) => panic!("a sender's report came to {step:?} where its last place and this one give {want:?}"),
+                }
+            }
+            (None, step) => panic!("a sender's first report came to {step:?}"),
+        }
+        *known = Some((mmsi, place, at_ms));
+        assert_eq!(tracker.senders(), last.iter().flatten().count(), "not one place in the tracker for every sender heard");
         if let Some(earlier) = before {
             let apart = metres_at_least(earlier, place);
             assert!(apart.is_some() && apart == metres_at_least(place, earlier));

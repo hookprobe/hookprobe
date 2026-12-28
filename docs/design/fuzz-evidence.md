@@ -637,3 +637,9 @@ payload carries and now counts the others, and `rid_message`, `rid_framing` and 
 account taken message by message. Of 11 faults put into the count, all were stopped by a stated property. `rid_message` was
 run by hand in that form, five runs of 60 s side by side from its seeds (two of them new), each under a memory limit of
 2048 MB, **without the address sanitizer**: 16,164,887 runs, cov 222 to 388, no crash. It has not run in CI in this form.
+
+`ais_line` took one more property the same day: `os/rf/ais-decoder` now hands each position report to the tracker of
+several senders, and the check holds what is handed over, and that every report is ruled on against the same sender's last
+one, to an account of its own. Of 7 faults put into the hand-over, all were stopped by a stated property. Run by hand in that
+form, five runs of 60 s side by side from its seeds (three of them new), each under a memory limit of 2048 MB, **without the
+address sanitizer**: 8,110,777 runs, cov 134 to between 217 and 221, no crash. It has not run in CI in this form.
