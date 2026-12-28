@@ -1,0 +1,12 @@
+{
+  "id": "readiness-slider",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "eb3eaefc74467be1"},
+  "name": "How far the release gate is, in percent",
+  "kind": "diagram",
+  "file": "docs/assets/readiness-slider.svg",
+  "for": "README, near the top. A nightly job draws it again",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Drawn by tools/release-gate/score.py since 2026-12-16"},
+  "claims": [],
+  "review": "2027-06-28"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "pin-card",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "3e22399a837bccb2"},
+  "name": "Card that holds the metal pin, 55 by 85 mm",
+  "kind": "template",
+  "file": "brand/templates/pin-card.html",
+  "for": "The pin we give to people we meet",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": ["alert-with-evidence", "observe-by-default"],
+  "review": "2027-06-28"
+}

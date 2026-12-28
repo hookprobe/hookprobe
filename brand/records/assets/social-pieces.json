@@ -1,0 +1,12 @@
+{
+  "id": "social-pieces",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "09684d006e7928a4"},
+  "name": "Profile picture, covers, posts, story, thumbnail",
+  "kind": "template",
+  "file": "brand/templates/social.html",
+  "for": "LinkedIn, YouTube, Instagram, F6S and GitHub",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": ["no-account-no-cloud", "works-without-internet", "alert-with-evidence"],
+  "review": "2027-06-28"
+}

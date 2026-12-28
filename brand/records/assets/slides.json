@@ -1,0 +1,12 @@
+{
+  "id": "slides",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "70ea3b5606872e7d"},
+  "name": "Slides, six layouts",
+  "kind": "template",
+  "file": "brand/templates/slides.html",
+  "for": "Talks and meetings",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": ["no-account-no-cloud", "device-names", "connection-list"],
+  "review": "2027-06-28"
+}

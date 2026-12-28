@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # How the software factory takes in the brand factory: build plan
 
-**Status:** accepted by the operator 2026-12-28. Built: BF-1, BF-2, BF-3 and BF-10. It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
+**Status:** accepted by the operator 2026-12-28. Built: BF-1 to BF-4 and BF-10. It carries out [ADR 0091](../adr/0091-brand-brain.md). The formats
 are in [the brand brain](../../brand/08-brand-brain.md), the evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md).
 
 **In one line:** the factory keeps its queue, judge, reviewer, traces and limits. It gains one folder of records, one check, and later two task types.
@@ -40,9 +40,9 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 | Token format, contrast, type sizes | T1 to T6, C1 to C3, S1 to S7 | - |
 | Approved logo | L1 | - |
 | Names, banned words | V1, V2, W1 | BF-5 for the website |
-| Asset fields, licence, name, size, format | Bitmaps are looked at by a person (P2) | BF-4 |
+| Asset fields, rights, successor | P2: every picture and template has a record. K2: no use without rights | - |
 | Claims are verified | K2 and K3: every claim has its proof. B1: the status words in briefs | - |
-| Approval state | K2: an approved claim names its pull request and is sealed | BF-4 for assets |
+| Approval state | K2: an approved record names its pull request and is sealed | BF-7 for pages |
 | Page title, description, canonical address, links, sitemap, structured data | None | BF-7 |
 | Meaning, tone, taste | A person | Stays with a person |
 
@@ -57,7 +57,7 @@ A rule never changes because of one observation. Seen twice, it may be proposed,
 `brand/rules.json`. Standard library only, like the rest of `tools/brand/`.
 *Build:* read `brand/records/<kind>/*.json`; check fields, ids, states, links between records, that evidence files hold their `ref`, and that the evidence fits the
 status. `--root` reads another repository. `--due` lists claims past their date and exits 0.
-*Built 2026-12-28:* rules K2 (the record) and K3 (the proof). The list of texts that still use a retired claim comes with the first records that name claims (BF-4).
+*Built 2026-12-28:* rules K2 (the record) and K3 (the proof). An asset that states a retired claim is found since BF-4.
 *Done when* each rule has a wrong example that fails and a right one that passes; an empty folder passes; a claim of "Proven on hardware" with only
 QEMU evidence fails; the check takes under one second for 200 records.
 
@@ -75,6 +75,7 @@ is still under 32 KB.
 
 **BF-4. Asset records.** After BF-1. Files: `brand/records/assets/*.json`, `tools/brand/build.py`, `tools/brand/records.py`.
 *Build:* a record for each bitmap and template we use; move `pictures` out of `rules.json`; list duplicates by checksum and where each asset is used.
+*Built 2026-12-28:* 19 records: 8 pictures and 11 templates. The logo files and made pictures follow their source. `--used` lists duplicates and where each one is shown.
 *Done when* a picture without rights cannot be `approved`, a replaced asset still leads to its successor, and rule P2 reads the records.
 
 **BF-5. The website runs our check.** After BF-1. In the website's repository: one job that fetches this repository at a pinned commit and runs the
@@ -143,7 +144,7 @@ grow", or a reason in ADR 0091.
 |---|---|
 | Brand data loads and is valid | BF-1 |
 | Claims link to verified sources | BF-2 |
-| An asset has metadata, versions, rights, a successor | BF-4 |
+| An asset has metadata, versions, rights, a successor | BF-4: rules P2 and K2 |
 | A production has a brief, sets, scenes, shots, stages, results | BF-9 |
 | All pages are listed; findings have evidence | The website audit of 2026-12-28; BF-7 |
 | No publishing without approval | BF-0, BF-8 |

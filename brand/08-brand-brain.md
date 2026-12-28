@@ -2,7 +2,7 @@
 # The brand brain
 
 What HookProbe knows about itself, in a form that a person can read and a program can check. The decision behind it is
-[ADR 0091](../docs/adr/0091-brand-brain.md). **The claims exist. The other records described here are planned.**
+[ADR 0091](../docs/adr/0091-brand-brain.md). **Claims and assets exist. The other records described here are planned.**
 
 ## Where to look
 
@@ -12,7 +12,7 @@ What HookProbe knows about itself, in a form that a person can read and a progra
 | How to say it, names, banned words | [Voice](02-voice.md), from `rules.json` | Exists |
 | How it looks | [`DESIGN.md`](../DESIGN.md), from `tokens.json` | Exists |
 | Whether it is true | [`records/claims/`](records/claims/), as a table in [Voice](02-voice.md) | Exists |
-| Whether we may use this file | `records/assets/`; the logo files are in [`assets.json`](assets.json) now | Planned |
+| Whether we may use this file | [`records/assets/`](records/assets/), as tables in [Applications](04-applications.md); the logo files are in [`assets.json`](assets.json) | Exists |
 | Where we speak in public | [`channels.json`](channels.json) | Exists |
 | Who made it, with whom and when | Production records, in the website's private repository | Planned |
 | What a page is for | Page records, in the website's private repository | Planned |
@@ -40,7 +40,7 @@ If two sources disagree about the product, the code and its tests win. Then corr
 | `superseded` | Replaced. `supersededBy` names the new record, which is approved | The owner |
 
 An approved record never goes back to `draft`. A change is a new record. The `seal` holds this: it is made from the sentence and its status, so a later
-edit of either fails the check. The check prints the seal when it is missing. A record that nobody may use any more needs no proof.
+edit of either fails the check. For an asset it is made from the file and its rights. The check prints the seal when it is missing. A record that nobody may use any more needs no proof.
 
 ## Claims
 
@@ -80,39 +80,45 @@ What each kind of proof is, and which status it carries:
 A self-test that runs on the device with made-up input is no run on the device: real traffic, or a real operation, must have passed. A person checks that.
 
 `python3 tools/brand/records.py` checks the records, and gate g0 runs the same check (rules K2 and K3). It fails when a proof is moved, renamed or
-reports a failure, so whoever changes a test learns which public sentence stood on it. `--due` lists the claims to look at again. A claim about a
+reports a failure, so whoever changes a test learns which public sentence stood on it. `--due` lists the records to look at again. A claim about a
 competitor also needs a public `link` and is due after 30 days.
 
 ## Assets
 
-An asset is a file that we use again: logo, icon, photo, video, sound, screenshot, diagram, font, slide deck, print file.
+An asset is a file that we use again: a picture, a diagram, an animation, a template, a screenshot, a photo, a video, a sound, a font.
 
 ```json
 {
-  "id": "emblem-pin",
-  "state": "approved",
-  "name": "Emblem pin, gold on Jet Black",
-  "kind": "print",
-  "file": "brand/templates/pin-card.html",
-  "for": {"audience": ["public"], "channel": ["event"], "language": "en"},
-  "rights": {"owner": "FORENSICS SRL", "licence": "trademark", "source": "made by us"},
-  "claims": [],
-  "review": "2027-12-31",
-  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3145"}
+  "id": "architecture-diagram",
+  "state": "review",
+  "name": "The parts of HookProbe OS and how they connect",
+  "kind": "diagram",
+  "file": "assets/hookprobe-os-architecture.svg",
+  "for": "README, the section on the architecture",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Drawn as code for the README, 2026-11-08"},
+  "claims": ["runs-without-linux", "no-account-no-cloud", "console-on-the-device"],
+  "review": "2027-06-28"
 }
 ```
 
 | Field | Rule |
 |---|---|
-| `kind` | `logo`, `icon`, `font`, `picture`, `photo`, `screenshot`, `diagram`, `video`, `sound`, `animation`, `slides`, `document`, `print`, `component` |
-| `file` | A path in the repository. For a master over 5 MB: `store`, `key` and `sha256` |
-| `for` | Audience, channel and language it was made for |
-| `rights` | Owner, licence and where it came from. A picture made with a model says so in `source`. A photo of a person needs `consent`, and lives in the private repository |
+| `kind` | `logo`, `icon`, `font`, `picture`, `photo`, `screenshot`, `diagram`, `video`, `sound`, `animation`, `slides`, `document`, `print`, `component`, `template` |
+| `file` | A path in the repository. A master over 5 MB waits for a file store ([ADR 0091](../docs/adr/0091-brand-brain.md), point 4) |
+| `for` | Where it is used, in a few words |
+| `rights` | `owner`, `licence` and `source`. `HookProbe` is the copyright holder that [`LICENSING.md`](../LICENSING.md) names. What belongs to others has their licence, and `source` gives its https address. A picture made with a model says so in `source`. A photo of a person needs `consent`, and lives in the private repository |
 | `claims` | The ids of the claims it states |
 | `review` | The day somebody looks at it again, or the day a licence ends |
+| `sha256` | Only for a bitmap, which the check cannot read: the checksum of what a person looked at |
 
-The check works out the size, the dimensions, the checksum, duplicates and where the file is used. A file without rights cannot be
-`approved`. The logo files keep their generated list; their records are generated with it.
+- **Every picture and template has a record.** That covers `assets/`, `docs/` and `brand/templates/`, without the dated records (rule P2).
+- **Unknown rights are left out, not guessed.** Then the record can be in `review`, and cannot be `approved`, `published` or `restricted`.
+- **The seal of an asset** is made from the file name, the rights and the checksum. A new version of a bitmap is a new record. The gate reads an
+  SVG or a template on every change, so a change to one needs no new record.
+- **What is replaced leads on.** `supersededBy` names what to take, and the check fails on a page that still shows the old one.
+- **A claim that ends is found.** If an asset states a claim that may not be used any more, the check names the asset.
+- **A generated file has no record of its own.** The logo files, the pictures made from briefs and the files in `brand/dist/` follow their source.
+- **Not here:** the board pictures in `hardware/`. The design scripts make them, and [`hardware/README.md`](../hardware/README.md) gives their licence.
 
 ## Productions
 
@@ -203,7 +209,7 @@ Build the right-hand column only when its trigger has happened.
 |---|---|---|---|
 | Many records | One file each | The check takes over five seconds | A generated index |
 | Many people | GitHub roles | More than five people edit at the same time | Owners per folder |
-| Languages | `language` in a record | The first approved page in a second language | One record per language, linked by `translates` |
+| Languages | English only | The first approved page in a second language | `language` in a record; one record per language, linked by `translates` |
 | Brand variants | None | A partner contract asks for one | A token layer on top of ours, never a copy |
 | Large files | Git | The first master over 5 MB | A file store; the record keeps the checksum |
 | An editor for people who do not use git | None | Two such people work here each week | A form in the website's admin console that opens a pull request |

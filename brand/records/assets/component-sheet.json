@@ -1,0 +1,12 @@
+{
+  "id": "component-sheet",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "72e0e10f886cdc6c"},
+  "name": "Every part of an interface, in both themes",
+  "kind": "template",
+  "file": "brand/templates/sticker-sheet.html",
+  "for": "Anyone who builds a screen",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": [],
+  "review": "2027-12-28"
+}

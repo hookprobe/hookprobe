@@ -1,0 +1,12 @@
+{
+  "id": "board-illustration",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "b93f6cfe1fb22a50"},
+  "name": "The HookProbe board: an illustration, not the layout",
+  "kind": "picture",
+  "file": "assets/hookprobe-board-illustration.svg",
+  "for": "README, the section on our own board",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Drawn as code for the README, 2026-11-14"},
+  "claims": ["planned-other-hardware"],
+  "review": "2027-06-28"
+}

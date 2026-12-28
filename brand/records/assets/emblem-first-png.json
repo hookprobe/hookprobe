@@ -1,0 +1,13 @@
+{
+  "id": "emblem-first-png",
+  "state": "superseded",
+  "supersededBy": "logo-source",
+  "name": "Emblem in white, first bitmap",
+  "kind": "logo",
+  "file": "assets/hookprobe-emblem-small.png",
+  "for": "Nothing now. The emblem files in brand/logo/ took its place",
+  "rights": {"owner": "HookProbe", "licence": "trademark", "source": "In this repository since 2025-12-06"},
+  "claims": [],
+  "review": "2027-12-28",
+  "sha256": "aa6fc95cd9c4348fccae68aa8896f59408fb161d7eff9ecccf21cba7d4d8c0b3"
+}

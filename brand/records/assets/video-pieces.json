@@ -1,0 +1,12 @@
+{
+  "id": "video-pieces",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "1f40eff7ce485c7b"},
+  "name": "First picture, name line and last picture of a video",
+  "kind": "template",
+  "file": "brand/templates/video.html",
+  "for": "Video and television",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": ["signed-start"],
+  "review": "2027-06-28"
+}

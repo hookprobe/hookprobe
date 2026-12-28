@@ -15,7 +15,7 @@ One source, checked on every change.
 | [`05-governance.md`](05-governance.md) | Checks, who approves, what is not built yet | People |
 | [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md) | What was wrong, what others do, decisions waiting for the operator | People |
 | [`07-factory.md`](07-factory.md) | How the software factory manages the brand: the steps, the routes, instructions for an agent | People |
-| [`08-brand-brain.md`](08-brand-brain.md) | What we know about ourselves: the format of claims, assets, productions and pages, states and roles. The claims exist; the rest is planned | People |
+| [`08-brand-brain.md`](08-brand-brain.md) | What we know about ourselves: the format of claims, assets, productions and pages, states and roles. Claims and assets exist; the rest is planned | People |
 | [`09-channels.md`](09-channels.md) | Every place people meet us: pages, posts, video, television, paper, events. Sizes, texts, and what is ready | People; tables generated |
 | [`channels.json`](channels.json) | The same as data: the pieces, our profiles, the places | People |
 | [`templates/`](templates/) | Component sheet, web page, slides, social pictures, video, paper, one-pager. Open in a browser | People |

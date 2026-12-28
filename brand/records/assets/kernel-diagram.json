@@ -1,0 +1,12 @@
+{
+  "id": "kernel-diagram",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3195", "seal": "8e83706063920ec4"},
+  "name": "The layers of heqk: the target, not all of it is built",
+  "kind": "diagram",
+  "file": "docs/design/images/hookprobe-heqk-low-level-design.svg",
+  "for": "The low-level design document",
+  "rights": {"owner": "HookProbe", "licence": "LicenseRef-HookProbe-HRL-1.0", "source": "Written here as code with the help of a model, 2026-12"},
+  "claims": [],
+  "review": "2027-06-28"
+}

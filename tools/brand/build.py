@@ -714,6 +714,10 @@ def r_claim_records(t, ctx):
     return table(["Id", "What we may say", "Status", "Proof", "State"], records.rows(ctx["records"], ctx["rules"]))
 
 
+def asset_table(templates):
+    return lambda t, ctx: table(["What", "File", "For", "Rights", "State"], records.asset_rows(ctx["records"], templates))
+
+
 def r_checks(t, ctx):
     return table(["Rule", "Fails when", "Why", "Do this instead", "Exception"],
                  [[f"**{c['id']}**", c["fails"], c["why"], c["fix"], c["exception"]] for c in ctx["rules"]["checks"]])
@@ -796,7 +800,7 @@ REGIONS = {
     "fonts": r_fonts, "space": r_space, "size": r_size, "radius": r_radius, "layer": r_layer, "motion": r_motion, "elevation": r_elevation,
     "grid": r_grid, "charts": r_charts, "severity": r_severity, "status": r_status, "bridge": r_bridge, "components": r_components,
     "terms": r_terms, "banned": r_banned, "taglines": r_taglines, "descriptions": r_descriptions, "personas": r_personas, "pillars": r_pillars,
-    "contexts": r_contexts, "claims": r_claims, "claim-records": r_claim_records, "checks": r_checks, "examples": r_examples, "questions": r_questions, "foundation": r_foundation, "traits": r_traits, "writing": r_writing, "logos": r_logos, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
+    "contexts": r_contexts, "claims": r_claims, "claim-records": r_claim_records, "asset-templates": asset_table(True), "asset-pictures": asset_table(False), "checks": r_checks, "examples": r_examples, "questions": r_questions, "foundation": r_foundation, "traits": r_traits, "writing": r_writing, "logos": r_logos, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
     "scenarios-marketing": scenarios("marketing"),
 }
 
