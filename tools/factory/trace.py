@@ -91,6 +91,7 @@ EVENT_NAMES = (
     "tool.invoked", "tool.completed",
     "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
     "pr.opened", "human.merged", "human.closed",
+    "pr.updated",   # ADR 0084 A3: a repair pushed to an existing pull request
     # VAE v1 M7: a person's approval of a pull request, bound to the commit the review was given on
     "human.approved",
     "budget.checked", "lesson.proposed", "trace.incomplete",

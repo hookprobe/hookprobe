@@ -77,6 +77,17 @@ passes all four, and against each reversed change (the defect put back) it fails
 defect the issue named. #2405 reversed still passes: its defect was a status word ("draft" for "merged"),
 which no check reads, and its line says `Delete`, which the `paths` check exempts.
 
+### Red pull requests (built 2026-12-28, not yet seen live)
+
+When `ci` fails on an open pull request that is not a draft, `autoheal.yml` acts on it by itself (ADR 0084 A3):
+
+- **Main broke it:** nothing until main is green, then main is merged into the branch and the checks run again.
+- **It broke itself:** the factory pushes one repair commit to the branch and says what it did in a comment. Two attempts,
+  then a person.
+- **The repair touches the kernel or an assertion:** the pull request becomes a draft; mark it ready when it is right.
+
+To keep the factory off a pull request, make it a draft. The failed run's `autoheal` run says why nothing was done.
+
 ### The heal evaluation fixture (built 2026-12-16, not yet seen live)
 
 A heal's general judge is the red gate, re-run on the patch in `autoheal.yml` `regate`, and code the patch wrote
@@ -974,6 +985,37 @@ residual risk of `regate` (gap S1) holds for its outcome too.
 
 What the checks do not judge: whether the assertions are the right ones. The author is told to declare `manual`
 when the source looks wrong; the reviewer and the person who merges read the test.
+
+## The feature queue
+
+ADR 0084 Amendment A4, built 2026-12-28, **not yet run**. The factory builds small Mission Control features from a list
+that a person reviews.
+
+| Piece | What it is |
+|---|---|
+| [`backlog.json`](backlog.json) | the list: `ready` items to build, and `hold` items with the owner and the reason |
+| `tools/factory/plan.py check` | gate g0: the source, the scope, the dependencies, and that the shipping kernel serves the API and writes the keys |
+| `tools/factory/plan.py next` | which item is next; `--file` files it. No model |
+| `.github/workflows/factory-plan.yml` | runs it every day at 07:23 UTC, and on demand |
+| `factory:mc-ui-feature` | the type: scope, gates, toolchain and fixture of `mc-ui-fix`, 350 lines in 8 files, 50 turns, 140 tool calls. Always a draft |
+
+**To ask for a feature,** add an item in a pull request. Merging it as `ready` approves it. Keep it to one screen and at
+most 8 files, and name only API keys the kernel writes today. If it needs the kernel, `os/conductor` or neuro, add it
+as `hold` and name the owner.
+
+**An item's state** comes from GitHub, never from the file. `done`: its proposal was merged (the issue may still be
+open, because a draft says `Refs #N`), or its issue was closed as completed and a merged pull request names it. `open`:
+its issue waits for a run or for a person. `declined`: its issue was closed without a merge; the item is never filed
+again under that id.
+
+**One feature at a time.** An open item or an open feature proposal stops the planner. So does a run that ended without
+a pull request, until a person re-applies the label or closes the issue.
+
+**Switches.** `FACTORY_FEATURES` must be exactly `on`, or every run is a dry run. `FACTORY_AGENTS=off` stops it too. The
+planner asks `run.py claim` first, so a full monthly cap, a red gate on `main` or `FACTORY_READINESS=enforce` with no
+live run of the type means that nothing is filed that day. The log says which.
+
+By hand, read only: `python3 -I tools/factory/plan.py next --repo <owner>/<name>`
 
 ## The cleanup run
 

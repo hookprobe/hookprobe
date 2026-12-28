@@ -35,6 +35,11 @@
 # default branch plus ONE commit adding the canary test only. Then agent, judge, regate and propose start from that
 # commit (trusted copies still taken first) and the DRAFT pull request targets the canary branch, never main. Every
 # other check above still applies. Unset: triage admits no canary and every job does what it did before.
+# A red pull request (ADR 0084 Amendment A3, operator 2026-12-28; tools/ci/heal/pr_heal.py): a failed `ci` run of any
+# open pull request of this repository that is not a draft is repaired on its own branch. The jobs are the same four;
+# they work on the pull request's head with main merged in, which is what CI checked, and always run MAIN's copy of the
+# guard and the heal loop. When main itself broke the gate no model runs: `nudge` or `refresh` merges main in instead.
+# At most 2 attempts a pull request. A repair of the kernel or of an assertion makes the pull request a draft first.
 # Every action is pinned to a commit SHA here (jobs hold secrets / write tokens — G0 W2b).
 # Needs secrets.ANTHROPIC_API_KEY (a dedicated, spend-limited key) for autofix; optional
 # secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs (GITHUB_TOKEN PRs trigger nothing).
@@ -97,6 +102,11 @@ jobs:
       canary: ${{ steps.t.outputs.canary }}
       canary_branch: ${{ steps.t.outputs.canary_branch }}   # canary/heal-<YYYYMMDD>: the draft PR's base
       base_sha: ${{ steps.t.outputs.base_sha }}             # its one commit: the base of agent, judge, regate, propose
+      # A red pull request (Amendment A3): empty for every other run. With `pr` set, base_sha is its head.
+      pr: ${{ steps.t.outputs.pr }}
+      pr_branch: ${{ steps.t.outputs.pr_branch }}
+      pr_head: ${{ steps.t.outputs.pr_head }}
+      main_sha: ${{ steps.t.outputs.main_sha }}             # merged into that head: together, the base of the four jobs
     steps:
       # Checked out twice at most: on 2026-12-18 a runner could not reach github.com for a minute (autoheal 50378339884,
       # 50378500848) and the triage of a real failure was lost with it. The second try runs only if the first failed.
@@ -190,6 +200,55 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: heal-trace-rerun, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
+  # ---------------------------------------------------------------- pull requests, without a model (Amendment A3)
+  # `refresh`: main is green again, so every red pull request that main itself had broken gets main merged in.
+  refresh:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.name == 'ci' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}   # an update made with the workflow's own token would start no checks
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "AUTOFIX_TOKEN is not set: nothing was updated"; exit 1; fi
+          python3 -I tools/ci/heal/pr_heal.py refresh --repo "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH"
+
+  # `nudge`: one pull request. Main broke it and is green now: merge main in. Or heal found the gate green on the same
+  # commit: run the failed jobs once more.
+  nudge:
+    needs: [triage, agent]
+    if: >-
+      always() && needs.triage.outputs.pr != '' &&
+      (needs.triage.outputs.action == 'update' || needs.agent.outputs.status == 'already_green')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          PR_NUMBER: ${{ needs.triage.outputs.pr }}
+          PR_HEAD: ${{ needs.triage.outputs.pr_head }}
+          FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ needs.triage.outputs.run_attempt }}
+          HEAL_STATUS: ${{ needs.agent.outputs.status }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "AUTOFIX_TOKEN is not set: nothing was updated"; exit 1; fi
+          GREEN=(); if [ "$HEAL_STATUS" = already_green ]; then GREEN=(--already-green); fi
+          python3 -I tools/ci/heal/pr_heal.py nudge --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --head "$PR_HEAD" \
+            --run-id "$FAILED_RUN_ID" --run-attempt "$RUN_ATTEMPT" "${GREEN[@]}"
+
   # ---------------------------------------------------------------- 1/4 agent (model key only)
   agent:
     needs: triage
@@ -205,7 +264,7 @@ jobs:
     # One agent at a time per failure signature. A newer pending agent for the SAME failure may
     # replace an older pending one (nothing is lost); different failures never cancel each other.
     concurrency:
-      group: autoheal-agent-${{ needs.triage.outputs.signature }}
+      group: autoheal-agent-${{ needs.triage.outputs.pr || needs.triage.outputs.signature }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -221,7 +280,8 @@ jobs:
       HEAL_MAX_BUDGET_USD: "5"
       GATE: ${{ needs.triage.outputs.gate }}
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
-      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, else empty
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, or a pull request's head, else empty
+      MAIN_SHA: ${{ needs.triage.outputs.main_sha }}   # set only for a pull request (Amendment A3)
     steps:
       # Is a model credential configured at all? The API key, or a gateway variable (the gateway's switch):
       # heal.py then requires the gateway settings to be complete and valid, and starts no agent if not.
@@ -277,10 +337,16 @@ jobs:
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}                    # the kill switch, read again before the model starts (execution-policy.md)
         run: |
+          TREE=()
+          if [ -n "$MAIN_SHA" ]; then   # a pull request: this checkout stays main's (the loop, the guard), its code is beside it
+            BASE_SHA=$(python3 -I tools/ci/heal/pr_heal.py base --head "$BASE_SHA" --main "$MAIN_SHA") || exit 1
+            git -c core.hooksPath=/dev/null worktree add -q --detach "$RUNNER_TEMP/pr" "$BASE_SHA" || exit 1
+            TREE=(--base "$BASE_SHA" --tree "$RUNNER_TEMP/pr"); BASE_SHA=""
+          fi
           if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           set +e
           python3 -I tools/ci/heal/heal.py --gates "$GATE" --agent claude \
-            --max-attempts 1 --emit-patch out/ci/patch --trace "$RUNNER_TEMP/trace/agent.jsonl"
+            --max-attempts 1 --emit-patch out/ci/patch --trace "$RUNNER_TEMP/trace/agent.jsonl" "${TREE[@]}"
           if [ -s out/ci/patch/autofix.patch ]; then echo "proposed=true" >> "$GITHUB_OUTPUT"; else echo "proposed=false" >> "$GITHUB_OUTPUT"; fi
           exit 0
       - if: always() && steps.key.outputs.ok == 'true'
@@ -319,7 +385,8 @@ jobs:
       base: ${{ steps.guard.outputs.base }}     # the commit it was judged on; regate applies it to this commit only
     env:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
-      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, else empty
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, or a pull request's head, else empty
+      MAIN_SHA: ${{ needs.triage.outputs.main_sha }}   # set only for a pull request (Amendment A3)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -344,6 +411,7 @@ jobs:
         run: |
           set -o pipefail
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
+          if [ -n "$MAIN_SHA" ]; then BASE_SHA=$(python3 -I tools/ci/heal/pr_heal.py base --head "$BASE_SHA" --main "$MAIN_SHA"); fi
           if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           BASE=$(git rev-parse HEAD)
           # What the regate job may apply: these bytes on this commit, and nothing else.
@@ -426,7 +494,8 @@ jobs:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
       JUDGED_PATCH: ${{ needs.judge.outputs.patch }}
       JUDGED_BASE: ${{ needs.judge.outputs.base }}
-      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, else empty
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}   # an admitted heal canary's commit, or a pull request's head, else empty
+      MAIN_SHA: ${{ needs.triage.outputs.main_sha }}   # set only for a pull request (Amendment A3)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -460,6 +529,7 @@ jobs:
         name: Apply the patch the judge job judged (same digest, same base commit)
         run: |
           set -euo pipefail
+          if [ -n "$MAIN_SHA" ]; then BASE_SHA=$(python3 -I tools/ci/heal/pr_heal.py base --head "$BASE_SHA" --main "$MAIN_SHA"); fi
           if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           GOT="sha256:$(sha256sum "$RUNNER_TEMP/patch/autofix.patch" | cut -d ' ' -f 1)"
           if [ -z "$JUDGED_PATCH" ] || [ "$GOT" != "$JUDGED_PATCH" ]; then
@@ -603,7 +673,10 @@ jobs:
       stopped: ${{ steps.pr.outputs.stopped }}   # written by run.py kill-switch: set = the switch is off, nothing was pushed
     env:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
-      BASE_SHA: ${{ needs.triage.outputs.base_sha }}             # an admitted heal canary's commit, else empty
+      BASE_SHA: ${{ needs.triage.outputs.base_sha }}             # an admitted heal canary's commit, or a pull request's head
+      MAIN_SHA: ${{ needs.triage.outputs.main_sha }}             # set only for a pull request (Amendment A3), as is
+      PR_NUMBER: ${{ needs.triage.outputs.pr }}                  # its number
+      PR_BRANCH: ${{ needs.triage.outputs.pr_branch }}           # and its branch: the repair is pushed there
       CANARY_BRANCH: ${{ needs.triage.outputs.canary_branch }}   # ... and its branch: the draft PR's base, never main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
@@ -626,6 +699,8 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           REVIEW_NOTES: ${{ needs.review.outputs.notes }}   # data for the PR body; the trusted run.py defuses it again
           FACTORY_AGENTS: ${{ vars.FACTORY_AGENTS }}        # the kill switch, read again before anything is pushed
+          PUSH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}          # is it set? A push with the workflow's token starts no checks
+          PR_HEAD: ${{ needs.triage.outputs.pr_head }}
         run: |
           set -euo pipefail
           # VAE v1 M6: the kill switch, read again before the patch is applied (this checkout is still the default
@@ -635,6 +710,8 @@ jobs:
           if [ "$KS" -ne 0 ]; then echo "the kill switch could not be read (exit $KS)"; exit 1; fi
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
           cp tools/factory/run.py "$RUNNER_TEMP/factory_run.py"   # trusted copy, taken before the patch is applied
+          cp tools/ci/heal/pr_heal.py "$RUNNER_TEMP/pr_heal.py"
+          if [ -n "$MAIN_SHA" ]; then BASE_SHA=$(python3 -I tools/ci/heal/pr_heal.py base --head "$BASE_SHA" --main "$MAIN_SHA"); fi
           if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi   # the heal canary's commit (phase 15)
           BASE=$(git rev-parse HEAD)
           BR="autofix/${SIG}-r${GITHUB_RUN_ID}"
@@ -647,6 +724,25 @@ jobs:
           # (the trusted run.py's `defuse` also breaks closing keywords, HTML comments and code fences)
           sed -n 's/^  FLAG /    /p' "$RUNNER_TEMP/guard.out" | python3 -I "$RUNNER_TEMP/factory_run.py" defuse \
             > "$RUNNER_TEMP/flags.md"
+          if [ -n "$PR_NUMBER" ]; then   # Amendment A3: the repair goes onto the pull request, not into a new one
+            if [ -z "$PUSH_TOKEN" ]; then echo "AUTOFIX_TOKEN is not set: a push would start no checks"; exit 1; fi
+            { echo "**The factory repaired gate \`$GATE\` on this pull request** (ADR 0084, Amendment A3)."; echo
+              python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["notes"])' "$RUNNER_TEMP/patch/meta.json" \
+                | python3 -I "$RUNNER_TEMP/factory_run.py" defuse
+              echo; echo "The gate passed again with the repair and main merged in, in a job without secrets; the guard passed twice."
+              printf 'A second model read the change and raised no objection: %s\n' "${REVIEW_NOTES:-(no notes)}" \
+                | python3 -I "$RUNNER_TEMP/factory_run.py" defuse
+              cat "$RUNNER_TEMP/flags.md"
+            } > "$RUNNER_TEMP/body.md"
+            RC=0; python3 -I "$RUNNER_TEMP/pr_heal.py" push --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --branch "$PR_BRANCH" \
+              --head "$PR_HEAD" --base "$BASE" --default-branch "$DEFAULT_BRANCH" --body-file "$RUNNER_TEMP/body.md" \
+              --flags-file "$RUNNER_TEMP/flags.md" || RC=$?
+            if [ "$RC" = 6 ]; then echo "stopped=the pull request changed" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if [ "$RC" != 0 ]; then exit 1; fi
+            git rev-parse HEAD > "$RUNNER_TEMP/pushed-head"; echo "$PR_BRANCH" > "$RUNNER_TEMP/pushed-branch"
+            echo "pr=https://github.com/$GITHUB_REPOSITORY/pull/$PR_NUMBER" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # ADR 0084 D3: an autofix must not touch a file that an OPEN factory/* pull request touches. Exit 3
           # (an overlap, or a list that could not be read) stops here: nothing is pushed, propose=failure.
           python3 -I "$RUNNER_TEMP/factory_run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD --prefix factory/
@@ -692,10 +788,12 @@ jobs:
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"
           python3 -I "$TT" emit --job propose --kind heal --name guard.checked --actor guard:autofix_guard --input "$P" \
             --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out" --attr copy=trusted
+          EVENT=pr.opened; DRAFT=true
+          if [ -n "$PR_NUMBER" ]; then EVENT=pr.updated; DRAFT=not_recorded; fi   # Amendment A3
           if [ -n "$PR" ]; then
-            python3 -I "$TT" emit --job propose --kind heal --name pr.opened --status ok --actor bot:github-actions \
+            python3 -I "$TT" emit --job propose --kind heal --name "$EVENT" --status ok --actor bot:github-actions \
               --input "$P" --output "pr_body=$RUNNER_TEMP/body.md" --attr url="$PR" \
-              --attr-file branch="$RUNNER_TEMP/pushed-branch" --attr-file head_sha="$RUNNER_TEMP/pushed-head" --attr draft=true
+              --attr-file branch="$RUNNER_TEMP/pushed-branch" --attr-file head_sha="$RUNNER_TEMP/pushed-head" --attr draft="$DRAFT"
           fi
       - name: "Trace: job end (ADR 0085)"
         if: always()
@@ -719,6 +817,7 @@ jobs:
     timeout-minutes: 10   # observed at most 19 s over 38 runs to 2026-12-16
     permissions:
       issues: write
+      pull-requests: write   # the attempt comment on a red pull request (Amendment A3)
     env:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
     steps:
@@ -760,6 +859,7 @@ jobs:
           R_REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
           R_REVIEW_REASON: ${{ needs.review.outputs.reason }}
           R_PR: ${{ needs.propose.outputs.pr }}
+          R_PR_NUMBER: ${{ needs.triage.outputs.pr }}              # the red pull request this run worked on (Amendment A3)
           R_PROPOSE_STOPPED: ${{ needs.propose.outputs.stopped }}   # the kill switch, read again in propose
         run: |
           python3 -I tools/ci/heal/heal_trace.py record --trace-in "$RUNNER_TEMP/traces" \
@@ -779,7 +879,7 @@ jobs:
       # A failure whose gate passed when heal re-ran it on the same commit (heal.py: already_green) started no
       # model, so the attempt comment below is not written and nobody was told. Say so on the tracking issue and
       # close it: triage reads closed issues too, so a recurrence is filed again and the attempt count is kept.
-      - if: always() && needs.triage.outputs.issue != '' && needs.agent.outputs.status == 'already_green'
+      - if: always() && needs.triage.outputs.issue != '' && needs.triage.outputs.pr == '' && needs.agent.outputs.status == 'already_green'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ needs.triage.outputs.issue }}

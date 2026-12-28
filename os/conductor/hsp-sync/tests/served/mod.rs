@@ -28,7 +28,15 @@ pub struct Served {
     pub clock: Arc<std::sync::atomic::AtomicU64>,
     /// Every datagram that arrived or was sent, in order, while [`Served::capture`] is on.
     pub wire: Arc<Mutex<Option<Vec<Vec<u8>>>>>,
+    /// What each device may do ([`common::Grant`]).
+    pub grants: Arc<Mutex<Vec<common::Grant>>>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// The node's number for the device the owner paired as `paired` (1 to 4).
+pub fn number_of(paired: u8) -> u64 {
+    let key = |d: u8| *KeyPair::from_seed(Seed::new([d; 32])).pk;
+    common::number(Some(key(1)), &key(paired))
 }
 
 impl Served {
@@ -59,8 +67,11 @@ impl Served {
         let (c, mut ticked) = (clock.clone(), 0);
         let wire = Arc::new(Mutex::new(None));
         let w: Arc<Mutex<Option<Vec<Vec<u8>>>>> = wire.clone();
+        let grants: Arc<Mutex<Vec<common::Grant>>> = Arc::default();
+        let g = grants.clone();
         let thread = std::thread::spawn(move || {
             let mut node = common::node();
+            node.grants = g;
             node.ahead = a;
             node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
             // Three more devices the owner paired: a test opens a session as one with `run_as`.
@@ -102,7 +113,7 @@ impl Served {
                 }
             }
         });
-        Served { addr, stop, heard, deaf_from, ahead, clock, wire, thread: Some(thread) }
+        Served { addr, stop, heard, deaf_from, ahead, clock, wire, grants, thread: Some(thread) }
     }
 
     /// Keep every datagram from now on, both ways, as a listener on the network would.

@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Builds Shield's BLOCK.TXT (ADR 0052 D5, ADR 0057 D1) from local list files. It downloads nothing and signs nothing.
 
-  build_list.py build --out BLOCK.TXT [--allow ALLOW.TXT] [--never FILE] [--previous BLOCK.TXT] [--level LEVEL] [--allow-out FILE] [--least N] <category>:<file> ...
+  build_list.py build --out BLOCK.TXT [--allow ALLOW.TXT] [--never FILE] [--previous BLOCK.TXT] [--level LEVEL] [--allow-out FILE] [--least N] [--credits FILE] <category>:<file> ...
   build_list.py --selftest
 
 Categories: malware, phishing, general, ads, trackers, adult. Lines are read by Shield's own rules (bare, hosts, `||d^`, `*.d`).
 What the older dnsXai got wrong is refused here: a source that is empty or shrank by half stops the build and leaves the old
 file alone; a name that must never be blocked stops nothing but is left out and named. Shield's table holds 262,144 names and
 drops the END of a longer file, so the severe categories come first and names covered by a listed parent are left out.
---least: a source with fewer usable names stops the build (100). --allow-out writes the exceptions (`@@||d^`) of the sources plus --allow as ALLOW.TXT, except where a name or its parent is listed as
+--credits: this text goes into BLOCK.TXT as comments, so the makers' notices travel with the list. --least: a source with fewer usable names stops the build (100). --allow-out writes the exceptions (`@@||d^`) of the sources plus --allow as ALLOW.TXT, except where a name or its parent is listed as
 malware or phishing: in Shield an allow line of the same length wins over every category, so an ad list could open the door.
 """
 import hashlib, os, re, sys
@@ -96,7 +96,7 @@ def counts(path):
     return c
 
 
-def build(items, out, allow=None, never=None, previous=None, level="balanced", allow_out=None, least=100):
+def build(items, out, allow=None, never=None, previous=None, level="balanced", allow_out=None, least=100, credits=None):
     keep, notes, allowed, src, exc = {}, [], set(), [], set()
     old = counts(previous) if previous else {}
     seen = set()
@@ -143,6 +143,8 @@ def build(items, out, allow=None, never=None, previous=None, level="balanced", a
     if cut: notes.append("table full: %d names left out, all from: %s" % (len(cut), ", ".join(CATS[c] for c in sorted({c for c, _ in cut}))))
     text = ["# Shield block list. Built by tools/shield-lists/build_list.py; sign it with policy-sign.py sign-blocklist.", "#! level=" + level]
     text += ["# source %s %s names %d skipped %d sha256 %s" % s for s in src]
+    # "# | ": never a directive (#!), never a source line of the next build
+    if credits: text += [("# | " + l.rstrip()).rstrip() for l in open(credits, encoding="utf-8")]
     last = None
     for c, d in rows:
         if c != last: text.append("#! category=" + CATS[c]); last = c
@@ -191,6 +193,9 @@ def selftest():
         w("exc", ["n%d.example" % i for i in range(120)] + ["@@||good.n1.example^", "@@||evil.example^", "@@||sub.evil.example^"])
         r = build(["ads:" + p("exc"), "malware:" + p("mal")], p("out3"), allow_out=p("al")); al = open(p("al")).read().split("\n")
         assert al[1:-1] == ["good.n1.example"] and any("refused" in n for n in r["notes"]), al
+        w("cr", ["By A", "", "#! category=adult", "evil-credit.example", "source ads exc names 9 skipped 0 sha256 0"])
+        r = build(["ads:" + p("exc")], p("out4"), credits=p("cr")); o = open(p("out4")).read().split("\n")
+        assert "# | evil-credit.example" in o and [l for l in o if l.startswith("#!")] == ["#! level=balanced", "#! category=ads"] and "evil-credit.example" not in read(p("out4"))[0] and list(counts(p("out4"))) == [("ads", "exc")], o[:12]
         w("big", ["b%06d.example" % i for i in range(CAP)])
         r = build(["ads:" + p("big"), "malware:" + p("mal")], p("out2"))
         assert r["names"] == CAP and r["per"]["malware"] == 123 and r["cut"] == 123 and any("ads" in n for n in r["notes"])
@@ -203,7 +208,7 @@ if __name__ == "__main__":
     if not a or a[0] != "build": sys.exit(__doc__)
     o, items, i = {}, [], 1
     while i < len(a):
-        if a[i] in ("--out", "--allow", "--never", "--previous", "--level", "--allow-out", "--least") and i + 1 < len(a): o[a[i][2:].replace("-", "_")] = a[i + 1]; i += 2
+        if a[i] in ("--out", "--allow", "--never", "--previous", "--level", "--allow-out", "--least", "--credits") and i + 1 < len(a): o[a[i][2:].replace("-", "_")] = a[i + 1]; i += 2
         elif a[i].startswith("--"): sys.exit("unknown option: " + a[i])
         else: items.append(a[i]); i += 1
     if "out" not in o or not items or o.get("level", "balanced") not in ("relaxed", "balanced", "strict"): sys.exit(__doc__)

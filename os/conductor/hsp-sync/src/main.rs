@@ -103,6 +103,9 @@ fn checked(c: &Checked) {
     if c.withheld > 0 {
         println!("FOUND checkpoints: the node serves {} member(s)' checkpoints older than this device read them, or not at all: written over, or an older state of its disk. `repair` puts them back", c.withheld);
     }
+    if let Some(wrong) = &c.records {
+        println!("FOUND key records: {wrong}. Look at `members`; put out a device you do not trust with `revoke`, or in Mission Control; then `repair`, or `restore` a snapshot from before");
+    }
     if let Some((seen, answered)) = c.behind {
         println!("FOUND behind: a member signed that it saw root generation {seen}, and the node answers {answered}: an older state of its disk");
     }

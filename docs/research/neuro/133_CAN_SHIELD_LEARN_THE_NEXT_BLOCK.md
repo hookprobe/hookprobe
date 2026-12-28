@@ -1,6 +1,6 @@
 # 133: can Shield learn the next block?
 
-> **FAIL (2026-12-28): the model finds new names but stops far too many ordinary ones. No learned blocking.** Sections 1 to 4 are the plan, committed before any score was seen (`a7c82a765`). The operator asked for Shield to learn from what was blocked, as the old dnsXai set out to do.
+> **FAIL (2026-12-28): the model finds new names but stops far too many ordinary ones. No learned blocking.** Sections 1 to 4 are the plan, committed before any score was seen (on main in one commit with the result, hookprobe/hookprobe#3133). The operator asked for Shield to learn from what was blocked, as the old dnsXai set out to do.
 
 ## 1. What dnsXai did
 

@@ -2098,7 +2098,7 @@
    "derivatives": "unclear",
    "share_alike": true,
    "attribution_required": true,
-   "notes": "MIT covers the project. The unified file contains lists for non-commercial use only (someonewhocares.org; MVPS, CC BY-NC-SA) and one under CC BY-SA 4.0 (KADhosts).",
+   "notes": "MIT covers the project. The unified file contains lists for non-commercial use only (someonewhocares.org; MVPS, CC BY-NC-SA) and one under CC BY-SA 4.0 (KADhosts). Four more are GPLv3+ mirrors (FadeMind) and one contradicts itself (Badd-Boyz-Hosts), whatever the project's update.json says: check each maker.",
    "verified_on": "2026-12-28"
   },
   {

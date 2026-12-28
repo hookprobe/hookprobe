@@ -391,3 +391,10 @@ approval or a merge is never a `decision.accepted` (ADR 0088 D2).
 - **−** Every factory and heal job gains an emitter step; the drill grows; workflows are protected paths, so
   each step is a reviewed change.
 - **−** Traces expire after 90 days until the store decision is made.
+
+## Amendment A5: a repair pushed to an existing pull request (accepted 2026-12-28, with ADR 0084 A3)
+
+**A5.1 `pr.updated`.** The closed event list gains `pr.updated`: the propose job of a heal pushed its repair to the branch
+of a pull request that was already open. It carries the attributes of `pr.opened` and stands in its place: a heal of the
+default branch still ends in `pr.opened`, and one run never records both. The `draft` attribute reads `not_recorded`,
+because the pull request had that state before the run.

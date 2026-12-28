@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "mc-ui-feature",
+  "label": "factory:mc-ui-feature",
+  "description": "One small Mission Control feature from the reviewed backlog, docs/factory/backlog.json, in the UI source os/mission-control/src/ (ADR 0084 Amendment A4).",
+  "allow": ["os/mission-control/src/**"],
+  "deny": ["os/mission-control/src/env.d.ts"],
+  "gates": ["g0", "g3"],
+  "limits": {"max_lines": 350, "max_files": 8},
+  "prompt": "tools/factory/prompts/mc-ui-feature.md",
+  "agent_tools": "Read,Edit,Write,Grep,Glob",
+  "toolchain": "heqk",
+  "max_turns": 50,
+  "max_tool_calls": 140,
+  "eval": {
+    "fixture": "tools/factory/eval/mc_ui_fix.py",
+    "checks": ["scope", "deps", "network", "dom"],
+    "held_out": ["tools/factory/eval/**", "tools/factory/run.py"]
+  },
+  "pr_notes": [
+    "This changes the Mission Control UI embedded in the heqk image, so the CM5 shipping payload changes; until the soak a person decides whether it merges (shipping-payload rule).",
+    "This is a new feature, so it stays a draft until a person has looked at the screen itself, on a wide window and on a phone.",
+    "No existing test asserts the new behaviour: the gates prove that the UI still builds and that nothing old broke. Read the acceptance points in the issue against the screen. A unit test can follow as an mc-ui-test."
+  ]
+}

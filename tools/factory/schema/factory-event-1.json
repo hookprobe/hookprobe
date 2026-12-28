@@ -139,7 +139,7 @@
           "context.assembled", "model.request", "model.result",
           "tool.invoked", "tool.completed",
           "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
-          "pr.opened", "human.merged", "human.closed", "human.approved",
+          "pr.opened", "human.merged", "human.closed", "pr.updated", "human.approved",
           "budget.checked", "lesson.proposed", "trace.incomplete",
           "artifact.built", "artifact.signed",
           "session.started", "session.changed", "session.ended",
