@@ -414,6 +414,16 @@ class Repository(unittest.TestCase):
         os.rename(os.path.join(self.root, "last.svg"), os.path.join(self.root, rel))
         self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})      # and the gate asks for it
 
+    def test_a_mission_control_spec_names_no_colour_of_an_old_look(self):
+        t = tk.Tokens(tk.load(self.root))
+        for rel in ("docs/architecture/MissionControl.md", "docs/design/mission-control-ui-requirements.md"):
+            self.assertIn(rel, lint.SHOWN)
+            os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
+            for row, want in (("| links | #00B4FF |", {"D1"}), ("| critical | #D33F49 |", set()), ("Emerald, issue #1386", set())):
+                with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
+                    fh.write(row + "\n")
+                self.assertEqual(rules_hit(lint.check_shown_colours(self.root, t)), want, (rel, row))
+
     def test_a_page_the_kernel_serves_is_one_file_with_the_approved_logo(self):
         with open(os.path.join(self.root, "brand/logo/hookprobe-logo-white.svg"), encoding="utf-8") as fh:
             art = [round(float(v) * 10) for d in build.SHAPE.findall(fh.read()) for v in re.findall(r"-?[\d.]+", d)]

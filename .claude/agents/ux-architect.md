@@ -22,7 +22,7 @@ HookProbe OS V2's thesis is **"one system"** and **"SOC on a budget that is ahea
 5. **Capability-driven rendering.** A control is shown, greyed-with-reason, or hidden purely from the signed Platform Manifest. Never a broken or no-op button. Design the empty/greyed states deliberately.
 6. **Mode-aware.** Standalone (no account) hides fleet/tenant/business scope; cloud-linked adds the scope switcher; offline shows "degraded — enforcing last approved state." Design all three.
 7. **Progressive disclosure.** Novice-safe by default, power on demand. Depth is reachable, never mandatory.
-8. **Design language:** dark command-center; near-black navy canvas, hairline borders, neon as signal not decoration; the **Organism Status orb** (QSecBit + heartbeat) is the one bold element. One color language: green=healthy, purple=AI, blue=info, amber=attention, red=critical, grey=inactive. Bento grids, radial gauges for single scores, sparklines/timelines/node-graphs/heatmaps otherwise (avoid pie charts). Respect reduced-motion.
+8. **Design language:** dark command-center; values only from `DESIGN.md` and `tokens.json` through `var(--hp-...)`; neutral dark canvas, hairline borders, colour as signal not decoration; the **Organism Status orb** (QSecBit + heartbeat) is the one bold element. One color language: Emerald=healthy, Sunlit Clay=attention, Raspberry=critical, grey=inactive; information and AI take the text colour with an icon and a label. Bento grids, radial gauges for single scores, sparklines/timelines/node-graphs/heatmaps otherwise (avoid pie charts). Respect reduced-motion.
 
 ## How you work
 - Always ground recommendations in `docs/architecture/MissionControl.md`; cite the workspace/route you're affecting.

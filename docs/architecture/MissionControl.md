@@ -82,9 +82,10 @@ Ask · Explain · Predict · Recommend · Investigate · Generate · Automate ·
 
 The look is a dark command center — calm, dense without clutter, decision-first (reference: the V2 dashboard mockup `~/hookprobe-v2-dashboard.png`, which realizes this spec — plus Linear / Vercel / Warp and operational cues from Defender XDR / Darktrace). The V2 dashboard is built **fresh from this spec** (no reuse of V1 dashboard pages); only the V1 **Astro theme** (dark styling) is carried over, and the layout must track customer feedback.
 
-- **Near-black navy canvas**, panels a shade lighter with hairline borders; neon accents used as signal, never decoration.
-- **One color language:** green = healthy/protected, purple = AI, blue = information, amber = needs attention, red = critical, grey = inactive.
-- **Signature element:** the **Organism Status** — a glowing orb with the live **QSecBit** score and a heartbeat sparkline. It is the one bold thing; everything around it stays quiet.
+- **Colours, type and spacing come from the brand:** [`DESIGN.md`](../../DESIGN.md) and `tokens.json`, through `var(--hp-...)`. Never write a value by hand.
+- **Neutral dark canvas**, panels a shade lighter with hairline borders. Colour is signal, never decoration.
+- **One color language:** Emerald = healthy/protected, Sunlit Clay = needs attention, Raspberry = critical, grey = inactive. Information and AI take the text colour; an icon and a label tell them apart.
+- **Signature element:** the **Organism Status** — the live **QSecBit** score in the colour of its status, without a glow, and a heartbeat sparkline. It is the one bold thing; everything around it stays quiet.
 - **Bento grid** of operational panels; large KPIs, small uppercase labels.
 - **Radial gauges/rings** for single scores (QSecBit, confidence, health %); **stacked bars, sparklines, timelines, node graphs, heatmaps** for everything else. Avoid multi-slice pie charts for compositions.
 - **Everything is clickable** — every number drills to its evidence in the graph.

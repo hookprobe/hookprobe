@@ -45,7 +45,8 @@ NOT_OURS = {".git", "worktrees", "legacy", "node_modules", "target", "dist", "ou
 NOTICES = ("LICENSE", "NOTICE", "THIRD_PARTY")
 PICTURES = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
 # Pictures and pages that others see and that carry their colours in the file; and how a colour is written in them.
-SHOWN = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "os/kernel/heqk-validation.html")
+SHOWN = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "os/kernel/heqk-validation.html",
+         "docs/architecture/MissionControl.md", "docs/design/mission-control-ui-requirements.md")
 WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)", re.I)
 BITMAP = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|ico)$", re.I)
 SVG = "{http://www.w3.org/2000/svg}"
@@ -556,7 +557,7 @@ def lowerable(root, counts) -> list:
 
 
 def check_shown_colours(root, t) -> list:
-    """What we draw outside the product: a picture holds colours of the palette only, a script has none but its generated block."""
+    """What we draw or specify outside the product: a picture or a spec holds colours of the palette only, a script has none but its generated block."""
     ours = {t.hex(p).lower() for p in t.index if p.startswith(("color.palette.", "color.signal."))}
     out = []
     for g in SHOWN:
