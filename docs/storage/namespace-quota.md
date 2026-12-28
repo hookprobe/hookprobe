@@ -3,8 +3,9 @@
 
 Status: **approved by the operator on 2026-12-26, all four questions as recommended, and built** (ADR 0079
 amendment 2). The text below is the proposal as it was decided. Where the build differs, the section
-"As built" at the end is what holds. Enforcement on a device still needs one call from the kernel's storage
-service (`Fs::keep_use`); until then a volume is not counted and no limit is enforced.
+"As built" at the end is what holds. Enforcement needs one call from the kernel's storage service
+(`Fs::keep_use`); the bench service makes it at every mount since 2026-12-28 (#3086, QEMU row `[P-stor-quota]`).
+That service is a bench feature: it is not in the shipping image, and no run on a real disk has been made.
 
 ## The decisions asked for
 
