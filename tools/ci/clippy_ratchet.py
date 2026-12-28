@@ -16,6 +16,7 @@ warnings before the gate becomes useful.
 import atexit
 import argparse
 import collections
+import concurrent.futures
 import json
 import os
 import shutil
@@ -179,7 +180,18 @@ def main() -> int:
     if a.from_json:
         with open(a.from_json) as f:
             counts, errors = collect(f.readlines())
-    else:
+    base = None if (a.update or a.from_json) else resolve_base(root, a.against)
+    if base:
+        # The base is linted while the head is: a lint pass uses little more than one core.
+        def lint_base():
+            bdir = export_tree(root, base, os.path.join(tr, "base-src"))
+            # SEPARATE target dir for the base — never share it with the head. Cargo hashes workspace
+            # path-crates relative to the workspace root, so base and head `hal` are the SAME unit, and
+            # git-archive mtimes (commit time) look "fresh": cargo then REPLAYS the head's cached
+            # diagnostics for the base and every comparison reads equal (caught by a negative test).
+            return run_clippy(bdir, fsets, os.path.join(tr, "base"))
+        base_run = concurrent.futures.ThreadPoolExecutor(1).submit(lint_base)
+    if not a.from_json:
         try:
             counts, errors = run_clippy(root, fsets, tr)
         except RuntimeError as e:
@@ -187,15 +199,9 @@ def main() -> int:
             return 1
     total = sum(counts.values())
 
-    base = None if (a.update or a.from_json) else resolve_base(root, a.against)
     if base:
         try:
-            bdir = export_tree(root, base, os.path.join(tr, "base-src"))
-            # SEPARATE target dir for the base — never share it with the head. Cargo hashes workspace
-            # path-crates relative to the workspace root, so base and head `hal` are the SAME unit, and
-            # git-archive mtimes (commit time) look "fresh": cargo then REPLAYS the head's cached
-            # diagnostics for the base and every comparison reads equal (caught by a negative test).
-            bcounts, berrors = run_clippy(bdir, fsets, os.path.join(tr, "base"))
+            bcounts, berrors = base_run.result()
         except RuntimeError as e:
             print(f"FAIL: could not lint the base {base[:12]}: {e} — fail-closed")
             return 1

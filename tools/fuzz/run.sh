@@ -7,22 +7,29 @@
 # Needs: nightly + `cargo install cargo-fuzz`. Exit 1 on any crash (the reproducer stays in artifacts/).
 set -u
 T="${1:-60}"; FUZZ="$(cd "$(dirname "$0")" && pwd)"
-rc=0
+# A target fuzzes on one core. In CI (a machine of its own) as many run at a time as there are cores; elsewhere one,
+# unless FUZZ_JOBS says otherwise. Each still gets its full time.
+JOBS="${FUZZ_JOBS:-}"; [ -n "$JOBS" ] || { JOBS=1; [ -z "${CI:-}" ] || JOBS="$(nproc)"; }
+FAILED="$(mktemp)"; trap 'rm -f "$FAILED"' EXIT
 
 # fuzz_one <crate dir> <target> <max_len> [seed dir]: run one target; on failure say whether it CRASHED or did not
 # BUILD / start, and print the lines that show why. (The kernel / boot-abi / securechannel targets used to print only
 # "crash or build error — see /tmp/...", a file CI never shows: #1264 was a build break triaged as "unknown".)
 # A seed dir, when given, is a second corpus libFuzzer reads and never writes to.
 fuzz_one() {
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+  fuzz_target "$@" &
+}
+fuzz_target() {
   local dir=$1 t=$2 ml=$3 seeds=${4:-} log="/tmp/heqk-fuzz-$2.log"
   mkdir -p "$FUZZ/$dir/corpus/$t"
   if (cd "$FUZZ/$dir" && cargo +nightly fuzz run --fuzz-dir . "$t" "corpus/$t" ${seeds:+"$seeds"} -- -max_total_time="$T" -max_len="$ml") > "$log" 2>&1; then
     echo "  ok   $t: $(grep -oE 'Done [0-9]+ runs' "$log" | tail -1)"
   elif grep -qE "panicked at|SUMMARY: libFuzzer|deadly signal" "$log"; then
-    echo "  FAIL $t (crash — reproducer in tools/fuzz/$dir/artifacts/$t/)"; grep -E "panicked at|SUMMARY" "$log" | head -3; rc=1
+    echo "  FAIL $t (crash — reproducer in tools/fuzz/$dir/artifacts/$t/)"; grep -E "panicked at|SUMMARY" "$log" | head -3; echo "$t" >> "$FAILED"
   else
     # Not a crash: the harness did not build or libFuzzer did not start. Say so instead of crying "crash".
-    echo "  FAIL $t (build/setup error, not a crash)"; grep -E "^error|^ *--> |could not|No such file" "$log" | head -8; rc=1
+    echo "  FAIL $t (build/setup error, not a crash)"; grep -E "^error|^ *--> |could not|No such file" "$log" | head -8; echo "$t" >> "$FAILED"
   fi
 }
 
@@ -66,7 +73,8 @@ if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -
     fuzz_one heqk-rf "$t" 8192 "seeds/$t"                 # a sequence of events, each with its own bytes
   done
 else
-  echo "  FAIL heqk-rf (the seed corpus could not be written, not a crash)"; grep -E "^error|^ *--> |could not|No such file" /tmp/heqk-fuzz-rf-seeds.log | head -8; rc=1
+  echo "  FAIL heqk-rf (the seed corpus could not be written, not a crash)"; grep -E "^error|^ *--> |could not|No such file" /tmp/heqk-fuzz-rf-seeds.log | head -8; echo seeds >> "$FAILED"
 fi
-[ $rc = 0 ] && echo "FUZZ: PASS (${T}s per target)" || echo "FUZZ: FAIL"
-exit $rc
+wait
+if [ -s "$FAILED" ]; then echo "FUZZ: FAIL ($(sort "$FAILED" | tr '\n' ' '))"; exit 1; fi
+echo "FUZZ: PASS (${T}s per target, $JOBS at a time)"

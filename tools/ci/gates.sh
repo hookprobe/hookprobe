@@ -157,7 +157,7 @@ gate_g1() {
   # Receive-only RF sensing decision cores (os/rf): Remote ID and DJI DroneID parsers, the ExpressLRS burst-list
   # detector, and the evidence hand-off type. no_std, no dependencies, not wired into the kernel; host tests only.
   if in_scope rf "host tests: RF sensing decision cores (os/rf)"; then
-  step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) cargo +stable test --workspace --release --locked --target $HOST_TRIPLE"
+  step "host tests: RF sensing decision cores (os/rf)" bash -c "cd os/rf && CARGO_TARGET_DIR=$(tdir rf) RUSTUP_TOOLCHAIN=stable python3 -I '$ROOT/tools/ci/cargo_test_parallel.py' -- --workspace --release --locked --target $HOST_TRIPLE"
   fi
   # ADR 0070: the browser flasher's rpiboot + HQFL host code against mock devices (no dependencies, no npm).
   if need node; then
@@ -216,7 +216,8 @@ gate_g3() {
   # They existed but no gate ran them until the key-backup flake (#2007).
   step "Mission Control unit tests (node --test)" bash -c "cd os/mission-control && npm run -s test:unit"
   if [ -d os/kernel/tools/mc-e2e/node_modules/playwright ]; then
-    step "Mission Control UI suite (preview, Playwright)" os/mission-control/tests/ui/run.sh
+    # In CI three specs at a time: one after another they took 7 minutes, most of it waiting for pages.
+    step "Mission Control UI suite (preview, Playwright)" env UI_JOBS="${UI_JOBS:-${CI:+3}}" os/mission-control/tests/ui/run.sh
     step "Mission Control pictures, before and after (a record, never fails)" os/mission-control/tests/ui/pictures.sh
   elif [ "$STRICT" = 1 ]; then
     echo "  [FAIL] Mission Control UI suite: Playwright unavailable (CI_STRICT)"; fail_inc
