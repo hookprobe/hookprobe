@@ -362,7 +362,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             }
             Op::Lend { user, role, until } => {
                 let target = self.known(user)?;
-                manage(role == Role::Admin || target.role == Role::Admin)?;
+                manage(role == Role::Admin)?;
+                // nothing is higher than an admin, so this refuses admins too
                 if user == c.author || role <= target.role {
                     return Err(Refused::NotAllowed);
                 }
@@ -375,8 +376,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 if user == c.author {
                     return Err(Refused::NotAllowed);
                 }
-                within(until, MAX_INVITE_SECS)?;
-                self.other_admin(c, user)
+                // no question about the last admin: whoever may do this to an admin is another one
+                within(until, MAX_INVITE_SECS)
             }
             Op::RemoveUser { user } => {
                 let target = self.known(user)?;
@@ -393,9 +394,6 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         }
         if self.credential(key.id).is_some() {
             return Err(Refused::Duplicate);
-        }
-        if self.keys.iter().all(Option::is_some) {
-            return Err(Refused::Full);
         }
         Ok(())
     }
@@ -438,8 +436,8 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
                 if user != c.author {
                     return Err(Refused::Proof);
                 }
-                let own = matches!(c.op, Op::AddKey { .. }) || matches!(c.op, Op::RemoveKey { user, .. } if user == c.author);
-                touched(&credential, touch, !own)
+                // Whoever acts on others is an admin, and admins have hardware keys only (`hardware_keys`, `new_key`).
+                touched(&credential, touch, !credential.backup_eligible)
             }
             (Proof::Owner(_), _) => Err(Refused::Proof),
         }

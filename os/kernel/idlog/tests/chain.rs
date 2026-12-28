@@ -35,11 +35,15 @@ impl Pk {
     }
     /// (client data, authenticator data, signature) for this challenge
     fn touch(&self, challenge: &[u8], origin: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        self.touch_with(challenge, origin, if self.bound { 5 } else { 13 })
+    }
+    /// flags: 1 touched, 4 the key checked its owner (PIN or finger), 8 the key can be synced
+    fn touch_with(&self, challenge: &[u8], origin: &str, flags: u8) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         const S: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         let bits: String = challenge.iter().map(|b| format!("{b:08b}")).collect();
         let b64: String = bits.as_bytes().chunks(6).map(|c| S[usize::from_str_radix(&format!("{:0<6}", std::str::from_utf8(c).unwrap()), 2).unwrap()] as char).collect();
         let c = format!(r#"{{"type":"webauthn.get","challenge":"{b64}","origin":"{origin}"}}"#).into_bytes();
-        let a = [&rp()[..], &[if self.bound { 5 } else { 13 }], &[0; 4]].concat();
+        let a = [&rp()[..], &[flags], &[0; 4]].concat();
         let h = Sha256::digest([&a[..], &Sha256::digest(&c)[..]].concat());
         let s: Signature = self.k.sign_prehash(&h).unwrap();
         (c, a, s.to_der().as_bytes().to_vec())
@@ -361,6 +365,19 @@ fn proofs_that_do_not_fit() {
     let (cd, ad, sig) = ana.touch(&Sha256::digest(bytes(&c)), "https://evil.example");
     assert_eq!(try_it(&c, with(&bytes(&c), Proof::Touch(Touch { credential_id: &ana.id, client_data: &cd, auth_data: &ad, signature: &sig }))), Err(Refused::Proof));
     assert_eq!(try_it(&c, sealed(&c, &By::Key(1, &Pk { id: cid.id.clone(), ..ana.clone() }))), Err(Refused::Proof));
+    // a wrong number, with everything else right and signed by Ana
+    for number in [c.number - 1, c.number + 1, 0, u64::MAX] {
+        let c = Change { number, ..c };
+        assert_eq!(try_it(&c, sealed(&c, &by_ana)), Err(Refused::Order), "number {number}");
+    }
+    // the right number, but made for another change before it
+    let c2 = Change { previous: [9; 32], ..w.change(&by_ana, op) };
+    assert_eq!(try_it(&c2, sealed(&c2, &by_ana)), Err(Refused::Order));
+    // a touch alone: the key did not check who touched it
+    for (flags, want) in [(5, Ok(())), (1, Err(Refused::Proof)), (4, Err(Refused::Proof))] {
+        let (cd, ad, sig) = ana.touch_with(&Sha256::digest(bytes(&c)), "https://hookprobe.example", flags);
+        assert_eq!(try_it(&c, with(&bytes(&c), Proof::Touch(Touch { credential_id: &ana.id, client_data: &cd, auth_data: &ad, signature: &sig }))), want, "flags {flags}");
+    }
     // an enrolment proof on another kind of change, and the other way round
     assert_eq!(try_it(&c, sealed(&c, &By::Enrol(1, 21, &ana))), Err(Refused::Proof));
 }
@@ -414,6 +431,9 @@ fn limits_and_last_things() {
     assert_eq!(w.go(by(), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
     w.go(by(), Op::Lend { user: 5, role: Role::Admin, until: T0 + 60 }).unwrap();
     assert_eq!(w.go(By::Key(5, &cid), Op::AddKey { key: pk(60, false).key() }), Err(Refused::NeedsHardwareKey));
+    // with a lent admin role nobody makes something lasting for themselves
+    assert_eq!(w.go(By::Key(5, &cid), Op::SetRole { user: 5, role: Role::Responder }), Err(Refused::NotAllowed));
+    assert_eq!(w.go(By::Key(5, &cid), Op::Lend { user: 5, role: Role::Responder, until: T0 + HOUR }), Err(Refused::NotAllowed));
     w.now += 60;
     assert_eq!(w.go(By::Key(5, &cid), Op::Invite { role: Role::Viewer, key: k, until: w.now + 60 }), Err(Refused::NotAllowed)); // the loan is over
     // unknown people and keys
@@ -423,6 +443,11 @@ fn limits_and_last_things() {
     // the owner key can recover even the last admin
     w.go(By::Owner, Op::Recover { user: 1, key: k, until: w.now + 60 }).unwrap();
     assert_eq!(w.role(1), None);
+    // while the only admin is away, a lent one can still do the small things
+    let (mut away, _, _, cid) = office();
+    away.go(by(), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
+    away.go(By::Owner, Op::Recover { user: 1, key: k, until: T0 + 60 }).unwrap();
+    away.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap();
     let ana2 = pk(61, true);
     w.go(By::Enrol(1, 50, &ana2), Op::Enrol { key: ana2.key() }).unwrap();
     assert_eq!(w.role(1), Some(Role::Admin));
