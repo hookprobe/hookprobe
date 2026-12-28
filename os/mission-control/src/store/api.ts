@@ -164,6 +164,8 @@ export interface DeviceRow {
   id_source?: string;
   identity?: string;
   identity_basis?: 'high' | 'low' | 'none';
+  /** G32: the earlier address a private MAC probably rotated from (a hint, never a merge); `jaccard` is percent; absent on older devices */
+  likely_same_as?: { mac: string; basis: 'ja4'; common: number; jaccard: number } | null;
   /** discovery D2: what the device announced (mDNS / SSDP) */
   mdns_name?: string | null;
   mdns_model?: string | null;

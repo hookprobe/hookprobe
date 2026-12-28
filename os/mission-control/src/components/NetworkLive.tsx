@@ -96,6 +96,14 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
     if (!d.identity || d.identity_basis !== 'high') return '';
     return rows().filter((o) => o !== d && o.identity === d.identity).map((o) => o.ip).join(', ');
   };
+  /** The device's TLS-fingerprint guess, left out when the rotated-address line already names that device. */
+  const likely = (d: DeviceRow) => {
+    const hint = d.likely_same_as;
+    if (!hint) return null;
+    const earlier = rows().find((o) => o !== d && o.mac?.toLowerCase() === hint.mac.toLowerCase());
+    if (earlier && twins(d) && earlier.identity === d.identity) return null;
+    return { ...hint, name: earlier ? nameOf(earlier) : hint.mac };
+  };
 
   const DevButton: Component<{ d: DeviceRow }> = (p) => (
     <button class={`dev-btn${sel() === p.d.id ? ' is-selected' : ''}`} onClick={() => setSel(p.d.id)}>
@@ -234,6 +242,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
               <Show when={d().os}><p class="l0-card-sub">System: {d().os}</p></Show>
               <Show when={d().ssdp_server}><p class="l0-card-sub">Announces: {d().ssdp_server}</p></Show>
               <Show when={twins(d())}><p class="l0-card-sub">Same device as {twins(d())} (its private address rotated).</p></Show>
+              <Show when={likely(d())}>{(l) => <p class="l0-card-sub">Probably the same device as {l().name}: {l().common} TLS fingerprints in common, {l().jaccard}% overlap.</p>}</Show>
               <Show when={t().fingerprints > 0}>
                 <div>
                   <p class="l0-label">Encrypted connections</p>
