@@ -988,7 +988,7 @@ when the source looks wrong; the reviewer and the person who merges read the tes
 
 ## The feature queue
 
-ADR 0084 Amendment A4, built 2026-12-28, **not yet run**. The factory builds small Mission Control features from a list
+ADR 0084 Amendment A4, built 2026-12-28, first feature merged the same day (issue #3140, pull request #3142). The factory builds small Mission Control features from a list
 that a person reviews.
 
 | Piece | What it is |
@@ -996,7 +996,7 @@ that a person reviews.
 | [`backlog.json`](backlog.json) | the list: `ready` items to build, and `hold` items with the owner and the reason |
 | `tools/factory/plan.py check` | gate g0: the source, the scope, the dependencies, and that the shipping kernel serves the API and writes the keys |
 | `tools/factory/plan.py next` | which item is next; `--file` files it. No model |
-| `.github/workflows/factory-plan.yml` | runs it every day at 07:23 UTC, and on demand |
+| `.github/workflows/factory-plan.yml` | runs it after a merge that changes the UI, the backlog or the trace archive, every day at 07:23 UTC, and on demand |
 | `factory:mc-ui-feature` | the type: scope, gates, toolchain and fixture of `mc-ui-fix`, 350 lines in 8 files, 50 turns, 140 tool calls. Always a draft |
 
 **To ask for a feature,** add an item in a pull request. Merging it as `ready` approves it. Keep it to one screen and at
@@ -1013,7 +1013,7 @@ a pull request, until a person re-applies the label or closes the issue.
 
 **Switches.** `FACTORY_FEATURES` must be exactly `on`, or every run is a dry run. `FACTORY_AGENTS=off` stops it too. The
 planner asks `run.py claim` first, so a full monthly cap, a red gate on `main` or `FACTORY_READINESS=enforce` with no
-live run of the type means that nothing is filed that day. The log says which.
+live run of the type means that nothing is filed until the planner runs again. The log says which.
 
 By hand, read only: `python3 -I tools/factory/plan.py next --repo <owner>/<name>`
 
