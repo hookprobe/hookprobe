@@ -18,7 +18,7 @@ pub mod sha256;
 /// boot-time verify and the kernel's M3.4 OTA pre-flight verify. Behind
 /// `otaverify` so the base ABI has no crypto-crate dependency.
 #[cfg(feature = "otaverify")]
-pub mod verify;
+pub mod verify; #[cfg(feature = "release-root")] pub mod release_root;
 
 /// "HBOTINF1" little-endian.
 pub const BOOTINFO_MAGIC: u64 = 0x31464e49_544f4248;

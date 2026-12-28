@@ -21,3 +21,7 @@ fips205 = { version = "0.4", default-features = false, features = ["slh_dsa_sha2
 otaverify = ["dep:ed25519-compact", "dep:fips205"]
 # P4 model helpers (modelregion, modelvol): kernel only, never HBoot (keeps HBoot byte-identical).
 model = []
+# The production boot trust root (src/release_root.rs) instead of the development pair in src/verify.rs. Set by
+# HEQK_BOOT_ROOT=release in the image scripts, for HBoot and the payload alike; the build stops while no production
+# pair has been put in.
+release-root = []

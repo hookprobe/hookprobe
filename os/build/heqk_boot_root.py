@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""Which boot trust root a build uses, and proof that the image carries that one.
+
+Two roots live side by side: the DEVELOPMENT pair (boot-abi/src/verify.rs, for QEMU and the bench) and the
+PRODUCTION pair (boot-abi/src/release_root.rs, empty until the operator puts it in). HEQK_BOOT_ROOT picks one:
+
+    dev      only with HOOKPROBE_DEBUG_ACCESS=1
+    release  the production pair; allowed in a debug image too (to try a unit under it)
+    unset    dev with HOOKPROBE_DEBUG_ACCESS=1, else release
+
+    heqk_boot_root.py select                          print dev or release (exit 1: not allowed)
+    heqk_boot_root.py image --image F [--keydir D]    check an assembled image (HBoot padded, header, payload)
+
+The image check: HBoot holds both public keys of the chosen root; nothing in the image holds a key of the other
+root; and with --keydir, the pair that signs is the pair HBoot trusts (else no device could boot the image). Only
+the public files of the keydir are read.
+"""
+import argparse
+import hashlib
+import os
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SRC = {
+    "dev": ("os/kernel/boot-abi/src/verify.rs", "TRUSTED"),
+    "release": ("os/kernel/boot-abi/src/release_root.rs", "RELEASE"),
+}
+KEYS = (("ED25519", "ed25519.pk"), ("SLHDSA", "slhdsa.pk"))
+PAYLOAD_OFFSET = 0x200000  # HBOOT_PAYLOAD_OFFSET (boot-abi)
+
+
+class Refused(Exception):
+    pass
+
+
+def select(env) -> str:
+    debug = env.get("HOOKPROBE_DEBUG_ACCESS", "0") == "1"
+    want = env.get("HEQK_BOOT_ROOT", "") or ("dev" if debug else "release")
+    if want not in SRC:
+        raise Refused(f"HEQK_BOOT_ROOT={want}: dev or release")
+    if want == "dev" and not debug:
+        raise Refused("HEQK_BOOT_ROOT=dev in a release build: the development root is for HOOKPROBE_DEBUG_ACCESS=1 images")
+    return want
+
+
+def keys(root: str, tree: pathlib.Path = ROOT):
+    """The two public keys of `root` as the source has them, or None for a slot that is empty."""
+    path, prefix = SRC[root]
+    txt = (tree / path).read_text()
+    out = []
+    for name, _ in KEYS:
+        m = re.search(r"^[^/\n]*pub const %s_%s_PUBKEY\s*:[^=]*=\s*(None\s*;|(?:Some\()?\[(.*?)\]\)?\s*;)" % (prefix, name), txt, re.S | re.M)
+        if not m:
+            raise Refused(f"{prefix}_{name}_PUBKEY not found in {path}")
+        if m.group(2) is None:
+            out.append(None)
+            continue
+        try:
+            b = bytes(int(t.strip(), 0) for t in re.sub(r"//[^\n]*", "", m.group(2)).split(",") if t.strip())
+        except ValueError:
+            raise Refused(f"{prefix}_{name}_PUBKEY in {path} is not a plain list of bytes")
+        if len(b) != 32:
+            raise Refused(f"{prefix}_{name}_PUBKEY in {path}: {len(b)} bytes, expected 32")
+        out.append(b)
+    return out
+
+
+def check_image(root: str, image: bytes, keydir=None, tree: pathlib.Path = ROOT) -> str:
+    mine = keys(root, tree)
+    if None in mine:
+        raise Refused("no production boot key pair has been put in (boot-abi/src/release_root.rs)")
+    other = [k for k in keys("release" if root == "dev" else "dev", tree) if k is not None]
+    if set(mine) & set(other):
+        raise Refused("the development and the production root share a key")
+    hboot = image[:PAYLOAD_OFFSET]
+    for (name, _), k in zip(KEYS, mine):
+        if k not in hboot:
+            raise Refused(f"HBoot in this image does not hold the {root} root's {name} key: it was built for another root")
+    if any(k in image for k in other):
+        raise Refused(f"the image holds a key of the other boot root (chosen: {root}): HBoot and payload must be built for one root")
+    if keydir is not None:
+        for (name, f), k in zip(KEYS, mine):
+            p = pathlib.Path(keydir) / f
+            if not p.is_file():
+                raise Refused(f"{f} missing in the signing key directory: cannot tell whether HBoot trusts this pair")
+            if p.read_bytes() != k:
+                raise Refused(f"the signing pair's {name} key is not the {root} root's: HBoot would refuse this image")
+    fp = hashlib.sha256(mine[0] + mine[1]).hexdigest()  # Ed25519 then SLH-DSA, as for the keys in trustkeys.rs
+    return f"boot root: {root} fingerprint={fp}; HBoot holds both of its keys, no key of the other root in the image" + ("" if keydir is None else ", signed by that pair")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("select")
+    im = sub.add_parser("image")
+    im.add_argument("--image", required=True)
+    im.add_argument("--keydir")
+    a = ap.parse_args()
+    try:
+        root = select(os.environ)
+        if a.cmd == "select":
+            print(root)
+        else:
+            print(check_image(root, pathlib.Path(a.image).read_bytes(), a.keydir))
+    except (Refused, OSError) as e:
+        print(f"FATAL: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
