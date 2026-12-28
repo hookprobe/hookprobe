@@ -227,28 +227,12 @@
       "reason": "Plan BF-0. A GitHub setting and an owners file, which no run may change. Today the rule on main asks for passing checks and no review."
     },
     {
-      "id": "brand-record-check",
-      "state": "hold",
-      "title": "Brand: check records of claims and assets in gate g0",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D1. The brain is files in git"},
-      "owner": "homepods",
-      "reason": "Plan BF-1. The files are under tools/brand/, a protected path, so a person or a directed session builds it. It waits for ADR 0091."
-    },
-    {
-      "id": "brand-first-claims",
-      "state": "hold",
-      "title": "Brand: the first 25 claims with their evidence",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D4. A claim is a sentence with evidence"},
-      "owner": "operator",
-      "reason": "Plan BF-2, after brand-record-check. The operator approves or refuses each sentence."
-    },
-    {
       "id": "brand-asset-records",
       "state": "hold",
       "title": "Brand: rights, state and successor for every asset",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D7. Three modules, one brain"},
       "owner": "homepods",
-      "reason": "Plan BF-4, after brand-record-check. Protected paths."
+      "reason": "Plan BF-4. Protected paths."
     },
     {
       "id": "brand-website-check",
@@ -256,7 +240,7 @@
       "title": "Brand: the website runs the brand check at a pinned commit",
       "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D3. One format, one check, two repositories"},
       "owner": "homepods",
-      "reason": "Plan BF-5, after brand-record-check. The work is in the website's repository, which no factory run can reach."
+      "reason": "Plan BF-5. The work is in the website's repository, which no factory run can reach."
     },
     {
       "id": "brand-record-type",

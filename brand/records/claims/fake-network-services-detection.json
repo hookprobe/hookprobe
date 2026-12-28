@@ -1,0 +1,15 @@
+{
+  "id": "fake-network-services-detection",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS notices a device that poses as your router or DHCP server, or that claims another device's IPv6 address.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-drop-events] PASS", "shows": "qemu"},
+    {"file": "os/kernel/validate.sh", "ref": "[P-nd-watch] PASS", "shows": "qemu"},
+    {"file": "os/kernel/validate.sh", "ref": "[P-dhcp-watch] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["blocks every on-path attack"],
+  "about": "NAPSE"
+}

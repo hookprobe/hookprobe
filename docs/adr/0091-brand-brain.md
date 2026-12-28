@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0091 — The brand brain: claims, assets, productions and pages as reviewed records
 
-**Status:** Proposed 2026-12-28, for the operator. It extends [ADR 0090](0090-brand-factory.md) (the brand factory) and
+**Status:** ✅ **Accepted by the operator 2026-12-28.** The acceptance covers D1 to D10. Points 2 to 6 under
+"Open for the operator" are still open. It extends [ADR 0090](0090-brand-factory.md) (the brand factory) and
 [ADR 0084](0084-software-factory-and-lessons.md) (the software factory). It replaces nothing.
 
 The evidence is in the [discovery report](../research/brand-factory-discovery-2026-12.md), the record formats in
@@ -135,14 +136,14 @@ any model that the factory's gateway accepts.
 ## Consequences
 
 - **Better:** a claim can be traced to its proof and to every page that repeats it. An asset has a licence before it is used.
-- **Cost:** about 25 claims to write and check again every 90 days. One more check in gate g0, which must stay under five seconds.
+- **Cost:** about 25 claims (39 on the first day, one for each capability that the new website states) to write and check again every 90 days. One more check in gate g0, which must stay under five seconds.
 - **Risk:** records that nobody uses. **Test:** if on 2027-03-31 no published page names a claim record, this decision is withdrawn
   and the claims go back to one table.
 - **To withdraw:** delete `brand/records/` and its check. Tokens, rules and pictures do not depend on them.
 
 ## Open for the operator
 
-1. Accept or reject this record.
+1. Accept or reject this record. **Accepted 2026-12-28.**
 2. **Enforce approval on GitHub.** The rule on `main` asks for passing checks and no review; there is no owners file. Recommended: an owners
    file that names the operator for `brand/`, `tokens.json` and `DESIGN.md`, with one required review. For the website: a deploy that only the
    operator can start.

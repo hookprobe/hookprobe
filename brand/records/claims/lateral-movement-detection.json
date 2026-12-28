@@ -1,0 +1,14 @@
+{
+  "id": "lateral-movement-detection",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS notices when one device tries to reach many others inside your network.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-lateral6] PASS", "shows": "qemu"},
+    {"file": "os/kernel/validate.sh", "ref": "[P8-l7b] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["stops attackers from moving through your network"],
+  "about": "NAPSE"
+}

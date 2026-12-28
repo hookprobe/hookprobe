@@ -1,0 +1,13 @@
+{
+  "id": "connection-list",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS lists the current connections of your devices, with the bytes in each direction.",
+  "status": "Built, not proven",
+  "evidence": [
+    {"file": "os/kernel/kernel/src/http.rs", "ref": "\"/api/flows\" =>", "shows": "code"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["records every connection", "full history of all traffic"],
+  "about": "Senzorium"
+}

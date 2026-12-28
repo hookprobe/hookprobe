@@ -1,0 +1,14 @@
+{
+  "id": "no-account-no-cloud",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS detects, alerts and blocks without an account and without a cloud service.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261124-presoak-e2e-cand-e478bca62.md", "ref": "LAN client: detection + protection from a real Wi-Fi client", "shows": "hardware"},
+    {"file": "os/kernel/kernel/src/http.rs", "ref": "\"cloud-linked\" } else { \"standalone\" }", "shows": "code"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["never connects to the internet"],
+  "about": "HookProbe OS"
+}

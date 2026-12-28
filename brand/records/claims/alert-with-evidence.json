@@ -1,0 +1,14 @@
+{
+  "id": "alert-with-evidence",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "Mission Control shows the rule, the device and the traffic behind an alert.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-mc] PASS", "shows": "qemu"},
+    {"file": "os/kernel/tools/mc-e2e/ui-check.mjs", "ref": "Detect feed shows the heqk C2-4444 detection", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["explains every attack", "root cause in one click"],
+  "about": "Mission Control"
+}

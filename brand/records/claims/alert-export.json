@@ -1,0 +1,14 @@
+{
+  "id": "alert-export",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS sends its alerts to your own syslog server or signed webhook, only if you set one.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261110-batch34-35.md", "ref": "ALERT-HOOK: PASS (7/7)", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261114-late.md", "ref": "listener received RFC 5424 records", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["integrates with every SIEM"],
+  "about": "HookProbe OS"
+}

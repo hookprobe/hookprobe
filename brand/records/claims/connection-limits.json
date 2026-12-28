@@ -1,0 +1,14 @@
+{
+  "id": "connection-limits",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS limits new connections during a flood or when its own resources run short, and stops limiting by itself.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P8-synsrc] PASS", "shows": "qemu"},
+    {"file": "os/kernel/validate.sh", "ref": "[P8-shed] PASS", "shows": "qemu"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["DDoS protection", "stops every flood"],
+  "about": "HookProbe OS"
+}

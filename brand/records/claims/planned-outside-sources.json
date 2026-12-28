@@ -1,0 +1,14 @@
+{
+  "id": "planned-outside-sources",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "Outside threat feeds such as MISP and TAXII, and logs from your other machines, are planned.",
+  "status": "Planned",
+  "evidence": [
+    {"file": "docs/design/mission-control-ui-requirements.md", "ref": "STIX/TAXII and MISP feeds", "shows": "plan"},
+    {"file": "docs/design/hookprobe-high-level-design.md", "ref": "external log ingestion", "shows": "plan"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["connects to MISP", "collects your server logs"],
+  "about": "HYDRA"
+}

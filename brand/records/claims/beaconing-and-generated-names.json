@@ -1,0 +1,14 @@
+{
+  "id": "beaconing-and-generated-names",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS notices connections that repeat at a steady interval, and name lookups that look machine-made.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261209-osi-inspection-metal.md", "ref": "116 beaconing", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261209-osi-inspection-metal.md", "ref": "DGA-shaped lookups", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["finds all malware", "detects every infected device"],
+  "about": "NAPSE"
+}

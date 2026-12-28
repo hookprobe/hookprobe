@@ -1,0 +1,14 @@
+{
+  "id": "planned-several-devices",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "Sharing detections between devices, and one view over several devices, are planned.",
+  "status": "Planned",
+  "evidence": [
+    {"file": "README.md", "ref": "devices do not share detections yet", "shows": "plan"},
+    {"file": "README.md", "ref": "Grow from one device to a fleet", "shows": "plan"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["one device protects all the others today", "live global threat sharing"],
+  "about": "HookProbe OS"
+}

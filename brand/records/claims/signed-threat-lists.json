@@ -1,0 +1,14 @@
+{
+  "id": "signed-threat-lists",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
+  "claim": "HookProbe OS compares addresses and TLS fingerprints (JA4) with signed threat lists, and decrypts nothing.",
+  "status": "Proven on hardware",
+  "evidence": [
+    {"file": "docs/design/metal-evidence/20261209-osi-inspection-metal.md", "ref": "a connection to an IOC-listed address", "shows": "hardware"},
+    {"file": "docs/design/metal-evidence/20261108-batch2-detection.md", "ref": "TLS client on the signed IOC pack", "shows": "hardware"}
+  ],
+  "checked": "2026-12-28",
+  "never": ["knows every threat", "live threat feed", "inspects encrypted content"],
+  "about": "HYDRA"
+}
