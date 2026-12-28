@@ -60,11 +60,15 @@ pub struct Counts {
     pub load_failed: bool,
     /// The worst excursion, in ticks.
     pub worst_ticks: u64,
+    /// Times the server did not take the owner's kept answers back.
+    pub labels_not_loaded: u32,
 }
 
 static mut SRV: Option<Server> = None;
 static mut TRIED: bool = false;
-static mut COUNTS: Counts = Counts { calls: 0, faults: 0, timeouts: 0, complaints: 0, resets: 0, load_failed: false, worst_ticks: 0 };
+/// The server has taken no answer since it was loaded or reset: only then does it accept `CMD_LABELS_LOAD`.
+static mut FRESH: bool = false;
+static mut COUNTS: Counts = Counts { calls: 0, faults: 0, timeouts: 0, complaints: 0, resets: 0, load_failed: false, worst_ticks: 0, labels_not_loaded: 0 };
 
 fn counts() -> &'static mut Counts {
     unsafe { &mut *core::ptr::addr_of_mut!(COUNTS) }
@@ -89,6 +93,7 @@ fn server() -> Option<&'static mut Server> {
             match load() {
                 Ok(s) => {
                     SRV = Some(s);
+                    FRESH = true;
                     arch_aarch64::_print(format_args!(" [GRAPH] EL0 evidence graph server loaded at {:#x} (bench, ADR 0089 D4, ids only, observe-only)\n", BASE));
                 }
                 Err(why) => {
@@ -97,7 +102,16 @@ fn server() -> Option<&'static mut Server> {
                 }
             }
         }
-        (*core::ptr::addr_of_mut!(SRV)).as_mut()
+        let s = (*core::ptr::addr_of_mut!(SRV)).as_mut()?;
+        if FRESH && counts().labels_not_loaded < 3 && crate::graphlabel::take_due() {
+            // the owner's answers from before a restart, or from before the server was reset
+            let mut b = [0u8; crate::graphlabel::KEEP * gs::LABEL_IN];
+            let n = crate::graphlabel::image(&mut b);
+            if n > 0 && s.call(gs::CMD_LABELS_LOAD, &b[..n], Some(0), BUDGET_US).map(|(st, _)| st) != Some(gs::ST_OK) {
+                counts().labels_not_loaded += 1;
+            }
+        }
+        Some(s)
     }
 }
 
@@ -228,6 +242,9 @@ impl Server {
     /// Back to the signed ELF: every writable page re-copied or zeroed (the table is empty again), the IO cleared.
     fn reset(&mut self) {
         counts().resets += 1;
+        // the next command puts the kept answers back
+        unsafe { FRESH = true };
+        crate::graphlabel::set_due();
         let img = graph_elf();
         for i in 0..self.nrw {
             let (f, off, n) = self.rw[i];
@@ -342,7 +359,18 @@ pub fn device(dev: u8) -> Option<(u16, u16, u16, u32)> {
 /// Forget everything (the server's own command; the kernel's reset is `Server::reset`).
 pub fn forget() -> Option<u32> {
     let s = server()?;
+    // the table is empty on purpose now: what was kept is not put back into it
+    unsafe { FRESH = true };
+    let _ = crate::graphlabel::take_due();
     s.call(gs::CMD_RESET, &[], Some(0), BUDGET_US).map(|(st, _)| st)
+}
+
+/// The server as a fault leaves it: back to its signed image, with an empty table.
+#[cfg(not(feature = "cm5"))]
+pub fn reset_for_test() {
+    if let Some(s) = server() {
+        s.reset();
+    }
 }
 
 /// ADR 0089 D2 as decided 2026-12-22 (#2742): an edge's confidence is NOT stored (the 16-byte edge is full). It is
@@ -440,6 +468,7 @@ pub fn render_walk(w: &mut crate::mcstate::JsonBuf, dev: u8, from: u32) {
 /// Some(false) refused by the server, None not available.
 pub fn label(tkind: u8, target: u64, verdict: u8, reason: u8, ts: u32) -> Option<bool> {
     let s = server()?;
+    unsafe { FRESH = false };
     s.call(gs::CMD_LABEL, &gs::encode_label(tkind, target, verdict, reason, ts), Some(0), BUDGET_US).map(|(st, _)| st == gs::ST_OK)
 }
 
@@ -474,7 +503,12 @@ const _: () = assert!(gs::LABELS_HDR + neuro_core::labeltab::LABELS * gs::LABEL_
 ///
 /// This does not load the server: a server no command has loaded holds no label, and the callers are GET routes
 /// that the Mission Control self-test also drives, before the graph's own self-test.
+///
+/// With kept answers it does go through `server()`: they are put back first, as after a restart.
 pub fn labels_each(mut f: impl FnMut(neuro_core::labeltab::Rec)) -> Option<bool> {
+    if crate::graphlabel::journal_count() > 0 {
+        let _ = server();
+    }
     // SAFETY: as `server()`: one core, and no other reference to SRV is live here.
     let s = unsafe { (*core::ptr::addr_of_mut!(SRV)).as_mut() }?;
     let (st, len) = s.call(gs::CMD_LABELS, &0u32.to_le_bytes(), None, BUDGET_US)?;
@@ -526,7 +560,8 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     }
     match labels() {
         Some(l) => {
-            let _ = write!(w, "\"labels\":{{\"total\":{},\"replaced\":{},\"evicted\":{},\"refused\":{},\"epoch\":{},\"epoch_kept\":{},\"kept\":\"until restart\"}},", l.total, l.replaced, l.evicted, l.refused, crate::graphlabel::epoch(), crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT);
+            let _ = write!(w, "\"labels\":{{\"total\":{},\"replaced\":{},\"evicted\":{},\"refused\":{},\"epoch\":{},\"epoch_kept\":{},\"kept\":\"{}\",\"stored\":{},\"not_loaded\":{}}},", l.total, l.replaced, l.evicted, l.refused, crate::graphlabel::epoch(), crate::graphlabel::epoch() != crate::graphlabel::EPOCH_NOT_KEPT,
+                crate::graphlabel::kept_text(crate::graphlabel::keeps()), crate::graphlabel::journal_count(), c.labels_not_loaded);
         }
         None => w.raw("\"labels\":null,"),
     }

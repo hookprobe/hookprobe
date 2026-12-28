@@ -57,7 +57,7 @@ pub enum Kind {
     /// (`hal::lanaccess::encode`: device|any, prefix, ports, duration). value 1 = always (applied, replayed at boot);
     /// value 2 = temporary (an AUDIT record only — never replayed: the API holds it in RAM, so a reboot ends it).
     /// OP_REMOVE (target = the scope) removes it.
-    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htprt")] HtpDevice = 12, #[cfg(feature = "htprt")] NodeKeys = 13, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
+    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, #[cfg(feature = "htprt")] HtpDevice = 12, #[cfg(feature = "htprt")] NodeKeys = 13, #[cfg(feature = "graphsrv")] GraphLabel = 15, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs); htpwire: HTP v2 paired user devices (htppaired.rs: target = suite ‖ key[33], reason = the name)
     /// D-01 (operator 2026-12-27): the owner's policy for NEW devices, those with neither a signed DEVICES.TXT line nor
     /// an owner `device_policy` rule. target = `NEW_DEVICES_TARGET`, value = `devpolicy::Pol` (internet_only or
     /// quarantine; absent = full, as before). An ordinary rule: it counts in `MAX_RULES`, compaction carries it and
@@ -77,7 +77,7 @@ impl Kind {
             7 => Some(Kind::AlertHook),
             8 => Some(Kind::FactoryReset),
             9 => Some(Kind::DeviceLabel),
-            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htprt")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htprt")] 13 => Some(Kind::NodeKeys),
+            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htprt")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htprt")] 13 => Some(Kind::NodeKeys), #[cfg(feature = "graphsrv")] 15 => Some(Kind::GraphLabel),
             14 => Some(Kind::NewDevices),
             _ => None,
         }
@@ -93,7 +93,7 @@ impl Kind {
             Kind::AlertHook => "alert_hook",
             Kind::FactoryReset => "factory_reset",
             Kind::DeviceLabel => "device_label",
-            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htprt")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htprt")] Kind::NodeKeys => "node_keys",
+            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htprt")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htprt")] Kind::NodeKeys => "node_keys", #[cfg(feature = "graphsrv")] Kind::GraphLabel => "graph_label",
             Kind::NewDevices => "new_devices",
         }
     }
@@ -312,7 +312,7 @@ pub fn factory_reset_requested() -> bool {
     unsafe { RESET_REQ }
 }
 
-fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::NodeKeys as u8 { return crate::htpkeys::journal_apply(r); }
+fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::HtpDevice as u8 { return crate::htppaired::journal_apply(r); } #[cfg(feature = "htprt")] if r.kind == Kind::NodeKeys as u8 { return crate::htpkeys::journal_apply(r); } #[cfg(feature = "graphsrv")] if r.kind == Kind::GraphLabel as u8 { return crate::graphlabel::journal_apply(r); }
     if r.kind == Kind::DeviceLabel as u8 {
         let tl = r.tlen as usize;
         if tl < 6 {
@@ -497,7 +497,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
         }
         self.last_mac = [0; 32];
         self.next_seq = 1;
@@ -690,7 +690,7 @@ impl Journal {
             seq += 1;
             n += 1;
         }
-        #[cfg(feature = "kr3")] self.carry_conductor(&mut recs[..], &mut n, &mut prev, &mut seq, e2); #[cfg(feature = "htprt")] self.carry_paired(&mut recs[..], &mut n, &mut prev, &mut seq, e2); // G47: owner device labels survive compaction (kr3: Conductor records first; htpwire: then the paired user devices)
+        #[cfg(feature = "kr3")] self.carry_conductor(&mut recs[..], &mut n, &mut prev, &mut seq, e2); #[cfg(feature = "htprt")] self.carry_paired(&mut recs[..], &mut n, &mut prev, &mut seq, e2); #[cfg(feature = "graphsrv")] self.carry_graph(&mut recs[..], &mut n, &mut prev, &mut seq, e2, nl); // G47: owner device labels survive compaction (kr3: Conductor records first; htpwire: then the paired user devices)
         let labels = unsafe { &(&*core::ptr::addr_of!(LABELS))[..nl] };
         for l in labels {
             let mut t = [0u8; 6 + LABEL_MAX];
@@ -725,7 +725,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset();
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
         }
         for b in &recs[1..n] {
             let _ = apply(&Record::decode(b));
@@ -937,7 +937,7 @@ pub fn clear() {
         *core::ptr::addr_of_mut!(HOOK_REC) = None;
         crate::alerthook::set(None);
         RESET_REQ = false;
-        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset();
+        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
     }
 }
 
@@ -1627,4 +1627,76 @@ pub fn node_keys_selftest() -> (bool, u32) {
     hk::journal_reset();
     clear();
     (dead && made && kept && other_srk && tampered && rotated && carried && fresh, e1)
+}
+
+// ---- the owner's answers about detections, bench `graphsrv` (graphlabel.rs): carried through compaction ----
+#[cfg(feature = "graphsrv")]
+impl Journal {
+    /// Write the newest of the owner's answers into the checkpoint being built (`compact`): as many as fit beside
+    /// `nl` device labels and the record that caused the compaction. They never make the journal full: a rule
+    /// always comes before an answer.
+    fn carry_graph(&self, recs: &mut [[u8; REC_LEN]], n: &mut usize, prev: &mut [u8; 32], seq: &mut u64, e2: u32, nl: usize) {
+        let room = recs.len().min(self.half_cap() as usize).saturating_sub(*n + nl + 1);
+        let have = crate::graphlabel::journal_count();
+        crate::graphlabel::journal_records(have.saturating_sub(room), &mut |mut r| {
+            r.seq = *seq;
+            let (b, m) = self.seal(prev, &r, e2);
+            if let Some(slot) = recs.get_mut(*n) {
+                *slot = b;
+                *prev = m;
+                *seq += 1;
+                *n += 1;
+            }
+        });
+    }
+}
+
+/// `[P-graphkeep]`, the journal's part: 70 answers leave the newest 64, an answer given again counts once and is the
+/// newest, a replay gives the same table back, damaged records are skipped, a compaction in a small half keeps the
+/// newest that fit and every rule. Returns (each check, the epoch after the compaction).
+#[cfg(all(feature = "graphsrv", not(feature = "cm5")))]
+pub fn graph_selftest() -> ([bool; 4], u32) {
+    use crate::graphlabel as gl;
+    use neuro_core::labeltab as lt;
+    let srk = [0x33u8; 32];
+    let label = |i: u64, verdict: u8| lt::Rec { target: 3 << 48 | i, ts: 100 + i as u32, tkind: lt::T_DETECTION, what: lt::W_LABEL, verdict, reason: lt::R_OTHER };
+    gl::journal_reset();
+    // RAM only: the table's own rules
+    for i in 1..=70 {
+        let _ = apply(&gl::journal_record(&label(i, lt::V_RIGHT)));
+    }
+    let _ = apply(&gl::journal_record(&label(20, lt::V_WRONG)));
+    let bounded = gl::journal_count() == gl::KEEP && gl::kept(&label(6, 0)).is_none() && gl::kept(&label(7, 0)).is_some()
+        && gl::kept(&label(20, 0)).is_some_and(|r| r.verdict == lt::V_WRONG);
+    // the disk: a half holds 7 records
+    gl::journal_reset();
+    let mut d = MemDisk::new();
+    let mut j = Journal::new(0, 8, &srk);
+    let mut wrote = j.append(&mut d, rec(Kind::ShieldAllow, OP_SET, b"kept.example", 1, b"rule")).is_ok();
+    for i in 1..=3 {
+        wrote &= j.append(&mut d, gl::journal_record(&label(i, lt::V_RIGHT))).is_ok();
+    }
+    gl::journal_reset();
+    let r = Journal::new(0, 8, &srk).replay(&d);
+    let replayed = wrote && !r.damaged && gl::journal_count() == 3 && gl::kept(&label(2, 0)).is_some_and(|r| r.verdict == lt::V_RIGHT && r.ts == 102);
+    // values off the closed lists, no target, an id that names no boot, a short record: skipped, nothing stored
+    let mut bad = [gl::journal_record(&label(9, 9)), gl::journal_record(&lt::Rec { target: 0, ..label(0, lt::V_RIGHT) }), gl::journal_record(&lt::Rec { target: 0xffff << 48 | 5, ..label(0, lt::V_RIGHT) }), gl::journal_record(&label(9, lt::V_RIGHT))];
+    bad[3].tlen = 15;
+    let skipped = bad.iter().all(|b| apply(b).is_ok()) && gl::journal_count() == 3;
+    // more answers than a half holds: every append is taken, the rule stays, the newest answer is there after a replay
+    let mut j = Journal::new(0, 8, &srk);
+    let _ = j.replay(&d);
+    let e0 = j.epoch();
+    let mut more = true;
+    for i in 10..=30 {
+        more &= j.append(&mut d, gl::journal_record(&label(i, lt::V_UNSURE))).is_ok();
+    }
+    let e1 = j.epoch();
+    let live = gl::journal_count();
+    gl::journal_reset();
+    let r = Journal::new(0, 8, &srk).replay(&d);
+    let rule = unsafe { (&(&*core::ptr::addr_of!(RULES))[..NRULES]).iter().any(|x| x.kind == Kind::ShieldAllow as u8 && &x.target[..x.tlen as usize] == b"kept.example") };
+    let carried = more && e1 > e0 && !r.damaged && rule && gl::kept(&label(30, 0)).is_some() && gl::kept(&label(1, 0)).is_none() && gl::journal_count() == live;
+    gl::journal_reset();
+    ([bounded, replayed, skipped, carried], e1)
 }
