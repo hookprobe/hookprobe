@@ -31,6 +31,7 @@ button.pcard:hover { border-color: var(--hp-color-border-accent); }
 .pcard-kpi { margin: 0; font: 700 24px/1.1 var(--hp-font-mono); color: var(--hp-text-primary); }
 .pcard-kpi small { font: 400 13px var(--hp-font); color: var(--hp-text-secondary); }
 .pcard-note { margin: 0; font-size: 12px; color: var(--hp-text-muted); }
+[aria-pressed="true"] .pcard-note { color: var(--hp-text-secondary); }
 .prow { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: var(--hp-space-8) 0; border-bottom: 1px solid var(--hp-border); width: 100%; min-width: 0; }
 .prow:last-child { border-bottom: 0; }
 .prow > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -43,7 +44,7 @@ button.pcard:hover { border-color: var(--hp-color-border-accent); }
 .pbar-val { width: 44px; text-align: right; font-family: var(--hp-font-mono); }
 
 .sev { display: inline-block; min-width: 40px; padding: var(--hp-space-2) var(--hp-space-8); margin-right: 8px; border-radius: var(--hp-radius-sm); font: 700 11px/16px var(--hp-font-mono); text-align: center; border: 1px solid currentColor; }
-.sev--critical { background: var(--hp-color-severity-critical); border-color: var(--hp-color-severity-critical); color: var(--hp-color-severity-on-critical); } .sev--high { background: var(--hp-color-severity-high); border-color: var(--hp-color-severity-high); color: var(--hp-color-severity-on-high); } .sev--medium { color: var(--hp-amber); } .sev--low, .sev--info { color: var(--hp-text-secondary); }
+.sev--critical { background: var(--hp-color-severity-critical); border-color: var(--hp-color-severity-critical); color: var(--hp-color-severity-on-critical); } .sev--high { background: var(--hp-color-severity-high); border-color: var(--hp-color-severity-high); color: var(--hp-color-severity-on-high); } .sev--medium { color: var(--hp-color-status-attention-fg); } .sev--low, .sev--info { color: var(--hp-text-secondary); }
 
 .mc-orb { display: flex; align-items: center; gap: var(--hp-space-16); }
 .mc-orb-ring { position: relative; width: 96px; height: 96px; flex: 0 0 auto; }

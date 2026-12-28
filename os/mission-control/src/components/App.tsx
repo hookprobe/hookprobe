@@ -105,6 +105,27 @@ const App: Component = () => {
 
   const lead = () => (open() === 0 ? 'Nothing needs you right now.' : `${open()} thing${open() === 1 ? '' : 's'} to look at.`);
 
+  // What waits for the operator comes before the pillars; with nothing waiting it is the last thing on the page.
+  const needs = () => (
+    <section class="l0-card l0-card--dashed home-needs" role="region" aria-label="Needs you">
+      <div class="home-needs-body">
+        <p class="l0-label">Needs you</p>
+        {/* Same wording as before: the browser gate reads it. */}
+        <p class="needs-msg">
+          {open() === 0
+            ? 'Nothing to approve. Everything detected today was handled automatically.'
+            : `${open()} incident${open() !== 1 ? 's' : ''} need your review.`}
+        </p>
+        <p class="l0-card-sub">
+          {handled().length > 0
+            ? `${handled().length} temporary protective action${handled().length === 1 ? '' : 's'} in force right now.`
+            : 'Everything the system did on its own is listed with the reason.'}
+        </p>
+      </div>
+      <button class="hp-btn" onClick={() => setPanel('why')}>See what we did and why</button>
+    </section>
+  );
+
   return (
     <AppShell path="/">
       <main class="l0-main" aria-label="Home">
@@ -134,6 +155,8 @@ const App: Component = () => {
           </div>
         </section>
 
+        <Show when={open() > 0}>{needs()}</Show>
+
         <section class="l0-grid-2" aria-label="Pillars">
           <article class="l0-card">
             <p class="l0-label">Shield</p>
@@ -151,23 +174,7 @@ const App: Component = () => {
           </article>
         </section>
 
-        <section class="l0-card l0-card--dashed home-needs" role="region" aria-label="Needs you">
-          <div class="home-needs-body">
-            <p class="l0-label">Needs you</p>
-            {/* Same wording as before: the browser gate reads it. */}
-            <p class="needs-msg">
-              {open() === 0
-                ? 'Nothing to approve. Everything detected today was handled automatically.'
-                : `${open()} incident${open() !== 1 ? 's' : ''} need your review.`}
-            </p>
-            <p class="l0-card-sub">
-              {handled().length > 0
-                ? `${handled().length} temporary protective action${handled().length === 1 ? '' : 's'} in force right now.`
-                : 'Everything the system did on its own is listed with the reason.'}
-            </p>
-          </div>
-          <button class="hp-btn" onClick={() => setPanel('why')}>See what we did and why</button>
-        </section>
+        <Show when={open() === 0}>{needs()}</Show>
 
         <nav class="home-foot" aria-label="More">
           <a href="/network/wan">Get Online</a>

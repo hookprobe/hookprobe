@@ -102,7 +102,7 @@ export default async function (t) {
     try { execFileSync('python3', ['-I', join(ROOT, 'os/kernel/tools/hqcfg.py'), 'verify', V.public_key, join(dir, 'b'), join(dir, 's')], { stdio: 'pipe' }); } catch (e) { other = String(e.stderr); }
     ok(/bound to another device/.test(other), 'browser bundle is refused on any other device');
   } catch (e) { out = String(e.stdout ?? e.message); }
-  ok(/--- wan/.test(out) && /pppoe_user=user@isp/.test(out) && /--- wifi/.test(out) && /ssid=Popescu-Home/.test(out) && !/--- policy/.test(out),
+  t.deviceOk(/--- wan/.test(out) && /pppoe_user=user@isp/.test(out) && /--- wifi/.test(out) && /ssid=Popescu-Home/.test(out) && !/--- policy/.test(out),
     'browser bundle (wan + wifi, no firewall unless edited, device-bound) verifies with hqcfg.py exactly as the device will');
   // Editing the Firewall tab is what puts a policy section in the bundle.
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);

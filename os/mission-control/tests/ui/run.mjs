@@ -4,6 +4,7 @@
 // UI_JOBS=n: n specs at a time, each in a browser context of its own (a spec mostly waits for the page). Default 1. Always
 // 1 against a device: it has one owner session and its specs may depend on the order.
 // Metal mode (UI_SPEC_DIR=specs/metal + UI_LIVE_TOKEN): the change journeys, opt-in, see specs/metal/README.
+import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,8 +22,14 @@ const specs = readdirSync(dir).filter((f) => f.endsWith('.mjs')).map((f) => f.re
 const unknown = only.filter((s) => !specs.includes(s));
 if (unknown.length || !specs.length) { console.log(`UI-SUITE: FAIL — no such spec: ${unknown.join(', ') || '(none found)'}`); process.exit(1); }
 
+// hqcfg.py checks a bundle the way the device does, with Python's `cryptography`. Without that package a check of its
+// answer is a SKIP on a developer's machine and a FAIL in CI, like a missing tool in gates.sh.
+const strict = /^(1|true)$/.test(process.env.CI_STRICT || process.env.CI || '');
+let device = true;
+try { execFileSync('python3', ['-I', '-c', 'import cryptography'], { stdio: 'ignore' }); } catch { device = false; }
+
 const browser = await chromium.launch();
-let fails = 0, passes = 0;
+let fails = 0, passes = 0, skips = 0;
 const jobs = token ? 1 : Math.max(1, Number(process.env.UI_JOBS) || 1);
 const queue = [...specs];
 await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) await run(queue.shift()); }));
@@ -40,8 +47,9 @@ async function run(name) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const t = {
-    page, base, at: '',
+    page, base, at: '', device,
     ok(cond, msg) { if (cond) { passes++; say(`  PASS  ${name}: ${msg}`); } else { fails++; say(`  FAIL  ${name}: ${msg}`); } },
+    deviceOk(cond, msg) { if (device || strict) t.ok(cond, msg); else { skips++; say(`  SKIP  ${name}: ${msg} (python3 has no cryptography)`); } },
     async go(path, settle = 900) { await page.goto(base + path, { waitUntil: 'load' }); await page.waitForTimeout(settle); },
     async shot(file, full = false) { if (shots) await page.screenshot({ path: join(shots, `${name}-${file}.png`), fullPage: full }); },
     async vis(loc) { return loc.first().isVisible().catch(() => false); },
@@ -78,5 +86,5 @@ async function run(name) {
 }
 
 await browser.close();
-console.log(`UI-SUITE${token ? ' (live device)' : ''}: ${fails === 0 ? 'PASS' : 'FAIL'} — ${passes} passed, ${fails} failed (${specs.join(', ')})`);
+console.log(`UI-SUITE${token ? ' (live device)' : ''}: ${fails === 0 ? 'PASS' : 'FAIL'} — ${passes} passed, ${fails} failed${skips ? `, ${skips} skipped: python3 -m pip install cryptography, in a virtual environment` : ''} (${specs.join(', ')})`);
 process.exit(Math.min(fails, 100));

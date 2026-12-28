@@ -54,7 +54,7 @@ export default async function (t) {
   let out = '';
   try { out = execFileSync('python3', ['-I', join(ROOT, 'os/kernel/tools/hqcfg.py'), 'verify', PUBHEX, join(dir, 'b'), join(dir, 's'), '5', DEV]).toString(); } catch (e) { out = String(e.stderr ?? e.message); }
   const wan = out.split('--- wan')[1]?.split('---')[0] ?? '';
-  ok(['mode=static', 'ip=10.100.0.200/24', 'gw=10.100.0.254', 'vlan=100', 'mgmt_vlan=200', 'mgmt=static', 'mgmt_ip=192.168.200.2/24', 'mgmt_gw=192.168.200.1', 'mgmt_floor=192.168.200.0/24'].every((l) => wan.includes(l)),
+  t.deviceOk(['mode=static', 'ip=10.100.0.200/24', 'gw=10.100.0.254', 'vlan=100', 'mgmt_vlan=200', 'mgmt=static', 'mgmt_ip=192.168.200.2/24', 'mgmt_gw=192.168.200.1', 'mgmt_floor=192.168.200.0/24'].every((l) => wan.includes(l)),
     'Wi-Fi change over the bench WAN: every internet key comes back, including mgmt_floor (verified with hqcfg.py)');
   await page.keyboard.press('Escape');
 

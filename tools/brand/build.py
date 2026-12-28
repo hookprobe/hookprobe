@@ -426,7 +426,6 @@ def ratio(x: float) -> str:
 
 def rgb_s(hx): return "{} {} {}".format(*colorlab.hex2rgb(hx))
 def hsl_s(hx): return "{} {}% {}%".format(*colorlab.hsl(hx))
-def cmyk_s(hx): return "{} {} {} {}".format(*colorlab.cmyk(hx))
 
 
 def source_name(t: tk.Tokens, path: str) -> str:
@@ -444,14 +443,14 @@ def source_name(t: tk.Tokens, path: str) -> str:
 
 def r_palette(t, ctx):
     canvas = t.hex("color.dark.surface.canvas")
-    rows = [["white", "0", "`#FFFFFF`", "255 255 255", "0 0% 100%", "0 0 0 0", "1.00:1", ratio(colorlab.contrast("#FFFFFF", canvas))]]
+    rows = [["white", "0", "`#FFFFFF`", "255 255 255", "0 0% 100%", "1.00:1", ratio(colorlab.contrast("#FFFFFF", canvas))]]
     for fam in (k for k in t.tree["color"]["palette"] if not k.startswith("$") and k != "white"):
         for p in t.index:
             if p.startswith(f"color.palette.{fam}."):
                 hx = t.hex(p)
-                rows.append([fam, p.split(".")[-1], f"`{hx}`", rgb_s(hx), hsl_s(hx), cmyk_s(hx),
+                rows.append([fam, p.split(".")[-1], f"`{hx}`", rgb_s(hx), hsl_s(hx),
                              ratio(colorlab.contrast(hx, "#FFFFFF")), ratio(colorlab.contrast(hx, canvas))])
-    return table(["Family", "Grade", "HEX", "RGB", "HSL", "CMYK (unproofed)", "On white", "On the dark canvas"], rows)
+    return table(["Family", "Grade", "HEX", "RGB", "HSL", "On white", "On the dark canvas"], rows)
 
 
 def r_brand_palette(t, ctx):
@@ -459,9 +458,14 @@ def r_brand_palette(t, ctx):
     rows, jet = [], t.hex("color.signal.jet-black")
     for c in t.ext["palette"]:
         hx = t.hex(c["token"])
-        rows.append([f"**{c['name']}**", f"`{hx}`", rgb_s(hx), cmyk_s(hx), ratio(colorlab.contrast(hx, jet)),
+        rows.append([f"**{c['name']}**", f"`{hx}`", rgb_s(hx), ratio(colorlab.contrast(hx, jet)),
                      ratio(colorlab.contrast(hx, "#FFFFFF")), c["use"]])
-    return table(["Name", "HEX", "RGB", "CMYK (unproofed)", "On Jet Black", "On white", "Use"], rows)
+    return table(["Name", "HEX", "RGB", "On Jet Black", "On white", "Use"], rows)
+
+
+def r_print(t, ctx):
+    rows = [[f"**{i['name']}**", " ".join(map(str, i["cmyk"])), f"{sum(i['cmyk'])}%", i["use"]] for i in t.ext["print"]["inks"]]
+    return table(["Ink", "C M Y K", "Total ink", "Use"], rows)
 
 
 def r_signal(t, ctx):
@@ -471,8 +475,8 @@ def r_signal(t, ctx):
         hx = t.hex(p)
         ink, white = colorlab.contrast(t.hex("color.dark.surface.canvas"), hx), colorlab.contrast("#FFFFFF", hx)
         text = f"ink ({ratio(ink)})" if ink >= white else f"white ({ratio(white)})"
-        rows.append([f"**{name}**", f"`{hx}`", rgb_s(hx), hsl_s(hx), cmyk_s(hx), ratio(ink), ratio(white), text, t.description(p)])
-    return table(["Signal", "HEX", "RGB", "HSL", "CMYK (unproofed)", "On the dark canvas", "On white", "Text on it", "Meaning and rule"], rows)
+        rows.append([f"**{name}**", f"`{hx}`", rgb_s(hx), hsl_s(hx), ratio(ink), ratio(white), text, t.description(p)])
+    return table(["Signal", "HEX", "RGB", "HSL", "On the dark canvas", "On white", "Text on it", "Meaning and rule"], rows)
 
 
 def r_semantic(t, ctx):
@@ -723,6 +727,12 @@ def r_foundation(t, ctx):
         ["Value", "What it means", "What it looks like"], [[f"**{v['name']}**", v["means"], v["looks_like"]] for v in f["values"]])
 
 
+def r_core(t, ctx):
+    f = ctx["rules"]["foundation"]
+    line = next(x["text"] for x in ctx["rules"]["taglines"] if x["role"] == "Brand line")
+    return table(["", "Statement"], [[f"**{k.capitalize()}**", f[k]] for k in ("mission", "vision", "positioning", "promise")] + [["**Brand line**", line]])
+
+
 def r_traits(t, ctx):
     rows = [[f"**{x['name']}**", x["means"], x["do"], x["dont"]] for x in ctx["rules"]["traits"]]
     return table(["Trait", "Means", "Do", "Don't"], rows)
@@ -741,7 +751,7 @@ def scenarios(area):
 
 
 REGIONS = {
-    "brand-palette": r_brand_palette, "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
+    "core": r_core, "print": r_print, "brand-palette": r_brand_palette, "palette": r_palette, "signal": r_signal, "semantic": r_semantic, "contrast-dark": r_contrast_dark, "contrast-light": r_contrast_light,
     "fill-dark": r_fill_dark, "fill-light": r_fill_light, "on-fill": r_on_fill, "type-product": r_type_product, "type-expressive": r_type_expressive,
     "fonts": r_fonts, "space": r_space, "size": r_size, "radius": r_radius, "layer": r_layer, "motion": r_motion, "elevation": r_elevation,
     "grid": r_grid, "charts": r_charts, "severity": r_severity, "status": r_status, "bridge": r_bridge, "components": r_components,

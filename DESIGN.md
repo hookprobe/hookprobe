@@ -112,72 +112,123 @@ components:
   diagram-node-focus: {backgroundColor: "{colors.dark.surface.raised}", textColor: "{colors.dark.text.strong}", borderColor: "{colors.dark.brand.primary}", typography: "{typography.product.label}", rounded: "{rounded.sm}", padding: "{spacing.12}"}
   section: {backgroundColor: "{colors.dark.surface.canvas}", textColor: "{colors.dark.text.primary}", typography: "{typography.expressive.body}", padding: "{spacing.96}"}
 ---
-# HookProbe design system
+# HookProbe brand manual
 
-Read this file before you generate any HookProbe interface, page, chart, slide or picture. The values above are
-generated from `@tokens.json`. The complete set, as CSS variables for both themes, is `@brand/dist/tokens.css`; type
-classes are `@brand/dist/type.css`, component classes are `@brand/dist/components.css`. Names, wording and messaging are in `@brand/rules.json`. After any change run
-`python3 tools/brand/build.py`, then `python3 tools/brand/lint.py`. The full guide is in [`brand/`](brand/README.md).
+Read this file before you make any HookProbe interface, page, diagram, slide or picture. It has three parts: brand core,
+visual identity, and the grammar of one system. The values above come from `@tokens.json`. All of them, as CSS variables
+for both themes, are in `@brand/dist/tokens.css`; type classes are in `@brand/dist/type.css` and component classes in
+`@brand/dist/components.css`. Names, wording and messages are in `@brand/rules.json`. After any change run
+`python3 tools/brand/build.py`, then `python3 tools/brand/lint.py`. The long chapters are in [`brand/`](brand/README.md).
 
 If a decision you need is missing here, stop, say what is missing and propose an answer. Never invent a colour, a font, a
 logo or a claim. The operator decides.
 
+# Part 1. Brand core
+
 ## Overview
 
-HookProbe OS is a security operating system. Its brand looks like an instrument, not an advertisement: a light grey
-page, five fixed colours that each do one job, and numbers set in a mono face. The personality is
-precise, calm, candid and plain.
+<!-- BEGIN GENERATED:core -->
+|  | Statement |
+|---|---|
+| **Mission** | Give every network its own security operations centre, run by the people who own the network. |
+| **Vision** | Every network protects itself, can prove what happened on it, and can choose to protect the others. |
+| **Positioning** | For teams that must defend a network without a SOC team or a SOC budget, HookProbe OS is the security operating system that turns one device into a local SOC. Unlike security stacks assembled from separate products and cloud tenants, it is one system: one data model, one evidence graph and one console, running with no account and no cloud. |
+| **Promise** | One device observes the network, shows the evidence behind its alerts, and blocks only when policy says so. |
+| **Brand line** | One node's detection. Everyone's protection. |
+<!-- END GENERATED:core -->
 
-Three laws decide most questions:
+HookProbe looks like an instrument, not an advertisement: a light grey page, five fixed colours that each do one job,
+and numbers in a mono face. Three laws decide most questions:
 
 1. **Colour is signal, never decoration.** A colour says that something is healthy, needs attention or is wrong.
-2. **Use a token, never a value.** Pick from the closed set of names in this file. A raw hex, pixel size or duration
-   in new code is a defect.
+2. **Use a token, never a value.** A raw hex, pixel size or duration in new code is a defect.
 3. **Meaning never rests on colour alone.** Every status and severity carries a word and a glyph.
 
-Light is the default theme, and serves documents, print and bright rooms. Dark is the theme Mission Control uses
-today. Both use the same token names, so nothing is ever inverted by a filter. In CSS a token's name leaves out the
-theme and joins the parts with hyphens: `colors.dark.status.critical-fg` is `var(--hp-color-status-critical-fg)`.
-Tokens come in three tiers: primitives (`color.palette`, `color.signal`), semantic roles (`color.dark`, `color.light`,
-the scales) and component recipes (`components` above). Code uses the last two tiers only.
+## From complexity to clarity
+
+The system is deep; a screen, a page or a diagram is not. In this order:
+
+1. **Answer first.** The state, then what to do, then the evidence, then the settings.
+2. **One question** for each view, section, card and diagram. Two questions are two views.
+3. **Plain word first, then its name:** the kernel (heqk), the security score (QSecBit).
+4. **One level deeper at a time.** Home, then the workspace, then the evidence behind one number.
+5. **Say what cannot be seen.** A missing value is a dash and its reason, never a zero.
+
+## Voice & Content Strategy
+
+<!-- BEGIN GENERATED:traits -->
+| Trait | Means | Do | Don't |
+|---|---|---|---|
+| **Precise** | Numbers, names and mechanisms, not adjectives. | Blocked 214 SYN packets from 203.0.113.7 in 2 s. | Blocked some suspicious traffic. |
+| **Calm** | Steady when the network is not. The worse the news, the plainer the sentence. | Critical: printer-2 is contacting a known command server. Quarantine it? | URGENT!!! Your network is under attack! |
+| **Candid** | Says what is unfinished and what it cannot see, before the reader finds out. | Local retention: 9 days. Older events are gone unless you offload them. | Unlimited history. |
+| **Plain** | Short words, one idea per sentence, no vendor dialect. | Say what you want. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
+<!-- END GENERATED:traits -->
+
+- Write names exactly as the terminology table in `@brand/rules.json` gives them: HookProbe OS, Mission Control, heqk (the kernel),
+  AEGIS, NAPSE, HYDRA, QSecBit, Senzorium.
+- An error says what happened, why, what still works and what to do next. A button names its action and its object.
+- Sentence case. No exclamation marks. A headline has at most 8 words, and says what the reader gets.
+- The brand line is a long-term aim: never put it beside a claim that devices share detections today.
+- A claim carries a number and a source. The licence is source-available. The product is in pre-release until the
+  release notes say otherwise.
+- Give each capability its true status, in these words. If you do not know the status, ask:
+
+<!-- BEGIN GENERATED:claims -->
+| Claim status | Write | What it means |
+|---|---|---|
+| **Proven on hardware** | "Works on CM5", with the date or the evidence link | A recorded test passed on the real device |
+| **Tested in QEMU** | "Works in QEMU. Not yet run on hardware." | The gate is green in emulation only |
+| **Built, not proven** | "Built. Not yet tested end to end." | Code exists; nobody may plan around it |
+| **Planned** | "Planned" | A roadmap item. Never in the present tense |
+| **Retired** | Do not mention it, except in history | V1 products, protocols and tiers |
+<!-- END GENERATED:claims -->
+
+- Never use an absolute security claim, a superlative, or a word from the banned list in `@brand/rules.json`.
+
+# Part 2. Visual identity
 
 ## Colors
 
-Five base brand colours, fixed by the operator. Use each one exactly, never a lighter or darker version; greys are the only additions.
+Five base brand colours, fixed by the operator. Use each one exactly, never a lighter or darker version. Greys are the only additions.
 
 <!-- BEGIN GENERATED:brand-palette -->
-| Name | HEX | RGB | CMYK (unproofed) | On Jet Black | On white | Use |
-|---|---|---|---|---|---|---|
-| **Jet Black** | `#1B2B36` | 27 43 54 | 50 20 0 79 | 1.00:1 | 14.52:1 | The brand block; text and the main action on light. |
-| **Emerald Depths** | `#04624E` | 4 98 78 | 96 0 20 62 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light; the accent series of a chart on light. Never a status fill beside Raspberry. |
-| **Emerald** | `#7EBC89` | 126 188 137 | 33 0 27 26 | 6.53:1 | 2.22:1 | Healthy, and nothing else. |
-| **Sunlit Clay** | `#EEB868` | 238 184 104 | 0 23 56 7 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention; the accent series of a chart on dark. Never text on light. |
-| **Raspberry** | `#D33F49` | 211 63 73 | 0 70 65 17 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
+| Name | HEX | RGB | On Jet Black | On white | Use |
+|---|---|---|---|---|---|
+| **Jet Black** | `#1B2B36` | 27 43 54 | 1.00:1 | 14.52:1 | The brand block; text and the main action on light. |
+| **Emerald Depths** | `#04624E` | 4 98 78 | 1.98:1 | 7.33:1 | The text and the edge of a healthy status on light; the accent series of a chart on light. Never a status fill beside Raspberry. |
+| **Emerald** | `#7EBC89` | 126 188 137 | 6.53:1 | 2.22:1 | Healthy, and nothing else. |
+| **Sunlit Clay** | `#EEB868` | 238 184 104 | 8.08:1 | 1.79:1 | The accent on Jet Black and on dark; attention; the accent series of a chart on dark. Never text on light. |
+| **Raspberry** | `#D33F49` | 211 63 73 | 3.16:1 | 4.58:1 | Critical, as a fill with white text. |
 <!-- END GENERATED:brand-palette -->
 
-- **Five base colours, fixed.** Jet Black, Emerald Depths, Emerald, Sunlit Clay and Raspberry are used exactly as
-  given, never lighter or darker. Greys are the only additions.
-- **Neutrals carry the page.** Jet Black, white and the greys do almost all the work. A brand colour appears only where
-  it carries its meaning, and a view has one accent at most. No colour fills a page or a card as decoration.
-- **The page is light grey**; the dark theme uses the system dark grey. Depth comes from tonal steps: sunken, canvas, raised, overlay.
-- **One colour language.** Emerald: healthy. Sunlit Clay: attention. Raspberry: critical. Grey: inactive.
-  Information and AI have no colour of their own: they take the text colour, and the icon and the label tell them apart. Each status has a fill, a text colour (`-fg`), a subtle background, a border and an `on-` colour for
-  text placed on the fill. A status colour is never used for anything else.
-- **Between themes,** the five colours and their meanings stay exactly the same. Surfaces, text and borders change, step
-  by step, and a role may take a different one of the five (healthy text is Emerald on dark, Emerald Depths on light);
-  light is not dark inverted.
-- **Text** has five levels: strong, primary, secondary, muted, disabled. Text reaches 4.5:1 on every surface; large
-  text and interface shapes reach 3:1. The pairs are listed and checked in the contract inside `@tokens.json`.
-- **Text on fills** always uses the matching `on-` token, because the right choice can differ between the themes.
-- **Ramps are named by contrast grade.** Two steps 40 grades apart reach 3:1, 50 apart reach 4.5:1, 70 apart reach 7:1.
-- **Charts** use series 1 to 3 in that order, never cycled and never repainted when a filter changes the count: the
-  text colour, a grey, and one accent (Sunlit Clay on dark, Emerald Depths on light). All three stay apart from each
-  other for every common type of colour blindness, blue-yellow included. More than three series become direct labels,
-  small multiples or "Other". Raspberry and Emerald are never chart colours. Charts sit on canvas or raised surfaces,
-  with a legend or direct labels. Sequential data uses the greys; diverging data uses series 1 and series 3 around the
-  grey of series 2.
-- **Brand blocks** use `surface.brand`: Jet Black in both themes, with `text.on-brand` for words and `brand.accent` for the one thing to notice. It is never a status background.
-- **The QSecBit score** takes its status colour. There is no gradient.
+**Signature and signal never share a view.** The signature is the brand block: `surface.brand`, Jet Black in both
+themes, with the white logo, `text.on-brand` for words, and one Sunlit Clay mark (`brand.accent`): one node, lit. It
+belongs to covers, social cards, slides and print. Inside Mission Control the same colours are signals:
+
+| State | Word on screen | Tokens |
+|---|---|---|
+| Healthy, in force, committed | Healthy, In force | `status.ok`, Emerald |
+| Staged, not in force yet | Staged | `status.info`, the text colour |
+| On trial, goes back by itself | On trial, and the time left | `status.attention`, Sunlit Clay |
+| Needs a look | Attention | `status.attention`, Sunlit Clay |
+| Needs you now | Critical | `status.critical`, Raspberry |
+| Blocked by the device | Blocked | `status.inactive`, grey: the work is done, so it is no alarm |
+
+- **Neutrals carry the page.** Jet Black, white and the greys do almost all the work, and a view has one accent at most.
+- **Each status has five tokens:** the fill, the text colour (`-fg`), a subtle background, a border, and an `on-`
+  colour for text on the fill. Text in a status colour always takes `-fg`: the fills are too pale to read on light.
+- **Information and AI have no colour.** They take the text colour; the icon and the label tell them apart.
+- **Two themes, one set of names.** Light is the default theme, for pages, documents and print. Dark is the theme Mission Control uses
+  today. Surfaces, text and borders change step by step; the five colours and their meanings do not. Light is not dark
+  inverted, and a style is written once: it uses the names, and the theme supplies the values. In CSS a name
+  leaves out the theme: `colors.dark.status.critical-fg` is `var(--hp-color-status-critical-fg)`.
+- **Contrast.** Text reaches 4.5:1 on every surface; large text and interface shapes reach 3:1.
+- **Charts** use series 1 to 3 in that order, never repainted when a filter changes the count: the text colour, a grey,
+  and one accent (Sunlit Clay on dark, Emerald Depths on light). More series become direct labels, small multiples or
+  "Other". Raspberry and Emerald are never chart colours.
+- **The QSecBit score** runs from 0 to 100, higher is better: over 70 healthy, over 30 attention, else critical. The ring takes the
+  status colour; the number keeps the strong text colour.
 
 <!-- BEGIN GENERATED:severity -->
 | Severity | Level glyph | Dark fill | Light fill | Text on fill (dark / light) |
@@ -196,94 +247,111 @@ Five base brand colours, fixed by the operator. Use each one exactly, never a li
 
 ## Typography
 
-Three faces, one job each. Space Grotesk 600 sets marketing headlines (`expressive` display and h1 to h4) and nothing
-else. The sans face is for reading: Inter on marketing pages, documents and slides, and the system interface stack
-inside the product, so the on-device console ships no font files. JetBrains Mono is for data, code, labels and key
-numbers.
+Three faces, one job each. Space Grotesk 600 sets marketing headlines, covers and printed titles, and nothing else. The
+sans face is for reading: Inter on marketing pages, documents and slides, the system interface stack inside the product,
+so the device ships no font files. JetBrains Mono, or the system mono in the product, is for data, code and labels.
 
-Two type sets. `product` is fixed in pixels on a 14 px base for interfaces and dense documents. `expressive` is fluid
-on an 18 px base for marketing and slides. Rules that hold for both:
+| Where | Set and rule |
+|---|---|
+| Executive headings: covers, slides, site | `expressive`, fluid. A hero's `h1` element takes `expressive.display` |
+| Interfaces and dense documents | `product`, fixed pixels, 14 px body. Page title `product.h1` |
+| Telemetry tables | `product.data`: mono, tabular digits, right-aligned; unit in the header, time in UTC, addresses never cut |
+| A key number | `product.kpi`: left-aligned under its label, its trend below |
+| Terminal (`hsh`, logs) | The terminal's own font. 80 columns, plain ASCII, lower case, one fact a line; `error:` and `warning:` before any colour; respect `NO_COLOR` |
 
-- Nothing is smaller than 11 px. Labels are 11 px mono, upper case, tracked 0.08 em.
-- Weights are 400, 500, 600 and 700. Emphasis comes from size and weight, not from colour.
-- Numbers in tables and KPIs are tabular and right-aligned, in the mono face.
-- Sentence case everywhere. Text is left-aligned, never justified; only a marketing hero may be centred.
-- Running text is at most 680 px wide.
+Nothing is smaller than 11 px. Weights are 400, 500, 600 and 700. Labels are 11 px mono in upper case; that is for
+categories, never for a name such as heqk. Text is left-aligned, and running text is at most 680 px wide.
 
 ## Layout
 
-The base unit is 4 px and every distance comes from the spacing scale above. The grid has 4 columns on phones and
-tablets, 8 from 1024 px and 12 from 1280 px, with 16 px gutters (12 px on phones). Content stops at 1760 px in the product, 1200 px on marketing pages
-and 680 px for prose. Interactive targets are at least 44 px; controls are 28, 36 or 44 px high. The product is a grid
-of cards 16 px apart: one subject per card, the most important number first.
+The base unit is 4 px and every distance comes from the spacing scale. The grid has 4 columns on phones and tablets, 8
+from 1024 px and 12 from 1280 px, with 16 px gutters (12 px on phones). Content stops at 1760 px in the product, 1200 px
+on marketing pages. Targets are at least 44 px; controls are 28, 36 or 44 px high.
 
 ## Elevation & Depth
 
-In the dark theme, depth is a tonal step plus a hairline border. Shadows are for things that float: popovers, menus
-and dialogs. Glow is one token and it means live state; it is never elevation. In the light theme the raised, overlay
-and modal shadows carry depth. Stacking order comes from the layer tokens, never from a new `z-index`.
+On dark, depth is a tonal step (sunken, canvas, raised, overlay) and a hairline border. On light, the raised, overlay and
+modal shadows carry it. Glow is one token and means live state. Stacking order comes from the layer tokens.
 
 ## Shapes
 
-Radii are 4 px for controls and badges, 8 px for cards, 12 px for dialogs, 16 px for large marketing panels, and
-fully round for chips and pills. Borders are 1 px. The focus ring is 2 px in the focus colour with a 2 px offset, on
-every interactive element.
+Radii are 4 px for controls and badges, 8 px for cards, 12 px for dialogs, 16 px for large marketing panels, and round for
+chips. Borders are 1 px. The focus ring is 2 px with a 2 px offset, on every interactive element. Icons are drawn
+on a 24 px grid with a 1.7 px stroke and no fill, take the text colour, and are used at 16, 20 or 24 px.
 
-Icons are drawn on a 24 px grid with a 1.7 px stroke, round caps and joins and no fill; they inherit the text colour
-and are used at 16, 20 or 24 px. An emoji or a text pictograph is not an icon.
+## Logo
 
-The logo is the lockup of emblem and wordmark, or the emblem alone below 120 px. It is white on dark and HookProbe
-Black on light: one colour, no gradient, outline, shadow, rotation or stretch. Keep clear space of one cap height on
-every side. The lockup is at least 120 px wide and the emblem at least 20 px. Use only the files listed in
-[`brand/assets.json`](brand/assets.json).
+- The lockup of emblem and wordmark; the emblem alone below 120 px; the app tile below 20 px. Print: 30 mm and 6 mm.
+- White on dark, HookProbe Black on light. The file follows the background, not the reader's setting: use `<picture>`
+  where a page has both themes. Browser tabs and home screens use the app tile, which brings its own background.
+- Clear space is the height of the H on every side: 8% of the lockup's width, so 10 px at 120 px and 20 px at 240 px.
+- One colour: no gradient, outline, shadow, rotation or stretch. Top left, or centred on a cover; once per view.
+- Use only the files in [`brand/assets.json`](brand/assets.json).
 
 ## Motion & Micro-interaction
 
-Motion explains a change of state and then stops. State changes take 120 ms, surfaces enter in 200 ms and leave in 120
-ms, layout shifts take 320 ms: `var(--hp-motion-transition-surface-enter)` holds the time and the curve. The 2400 ms
-pulse belongs to live status only. There is no parallax, no looping decoration and no animated gradient. When the
-reader prefers reduced motion every duration becomes 0 ms; the generated CSS does this already.
+Motion explains a change of state and then stops: 120 ms for a state, 200 ms in and 120 ms out for a surface, 320 ms for a layout.
+`var(--hp-motion-transition-surface-enter)` holds the time and the curve. The 2400 ms pulse is for live
+status only. When the reader prefers reduced motion the generated CSS sets every duration to 0 ms.
 
-When the reader asks the system for more contrast, faint text and lines take the next stronger grey; the generated CSS
-does this too. Never show a state by a background alone: Windows contrast themes remove backgrounds.
+## Print and high contrast
 
-## Voice & Content Strategy
+Datasheets, compliance documents and incident reports use the light theme on white paper, and these inks only:
 
-<!-- BEGIN GENERATED:traits -->
-| Trait | Means | Do | Don't |
+<!-- BEGIN GENERATED:print -->
+| Ink | C M Y K | Total ink | Use |
 |---|---|---|---|
-| **Precise** | Numbers, names and mechanisms, not adjectives. | Blocked 214 SYN packets from 203.0.113.7 in 2 s. | Blocked some suspicious traffic. |
-| **Calm** | Steady when the network is not. The worse the news, the plainer the sentence. | Critical: printer-2 is contacting a known command server. Quarantine it? | URGENT!!! Your network is under attack! |
-| **Candid** | Says what is unfinished and what it cannot see, before the reader finds out. | Local retention: 9 days. Older events are gone unless you offload them. | Unlimited history. |
-| **Plain** | Short words, one idea per sentence, no vendor dialect. | Say what you want. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
-<!-- END GENERATED:traits -->
+| **Text** | 0 0 0 100 | 100% | All text. Black ink alone, so small letters stay sharp. |
+| **Quiet text** | 0 0 0 75 | 75% | Captions and notes. Nothing lighter carries words. |
+| **Line** | 0 0 0 50 | 50% | Table rules, boxes and arrows. |
+| **Shade** | 0 0 0 8 | 8% | The header row of a table. |
+| **Jet Black** | 87 65 46 53 | 251% | Cover blocks and large headings. Never small text. |
+| **Emerald Depths** | 88 24 66 31 | 209% | The edge and the word of a healthy status. |
+| **Emerald** | 50 4 53 0 | 107% | The fill of a healthy status. |
+| **Sunlit Clay** | 3 26 65 1 | 95% | The fill of an attention status; the one accent on a Jet Black cover. |
+| **Raspberry** | 4 88 67 3 | 162% | The fill of a critical status, with white text. |
+<!-- END GENERATED:print -->
 
-- Write names exactly as the terminology table in `@brand/rules.json` gives them: HookProbe OS, Mission Control, heqk (the kernel),
-  AEGIS, NAPSE, HYDRA, QSecBit, Senzorium.
-- An error says what happened, why, and what to do next. It names the object and says what still works.
-- A button names its action and its object. Sentence case. No exclamation marks.
-- A claim carries a number and a source. The licence is source-available. The product is in pre-release until the
-  release notes say otherwise.
-- Give each capability its true status, in these words:
+- The values are a start, not a proof: ask the printer for one. Text is at least 8 pt, lines 0.5 pt, bleed 3 mm.
+- Every page must work in black and white: a status is always its glyph and its word, with the colour behind them.
+- A datasheet opens with what the product does and its claim status; a compliance document with the control and its
+  evidence; an incident report with what happened, when in UTC, what was blocked and what to do.
+- When the reader asks for more contrast, faint text and lines take the next stronger grey; the generated CSS does this.
+  Windows contrast themes remove backgrounds, so never show a state by a background alone: add a border or a mark.
 
-<!-- BEGIN GENERATED:claims -->
-| Claim status | Write | What it means |
-|---|---|---|
-| **Proven on hardware** | "Works on CM5", with the date or the evidence link | A recorded test passed on the real device |
-| **Tested in QEMU** | "Works in QEMU. Not yet run on hardware." | The gate is green in emulation only |
-| **Built, not proven** | "Built. Not yet tested end to end." | Code exists; nobody may plan around it |
-| **Planned** | "Planned" | A roadmap item. Never in the present tense |
-| **Retired** | Do not mention it, except in history | V1 products, protocols and tiers |
-<!-- END GENERATED:claims -->
-
-- Never use an absolute security claim, a superlative, or a word from the banned list in `@brand/rules.json`.
+# Part 3. One system
 
 ## Components
 
-The recipes above are the closed set. Each maps a part to tokens; build new parts from the same tokens before adding
-a recipe. A view has one primary button. A card holds one subject. A KPI tile shows the label above the number and
-the trend below it. A severity badge always shows glyph, word and fill together. A status banner holds an icon, one
-sentence and one action. Tables use the data face for numbers and a hairline between rows.
+The recipes above are the closed set; build a new part from the same tokens before adding a recipe. A view has one primary
+button. A card holds one subject. A severity badge shows glyph, word and fill together. A status label is a `chip`.
+A banner holds an icon, one sentence and one action; a critical one takes the critical border and `-fg` text.
+
+## Mission Control
+
+Every page follows one order, so that who knows one page knows them all:
+
+1. The same top bar and rail, with the security state always in the same place.
+2. The page title, a noun from the rail, and one sentence that says what the page answers.
+3. A banner, only when the whole device is in that state: on trial, unprotected, sample data.
+4. What needs the operator, with the one primary button.
+5. The state and its numbers. Every number links to its evidence; a page of evidence is the end of that chain.
+6. History, then settings.
+
+On a phone the order stays and the columns stack. The home page answers in a sentence first; the score beside it is the
+proof (a ring of 128 px, 96 px on a phone) and never larger than that sentence. Data that is not real says "Sample data"
+or "Simulated data" next to it.
+
+## Diagrams and hardware
+
+- **Boxes** use `diagram-node`: 1 px line, 4 px radius, category above the name. One `diagram-node-focus`, with a 2 px line,
+  marks what the diagram is about. A part that contains others, such as heqk, is a larger box around them.
+- **Arrows** go left to right or top to bottom, meet at right angles, and each has a verb or a thing as its label.
+  Solid is what happens today; dashed is optional or planned, and says which. On a phone, stack the boxes from top to bottom.
+- **The enforcement path** never passes through AI. AI proposes from the side; the deterministic part decides and applies.
+- **State is the only colour.** The shape says what a device is; the colour says how it is.
+- **Hardware** is drawn from the front, flat, with 1 px lines and the real number, order and labels of its ports, from its
+  profile in `appliance/`. A board that has not been built says "Planned". Photographs show real devices in real places.
 
 ## Do's and Don'ts
 
@@ -308,19 +376,5 @@ sentence and one action. Tables use the data face for numbers and a hairline bet
 | Network topology | Shape for the device type, colour only for state | Colour for the device type | State must be the first thing seen |
 <!-- END GENERATED:scenarios-visual -->
 
-<!-- BEGIN GENERATED:scenarios-product -->
-| Situation | Right | Wrong | Reason |
-|---|---|---|---|
-| An update fails its signature check | Update not installed. The image signature does not match the pinned operator key. The device keeps running v0.0-26. Check where the image came from, then try again. | Oops! Something went wrong. | What happened, why, what still works, what to do. No charm during a failure. |
-| A button that cuts a device off the network | Quarantine printer-2, then a confirmation that states the effect: it loses network access until you release it. | OK. Yes. Submit. | The button says what will happen and to what. |
-| Showing a severity | The level glyph, the word Critical, and the critical fill, together. | A red dot, or a coloured emoji, alone. | Colour alone fails for about one man in twelve, and emoji look different on every system. |
-| A view with nothing to show | No alerts in the last 24 hours. Senzorium is capturing on 2 interfaces. | Nothing to see here. | An empty security view must prove that the sensor is alive. |
-| A feature this hardware cannot run | The control is greyed, with the reason: needs a Wi-Fi 7 radio, not present on this device. | Hide it without a word, or show an error after the click. | The interface is driven by the Platform Manifest: render, grey with a reason, or omit. |
-| An AI explanation | Why, confidence as a percentage, the evidence items, the model that produced it, and related events. | AI thinks this is bad. | An explanation the operator cannot check is an opinion. |
-| Numbers in a table | 1,284 flows, 3.2 GB, 14:02:11 UTC, in the data face, right-aligned. | Proportional digits; 3.2 gigs; a time with no zone. | Columns must align, and the unit and the zone are part of the value. |
-| Showing how much history is kept | Local retention: 9 days of events on this device, measured. | Unlimited history. | Retention is bounded by storage, and the real window is shown. |
-| Dashboard panel | One question per panel, and every number opens its evidence | Six gauges that lead nowhere | A number without evidence cannot be acted on |
-<!-- END GENERATED:scenarios-product -->
-
-More examples for words are in [`brand/02-voice.md`](brand/02-voice.md), and for marketing in
-[`brand/04-applications.md`](brand/04-applications.md).
+More examples: product and marketing in [`brand/04-applications.md`](brand/04-applications.md), words in
+[`brand/02-voice.md`](brand/02-voice.md).

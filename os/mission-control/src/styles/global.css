@@ -136,7 +136,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   background: var(--hp-color-status-ok-subtle);
   font-size: 12px;
   font-weight: 600;
-  color: var(--hp-green);
+  color: var(--hp-color-status-ok-fg);
   cursor: pointer;
   transition: background var(--hp-motion-duration-fast), border-color var(--hp-motion-duration-fast);
   letter-spacing: 0.02em;
@@ -147,7 +147,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   background: var(--hp-color-status-ok-subtle);
   border-color: var(--hp-color-status-ok-border);
 }
-.organism-pill--needs-attention { color: var(--hp-amber); border-color: var(--hp-color-status-attention-border); background: var(--hp-color-status-attention-subtle); }
+.organism-pill--needs-attention { color: var(--hp-color-status-attention-fg); border-color: var(--hp-color-status-attention-border); background: var(--hp-color-status-attention-subtle); }
 .organism-pill--needs-attention .organism-pill-dot { background: var(--hp-amber); }
 .organism-pill--critical { color: var(--hp-color-status-critical-fg); border-color: var(--hp-color-status-critical-border); background: var(--hp-color-status-critical-subtle); }
 .organism-pill--critical .organism-pill-dot { background: var(--hp-red); }
@@ -293,7 +293,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   font-family: var(--hp-font-mono); font-size: 14px;
   border-bottom: 1px solid var(--hp-border); padding-bottom: 12px;
 }
-.cmd-prompt-row .hp-prompt { color: var(--hp-green); white-space: nowrap; }
+.cmd-prompt-row .hp-prompt { color: var(--hp-color-status-ok-fg); white-space: nowrap; }
 .cmd-term-input {
   flex: 1; background: none; border: none;
   color: var(--hp-text-primary); font-family: inherit; font-size: 16px;
@@ -305,7 +305,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   max-height: 360px; overflow-y: auto;
 }
 .cmd-echo { color: var(--hp-text-muted); font-size: 12px; }
-.cmd-echo .hp-prompt { color: var(--hp-green); }
+.cmd-echo .hp-prompt { color: var(--hp-color-status-ok-fg); }
 .cmd-answer { color: var(--hp-text-primary); font-size: 14px; line-height: 1.6; }
 .cmd-meta {
   display: flex; flex-direction: column; gap: var(--hp-space-4);
@@ -313,7 +313,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 }
 .cmd-meta-line { font-size: 12px; color: var(--hp-text-secondary); }
 .cmd-meta-line .k { color: var(--hp-purple); display: inline-block; min-width: 104px; }
-.cmd-cursor { color: var(--hp-green); font-size: 13px; }
+.cmd-cursor { color: var(--hp-color-status-ok-fg); font-size: 13px; }
 .cmd-answer--muted { color: var(--hp-text-muted); font-style: italic; }
 
 /* Honest states (ADR 0025 — no model configured / planner unreachable / model error) — never a
@@ -434,7 +434,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 
 .pri--critical { color: var(--hp-color-severity-on-critical); background: var(--hp-color-severity-critical); }
 .pri--high { color: var(--hp-color-severity-on-high); background: var(--hp-color-severity-high); }
-.pri--medium { color: var(--hp-amber); background: var(--hp-color-status-attention-subtle); }
+.pri--medium { color: var(--hp-color-status-attention-fg); background: var(--hp-color-status-attention-subtle); }
 
 /* ===========================================================================
  * Investigate (§5) — incident-as-story (queue + detail)
@@ -459,7 +459,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .inv-headline { background: var(--hp-glass); border: 1px solid var(--hp-border-accent); border-radius: var(--hp-radius-lg); padding: var(--hp-space-16); box-shadow: var(--hp-glow-cyan); }
 .inv-headline-top { display: flex; align-items: center; gap: var(--hp-space-8); }
 .inv-title { font-size: 16px; font-weight: 700; color: var(--hp-text-primary); flex: 1; }
-.inv-status { font-size: 11px; font-weight: 600; color: var(--hp-amber); }
+.inv-status { font-size: 11px; font-weight: 600; color: var(--hp-color-status-attention-fg); }
 .inv-id { font-family: var(--hp-font-mono); font-size: 11px; color: var(--hp-text-muted); margin-top: 4px; }
 .inv-summary { font-size: 14px; color: var(--hp-text-secondary); line-height: 1.55; margin-top: var(--hp-space-8); }
 
@@ -552,12 +552,12 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .det-arrow { color: var(--hp-cyan); }
 .det-tech { font-family: var(--hp-font-mono); font-size: 11px; color: var(--hp-purple); }
 .det-verdict { font-size: 11px; font-weight: 700; padding: var(--hp-space-2) var(--hp-space-8); border-radius: var(--hp-radius-full); }
-.v--blocked { color: var(--hp-green); background: var(--hp-color-status-ok-subtle); }
-.v--alert { color: var(--hp-amber); background: var(--hp-color-status-attention-subtle); }
+.v--blocked { color: var(--hp-color-status-ok-fg); background: var(--hp-color-status-ok-subtle); }
+.v--alert { color: var(--hp-color-status-attention-fg); background: var(--hp-color-status-attention-subtle); }
 /* Model-confidence tiers (real `confidence` field) — the `detections` table has no enforcement
  * outcome column yet, so the live feed shows confidence instead of a fabricated blocked/alert verdict. */
-.v--conf-high { color: var(--hp-green); background: var(--hp-color-status-ok-subtle); }
-.v--conf-med { color: var(--hp-amber); background: var(--hp-color-status-attention-subtle); }
+.v--conf-high { color: var(--hp-color-status-ok-fg); background: var(--hp-color-status-ok-subtle); }
+.v--conf-med { color: var(--hp-color-status-attention-fg); background: var(--hp-color-status-attention-subtle); }
 .v--conf-low { color: var(--hp-text-muted);  background: var(--hp-color-surface-sunken); }
 .det-link { color: var(--hp-cyan); text-decoration: none; font-size: 13px; }
 
@@ -571,7 +571,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .det-eng-hits { font-family: var(--hp-font-mono); font-size: 14px; font-weight: 700; color: var(--hp-text-primary); }
 .det-eng-hk { font-size: 11px; color: var(--hp-text-muted); font-weight: 400; }
 .det-eng-badge { font-family: var(--hp-font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--hp-text-muted); border: 1px solid var(--hp-border); border-radius: var(--hp-radius-sm); padding: var(--hp-space-2) var(--hp-space-4); }
-.det-eng-badge.live { color: var(--hp-green); border-color: var(--hp-green); }
+.det-eng-badge.live { color: var(--hp-color-status-ok-fg); border-color: var(--hp-green); }
 
 .det-cov { list-style: none; display: flex; flex-direction: column; gap: var(--hp-space-8); }
 .det-cov-row { display: grid; grid-template-columns: 140px 1fr 46px; align-items: center; gap: var(--hp-space-8); font-size: 12px; }
@@ -730,7 +730,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   border-radius: var(--hp-radius-md);
   border: 1px solid var(--hp-color-status-ok-border);
   background: var(--hp-color-status-ok-subtle);
-  color: var(--hp-green);
+  color: var(--hp-color-status-ok-fg);
   font-size: 13px;
   font-weight: 600;
   font-family: var(--hp-font);

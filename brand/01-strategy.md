@@ -6,8 +6,8 @@
 <!-- BEGIN GENERATED:foundation -->
 |  | Statement |
 |---|---|
-| **Mission** | Put a security operations centre within reach of every network, whatever the budget, and keep it in the hands of the people who run that network. |
-| **Vision** | Every network, from one household to a fleet of sites, runs its own SOC, can prove what happened on it, and can choose to help protect the others. |
+| **Mission** | Give every network its own security operations centre, run by the people who own the network. |
+| **Vision** | Every network protects itself, can prove what happened on it, and can choose to protect the others. |
 | **Positioning** | For teams that must defend a network without a SOC team or a SOC budget, HookProbe OS is the security operating system that turns one device into a local SOC. Unlike security stacks assembled from separate products and cloud tenants, it is one system: one data model, one evidence graph and one console, running with no account and no cloud. |
 | **Promise** | One device observes the network, shows the evidence behind its alerts, and blocks only when policy says so. |
 
@@ -29,9 +29,8 @@ HYDRA, QSecBit and Senzorium are parts of one system and never separate products
 | Role | Line | Use it for |
 |---|---|---|
 | Brand line | **One node's detection. Everyone's protection.** | The default line: site hero, footers, closing slide. It states the long-term aim, so never put it beside a claim that sharing between devices is live today. |
-| System line | **One system. Every platform.** | Architecture and platform pages. It is a design goal: name the hardware that is proven today next to it. |
 | Descriptor | **The AI-native security operating system.** | The first time a reader meets the name: page titles, the first slide, store listings. |
-| Promise | **A full SOC from first boot.** | Hero headlines and campaigns, with the proof next to it (no account, no cloud) and the word pre-release. |
+| Promise | **Your network's own security operations centre.** | Hero headlines and campaigns, with the proof next to it (no account, no cloud) and the word pre-release. |
 | Proof line | **Read every line. Verify every boot.** | Trust and security sections, and practitioner audiences. |
 | Positioning sentence | **HookProbe OS is the operating system. SOC is its default workspace. Hardware only unlocks capabilities.** | The opening of long documents. Verbatim, never shortened. |
 <!-- END GENERATED:taglines -->

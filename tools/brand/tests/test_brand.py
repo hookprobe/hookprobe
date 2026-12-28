@@ -283,7 +283,8 @@ class Repository(unittest.TestCase):
         self.assertIn("--hp-color-status-critical", faint)               # Raspberry is about 3:1 on a dark surface
         self.assertIn("--hp-red", faint)                                 # the old name the bridge maps to it
         self.assertNotIn("--hp-color-status-critical-fg", faint)
-        self.assertNotIn("--hp-color-status-ok", faint)
+        self.assertEqual(faint["--hp-color-status-ok"][1], "light")      # Emerald is text on dark only, so text takes the -fg name
+        self.assertNotIn("--hp-color-status-ok-fg", faint)
         self.assertEqual(lint.check_text_colour(self.root, t), [])       # the real stylesheets, as copied
         self.append("os/mission-control/src/styles/shell.css",
                     ".x { color: var(--hp-red); border-color: var(--hp-red); background-color: var(--hp-red); }\n"
@@ -301,7 +302,7 @@ class Repository(unittest.TestCase):
 
     def test_faint_text_is_found_however_it_is_set(self):
         for name, text in (
-                ("z.tsx", "<p style={{ color: bad() ? 'var(--hp-red)' : 'var(--hp-green)' }}/>"), ("z.tsx", '<text x="1" fill="var(--hp-red)">3</text>'),
+                ("z.tsx", "<p style={{ color: bad() ? 'var(--hp-red)' : 'var(--hp-color-status-ok-fg)' }}/>"), ("z.tsx", '<text x="1" fill="var(--hp-red)">3</text>'),
                 ("z.tsx", "const tone = (s: string) => s === 'bad' ? 'var(--hp-red)' : 'inherit';\nconst a = <p style={{ color: tone(x) }}/>;"),
                 ("z.tsx", "el.style.color = 'var(--hp-red)';"), ("z.css", ".x { color: var(--hp-text-primary, var(--hp-red)); }"),
                 ("z.css", ".x { --tone: var(--hp-red); }\n.y { color: var(--tone); }"), ("z.css", ".x { color: var(--hp-border); }"),
@@ -629,6 +630,19 @@ class Guidance(unittest.TestCase):
         for q in RULES["questions"]:
             self.assertEqual([f for f in q["facts"] if f.lower() not in guide], [], q["ask"])
             self.assertEqual([f for f in q["never"] if f.lower() in guide and f not in ("HEQK",)], [], q["ask"])
+
+    def test_the_print_inks_cover_the_palette_and_keep_text_in_one_ink(self):
+        ext = tk.Tokens(TREE).ext
+        inks = ext["print"]["inks"]
+        self.assertEqual({i["token"] for i in inks if "token" in i}, {c["token"] for c in ext["palette"]})
+        for i in inks:
+            self.assertTrue(len(i["cmyk"]) == 4 and all(0 <= v <= 100 for v in i["cmyk"]), i)
+            self.assertLessEqual(sum(i["cmyk"]), 300, i["name"])                    # more ink does not dry on coated paper
+            if "token" not in i:
+                self.assertEqual(i["cmyk"][:3], [0, 0, 0], i["name"])               # small text in four inks prints blurred
+
+    def test_the_instructions_of_the_agents_are_checked_too(self):
+        self.assertIn(".claude/agents/os-architect.md", lint.documents(ROOT))
 
     def test_the_guide_stays_short(self):
         size = os.path.getsize(os.path.join(ROOT, "DESIGN.md"))
