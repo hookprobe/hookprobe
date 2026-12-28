@@ -29,8 +29,9 @@
 //! * keep the [`Memory`] outside the database: [`Log::announce`] a change and store the memory, write the record, then
 //!   [`Log::apply`] it and store the memory again. When loading, [`Log::remember`] comes first. That is what tells the
 //!   real chain from an older copy, from one that ends differently, and from one that somebody made longer with a
-//!   back-dated change. When the store has given everything it has, call [`Log::settled`] and store the memory: a change
-//!   that was lost before it was written must not stand in the way of the next one;
+//!   back-dated change. When the store has given everything it has, drop a record that waits to be written, call
+//!   [`Log::settled`] and store the memory: a change that was lost before it was written must not stand in the way of the
+//!   next one. Say of such a change that it may still take effect, not that it failed;
 //! * set `time` from its own clock when it writes a change, and only when that clock is set and plausible: after a change
 //!   from the far future only the owner key can write until that day. Pass the present time to [`Log::role`];
 //! * give every accepted sign-in's counter to [`Log::seen`], keep it, and give it again after loading;
@@ -166,6 +167,9 @@ pub struct Memory {
     pub head: Head,
     /// The digest of a change that is being written. After a power cut it may be in the database or not.
     pub next: Option<[u8; 32]>,
+    /// The digest of a change that was being written and was not there afterwards. A slow store may still write it, in
+    /// place of the next one. It was fully proven, so it is accepted; refusing it would end the chain.
+    pub lost: Option<[u8; 32]>,
 }
 
 /// Why a change was refused. The chain is as it was before.
@@ -285,7 +289,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
     /// An empty chain. `owner` is the customer's Ed25519 owner key and comes from outside the database.
     pub const fn new(tenant: [u8; 16], owner: [u8; 32]) -> Self {
         let start = Head { number: 0, digest: [0; 32] };
-        Log { tenant, owner, head: start, memory: Memory { head: start, next: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
+        Log { tenant, owner, head: start, memory: Memory { head: start, next: None, lost: None }, time: 0, users: [const { None }; USERS], keys: [const { None }; KEYS], held: None }
     }
 
     /// Say what was kept outside the database. Call it before the first [`apply`](Self::apply).
@@ -299,11 +303,11 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.memory
     }
 
-    /// The store has given everything it has. If that ends where the memory ends, the announced change was never written:
-    /// it is forgotten, and another one may be made. If it turns up after all, it is refused. Store the returned memory.
+    /// The store has given everything it has. If that ends where the memory ends, the announced change was not written:
+    /// another one may be made. Whichever of the two the store then has is accepted. Store the returned memory.
     pub fn settled(&mut self) -> Memory {
-        if self.head == self.memory.head {
-            self.memory.next = None;
+        if self.head == self.memory.head && self.memory.next.is_some() {
+            self.memory.lost = self.memory.next.take();
         }
         self.memory
     }
@@ -458,7 +462,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
         self.end_the_impossible(change.time);
         self.head = Head { number: change.number, digest };
         if change.number > self.memory.head.number {
-            self.memory = Memory { head: self.head, next: None };
+            self.memory = Memory { head: self.head, next: None, lost: None };
         }
         self.time = change.time;
         Ok(change)
@@ -474,7 +478,7 @@ impl<const USERS: usize, const KEYS: usize> Log<USERS, KEYS> {
             if change.number == known.number && digest != known.digest {
                 return Err(Refused::OtherChain);
             }
-            if announced && change.number > known.number && self.memory.next != Some(digest) {
+            if announced && change.number > known.number && ![self.memory.next, self.memory.lost].contains(&Some(digest)) {
                 return Err(Refused::Unannounced);
             }
         }

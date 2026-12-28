@@ -96,7 +96,7 @@ impl World {
     fn finish(&mut self, visitor: Visitor, proof: &Proof) -> Result<u64, Refusal> {
         let mut out = [0; MAX_RECORD];
         let (head, rp) = (self.log.head(), self.rp);
-        let step = self.desk.approve(&mut self.log, visitor, proof, at(self.up), &site(&rp), &mut out).inspect_err(|_| assert_eq!(head, self.log.head()))?;
+        let step = self.desk.approve(&mut self.log, visitor, proof, None, at(self.up), &site(&rp), &mut out).inspect_err(|_| assert_eq!(head, self.log.head()))?;
         let Step::Write(a) = step else { return Err(Why::Change(Refused::SecondPerson).into()) };
         assert_eq!((a.memory.head, self.log.memory()), (head, a.memory));
         self.written.push(out[..a.len].to_vec());
@@ -282,7 +282,7 @@ fn kinds_do_not_mix() {
                     w.desk.new_key(&w.log, v, &cd, &att, time, &s).map(|_| ())
                 }
                 _ if asked == 3 => continue, // the honest one is tested elsewhere
-                _ => w.desk.approve(&mut w.log, v, &Proof::Touch(t.touch()), time, &s, &mut [0; MAX_RECORD]).map(|_| ()),
+                _ => w.desk.approve(&mut w.log, v, &Proof::Touch(t.touch()), None, time, &s, &mut [0; MAX_RECORD]).map(|_| ()),
             };
             if asked == answered { r.unwrap() } else { assert_eq!(why(r), Why::NotAsked, "{asked} {answered}") }
         }
@@ -327,8 +327,8 @@ fn changes() {
     let v2 = who(6);
     let c2 = w.desk.ask_change(&w.log, Author::Person(&a), v2, gone, at(w.up)).unwrap();
     let mut out = [0; MAX_RECORD];
-    let Step::Write(done) = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c1).touch()), at(w.up), &site(&rp), &mut out).unwrap() else { panic!() };
-    assert_eq!(why(w.desk.approve(&mut w.log, v2, &Proof::Touch(ana.get(&c2).touch()), at(w.up), &site(&rp), &mut [0; MAX_RECORD])), Why::Writing);
+    let Step::Write(done) = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c1).touch()), None, at(w.up), &site(&rp), &mut out).unwrap() else { panic!() };
+    assert_eq!(why(w.desk.approve(&mut w.log, v2, &Proof::Touch(ana.get(&c2).touch()), None, at(w.up), &site(&rp), &mut [0; MAX_RECORD])), Why::Writing);
     assert_eq!(w.log.role(3, T0), Some(Role::Analyst)); // not before the store has kept it
     w.log.apply(&out[..done.len], &site(&rp)).unwrap();
     assert_eq!(w.log.role(3, T0), Some(Role::Viewer));
@@ -338,7 +338,7 @@ fn changes() {
     assert_eq!(why(w.finish(v2, &Proof::Touch(ana.get(&c2).touch()))), Why::Change(Refused::Order));
     // no room for the record: refused, and nothing is announced
     let c = ask(&mut w, gone);
-    assert_eq!(why(w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c).touch()), at(w.up), &site(&rp), &mut [0; 100])), Why::Space);
+    assert_eq!(why(w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c).touch()), None, at(w.up), &site(&rp), &mut [0; 100])), Why::Space);
     assert_eq!(w.log.memory().next, None);
     w.change(&a, &ana, gone).unwrap();
 }
@@ -418,21 +418,29 @@ fn many_strangers() {
     let (mut w, ana, _, a, _) = office();
     let me = who(5);
     // Ana is in the middle of a change when they come
-    let c = w.desk.ask_change(&w.log, Author::Person(&a), me, Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
-    // one address gets four open questions
+    w.desk.ask_change(&w.log, Author::Person(&a), me, Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
+    // one address gets four open questions; for a fifth the oldest goes, and nobody else's
     let same = |n| Visitor { id: [n; 16], address: [99; 16] };
-    for n in 100..104 {
+    w.ask(who(98));
+    let here = Visitor { id: [5; 16], address: [99; 16] };
+    let r = w.random();
+    w.desk.ask_confirm(here, &a, [1; 32], at(w.up), r).unwrap();
+    for n in 100..105 {
+        w.up += 1;
         w.ask(same(n));
     }
-    let r = w.random();
-    assert_eq!(why(w.desk.ask_sign_in(same(104), T, at(w.up), r)), Why::TooMany);
-    w.ask(same(103)); // the same browser may ask again
+    w.ask(same(104)); // the same browser may ask again
+    let open = |w: &World, v: Visitor| w.desk.clone().sign_in(&mut w.log.clone(), v, &ana.get(&[0; 32]).touch(), at(w.up), &site(&w.rp));
+    assert_eq!([98, 100, 101, 104].map(|n| why(open(&w, if n == 98 { who(n) } else { same(n) })) == Why::NotAsked), [false, true, false, false]);
+    // Ana works at that address as well, and is not held up; her older question is still there
+    assert_eq!(why(w.desk.clone().confirm(&mut w.log.clone(), here, &ana.get(&r).touch(), at(w.up), &site(&w.rp)).map(|_| 0).and(Err::<u8, _>(Why::Space.into()))), Why::Space);
+    let c = w.desk.ask_change(&w.log, Author::Person(&a), me, Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
     // many addresses fill the table: the oldest sign-in goes, Ana's change stays
     w.up += 1;
     for n in 110..160 {
         w.ask(who(n));
     }
-    assert_eq!(why(w.answer(same(100), &ana.get(&c))), Why::NotAsked);
+    assert_eq!(why(w.answer(same(101), &ana.get(&c))), Why::NotAsked);
     w.finish(me, &Proof::Touch(ana.get(&c).touch())).unwrap();
     // and they are forgotten after two minutes
     w.up += 1;
@@ -440,12 +448,57 @@ fn many_strangers() {
         w.ask(same(n));
         w.up += if n == 103 { ANSWER_SECS } else { 0 };
     }
-    // a table full of work of people inside is not touched
-    let mut d: Desk<4> = Desk::new();
-    for n in 0..4 {
-        d.ask_confirm(who(n), &a, [0; 32], at(1), [n; 32]).unwrap();
+    // One person has two open questions, however many browsers and addresses; a third one costs their own oldest
+    let (w, ana, _, a, b) = office();
+    let mut d: Desk<6> = Desk::new();
+    let confirm = |d: &mut Desk<6>, n: u8, s: &Session| d.ask_confirm(who(n), s, [n; 32], at(w.up + n as u64), [n; 32]);
+    for n in [0, 10, 1, 2] {
+        confirm(&mut d, n, if n == 10 { &b } else { &a }).unwrap();
     }
-    assert_eq!(why(d.ask_sign_in(who(9), T, at(1), [9; 32])), Why::TooMany);
+    let (nobody, now, rp) = (ana.get(&[99; 32]), at(w.up + 20), w.rp);
+    let gone = |d: &Desk<6>, n: u8| {
+        let (v, s, log) = (who(n), site(&rp), &mut w.log.clone());
+        d.asked(v).is_none()
+            && why(d.clone().confirm(log, v, &nobody.touch(), now, &s)) == Why::NotAsked
+            && why(d.clone().sign_in(log, v, &nobody.touch(), now, &s)) == Why::NotAsked
+            && why(d.clone().new_key(log, v, b"", b"", now, &s)) == Why::NotAsked
+    };
+    assert_eq!([0, 10, 1, 2].map(|n| gone(&d, n)), [true, false, false, false]);
+    // the same number at another customer is another person
+    confirm(&mut d, 3, &elsewhere(a)).unwrap();
+    assert_eq!([10, 1, 2, 3].map(|n| gone(&d, n)), [false; 4]);
+    // every kind of question counts
+    let kinds: [&dyn Fn(&mut Desk<6>); 2] = [
+        &|d| assert!(d.ask_new_key(&w.log, who(50), Author::Person(&a), at(w.up), [1; 32]).is_ok()),
+        &|d| assert!(d.ask_change(&w.log, Author::Person(&a), who(50), Op::Review, at(w.up)).is_ok()),
+    ];
+    for ask in kinds {
+        let mut d = Desk::new();
+        ask(&mut d);
+        confirm(&mut d, 1, &a).unwrap();
+        assert!(!gone(&d, 50));
+        confirm(&mut d, 2, &a).unwrap();
+        assert!(gone(&d, 50));
+    }
+    // the owner key's questions push out nobody while there is room, and each other neither
+    let mut e: Desk<6> = Desk::new();
+    for n in [60, 61] {
+        e.ask_sign_in(who(n), T, at(w.up), [n; 32]).unwrap();
+    }
+    for n in 62..65 {
+        e.ask_change(&w.log, Author::Owner, who(n), Op::RemoveUser { user: 3 }, at(w.up)).unwrap();
+    }
+    assert!((60..65).all(|n| !gone(&e, n)));
+    // two places stay free for signing in and for the owner key, which pushes out strangers and nobody else
+    assert_eq!(why(confirm(&mut d, 4, &elsewhere(b))), Why::TooMany);
+    for n in 20..24 {
+        d.ask_sign_in(who(n), T, at(w.up + n as u64), [n; 32]).unwrap();
+    }
+    for n in [30, 31] {
+        d.ask_change(&w.log, Author::Owner, who(n), Op::RemoveUser { user: 3 }, at(w.up + 25)).unwrap();
+    }
+    assert_eq!(why(d.ask_sign_in(who(40), T, at(w.up + 25), [9; 32])), Why::TooMany);
+    assert!(d.asked(who(30)).is_some() && d.asked(who(31)).is_some());
 }
 
 /// Ana gives Cid the admin role and Dan, the second admin, approves the same change.
@@ -473,7 +526,7 @@ fn two_admins() {
     let begin = |w: &mut World| {
         let mut out = [0; MAX_RECORD];
         let ch = w.desk.ask_change(&w.log, Author::Person(&a), va, raise, at(w.up)).unwrap();
-        let step = w.desk.approve(&mut w.log, va, &Proof::Touch(ana.get(&ch).touch()), at(w.up), &s, &mut out).unwrap();
+        let step = w.desk.approve(&mut w.log, va, &Proof::Touch(ana.get(&ch).touch()), None, at(w.up), &s, &mut out).unwrap();
         let Step::Second(n) = step else { panic!("{step:?}") };
         assert_eq!(w.log.memory().next, None); // nothing is announced yet
         // only the genuine record becomes a request
@@ -612,6 +665,22 @@ fn a_change_of_ones_own_keys_waits() {
     x.up += SECOND_SECS - 1;
     let his = add(&mut x, vb, &b);
     assert_eq!(x.finish(vb, &Proof::Touch(bob.get(&his).touch())), waits);
+    // the owner's own questions do not wait for each other
+    let mut two = start(&x);
+    for v in [va, vd] {
+        two.desk.ask_change(&two.log, Author::Owner, v, gone, at(two.up)).unwrap();
+    }
+    let sig_two = *ed(1).sk.sign(two.desk.asked(vd).unwrap().0, None);
+    two.finish(vd, &Proof::Owner(sig_two)).unwrap();
+    // one that is not wanted any more can be withdrawn, and nobody else's goes with it
+    let mut off = start(&x);
+    off.desk.ask_change(&off.log, Author::Owner, va, gone, at(off.up)).unwrap();
+    let his = add(&mut off, vb, &b);
+    off.desk.withdraw(va);
+    off.finish(vb, &Proof::Touch(bob.get(&his).touch())).unwrap();
+    // an admin waits for it as well: Ana could otherwise change something all the time, and never be removed
+    let hers = person(&mut x, vd, &a, Op::Review);
+    assert_eq!(why(x.finish(vd, &Proof::Touch(ana.get(&hers).touch()))), Why::Writing);
     let mut in_time = World { desk: Desk::new(), log: x.log.clone(), n: 0, written: vec![], ..x };
     x.up += 1;
     assert_eq!(why(x.finish(va, &Proof::Owner(sig))), Why::TooLate);
@@ -621,19 +690,42 @@ fn a_change_of_ones_own_keys_waits() {
     in_time.up += SECOND_SECS - 1;
     in_time.finish(va, &Proof::Owner(sig)).unwrap();
 
-    // the second admin is about to approve
+    // the change has its first touch and waits for the second admin, who has not looked yet
     let mut x = start(&w);
     let (mut out, s) = ([0; MAX_RECORD], site(&rp));
     let c = person(&mut x, va, &a, Op::Invite { role: Role::Admin, key: *ed(25).pk, until });
-    let Step::Second(len) = x.desk.approve(&mut x.log, va, &Proof::Touch(ana.get(&c).touch()), at(x.up), &s, &mut out).unwrap() else { panic!() };
+    let Step::Second(len) = x.desk.approve(&mut x.log, va, &Proof::Touch(ana.get(&c).touch()), None, at(x.up), &s, &mut out).unwrap() else { panic!() };
     let wait = Waiting::new(&x.log, &out[..len], at(x.up), &s).unwrap();
+    let try_it = |x: &mut World, wait: Option<&Waiting>| {
+        let his = add(x, vb, &b);
+        x.desk.approve(&mut x.log, vb, &Proof::Touch(bob.get(&his).touch()), wait, at(x.up), &site(&rp), &mut [0; MAX_RECORD]).map(|_| ())
+    };
+    assert_eq!(try_it(&mut x, Some(&wait)), Err(Refusal { why: Why::Writing, user: Some(3) }));
+    // it does not hold him up when its time is over, or when another change has made it void
+    let mut late = start(&x);
+    late.up += SECOND_SECS;
+    try_it(&mut late, Some(&wait)).unwrap();
+    let mut void = start(&x);
+    void.change(&a, &ana, Op::SetRole { user: 3, role: Role::Viewer }).unwrap();
+    try_it(&mut void, Some(&wait)).unwrap();
+    // the second admin is about to approve
     x.desk.ask_second(&x.log, vd, &d, &wait, at(x.up)).unwrap();
-    let his = add(&mut x, vb, &b);
-    assert_eq!(x.finish(vb, &Proof::Touch(bob.get(&his).touch())), waits);
-
-    // an admin does not wait, people who are not admins do not wait for each other, nor for another customer
-    let mut x = start(&w);
+    assert_eq!(try_it(&mut x, None), Err(Refusal { why: Why::Writing, user: Some(3) }));
+    // the second admin's question counts among his two
+    let mut busy = start(&x);
+    busy.desk.ask_second(&busy.log, vd, &d, &wait, at(busy.up)).unwrap();
+    for n in [80, 81] {
+        busy.desk.ask_confirm(who(n), &d, [0; 32], at(busy.up + 1), [n; 32]).unwrap();
+    }
+    assert_eq!(why(busy.desk.approve_second(&mut busy.log, vd, &wait, &dan.get(&c).touch(), at(busy.up), &s, &mut [0; MAX_RECORD])), Why::NotAsked);
+    // the owner key goes before the two of them
+    let c = x.desk.ask_second(&x.log, vd, &d, &wait, at(x.up)).unwrap();
     x.desk.ask_change(&x.log, Author::Owner, va, gone, at(x.up)).unwrap();
+    assert_eq!(why(x.desk.approve_second(&mut x.log, vd, &wait, &dan.get(&c).touch(), at(x.up), &s, &mut out)), Why::Writing);
+
+    // an admin does not wait for another one, people who are not admins do not wait for each other, nor for another customer
+    let mut x = start(&w);
+    person(&mut x, va, &d, gone);
     let hers = add(&mut x, vd, &a);
     x.finish(vd, &Proof::Touch(ana.get(&hers).touch())).unwrap();
     let mut x = start(&w);
@@ -670,7 +762,7 @@ fn a_passkey_that_goes_on_counting() {
     let count = |k: &Pk, counter| Pk { counter, ..k.clone() };
     let mut out = [0; MAX_RECORD];
     let c = w.desk.ask_change(&w.log, Author::Person(&a), va, Op::Invite { role: Role::Admin, key: *ed(25).pk, until }, at(w.up)).unwrap();
-    let Step::Second(len) = w.desk.approve(&mut w.log, va, &Proof::Touch(count(&ana, 5).get(&c).touch()), at(w.up), &s, &mut out).unwrap() else { panic!() };
+    let Step::Second(len) = w.desk.approve(&mut w.log, va, &Proof::Touch(count(&ana, 5).get(&c).touch()), None, at(w.up), &s, &mut out).unwrap() else { panic!() };
     let wait = Waiting::new(&w.log, &out[..len], at(w.up), &s).unwrap();
     // from the first touch on, an older copy is noticed
     assert_eq!(why(w.sign_in(&count(&ana, 5))), Why::CopiedKey);
@@ -693,7 +785,7 @@ fn after_a_change_was_lost() {
     let (v, rp) = (who(5), w.rp);
     let c = w.desk.ask_change(&w.log, Author::Person(&a), v, Op::Review, at(w.up)).unwrap();
     let mut out = [0; MAX_RECORD];
-    let Step::Write(lost) = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c).touch()), at(w.up), &site(&rp), &mut out).unwrap() else { panic!() };
+    let Step::Write(lost) = w.desk.approve(&mut w.log, v, &Proof::Touch(ana.get(&c).touch()), None, at(w.up), &site(&rp), &mut out).unwrap() else { panic!() };
     // another one has to wait until the store has answered
     assert_eq!(why(w.change(&a, &ana, Op::RemoveUser { user: 3 })), Why::Writing);
     let mut l = Chain::new(T, *ed(1).pk);

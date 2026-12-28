@@ -107,16 +107,16 @@ fn receive(s: &mut TcpStream) -> Res<Vec<u8>> {
 struct Remembered(String);
 impl Remembered {
     fn keep(&self, m: Memory) -> Res<()> {
-        let next = m.next.map_or(String::new(), |d| hex(&d));
+        let [next, lost] = [m.next, m.lost].map(|d| d.map_or(String::new(), |d| hex(&d)));
         let new = format!("{}.new", self.0);
-        std::fs::write(&new, format!("{}\n{}\n{next}\n", m.head.number, hex(&m.head.digest))).and_then(|()| std::fs::rename(&new, &self.0)).map_err(|e| e.to_string())
+        std::fs::write(&new, format!("{}\n{}\n{next}\n{lost}\n", m.head.number, hex(&m.head.digest))).and_then(|()| std::fs::rename(&new, &self.0)).map_err(|e| e.to_string())
     }
     fn load(&self) -> Option<Memory> {
         let t = std::fs::read_to_string(&self.0).ok()?;
         let mut l = t.lines();
         let head = Head { number: l.next()?.parse().ok()?, digest: unhex(l.next()?)?.try_into().ok()? };
-        let next = l.next().and_then(unhex).and_then(|v| v.try_into().ok());
-        Some(Memory { head, next })
+        let mut digest = || l.next().and_then(unhex).and_then(|v| v.try_into().ok());
+        Some(Memory { head, next: digest(), lost: digest() })
     }
 }
 
@@ -221,7 +221,7 @@ impl Server {
     fn approve(&mut self, v: Visitor, proof: &Proof) -> Res<String> {
         let (time, mut out) = (self.time(), [0; MAX_RECORD]);
         let site = Site { origin: &self.origin, rp_id_hash: &self.rp };
-        let step = self.desk.approve(&mut self.log, v, proof, time, &site, &mut out).map_err(no)?;
+        let step = self.desk.approve(&mut self.log, v, proof, self.second.as_ref(), time, &site, &mut out).map_err(no)?;
         if let Step::Second(len) = step {
             self.second = Waiting::new(&self.log, &out[..len], time, &site);
         }
@@ -299,6 +299,10 @@ impl Server {
                 let c = if q.path == "/ask-owner" { self.desk.ask_change(&self.log, Author::Owner, v, op, time) } else { self.desk.ask_change(&self.log, Author::Person(&inside?), v, op, time) }.map_err(no)?;
                 let raw = self.desk.asked(v).ok_or("asked")?.0;
                 (format!("challenge={}\nraw={}", hex(&c), hex(raw)), None)
+            }
+            "/withdraw" => {
+                self.desk.withdraw(v);
+                (String::new(), None)
             }
             "/approve" => {
                 let said = match (q.array::<64>("owner"), q.array::<64>("invitation")) {

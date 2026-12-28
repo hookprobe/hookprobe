@@ -94,6 +94,8 @@ try {
   const swapped = await ana.do('post', '/ask-owner', { op: Buffer.from('invite').toString('hex'), role: '04', key: (await thief.do('invitation')).key, seconds: HOUR });
   const t = spawnSync('python3', ['-I', TOOL, 'sign', ownerFile, swapped.raw, first.key], { input: '2\n', encoding: 'utf8' });
   check(t.status === 1 && t.stdout === '' && t.stderr.includes('NOT the key of the person'), "the owner's tool does not sign an invitation with somebody else's key");
+  await refused(thief.do('enrol', 1, (await thief.do('invitation')).secret), 'Writing', 'while the owner is asked, nobody else changes anything');
+  await ana.do('post', '/withdraw');
   await refused(thief.do('enrol', 1, (await thief.do('invitation')).secret), 'Proof', 'an invitation that was made up is refused');
   await ana.do('enrol', 1, first.secret);
   await refused(ana.do('post', '/me'), 'not signed in', 'enrolling does not sign in');

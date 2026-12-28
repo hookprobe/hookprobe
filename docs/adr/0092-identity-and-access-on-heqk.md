@@ -167,7 +167,7 @@ enter the component table of D7 with the image that contains them.
 | Passkey check | `os/kernel/passkey` | The examples of the W3C standard, attacks, fuzzing |
 | Signed changes of people, roles and keys; two people for the admin role | `os/kernel/idlog` | Every role against every change; every changed bit of a stored chain is refused; fuzzing |
 | Roles that end after 90 days unless an admin confirms them | `os/kernel/idlog` | Each role to the second, before and after; a clock years ahead does not make them last |
-| Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time |
+| Limits against people inside who block others: 5 passkeys each, 6 changes of one's own passkeys a day, 2 open questions | `os/kernel/idlog`, `os/kernel/iam` | A person being removed cannot make the removal void by changing keys all the time, and an admin not by changing anything else |
 | Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
 | Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
 | The connector to the database | `onboarding/identity-store` | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
@@ -186,12 +186,18 @@ enter the component table of D7 with the image that contains them.
 - The invited person makes the invitation's key and gives only its public half. Whoever holds the secret half becomes that person.
 - Raise an alert whenever an admin or the admin role is taken away. One admin can still do that to all the others; it does not give
   them a second admin, but it leaves them alone.
-- Begin a change for the owner key only on the word of an admin or of somebody at the device, not for a stranger.
+- Begin a change for the owner key only for somebody who is at the device or has proven that key, never on the word of an admin. While
+  that question is open, nobody else changes anything for the customer: otherwise an admin who is to be removed could make the owner's
+  signature void again and again. It can be withdrawn.
+- Before letting go of a change that was never written, drop the record itself. Say "may still take effect", not "failed": a slow
+  database can still write it, and then the chain goes on with it.
 
 **An independent review on 2026-12-29** of the code above, by reading, found no way for somebody who has the database, the connector or
 the network to gain a role. It found that one admin could get a second admin account by taking a role, recovering the account and asking
 for the role back; that a power cut could end all changes; that a viewer could hold up everybody else's changes; and that strangers could fill the
-table of open questions. These are closed, each with a test that repeats the attack. It was an AI review inside the project. It does not
+table of open questions. These are closed, each with a test that repeats the attack. The reviewer then attacked the repairs, found
+variants of two of them (an admin instead of a viewer, somebody inside instead of a stranger) and a mistake in a third, and these are
+closed as well. It was an AI review inside the project. It does not
 replace the outside review below.
 
 ## Checked against Keycloak
