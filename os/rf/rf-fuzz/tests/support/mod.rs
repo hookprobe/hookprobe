@@ -168,6 +168,7 @@ pub fn seeds() -> Vec<Seed> {
     area_seeds(&mut out);
     update_seeds(&mut out);
     track_seeds(&mut out);
+    clock_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1537,4 +1538,54 @@ fn track_seeds(out: &mut Vec<Seed>) {
     near("an-airliner-that-jumps", airliner | error_10_m | seconds, (120, 0), 10);
     near("an-error-larger-than-the-distance", ship | error_1852_m | seconds, (1, 0), 1);
     near("a-millisecond-apart", ship, (0, -6), 1);
+}
+
+fn clock_seeds(out: &mut Vec<Seed>) {
+    // lives of one clock in the form `rf_fuzz::clock_under` reads: a set-up byte (the
+    // drift stated, the largest step, the limit, where the life starts), then steps
+    let setup = |drift: u8, step: u8, limit: u8, start: u8| drift | step << 2 | limit << 4 | start << 5;
+    // time passes: what the oscillator counts (1 µs, 999 µs, a second, a minute, an hour,
+    // a day, a year) while it runs true, slow or fast
+    let pass = |counted: u8, rate: u8| [0u8, counted | rate << 3];
+    let (micro, second, minute, hour, day, year, slow, fast) = (1u8, 3u8, 4u8, 5u8, 6u8, 7u8, 1u8, 2u8);
+    // a true, authenticated reading: what it states (1 µs, 500 µs, 20 ms, 2 s, …), where
+    // in that it lies (early by all of it, exact, late by all of it, late by half), its source
+    let reading = |within: u8, lies: u8, source: u8| [1u8, within | lies << 3 | source << 5];
+    let (within_0, within_1, within_500, within_20_ms, within_2_s, within_2_50, within_nearly_all) = (0u8, 1u8, 2u8, 3u8, 4u8, 6u8, 7u8);
+    let (early, exact, late, half_late) = (0u8, 1u8, 2u8, 3u8);
+    let (sntp, ptp, gnss) = (0u8, 1u8, 2u8);
+    // a true reading from the board's own clock, not authenticated
+    let unauthenticated = [1u8, within_2_s | exact << 3 | 3 << 5 | 0x80];
+    // an authenticated reading that is off by more than it states (by 1 ms or by an hour more)
+    let untrue = |within: u8, by: u8, is_early: bool| [2u8, within | by << 3 | (is_early as u8) << 5 | 0x80];
+    let (no_bound, no_source) = ([2u8, 0xC0], [3u8, 1]);
+    let mut life = |name: &str, setup: u8, steps: &[[u8; 2]]| add(out, "clock_life", name.into(), &[vec![setup], steps.concat()].concat());
+    // 100 parts in a million, steps up to an hour, a limit of 250 ms, from a count of ten seconds
+    let usual = setup(1, 2, 0, 1);
+    let any_step = setup(1, 3, 0, 1);
+    life("never-set", usual, &[pass(second, 0), pass(hour, slow), no_source]);
+    life("set-once-and-left-for-a-year", usual, &[pass(second, 0), reading(within_20_ms, exact, sntp), pass(minute, slow), pass(day, fast), pass(year, slow), pass(hour, 0)]);
+    life("a-reading-early-by-all-it-states", usual, &[reading(within_20_ms, early, sntp), pass(hour, slow), pass(hour, fast)]);
+    life("a-reading-late-by-all-it-states", usual, &[reading(within_20_ms, late, sntp), pass(hour, fast), pass(hour, slow)]);
+    life("dated-back-from-when-it-was-set", usual, &[pass(hour, slow), pass(day, fast), pass(minute, slow), reading(within_20_ms, half_late, gnss)]);
+    life("set-again-and-narrower", usual, &[reading(within_2_s, late, sntp), pass(minute, slow), reading(within_20_ms, early, ptp), pass(second, 0)]);
+    life("no-better-and-refused", usual, &[reading(within_20_ms, exact, sntp), pass(micro, 0), reading(within_2_s, exact, sntp), pass(second, 0)]);
+    life("an-estimate-with-no-bound-then-a-bound", usual, &[unauthenticated, pass(second, 0), unauthenticated, reading(within_20_ms, exact, sntp), unauthenticated, no_bound]);
+    life("a-true-clock-and-an-untrue-reading-found-apart", any_step, &[reading(within_20_ms, exact, sntp), pass(second, 0), untrue(within_500, 2, false), pass(hour, slow)]);
+    life("an-untrue-reading-first-and-a-true-one-found-apart", any_step, &[untrue(within_500, 2, true), pass(second, 0), reading(within_20_ms, exact, sntp), pass(hour, fast)]);
+    life("an-untrue-reading-taken-unnoticed", usual, &[reading(within_2_s, exact, sntp), pass(second, 0), untrue(within_500, 1, false), pass(second, 0)]);
+    life("an-untrue-reading-taken-unnoticed-and-found-by-the-next", usual, &[reading(within_2_s, exact, sntp), pass(second, 0), untrue(within_500, 1, false), pass(second, 0), reading(within_1, exact, sntp)]);
+    life("too-large-a-step", setup(1, 1, 0, 1), &[reading(within_20_ms, exact, sntp), pass(hour, slow), reading(within_1, exact, sntp)]);
+    life("no-step-allowed", setup(1, 0, 0, 1), &[reading(within_20_ms, exact, sntp), reading(within_1, exact, sntp), pass(minute, slow), reading(within_0, exact, sntp)]);
+    life("the-most-drift-a-configuration-may-state", setup(3, 3, 1, 0), &[reading(within_0, exact, sntp), pass(hour, slow), pass(hour, fast), pass(day, slow), reading(within_500, late, ptp)]);
+    life("the-least-drift", setup(0, 2, 0, 0), &[reading(within_1, exact, sntp), pass(year, slow), pass(year, fast)]);
+    life("five-microseconds-after-the-epoch", setup(1, 3, 1, 2), &[reading(within_2_50, early, sntp), pass(second, slow), reading(within_20_ms, early, sntp), pass(day, fast)]);
+    life("to-the-last-time-there-is", setup(1, 3, 1, 3), &[reading(within_20_ms, late, sntp), pass(year, slow), pass(year, slow), pass(year, slow), pass(year, slow)]);
+    life("a-reading-that-states-almost-no-bound", usual, &[reading(within_nearly_all, half_late, sntp), pass(second, 0), reading(within_20_ms, exact, sntp)]);
+    life("a-reading-that-states-no-bound-at-all", usual, &[no_bound, pass(second, 0), reading(within_20_ms, exact, sntp), no_bound]);
+    life("the-limit-is-passed", usual, &[reading(within_20_ms, exact, sntp), pass(hour, 0), pass(hour, 0)]);
+    // a limit of a minute, a reading within 2 s, and an oscillator that may lose a tenth:
+    // after it counts 8 min 42 s the drift is 58 s and the bound is the limit, not above it
+    let to_the_limit = [vec![reading(within_2_s, exact, sntp)], vec![pass(minute, 0); 8], vec![pass(second, 0); 42]].concat();
+    life("a-bound-that-is-exactly-the-limit", setup(3, 3, 1, 0), &to_the_limit);
 }

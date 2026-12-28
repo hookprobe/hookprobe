@@ -57,7 +57,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 17] = [
+pub const TARGETS: [(&str, Check); 18] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -75,6 +75,7 @@ pub const TARGETS: [(&str, Check); 17] = [
     ("emitter_area", emitter_area),
     ("update_store", update_store),
     ("track_pair", track_pair),
+    ("clock_life", clock_life),
 ];
 
 const SENSOR: u32 = 7;
@@ -3724,4 +3725,329 @@ pub fn track_under(data: &[u8]) -> TrackRun {
 ///   room for error never makes it faster.
 pub fn track_pair(data: &[u8]) {
     let _ = track_under(data);
+}
+
+// ---- the clock evidence is timed by ---------------------------------------------------
+
+/// The most a life's oscillator drifts, parts per million, by two bits of the set-up: a
+/// very good one, a crystal's order, a poor one, and the most a configuration may state.
+pub const CLOCK_DRIFT_PPM: [u32; 4] = [1, 100, 5_000, evidence_time::MAX_DRIFT_PPM];
+/// The largest step a synchronised clock takes, µs: none, a millisecond, an hour, any.
+pub const CLOCK_MAX_STEP_US: [u64; 4] = [0, 1_000, 3_600_000_000, evidence_time::UNBOUNDED];
+/// The bound above which the clock reports itself too uncertain, µs.
+pub const CLOCK_LIMIT_US: [u64; 2] = [250_000, 60_000_000];
+/// Where a life starts, as the oscillator's count and the common time, µs: late in 2026
+/// from a count of nothing and of ten seconds; five microseconds after the epoch on an
+/// oscillator that has counted long; and some two years before the last time there is.
+pub const CLOCK_STARTS: [(u64, u64); 4] = [(0, 1_798_200_000_000_000), (10_000_000, 1_798_200_000_000_000), (1 << 40, 5), (5, u64::MAX - (1 << 46))];
+/// What the oscillator counts in one step of time passing, µs: up to a year.
+pub const CLOCK_ADVANCE_US: [u64; 8] = [0, 1, 999, 1_000_000, 60_000_000, 3_600_000_000, 86_400_000_000, 31_536_000_000_000];
+/// What a reading states it is true to within, µs.
+pub const CLOCK_WITHIN_US: [u64; 8] = [0, 1, 500, 20_000, 2_000_000, 3_600_000_000, 1 << 50, u64::MAX - 1];
+/// How far beyond what it states a false reading is off, µs.
+pub const CLOCK_FALSE_BY_US: [u64; 4] = [1, 1_000, 3_600_000_001, 1 << 52];
+/// How closely an event is timed on the sensor's own clock, µs.
+pub const CLOCK_MEASURED_US: [u32; 4] = [0, 1, 10_000, u32::MAX];
+/// The steps of one life.
+pub const CLOCK_STEPS: usize = 200;
+/// The moments kept to ask the clock about: the newest of the life.
+const CLOCK_MOMENTS: usize = 8;
+
+/// What one [`clock_life()`] run came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockRun {
+    pub steps: u32,
+    /// Readings taken with a bound; taken with none; and, of the first, those found
+    /// too far from the clock for both to be true.
+    pub taken: u32,
+    pub provisional: u32,
+    pub disagreements: u32,
+    /// Readings refused: no source, not authenticated, too large a step, no better.
+    pub refused: [u32; 4],
+    pub state: evidence_time::State,
+    /// Whether the clock's bounds hold at the end: the last reading it took with a
+    /// bound was true, or was found apart from a clock whose bounds held.
+    pub sound: bool,
+    /// The bound at the end, at the oscillator's last count. `u64::MAX` for none.
+    pub bound_us: u64,
+    /// Every answer to a reading and the stamp after it, folded together.
+    pub digest: u64,
+}
+
+/// One life of one sensor's clock through `evidence-time`, in a world this check keeps:
+/// the oscillator's count and the common time, which the clock is never told.
+///
+/// Byte 0 is the set-up: bits 0 and 1 the stated drift ([`CLOCK_DRIFT_PPM`]), bits 2
+/// and 3 the largest step ([`CLOCK_MAX_STEP_US`]), bit 4 the limit ([`CLOCK_LIMIT_US`]),
+/// bits 5 and 6 where the life starts ([`CLOCK_STARTS`]). Then two bytes a step, up to
+/// [`CLOCK_STEPS`]; the first byte, modulo 4, says what happens and the second how:
+///
+/// 0. Time passes. The oscillator counts [`CLOCK_ADVANCE_US`] (bits 0 to 2) while
+///    running true, as slow as the stated drift allows (bits 3 and 4 are 1) or as fast
+///    (2). The moment is kept; the life ends where a time would not fit.
+/// 1. A reading that is true: off by no more than it states ([`CLOCK_WITHIN_US`], bits
+///    0 to 2), early by all of it, exact, late by all of it or by half (bits 3 and 4),
+///    from one of four sources (bits 5 and 6), authenticated unless bit 7 is set.
+/// 2. A reading that is off by more than it states ([`CLOCK_FALSE_BY_US`], bits 3 and
+///    4; early with bit 5), stating no bound with bit 6, authenticated with bit 7.
+/// 3. A reading that names no source.
+///
+/// After every step the clock is asked for the stamp of each kept moment, timed exactly
+/// and early and late by each of [`CLOCK_MEASURED_US`], and each pair of moments is
+/// compared. Panics where a property in [`clock_life`] does not hold.
+pub fn clock_under(data: &[u8]) -> ClockRun {
+    use evidence_time::{
+        relate, Clock, Condition, Config as ClockConfig, Overlap, Reading as TimeReading, Refusal as TimeRefusal, Relation, Source as TimeSource, Span as TimeSpan,
+        SpanOverlap, Stamp, State as ClockState, Stats as ClockStats, Taken, UNBOUNDED,
+    };
+    fn fold(digest: &mut u64, value: u64) {
+        for byte in value.to_le_bytes() {
+            *digest = (*digest ^ byte as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    let setup = data.first().copied().unwrap_or(0);
+    let cfg = ClockConfig {
+        drift_ppm: CLOCK_DRIFT_PPM[(setup & 3) as usize],
+        max_resync_step_us: CLOCK_MAX_STEP_US[((setup >> 2) & 3) as usize],
+        limit_us: CLOCK_LIMIT_US[((setup >> 4) & 1) as usize],
+    };
+    let mut clock = Clock::new(cfg).expect("a configuration that states a drift and a limit");
+    assert_eq!(clock.config(), cfg);
+    // The world. The clock is handed the count and the readings, never the common time.
+    let (mut mono, mut truth) = CLOCK_STARTS[((setup >> 5) & 3) as usize];
+    let mut moments = [(mono, truth); CLOCK_MOMENTS];
+    let mut known = 1usize;
+    // What this check knows of the clock without asking it: whether it was set, whether
+    // its bounds hold, and when, how closely and from where it was last set.
+    let (mut state, mut sound, mut set_at, mut set_within, mut set_from) = (ClockState::Never, true, mono, UNBOUNDED, TimeSource::None);
+    let mut tally = ClockStats::default();
+    let mut run = ClockRun { steps: 0, taken: 0, provisional: 0, disagreements: 0, refused: [0; 4], state, sound, bound_us: UNBOUNDED, digest: 0xcbf2_9ce4_8422_2325 };
+
+    for &[what, with] in data.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().take(CLOCK_STEPS) {
+        let what = what % 4;
+        run.steps += 1;
+        if what == 0 {
+            let counted = CLOCK_ADVANCE_US[(with & 7) as usize];
+            let (ppm, million) = (cfg.drift_ppm as u128, 1_000_000u128);
+            // a slow oscillator counts less than has passed, a fast one more: never by
+            // more than the drift the configuration states
+            let passed = match (with >> 3) & 3 {
+                1 => counted as u128 * million / (million - ppm),
+                2 => (counted as u128 * million).div_ceil(million + ppm),
+                _ => counted as u128,
+            };
+            let (Some(count), Some(time)) = (mono.checked_add(counted), u64::try_from(passed).ok().and_then(|passed| truth.checked_add(passed))) else { break };
+            (mono, truth) = (count, time);
+            if known == CLOCK_MOMENTS {
+                moments.rotate_left(1);
+                known -= 1;
+            }
+            moments[known] = (mono, truth);
+            known += 1;
+        } else {
+            let within = if what == 2 && with & 0x40 != 0 { UNBOUNDED } else { CLOCK_WITHIN_US[(with & 7) as usize] };
+            let (wall, authenticated, source) = match what {
+                1 => {
+                    let wall = match (with >> 3) & 3 {
+                        0 => truth.saturating_sub(within),
+                        1 => truth,
+                        2 => truth.saturating_add(within),
+                        _ => truth.saturating_add(within / 2),
+                    };
+                    (wall, with & 0x80 == 0, [TimeSource::Sntp, TimeSource::Ptp, TimeSource::Gnss, TimeSource::Rtc][((with >> 5) & 3) as usize])
+                }
+                2 => {
+                    let by = within.saturating_add(CLOCK_FALSE_BY_US[((with >> 3) & 3) as usize]);
+                    (if with & 0x20 != 0 { truth.saturating_sub(by) } else { truth.saturating_add(by) }, with & 0x80 != 0, TimeSource::Sntp)
+                }
+                _ => (truth, with & 1 != 0, TimeSource::None),
+            };
+            // what the reading claims, and whether the claim is true in this world
+            let bounded = authenticated && within != UNBOUNDED;
+            let is_true = bounded && wall.abs_diff(truth) <= within;
+            let now = clock.stamp(mono, 0);
+            let step_us = now.wall_us.map(|estimate| (wall as i128 - estimate as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64);
+            let got = clock.offer(mono, TimeReading { wall_us: wall, uncertainty_us: within, source, authenticated });
+            let expected = if source == TimeSource::None {
+                tally.refused_no_source += 1;
+                Err(TimeRefusal::NoSource)
+            } else if !bounded {
+                if state == ClockState::Synchronised {
+                    // nothing without a bound moves a clock that has one
+                    tally.refused_not_authenticated += 1;
+                    Err(TimeRefusal::NotAuthenticated)
+                } else {
+                    tally.taken_provisional += 1;
+                    (state, set_at, set_within, set_from) = (ClockState::Provisional, mono, UNBOUNDED, source);
+                    Ok(Taken { step_us, provisional: true, disagreed: false })
+                }
+            } else if state != ClockState::Synchronised {
+                // the first reading with a bound is taken whatever it says
+                tally.taken += 1;
+                (state, sound, set_at, set_within, set_from) = (ClockState::Synchronised, is_true, mono, within, source);
+                Ok(Taken { step_us, provisional: false, disagreed: false })
+            } else {
+                let step = step_us.expect("a clock that was set has an estimate");
+                let moved = step.unsigned_abs();
+                if moved > cfg.max_resync_step_us {
+                    tally.refused_step += 1;
+                    Err(TimeRefusal::StepTooLarge { step_us: step })
+                } else if moved > now.uncertainty_us.saturating_add(within) {
+                    // A clock whose bound holds and a reading that is true are never
+                    // found apart. And found apart, the clock is right afterwards if
+                    // either was: its new bound holds both.
+                    assert!(!(sound && is_true), "a true reading {wall} within {within} and a true clock {now:?} were found apart at {truth}");
+                    tally.taken += 1;
+                    tally.disagreements += 1;
+                    (sound, set_at, set_within, set_from) = (sound || is_true, mono, within.max(moved.saturating_add(now.uncertainty_us)), source);
+                    Ok(Taken { step_us, provisional: false, disagreed: true })
+                } else if within >= now.uncertainty_us {
+                    tally.refused_not_better += 1;
+                    Err(TimeRefusal::NotBetter)
+                } else {
+                    // only a reading that states less than the clock's bound narrows it
+                    tally.taken += 1;
+                    (sound, set_at, set_within, set_from) = (is_true, mono, within, source);
+                    Ok(Taken { step_us, provisional: false, disagreed: false })
+                }
+            };
+            assert_eq!(got, expected, "a reading of {wall} within {within} from {source:?}, authenticated {authenticated}, to a clock at {now:?}");
+            // a reading taken is what the clock then says of that moment; one refused leaves it as it was
+            let after = clock.stamp(mono, 0);
+            match got {
+                Ok(_) => assert_eq!(after, Stamp { mono_us: mono, wall_us: Some(wall), uncertainty_us: set_within, source }),
+                Err(_) => assert_eq!(after, now, "a refused reading changed the clock"),
+            }
+            fold(&mut run.digest, match got {
+                Ok(taken) => 1 + taken.provisional as u64 + 2 * taken.disagreed as u64,
+                Err(TimeRefusal::NoSource) => 5,
+                Err(TimeRefusal::NotAuthenticated) => 6,
+                Err(TimeRefusal::StepTooLarge { .. }) => 7,
+                Err(TimeRefusal::NotBetter) => 8,
+            });
+            fold(&mut run.digest, after.wall_us.unwrap_or(u64::MAX));
+            fold(&mut run.digest, after.uncertainty_us);
+        }
+        assert_eq!((clock.state(), clock.stats()), (state, tally));
+        let synchronised = state == ClockState::Synchronised;
+
+        // Each kept moment, timed exactly, early and late.
+        for &(count, time) in &moments[..known] {
+            for measured in CLOCK_MEASURED_US {
+                for timed in [Some(count), count.checked_sub(measured as u64), count.checked_add(measured as u64)].into_iter().flatten() {
+                    let stamp = clock.stamp(timed, measured);
+                    assert_eq!(stamp, clock.stamp_of(&Provenance { sensor_id: SENSOR, rx_time_us: timed, time_uncertainty_us: measured }));
+                    assert_eq!((stamp.mono_us, stamp.source, stamp.wall_us.is_some()), (timed, set_from, state != ClockState::Never));
+                    // never narrower than when the clock was set, nor than the timing
+                    assert!(stamp.uncertainty_us >= set_within.saturating_add(measured as u64), "{stamp:?} is narrower than the clock was set to, {set_within}");
+                    match stamp.interval() {
+                        None => assert_eq!(stamp.uncertainty_us, UNBOUNDED, "a stamp with a bound and no interval"),
+                        Some(interval) => {
+                            assert!(synchronised && stamp.uncertainty_us != UNBOUNDED, "an interval from a clock with no bound");
+                            // THE promise: if the drift is within what was stated and
+                            // the readings were true, the moment is in the interval.
+                            assert!(
+                                !sound || (interval.earliest_us <= time && time <= interval.latest_us),
+                                "the moment {time} at count {count}, timed as {timed} within {measured}, is outside {interval:?} of {stamp:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Each pair of kept moments.
+        for a in 0..known {
+            for b in 0..known {
+                let ((count_a, time_a), (count_b, time_b)) = (moments[a], moments[b]);
+                // on one clock, the time between two counts, set or not
+                let (gap, off_by) = cfg.gap(count_a, count_b);
+                assert!(gap == count_a.abs_diff(count_b) && time_a.abs_diff(time_b).abs_diff(gap) <= off_by, "between {count_a} and {count_b} passed {}, not {gap} within {off_by}", time_a.abs_diff(time_b));
+                let (stamp_a, stamp_b) = (clock.stamp(count_a, 0), clock.stamp(count_b, 0));
+                // D2: the further from when the clock was set, the wider
+                assert!(count_a.abs_diff(set_at) > count_b.abs_diff(set_at) || stamp_a.uncertainty_us <= stamp_b.uncertainty_us, "{stamp_a:?} is wider than {stamp_b:?}, further from {set_at}");
+                // D3: in order only if the bounds say so, and then truly in order
+                let (ab, ba) = (relate(&stamp_a, &stamp_b), relate(&stamp_b, &stamp_a));
+                assert_eq!(ab == Relation::Unknown, stamp_a.interval().is_none() || stamp_b.interval().is_none());
+                match ab {
+                    Relation::Unknown => assert_eq!(ba, Relation::Unknown),
+                    Relation::Before => assert!(ba == Relation::After && (!sound || time_a < time_b), "{stamp_a:?} is not before {stamp_b:?}"),
+                    Relation::After => assert!(ba == Relation::Before && (!sound || time_a > time_b), "{stamp_a:?} is not after {stamp_b:?}"),
+                    Relation::Overlapping(o) => {
+                        assert!(o.from_us <= o.until_us && (o.a_uncertainty_us, o.b_uncertainty_us) == (stamp_a.uncertainty_us, stamp_b.uncertainty_us), "{o:?}");
+                        // the stretch is all that the two intervals share, and no more
+                        let (Some(ia), Some(ib)) = (stamp_a.interval(), stamp_b.interval()) else { panic!("an overlap of a stamp with no interval") };
+                        assert_eq!((o.from_us, o.until_us), (ia.earliest_us.max(ib.earliest_us), ia.latest_us.min(ib.latest_us)), "{o:?} of {ia:?} and {ib:?}");
+                        assert_eq!(ba, Relation::Overlapping(Overlap { a_uncertainty_us: o.b_uncertainty_us, b_uncertainty_us: o.a_uncertainty_us, ..o }));
+                        // if the two were one moment, it is in the stretch given
+                        assert!(!sound || time_a != time_b || (o.from_us <= time_a && time_a <= o.until_us), "{time_a} is outside {o:?}");
+                    }
+                }
+                // two things that lasted from one kept moment to the next
+                if a + 1 < known && b + 1 < known {
+                    let ((_, end_a), (_, end_b)) = (moments[a + 1], moments[b + 1]);
+                    let span_a = TimeSpan::new(&stamp_a, &clock.stamp(moments[a + 1].0, 0));
+                    let span_b = TimeSpan::new(&stamp_b, &clock.stamp(moments[b + 1].0, 0));
+                    assert_eq!(span_a.is_none(), stamp_a.interval().is_none() || clock.stamp(moments[a + 1].0, 0).interval().is_none());
+                    if let (Some(span_a), Some(span_b)) = (span_a, span_b) {
+                        let both = span_a.overlap(&span_b);
+                        let truly = end_a.min(end_b).saturating_sub(time_a.max(time_b));
+                        assert_eq!(both, span_b.overlap(&span_a));
+                        assert!(both.certain_us <= both.possible_us && (!sound || (both.certain_us <= truly && truly <= both.possible_us)), "{truly} is outside {both:?}");
+                        // two things were not both there for longer than either can have
+                        // lasted; and a thing is there with itself for as long as it lasted
+                        let longest = |span: &TimeSpan| span.end.latest_us.saturating_sub(span.start.earliest_us);
+                        assert!(both.possible_us <= longest(&span_a).min(longest(&span_b)), "{both:?} is longer than {span_a:?} or {span_b:?}");
+                        if a == b {
+                            assert_eq!(both, SpanOverlap { certain_us: span_a.end.earliest_us.saturating_sub(span_a.start.latest_us), possible_us: longest(&span_a) });
+                        }
+                    }
+                }
+            }
+        }
+
+        // OP-04: unsynchronised, or above the limit with the bound it has now
+        let bound = clock.stamp(mono, 0).uncertainty_us;
+        let condition = if !synchronised {
+            Some(Condition::Unsynchronised)
+        } else {
+            (bound > cfg.limit_us).then_some(Condition::AboveLimit { uncertainty_us: bound })
+        };
+        assert_eq!(clock.condition(mono), condition);
+    }
+
+    run.taken = tally.taken;
+    run.provisional = tally.taken_provisional;
+    run.disagreements = tally.disagreements;
+    run.refused = [tally.refused_no_source, tally.refused_not_authenticated, tally.refused_step, tally.refused_not_better];
+    (run.state, run.sound, run.bound_us) = (state, sound, clock.stamp(mono, 0).uncertainty_us);
+    run
+}
+
+/// A sensor's clock as `evidence-time` keeps it, held to what that crate says a stamp's
+/// bound rests on. What must hold, for any life [`clock_under`] can read:
+///
+/// - **A stamp holds its moment.** While the oscillator drifts no more than stated and
+///   the last reading taken with a bound was true, the common time of every moment is
+///   inside its stamp's interval: timed exactly, or early or late by as much as the
+///   caller says it may be; before the clock was set or after; near the epoch and near
+///   the last time there is.
+/// - **Found apart, the clock is right if either was.** A true reading and a clock whose
+///   bound holds are never found apart; a reading found apart is taken with a bound that
+///   holds what the clock said as well.
+/// - **The bound only widens** away from where the clock was set, and is never under
+///   what the reading stated or what the timing adds. Only a reading with a bound that
+///   states less narrows it; nothing without one moves a clock that has one; a reading
+///   that is refused changes nothing.
+/// - **Order is said only where the bounds say it**, and is then the true order; the
+///   other way round gives the mirror answer; one moment seen twice lies in the stretch
+///   given; two things that lasted overlapped for no less than is called certain and no
+///   more than is called possible.
+/// - Between two counts of one oscillator, the time that passed is the difference to
+///   within the drift over it, whether or not the clock was ever set.
+/// - OP-04 is reported exactly when the clock is not synchronised or its bound is above
+///   the limit; the counts are of what happened; and the same bytes give the same life.
+pub fn clock_life(data: &[u8]) {
+    let first = clock_under(data);
+    assert_eq!(first, clock_under(data), "the same life came out differently");
 }

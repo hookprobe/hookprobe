@@ -34,6 +34,7 @@ capture-replay = { path = "../capture-replay" }
 emitter-position = { path = "../emitter-position" }
 sensor-update = { path = "../sensor-update" }
 track-check = { path = "../track-check" }
+evidence-time = { path = "../evidence-time" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

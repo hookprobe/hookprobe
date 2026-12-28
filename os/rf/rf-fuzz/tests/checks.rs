@@ -73,6 +73,10 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             let run = rf_fuzz::track_under(b);
             run.metres.is_some() as u32 + (run.verdict != track_check::Verdict::Unknown) as u32
         }
+        "clock_life" => {
+            let run = rf_fuzz::clock_under(b);
+            run.taken + run.provisional + run.refused.iter().sum::<u32>()
+        }
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -192,6 +196,8 @@ fn iters_for(target: &str) -> u64 {
         "emitter_area" => iters() / 50,
         // a unit's life twice over, with the store read several times a step
         "update_store" => iters() / 20,
+        // every kept moment stamped twelve ways and every pair compared, at each step, twice
+        "clock_life" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1335,4 +1341,65 @@ fn the_seeds_for_the_tracks_hold_the_pairs_they_are_named_for() {
     }
     // every verdict is among the seeds
     assert!(pairs.iter().any(|s| s.2 == V::Unknown) && pairs.iter().any(|s| matches!(s.2, V::Possible { .. })) && pairs.iter().any(|s| matches!(s.2, V::ImplausibleTrack { .. })));
+}
+
+#[test]
+fn the_seeds_for_the_clock_hold_the_lives_they_are_named_for() {
+    use evidence_time::State as S;
+    // (name; readings taken with a bound, taken with none, found apart from the clock;
+    // readings refused for no source, no authentication, too large a step, being no
+    // better; the clock at the end: its state, whether its bounds hold, its bound in
+    // microseconds; every answer to a reading folded together)
+    type Life = (&'static str, (u32, u32, u32), [u32; 4], S, bool, u64, u64);
+    let lives: [Life; 22] = [
+        ("never-set", (0, 0, 0), [1, 0, 0, 0], S::Never, true, 18446744073709551615, 0xf3035a6ef9352110),
+        ("set-once-and-left-for-a-year", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 3162942293, 0x3663f7e5365c8980),
+        ("a-reading-early-by-all-it-states", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 740073, 0x2f74d17f2be00531),
+        ("a-reading-late-by-all-it-states", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 740073, 0x1e71076ed9023dcb),
+        ("dated-back-from-when-it-was-set", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 20000, 0xd2d7ef72a7c9e8e2),
+        ("set-again-and-narrower", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 20101, 0x58d1fe5a25dfc0fd),
+        ("no-better-and-refused", (1, 0, 0), [0, 0, 0, 1], S::Synchronised, true, 20101, 0x0148b229e5adfe18),
+        ("an-estimate-with-no-bound-then-a-bound", (1, 2, 0), [0, 2, 0, 0], S::Synchronised, true, 20000, 0xcd5ff20110cdb71d),
+        ("a-true-clock-and-an-untrue-reading-found-apart", (2, 0, 1), [0, 0, 0, 0], S::Synchronised, true, 3600380639, 0x7732cffe3399f436),
+        ("an-untrue-reading-first-and-a-true-one-found-apart", (2, 0, 1), [0, 0, 0, 0], S::Synchronised, true, 3600361139, 0xa78e69f1f3b4c55f),
+        ("an-untrue-reading-taken-unnoticed", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, false, 601, 0x1442628c1b0e2c1f),
+        ("an-untrue-reading-taken-unnoticed-and-found-by-the-next", (3, 0, 1), [0, 0, 0, 0], S::Synchronised, true, 2101, 0xdb37a6c528022cd8),
+        ("too-large-a-step", (1, 0, 0), [0, 0, 1, 0], S::Synchronised, true, 380037, 0xd37ce2d35cf38024),
+        ("no-step-allowed", (2, 0, 0), [0, 0, 1, 0], S::Synchronised, true, 6002, 0x8cdd988be4d08b56),
+        ("the-most-drift-a-configuration-may-state", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 500, 0x64214d0dd94ef48e),
+        ("the-least-drift", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 63072065, 0xdcf900c3fdb1a25a),
+        ("five-microseconds-after-the-epoch", (2, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 8660865, 0xbab2d0a067a73440),
+        ("to-the-last-time-there-is", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 6307850784, 0xfa6fc6cfe07f15c5),
+        ("a-reading-that-states-almost-no-bound", (1, 0, 0), [0, 0, 1, 0], S::Synchronised, true, 18446744073709551615, 0x65036d2e041c967e),
+        ("a-reading-that-states-no-bound-at-all", (1, 1, 0), [0, 1, 0, 0], S::Synchronised, true, 20000, 0xfe5f2378fd68ee84),
+        ("the-limit-is-passed", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 740073, 0x513087ea6b2b01d5),
+        ("a-bound-that-is-exactly-the-limit", (1, 0, 0), [0, 0, 0, 0], S::Synchronised, true, 60000000, 0x5e3f41accf297b39),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "clock_life").collect();
+    assert_eq!(seeds.len(), lives.len());
+    for (seed, expected) in seeds.iter().zip(lives.iter()) {
+        let r = rf_fuzz::clock_under(&seed.bytes);
+        let got: Life = (expected.0, (r.taken, r.provisional, r.disagreements), r.refused, r.state, r.sound, r.bound_us, r.digest);
+        assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
+    }
+    let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
+    assert_eq!((life("never-set").3, life("never-set").5), (S::Never, u64::MAX));
+    // found apart, the clock is right afterwards if either was
+    for name in ["a-true-clock-and-an-untrue-reading-found-apart", "an-untrue-reading-first-and-a-true-one-found-apart", "an-untrue-reading-taken-unnoticed-and-found-by-the-next"] {
+        assert!(life(name).1 .2 == 1 && life(name).4, "{name}");
+    }
+    // an untrue reading that states less than the clock's bound and lies inside it is
+    // taken, and nothing here can know: this check knows only because it keeps the world
+    assert_eq!((life("an-untrue-reading-taken-unnoticed").1, life("an-untrue-reading-taken-unnoticed").4), ((2, 0, 0), false));
+    // every kind of refusal is among them, and an estimate with no bound
+    for (at, why) in ["no source", "not authenticated", "too large a step", "no better"].iter().enumerate() {
+        assert!(lives.iter().any(|l| l.2[at] > 0), "{why}");
+    }
+    assert!(lives.iter().any(|l| l.1 .1 > 0));
+    // two hours at 100 parts in a million on top of the 20 ms the reading stated
+    assert_eq!(life("the-limit-is-passed").5, 20_000 + 720_073);
+    // a bound of exactly the limit (`rf_fuzz::CLOCK_LIMIT_US`), which is not above it
+    assert_eq!(life("a-bound-that-is-exactly-the-limit").5, rf_fuzz::CLOCK_LIMIT_US[1]);
+    // a bound too large to hold is no bound, from a clock that counts as synchronised
+    assert_eq!((life("a-reading-that-states-almost-no-bound").3, life("a-reading-that-states-almost-no-bound").5), (S::Synchronised, u64::MAX));
 }

@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a seventeenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to an eighteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -313,6 +313,28 @@ address sanitizer**:
 
 ```
 track_pair:  Done 95852201 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+An eighteenth target, `clock_life`, followed: one life of a sensor's clock through `os/rf/evidence-time`, the
+estimate of common time, with a bound, that evidence is to be stamped with. The check keeps a world the clock is
+never told (the oscillator's count and the common time, with the oscillator running true, or as slow or as fast as
+the stated drift allows) and hands the clock readings that are true to within what they state, that are not, that
+are not authenticated, or that state no bound. It holds the crate to what it says a bound rests on: while the drift
+is within what was stated and the last reading taken with a bound was true, the common time of every moment is
+inside its stamp's interval, timed exactly or early or late by what the caller says it may be; a reading found too
+far from the clock for both to be true is taken with a bound that holds both; order between two moments is said
+only where the bounds say it, and is then the true order. **It found a defect on its seeds**: the stamp of an event
+timed early, by an amount the caller stated, could have an interval that ended before the event, because the drift
+was taken up to the count the event was timed at and not over the timing error too (1 µs for an event timed 10 ms
+early at 100 parts in a million; 1,111 µs in the seed with the most drift a configuration may state). The crate's own
+simulations timed every event exactly. It is fixed, with a test of the worked figures. Of 43 faults put into the crate one at a time, the tests of `os/rf/rf-fuzz` stop all, 42 by a stated property and 1 only by the test that pins the seeds (the first run stopped 39; three properties and a seed were added). Run by
+hand, 300 s from its twenty-two seeds (lives made up here), under a memory limit of 2048 MB, **without the address
+sanitizer**:
+
+```
+clock_life:  Done 1647898 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.

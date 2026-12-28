@@ -133,3 +133,10 @@ path = "fuzz_targets/track_pair.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "clock_life"
+path = "fuzz_targets/clock_life.rs"
+test = false
+doc = false
+bench = false

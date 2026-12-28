@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and seven
+Checks for the code in this workspace that reads bytes an unknown sender chose, and eight
 for code a step further in: the reader of a recording of samples with the transform
 behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
 the whole path from spectra to events, the stage that forms hypotheses from times of
 several clocks, the arithmetic that says in what area an emitter lies, the rules for
-which image a sensor unit starts with the store their state is kept in, and the check on
-two position reports of one sender. Each check takes any byte string, runs the code on it, and panics when
+which image a sensor unit starts with the store their state is kept in, the check on
+two position reports of one sender, and the clock that evidence is timed by. Each check takes any byte string, runs the code on it, and panics when
 something that must hold for every input does not. See the workspace
 [README](../README.md).
 
@@ -39,6 +39,7 @@ same way. This crate and
 | `emitter_area` | `emitter-position`: up to eight stations, a searched area and up to eight bursts. The arrivals are worked out by the check from a place it knows, with whole numbers: the distance rounded down and up, the time light or the slowest signal allowed takes for it, and the receiver's clock bound either side (or, on a flag, times from no place at all) | Nothing stops it. `pair`: the books add up; a group has at least two arrivals, one a station, each in no other group, and every two of them can be one burst by the rule as stated; a burst whose centres are stated no further apart than allowed is never split, into groups or into single arrivals. `locate`: fewer than three receivers give no area and say so, and only they; an area given lies in the searched area and clear of its edge, is no wider than the limit, was cut at least twice and no deeper than allowed, and has no more cells than there was room for; "too wide" is wider than the limit; if the emitter is in the searched area and height range the answer is never "inconsistent" and an area given holds it; with room for 64 cells in place of 16 the area is inside the first, or no place fits. The stations in the other order, and everything moved to another origin and a later time, give the same groups and areas |
 | `update_store` | `sensor-update`: the life of one sensor unit. Images are offered, written, staged, kept, given up and damaged; the unit starts again and again; writes to its store of two copies are cut short at any byte; or the store is taken as the 48 bytes found | Nothing stops it. Nothing starts that the verifier refused, nothing below the floor, nothing older than an image that was kept; the floor the store shows never falls. An image on trial starts no more often than it was given starts; it is kept only after its handshake and its self-test, and the floor then rises to its counter; an offer is never taken into the kept slot, during a trial or below the floor; a trial that ends without a start says why. An image is started off trial only if it left the factory in its slot or was kept. The recovery image starts only when the kept image cannot run and the other cannot or was offered and never kept; what the store says of the other slot is what the unit knows of it. The store: a copy is whole only as the one form of its state; a whole write is what the store then holds, in the copy that did not hold the newest state, under the next number; after a write cut at any byte it holds the state before the write or the state being written; it takes no state it could not read back and none with a lower floor; this code's own writes never leave a contradiction or nothing to read. The same steps give the same life twice |
 | `track_pair` | `track-check`: two position reports of one sender, some off the globe, the longest time between them and the caller's limits, in both units a place is carried in | Nothing stops it. There is a distance for two places on the globe and for no others, the same either way round and in either unit; a place is no distance from itself. The distance is never above a way between the two on the low sphere (along a meridian and then the parallel nearer a pole, or over either pole) and never above half the way round. On one meridian and on the equator it is the chord of the angle between them, within rounding of a lower bound of it and not above an upper one; on one meridian a place a step further away is no nearer. The verdict: none without two places on the globe and a time that can have passed; the speed is the distance less both errors over the time, rounded down; an implausible track when that is over the limit and only then; more time or more room for error never makes it faster |
+| `clock_life` | `evidence-time`: one life of a sensor's clock in a world the check keeps and the clock is never told. Time passes on an oscillator that runs true, or as slow or as fast as the stated drift allows; readings come that are true to within what they state, that are not, that are not authenticated, that state no bound or name no source | Nothing stops it. While the drift is within what was stated and the last reading taken with a bound was true, the common time of every moment is inside its stamp's interval, timed exactly or early or late by what the caller says it may be, before the clock was set or after. A true reading and a clock whose bound holds are never found apart; a reading found apart is taken with a bound that holds what the clock said too. The bound only widens away from where the clock was set; nothing without a bound moves a clock that has one; a refused reading changes nothing. Order between two moments is said only where the bounds say it and is then the true order; two things that lasted overlapped for no less than is called certain and no more than is called possible. The time between two counts of one oscillator is their difference to within the drift over it. OP-04 is reported exactly when the clock is not synchronised or its bound is over the limit. The same steps give the same life twice |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -53,8 +54,9 @@ free of personal data after `minimised()`.
   than a parser's check and gets a fiftieth of those numbers; `spectra`, which runs some
   thousand frames four times over, a two-hundredth; `correlate` a twentieth; `iq_samples`,
   which replays a recording six times, a fiftieth, and so does `emitter_area`, which
-  locates every burst and every group twice, three times over; `update_store`, which
-  reads its store several times a step, a twentieth.
+  locates every burst and every group twice, three times over, and `clock_life`, which
+  stamps every kept moment twelve ways and compares every pair at each step;
+  `update_store`, which reads its store several times a step, a twentieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -65,7 +67,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-321 inputs, written by `examples/seeds.rs` and never stored in the repository:
+343 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -146,7 +148,16 @@ as found: zeros, erased, one whole copy, a trial, numbers that are not neighbour
 newer copy with the lower floor, a floor above every image, a bit changed, eight copies
 with a right checksum that are not the one form of any state, three copies written out
 byte by byte from the layout and not by the crate, a second copy of the factory's image
-with the first damaged, and a store written for the first time). A test pins each life's starts, images, writes and floor. And twenty-four pairs
+with the first damaged, and a store written for the first time). A test pins each life's starts, images, writes and floor. Twenty-two lives of a
+clock for `clock_life` (never set; set once and left for a year; a reading early and one
+late by all it states; events dated back from when the clock was set; set again and
+narrower; a reading no better, refused; an estimate with no bound and then one with; a
+true clock and an untrue reading found apart, and the other way round; an untrue reading
+taken unnoticed, and found by the next true one; too large a step, and no step allowed;
+the most and the least drift a configuration may state; five microseconds after the
+epoch and up to the last time there is; a reading that states almost no bound and one
+that states none; the limit passed, and a bound of exactly the limit). A test pins what became of each life's readings and
+the clock's state and bound at its end. And twenty-four pairs
 of position reports for the track check (the same place; six degrees along the equator
 and three along a meridian; pole to pole, half way round the equator and the other side
 of the earth; across the date line, on the equator and off it, and across the prime
@@ -511,6 +522,50 @@ are what notices. The one fault nothing stops changes nothing: it lets the write
 number wrap where it cannot reach the end, since a copy with the last number is never
 whole.
 
+`clock_life` came last on 2026-12-28, with twenty-two seeds, and found a defect in
+`evidence-time` on its seeds, before any mutation: the stamp of an event that the sensor
+timed early, by an amount the caller stated, could have an interval that ended before the
+event. The drift was taken up to the count the event was timed at and not over the timing
+error as well. In the seed with the most drift a configuration may state, an event timed
+10 ms early lay 1,111 µs outside its interval; at 100 parts in a million it is 1 µs. The
+crate's own simulations always timed events exactly. It is fixed there, with a test of
+the worked figures. Run by hand afterwards, 300 s, without the sanitizer, under a memory
+limit of 2048 MB:
+
+```
+clock_life:  Done 1647898 runs in 301 second(s)   cov 139 -> 142   0 crashes
+```
+
+It has not run in CI.
+
+### What the `clock_life` check stops
+
+43 faults were put into `evidence-time`, one at a time: the drift taken over less, rounded
+down or without the slow oscillator's share; the timing error left out of a bound; a time
+that wraps where it should stop; an interval for a stamp with no bound; an order said at
+a touching edge; the shared stretch or an overlap made wider or narrower; an estimate
+with no bound given one; a reading with no bound or no authentication moving a clock
+that has one; the test for two readings being apart loosened or tightened; the bound
+after a disagreement holding only one side; a reading no better taken; a step at the
+limit refused; a count left out; the first of the faults being the defect above, put
+back.
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 43 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 42 |
+| of those, only the test that pins the twenty-two seeds | 1 |
+| Nothing here failed | 0 |
+
+The first run stopped 39, 38 of them by a property. For three of the four it missed a
+property was added (the stretch two moments may share is all their intervals share and
+no more; two things were not both there for longer than either can have lasted, and a
+thing is there with itself for as long as it lasted), and for the fourth a seed whose
+bound is exactly the limit. The four were then put in again one at a time, and each is
+stopped by a property. The one that only the pinned seeds stop rounds the drift down
+where the crate rounds it up: in this check's world every time is a whole number of
+microseconds, and there rounding down is still enough.
+
 ### What the `track_pair` check stops
 
 32 faults were put into `track-check`: a place off the globe let through, an angle or
@@ -574,6 +629,13 @@ Limits:
   never goes above that, and on a meridian or the equator that it is the chord. It does
   not say the sphere is the earth, and it says nothing of which reports are paired or of
   what a limit should be.
+- `clock_life` keeps one clock in one made-up world: an oscillator whose rate changes
+  only between the steps of a life and never by more than was stated, readings from a
+  table of eight bounds, moments from a table of eight advances. It holds the crate to
+  what it says the bound rests on and says nothing of whether a real oscillator, source
+  or timing meets that; two clocks are never compared with each other here (the crate's
+  own tests do that); and after an untrue reading is taken unnoticed it asks nothing of
+  the bounds until a true one is taken, as the crate promises nothing there.
 - `update_store` follows one careful unit: it reads back what it wrote, erases a copy
   that is neither whole nor erased before writing there, and loses power only during a
   write. It says nothing of a store that loses a copy, decays, is written by something
