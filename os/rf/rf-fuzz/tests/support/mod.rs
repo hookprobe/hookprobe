@@ -164,6 +164,7 @@ pub fn seeds() -> Vec<Seed> {
     list_seeds(&mut out);
     spectra_seeds(&mut out);
     correlate_seeds(&mut out);
+    iq_seeds(&mut out);
 
     // ---- the ingest path: the replay, whole and in parts, and clocks that misbehave ----
     add(&mut out, "rid_ingest", "replay".into(), &replay_events(&STEPS, 0));
@@ -1218,4 +1219,69 @@ fn correlate_seeds(out: &mut Vec<Seed>) {
     // into it, with bounds of half the counter and all of it
     let end: Vec<Vec<u8>> = (0..24).map(|n| told([ELRS, FRAME, STEADY, PERIODIC, TICK, HOPPER][n % 6], (n % 4) as u8, 6 + (n % 2) as u8, (n * 37) as u8, 250)).collect();
     correlate("at-the-end-of-the-counter", LATE, [times(12, &two(ELRS, MS2)), end].concat());
+}
+
+/// A recording's bytes in one of the four formats (0 unsigned bytes, 1 signed bytes,
+/// 2 16-bit integers, 3 32-bit floating point), from samples given at the scale of a
+/// signed byte.
+fn recording(format: u8, samples: &[[i8; 2]]) -> Vec<u8> {
+    let one = |v: i8| match format {
+        0 => vec![(v as i16 + 128) as u8],
+        1 => vec![v as u8],
+        2 => (v as i16 * 256).to_le_bytes().to_vec(),
+        _ => (v as f32 / 128.0).to_le_bytes().to_vec(),
+    };
+    samples.iter().flat_map(|s| [one(s[0]), one(s[1])].concat()).collect()
+}
+
+/// `n` samples of noise of a few counts, with a tone a quarter of the sample rate above
+/// the tuned frequency wherever `on` says so.
+fn tone_in_noise(n: usize, on: impl Fn(usize) -> bool) -> Vec<[i8; 2]> {
+    let mut x = 0x1234_5678_9ABC_DEF1u64;
+    (0..n)
+        .map(|k| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let noise = [((x >> 33) % 7) as i8 - 3, ((x >> 43) % 7) as i8 - 3];
+            let tone = if on(k) { [[60, 0], [0, 60], [-60, 0], [0, -60]][k % 4] } else { [0, 0] };
+            [noise[0] + tone[0], noise[1] + tone[1]]
+        })
+        .collect()
+}
+
+fn iq_seeds(out: &mut Vec<Seed>) {
+    let (u8s, i8s, i16s, f32s) = (0u8, 1u8, 2u8, 3u8);
+    let (half_hop, no_window, late, slow) = (0x04u8, 0x08u8, 0x10u8, 0x60u8);
+    let mut iq = |name: &str, setup: u8, bytes: Vec<u8>| add(out, "iq_samples", name.into(), &[vec![setup], bytes].concat());
+    let (always, never) = (|_: usize| true, |_: usize| false);
+    let bursts = |k: usize| k % 400 < 200;
+
+    iq("no-recording", i8s, vec![]);
+    iq("less-than-a-frame", i8s, recording(i8s, &tone_in_noise(10, always)));
+    iq("noise", i8s, recording(i8s, &tone_in_noise(1_024, never)));
+    // one tone throughout, in each format
+    iq("tone-in-unsigned-bytes", u8s, recording(u8s, &tone_in_noise(1_024, always)));
+    iq("tone-in-signed-bytes", i8s, recording(i8s, &tone_in_noise(1_024, always)));
+    // (500 samples: a seed is at most 4096 bytes, and a floating-point sample is eight)
+    iq("tone-in-16-bit", i16s, recording(i16s, &tone_in_noise(500, always)));
+    iq("tone-in-floating-point", f32s, recording(f32s, &tone_in_noise(500, always)));
+    // the tone on for 200 samples of every 400
+    iq("tone-in-bursts", i8s, recording(i8s, &tone_in_noise(2_000, bursts)));
+    iq("frames-overlap-by-half", i8s | half_hop, recording(i8s, &tone_in_noise(2_000, bursts)));
+    iq("no-window", i8s | no_window, recording(i8s, &tone_in_noise(2_000, bursts)));
+    iq("slowest-rate", i8s | slow, recording(i8s, &tone_in_noise(2_000, bursts)));
+    // (at the slowest rate, so that its 8 ms pass the end, 300 µs after its start)
+    iq("begins-at-the-end-of-the-counter", i8s | late | slow, recording(i8s, &tone_in_noise(2_000, bursts)));
+    // nothing at all, and both branches at the end of their range in every sample
+    iq("nothing-but-zeros", i16s, vec![0; 4 * 512]);
+    iq("lowest-value-throughout", i16s, [0x00u8, 0x80].repeat(2 * 512));
+    iq("end-to-end-of-the-range", i8s, [0x7Fu8, 0x80, 0x80, 0x7F].repeat(512));
+    // floating point that is no number, infinite, far out of range and too small to count
+    let odd: Vec<u8> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30, 1e-40, -0.0, 0.999_999, -1.0, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    iq("floating-point-that-is-no-number", f32s, [recording(f32s, &tone_in_noise(64, always)), odd.repeat(8), recording(f32s, &tone_in_noise(64, always))].concat());
+    // a file that ends inside a sample
+    iq("ends-inside-a-16-bit-sample", i16s, [recording(i16s, &tone_in_noise(100, always)), vec![1, 2, 3]].concat());
+    iq("ends-inside-a-floating-point-sample", f32s, [recording(f32s, &tone_in_noise(100, always)), vec![1, 2, 3, 4, 5, 6, 7]].concat());
+    // a receiver whose Q branch has half the gain of its I branch, and an offset in I
+    let unequal: Vec<[i8; 2]> = tone_in_noise(1_024, always).iter().map(|s| [s[0] + 9, s[1] / 2]).collect();
+    iq("one-branch-weaker", i8s, recording(i8s, &unequal));
 }

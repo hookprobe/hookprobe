@@ -14,7 +14,9 @@
 //! detectors of hoppers behind it, on whatever times and frequencies a band holds; and
 //! the whole path from spectra to events, on whatever levels a band holds at whatever
 //! times a front end states. A third is for the stage that forms hypotheses, which takes
-//! times from several clocks, each with a bound its caller states.
+//! times from several clocks, each with a bound its caller states. And one is for the
+//! step before all of them, which reads the samples of a recording in whatever format
+//! and length its file has.
 //!
 //! Each check takes any byte string, runs that code on it, and panics when something
 //! that must hold for every input does not. "It did not crash" is the least of them;
@@ -53,7 +55,7 @@ use rid_ingest::{escan, hci, nan, ExtStats, Ingest, Track};
 pub type Check = fn(&[u8]);
 
 /// Every check with the name of its fuzz target.
-pub const TARGETS: [(&str, Check); 13] = [
+pub const TARGETS: [(&str, Check); 14] = [
     ("rid_message", rid_message),
     ("rid_framing", rid_framing),
     ("rid_ingest", rid_ingest),
@@ -67,6 +69,7 @@ pub const TARGETS: [(&str, Check); 13] = [
     ("burst_list", burst_list),
     ("spectra", spectra),
     ("correlate", correlate),
+    ("iq_samples", iq_samples),
 ];
 
 const SENSOR: u32 = 7;
@@ -2538,5 +2541,209 @@ pub fn correlate(data: &[u8]) {
     assert_eq!(run, correlate_under(data, 0, true), "two receivers renamed, other hypotheses");
     if data.first().is_some_and(|setup| setup & 2 == 0) {
         assert_eq!(run, correlate_under(data, 1_000_000_007, false), "a thousand seconds later, other hypotheses");
+    }
+}
+
+/// Samples in a frame of an [`iq_samples()`] run, and bursts its windows hold.
+pub const IQ_BINS: usize = 16;
+pub const IQ_WINDOW_BURSTS: usize = 64;
+/// Where a recording is stated to begin, unless its set-up puts it at the end of the
+/// time counter.
+pub const IQ_START_US: u64 = 10_000_000;
+/// The sample rates a set-up chooses from.
+pub const IQ_RATES_HZ: [u32; 4] = [8_000_000, 2_000_000, 1_000_000, 250_000];
+
+/// How the recording of an [`iq_samples()`] run is to be read, from its set-up byte:
+/// bits 0 and 1 are the format (unsigned bytes, signed bytes, 16-bit integers, 32-bit
+/// floating point); bit 2 overlaps frames by half; bit 3 leaves the window out; bit 4
+/// states that the recording began 300 µs before the end of the time counter; bits 5
+/// and 6 choose one of [`IQ_RATES_HZ`]. A window of the pipeline is 64 frames and one of
+/// its steady detector 16, and a span may be one bin wide: a recording of four
+/// thousand bytes is then long enough for a tone to be measured and ruled on.
+pub fn iq_settings(setup: u8) -> capture_replay::Settings {
+    use capture_replay::{Capture, Format, Settings, Window};
+    let format = [Format::U8, Format::I8, Format::I16Le, Format::F32Le][(setup & 3) as usize];
+    let start_us = if setup & 0x10 != 0 { u64::MAX - 300 } else { IQ_START_US };
+    let capture = Capture { format, centre_hz: 2_440_000_000, sample_rate_hz: IQ_RATES_HZ[((setup >> 5) & 3) as usize], start_us };
+    let (hop, window) = (if setup & 4 != 0 { IQ_BINS / 2 } else { IQ_BINS }, if setup & 8 != 0 { Window::Rectangular } else { Window::Hann });
+    let Ok(mut settings) = Settings::framed::<IQ_BINS>(capture, SENSOR, hop, window) else { unreachable!("a set-up of the check's own was refused") };
+    settings.pipeline.window_us = 64 * settings.pipeline.spectrum.frame_us;
+    if let Some(steady) = settings.pipeline.steady.as_mut() {
+        (steady.window_frames, steady.min_width_hz) = (16, settings.pipeline.spectrum.bin_hz);
+    }
+    settings
+}
+
+/// What one replay of a recording came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IqRun {
+    pub report: capture_replay::Report,
+    pub events: u32,
+    /// Every field of every event as it prints, folded together in order.
+    pub digest: u64,
+}
+
+struct Folded(u64);
+
+impl core::fmt::Write for Folded {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for b in s.bytes() {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        Ok(())
+    }
+}
+
+/// Replay `data[1..]` as the recording `data[0]` describes, handed over in pieces of
+/// `piece` bytes (all at once if 0, and never more than 64 pieces of a changing length
+/// if `piece` is 1: their lengths are then taken from the recording's own bytes).
+pub fn iq_replay(data: &[u8], piece: usize) -> IqRun {
+    use core::fmt::Write;
+    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let recording = data.get(1..).unwrap_or(&[]);
+    let Ok(mut replay) = capture_replay::Replay::<IQ_BINS, IQ_WINDOW_BURSTS>::new(settings) else { unreachable!("a set-up of the check's own was refused") };
+    let (mut events, mut digest) = (0u32, Folded(0xCBF2_9CE4_8422_2325));
+    let mut seen = |e: spectrum_ingest::Event| {
+        events += 1;
+        let _ = write!(digest, "{e:?};");
+    };
+    match piece {
+        0 => replay.push_bytes(recording, &mut seen),
+        1 => {
+            let mut rest = recording;
+            for n in 0..64 {
+                let cut = (rest.first().copied().unwrap_or(0) as usize % 23 + n % 3).min(rest.len());
+                replay.push_bytes(&rest[..cut], &mut seen);
+                rest = &rest[cut..];
+            }
+            replay.push_bytes(rest, &mut seen);
+        }
+        size => recording.chunks(size).for_each(|bytes| replay.push_bytes(bytes, &mut seen)),
+    }
+    let report = replay.finish(&mut seen);
+    assert_eq!(replay.duration_us(), (report.samples as u128 * 1_000_000 / settings.capture.sample_rate_hz as u128) as u64);
+    IqRun { report, events, digest: digest.0 }
+}
+
+/// Fuzz target `iq_samples`: the bytes of a recording of complex samples, in each of
+/// the four formats, through `capture-replay` and `iq-spectrum` into the pipeline.
+///
+/// What must hold, whatever the bytes:
+///
+/// - Nothing stops it: not a sample at either end of its range in every place, not a
+///   floating-point value that is no number or is infinite, not a recording stated to
+///   begin at the end of the time counter, not a file that ends inside a sample.
+/// - The report's books are right: whole samples read and bytes left over add up to the
+///   bytes given; frames are what that many samples make at the frame length and hop
+///   set, and none is refused; only a floating-point recording has values that are not
+///   numbers, at most two a sample; no more samples are at full scale than there are;
+///   the mean of each branch is inside the format's range, and the level is no higher
+///   than both branches at full scale give. Nothing but zeros has no level.
+/// - However the bytes are cut into pieces, the events and the report are the same.
+/// - With I and Q exchanged in every sample, the books are the same the other way
+///   round: as many samples, as many at full scale, each branch's sums under the other's
+///   name, the same level, and the power of one branch against the other with its sign
+///   turned.
+/// - Read as 16-bit samples by `iq-spectrum` alone: a frame's time is the stated start
+///   plus the time its first sample lies into the recording, and never before the frame
+///   before it; every level is between nothing and both branches at full scale in one
+///   bin; a frame with enough in it has its strongest bin no higher than all of the
+///   frame's energy in one bin and, with no window, no lower than that energy spread
+///   evenly; a frame of nothing but zeros is flat; and a tone on the tuned frequency, a
+///   quarter of the rate above it, a quarter below it and at half the rate is strongest
+///   in the bin of that frequency, at whatever level the data sets.
+pub fn iq_samples(data: &[u8]) {
+    let settings = iq_settings(data.first().copied().unwrap_or(0));
+    let recording = data.get(1..).unwrap_or(&[]);
+    let whole = iq_replay(data, 0);
+    assert_eq!(whole, iq_replay(data, 0), "the same recording, other events");
+    for piece in [1, 3, 64] {
+        assert_eq!(whole, iq_replay(data, piece), "cut another way (pieces of {piece}), other events or another report");
+    }
+
+    let (r, format, hop) = (whole.report, settings.capture.format, settings.hop as u64);
+    let size = format.sample_bytes();
+    assert_eq!((r.samples, r.trailing_bytes as usize), ((recording.len() / size) as u64, recording.len() % size), "{r:?}");
+    let frames = if r.samples >= IQ_BINS as u64 { (r.samples - IQ_BINS as u64) / hop + 1 } else { 0 };
+    assert_eq!((r.frames, r.frames_refused, r.full_scale), (frames, 0, format.full_scale()), "{r:?}");
+    assert!(r.not_numbers <= 2 * r.samples && (format == capture_replay::Format::F32Le || r.not_numbers == 0), "{r:?}");
+    assert!(r.at_full_scale <= r.samples && r.at_full_scale_ppm().is_none_or(|ppm| ppm <= 1_000_000), "{r:?}");
+    assert_eq!(r.at_full_scale_ppm().is_some(), r.samples > 0);
+    let most = (format.full_scale() as i64 + 1) * 1_000;
+    assert!(r.dc_milli().is_none_or(|(i, q)| i.abs() <= most && q.abs() <= most), "{r:?}");
+    // both branches at full scale are 3.0 dB over a tone at full scale; a signed byte's
+    // lowest value is a little more, and the figure is good to three tenths
+    assert!(r.level_dbfs10().is_none_or(|level| level <= 35), "{r:?}");
+    assert_eq!(r.level_dbfs10().is_some(), r.sum_i2 + r.sum_q2 > 0, "{r:?}");
+    assert_eq!(r.firings.iter().map(|n| *n as u64).sum::<u64>() + r.spans as u64 + r.windows as u64 + r.reception_degraded as u64 + r.reception_restored as u64, whole.events as u64, "{r:?}");
+
+    // the two branches the other way round
+    let Ok(mut other) = capture_replay::Replay::<IQ_BINS, IQ_WINDOW_BURSTS>::new(settings) else { unreachable!("a set-up of the check's own was refused") };
+    let (samples, rest) = recording.split_at(recording.len() - recording.len() % size);
+    for sample in samples.chunks_exact(size) {
+        other.push_bytes(&sample[size / 2..], |_| {});
+        other.push_bytes(&sample[..size / 2], |_| {});
+    }
+    other.push_bytes(rest, |_| {});
+    let o = other.finish(|_| {});
+    assert_eq!((o.samples, o.trailing_bytes, o.frames, o.not_numbers, o.at_full_scale), (r.samples, r.trailing_bytes, r.frames, r.not_numbers, r.at_full_scale), "{o:?}");
+    assert_eq!((o.sum_i, o.sum_q, o.sum_i2, o.sum_q2), (r.sum_q, r.sum_i, r.sum_q2, r.sum_i2), "{o:?}");
+    assert_eq!((o.level_dbfs10(), o.i_over_q_db10()), (r.level_dbfs10(), r.i_over_q_db10().map(|d| -d)), "{o:?}");
+
+    // iq-spectrum alone, on the same bytes as 16-bit samples
+    let cfg = iq_spectrum::Config { centre_hz: settings.capture.centre_hz, sample_rate_hz: settings.capture.sample_rate_hz, hop: settings.hop, window: settings.window, start_us: settings.capture.start_us };
+    let Ok(mut spectrum) = iq_spectrum::Spectrum::<IQ_BINS>::new(cfg) else { unreachable!("a set-up of the check's own was refused") };
+    // 100 log10 of 2 (16 x 32768)^2 is 1174.0; the conversion is good to a tenth or two
+    const MOST_DB10: i16 = 1_176;
+    let (mut count, mut last, mut held, mut filled) = (0u64, 0u64, [[0i16; 2]; 64], 0usize);
+    let (rate, start_us) = (cfg.sample_rate_hz as u128, cfg.start_us);
+    let (samples, _) = recording.as_chunks::<4>();
+    let read = |raw: &[u8; 4]| [i16::from_le_bytes([raw[0], raw[1]]), i16::from_le_bytes([raw[2], raw[3]])];
+    // 100 log10 of a number too large for the extractor's conversion
+    let db10_of = |x: u64| {
+        let extra = (64 - x.leading_zeros()).saturating_sub(32);
+        burst_extract::power_to_db10((x >> extra) as u32) as i32 + (extra as i32 * 30_103 + 500) / 1_000
+    };
+    let mut frame = |t_us: u64, levels: &[i16; IQ_BINS]| {
+        let into = (count as u128 * hop as u128 * 1_000_000 / rate) as u64;
+        assert_eq!(t_us, start_us.saturating_add(into), "frame {count}");
+        assert!(t_us >= last, "frame {count} before the one before it");
+        assert!(levels.iter().all(|l| (0..=MOST_DB10).contains(l)), "frame {count}: {levels:?}");
+        // The powers of all bins add up to the frame length times the energy of its
+        // samples, so the strongest holds at most all of that and at least its share.
+        // (Only for a frame with enough in it that rounding inside the transform is
+        // far below a tenth of a decibel; a window takes energy away.)
+        let first = (count * hop) as usize;
+        let energy: u64 = samples[first..first + IQ_BINS].iter().map(&read).map(|[i, q]| (i as i64 * i as i64 + q as i64 * q as i64) as u64).sum();
+        let strongest = levels.iter().copied().max().unwrap_or(0) as i32;
+        if energy >= 1 << 20 {
+            assert!(strongest <= db10_of(energy * IQ_BINS as u64) + 3, "frame {count}: {strongest} from an energy of {energy}");
+            assert!(cfg.window != iq_spectrum::Window::Rectangular || strongest >= db10_of(energy) - 3, "frame {count}: {strongest} from an energy of {energy}");
+        }
+        (count, last) = (count + 1, t_us);
+    };
+    for raw in samples {
+        held[filled] = read(raw);
+        filled += 1;
+        if filled == held.len() {
+            spectrum.push(&held, &mut frame);
+            filled = 0;
+        }
+    }
+    spectrum.push(&held[..filled], &mut frame);
+    let expected = if samples.len() >= IQ_BINS { (samples.len() - IQ_BINS) as u64 / hop + 1 } else { 0 };
+    assert_eq!((spectrum.frames(), count), (expected, expected));
+    let flat = *spectrum.transform(&[[0; 2]; IQ_BINS]);
+    assert!(flat.iter().all(|l| *l == flat[0]), "nothing but zeros: {flat:?}");
+    // a tone that turns by `quarters` quarter turns a sample: on the tuned frequency, a
+    // quarter of the rate above it, at half the rate, and a quarter below
+    let amplitude = 64 + data.get(1).copied().unwrap_or(0) as i16 * 100;
+    for (quarters, bin) in [(0, IQ_BINS / 2), (1, 3 * IQ_BINS / 4), (2, 0), (3, IQ_BINS / 4)] {
+        let mut tone = [[0i16; 2]; IQ_BINS];
+        for (n, sample) in tone.iter_mut().enumerate() {
+            *sample = [[amplitude, 0], [0, amplitude], [-amplitude, 0], [0, -amplitude]][quarters * n % 4];
+        }
+        let levels = *spectrum.transform(&tone);
+        assert!((0..IQ_BINS).all(|i| i == bin || levels[i] < levels[bin]), "{quarters} quarter turns a sample, amplitude {amplitude}: {levels:?}");
     }
 }

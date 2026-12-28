@@ -16,6 +16,10 @@ nothing and never looks at what a transmission carries.
 - `Spectrum<N>` takes samples in any chunk size and calls back once per frame of `N` bins
   (a power of two, 8 to 4096) with the frame's time and its levels, lowest frequency first.
 - Frames can overlap (`hop` below `N`); the window is Hann or none.
+- A frame's time is the stated start plus the time its first sample lies into the stream.
+  The start is the caller's statement and is taken as stated: a stream said to begin so
+  late that its samples pass the end of the 64-bit microsecond counter has those frames
+  at the end of the counter, and stops nothing.
 - The transform is a radix-2 FFT on 32-bit integers with 30-bit fixed-point sines, built
   with integer arithmetic at start-up. Nothing is scaled down between stages, so 16-bit
   input cannot overflow at any supported size.

@@ -29,6 +29,8 @@ burst-extract = { path = "../burst-extract" }
 steady-detector = { path = "../steady-detector" }
 spectrum-ingest = { path = "../spectrum-ingest" }
 rf-correlate = { path = "../rf-correlate" }
+iq-spectrum = { path = "../iq-spectrum" }
+capture-replay = { path = "../capture-replay" }
 
 [dev-dependencies]
 # the fixed replay sequence is where the seed corpus comes from

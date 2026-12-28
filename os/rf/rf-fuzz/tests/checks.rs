@@ -60,6 +60,7 @@ fn depth(target: &str, b: &[u8]) -> u32 {
             run.bursts as u32 + run.spans
         }
         "correlate" => rf_fuzz::correlate_under(b, 0, false).formed.iter().sum(),
+        "iq_samples" => rf_fuzz::iq_replay(b, 0).report.frames as u32,
         "adsb_frame" => b.chunks(14).filter(|frame| adsb_decoder::read(frame).is_ok()).count() as u32,
         "ais_line" => b.split_inclusive(|c| *c == b'\n').filter(|l| ais_decoder::parse(l).is_ok_and(|l| matches!(ais_decoder::decode(&l), Ok(ais_decoder::Report::ClassA(_) | ais_decoder::Report::ClassB(_))))).count() as u32,
         _ => dji_droneid_decoder::decode(b).is_ok_and(|d| rf_evidence::from_dji_droneid(&d, PROV).is_some()) as u32,
@@ -173,6 +174,8 @@ fn iters_for(target: &str) -> u64 {
         "spectra" => iters() / 200,
         // up to 300 steps, four times over
         "correlate" => iters() / 20,
+        // a recording through the pipeline five times
+        "iq_samples" => iters() / 50,
         _ => iters(),
     }
 }
@@ -1060,4 +1063,71 @@ fn the_seeds_for_the_correlator_hold_the_scenes_they_are_named_for() {
     assert!(rf_fuzz::CORRELATE_BOUNDS_US.iter().all(|b| *b <= rf_fuzz::CORRELATE_T0_US));
     let [usual, quick] = rf_fuzz::correlate_configs();
     assert!(quick.min_firings < usual.min_firings && quick.min_overlap_us < usual.min_overlap_us && quick.no_broadcast_after_us < usual.no_broadcast_after_us);
+}
+
+#[test]
+fn the_seeds_for_the_recordings_hold_what_they_are_named_for() {
+    // (name, (whole samples, bytes left over, frames), (values that are no number,
+    // samples at full scale), (windows, bursts, too short, carriers), (spans, firings),
+    // level against a tone at full scale in tenths of a decibel, mean of each branch
+    // in thousandths of a count, the power in I against the power in Q in tenths of a
+    // decibel, every event as it prints folded together)
+    type Recording = (&'static str, (u64, u8, u64), (u64, u64), (u32, u64, u64, u64), (u32, u32), Option<i32>, Option<(i64, i64)>, Option<i32>, u64);
+    let recordings: [Recording; 19] = [
+        ("no-recording", (0, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), None, None, None, 0xcbf29ce484222325),
+        ("less-than-a-frame", (10, 0, 0), (0, 0), (0, 0, 0, 0), (0, 0), Some(-65), Some((6400, 6100)), Some(1), 0xcbf29ce484222325),
+        ("noise", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (0, 0), Some(-330), Some((83, 38)), Some(-2), 0x0f60328ca8d7bedc),
+        ("tone-in-unsigned-bytes", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (4, 1), Some(-65), Some((83, 38)), Some(0), 0x2171582f5c024111),
+        ("tone-in-signed-bytes", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (4, 1), Some(-65), Some((83, 38)), Some(0), 0x2171582f5c024111),
+        ("tone-in-16-bit", (500, 0, 31), (0, 0), (1, 0, 0, 0), (1, 0), Some(-65), Some((-3072, 10752)), Some(0), 0x378047bbd89c078b),
+        ("tone-in-floating-point", (500, 0, 31), (0, 0), (1, 0, 0, 0), (1, 0), Some(-65), Some((-3072, 10752)), Some(0), 0x378047bbd89c078b),
+        ("tone-in-bursts", (2000, 0, 125), (0, 0), (2, 0, 7, 0), (7, 0), Some(-95), Some((47, -25)), Some(0), 0x381a44d5bbf2b7cf),
+        ("frames-overlap-by-half", (2000, 0, 249), (0, 0), (4, 0, 6, 0), (10, 0), Some(-95), Some((47, -25)), Some(0), 0x2f4656df7cd1edd7),
+        ("no-window", (2000, 0, 125), (0, 0), (2, 0, 29, 0), (8, 0), Some(-95), Some((47, -25)), Some(0), 0x1bacd6def60a4372),
+        ("slowest-rate", (2000, 0, 125), (0, 0), (2, 4, 0, 0), (7, 0), Some(-95), Some((47, -25)), Some(0), 0x5d6f07e4e6716051),
+        ("begins-at-the-end-of-the-counter", (2000, 0, 125), (0, 0), (1, 4, 0, 0), (7, 0), Some(-95), Some((47, -25)), Some(0), 0xd19768108d7792c1),
+        ("nothing-but-zeros", (512, 0, 32), (0, 0), (1, 0, 0, 0), (0, 0), None, Some((0, 0)), None, 0x428cc8f35524460f),
+        ("lowest-value-throughout", (512, 0, 32), (0, 512), (1, 0, 0, 0), (10, 0), Some(30), Some((-32768000, -32768000)), None, 0x9df59964ab074b3d),
+        ("end-to-end-of-the-range", (1024, 0, 64), (0, 1024), (1, 0, 0, 0), (28, 1), Some(30), Some((-500, -500)), Some(0), 0xc8184abfaf50a97e),
+        ("floating-point-that-is-no-number", (168, 0, 10), (8, 40), (1, 0, 0, 0), (0, 0), Some(-30), Some((-4775619, 6280952)), Some(-5), 0xe025822eb29dd5da),
+        ("ends-inside-a-16-bit-sample", (100, 3, 6), (0, 0), (1, 0, 0, 0), (0, 0), Some(-66), Some((-56320, 81920)), Some(1), 0x599095f8b49cde68),
+        ("ends-inside-a-floating-point-sample", (100, 7, 6), (0, 0), (1, 0, 0, 0), (0, 0), Some(-66), Some((-56320, 81920)), Some(1), 0x599095f8b49cde68),
+        // a tone of 60 counts in I and 30 in Q is 6.0 dB; I's offset of 9 counts is its mean
+        ("one-branch-weaker", (1024, 0, 64), (0, 0), (1, 0, 0, 0), (12, 3), Some(-84), Some((9083, 24)), Some(62), 0xb1be0a1dfbe17edc),
+    ];
+    let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "iq_samples").collect();
+    assert_eq!(seeds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), recordings.iter().map(|s| s.0).collect::<Vec<_>>());
+    for (seed, expected) in seeds.iter().zip(recordings) {
+        let run = rf_fuzz::iq_replay(&seed.bytes, 0);
+        let r = run.report;
+        let got: Recording = (
+            expected.0,
+            (r.samples, r.trailing_bytes, r.frames),
+            (r.not_numbers, r.at_full_scale),
+            (r.windows, r.bursts, r.too_short, r.carriers),
+            (r.spans, r.firings.iter().sum()),
+            r.level_dbfs10(),
+            r.dc_milli(),
+            r.i_over_q_db10(),
+            run.digest,
+        );
+        assert_eq!(got, expected, "{:#018x}", run.digest);
+    }
+    // the same samples give the same events whether a byte is signed or not, and
+    // whether a sample is a 16-bit integer or a floating-point number
+    let digest = |name: &str| recordings.iter().find(|s| s.0 == name).unwrap().8;
+    assert_eq!(digest("tone-in-unsigned-bytes"), digest("tone-in-signed-bytes"));
+    assert_eq!(digest("tone-in-16-bit"), digest("tone-in-floating-point"));
+    assert_ne!(digest("slowest-rate"), digest("begins-at-the-end-of-the-counter"));
+    // some seed gets bursts through to the pipeline behind
+    assert!(recordings.iter().any(|s| s.3 .1 > 0));
+
+    // The form the check reads: a set-up byte, then the recording; each bit of the
+    // set-up changes what it says it changes.
+    let (plain, by_half, late) = (rf_fuzz::iq_settings(1), rf_fuzz::iq_settings(1 | 4), rf_fuzz::iq_settings(1 | 0x10));
+    assert_eq!((plain.hop, by_half.hop, plain.capture.start_us, late.capture.start_us), (rf_fuzz::IQ_BINS, rf_fuzz::IQ_BINS / 2, rf_fuzz::IQ_START_US, u64::MAX - 300));
+    assert_eq!((0..4).map(|f| rf_fuzz::iq_settings(f).capture.format.sample_bytes()).collect::<Vec<_>>(), [2, 2, 4, 8]);
+    assert_eq!((0..4u8).map(|r| rf_fuzz::iq_settings(r << 5).pipeline.spectrum.frame_us).collect::<Vec<_>>(), [2, 8, 16, 64]);
+    assert!(rf_fuzz::iq_settings(8).window != plain.window && plain.pipeline.window_us == 64 * plain.pipeline.spectrum.frame_us);
+    assert_eq!(plain.pipeline.steady.map(|s| (s.window_frames, s.min_width_hz)), Some((16, 500_000)));
 }

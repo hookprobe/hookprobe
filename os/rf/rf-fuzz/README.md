@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # rf-fuzz
 
-Checks for the code in this workspace that reads bytes an unknown sender chose, and three
-for code a step further in: the sorter of a list of bursts with the two detectors of
-hoppers behind it, the whole path from spectra to events, and the stage that forms
-hypotheses from times of several clocks. Each check takes any byte string, runs the code on it, and panics when
+Checks for the code in this workspace that reads bytes an unknown sender chose, and four
+for code a step further in: the reader of a recording of samples with the transform
+behind it, the sorter of a list of bursts with the two detectors of hoppers behind it,
+the whole path from spectra to events, and the stage that forms hypotheses from times of
+several clocks. Each check takes any byte string, runs the code on it, and panics when
 something that must hold for every input does not. See the workspace
 [README](../README.md).
 
@@ -32,6 +33,7 @@ same way. This crate and
 | `burst_list` | `burst-sorter`, `hop-detector` and `elrs-detector`: a list of bursts, each a time and a frequency, as a band may hold them (a set-up byte says what a frequency byte means, where the times start and how coarse they are; at most 272 bursts, of which the sorter examines 256) | Under both of the sorter's set-ups (trains on one frequency first, and timing alone): at most eight groups; every burst examined is in one group or in none, and the counts add up; a group's band is its members' lowest and highest frequency, it has at least the fewest bursts a group may have, and its fill is a percentage; a group copied out is its members in time order, whole or cut to the room given; the same list sorts the same way twice, and the same way when every burst is half a second later and 3 MHz higher; a group no wider than the frequency tolerance is never called a hopper; a firing's counts stay inside its group, its frequencies inside the group's band and its confidence under the rule's most; the count of groups a rule fired on is the count of firings |
 | `spectra` | `spectrum-ingest` with `burst-extract`, `burst-sorter`, the two detectors of hoppers and `steady-detector` inside it: frames of 64 levels, as a band may hold them at whatever times a front end states (a set-up byte chooses the band, whether the floor has a calibrated range, the end of the time counter, and a floor that moves; steps then set one of four emitters or let frames go by; the next frame's time may be the same again, 300 ms on, or 2.5 ms back; at most 3 000 frames) | Every frame of the right length is taken whatever its time, and nothing stops; the reports' frames add up to the frames fed, windows are numbered from 0, and a report's counts are the events sent since the report before, all naming its window; a firing on a group of bursts is a Detection, never an identity and never an alert alone, under its rule's most, of a group inside the band; a span lies inside the band, and a rule for what stays on air fires only on the span reported just before it, inside its thresholds; mean level and floor lie between the lowest and highest level fed; reception events come only with a calibrated range, in turn, after the report of the window that establishes them, with a floor on the side of the range they say; the same frames give the same events twice, one second later the same events one second later, and 40 dB higher the same events with every absolute level 40 dB higher |
 | `correlate` | `rf-correlate`: firings of the two rules for hoppers, frames of location broadcasts and spans from four receivers, in any order, at any times, each with whatever bound its caller states (a set-up byte, then three bytes a step, at most 300 steps; a time may be the same again, go back, or stand at the end of the counter, and a bound may be as wide as the counter) | Nothing stops it; every hypothesis is `Inferred`, may open no alert, establishes no identity, stays under its kind's most and rests on exactly what its kind names, on firings in enough windows; only the ExpressLRS rule is a control link; what is paired was, by the times and bounds the hypothesis itself states, surely on air together for the time set; one emitter is said to have stayed on air once, and two receivers to have heard one transmitter once for the pair; what is followed is only added to; the same steps give the same hypotheses twice, with two receivers under each other's numbers, and a thousand seconds later |
+| `iq_samples` | `capture-replay` and `iq-spectrum`: the bytes of a recording of complex samples in each of four formats (a set-up byte chooses the format, the sample rate, whether frames overlap, whether there is a window, and a start at the end of the time counter), through the transform into the pipeline | Nothing stops it. The report's books are right: whole samples and bytes left over add up to the bytes given, frames are what that many samples make and none is refused, only floating point has values that are no number, no more samples are at full scale than there are, each branch's mean is inside the format's range and the level no higher than both branches at full scale give. Cut into pieces any way, the events and the report are the same. With I and Q exchanged, the books are the same the other way round. Through `iq-spectrum` alone as 16-bit samples: a frame's time is the stated start plus its first sample's time into the recording and never before the frame before it, every level is between nothing and both branches at full scale in one bin, and zeros are flat |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -44,7 +46,8 @@ free of personal data after `minimised()`.
   mutations that pile up on one another, and random bytes. The generator has a fixed seed,
   so a failure repeats. This is not coverage-guided. `burst_list` costs far more a run
   than a parser's check and gets a fiftieth of those numbers; `spectra`, which runs some
-  thousand frames four times over, a two-hundredth; `correlate` a twentieth.
+  thousand frames four times over, a two-hundredth; `correlate` a twentieth; `iq_samples`,
+  which replays a recording six times, a fiftieth.
 - **With libFuzzer** (`tools/fuzz/heqk-rf`, one target per check, run by
   `tools/fuzz/run.sh` beside the kernel's targets), which is coverage-guided.
 
@@ -55,7 +58,7 @@ cargo run -p rf-fuzz --example seeds -- <directory>    # write the seed corpus
 
 ## The seed corpus
 
-192 inputs, written by `examples/seeds.rs` and never stored in the repository:
+211 inputs, written by `examples/seeds.rs` and never stored in the repository:
 the fixed replay sequence of `rid-ingest`, whole and in parts, with clocks that jump and go
 back; every layer found inside it (events, advertisements, elements, payloads, single
 messages); a message pack with one message of every kind and a two-page authentication
@@ -103,7 +106,13 @@ link beside a steady and a periodic emitter, the node's own and another receiver
 to come on air and not; two links and one broadcast; a clock set back; a far-off time
 too uncertain to say that anything stopped; more settings than the table holds; and
 bounds as wide as the time counter at its end). A test pins what the correlator makes of
-each, to the last field of every hypothesis.
+each, to the last field of every hypothesis. And nineteen recordings of samples (none;
+less than a frame; noise; one tone in each of the four formats; the tone in bursts, with
+frames that overlap, with no window, at the slowest rate, and said to begin at the end of
+the time counter; nothing but zeros; both branches at the end of their range throughout;
+floating point that is no number, infinite, far out of range and too small to count; a
+file that ends inside a sample; and a receiver with one branch at half the gain of the
+other and an offset). A test pins each one's report and events.
 
 **Every seed is made up**, from the layouts the parsers read. None is a recording of a real
 controller, chip, aircraft, receiver or vessel.
@@ -316,6 +325,48 @@ stopped, one of two receivers stopping and returning), and a property the check 
 seeds stop change which hypothesis is formed or with what confidence, not whether it is
 well formed: as with `burst_list`, the properties do not say which answer is right.
 
+`iq_samples` was added after that, with nineteen seeds. Its fixed-seed run found a
+defect in `iq-spectrum` before any fuzzer ran: the time of a frame was the stated start
+plus the time into the stream, added without a bound, so a stream said to begin within
+its own length of the end of the 64-bit counter stopped a build with overflow checks and
+gave wrapped times, early in 1970, in one without. Nothing the workspace builds states
+such a start; `capture-replay` takes it from whoever describes a recording. The time is
+now held at the end of the counter, and `iq-spectrum` has a test for it. Run by hand,
+300 s, without the sanitizer, under a memory limit of 2048 MB:
+
+```
+iq_samples:  Done 571785 runs in 301 second(s)   cov 571 -> 656   0 crashes
+```
+
+It has not run in CI.
+
+### What the `iq_samples` check stops
+
+36 faults were put into `iq-spectrum` and `capture-replay`, one at a time: a sample
+read with the wrong sign, byte order or scale; a value that is no number taken as one;
+a sample split between two pieces lost; a frame cut or timed wrongly; the spectrum
+turned round or its halves not exchanged; a sum, a count or a figure of the report
+changed. (A 37th changed nothing that can be observed and was left out.) This crate's
+tests were run on each, after they were seen to pass with no fault put in:
+
+| | Faults |
+|---|---|
+| A test of this crate failed | 35 |
+| of those, a stated property failed (on seeds, on mutations or on random bytes) | 22 |
+| of those, only the test that pins the nineteen seeds | 13 |
+| Nothing here failed | 1 |
+
+The first run stopped 33 of 37. Two of those it missed turned the spectrum round: no
+seed led to an event that carries a frequency, because a recording of four thousand
+bytes was shorter than one window of the steady detector. The check now runs that
+detector on windows of 16 frames, and states that a tone lands in the bin of its
+frequency and that a frame's strongest bin is tied to the energy of its samples. The
+fault still not stopped changes a level by under a tenth of a decibel at this frame
+length; `iq-spectrum`'s own tests, at 4096 points, stop it. The thirteen that only the
+pinned seeds stop change a level, a figure of the report or which samples a frame
+holds: the properties say the books add up and the levels are in range, not that a
+level is right.
+
 ### What the `burst_list` check stops, and what it does not
 
 57 faults were put into `burst-sorter`, one at a time (a threshold moved, a condition
@@ -348,8 +399,14 @@ Limits:
   Layer-3 crates, which take numbers a local front end measured and not bytes a sender
   chose, the sorter and the two detectors of hoppers have a check on a list of bursts,
   the path from spectra to events one on frames of levels, and the correlator one on
-  steps told to it. The step from samples to spectra (`iq-spectrum`), the position and
-  track crates and the store of updates have none.
+  steps told to it, and the reader of a recording with the step from samples to spectra
+  one on a recording's bytes. The position and track crates and the store of updates
+  have none.
+- `iq_samples` checks the books a recording's report keeps and that the transform's
+  levels stay in range. It does not say a level is right: that a tone lands in its bin
+  at its level is `iq-spectrum`'s own tests, against a transform computed in floating
+  point. Its frames are 16 samples long, where a receiver's would be hundreds or
+  thousands.
 - `correlate` tells the correlator made-up firings: four packet intervals, two bands,
   four receivers, eight bounds. It says every hypothesis is well formed, rests on what
   it names and does not depend on the clock's origin or a receiver's number; it does not

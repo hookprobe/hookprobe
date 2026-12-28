@@ -105,3 +105,10 @@ path = "fuzz_targets/correlate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "iq_samples"
+path = "fuzz_targets/iq_samples.rs"
+test = false
+doc = false
+bench = false

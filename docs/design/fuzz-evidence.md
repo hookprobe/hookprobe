@@ -50,7 +50,7 @@ Replaces the in-kernel fixed-seed `[P-fuzz]` as the coverage-guided check for th
 
 ## os/rf — Remote ID and DJI DroneID parsers (2026-12-25)
 
-`tools/fuzz/heqk-rf`, five targets (a sixth to a thirteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
+`tools/fuzz/heqk-rf`, five targets (a sixth to a fourteenth are below) over the receive-only RF crates in `os/rf` (backlog R0-2, R0-4 and "malformed event
 inputs" of `docs/roadmap/SPECTRUM_AWARE_BACKLOG.md`): `rid_message`, `rid_framing`, `rid_ingest`, `dji_droneid`, and
 `radio_environment` (the count of what the Bluetooth and Wi-Fi scans see, added later the same day). Each
 target is one call into `os/rf/rf-fuzz`, which states the properties and whose README holds the detail, the two
@@ -230,6 +230,27 @@ sanitizer**:
 
 ```
 correlate:  Done 2547393 runs in 301 second(s)   0 crashes
+```
+
+It has not run in CI.
+
+A fourteenth target, `iq_samples`, followed: the bytes of a recording of complex samples, in each of four formats,
+through the reader (`os/rf/capture-replay`) and the transform (`os/rf/iq-spectrum`) into the pipeline. It holds
+the report to its own books (samples and bytes left over add up to the bytes given, frames are what that many
+samples make, the level is no higher than both branches at full scale give), to the same events however the bytes
+are cut into pieces, to the same books the other way round when I and Q are exchanged, and the transform to frame
+times that follow from the stated start, to levels in range and tied to the energy of the frame's samples, and to
+a tone landing in the bin of its frequency. Its fixed-seed run in `cargo test` found one defect before any fuzzer
+ran: `iq-spectrum` added a stream's stated start and the time into the stream without a bound, so a stream said to
+begin within its own length of the end of the 64-bit counter stopped a build with overflow checks and gave wrapped
+times without. Fixed, with a test in that crate. Of 36 faults put into the two crates one at a time, the tests of
+`os/rf/rf-fuzz` stop 35, 22 by a stated property and 13 only by the test that pins the seeds; the one left changes
+a level by under a tenth of a decibel at the check's frame length and is stopped by `iq-spectrum`'s own tests
+(`os/rf/rf-fuzz/README.md`). Run by hand on the same development machine, 300 s from its nineteen seeds (samples
+computed here, no recording), under a memory limit of 2048 MB, **without the address sanitizer**:
+
+```
+iq_samples:  Done 571785 runs in 301 second(s)   0 crashes
 ```
 
 It has not run in CI.
