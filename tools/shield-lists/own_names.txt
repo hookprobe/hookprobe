@@ -21,3 +21,25 @@ vtrk.dv.tech
 tracker.adh.reperio.news
 # Wirtualna Polska advertising auction
 ssp.wp.pl
+# Added 2026-12-28 from both halves of doc 134 (section 11), by the operator's decision.
+# Microsoft Advertising's conversion beacon
+bat.bing.net
+# Microsoft Clarity, the collector of its session recorder; the script comes from another name
+s.clarity.ms
+# Mediavine advertising exchange
+exchange.mediavine.com
+keywords.mediavine.com
+# Assertive Yield advertising statistics
+event.ay.delivery
+# FreeWheel tracking pixel
+p2.fwpixel.com
+# GfK audience measurement
+es1-s2s.sensic.net
+# Schibsted's data collector
+dc.schibsted.io
+# DPG Media's collector
+c.dpgmedia.net
+# Viafoura activity beacon; the comments come from other names
+beacon.viafoura.io
+# Usercentrics counting pixel, 35 bytes; the cookie question and its stored answer come from other names
+uct.service.usercentrics.eu
