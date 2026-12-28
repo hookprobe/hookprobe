@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# 127: One device tries many ports of a device that never answers (plan, 2026-12-27)
+# 127: One device tries many ports of a device that never answers (2026-12-28)
 
-- **Status:** plan. Nothing has been counted. No rule exists, and none is asked for here.
+- **Status:** counted (§7). **On smart-home devices and office computers such a report would have been silent: no alert in 1,517 device-days, and no device came
+  above 2 of the 40 ports.** Both gates pass, but on thin evidence: only 4 of the 27 smart-home devices ever met silence, and the office passes only together with the phones. **So no
+  rule is proposed now**; §8 says what is missing. §1 to §6 were written before the count.
 - **Why:** the lab replay of doc 119 §4.1 showed that a scan of 200 ports stays unseen, fast or slow, when the target answers none of them. Rule 113
   counts only ports that answered. A computer with a firewall that drops silently is such a target.
 - **Question:** if a report-only rule counted the ports **without** an answer, how often would it alert on normal networks?
@@ -91,3 +93,54 @@ try, so "not tested" or "hardly tested", and the second group most likely **not 
 - **intel-data's review of the first version** (552f850e1) found two errors before any data was read: the counter kept a port whose second try was answered, and
   untested phone days could have turned "not settled" into a pass. Both are corrected here, each with a test. For the recount intel-data writes its own
   counter from this text, finished before the score.
+
+## 7. Result (2026-12-28)
+
+The operator's go: "Yes, run it". One run, 06:18:01 to 06:49:02 UTC, no restart. All 46 hashes and packet counts equal. The hash of the outputs
+(f49cfbb1…) went to intel-data before the score, which was made once.
+
+| | Homes, 27 devices | Office, 13 machines | Phones, 2 |
+|---|---|---|---|
+| Device-days | 1,497.03 | 19.94 | 9.01 |
+| Inside tries | 133,171 | 13,113 | 1,285 |
+| of them without an answer | 1,096 (0.8%) | 27 (0.2%) | 225 (17.5%) |
+| on how many device-days | 63 | 11 | 4 |
+| **Highest number of silent ports in 30 minutes, alert at 40** | **1** | **2** | **1** |
+| Alerts | 0 | 0 | 0 |
+
+- **Homes: PASS**, 0 alerts, upper 95% end 0.0020 a device and day, bar 0.01. **The evidence is narrower than the days suggest:** 4 of 27 devices ever had a try without an answer, and one motion
+  sensor made 50 of the 63 device-days. For the other 23 the 0 only says that they never meet silence in that home.
+- **Office and phones: PASS, but the phones are hardly tested**: 0 alerts in 28.94 device-days, upper end 0.1035, bar 0.14. The phones had tries without an answer on 4 device-days, fewer than 10. By
+  §3 no rule is proposed on phones. All counted tries of that kind came from the iPhone. The office alone has 19.94 device-days, which is too few to settle the bar by itself.
+- **No day left out:** the phones have 0 alerts in 14.01 device-days too.
+- **Why so quiet:** a device that meets silence asks the same port again and again, up to 443 waits a day for one smart-home device. It does not look for other ports. Only 0 to 2
+  different ports came together.
+- **The prediction** expected the phones untested and the second group most likely not settled. The phones had a few such tries, so the group was settled, just.
+
+**Alerts on senders that do not count**, 13 in all, on the Thursday of the office set:
+
+- 12 by the machine that the attacker had taken over and that the publisher says then scanned the others. It reached 1,007 silent ports of one target within 30 minutes.
+- 1 by 172.16.0.1, the address from which the attacks come in that set.
+
+These show that the count can see a real scan. **They are no detection rate**: it is one incident, and the published schedule was known beforehand.
+
+**Looks after the score**, for this text only: time and sender of the 13 alerts, and the largest number of waits a day. No limit was changed. That normal devices stayed at 2 invites a lower limit
+than 40. **These sets cannot test one any more**; it would need other data.
+
+**Recount:** intel-data counted the 14 phone files with its own counter before our score. It had read our program first, so the two are separate but not blind to each other. Homes and office were
+read once, by Neuro; for them the recount covers the score, not the reading. The recount agrees in every
+figure: the 14 phone files and the score of all three sets. The 14 phone copies were deleted afterwards.
+
+## 8. What a rule would need
+
+**Not proposed now.** intel-data advised against it after its recount, and we agree: the passes rest on few devices that ever met silence. What is missing is a network in which many
+devices do meet it: computers from after 2017, games consoles, and devices that are switched off while others look for them. The planned test with our own boards (doc 118) could count this silently.
+If that count stays as low, a rule would need:
+
+1. **The operator's decision on ADR 0049 D3, by name.** Proposed wording: "D3 stays as it is for everything that limits or blocks. One exception, report only: 40 different ports of one inside device tried
+   without an answer by one inside sender within 30 minutes may be reported as a low event. It never limits, never blocks, and never adds to another rule's score."
+2. **The operator's yes in the kernel session**, since HomePods would build it.
+3. **Scope:** smart-home devices and computers. Phones only as a silent count until there is more data.
+4. **Memory:** `quietports/meter.rs` keeps the count in 14 KB (64 pairs of devices). In made-up traffic it never alerted without 40 ports in the exact count, and it saw all of 400 scans of 50 or more ports next to
+   20 other busy pairs. It is a little less sharp: two ports can share a bit, so 40 ports often are not enough and about 44 are needed.
+5. **Not only inside:** the count here covers inside targets. For public targets nothing was measured.

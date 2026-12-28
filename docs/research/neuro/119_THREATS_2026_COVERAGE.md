@@ -123,6 +123,8 @@ Made-up scans replayed through the kernel (`tools/neuro-research/lab/slow_ports.
 The last two are the real gap. Rule 113 counts only ports that were answered (ADR 0049 D3), so that forged or stray packets cannot make someone look like a scanner. A computer whose firewall drops packets
 silently hides the scan of itself. Rules 133 and 150 do not help: they count addresses, not ports.
 
+Doc 127 counted (2026-12-28) how often a report on 40 unanswered ports would be a false alarm: never in 1,526 device-days, but few of those devices ever met silence. No rule is proposed yet.
+
 ## 5. How to close the gaps
 
 Order by use for the owner and by effort. All are "see and tell", none blocks unless stated.
