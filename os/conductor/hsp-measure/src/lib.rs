@@ -319,6 +319,15 @@ impl<'d, 'k> Shell<'d, 'k> {
     /// took. A command that times out is sent again, the same bytes: the node answers a request it has seen,
     /// it does not run it twice.
     pub fn command(&mut self, msg: &[u8], bulk: &[u8]) -> Result<(usize, usize, i64), String> {
+        let r = self.command_once(msg, bulk);
+        if r.is_err() {
+            // Given up: the next command must not find this one still under way.
+            self.device.abandon();
+        }
+        r
+    }
+
+    fn command_once(&mut self, msg: &[u8], bulk: &[u8]) -> Result<(usize, usize, i64), String> {
         let request = [msg, bulk].concat();
         let began = self.link.now();
         loop {

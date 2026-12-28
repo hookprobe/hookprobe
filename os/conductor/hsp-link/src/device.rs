@@ -35,6 +35,11 @@
 //! your HookProbe" and tries a small command every few seconds: the first answer ends the waiting. If the
 //! owner declines, the node's `CLOSE` says revoked.
 //!
+//! **A node that restarted without a word** (it lost power) has none of its sessions and answers nothing sent in
+//! one. A command that ends with a timeout is the sign: nothing was heard in the session for the whole wait. The
+//! device then opens the next session beside this one, at once, and the next command runs on whichever answers:
+//! the old session stays in use until the new one is open, so a link that was only down costs one handshake.
+//!
 //! **What follows a `CLOSE` from the node depends on its reason** (HomePods, #1815, 2026-12-20):
 //! - *revoked* (1): the device stops for good. Every session is dropped, no handshake is sent, and
 //!   [`Device::begin`] answers [`Error::Revoked`]. The node never accepts the key again, so a handshake could
@@ -106,6 +111,8 @@ pub struct Device<'k> {
     heard: bool,
     /// The node said `WAIT` in the session in use and has answered no command since.
     pending: bool,
+    /// A command timed out in the session in use and nothing was heard in it since: the node may have lost it.
+    lost: bool,
     opening: Option<Opening>,
     /// No new handshake before this.
     quiet_until: i64,
@@ -118,7 +125,7 @@ impl<'k> Device<'k> {
     /// `identity`: the device's enrolled key, `&KeyPair` or [`Identity::P256`] with the hardware key (asked
     /// for one signature each time a session is opened). `node`: the node's static keys, from pairing.
     pub fn new(identity: impl Into<Identity<'k>>, node: &'k ResponderPub) -> Device<'k> {
-        Device { identity: identity.into(), node, current: None, ready: None, old: None, proven: false, pending: false, heard: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
+        Device { identity: identity.into(), node, current: None, ready: None, old: None, proven: false, pending: false, heard: false, lost: false, opening: None, quiet_until: i64::MIN, sessions: 0, revoked: false }
     }
 
     /// Whether a session is open that still seals: a command can begin.
@@ -189,13 +196,13 @@ impl<'k> Device<'k> {
             // The old session is kept until the new one has answered a command; then the node is told
             // ([`Device::send`]). One that was itself still waiting to be closed is dropped here, keys wiped.
             self.old = self.current.take();
-            (self.current, self.proven, self.pending) = (self.ready.take(), false, false);
+            (self.current, self.proven, self.pending, self.lost) = (self.ready.take(), false, false, false);
         }
     }
 
     /// Whether a handshake should begin now: there is no session that will go on, and none is being opened.
     fn wants_session(&self, now: i64) -> bool {
-        !self.revoked && self.opening.is_none() && self.ready.is_none() && now >= self.quiet_until && self.current.as_ref().is_none_or(|c| c.session().renew_due(now))
+        !self.revoked && self.opening.is_none() && self.ready.is_none() && now >= self.quiet_until && (self.lost || self.current.as_ref().is_none_or(|c| c.session().renew_due(now)))
     }
 
     fn open(&mut self, now: i64, entropy: &mut dyn EntropySource) -> Result<(), Error> {
@@ -291,6 +298,7 @@ impl<'k> Device<'k> {
                     // The session ended under the command: the command is over, and is told so once.
                     c.abandon();
                 }
+                self.lost |= sent == Err(remote::Error::Link(crate::Error::Timeout));
                 sent.map_err(Error::Session)
             }
             None => Ok(None),
@@ -340,6 +348,7 @@ impl<'k> Device<'k> {
                 };
                 let r = session.as_mut().ok_or(Error::NotOurs)?.receive(now, d, answer, out).map_err(Error::Session)?;
                 self.heard = true;
+                self.lost &= !current;
                 match r.event {
                     Event::Answer { .. } if current => (self.proven, self.pending) = (true, false),
                     // The node ended this session and has wiped its keys: it is over here too, with the command
@@ -397,7 +406,7 @@ impl<'k> Device<'k> {
             Some(c) if !c.session().ended(now) || c.busy() => {
                 at = at.min(c.deadline());
                 if self.opening.is_none() && self.ready.is_none() {
-                    let due = if c.session().renew_due(now) { now } else { c.session().renew_at() };
+                    let due = if self.lost || c.session().renew_due(now) { now } else { c.session().renew_at() };
                     at = at.min(due.max(self.quiet_until));
                 }
             }

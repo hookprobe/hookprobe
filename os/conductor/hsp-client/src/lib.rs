@@ -72,6 +72,8 @@ pub mod code {
     pub const NOT_FOUND: u64 = 6;
     /// The object is not at the generation the request names: another device stored it. The detail is the one it is at.
     pub const CONFLICT: u64 = 7;
+    /// The node knows no such transfer: it was idle too long, or the node started again.
+    pub const BAD_TRANSFER: u64 = 9;
     pub const UNAVAILABLE: u64 = 15;
     pub const BUSY: u64 = 16;
     /// A snapshot of that number exists, and it is not the one asked for.

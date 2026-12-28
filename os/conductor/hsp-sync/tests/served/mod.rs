@@ -24,6 +24,10 @@ pub struct Served {
     /// Datagrams the node has taken, and the count from which it hears nothing more (a link that went down).
     pub heard: Arc<AtomicUsize>,
     pub deaf_from: Arc<AtomicUsize>,
+    /// The power goes in a write or a flush of its disk ([`common::Power`]).
+    pub power: Arc<common::Power>,
+    /// The power goes after the node has answered this many datagrams.
+    pub off_after: Arc<AtomicUsize>,
     pub ahead: Arc<std::sync::atomic::AtomicU64>,
     pub clock: Arc<std::sync::atomic::AtomicU64>,
     /// Every datagram that arrived or was sent, in order, while [`Served::capture`] is on.
@@ -69,8 +73,11 @@ impl Served {
         let w: Arc<Mutex<Option<Vec<Vec<u8>>>>> = wire.clone();
         let grants: Arc<Mutex<Vec<common::Grant>>> = Arc::default();
         let g = grants.clone();
+        let power: Arc<common::Power> = Arc::default();
+        let off_after = Arc::new(AtomicUsize::new(usize::MAX));
+        let (p, off) = (power.clone(), off_after.clone());
         let thread = std::thread::spawn(move || {
-            let mut node = common::node();
+            let mut node = common::node_with(p);
             node.grants = g;
             node.ahead = a;
             node.enrolled = Some(*KeyPair::from_seed(Seed::new([1; 32])).pk);
@@ -95,6 +102,10 @@ impl Served {
                     }
                     if n >= 8 && h.fetch_add(1, Ordering::Relaxed) < d.load(Ordering::Relaxed) {
                         let (session, sent) = node.take(t0.elapsed().as_millis() as i64, &buf[..n]);
+                        if node.lost_power() {
+                            node.start_again();
+                            continue;
+                        }
                         peers.resize(node.sessions.len(), None);
                         if let Some(i) = session {
                             peers[i] = Some(from);
@@ -115,9 +126,13 @@ impl Served {
                     }
                     sock.send_to(&d, to).unwrap();
                 }
+                if h.load(Ordering::Relaxed) >= off.load(Ordering::Relaxed) {
+                    off.store(usize::MAX, Ordering::Relaxed);
+                    node.start_again();
+                }
             }
         });
-        Served { addr, stop, heard, deaf_from, ahead, clock, wire, grants, thread: Some(thread) }
+        Served { addr, stop, heard, deaf_from, power, off_after, ahead, clock, wire, grants, thread: Some(thread) }
     }
 
     /// Keep every datagram from now on, both ways, as a listener on the network would.

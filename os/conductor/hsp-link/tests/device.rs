@@ -575,3 +575,44 @@ fn a_shell_that_only_follows_the_deadline_still_sends_a_long_command_at_once() {
     // Two rounds since 2026-12-21: the first window's acknowledgements open the window for all the rest.
     assert!(now == 1_000 && rounds >= 2, "{rounds} rounds, {} ms", now - 1_000);
 }
+
+/// The node lost power: it is there again and knows none of its sessions. The first command times out, and the
+/// device then opens a session by itself, long before the old one is due for renewal.
+#[test]
+fn a_node_that_restarted_without_a_word_gets_a_new_session_after_one_command_timed_out() {
+    let (id, (mut node, keys)) = (identity(), enrolled());
+    let mut device = Device::new(&id, &keys);
+    let (mut rng, mut answer, mut out) = (Counter(3), vec![0u8; MSG_MAX + BULK], [0u8; OUT_MAX]);
+    settle(&mut node, &mut device, 0, &mut rng, &[], &mut answer).unwrap();
+    assert_eq!(command(&mut node, &mut device, 1_000, &mut rng), Ok(true));
+    node.start_again();
+
+    let mut msg = [0u8; 256];
+    let (n, _) = Client::new(1).storage_status(&mut msg).unwrap();
+    device.begin(n, n).unwrap();
+    let mut now = 2_000;
+    let end = loop {
+        match device.send(now, &mut rng, &msg[..n], &mut out) {
+            Ok(Some(l)) => assert!(node.datagram(now, &out[..l]).is_empty(), "a session it does not know"),
+            Ok(None) => now = device.deadline(now),
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(end, Error::Session(remote::Error::Link(hsp_link::Error::Timeout)));
+    assert!(now <= 2_000 + remote::ANSWER_WAIT_MS && device.sessions() == 1 && device.deadline(now) <= now);
+    // Nothing but the time is needed: the next session opens, and the command is answered in it.
+    settle(&mut node, &mut device, now, &mut rng, &[], &mut answer).unwrap();
+    assert_eq!((device.sessions(), command(&mut node, &mut device, now + 1, &mut rng)), (2, Ok(true)));
+
+    // A link that was only down: the old session is used until the new one is open, and stays the only one if
+    // the node is heard in it first.
+    node.deaf = true;
+    device.begin(n, n).unwrap();
+    let mut now = now + 1_000;
+    while !matches!(device.send(now, &mut rng, &msg[..n], &mut out), Err(Error::Session(_))) {
+        now = device.deadline(now).max(now + 1);
+    }
+    assert!(device.connected(now) && !device.busy());
+    node.deaf = false;
+    assert_eq!(command(&mut node, &mut device, now + 1, &mut rng), Ok(true));
+}

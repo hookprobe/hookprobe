@@ -158,9 +158,12 @@ fn harness(ledger: bool, map: bool, hold: bool, keys: [u64; 3]) {
     // as it did before this file was first committed.
     let full = std::env::var_os("HPSF_CRASH_FULL").is_some();
     let sequences: Vec<Vec<Op>> = sequences.into_iter().enumerate().filter(|(i, s)| full || s.len() < 3 || i % 16 == 0).map(|(_, s)| s).collect();
-    let (mut disks, mut cuts, mut in_flight_seen, mut older_seen) = (0u64, 0u64, 0u64, 0u64);
-    let mut rng = Rng(0x5eed);
-    for (si, seq) in sequences.iter().enumerate() {
+    // The sequences do not depend on each other: four threads take them, and the counts are added up.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let one = |si: usize, seq: &Vec<Op>| {
+        // Its own random subsets, the same on every run, and its own turn at the one disk in eight below.
+        let (first, mut rng) = (si as u64 % 8, Rng(0x5eed + si as u64 * 0x9e37));
+        let (mut disks, mut cuts, mut in_flight_seen, mut older_seen) = (first, 0u64, 0u64, 0u64);
         // Run the sequence, then a last commit, on a recording disk; keep the model of every generation and
         // the number of events at which each commit was confirmed.
         let mut bitmap = vec![0u64; Space::words(DISK as u64)];
@@ -264,7 +267,23 @@ fn harness(ledger: bool, map: bool, hold: bool, keys: [u64; 3]) {
                 }
             }
         }
-    }
+        [disks - first, cuts, in_flight_seen, older_seen]
+    };
+    let take = || {
+        let mut sum = [0u64; 4];
+        loop {
+            let si = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(seq) = sequences.get(si) else { return sum };
+            for (s, n) in sum.iter_mut().zip(one(si, seq)) {
+                *s += n;
+            }
+        }
+    };
+    let sums: Vec<[u64; 4]> = std::thread::scope(|t| {
+        let threads: Vec<_> = (0..4).map(|_| t.spawn(take)).collect();
+        threads.into_iter().map(|t| t.join().expect("a sequence failed: see above")).collect()
+    });
+    let [disks, cuts, in_flight_seen, older_seen]: [u64; 4] = core::array::from_fn(|i| sums.iter().map(|s| s[i]).sum());
     let from_map = MAP_MOUNTS.load(std::sync::atomic::Ordering::Relaxed);
     println!("crash harness (ledger {ledger}, map {map}, changes held {hold}): {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight; {from_map} mounts from a map checked against the walk (all runs so far)", sequences.len());
     assert!(in_flight_seen > 0 && older_seen > 0);
