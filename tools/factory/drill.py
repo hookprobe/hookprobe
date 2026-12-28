@@ -656,7 +656,7 @@ def _build_fixture(work: str, env: dict, source: str) -> str:
 HEQK_ACTIONS = ("dtolnay/rust-toolchain", "taiki-e/install-action", "anchore/sbom-action/download-syft")
 JOB_KEYS = {"needs", "if", "runs-on", "timeout-minutes", "permissions", "outputs", "env", "steps"}
 STEP_KEYS = {"id", "name", "if", "uses", "with", "run", "env", "continue-on-error"}
-TOP_KEYS = {"name", True, "on", "permissions", "concurrency", "jobs"}
+TOP_KEYS = {"name", True, "on", "permissions", "concurrency", "jobs", "env"}
 
 
 _LOADED = {}
@@ -670,12 +670,19 @@ def load_workflow(path: str = WORKFLOW) -> dict:
     return _LOADED[path]
 
 
+def shared_env(doc: dict) -> None:
+    """The workflow's own `env` holds in every job; a job's own value wins."""
+    for job in doc["jobs"].values():
+        job["env"] = {**(doc.get("env") or {}), **(job.get("env") or {})}
+
+
 def _load_workflow(path: str) -> dict:
     import yaml   # here, not at the top: the stand-ins on PATH start this file and need none of it
     with open(path, encoding="utf-8") as f:
         doc = yaml.safe_load(f)
     if set(doc) - TOP_KEYS:
         raise DrillError(f"workflow keys the drill does not model: {sorted(map(str, set(doc) - TOP_KEYS))}")
+    shared_env(doc)
     for jid, job in doc["jobs"].items():
         if set(job) - JOB_KEYS:
             raise DrillError(f"job `{jid}` has keys the drill does not model: {sorted(set(job) - JOB_KEYS)}")
