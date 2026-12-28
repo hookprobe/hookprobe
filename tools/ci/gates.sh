@@ -81,6 +81,24 @@ need() {            # need <tool> — missing tool = SKIP locally, FAIL under CI
   else echo "  [skip] '$1' not installed — install it to run this check locally"; fi
   return 1
 }
+steps_together() {  # steps_together <label> <command line> [...] — independent steps at the same time in CI, in turn elsewhere
+  local d pids=() i=0 args=("$@")
+  if [ -z "${CI:-}" ]; then
+    while [ $# -gt 0 ]; do step "$1" bash -c "$2"; shift 2; done
+    return
+  fi
+  d="$(mktemp -d)"
+  while [ $# -gt 0 ]; do
+    ( bash -c "$2" </dev/null >"$d/$i" 2>&1; echo $? >"$d/$i.rc" ) & pids+=($!)
+    i=$((i + 1)); shift 2
+  done
+  wait "${pids[@]}"
+  # A command that left no result fails: `exit ""` is an error.
+  for ((i = 0; i < ${#pids[@]}; i++)); do
+    step "${args[i * 2]}" bash -c 'cat "$1"; exit "$(cat "$1.rc")"' _ "$d/$i"
+  done
+  rm -rf "$d"
+}
 lockdirs() { grep -vE '^\s*(#|$)' tools/ci/lockfiles.txt | awk -v e="$1" '$1==e{print $2}'; }
 
 # ---------------------------------------------------------------- gates
@@ -89,15 +107,16 @@ gate_g0() {
   step "release identity (versions)"    python3 -I tools/ci/release_check.py --root "$ROOT"
   step "SPDX headers (heqk sources + repo-wide: HookProbe licence only)" python3 -I tools/ci/spdx_check.py --root "$ROOT"
   step "driver provenance register"     python3 -I tools/ci/provenance_check.py --root "$ROOT"
-  step "CI tooling self-tests"          python3 -I -m unittest discover -s tools/ci/tests -t tools/ci -q
   step "factory lessons (ADR 0084)"     python3 -I tools/factory/lessons.py check
   step "factory task types (ADR 0084)"  python3 -I tools/factory/run.py types check
-  step "factory tooling self-tests"     python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -q
   step "brand (tokens, contrast, names, logo)" python3 -I tools/brand/lint.py --root "$ROOT"
-  step "brand tooling self-tests"       python3 -I -m unittest discover -s tools/brand/tests -t tools/brand -q
   if need shellcheck; then
     step "shellcheck tools/ci"          shellcheck -S warning tools/ci/*.sh tools/ci/heal/*.sh
   fi
+  # Five of g0's six minutes when they ran one after another.
+  steps_together "CI tooling self-tests" "python3 -I -m unittest discover -s tools/ci/tests -t tools/ci -q" \
+    "factory tooling self-tests" "python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -q" \
+    "brand tooling self-tests" "python3 -I -m unittest discover -s tools/brand/tests -t tools/brand -q"
 }
 
 gate_g1() {
