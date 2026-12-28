@@ -128,23 +128,44 @@ and reads what the two hold.
 - **With both copies lost the node knows nothing** (`Keeper::fresh`). It erases both, begins
   at epoch 1, and every peer has to be enrolled anew over a channel set up anew.
 
-The order for the caller: keep a record taken where it survives; ask `Keeper::write`; write
-those bytes and read them back; tell `Keeper::written`; send what `Keeper::release` gives.
+## One life of a node
+
+`Node` says what to send, and `Keeper` what may be sent and what has to be written first.
+[`life`](src/life.rs) is the two as one thing, so that the order between them is not the
+caller's to get wrong.
+
+- **A life begins from the two copies** (`Start::read`). A store that holds a life before
+  is resumed: the caller says which records it holds, and the peers are put back where the
+  node stood with them. A store that holds nothing is begun anew, and only over two copies
+  that read as erased.
+- **`Life::poll` gives nothing until the epoch is whole in both copies**, and then an
+  acknowledgement that waited for the store ahead of anything else.
+- **A peer can be enrolled while the node runs.** Once the node has sent anything in its
+  epoch, that takes the next epoch, written to both copies before anything leaves again:
+  the numbers of the epoch before may have been used towards that peer. Before the node
+  has sent anything it costs nothing.
+
+What stays the caller's: keep a record taken where it survives before doing the write
+`Life::write` names; write those bytes to that copy and no other; tell `Life::written`
+only of a write that was read back.
 
 ## What the caller has to do
 
 - **Open the datagram.** The peer's channel authenticates and decrypts. That a record came
   from that peer is the caller's word.
 - **Keep an epoch across restarts**, and raise it each time. If one is used twice, the
-  peer refuses the new records as repeated; `Heard::NeverSent` is the sign of it. `kept`
+  peer refuses the new records as repeated; `Heard::NeverSent` is the sign of it. `life`
   does this, given two places to write to.
 - **Keep the record, then the position, then send the answer.** The peer lets go of what is
   acknowledged. If the power goes between the first two, the record comes again, with the
-  same peer, epoch and number. `kept` holds the answer until the position is in the store;
+  same peer, epoch and number. `life` holds the answer until the position is in the store;
   keeping the record first is the caller's.
-- **Erase a copy before writing over one that is not whole**, read every write back, and
-  **say at each start which records are held** (`Keeper::holds`). A node that begins
-  knowing nothing erases both copies before its first write.
+- **Erase both copies when the store holds nothing**, read every write back, and
+  **say at each start which records are held** (`Start::holds`). `life` does not begin anew
+  over a copy that is not erased.
+- **Remember an enrolment.** If the power goes before the write after `Life::enroll`, the
+  next life has the peer as the store had it. The caller set the channel up anew, knows it,
+  and enrols the peer again.
 - **Set up a new channel when the position was lost**, so that nothing sent before still
   comes in. Otherwise what the node had and forgot could be counted as missing.
 - **Set the limits**, and the drift of both oscillators. There is no default: nothing has
@@ -186,6 +207,10 @@ those bytes and read them back; tell `Keeper::written`; send what `Keeper::relea
   a damaged copy has only the checksum against it. The checksum is against accidents: who
   can write the store can set an epoch back. Every position kept is a write, and wear is
   not counted. There is room for eight peers, and the layout is a proposal.
+- `life` has run one life after another against a made-up store and one peer. `withdraw`,
+  `due_us` and a node with more places than a copy has room for are held by the crate's
+  own tests only. While another epoch is being written for one new peer, nothing leaves
+  for any peer.
 - After a peer starts again, the first record taken of its new life counts as missing its
   own numbers before it and what was known to be missing of the life before. How much
   more that life still held is not known, and the record says so (`restarted`).

@@ -5,7 +5,8 @@
 //! rejected; partition recovery". This is the part of it with no kernel, channel or key
 //! in it. [`Outbox`] is the sending side, one for each peer; [`Peers`] the receiving
 //! side. [`node::Node`] is one node's whole side, with the clocks and the comparison.
-//! [`kept`] is what a node keeps across a restart.
+//! [`kept`] is what a node keeps across a restart, and [`life`] is the two together: a
+//! node that sends only what its store lets it.
 //!
 //! - **Aggregates only.** A [`Summary`] is a band's occupancy, a band's noise floor or
 //!   one occupied span over one window. It has no field for an address, an identifier, a
@@ -38,6 +39,7 @@
 
 pub mod clocks;
 pub mod kept;
+pub mod life;
 pub mod node;
 pub mod together;
 

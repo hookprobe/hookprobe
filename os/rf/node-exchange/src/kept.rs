@@ -271,6 +271,20 @@ impl Keeper {
         self.settle == 0
     }
 
+    /// Another epoch within this life, for a peer that is enrolled after the node has sent
+    /// under the one before. Nothing may be sent until it is whole in both copies, as at
+    /// the start. `false` when there is no higher one.
+    pub fn raise(&mut self) -> bool {
+        let Some(epoch) = self.reached.epoch.checked_add(1) else { return false };
+        (self.reached.epoch, self.settle) = (epoch, 2);
+        true
+    }
+
+    /// An acknowledgement for the peer in `slot` is held back.
+    pub fn holding(&self, slot: usize) -> bool {
+        self.held.get(slot).is_some_and(Option::is_some)
+    }
+
     /// A peer was put in `slot`, with nothing known of it. `false` without that place.
     pub fn enrolled(&mut self, slot: usize, key_ref: u32) -> bool {
         let Some(place) = self.reached.peers.get_mut(slot) else { return false };

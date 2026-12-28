@@ -1915,62 +1915,73 @@ fn the_seeds_for_two_whole_nodes_hold_the_lives_they_are_named_for() {
 
 #[test]
 fn the_seeds_for_a_node_that_loses_its_power_hold_the_lives_they_are_named_for() {
-    // (name; lives, those begun knowing nothing and those begun owing; writes whole and cut; records taken, held
+    // (name; lives, those begun knowing nothing and those begun owing; enrolments anew while it
+    // ran, and those that took another epoch; writes whole and cut; records taken, held
     // at the end, and lost before they were kept; answers that waited and records the other
     // node took; everything folded together)
-    type Life = (&'static str, (u32, u32, u32), (u32, u32), (u32, u32, u32), (u32, u32), u64);
-    let lives: [Life; 30] = [
-        ("it-takes-and-keeps", (1, 1, 0), (3, 0), (3, 3, 0), (4, 0), 0x0245497785f7c17c),
-        ("in-the-other-place", (1, 1, 0), (3, 0), (3, 3, 0), (4, 1), 0x19932e4dde6c6b5d),
-        ("an-answer-waits-for-the-store", (1, 1, 0), (3, 0), (2, 2, 0), (3, 0), 0x60be7db7e9de8eaf),
-        ("the-power-goes-before-anything-was-kept", (2, 1, 0), (6, 0), (4, 2, 2), (5, 0), 0xe134607205409841),
-        ("the-power-goes-after-the-record-and-before-the-place", (2, 1, 0), (4, 1), (2, 2, 0), (5, 0), 0x09d7b5b14f33c189),
-        ("a-write-cut-in-its-middle", (2, 1, 0), (5, 1), (3, 3, 0), (4, 0), 0xb73b310e6b827d1b),
-        ("a-write-cut-before-its-last-byte", (2, 1, 0), (4, 1), (2, 2, 0), (3, 0), 0x09d7b5b14f33c189),
-        ("a-start-cut-in-its-first-write", (3, 3, 0), (3, 2), (1, 1, 0), (2, 0), 0x3ea8351dc598b825),
-        ("a-start-cut-in-its-second-write", (3, 1, 0), (5, 2), (1, 1, 0), (2, 0), 0xc548ca918217b9e1),
-        ("lives-that-never-get-to-speak", (4, 1, 0), (5, 0), (0, 0, 0), (1, 1), 0x412f7d1f9bf718c6),
-        ("a-word-in-every-life", (3, 1, 0), (6, 0), (0, 0, 0), (2, 3), 0x0676107e9e8d4ca0),
-        ("records-overwritten-while-the-power-was-off", (2, 1, 0), (5, 0), (6, 6, 0), (7, 0), 0x0d77ac791aa0c632),
-        ("what-is-owed-outlasts-the-power", (2, 1, 1), (8, 0), (5, 5, 0), (10, 0), 0x179f3b8cee40005a),
-        ("the-same-without-keeping-the-place", (2, 1, 0), (7, 0), (5, 5, 0), (10, 0), 0x3d61a28a74ed0c56),
-        ("one-copy-lost-to-zeros", (2, 1, 0), (6, 0), (3, 3, 0), (4, 0), 0x1461e97d41fa86f9),
-        ("the-other-copy-lost-to-ones", (2, 1, 0), (6, 0), (3, 3, 0), (4, 0), 0x1461e97d41fa86f9),
-        ("the-newer-copy-lost-with-records-kept", (3, 2, 0), (7, 0), (5, 5, 0), (7, 0), 0x36fa63ebf08afde5),
-        ("a-bit-turned-and-a-write-cut-over-it", (5, 3, 0), (5, 2), (1, 1, 0), (3, 0), 0x9b8afeed5d8cf3e5),
-        ("both-copies-lost", (2, 2, 0), (5, 0), (4, 4, 0), (6, 2), 0x4480737e454e9ba5),
-        ("both-lost-one-after-the-other", (3, 2, 0), (5, 0), (3, 3, 0), (5, 0), 0x7f5278c28774a4e8),
-        ("everything-twice-and-out-of-its-turn", (1, 1, 0), (5, 0), (4, 4, 0), (7, 0), 0x4a30482fcf121906),
-        ("the-link-is-down-through-three-lives", (4, 1, 0), (9, 1), (3, 3, 0), (5, 0), 0x477b3e188b8c0f17),
-        ("it-keeps-after-every-record", (2, 1, 0), (6, 0), (3, 3, 0), (4, 0), 0x1461e97d41fa86f9),
-        ("the-other-starts-again", (1, 1, 0), (5, 0), (4, 4, 0), (5, 0), 0x8585a8e6a80712b7),
-        ("the-other-starts-again-and-the-power-goes-before-its-first-record", (2, 1, 1), (8, 0), (5, 5, 0), (9, 0), 0x6be593a801ee7409),
-        ("the-same-with-records-overwritten", (2, 1, 1), (8, 0), (6, 6, 0), (11, 0), 0x19d9927a59339855),
-        ("the-other-starts-again-while-the-power-is-off", (3, 1, 0), (5, 1), (4, 4, 0), (7, 0), 0x0cf73f170a75c2cf),
-        ("both-start-again-with-records-on-their-way", (2, 1, 0), (5, 0), (2, 1, 1), (5, 0), 0x7759d5a7aed39941),
-        ("the-other-starts-again-and-the-place-of-its-new-life-is-not-kept", (2, 1, 0), (6, 1), (6, 6, 0), (7, 0), 0x01806a68b76ae5d7),
-        ("nothing-at-all", (1, 1, 0), (2, 0), (0, 0, 0), (1, 0), 0x2126fa6322edc647),
+    type Life = (&'static str, (u32, u32, u32), (u32, u32), (u32, u32), (u32, u32, u32), (u32, u32), u64);
+    let lives: [Life; 37] = [
+        ("it-takes-and-keeps", (1, 1, 0), (0, 0), (3, 0), (3, 3, 0), (3, 0), 0xb5b091775137c07c),
+        ("in-the-other-place", (1, 1, 0), (0, 0), (3, 0), (3, 3, 0), (3, 1), 0x6463db245938fa9d),
+        ("an-answer-waits-for-the-store", (1, 1, 0), (0, 0), (3, 0), (2, 2, 0), (2, 0), 0x3dceb12ff03da26f),
+        ("the-power-goes-before-anything-was-kept", (2, 1, 0), (0, 0), (6, 0), (4, 2, 2), (4, 0), 0xbc87aed2b401c081),
+        ("the-power-goes-after-the-record-and-before-the-place", (2, 1, 0), (0, 0), (4, 1), (2, 2, 0), (3, 0), 0xac7788160185fbc9),
+        ("a-write-cut-in-its-middle", (2, 1, 0), (0, 0), (5, 1), (3, 3, 0), (3, 0), 0x37c943d2cc134bdb),
+        ("a-write-cut-before-its-last-byte", (2, 1, 0), (0, 0), (4, 1), (2, 2, 0), (2, 0), 0xac7788160185fbc9),
+        ("a-start-cut-in-its-first-write", (3, 3, 0), (0, 0), (3, 2), (1, 1, 0), (1, 0), 0x1fecb82f57133965),
+        ("a-start-cut-in-its-second-write", (3, 1, 0), (0, 0), (5, 2), (1, 1, 0), (1, 0), 0xe5172eaa33e84a21),
+        ("lives-that-never-get-to-speak", (4, 1, 0), (0, 0), (5, 0), (0, 0, 0), (0, 1), 0xa37c76717e4dda46),
+        ("a-word-in-every-life", (3, 1, 0), (0, 0), (6, 0), (0, 0, 0), (0, 3), 0xb21a8a4aaa2f74a0),
+        ("records-overwritten-while-the-power-was-off", (2, 1, 0), (0, 0), (5, 0), (6, 6, 0), (6, 0), 0xa5f03434cd8102b2),
+        ("what-is-owed-outlasts-the-power", (2, 1, 1), (0, 0), (8, 0), (5, 5, 0), (8, 0), 0x6c9548b533aa86da),
+        ("the-same-without-keeping-the-place", (2, 1, 0), (0, 0), (7, 0), (5, 5, 0), (8, 0), 0x959920aa4e6631d6),
+        ("one-copy-lost-to-zeros", (2, 1, 0), (0, 0), (6, 0), (3, 3, 0), (3, 0), 0xafc5e816cab09d39),
+        ("the-other-copy-lost-to-ones", (2, 1, 0), (0, 0), (6, 0), (3, 3, 0), (3, 0), 0xafc5e816cab09d39),
+        ("the-newer-copy-lost-with-records-kept", (3, 2, 0), (0, 0), (7, 0), (5, 5, 0), (5, 0), 0x26c6ad9bede0ef25),
+        ("a-bit-turned-and-a-write-cut-over-it", (5, 3, 0), (0, 0), (5, 2), (1, 1, 0), (1, 0), 0x76f1719bf8706525),
+        ("both-copies-lost", (2, 2, 0), (0, 0), (5, 0), (4, 4, 0), (4, 2), 0x93d5d076fb15fce5),
+        ("both-lost-one-after-the-other", (3, 2, 0), (0, 0), (5, 0), (3, 3, 0), (3, 0), 0x1a1d8826131b9ee8),
+        ("everything-twice-and-out-of-its-turn", (1, 1, 0), (0, 0), (5, 0), (4, 4, 0), (6, 0), 0xbf762e94c56eea86),
+        ("the-link-is-down-through-three-lives", (4, 1, 0), (0, 0), (9, 1), (3, 3, 0), (4, 0), 0x1bf695e481dcfcd7),
+        ("it-keeps-after-every-record", (2, 1, 0), (0, 0), (6, 0), (3, 3, 0), (3, 0), 0xafc5e816cab09d39),
+        ("the-other-starts-again", (1, 1, 0), (0, 0), (5, 0), (4, 4, 0), (4, 0), 0x95cb7341718fe877),
+        ("the-other-starts-again-and-the-power-goes-before-its-first-record", (2, 1, 1), (0, 0), (8, 0), (5, 5, 0), (7, 0), 0x70cc7d0b08294e49),
+        ("the-same-with-records-overwritten", (2, 1, 1), (0, 0), (8, 0), (6, 6, 0), (9, 0), 0x04c5ca5f4a5aa595),
+        ("the-other-starts-again-while-the-power-is-off", (3, 1, 0), (0, 0), (5, 1), (4, 4, 0), (4, 0), 0x8bb8f3ab0a24de8f),
+        ("both-start-again-with-records-on-their-way", (2, 1, 0), (0, 0), (5, 0), (2, 1, 1), (4, 0), 0x7ff2137a9f6d0181),
+        ("the-other-starts-again-and-the-place-of-its-new-life-is-not-kept", (2, 1, 0), (0, 0), (6, 1), (6, 6, 0), (6, 0), 0x8979039467538397),
+        ("enrolled-anew-before-it-spoke", (1, 1, 0), (1, 0), (3, 0), (1, 1, 0), (1, 0), 0x91c2afc31aa22924),
+        ("enrolled-anew-after-it-spoke", (1, 1, 0), (1, 1), (5, 0), (3, 3, 0), (3, 0), 0x21262f66a72d7329),
+        ("enrolled-anew-with-an-answer-held", (1, 1, 0), (1, 1), (4, 0), (1, 1, 0), (1, 0), 0xa2e62961b11c62a1),
+        ("enrolled-anew-and-the-power-goes-before-it-is-kept", (2, 1, 0), (1, 1), (5, 0), (3, 3, 0), (3, 0), 0xe642bc67480b918a),
+        ("enrolled-anew-and-the-power-goes-after-one-write", (2, 1, 0), (1, 1), (7, 0), (2, 2, 0), (2, 0), 0xa25853f4107f1481),
+        ("enrolled-anew-twice-with-records-of-the-first-kept", (1, 1, 0), (2, 1), (5, 0), (2, 2, 0), (2, 0), 0x3bd85670b4ae6142),
+        ("enrolled-anew-and-a-write-cut", (2, 1, 0), (1, 1), (6, 1), (2, 2, 0), (2, 0), 0xcfcae4d227602c80),
+        ("nothing-at-all", (1, 1, 0), (0, 0), (2, 0), (0, 0, 0), (0, 0), 0x1f911c22b1c90007),
     ];
     let seeds: Vec<_> = support::seeds().into_iter().filter(|s| s.target == "node_restarts").collect();
     assert_eq!(seeds.len(), lives.len());
     for (seed, expected) in seeds.iter().zip(lives.iter()) {
         let r = rf_fuzz::restart_under(&seed.bytes);
-        let got: Life = (expected.0, (r.lives, r.fresh, r.owing), (r.whole, r.cut), (r.taken, r.held, r.dropped), (r.waited, r.taken_of_it), r.digest);
+        let got: Life = (expected.0, (r.lives, r.fresh, r.owing), (r.anew, r.raised), (r.whole, r.cut), (r.taken, r.held, r.dropped), (r.waited, r.taken_of_it), r.digest);
         assert_eq!((seed.name.as_str(), got), (expected.0, *expected));
     }
     let life = |name: &str| *lives.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("no seed {name}"));
-    assert_eq!((life("nothing-at-all").1, life("nothing-at-all").2), ((1, 1, 0), (2, 0)));
+    assert_eq!((life("nothing-at-all").1, life("nothing-at-all").3), ((1, 1, 0), (2, 0)));
+    assert!(life("an-answer-waits-for-the-store").5 .0 > 0);
+    assert!(life("the-power-goes-before-anything-was-kept").4 .2 == 2);
+    assert_eq!((life("both-copies-lost").1 .1, life("both-lost-one-after-the-other").1 .1), (2, 2));
+    for cut in ["a-write-cut-in-its-middle", "a-start-cut-in-its-first-write", "a-start-cut-in-its-second-write", "a-bit-turned-and-a-write-cut-over-it", "enrolled-anew-and-a-write-cut"] {
+        assert!(life(cut).3 .1 > 0, "{cut}");
+    }
+    // seven were measured while the power was off, and four of them could be kept
+    assert_eq!(life("records-overwritten-while-the-power-was-off").4 .1, 6);
     // what the next record has still to say is in the store when the power goes
     for owing in ["what-is-owed-outlasts-the-power", "the-other-starts-again-and-the-power-goes-before-its-first-record", "the-same-with-records-overwritten"] {
         assert!(life(owing).1 .2 > 0, "{owing}");
     }
     assert_eq!(life("the-same-without-keeping-the-place").1 .2, 0);
-    assert!(life("an-answer-waits-for-the-store").4 .0 > 0);
-    assert!(life("the-power-goes-before-anything-was-kept").3 .2 == 2);
-    assert_eq!((life("both-copies-lost").1 .1, life("both-lost-one-after-the-other").1 .1), (2, 2));
-    for cut in ["a-write-cut-in-its-middle", "a-start-cut-in-its-first-write", "a-start-cut-in-its-second-write", "a-bit-turned-and-a-write-cut-over-it"] {
-        assert!(life(cut).2 .1 > 0, "{cut}");
-    }
-    // seven were measured while the power was off, and four of them could be kept
-    assert_eq!(life("records-overwritten-while-the-power-was-off").3 .1, 6);
+    // an enrolment anew takes another epoch once the node has spoken, and not before
+    assert_eq!((life("enrolled-anew-before-it-spoke").2, life("enrolled-anew-after-it-spoke").2), ((1, 0), (1, 1)));
+    assert_eq!((life("enrolled-anew-twice-with-records-of-the-first-kept").2 .0, life("enrolled-anew-with-an-answer-held").2 .0), (2, 1));
 }

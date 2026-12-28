@@ -501,3 +501,19 @@ seed 5: 776329 runs in 61 s, cov 678 to 1024
 
 It has not run in CI, and nothing has been written to a store. `node_exchange` was run again the same way: 3,911,129
 runs, no crash.
+
+The check then came to stand on the crate's module `life`, which puts a node and what it keeps together so that the order
+between them is not the caller's, and the two nodes enrol each other anew while one runs. Of 22 faults put into `life` and 4
+more into `kept`, the first run stopped 20 and all 4, one only by pinned values; three properties were stated that had not
+been, and all were stopped by a stated property (`os/rf/rf-fuzz/README.md`). Run by hand again the same way from thirty-seven
+seeds; no crash:
+
+```
+seed 1: 702493 runs in 61 s, cov 769 to 1130
+seed 2: 699152 runs in 61 s, cov 769 to 1125
+seed 3: 683425 runs in 61 s, cov 769 to 1131
+seed 4: 677745 runs in 61 s, cov 769 to 1128
+seed 5: 690262 runs in 61 s, cov 769 to 1131
+```
+
+It has not run in CI.
