@@ -819,7 +819,7 @@ copy step changed too.
 
 ## Brand drift (ADR 0090)
 
-Brand work runs inside this factory (ADR 0090 D1, proposed 2026-12-27); there is no second queue. The brand's own
+Brand work runs inside this factory (ADR 0090 D1, accepted 2026-12-28); there is no second queue. The brand's own
 files (`brand/`, `tokens.json`, `DESIGN.md`, `tools/brand/`) are protected paths and gate g0 runs the brand lint, so
 no run can change them or pass by loosening a rule. `run.py` lists them as g0's acceptance material, and
 `types check` refuses a type whose scope reaches one that is not protected.
@@ -829,10 +829,18 @@ A run brings the rest of the repository into line, through the types that exist:
 | Drift | Type | Found by |
 |---|---|---|
 | A wrong name or a banned word in `docs/` | `docs-fix` (or `cleanup` for a dead reference) | `python3 tools/brand/lint.py --drift` |
-| A hard-coded colour or a wrong word in Mission Control | `mc-ui-fix` | the same report; rule W1 in g0 stops the count rising |
+| A hard-coded colour or a wrong word in Mission Control | `mc-ui-fix` | the same report; in g0, rule D1 (colours) and rule W1 (words) stop a count rising |
 
 A person files one item as an issue and labels it. The first one is issue #3026 (`docs-fix`, 2026-12-27; run
-52128948948, merged as #3030).
+52128948948, merged as #3030). The first one for Mission Control is issue #3097 (`mc-ui-fix`).
+
+Mission Control loads the brand tokens since #3091. A value there is a `var(--hp-...)` name defined in
+`brand/dist/tokens.css` or `brand/dist/legacy-bridge.css`; rule N1 refuses a name that nothing defines. The
+`mc-ui-fix` prompt says the same to the agent.
+
+**After a run that removed drift, lower the baseline.** No run can: `tools/brand/baseline.json` is protected. The
+person who merges the run then runs `python3 tools/brand/lint.py --update-baseline` and commits it. Until then the
+old, higher count is still allowed, and `--drift` lists the entry under "Baseline above the count".
 
 Gate g0 does not judge wrong words in `docs/` (the lint reports them), so the type's evaluation fixture does: the
 `brand` check of `docs-fix` and `cleanup` fails a run that adds a wrong name or a banned word to a document it

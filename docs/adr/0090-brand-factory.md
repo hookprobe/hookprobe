@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0090 — The brand factory: brand work runs inside the software factory
 
-**Status:** 🟡 **Proposed 2026-12-27. Not accepted.** Only the operator accepts it. It extends
-[ADR 0084](0084-software-factory-and-lessons.md) (the software factory) and replaces nothing. The brand itself
-(palette, logo, lines, names) is proposed separately in [`brand/`](../../brand/README.md) and waits for the same
-approval.
+**Status:** ✅ **Accepted by the operator 2026-12-28, for production use** (proposed 2026-12-27). It extends
+[ADR 0084](0084-software-factory-and-lessons.md) (the software factory) and replaces nothing. The acceptance covers how
+brand work runs (D1 to D7). The brand itself (palette, logo, lines, names) has its own status in
+[`brand/`](../../brand/README.md), and each of its open decisions stays with the operator (D7).
 
 ## Context
 
@@ -207,9 +207,20 @@ draws words as written.
 **Not tested:** the design tool's connection to an agent, its import of other formats, and reading variable values
 back from a design file.
 
+### Since the proposal
+
+- `docs-fix` and `cleanup` runs are judged on brand words too: the `brand` check of their evaluation fixture (#3073).
+- One document item went through the whole factory: #3026, merged as #3030.
+- Mission Control loads the brand tokens (#3091), and rule N1 refuses a `--hp-*` name that has no value (#3099).
+- The `mc-ui-fix` prompt tells the agent where colours, sizes and names come from.
+- **Baseline.** A run cannot lower `tools/brand/baseline.json` (protected). The person who merges a run that paid drift
+  down lowers it afterwards with `python3 tools/brand/lint.py --update-baseline`; the pull request says so, and `--drift`
+  lists every entry that is above its count.
+- **Not yet run:** a Mission Control item from the drift report. #3097 is filed for it.
+
 ## Open for the operator
 
-1. Accept or reject this record.
+1. ~~Accept or reject this record.~~ Accepted 2026-12-28.
 2. Say where the website's source is, and whether it joins this repository's checks.
 3. Decide whether an agent may drive the design tool directly. It needs a setting in the application.
 4. Decide when the word check starts to gate all of `docs/`. It would fail a change that writes one of 16 old

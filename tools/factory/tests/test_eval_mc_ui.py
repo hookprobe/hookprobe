@@ -290,7 +290,9 @@ class TypeFile(unittest.TestCase):
     def test_its_shape(self):
         self.assertEqual((MC["allow"], MC["gates"], MC["toolchain"]), (["os/mission-control/src/**"], ["g0", "g3"], "heqk"))
         self.assertEqual(MC["agent_tools"], "Read,Edit,Write,Grep,Glob")   # no Bash
-        self.assertEqual(MC["pr_notes"], [SHIPPING])
+        self.assertEqual(MC["pr_notes"][0], SHIPPING)
+        self.assertEqual(len(MC["pr_notes"]), 2)
+        self.assertIn("tools/brand/lint.py --update-baseline", MC["pr_notes"][1])     # ADR 0090: a run cannot lower it
         for p in ("os/mission-control/tsconfig.json", "os/mission-control/astro.config.mjs"):
             self.assertFalse(run.in_scope(p, MC), p)
             self.assertNotIn(p, PROTECTED)   # operator decision 2026-12-14: out of reach by scope, not protected

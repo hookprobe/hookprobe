@@ -59,8 +59,14 @@ title: {{ISSUE_TITLE}}
 8. Keep it small and on topic: at most {{MAX_LINES}} changed lines in at most {{MAX_FILES}} files. Follow the
    style of the code around your change. No reformatting, no renaming, no refactoring of code the issue does
    not concern, no new screens unless the issue is about a missing one.
-9. No host names, addresses, email addresses, secrets or personal data in anything you write.
-10. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
+9. The brand. A colour, font, size, spacing, radius or duration you write is a `var(--hp-...)` name, never a
+   literal value. Use only names that `brand/dist/tokens.css` or `brand/dist/legacy-bridge.css` defines; search
+   those files for the name before you write it, and never define a new one. Choose the name by its meaning
+   (attention, selected, danger), not by its present colour. If no defined name fits, declare `manual` and say
+   which one is missing. Words follow `brand/rules.json` (names and banned words). You cannot change a brand
+   file: they are protected. Gate g0 checks this (rules D1, S1 to S6, N1 and W1).
+10. No host names, addresses, email addresses, secrets or personal data in anything you write.
+11. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
 
 ## How to finish: exactly one of these
 
