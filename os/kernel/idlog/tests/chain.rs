@@ -37,13 +37,16 @@ impl Pk {
     fn touch(&self, challenge: &[u8], origin: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         self.touch_with(challenge, origin, if self.bound { 5 } else { 13 })
     }
-    /// flags: 1 touched, 4 the key checked its owner (PIN or finger), 8 the key can be synced
     fn touch_with(&self, challenge: &[u8], origin: &str, flags: u8) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        self.touch_counted(challenge, origin, flags, 0)
+    }
+    /// flags: 1 touched, 4 the key checked its owner (PIN or finger), 8 the key can be synced
+    fn touch_counted(&self, challenge: &[u8], origin: &str, flags: u8, counter: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         const S: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         let bits: String = challenge.iter().map(|b| format!("{b:08b}")).collect();
         let b64: String = bits.as_bytes().chunks(6).map(|c| S[usize::from_str_radix(&format!("{:0<6}", std::str::from_utf8(c).unwrap()), 2).unwrap()] as char).collect();
         let c = format!(r#"{{"type":"webauthn.get","challenge":"{b64}","origin":"{origin}"}}"#).into_bytes();
-        let a = [&rp()[..], &[flags], &[0; 4]].concat();
+        let a = [&rp()[..], &[flags], &counter.to_be_bytes()].concat();
         let h = Sha256::digest([&a[..], &Sha256::digest(&c)[..]].concat());
         let s: Signature = self.k.sign_prehash(&h).unwrap();
         (c, a, s.to_der().as_bytes().to_vec())
@@ -181,14 +184,14 @@ fn every_role_and_every_change() {
     #[rustfmt::skip]
     let table: [(&str, [Result<(), Refused>; 6]); 16] = [
         // author:                 owner key, admin, lent admin, responder, analyst, viewer
-        ("invite viewer",          [ok, ok, ok, no, no, no]),
+        ("invite viewer",          [ok, ok, no, no, no, no]),
         ("invite admin",           [ok, ok, no, no, no, no]),
-        ("viewer to responder",    [ok, ok, ok, no, no, no]),
+        ("viewer to responder",    [ok, ok, no, no, no, no]),
         ("viewer to admin",        [ok, ok, no, no, no, no]),
         ("admin to viewer",        [ok, ok, no, no, no, no]),
-        ("lend responder",         [ok, ok, ok, no, no, no]),
+        ("lend responder",         [ok, ok, no, no, no, no]),
         ("lend admin",             [ok, ok, no, no, no, no]),
-        ("recover viewer",         [ok, ok, ok, no, no, no]),
+        ("recover viewer",         [ok, ok, no, no, no, no]),
         ("recover admin",          [ok, ok, no, no, no, no]),
         ("remove viewer",          [ok, ok, ok, no, no, no]),
         ("remove admin",           [ok, ok, no, no, no, no]),
@@ -262,7 +265,8 @@ fn a_thief_of_the_database() {
     }
     // an old copy in full order: valid as a chain, and still not accepted
     let old = load(&good[..4], m).unwrap();
-    assert!(!old.is_current());
+    // a caller that forgets to ask gets no answer either
+    assert!(!old.is_current() && old.role(1, T0).is_none() && old.credential(&ana.id).is_none());
     // another customer's records
     let mut l: Chain = Log::new(*b"customer-number2", *owner().pk);
     l.remember(m);
@@ -275,7 +279,7 @@ fn a_thief_of_the_database() {
     let (mut late, ..) = office();
     late.go(By::Key(1, &ana), Op::Lend { user: 5, role: Role::Admin, until: T0 + HOUR }).unwrap();
     let m = late.log.memory();
-    late.go(By::Key(5, &cid), Op::Invite { role: Role::Responder, key: *invite(77).pk, until: T0 + HOUR }).unwrap();
+    late.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap();
     assert_eq!(load(&late.records, m).err(), Some(Refused::Unannounced));
 }
 
@@ -435,7 +439,7 @@ fn limits_and_last_things() {
     assert_eq!(w.go(By::Key(5, &cid), Op::SetRole { user: 5, role: Role::Responder }), Err(Refused::NotAllowed));
     assert_eq!(w.go(By::Key(5, &cid), Op::Lend { user: 5, role: Role::Responder, until: T0 + HOUR }), Err(Refused::NotAllowed));
     w.now += 60;
-    assert_eq!(w.go(By::Key(5, &cid), Op::Invite { role: Role::Viewer, key: k, until: w.now + 60 }), Err(Refused::NotAllowed)); // the loan is over
+    assert_eq!(w.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }), Err(Refused::NotAllowed)); // the loan is over
     // unknown people and keys
     assert_eq!(w.go(by(), Op::SetRole { user: 99, role: Role::Viewer }), Err(Refused::Unknown));
     assert_eq!(w.go(by(), Op::RemoveKey { user: 3, id: &cid.id }), Err(Refused::Unknown));
@@ -507,4 +511,89 @@ fn one_form_only() {
     let longest = Change { tenant: T, number: 1, previous: [0; 32], time: 0, author: 1, op: Op::Enrol { key } };
     assert_eq!(encode(&longest, &mut c), Some(MAX_CHANGE));
     assert_eq!(encode(&longest, &mut small), None);
+}
+
+/// A loan of the admin role leaves nothing behind: no second self, no taken-over colleague, no lasting role.
+#[test]
+fn nothing_outlives_a_loan() {
+    let (mut w, ana, _, cid) = office();
+    let until = T0 + HOUR;
+    w.go(By::Key(1, &ana), Op::Lend { user: 5, role: Role::Admin, until }).unwrap();
+    let k = *invite(90).pk;
+    for op in [
+        Op::Invite { role: Role::Viewer, key: k, until },
+        Op::Invite { role: Role::Responder, key: k, until },
+        Op::Recover { user: 3, key: k, until },
+        Op::SetRole { user: 3, role: Role::Responder },
+        Op::SetRole { user: 3, role: Role::Viewer },
+        Op::Lend { user: 3, role: Role::Responder, until },
+    ] {
+        assert_eq!(w.go(By::Key(5, &cid), op), Err(Refused::NotAllowed), "{op:?}");
+    }
+    w.go(By::Key(5, &cid), Op::RemoveUser { user: 3 }).unwrap(); // urgent work: lock somebody out
+    assert_eq!(w.log.role(5, until), Some(Role::Viewer));
+}
+
+/// One change from a wrong clock, years ahead, must not close the chain for ever.
+#[test]
+fn a_wrong_clock() {
+    let (mut w, ana, bob, _) = office();
+    let by = || By::Key(1, &ana);
+    let far = T0 + 10 * 365 * 24 * HOUR;
+    w.now = far;
+    w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: far + HOUR }).unwrap();
+    w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(91).pk, until: far + HOUR }).unwrap();
+    w.now = T0 + 60;
+    assert_eq!(w.go(by(), Op::RemoveUser { user: 5 }), Err(Refused::Time));
+    assert_eq!(w.role(3), Some(Role::Responder)); // the danger: a loan for ten years
+    w.go(By::Owner, Op::SetRole { user: 5, role: Role::Viewer }).unwrap();
+    assert_eq!(w.role(3), Some(Role::Analyst));
+    let dan = pk(43, true);
+    assert_eq!(w.go(By::Enrol(8, 91, &dan), Op::Enrol { key: dan.key() }), Err(Refused::NotAllowed));
+    w.go(by(), Op::RemoveUser { user: 5 }).unwrap();
+    w.go(By::Key(3, &bob), Op::AddKey { key: pk(44, false).key() }).unwrap();
+    assert!(load(&w.records, w.log.memory()).unwrap().is_current());
+    // what still has a sensible end stays, also when the owner key steps back a little
+    w.go(by(), Op::Lend { user: 3, role: Role::Responder, until: w.now + MAX_LEND_SECS }).unwrap();
+    w.go(by(), Op::Invite { role: Role::Viewer, key: *invite(92).pk, until: w.now + MAX_INVITE_SECS }).unwrap();
+    let invited = w.log.head().number;
+    w.go(By::Owner, Op::SetRole { user: 1, role: Role::Admin }).unwrap();
+    assert_eq!(w.role(3), Some(Role::Responder));
+    w.go(By::Enrol(invited, 92, &dan), Op::Enrol { key: dan.key() }).unwrap();
+}
+
+/// A copied key shows when its counter does not go up, also when it signs a change instead of a sign-in.
+#[test]
+fn a_copied_key() {
+    let (mut w, ana, ..) = office();
+    let change = |w: &mut World, counter: u32, flags: u8| {
+        let c = w.change(&By::Key(1, &ana), Op::Lend { user: 5, role: Role::Analyst, until: T0 + HOUR });
+        let (cd, ad, sig) = ana.touch_counted(&Sha256::digest(bytes(&c)), "https://hookprobe.example", flags, counter);
+        let mut out = vec![0; MAX_RECORD];
+        let n = record(&bytes(&c), &Proof::Touch(Touch { credential_id: &ana.id, client_data: &cd, auth_data: &ad, signature: &sig }), &mut out).unwrap();
+        out.truncate(n);
+        w.put(out)
+    };
+    assert_eq!(change(&mut w, 7, 5), Ok(()));
+    assert_eq!(w.log.credential(&ana.id).map(|(_, c)| c.counter), Some(7));
+    assert_eq!(change(&mut w, 7, 5), Err(Refused::CopiedKey));
+    assert_eq!(change(&mut w, 0, 5), Err(Refused::CopiedKey));
+    w.log.seen(&ana.id, 20); // a sign-in in between
+    w.log.seen(&ana.id, 9); // an older one that arrives late
+    assert_eq!(change(&mut w, 20, 5), Err(Refused::CopiedKey));
+    assert_eq!(change(&mut w, 21, 13), Err(Refused::CopiedKey)); // suddenly a key that can be synced
+    assert_eq!(change(&mut w, 21, 5), Ok(()));
+    let l = load(&w.records, w.log.memory()).unwrap();
+    assert_eq!(l.credential(&ana.id).map(|(_, c)| c.counter), Some(21));
+}
+
+/// The owner key may take the last admin away; people may not.
+#[test]
+fn the_owner_and_the_last_admin() {
+    for op in [Op::RemoveUser { user: 1 }, Op::SetRole { user: 1, role: Role::Viewer }] {
+        let (mut w, ana, ..) = office();
+        assert_eq!(w.go(By::Key(1, &ana), op), Err(Refused::LastAdmin));
+        w.go(By::Owner, op).unwrap();
+        assert_ne!(w.role(1), Some(Role::Admin));
+    }
 }
