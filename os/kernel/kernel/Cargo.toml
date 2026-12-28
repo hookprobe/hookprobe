@@ -221,6 +221,9 @@ apmc = ["apmode", "mcserve", "hsh", "arch-aarch64/el0-keys"]
 # persistent TX freeze or a FWHALT event into wifiheal's classifier INPUT; the real kick / bounce / firmware reload /
 # reboot / degrade code acts on it. Never in a product image (tools/ci/shipping_guard.py forbids it).
 wifiheal-bench = []
+# BENCH ONLY (Neuro doc 120, operator go 2026-12-27): Wi-Fi leaves per day (largest group within 60 s, stayed, back,
+# reason codes, radio restarts) and connected minutes per station, on the console. No event, no alarm.
+wlstat = ["arch-aarch64/wlstat"]
 # BENCH ONLY (ADR 0059 Phase 0.4 metal proof): `artstore tamper-test <type>` on the web console (POST /api/hsh, owner
 # session + an owner-signed HQMGMT1 envelope, msg ARTSTORE_TAMPER_TEST = 41, arg = the type code) flips byte 0 of the
 # first data sector of that type's ACTIVE artifact-store half on the eMMC; the next boot's unchanged loader refuses it

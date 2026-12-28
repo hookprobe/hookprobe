@@ -109,7 +109,7 @@ mod wanlive;
 mod wifilive;
 // audit A7: Wi-Fi self-heal (the metal port is cm5-only, the mock self-test runs in QEMU)
 #[allow(dead_code)]
-mod wifiheal;
+mod wifiheal; #[cfg(feature = "wlstat")] mod wlstat;
 // ADR 0073 ARI driver: pure orchestration (QEMU self-test always; the AP-loop arm is cm5 + feature `ari`)
 #[allow(dead_code)]
 mod aridrv;
@@ -5615,7 +5615,7 @@ fn cm5_p10_probe() {
                                 cyw43::ApEvent::Assoc(sta) => {
                                     assocs += 1;
                                     _last_sta = sta;
-                                    stas.add(&sta);
+                                    stas.add(&sta); #[cfg(feature = "wlstat")] wlstat::join(&sta, now() / freq);
                                     // a station in a refusal streak whose next summary line is not due stays quiet
                                     #[cfg(feature = "wpa3")]
                                     let quiet = rejlog.muted(&sta, now() / (freq / 1000).max(1));
@@ -5688,7 +5688,7 @@ fn cm5_p10_probe() {
                                             sta[0], sta[1], sta[2], sta[3], sta[4], sta[5]);
                                     }
                                     unsafe { (*core::ptr::addr_of_mut!(V6)).forget_mac(&sta) }; // release its IPv6 bindings (SAVI)
-                                    leaves += 1;
+                                    leaves += 1; #[cfg(feature = "wlstat")] wlstat::leave(&sta, now() / freq);
                                     stas.remove(&sta);
                                     kprint!("   [P11-AP3] station {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} left (deauth/disassoc)\n",
                                         sta[0], sta[1], sta[2], sta[3], sta[4], sta[5]);
@@ -6415,7 +6415,7 @@ fn cm5_p10_probe() {
                                             kprint!("   [CONSOLE] deferred: {} B through the ring since boot, ring full {}x (each a wait, should stay 0)\n", bytes, full);
                                         }
                                         {
-                                            beat_n += 1;
+                                            beat_n += 1; #[cfg(feature = "wlstat")] wlstat::tick(now() / freq);
                                             // HookProbe Neuro: release timed-out DNS queries, close the UTC hour when it is over
                                             #[cfg(feature = "neuro")]
                                             {
@@ -8930,7 +8930,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = rules::rm13_selftest();
         let _ = dhcpwatch::selftest(); // audit E1 (Neuro doc 103): DHCP starvation / rogue server events
         let _ = ndwatch::selftest(); // audit E3 (Neuro doc 104): redirects / IPv6 neighbour spoofing events
-        let _ = dnswatch::selftest(); let _ = dnswatch::private_selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
+        let _ = dnswatch::selftest(); let _ = dnswatch::private_selftest(); #[cfg(feature = "wlstat")] let _ = wlstat::selftest(); #[cfg(feature = "ctlwatch")] let _ = ctlwatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
@@ -16720,7 +16720,7 @@ impl wifiheal::Port for MetalHeal<'_> {
         arch_aarch64::crashrec::write_heal(flags, &d.w);
     }
     fn bounce(&mut self) -> bool {
-        let _ = arch_aarch64::cyw43::ap_stop();
+        let _ = arch_aarch64::cyw43::ap_stop(); #[cfg(feature = "wlstat")] wlstat::bounce(crate::clock::ticks() / crate::clock::freq().max(1));
         #[cfg(feature = "wpa3")]
         arch_aarch64::cyw43::ap_sae_forget_all();
         let ok = self.start();
