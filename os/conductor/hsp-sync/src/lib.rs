@@ -735,8 +735,20 @@ impl Plain for Stream<'_> {
     }
 }
 
-/// A file's SHA-256, its length and when it was last written, read in pieces.
-fn digest(path: &Path) -> std::io::Result<([u8; 32], u64, Option<std::time::SystemTime>)> {
+/// When a file was last changed, as far as the system says: its times of writing and, on Unix, of any change to
+/// it, which a program does not set back without moving the clock. Two equal stamps: nobody wrote the file in
+/// between.
+fn stamp(meta: &std::fs::Metadata) -> String {
+    let since = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    #[cfg(unix)]
+    let changed = (std::os::unix::fs::MetadataExt::ctime(meta), std::os::unix::fs::MetadataExt::ctime_nsec(meta));
+    #[cfg(not(unix))]
+    let changed = (0, 0);
+    format!("{}.{}.{}", since(meta.modified()), changed.0, changed.1)
+}
+
+/// A file's SHA-256, its length and its [`stamp`], read in pieces.
+fn digest(path: &Path) -> std::io::Result<([u8; 32], u64, String)> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
     let meta = file.metadata()?;
@@ -749,7 +761,7 @@ fn digest(path: &Path) -> std::io::Result<([u8; 32], u64, Option<std::time::Syst
         h.update(&piece[..n]);
         len += n as u64;
     }
-    Ok((h.finalize().into(), len, meta.modified().ok()))
+    Ok((h.finalize().into(), len, stamp(&meta)))
 }
 
 /// The manifest's own bytes: version 1, the file's length, then its name.
@@ -806,6 +818,9 @@ struct Pending {
     chunk: usize,
     len: u64,
     sha: [u8; 32],
+    /// The file's [`stamp`] when it was hashed. A file changed while it went up and changed back has the hash
+    /// again, and the node was sent some of the other text under this key.
+    written: String,
     key: [u8; 32],
     salt: [u8; 32],
     transfer: u64,
@@ -818,13 +833,14 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 
 fn pending(state: &Path) -> Option<Pending> {
     let text = std::fs::read_to_string(state.join("pending")).ok()?;
-    let mut f = text.trim_end_matches('\n').splitn(10, '\t');
+    let mut f = text.trim_end_matches('\n').splitn(11, '\t');
     Some(Pending {
         object: f.next()?.parse().ok()?,
         base: f.next()?.parse().ok()?,
         chunk: f.next()?.parse().ok()?,
         len: f.next()?.parse().ok()?,
         sha: unhex32(f.next()?)?,
+        written: f.next()?.to_string(),
         key: unhex32(f.next()?)?,
         salt: unhex32(f.next()?)?,
         transfer: f.next()?.parse().ok()?,
@@ -841,7 +857,7 @@ fn save_pending(state: &Path, p: &Pending) -> Result<(), String> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let text = format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", p.object, p.base, p.chunk, p.len, hex(&p.sha), hex(&p.key), hex(&p.salt), p.transfer, hex(&p.token), p.name);
+    let text = format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", p.object, p.base, p.chunk, p.len, hex(&p.sha), p.written, hex(&p.key), hex(&p.salt), p.transfer, hex(&p.token), p.name);
     let put = || -> std::io::Result<()> {
         let mut f = options.open(&new)?;
         f.write_all(text.as_bytes())?;
@@ -945,14 +961,20 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             // A new file whose upload was begun before keeps the number it was begun under.
             None if left.as_ref().is_some_and(|p| p.name == name && p.base == 0 && index.floor(p.object) == 0) => (left.as_ref().map_or(0, |p| p.object), 0),
             None => {
-                let Some(next) = free.checked_add(1) else { return Err("no object number is left".into()) };
+                // The node says which numbers are taken, and may name any: a file never gets one of the
+                // records' numbers, where no `pull` and no `verify` would look for it.
+                let Some(next) = free.checked_add(1).filter(|n| *n < members::RESERVED) else {
+                    done.skipped.push((name, format!("no object number is left for a new file: the node lists object {free}. If no device of yours stored that many files, the node made it up")));
+                    continue;
+                };
                 free = next;
                 (next, 0)
             }
         };
         // Taken up again only for the same bytes in the same chunks: a chunk sealed again from other bytes
-        // would put two texts under one key.
-        let mut again_from = left.take_if(|p| p.name == name).filter(|p| (p.object, p.base, p.chunk, p.len, p.sha) == (object, base, cfg.chunk(), len, sha));
+        // would put two texts under one key. The hash alone does not say that nothing else was sent: a file
+        // changed while it went up, and changed back since, has the hash again. Its stamp says so.
+        let mut again_from = left.take_if(|p| p.name == name).filter(|p| (p.object, p.base, p.chunk, p.len, p.sha) == (object, base, cfg.chunk(), len, sha) && p.written == written);
         // An empty file is one empty chunk.
         let Ok(chunks) = u16::try_from(len.div_ceil(cfg.chunk() as u64).max(1)) else {
             done.skipped.push((name, "more chunks than an object has: take larger chunks".into()));
@@ -1002,7 +1024,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 if upload.at_commit() && sealed.get().is_none() && !gave_up {
                     // The last moment to give it up: a file written since the first pass is not committed. Its
                     // transfer is aborted at the node, and the next run stores the file as it then is.
-                    let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == len && m.modified().ok() == written);
+                    let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == len && stamp(&m) == written);
                     let content = source.content().ok().filter(|_| same && !failed.get());
                     let Some(content) = content else {
                         upload.give_up();
@@ -1024,7 +1046,7 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
                 let answered = upload.answer(&shell.answer[..message]);
                 if !kept {
                     if let Some((transfer, token)) = upload.transfer() {
-                        save_pending(cfg.state, &Pending { name: name.clone(), object, base, chunk: cfg.chunk(), len, sha, key: key_bytes, salt, transfer, token: token.to_vec() })?;
+                        save_pending(cfg.state, &Pending { name: name.clone(), object, base, chunk: cfg.chunk(), len, sha, written: written.clone(), key: key_bytes, salt, transfer, token: token.to_vec() })?;
                         kept = true;
                     }
                 }
@@ -1126,6 +1148,10 @@ fn chunks_of(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, e
                 let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
                 let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
                 let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                // The count beside the record is the node's word; the one in it is the owner's.
+                if opening.chunks() != chunks {
+                    break Err(format!("the node says it has {chunks} chunks, and its manifest {}", opening.chunks()));
+                }
                 record = Some((opening, generation, len, name.to_string(), chunks));
             }
             Ok(Got::Part { index, last, .. }) => {
@@ -1169,7 +1195,8 @@ pub fn read(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, name: &str, from: u64, 
     for table in ["table", "fetched"] {
         tried.extend(open_table(cfg.state, table)?.get(name).map(|r| r.object).filter(|o| index.floor(*o) != 0));
     }
-    tried.extend(index.known().iter().map(|k| k.0).filter(|o| *o < members::RESERVED));
+    // The highest number first: of two objects with one name, the one stored later.
+    tried.extend(index.known().iter().rev().map(|k| k.0).filter(|o| *o < members::RESERVED));
     let mut found = None;
     for object in tried {
         // The record alone. An object that does not open is some other key's, and passed over.
@@ -1341,6 +1368,7 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
     // What earlier runs fetched: name to object, generation and the file's hash. It only saves fetching: a file
     // is left out when the index holds the same generation and the file in `to` still has that hash.
     let mut fetched = open_table(cfg.state, "fetched")?;
+    let table = open_table(cfg.state, "table")?;
 
     // The object a download stopped in goes first: every object after it uses the same side file, and one that
     // is refused or fetched ahead of it would take away what there is to take up. If the index no longer holds
@@ -1395,6 +1423,12 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                         let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
                         let Ok((mut opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
                         let Some((len, name)) = manifest_read(m).filter(|(_, n)| name_ok(n)) else { break Err("its manifest is not one of this shell's".into()) };
+                        // Numbers are not used again, so of two objects with one name the higher was stored
+                        // later. The lower is one that was deleted, or another device's file of that name:
+                        // the node can list a deleted object again at any time, and it opens.
+                        if let Some(newer) = [&table, &fetched].iter().filter_map(|t| t.get(name)).map(|r| r.object).find(|o| *o > object && index.floor(*o) != 0) {
+                            break Err(format!("it is an older file of the name {name}, which is object {newer} now: deleted before and listed again, or stored by two devices. Not written over the newer one"));
+                        }
                         at.generation = generation;
                         file = Some(match &from {
                             Some(a) => match take_up(&partial, a, &mut opening, &mut hash) {

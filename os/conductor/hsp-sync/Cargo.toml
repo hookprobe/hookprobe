@@ -28,6 +28,7 @@ ed25519-compact = { version = "2", default-features = false }
 sha2 = { version = "0.10.9", default-features = false }
 
 [dev-dependencies]
+hsp-wire = { path = "../hsp-wire" }
 hsp-core = { path = "../hsp-core" }
 hpsf = { path = "../hpsf", features = ["sim"] }
 htp-wire = { path = "../htp-wire", default-features = false, features = ["pair"] }
