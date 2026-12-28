@@ -23,7 +23,7 @@ vendor. The weighted score (README slider) is recomputed nightly by `tools/relea
 
 | ID | What | Owner | State | Evidence |
 |---|---|---|---|---|
-| TC-01 | signing-key custody + reproducible build | op | blocked | signoff:key-custody |
+| TC-01 | production boot key + custody + reproducible build | op / eng | blocked: the trust root in the tree is a development pair, which the release check refuses; custody decided 2026-12-28 (no key hardware for this release) | signoff:key-custody + metal-evidence/tc01-boot-key.md (neither exists yet) |
 | TC-02 | customer OTP provisioning | op | blocked | signoff:otp-provisioning; heqk-decision-record-otp-rpmb-2026-11-10.md |
 | TC-03 | SEC-3 secure-boot fuses (or out of scope) | op | blocked | signoff:sec3-secure-boot |
 | TC-04 | rollback anchored in RPMB (or risk accepted) | op | blocked | signoff:rpmb |
