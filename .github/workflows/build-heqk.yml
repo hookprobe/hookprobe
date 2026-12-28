@@ -67,7 +67,7 @@ env:
 # A newer push to a pull request replaces its older run, and a merge ends it (pr-closed.yml). There was no group: every
 # push to a kernel pull request added 75 machine-minutes that nobody read. A run on main has a group of its own.
 concurrency:
-  group: build-heqk-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  group: build-heqk-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
