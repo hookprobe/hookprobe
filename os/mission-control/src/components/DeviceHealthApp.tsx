@@ -1,12 +1,15 @@
 /**
  * DeviceHealthApp — Administration → Device health (`/admin/health`): why the device last started and what it
- * repaired by itself, from GET /api/recoveries. A word this page does not know is shown as the device wrote it.
+ * repaired by itself, from GET /api/recoveries, plus the last crash and memory use from the shared /api/health
+ * read (store/deviceHealth.ts). A word this page does not know is shown as the device wrote it.
  */
 import { type Component, For, Show, onMount } from 'solid-js';
 import AppShell from './AppShell';
 import { ago } from './LanAccessBlocked';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
+import { deviceHealth } from '../store/deviceHealth';
+import { formatBytes } from '../store/api';
 import { recoveriesView, recoveriesState, refreshRecoveries, type Recovery } from '../store/recoveries';
 
 const REASON: Record<string, string> = {
@@ -48,12 +51,17 @@ const Repairs: Component<{ list: Recovery[]; total?: number; pending: string; wh
   </>
 );
 
+const said = (v: string | number | undefined, unit = '') => (v === undefined ? 'not reported' : `${v}${unit}`);
+const size = (v: number | undefined) => (v === undefined ? 'not reported' : formatBytes(v));
+
 const DeviceHealthApp: Component = () => {
   onMount(() => { void refreshRecoveries(); });
   const noDevice = () => healthChecked() && !substrate();
   const view = () => (noDevice() ? null : recoveriesView());
   const missing = () => (noDevice() ? 'No device is answering, so there is nothing to show.' : recoveriesState() === 'unknown' ? 'Reading from the device…' : 'Not reported');
   const reason = () => view()?.last_boot?.reason;
+  const health = () => (noDevice() ? null : deviceHealth());
+  const healthMissing = () => (noDevice() ? 'No device is answering, so there is nothing to show.' : 'Reading from the device…');
   const since = (r: Recovery) => {
     const now = view()?.now_ms;
     return typeof now === 'number' && typeof r.t_detect_ms === 'number' ? ago(Math.floor(Math.max(0, now - r.t_detect_ms) / 1000)) : 'time not recorded';
@@ -81,6 +89,43 @@ const DeviceHealthApp: Component = () => {
           <Show when={view()?.last_boot?.detail}>
             <p class="pcard-note" style={{ margin: 0, 'overflow-wrap': 'anywhere' }}>Detail: {view()!.last_boot!.detail}</p>
           </Show>
+        </div>
+
+        <div class="pcard" aria-label="Last crash">
+          <p class="l0-label">Last crash</p>
+          <Show when={health()} fallback={<p class="pcard-note" style={{ margin: 0 }}>{healthMissing()}</p>}>{(h) => (
+            <>
+              <Show when={h().lastCrash} fallback={<p class="pcard-note" style={{ margin: 0 }}>{h().lastCrash === null ? 'The start before this one did not end in a crash.' : 'Not reported'}</p>}>{(c) => (
+                <>
+                  <span class="cfg-big">Kind: {said(c().kind)}</span>
+                  <p class="pcard-note" style={{ margin: 0, 'overflow-wrap': 'anywhere' }}>Message: {c().message === '' ? 'none was recorded' : said(c().message)}</p>
+                  <details>
+                    <summary class="pcard-note" style={{ cursor: 'pointer' }}>Details</summary>
+                    <span class="prow"><span>ESR</span><span>{said(c().esr)}</span></span>
+                    <span class="prow"><span>ELR</span><span>{said(c().elr)}</span></span>
+                    <span class="prow"><span>FAR</span><span>{said(c().far)}</span></span>
+                  </details>
+                </>
+              )}</Show>
+              <Show when={h().crashesInARow !== 0}>
+                <p class="pcard-note" style={{ margin: 0 }}>Crashes in a row: {said(h().crashesInARow)}. Wait before the device started again: {said(h().waitedS, ' s')}.</p>
+              </Show>
+            </>
+          )}</Show>
+        </div>
+
+        <div class="pcard" aria-label="Memory">
+          <p class="l0-label">Memory</p>
+          <Show when={health()} fallback={<p class="pcard-note" style={{ margin: 0 }}>{healthMissing()}</p>}>{(h) => (
+            <>
+              <span class="cfg-big">Memory pressure: {said(h().pressurePct, '%')}</span>
+              <span class="prow"><span>Heap</span><span>{size(h().heapUsed)} used of {size(h().heapCap)}</span></span>
+              <span class="prow"><span>Pages</span><span>{size(h().framesUsed)} used of {size(h().framesCap)}</span></span>
+              <p class={h().underPressure ? 'pcard-note cfg-refused' : 'pcard-note'} style={{ margin: 0 }}>
+                {h().underPressure === undefined ? 'Under pressure: not reported' : h().underPressure ? 'The device is under memory pressure.' : 'The device is not under memory pressure.'}
+              </p>
+            </>
+          )}</Show>
         </div>
 
         <div class="pcard" aria-label="Repairs since this start">
