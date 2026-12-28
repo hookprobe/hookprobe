@@ -33,3 +33,16 @@ a:hover { color: var(--hp-color-text-link-hover); text-decoration-thickness: var
 .on-dark, [data-theme="dark"] .on-light, [data-theme="dark"] [data-theme="light"] .on-dark { display: none; }
 .on-light, [data-theme="dark"] .on-dark, [data-theme="dark"] [data-theme="light"] .on-light { display: block; }
 @media print { .on-dark { display: none; } .on-light { display: block; } }
+/* The pieces of brand/channels.json. The dot field is the brand line as a picture: many nodes,
+   and the one that saw something. Its geometry is in brand/channels.json; rule K1 and export.py check it. */
+.piece { margin-block-end: var(--hp-space-48); }
+.piece:target { margin: 0; }
+.ink { background: var(--hp-color-surface-brand); color: var(--hp-color-text-on-brand); }
+.ink .quiet, .ink .lead { color: var(--hp-color-text-on-brand-secondary); }
+.paper { background: var(--hp-color-surface-raised); color: var(--hp-color-text-primary); }
+.field { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; }
+.whole { white-space: nowrap; }
+.ends { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; }
+.across { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--hp-space-16); width: 100%; }
+.point { border-top: var(--hp-border-width-hairline) solid var(--hp-color-border-strong); padding-top: var(--hp-space-8); }
+.ink .point { border-color: var(--hp-color-text-on-brand-secondary); }

@@ -12,7 +12,7 @@ sentence, 25 words at most. If a technical term is needed, explain it the first 
 | **Precise** | Numbers, names and mechanisms, not adjectives. | Blocked 214 SYN packets from 203.0.113.7 in 2 s. | Blocked some suspicious traffic. |
 | **Calm** | Steady when the network is not. The worse the news, the plainer the sentence. | Critical: printer-2 is contacting a known command server. Quarantine it? | URGENT!!! Your network is under attack! |
 | **Candid** | Says what is unfinished and what it cannot see, before the reader finds out. | Local retention: 9 days. Older events are gone unless you offload them. | Unlimited history. |
-| **Plain** | Short words, one idea per sentence, no vendor dialect. | Say what you want. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
+| **Plain** | Short words, one idea per sentence, no vendor dialect. | Pick the change. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
 <!-- END GENERATED:traits -->
 
 ## Writing rules
@@ -83,12 +83,14 @@ sentence, 25 words at most. If a technical term is needed, explain it the first 
 | unhackable, hack-proof, bulletproof, impenetrable, 100% secure, fully secure, military-grade, bank-grade, zero risk, guaranteed protection | No system is. One absolute costs the trust of every reader who knows that. | Name the mechanism and how it is verified: what is signed, what is checked, and what happens when the check fails. |
 | next-gen, next-generation, revolutionary, game-changing, world-class, best-in-class, cutting-edge, state-of-the-art, industry-leading, unparalleled, unrivalled | A superlative carries no information and sounds like every other vendor. | State the fact and the number, and let the reader conclude. |
 | seamless, seamlessly, effortless, effortlessly, frictionless, turnkey, synergy, holistic, leverage | Filler. It promises a feeling and describes nothing. | Say what the reader does and how many steps it takes. |
-| AI-powered, AI-driven, powered by AI, autonomous SOC, self-driving | The AI planner assists and never enforces. A vague AI claim hides that design and reads as hype. | Say what the AI does and what it cannot do: AEGIS proposes a plan as a diff; the deterministic reconciler applies it. |
+| AI-powered, AI-driven, powered by AI, autonomous SOC, self-driving | The AI planner assists and never enforces. A vague AI claim hides that design and reads as hype. | Say what the AI does, what it cannot do, and its status: a change is shown as a plan, you approve it, and the deterministic reconciler applies it. |
 | Oops, Uh-oh, Whoops, Something went wrong | Charm during a failure reads as carelessness, and it tells the operator nothing. | What happened, why, and the next step. |
 | open source, open-source | HookProbe software is source-available under HRL-1.0, which is not an open-source licence. The wrong word is a legal problem. | Write source-available for HookProbe software. Third-party components and the published hardware designs keep their own, correctly named licences. |
 | Autonomous SOC Platform | A retired line. Autonomous contradicts the operator-in-command design. | Use a line from the tagline table. |
 | whitelist, blacklist, master/slave, sanity check, man-in-the-middle | Inexact, and each has a term that names the thing. | allowlist, blocklist, primary and replica, quick check, on-path attacker. |
 | before it's too late, hackers are coming, cyber war | Fear sells once and costs trust. | What happened, what it means, and what to do. |
+| say so in plain language, say what you want in plain language, state the outcome you want | No AI planner runs on the device yet: it answers that none is configured. Planned work is never written as if it exists. | Every change is shown as a plan first, and applied only when you approve it. |
+| 469K, 7-POD, XDP/eBPF kernel reflex | It describes HookProbe 5, which HookProbe OS replaced, or a figure that no test supports. | A claim that is true today, with its status and its source. |
 <!-- END GENERATED:banned -->
 
 ## How to state a claim
@@ -116,10 +118,10 @@ Four parts, in this order: what happened, why, what still works, what to do next
 |---|---|---|---|
 | Describing how strong the protection is | Boot images are verified against Ed25519 and SLH-DSA signatures. An image that fails the check is refused. | Military-grade, unhackable protection. | A security reader discounts every absolute. A mechanism can be checked. |
 | Describing the licence | Source-available. Free for your household and for non-commercial research; a commercial licence for everyone else. | Free and open source. | HRL-1.0 is not an open-source licence. The wrong word is a legal and a trust problem. |
-| Describing what the AI does | AEGIS proposes a plan as a diff. You approve it; the reconciler applies and verifies it. | Our autonomous AI stops attacks for you. | The AI planner is never in the enforcement path. Overclaiming autonomy misstates the safety design. |
+| Describing what the AI does | Every change is shown as a plan, and you approve it. An AI planner that writes such a plan is planned; it will never enforce. | Our autonomous AI stops attacks for you. | The AI planner is never in the enforcement path. Overclaiming autonomy misstates the safety design. |
 | Naming a hardware model | HookProbe OS on Guardian hardware. | Guardian OS; the Fortress software. | There is one operating system. Hardware names are not software names. |
 | Stating how mature the product is | Pre-release. The release gate and its open items are public in the README. | Production-ready and enterprise-proven. | The readiness score is published. A claim above it is refuted by our own repository. |
-| Comparing with other products | No cloud tenant and no query language: describe the outcome in plain words. | Better than the market leaders. | Name our mechanism, not their weakness. Unverified comparisons are a legal risk and age badly. |
+| Comparing with other products | No cloud tenant and no query language: open the alert and read the evidence. | Better than the market leaders. | Name our mechanism, not their weakness. Unverified comparisons are a legal risk and age badly. |
 | Reporting a detection | 214 connections to 3 new countries in 10 minutes from printer-2. | Suspicious activity detected! | A number, an object and a time window let the operator act. |
 | Talking about compliance | Radio, safety and CRA conformity are open items on the public release gate. | CRA compliant. Certified secure. | Claim a certificate only when it has been issued. |
 | A feature tested only in QEMU | "Works in QEMU. Not yet run on hardware." | "Supported" | Readers plan around the word "supported" |

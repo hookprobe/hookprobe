@@ -66,3 +66,6 @@ __pycache__/
 /hardware/**/*.kicad_prl
 /hardware/**/*-backups/
 /hardware/**/fp-info-cache
+
+# Finished brand files (tools/brand/export.py)
+out/brand-kit/

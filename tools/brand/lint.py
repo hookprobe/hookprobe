@@ -27,6 +27,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import build  # noqa: E402
+import channels  # noqa: E402
 import colorlab  # noqa: E402
 import make  # noqa: E402
 import source  # noqa: E402
@@ -44,9 +45,11 @@ RECORDS = ("docs/adr/", "docs/factory/", "docs/research/", "docs/design/metal-ev
 NOT_OURS = {".git", "worktrees", "legacy", "node_modules", "target", "dist", "out", "vendor", "third_party"}
 NOTICES = ("LICENSE", "NOTICE", "THIRD_PARTY")
 PICTURES = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
-# Pictures and pages that others see and that carry their colours in the file; and how a colour is written in them.
-SHOWN = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "os/kernel/heqk-validation.html",
-         "docs/architecture/MissionControl.md", "docs/design/mission-control-ui-requirements.md")
+# What others see and that carries its colours and fonts in the file: every picture, page and stylesheet we write, and these two specs.
+SHOWN_FILES = (".svg", ".html", ".css")
+SHOWN_SPECS = ("docs/architecture/MissionControl.md", "docs/design/mission-control-ui-requirements.md")
+DATED = RECORDS + ("docs/design/heqk-status-",)
+STRICTER = ("os/mission-control/src/", "brand/templates/")         # read by rules of their own, which allow no written colour at all
 WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)", re.I)
 BITMAP = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|ico)$", re.I)
 SVG = "{http://www.w3.org/2000/svg}"
@@ -59,10 +62,14 @@ LOGO_COPIES = {"os/mission-control/src/components/LogoMark.tsx": 10, "os/mission
 DRAWN = re.compile(r"[\"'`]\s*(M\s*-?\d[-\d\s.,MLCZHVSQTAmlczhvsqta]{20,})[\"'`]")
 CONTENT = re.compile(r"(?<![\w-])content\s*:\s*([^;}]+)")
 LOGO_REF = re.compile(r"[\w./-]*hookprobe-(?:logo|emblem|app-tile)[\w-]*\.(?:svg|png)")
+GENERIC = {"inherit", "initial", "unset", "revert", "sans-serif", "monospace", "system-ui", "ui-monospace"}
+FAMILY = re.compile(r"(?<![\w-])(?:font-family|fontFamily)[\"']?\s*[:=]\s*(?:\{\s*)?(?:\"([^\"]*)\"|'([^']*)'(?=\s*[,}\n])|([^;{}<>]+))|(?<![\w-])font\s*:\s*([^;{}<>]+)")
+SIZE = re.compile(r".*(?:^|\s)[\d.]+(?:px|rem|em|pt|mm|vw|%)[^\s\"']*\s+", re.S)          # in `font: 700 12px/1.5 X` the font stands after the size
 # Text that names a thing instead of using it: generated tables, code, links, quotations, front matter.
 SKIP = [re.compile(p, re.S | re.M) for p in (
     r"\A---\n.*?\n---\n", r"<!-- BEGIN GENERATED:([a-z0-9-]+) -->.*?<!-- END GENERATED:\1 -->", r"^```.*?^```", r"<!--.*?-->",
     r"`[^`\n]*`", r"\]\([^)\n]*\)", r"https?://\S+", r"\"[^\"\n]{1,200}\"", r"“[^”]{1,200}”")]
+QUOTED = 2          # the last two of SKIP: a quoted word is only named, but a quoted line of ours must still be right
 
 
 def read(root, rel):
@@ -164,20 +171,38 @@ def word_hits(text: str, rules: dict) -> list:
     def hits(pattern, flags=0):
         for m in re.finditer(pattern, text, flags):
             yield text.count("\n", 0, m.start()) + 1, m.group(0)
+    low = text.lower()                      # a plain search first: it is far quicker than a pattern, and most words are not there
     for term in rules["terms"]:
-        for word in term["never"]:
+        for word in (w for w in term["never"] if w in text):
             out += [("V1", n, f"'{w}' should be '{term['canonical']}'") for n, w in hits(literal(word))]
     for group in rules["banned"]:
         # mode "never": every example fails. mode "review": the word has honest uses, so only the group's patterns fail.
-        for p in group.get("patterns", []) + ([literal(w) for w in group["examples"]] if group["mode"] == "never" else []):
+        for p in group.get("patterns", []) + ([literal(w) for w in group["examples"] if w.lower() in low] if group["mode"] == "never" else []):
             out += [("V2", n, f"'{w}'. {group['why']} Write instead: {group['instead']}") for n, w in hits(p, re.I)]
     return out
 
 
+def line_hits(text: str, rules: dict) -> list:
+    """(V3, line, message) where the words of an approved line stand in their order, but not as the line is written."""
+    def flat(x):
+        return re.sub(r"<[^<>]+>|[\s*_>]+", " ", x.replace("’", "'")).replace("  ", " ").lower()
+    lines = [x["text"] for x in rules["taglines"] if x["role"] != "Positioning sentence"]
+    ours, out = flat(" | ".join(lines + [x["text"] for x in rules["descriptions"]] + [v for v in rules["foundation"].values() if isinstance(v, str)])), []
+    for tag in lines:
+        words = [w for w in re.findall(r"[a-z]+", flat(tag)) if len(w) > 2]
+        near = r"(?:'s)?\W+(?:[\w']+\W+){0,3}?".join(words).replace("centre", "cent(?:re|er)")
+        out += [("V3", text.count("\n", 0, m.start()) + 1, f"'{' '.join(m.group(0).split())}' is not our line. Write it exactly: {tag}")
+                for m in re.finditer(r"\b" + near + r"\b", text.replace("’", "'"), re.I) if flat(m.group(0)) not in ours]
+    return out
+
+
 def check_text(text: str, rules: dict, where: str) -> list:
-    for pattern in SKIP:
+    for pattern in SKIP[:-QUOTED]:
         text = blank(text, pattern)
-    return [f"{rule} {where}:{n}: {msg}" for rule, n, msg in word_hits(text, rules)]
+    lines = line_hits(text, rules)
+    for pattern in SKIP[-QUOTED:]:
+        text = blank(text, pattern)
+    return [f"{rule} {where}:{n}: {msg}" for rule, n, msg in word_hits(text, rules) + lines]
 
 
 def check_themes(t) -> list:
@@ -300,13 +325,50 @@ def public_files(root) -> list:
     return sorted(found)
 
 
-def documents(root) -> list:
-    """Every document we write: all Markdown but the records, frozen and copied folders, and licence notices."""
-    found = set(public_files(root))
+def our_files(root, endings) -> list:
+    """Every file of ours with one of these endings: not in a frozen, copied or built folder, and no licence notice."""
+    found = []
     for at, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in NOT_OURS]
-        found.update(os.path.relpath(os.path.join(at, f), root) for f in files if f.endswith(".md") and not f.startswith(NOTICES))
-    return sorted(f for f in found if not f.replace(os.sep, "/").startswith(RECORDS))
+        found += [os.path.relpath(os.path.join(at, f), root).replace(os.sep, "/") for f in files if f.endswith(endings) and not f.startswith(NOTICES)]
+    return sorted(found)
+
+
+def documents(root) -> list:
+    """Every document we write: all Markdown but the dated records."""
+    return sorted(f for f in set(public_files(root)) | set(our_files(root, ".md")) if not f.replace(os.sep, "/").startswith(RECORDS))
+
+
+def shown_files(root) -> list:
+    """Every picture, page and stylesheet of ours that no stricter rule reads, and the specs that hold colours."""
+    return [f for f in our_files(root, SHOWN_FILES) if not f.startswith(DATED + STRICTER)] + [f for f in SHOWN_SPECS if os.path.exists(os.path.join(root, f))]
+
+
+def font_findings(src, t, product=False) -> list:
+    """[(F1, line, message)] for each font named in `src` that the brand does not use; in the product also for the headline face."""
+    ours = {n.lower() for x in ("sans", "display", "ui", "mono") for n in t.resolve(f"font.family.{x}")}
+    if product:
+        ours -= {n.lower() for n in t.resolve("font.family.display")} - {n.lower() for x in ("sans", "ui", "mono") for n in t.resolve(f"font.family.{x}")}
+    out = []
+    for m in FAMILY.finditer(src.code):
+        value = m.group(4) if m.group(4) is not None else next(g for g in m.groups() if g is not None)
+        if m.group(4) is not None:
+            value = SIZE.sub("", value) if SIZE.match(value) else ""       # `font: inherit` and `font: var(--t)` name no font
+        for name in re.sub(r"\bvar\((?:[^()]|\([^()]*\))*\)|\{[^}]*\}|!important", "", value).split(","):
+            name = name.strip().strip("\"'\\ ").lower()
+            if name and name not in ours and name not in GENERIC:
+                out.append(("F1", src.line(m.start()), f"{name} is not a font of ours. Use var(--hp-font-family-...)"))
+    if product:
+        out += [("F1", src.line(m.start()), "the headline face is not for the product. Use var(--hp-font-family-ui)") for m in re.finditer(r"--hp-font-family-display", src.code)]
+    return out
+
+
+def check_fonts(root, t) -> list:
+    """F1: no allowance. A foreign font changes how all of our words look."""
+    read_ = {f: _source(read(root, f), f) for f in shown_files(root) if f.endswith(SHOWN_FILES)}
+    read_.update((os.path.relpath(p, root), _source(read(root, os.path.relpath(p, root)), os.path.relpath(p, root))) for p in glob.glob(os.path.join(root, "brand/templates/*")))
+    return ([f"{r} {f}:{n}: {m}" for f, src in sorted(read_.items()) for r, n, m in font_findings(src, t)]
+            + [f"{r} {f}:{n}: {m}" for f, src in ui_sources(root).items() for r, n, m in font_findings(src, t, product=True)])
 
 
 def check_logos(root) -> list:
@@ -556,23 +618,61 @@ def lowerable(root, counts) -> list:
             for rule, files in sorted(base.items()) for f, allowed in sorted(files.items()) if counts.get(rule, {}).get(f, 0) < allowed]
 
 
+SHEER = re.compile(r"rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*[,/]\s*[\d.]+%?\s*\)", re.I)
+
+
+def foreign_colours(text, ours, sheer=False) -> list:
+    """[(line, message)] for each written colour that is not in `ours`; with `sheer`, one of ours may be see-through."""
+    out = []
+    for m in WRITTEN.finditer(text):
+        rgb = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(0), re.I)
+        clear = SHEER.fullmatch(m.group(0)) if sheer else None
+        if clear and ("#%02x%02x%02x" % tuple(map(int, clear.groups()))) in ours:
+            continue
+        if ("#%02x%02x%02x" % tuple(map(int, rgb.groups())) if rgb else m.group(0).lower()) not in ours:
+            out.append((text.count("\n", 0, m.start()) + 1, f"{m.group(0)} is not a colour of the palette"))
+    return out
+
+
 def check_shown_colours(root, t) -> list:
     """What we draw or specify outside the product: a picture or a spec holds colours of the palette only, a script has none but its generated block."""
     ours = {t.hex(p).lower() for p in t.index if p.startswith(("color.palette.", "color.signal."))}
     out = []
-    for g in SHOWN:
-        for path in sorted(glob.glob(os.path.join(root, g))):
-            rel = os.path.relpath(path, root)
-            text = read(root, rel)
-            for m in WRITTEN.finditer(text):
-                rgb = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(0), re.I)
-                if ("#%02x%02x%02x" % tuple(map(int, rgb.groups())) if rgb else m.group(0).lower()) not in ours:
-                    out.append(f"D1 {rel}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(0)} is not a colour of the palette")
+    for rel in shown_files(root):
+        out += [f"D1 {rel}:{n}: {m}" for n, m in foreign_colours(read(root, rel), ours)]
     for rel in build.SCRIPTS:
         text = blank(read(root, rel), build.COLOUR_BLOCK)
         out += [f"D1 {rel}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(0)} is written by hand. Name its role in SCRIPTS, tools/brand/build.py"
                 for m in WRITTEN.finditer(text)]
     return out
+
+
+SITE_FILES = UI_FILES + (".svg", ".html", ".md", ".mdx", ".txt", ".webmanifest")
+SITE_RULES = ("D1", "F1", "V1", "V2", "V3")
+
+
+def check_site(folder, t, rules) -> list:
+    """What a site in another repository shows: our colours, fonts, names, words and lines. Its layout is its own affair."""
+    ours, out = {t.hex(p).lower() for p in t.index if p.startswith(("color.palette.", "color.signal."))}, []
+    for rel in our_files(folder, SITE_FILES):
+        text = read(folder, rel)
+        src = _source(text, rel)
+        code = src.shown() if rel.endswith(UI_FILES + (".html", ".svg")) else text
+        out += [f"D1 {rel}:{n}: {m}" for n, m in foreign_colours(src.code if rel.endswith(UI_FILES) else text, ours, sheer=True)]
+        out += [f"{r} {rel}:{n}: {m}" for r, n, m in (font_findings(src, t) if rel.endswith(UI_FILES + SHOWN_FILES) else [])]
+        out += [f"{r} {rel}:{n}: {m}" for r, n, m in word_hits(code, rules) + line_hits(code, rules)]
+    return out
+
+
+def over(errs, allowed) -> tuple:
+    """(the findings of each rule and file that has more than `allowed` says, the counts)."""
+    counts, groups = {r: {} for r in SITE_RULES}, {}
+    for e in errs:
+        rule, where = e.split(" ", 2)[:2]
+        f = where.split(":")[0]
+        counts[rule][f] = counts[rule].get(f, 0) + 1
+        groups.setdefault((rule, f), []).append(e)
+    return [e for (rule, f), es in groups.items() if len(es) > allowed.get(rule, {}).get(f, 0) for e in es], counts
 
 
 def check_theme_colour(root, t) -> list:
@@ -619,7 +719,7 @@ def check(root) -> list:
     errs += check_strays(root) + check_themes(t) + check_palette(t) + check_contrast(t) + check_more_contrast(t) + check_separation(t) + check_recipes(t) + check_pictures(root) + check_bitmaps(root, rules) + check_briefs(root, rules)
     for rel in documents(root):
         errs += check_text(read(root, rel), rules, rel)
-    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_shown_colours(root, t) + check_names(root) + check_text_colour(root, t)
+    return errs + check_logos(root) + check_templates(root, t) + check_debt(root, t) + check_theme_colour(root, t) + check_shown_colours(root, t) + check_fonts(root, t) + channels.findings(root, rules, check_text) + check_names(root) + check_text_colour(root, t)
 
 
 def main(argv=None) -> int:
@@ -627,13 +727,15 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default=None, help="repository root (default: found from this file)")
     ap.add_argument("--text", nargs="+", metavar="FILE", help="check only the wording of these files")
     ap.add_argument("--css", nargs="+", metavar="FILE", help="check only the style values of these files")
+    ap.add_argument("--site", metavar="DIR", help="check the colours, fonts and words of a site in another repository")
+    ap.add_argument("--allow", metavar="FILE", help="with --site: the findings that are left there, per rule and file; a count may only fall")
     ap.add_argument("--explain", metavar="RULE", help="why a rule exists, what to do instead, and an example")
     ap.add_argument("--drift", action="store_true", help="list the brand debt that is allowed today; exit 0")
     ap.add_argument("--next", action="store_true", help="write the next piece of that work as an issue to file; exit 0")
     ap.add_argument("--update-baseline", action="store_true", help="record lower counts for Mission Control")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root) if a.root else tk.repo_root()
-    if a.update_baseline:
+    if a.update_baseline and not a.site:
         return update_baseline(root)
     if a.drift:
         return drift(root)
@@ -654,6 +756,15 @@ def main(argv=None) -> int:
             errs += [f"{r} {f}:{n}: {m}" for r, n, m in style_findings(text, t, f, expressive=True)]
             known = {**defined_names(root, "brand/dist/tokens.css"), **defined_names(root, "brand/dist/palette.css")}
             errs += [f"N1 {f}: reads {name}, which the tokens do not define" for name in unknown_names({f: _source(text, f)}, known)[0]]
+    elif a.site:
+        allowed = json.loads(read(".", a.allow)) if a.allow and os.path.isfile(a.allow) else {}
+        errs, counts = over(check_site(a.site, tk.Tokens(tk.load(root)), rules), allowed)
+        if a.update_baseline and (not allowed or not errs):
+            with open(a.allow, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump({r: dict(sorted(f.items())) for r, f in counts.items()}, fh, indent=2)
+                fh.write("\n")
+            errs = []
+        print("left: " + ", ".join(f"{r} {sum(f.values())}" for r, f in counts.items()))
     elif a.text:
         errs = []
         for f in a.text:

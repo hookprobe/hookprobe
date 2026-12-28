@@ -13,7 +13,7 @@
 
 | Value | What it means | What it looks like |
 |---|---|---|
-| **Evidence over assertion** | We show the proof. | Product: every alert drills down to the packets, flows and devices behind it. Marketing: every claim carries a number and a source. Engineering: a gate decides, not an opinion. |
+| **Evidence over assertion** | We show the proof. | Product: every alert drills down to the connections and devices behind it. Marketing: every claim carries a number and a source. Engineering: a gate decides, not an opinion. |
 | **Honest by default** | We say what is finished, what is not, and what the system cannot see. | The readiness score is public. Retention shows the measured window. The crypto inventory separates implemented from roadmap. |
 | **The operator is in command** | People decide. The system proposes, explains and carries out. | A plan arrives as a diff to approve. The AI never enforces. Letting legitimate traffic through is a release-blocking test. |
 | **Less, on purpose** | Fewer steps, fewer screens, fewer products. | One system and one console. A control the device cannot use is greyed with the reason, or absent. |
@@ -44,7 +44,7 @@ HYDRA, QSecBit and Senzorium are parts of one system and never separate products
 | **Evidence first** | Every alert comes with its evidence. | The evidence graph from device to report. The explanation panel: why, confidence, evidence, model, related events. | A detection rate or accuracy figure without a published test behind it. |
 | **Standalone and yours** | Runs with no account and no cloud. | Device identity exists before any account. Air-gapped operation. Retention measured and shown. | That the cloud is required, or that data leaves the device by default. |
 | **Verifiable trust** | Read the source. Verify the boot. | Source-available code. Boot images verified against Ed25519 and SLH-DSA signatures, failing closed. A published crypto inventory. | Open source; certified or compliant before a certificate is issued; hardware secure boot, because the fuses are not set. |
-| **Operated by intent** | Say what you want; approve the plan. | The deterministic reconciler works with no model. The AI planner is optional and never enforces. Enforcement observes by default. | Autonomous security, or an AI that blocks by itself. |
+| **Operated by intent** | See the plan before anything changes; approve it. | The deterministic reconciler works with no model. An AI planner that turns plain language into a plan is planned; it will never enforce. Enforcement observes by default. | Autonomous security, or an AI that blocks by itself. |
 <!-- END GENERATED:pillars -->
 
 ## Who we speak to
@@ -70,11 +70,11 @@ Copy these as they are.
 
 **One paragraph** (about 75 words; also the medium pitch)
 
-> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. You state the outcome you want in plain language; the system shows its plan as a diff and applies only what you approve.
+> HookProbe OS is a security operating system. Install it on a supported device and that device becomes a security operations centre: it observes the network, detects intrusions, keeps the evidence and helps you respond, from one console served by the device itself. It runs with no account and no cloud, even air-gapped. Every change is shown as a plan first, and applied only when you approve it.
 
 **Long pitch** (about 130 words, one minute spoken)
 
-> Most organizations cannot staff a SOC, and the tools assume they can: separate products, a cloud tenant, a query language. HookProbe OS takes the opposite route. It is one operating system. Put it on a supported device and that device observes your network, detects intrusions and keeps the evidence, and you run it from one console that the device serves itself, with no account and no cloud. When it raises an alert, it shows the packets, flows and devices behind it. When you want something changed, you say so in plain language and approve the plan. The source is there to read, every boot image is signature-checked, and it observes by default: blocking is a decision that policy makes. It is in pre-release, and what works today is published.
+> Most organizations cannot staff a SOC, and the tools assume they can: separate products, a cloud tenant, a query language. HookProbe OS takes the opposite route. It is one operating system. Put it on a supported device and that device observes your network, detects intrusions and keeps the evidence, and you run it from one console that the device serves itself, with no account and no cloud. When it raises an alert, it shows the connections and devices behind it. Every change is shown as a plan first, and applied only when you approve it. The source is there to read, every boot image is signature-checked, and it observes by default: blocking is a decision that policy makes. It is in pre-release, and what works today is published.
 
 **One page** (about 300 words)
 
@@ -82,7 +82,7 @@ Copy these as they are.
 >
 > **Why it is different.** Most security stacks are assembled from separate products, each with its own data, console and query language, and most need a cloud account before they show anything. HookProbe OS is one system: one data model, one evidence graph and one console, Mission Control, served by the device itself. It runs with no account and no cloud, including on an air-gapped network. Hardware does not change the software; it only unlocks capabilities.
 >
-> **How it works.** Senzorium observes. NAPSE detects. HYDRA adds threat intelligence. QSecBit turns it all into one resilience score. AEGIS lets the operator state an outcome in plain language, shows the plan as a diff, and applies it with a deterministic reconciler; the AI assists and never enforces. Every alert links to the evidence behind it.
+> **How it works.** Senzorium observes. NAPSE detects. HYDRA adds threat intelligence. QSecBit turns it all into one resilience score. AEGIS shows every change as a plan and applies it only when the operator approves; an AI planner is planned, and it will never enforce. Every alert links to the evidence behind it.
 >
 > **Why you can trust it.** The source is available to read and audit. Every boot image is signed with Ed25519 and SLH-DSA and checked by our bootloader before it runs; the control channel and TLS use hybrid post-quantum key exchange. Enforcement observes by default and is designed to drop only a confirmed attack or a resource-exhaustion event; tests that block every release check that legitimate traffic passes. Retention limits are measured and shown, not promised.
 >

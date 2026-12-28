@@ -11,12 +11,16 @@ import shutil
 import sys
 import tempfile
 import unittest
+import zlib
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import build  # noqa: E402
+import channels  # noqa: E402
 import colorlab  # noqa: E402
+import export  # noqa: E402
 import lint  # noqa: E402
 import make  # noqa: E402
 import source  # noqa: E402
@@ -410,14 +414,128 @@ class Repository(unittest.TestCase):
                 with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
                     fh.write(svg % colour)
                 self.assertEqual(rules_hit(lint.check_shown_colours(self.root, t)), want, (rel, colour))
-            os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last.svg"))
-        os.rename(os.path.join(self.root, "last.svg"), os.path.join(self.root, rel))
+            os.rename(os.path.join(self.root, rel), os.path.join(self.root, "last"))
+        os.rename(os.path.join(self.root, "last"), os.path.join(self.root, rel))
         self.assertEqual(rules_hit(lint.check(self.root)), {"D1"})      # and the gate asks for it
+
+    def test_a_new_page_anywhere_takes_our_colours_and_fonts(self):
+        t = tk.Tokens(tk.load(self.root))
+        for rel, want in (("os/new/page.html", {"D1", "F1"}), ("tools/x/style.css", {"D1", "F1"}), ("legacy/v1/x.css", set()), ("docs/adr/x.html", set())):
+            os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
+            with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
+                fh.write("<style>a { color: #00B4FF; font-family: Orbitron }</style>" if rel.endswith("html") else "a { color: #00B4FF; font: 700 12px/1.5 Orbitron, monospace }")
+            self.assertEqual(rules_hit(e for e in lint.check_shown_colours(self.root, t) + lint.check_fonts(self.root, t) if rel in e), want, rel)
+
+    def test_every_piece_place_and_profile_agrees_with_its_template_and_its_room(self):
+        path = os.path.join(self.root, channels.DATA)
+        good = channels.load(self.root)
+
+        def found(change):
+            d = json.loads(json.dumps(good))
+            change(d)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(d, fh)
+            return [e.split(": ", 1)[1] for e in channels.findings(self.root, RULES, lint.check_text)]
+        field = {"field": "Bio", "max": 150}
+        self.assertEqual(found(lambda d: None), [])
+        for change, want in ((lambda d: d["pieces"][0].update(id="nowhere"), 6), (lambda d: d["pieces"].append(d["pieces"][0]), 1), (lambda d: d["pieces"][0].update(safe=[400, 0, 400, 0]), 1),
+                             (lambda d: d["pieces"][0].pop("source"), 1), (lambda d: d["pieces"][0].update(template="none.html"), 2), (lambda d: d["profiles"][0]["fields"].append({**field, "text": "x" * 151}), 1),
+                             (lambda d: d["profiles"][0]["fields"].append({**field, "text": "Hookprobe is an AI-powered platform."}), 2), (lambda d: d["profiles"][0]["fields"].append({**field, "from": ["No such text"]}), 1),
+                             (lambda d: d["places"].append({"group": "x", "place": "x", "state": "made", "note": "soon"}), 1), (lambda d: d["places"][0].update(state="maybe"), 1)):
+            errs = found(change)
+            self.assertGreaterEqual(len(errs), 1, want)
+            self.assertLessEqual(len(errs), want, errs)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({**good, "places": good["places"][:1] + [{**good["places"][1], "state": "maybe"}]}, fh)
+        self.assertEqual(rules_hit(lint.check(self.root)) - {"G1"}, {"K1"})      # and the gate asks for it
+
+    def test_the_dot_grid_has_one_geometry_and_one_lit_dot(self):
+        data = channels.load(ROOT)
+        post = next(p for p in data["pieces"] if p["id"] == "post")
+
+        def found(ground="ink", rect='x="0" y="336" width="544" height="144"', at='cx="376" cy="408"', r="4", more=""):
+            return channels.dot_findings(post, data["dots"], f'<div class="side {ground}"><svg class="field" aria-hidden="true"><rect {rect} fill="url(#nodes)"/>'
+                                         f'<circle class="hit" {at} r="{r}"/><circle class="ring" {at} r="11"/>{more}</svg><div class="safe"></div></div>')
+        self.assertEqual(found(), [])
+        for errs, want in ((found(ground="paper"), "Jet Black only"), (found(more='<circle class="hit" cx="8" cy="8" r="4"/>'), "one lit dot"), (found(more='<line x1="0"/>'), "one lit dot"),
+                           (found(at='cx="380" cy="408"'), "place of a dot"), (found(r="9"), "place of a dot"), (found(rect='x="0" y="330" width="544" height="144"'), "keeps its step"),
+                           (found(at='cx="376" cy="200"'), "inside the grid"), (found(rect='x="96" y="336" width="320" height="144"'), "edge to edge")):
+            self.assertEqual(len(errs), 1, errs)
+            self.assertIn(want, errs[0])
+
+    def test_a_parked_piece_is_made_only_by_name_and_says_so(self):
+        made = []
+        with mock.patch.object(export, "one", lambda b, w, o, p, final=False: made.append(p["id"]) or ""), mock.patch.object(export, "crowded", lambda *a: []), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(export.main(["--browser", "none", "--out", os.path.join(self.root, "kit")]), 0)
+            parked = {p["id"] for p in channels.load(ROOT)["pieces"] if p.get("parked")}
+            self.assertTrue(made and parked)
+            self.assertFalse(parked & set(made))
+            made.clear()
+            export.main(["--browser", "none", "--out", os.path.join(self.root, "kit"), "--only", "leaflet"])
+        self.assertEqual(made, ["leaflet"])
+
+    def test_a_piece_has_the_size_of_its_entry(self):
+        css = channels.css(channels.load(ROOT), tk.Tokens(TREE), build.type_parts)
+        self.assertIn("@page business-card { size: 91mm 61mm; margin: 0; }", css)
+        self.assertIn("#youtube-banner .side { width: 1280px; height: 720px; zoom: 2; }", css)
+        self.assertIn("#business-card .safe { inset: 8mm 8mm 8mm 8mm; }", css)
+        self.assertNotIn("clamp(", css)           # a piece has one size, so its type does not change with the window
+
+    def test_television_and_paper_values(self):
+        self.assertEqual([colorlab.bt709(h, 8) for h in ("#FFFFFF", "#000000")], [(235, 128, 128), (16, 128, 128)])
+        self.assertEqual((colorlab.bt709("#FFFFFF", 10), colorlab.bt709("#FF0000", 8)), ((940, 512, 512), (63, 102, 240)))
+        for h, want in (("#FFFFFF", (100, 0, 0)), ("#000000", (0, 0, 0)), ("#FF0000", (54.3, 80.8, 69.9))):
+            for got, w in zip(colorlab.lab_d50(h), want):
+                self.assertAlmostEqual(got, w, delta=0.1)
+
+    def test_an_export_without_our_fonts_is_called_a_draft(self):
+        for name in ("SpaceGrotesk[wght].ttf", "SpaceGrotesk-Italic.ttf", "Inter.woff2", "notes.txt"):
+            with open(os.path.join(self.root, name), "w", encoding="utf-8"):
+                pass
+        self.assertEqual({k: os.path.basename(v) for k, v in export.find_fonts(self.root).items()}, {"Space Grotesk": "SpaceGrotesk[wght].ttf", "Inter": "Inter.woff2"})
+        self.assertEqual(export.find_fonts(None), {})
+
+    def test_a_piece_and_its_print_file_hold_our_fonts_only(self):
+        self.assertIn(":root { --hp-font-family-ui: var(--hp-font-family-sans); }", lint.read(ROOT, "brand/dist/pieces.css"))
+        ours = b"<< /BaseFont /AAAAAA+SpaceGrotesk-Light /FontName /BAAAAA+Inter-Regular >>"
+        self.assertEqual(export.other_fonts(ours), [])
+        packed = b"5 0 obj << >> stream\n" + zlib.compress(b"<< /BaseFont /CAAAAA+.SFNS-Bold >>") + b"\nendstream"
+        self.assertEqual(export.other_fonts(ours + packed), [".SFNS-Bold"])
+
+    def test_a_site_elsewhere_is_held_to_our_colours_fonts_and_words(self):
+        site = os.path.join(self.root, "last")
+        os.makedirs(os.path.join(site, "src"))
+        for text, want in (("<p style={{ color: '#00B4FF' }}>Hookprobe</p>", {"D1", "V1"}), ("<p style={{ color: 'rgb(27 43 54 / 0.5)', fontFamily: 'Inter' }}>HookProbe</p>", set()), ("<p>AI-powered</p>", {"V2"}),
+                           ("<p style={{ fontFamily: 'Orbitron' }}>One node's detection becomes everyone's protection</p>", {"F1", "V3"})):
+            with open(os.path.join(site, "src/a.tsx"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            errs = lint.check_site(site, tk.Tokens(TREE), RULES)
+            self.assertEqual(rules_hit(errs), want, text)
+            _, counts = lint.over(errs, {})
+            self.assertEqual(lint.over(errs, counts)[0], [])
+            self.assertEqual(lint.over(errs, {})[0], errs)
+
+    def test_a_font_is_read_in_every_form_it_is_written(self):
+        t = tk.Tokens(TREE)
+        for code, name, want in (("a{font-family:'Red Hat', sans-serif}", "x.css", 1), ("a{font:700 12px/1.5 'Red Hat',monospace}", "x.css", 1), ('<text font-family="Red Hat, Arial">', "x.svg", 1),
+                                 ("<p style={{ fontFamily: 'Red Hat' }}>", "x.tsx", 1), ("a{font-family:Orbitron,Exo}", "x.css", 2), ("a{font-family:var(--x, Inter)}", "x.css", 0),
+                                 ('<text font-family="JetBrains Mono, Consolas, monospace">', "x.svg", 0), ("a{font:inherit}b{font:700 12px/1.5 var(--hp-font-mono)}", "x.css", 0),
+                                 ("a{font-family:Inter}", "x.css", 0), ("/* font-family: Orbitron */", "x.css", 0)):
+            self.assertEqual(len(lint.font_findings(lint._source(code, name), t)), want, code)
+        headline = lint._source("a{font-family:var(--hp-font-family-display)}b{font-family:'Space Grotesk'}", "x.css")
+        self.assertEqual((len(lint.font_findings(headline, t)), len(lint.font_findings(headline, t, product=True))), (0, 2))
+
+    def test_an_approved_line_is_written_as_it_is(self):
+        for text, want in (("One node's detection. Everyone's protection.", set()), ("One node’s detection.\nEveryone’s protection.", set()), ("**One node's detection → everyone's protection**", {"V3"}),
+                           ('We say "One node\'s detection is everyone\'s protection".', {"V3"}), ("Read every line, verify each and every boot.", {"V3"}), ("One node reports a detection.", set()),
+                           ("Give every network its own security operations centre, run by the people who own the network.", set()), ("Your network's own security operations center.", {"V3"}),
+                           ("HookProbe OS is an AI-native security operating system.", set()), ("`One node's detection becomes everyone's protection.`", set())):
+            self.assertEqual(rules_hit(lint.check_text(text, RULES, "x.md")), want, text)
 
     def test_a_mission_control_spec_names_no_colour_of_an_old_look(self):
         t = tk.Tokens(tk.load(self.root))
         for rel in ("docs/architecture/MissionControl.md", "docs/design/mission-control-ui-requirements.md"):
-            self.assertIn(rel, lint.SHOWN)
+            self.assertIn(rel, lint.SHOWN_SPECS)
             os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
             for row, want in (("| links | #00B4FF |", {"D1"}), ("| critical | #D33F49 |", set()), ("Emerald, issue #1386", set())):
                 with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
@@ -723,7 +841,7 @@ class Guidance(unittest.TestCase):
 
     def test_every_rule_the_code_reports_has_a_card(self):
         code = ""
-        for f in ("lint.py", "tokens.py", "styles.py"):
+        for f in ("lint.py", "tokens.py", "styles.py", "channels.py"):
             with open(os.path.join(ROOT, "tools/brand", f), encoding="utf-8") as fh:
                 code += fh.read()
         self.assertEqual(sorted(c["id"] for c in RULES["checks"]), sorted(set(re.findall(r"[\"']([A-Z]\d)(?=[ \"'])", code))))

@@ -5,7 +5,7 @@
   * OKLab / OKLCH (Bjorn Ottosson, 2020) for perceptual distance; dE here is OKLab distance x 100
   * colour-vision-deficiency simulation, Machado, Oliveira and Fernandes (2009), severity 1.0
   * the contrast grade used by color.palette in tokens.json
-  * HSL for the printed tables
+  * HSL, Lab and television values for the printed tables
 
 Everything is a pure function of its arguments, so the gate is deterministic.
 """
@@ -174,3 +174,18 @@ def hsl(h: str) -> tuple:
     else:
         hh = (r - g) / d + 4
     return round(hh * 60) % 360, round(s * 100), round(l * 100)
+
+
+def lab_d50(h: str) -> tuple:
+    """CIE L*a*b* under D50, the light a printer measures in. sRGB primaries, adapted with Bradford."""
+    r, g, b = (srgb_to_linear(c) for c in hex2rgb(h))
+    xyz = (0.4360747 * r + 0.3850649 * g + 0.1430804 * b, 0.2225045 * r + 0.7168786 * g + 0.0606169 * b, 0.0139322 * r + 0.0971045 * g + 0.7141733 * b)
+    x, y, z = (v ** (1 / 3) if v > 216 / 24389 else (24389 / 27 * v + 16) / 116 for v in (xyz[0] / 0.96422, xyz[1], xyz[2] / 0.82521))
+    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
+
+
+def bt709(h: str, bits: int) -> tuple:
+    """Y Cb Cr of ITU-R BT.709 in the narrow range of television. The screen values are taken as they are, as video tools do."""
+    r, g, b = (c / 255 for c in hex2rgb(h))
+    y, k = 0.2126 * r + 0.7152 * g + 0.0722 * b, 2 ** (bits - 8)
+    return tuple(math.floor(v * k + 0.5) for v in (16 + 219 * y, 128 + 224 * (b - y) / 1.8556, 128 + 224 * (r - y) / 1.5748))

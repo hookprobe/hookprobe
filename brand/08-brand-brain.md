@@ -1,0 +1,198 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# The brand brain
+
+What HookProbe knows about itself, in a form that a person can read and a program can check. The decision behind it is
+[ADR 0091](../docs/adr/0091-brand-brain.md) (proposed). **The records described here are planned.** What exists today is marked.
+
+## Where to look
+
+| You want to know | Read | State |
+|---|---|---|
+| Mission, audience, messages, approved descriptions | [Strategy](01-strategy.md), from `rules.json` | Exists |
+| How to say it, names, banned words | [Voice](02-voice.md), from `rules.json` | Exists |
+| How it looks | [`DESIGN.md`](../DESIGN.md), from `tokens.json` | Exists |
+| Whether it is true | `records/claims/` | Planned |
+| Whether we may use this file | `records/assets/`; the logo files are in [`assets.json`](assets.json) now | Planned |
+| Where we speak in public | [`channels.json`](channels.json) | Exists |
+| Who made it, with whom and when | Production records, in the website's private repository | Planned |
+| What a page is for | Page records, in the website's private repository | Planned |
+
+If two sources disagree about the product, the code and its tests win. Then correct the other one.
+
+## Rules for every record
+
+- One record is one JSON file. Its name is its id: `records/claims/port-scan-detection.json`.
+- The id never changes and is never used again.
+- Write only what a program cannot work out. Size, dimensions and checksum come from the file. Author, dates and history come from git.
+- A record that needs a private fact lives in the private repository. Nothing here names a person, a place or a price.
+
+### States
+
+| State | Means | Who sets it |
+|---|---|---|
+| `draft` | Being made | Anyone, a run included |
+| `review` | Ready for a person to look at | Anyone, a run included |
+| `approved` | May be used. `approval` names the pull request | The approver |
+| `published` | In use in public. `published` says where and since when | The publisher |
+| `archived` | No longer used. Kept | The owner |
+| `rejected` | Not to be proposed again. `reason` says why | The approver |
+| `restricted` | May be used only as `restriction` says | The approver |
+| `superseded` | Replaced. `supersededBy` names the new record | The owner |
+
+An approved record never goes back to `draft`. A change is a new record.
+
+## Claims
+
+A claim is one sentence that we may say in public.
+
+```json
+{
+  "id": "brute-force-detection",
+  "state": "review",
+  "claim": "HookProbe OS notices repeated login attempts on a service.",
+  "status": "Proven on hardware",
+  "evidence": [{"file": "docs/design/heqk-parity-gaps.md", "ref": "G36", "shows": "hardware"}],
+  "checked": "2026-12-28",
+  "never": ["stops every brute-force attack"],
+  "about": "HookProbe OS"
+}
+```
+
+| Field | Rule |
+|---|---|
+| `claim` | One sentence, in our words, true today. It may not hold a banned word |
+| `status` | One of the five in the [claim table](02-voice.md) |
+| `evidence` | At least one file in this repository, with a heading, a row or a rule number in it. `shows` is `code`, `qemu` or `hardware` |
+| `checked` | The day a person last compared the claim with its evidence. After 90 days it is listed as due |
+| `never` | Stronger wordings that people reach for and that are not true |
+| `about` | A name from `terms` in `rules.json` |
+
+"Proven on hardware" needs evidence that shows `hardware`. "Tested in QEMU" needs `qemu` or `hardware`. A claim about a competitor
+also needs a public link and is due after 30 days.
+
+## Assets
+
+An asset is a file that we use again: logo, icon, photo, video, sound, screenshot, diagram, font, slide deck, print file.
+
+```json
+{
+  "id": "emblem-pin",
+  "state": "approved",
+  "name": "Emblem pin, gold on Jet Black",
+  "kind": "print",
+  "file": "brand/templates/pin-card.html",
+  "for": {"audience": ["public"], "channel": ["event"], "language": "en"},
+  "rights": {"owner": "FORENSICS SRL", "licence": "trademark", "source": "made by us"},
+  "claims": [],
+  "review": "2027-12-31",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3145"}
+}
+```
+
+| Field | Rule |
+|---|---|
+| `kind` | `logo`, `icon`, `font`, `picture`, `photo`, `screenshot`, `diagram`, `video`, `sound`, `animation`, `slides`, `document`, `print`, `component` |
+| `file` | A path in the repository. For a master over 5 MB: `store`, `key` and `sha256` |
+| `for` | Audience, channel and language it was made for |
+| `rights` | Owner, licence and where it came from. A picture made with a model says so in `source`. A photo of a person needs `consent`, and lives in the private repository |
+| `claims` | The ids of the claims it states |
+| `review` | The day somebody looks at it again, or the day a licence ends |
+
+The check works out the size, the dimensions, the checksum, duplicates and where the file is used. A file without rights cannot be
+`approved`. The logo files keep their generated list; their records are generated with it.
+
+## Productions
+
+A production is the work that makes assets: a product video, a photo day, a launch, an event stand. An asset is what comes out.
+
+```json
+{
+  "id": "pin-and-card",
+  "state": "review",
+  "stage": "pre-production",
+  "brief": {"objective": "People we meet remember the name", "audience": "People at events", "message": "brand line", "claims": []},
+  "deliverables": [{"what": "Card for the pin, front and back", "asset": "emblem-pin", "due": "2027-01-31"}],
+  "roles": {"owner": "brand-manager", "approver": "operator"},
+  "sets": [{"id": "desk", "template": "table-top", "place": "studio", "scenes": ["pin-in-hand"]}],
+  "scenes": [{"id": "pin-in-hand", "shots": ["s1"]}],
+  "shots": [{"id": "s1", "shows": "The pin on its card, held", "equipment": ["camera-1", "softbox-1"], "status": "planned"}],
+  "equipment": [{"id": "camera-1", "kind": "camera"}, {"id": "softbox-1", "kind": "light"}],
+  "schedule": [{"day": "2027-01-20", "set": "desk", "call": "09:00"}],
+  "decisions": [],
+  "result": null
+}
+```
+
+The stages run in this order: `brief`, `planning`, `pre-production`, `production`, `post-production`, `review`, `approved`, `distributed`, `archived`. A
+production may go back one stage. The reason goes into `decisions`, which only grows.
+
+- **Links hold.** A shot names a scene that exists, a scene belongs to a set, a deliverable ends as an asset record. The check refuses a loose end.
+- **Sets can be reused.** A set with `template` takes its light, camera and background from `set-templates/`.
+- **A small job stays small.** Only `brief`, `deliverables`, `roles` and `stage` are required. A social card needs no shot list.
+- **It is private.** People, places, budgets and call sheets stay in the private repository, in fields of the same record.
+
+## Pages
+
+A page record says why a page exists. The words of the page stay in the page.
+
+```json
+{
+  "id": "how-detection-works",
+  "path": "/neural-kernel/",
+  "state": "review",
+  "purpose": "Explain how detection works, to people who will check it",
+  "audience": "security engineers",
+  "intent": "learn",
+  "topic": "kernel-level intrusion detection",
+  "claims": ["brute-force-detection"],
+  "next": "/features/",
+  "review": "2027-03-31"
+}
+```
+
+`intent` is `learn`, `compare`, `act` or `find`. The page check reads the built page and fails on: an address that vanished without a
+redirect, a missing or doubled title or description, a canonical address that is not the page's own, more than one main heading, structured data
+that cannot be read, a dead internal link, a picture without a text alternative, a wrong name, a banned word, and a claim that is not `approved`.
+It only reports a title over 60 characters, a description over 160, and a page that no other page links to.
+
+Two pages with the same `topic` and `intent` compete with each other. The check lists them. A person decides which one stays.
+
+## Channels
+
+These records exist. [`channels.json`](channels.json) holds every place we appear: the pieces we make for it, our profiles with
+their exact texts, and what is still open. The guide is [Everywhere people meet us](09-channels.md), and rule K1 checks it.
+A profile we do not own, or cannot show that we own, gets no entry and no post.
+
+One approved text can be adapted for each channel. The claims stay the same: an adapted text names the same claim ids and adds none.
+
+## Roles
+
+A role is a list of things a person may do. One person may hold several. Nobody approves their own work on a public claim, the logo or a price.
+
+| Role | May | May not |
+|---|---|---|
+| Brand administrator (the operator) | Decide palette, logo, names, brand line, licence wording, prices; give roles | Skip the check |
+| Brand manager | Approve texts, assets and briefs that follow the rules | Change a rule alone |
+| Designer | Make and hand in assets | Approve them |
+| Creative producer | Run productions, set stages | Publish |
+| Content editor | Write pages, articles and posts | Approve a claim |
+| Search manager | Change titles, descriptions and links; read the figures | Change a claim |
+| Website administrator | Publish what is approved; roll back | Change its content |
+| Reviewer, approver | Refuse; approve what the role covers | Approve their own work |
+| Reader | Read | Anything else |
+| Agent or factory run | Write `draft` and `review`; raise objections | Approve, publish, or change a rule |
+
+## How it can grow
+
+Build the right-hand column only when its trigger has happened.
+
+| Need | Today | Trigger | Then |
+|---|---|---|---|
+| Many records | One file each | The check takes over five seconds | A generated index |
+| Many people | GitHub roles | More than five people edit at the same time | Owners per folder |
+| Languages | `language` in a record | The first approved page in a second language | One record per language, linked by `translates` |
+| Brand variants | None | A partner contract asks for one | A token layer on top of ours, never a copy |
+| Large files | Git | The first master over 5 MB | A file store; the record keeps the checksum |
+| An editor for people who do not use git | None | Two such people work here each week | A form in the website's admin console that opens a pull request |
+| Proof for an auditor | Git history and factory traces | A customer asks | An export of records with their pull requests |
+| Backup | Every clone; the website's own backups | - | - |
