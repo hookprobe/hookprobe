@@ -1,6 +1,7 @@
 """Self-tests for the L2 heal loop: classifier, autofix guard, GitHub triage mapping (ADR 0063)."""
 import json
 import os
+import re
 import sys
 import unittest
 from types import SimpleNamespace
@@ -96,6 +97,15 @@ class Classifier(unittest.TestCase):
 
     def test_vuln_ids_extracted(self):
         self.assertEqual(classify.classify_text(LOGS["vulnerable_dependency"])["ids"], ["RUSTSEC-2026-0387"])
+
+    def test_every_wiring_rule_and_a_withdrawn_package_are_known(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "g0_wiring.py")) as f:
+            rules = set(re.findall(r"\bW\d+\b", f.read()))
+        self.assertIn("W8", rules)
+        for w in rules:
+            self.assertEqual(classify.classify_text(f"  FAIL: {w} something\n  [FAIL] CI wiring meta-gate")["category"], "ci_wiring", w)
+        got = classify.classify_text("error[yanked]: detected yanked crate (try `cargo update -p spin`)\n  [FAIL] cargo-deny os/kernel")
+        self.assertEqual((got["category"], got["action"]), ("vulnerable_dependency", "autofix"))
 
     def test_signature_stable_across_noise(self):
         a = classify.classify_text("2026-11-07T21:00:01.123Z test result: FAILED. took 1.23s at 0xdeadbeef")

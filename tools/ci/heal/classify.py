@@ -29,12 +29,12 @@ RULES = [
     ("secret_leak", "human", "secrets", [
         r"SECRET TRIPWIRE", r"leaks? found", r"WRN leaks found", r"Secret detected"]),
     ("vulnerable_dependency", "autofix", "g4", [
-        r"error\[vulnerability\]", r"found \d+ (?:high|critical) severity vulnerabilit",
+        r"error\[(?:vulnerability|yanked)\]", r"found \d+ (?:high|critical) severity vulnerabilit",
         r"\b\d+ (?:high|critical)\b.*vulnerabilit"]),
     ("supply_chain_policy", "human", "g4", [
         r"error\[(?:rejected|unlicensed|unmaintained|banned|wildcard|source-not-allowed|unsound|notice)\]",
         r"failed to satisfy license requirements"]),
-    ("ci_wiring", "human", "g0", [r"FAIL: W[1-7] "]),
+    ("ci_wiring", "human", "g0", [r"FAIL: W\d+ "]),
     # ADR 0067 D11: a heqk driver file without a row in docs/security/driver-provenance.md (#1495). A person must
     # read the file's cited sources and assign its class, so this is a decision, not an autofix.
     ("driver_provenance", "human", "g0", [r"provenance: FAIL driver files with no row"]),
