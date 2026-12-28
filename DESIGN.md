@@ -136,10 +136,10 @@ Three laws decide most questions:
 3. **Meaning never rests on colour alone.** Every status and severity carries a word and a glyph.
 
 Light is the default theme, and serves documents, print and bright rooms. Dark is the theme Mission Control uses
-today. Both use the same token
-names, so nothing is ever inverted by a filter. Tokens come in three tiers: primitives (`color.palette`,
-`color.signal`), semantic roles (`color.dark`, `color.light`, the scales) and component recipes (`components` above).
-Code uses the last two tiers only.
+today. Both use the same token names, so nothing is ever inverted by a filter. In CSS a token's name leaves out the
+theme and joins the parts with hyphens: `colors.dark.status.critical-fg` is `var(--hp-color-status-critical-fg)`.
+Tokens come in three tiers: primitives (`color.palette`, `color.signal`), semantic roles (`color.dark`, `color.light`,
+the scales) and component recipes (`components` above). Code uses the last two tiers only.
 
 ## Colors
 
@@ -239,10 +239,10 @@ every side. The lockup is at least 120 px wide and the emblem at least 20 px. Us
 
 ## Motion & Micro-interaction
 
-Motion explains a change of state and then stops. State changes take 120 ms, surfaces enter in 200 ms and leave in
-120 ms, layout shifts take 320 ms. The 2400 ms pulse belongs to live status only. There is no parallax, no looping
-decoration and no animated gradient. When the reader prefers reduced motion every duration becomes 0 ms; the
-generated CSS does this already.
+Motion explains a change of state and then stops. State changes take 120 ms, surfaces enter in 200 ms and leave in 120
+ms, layout shifts take 320 ms: `var(--hp-motion-transition-surface-enter)` holds the time and the curve. The 2400 ms
+pulse belongs to live status only. There is no parallax, no looping decoration and no animated gradient. When the
+reader prefers reduced motion every duration becomes 0 ms; the generated CSS does this already.
 
 ## Voice & Content Strategy
 
@@ -255,7 +255,7 @@ generated CSS does this already.
 | **Plain** | Short words, one idea per sentence, no vendor dialect. | Say what you want. Review the plan. Apply it. | Leverage intent-based orchestration to seamlessly empower your SOC. |
 <!-- END GENERATED:traits -->
 
-- Write names exactly as the terminology table in `@brand/rules.json` gives them: HookProbe OS, Mission Control, heqk,
+- Write names exactly as the terminology table in `@brand/rules.json` gives them: HookProbe OS, Mission Control, heqk (the kernel),
   AEGIS, NAPSE, HYDRA, QSecBit, Senzorium.
 - An error says what happened, why, and what to do next. It names the object and says what still works.
 - A button names its action and its object. Sentence case. No exclamation marks.

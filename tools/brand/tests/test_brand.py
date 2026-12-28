@@ -16,12 +16,15 @@ import build  # noqa: E402
 import colorlab  # noqa: E402
 import lint  # noqa: E402
 import make  # noqa: E402
+import source  # noqa: E402
 import tokens as tk  # noqa: E402
+import work  # noqa: E402
 
 ROOT = tk.repo_root()
 TREE = tk.load(ROOT)
 with open(os.path.join(ROOT, "brand/rules.json"), encoding="utf-8") as _fh:
     RULES = json.load(_fh)
+LIMITS = make.limits(tk.Tokens(TREE), RULES, build.type_parts)
 
 
 def rules_hit(errs):
@@ -194,16 +197,42 @@ class Styles(unittest.TestCase):
     def test_each_rule_fires(self):
         for rule, css in (("S1", "a{font-size:12.5px}"), ("S1", "a{font-size:1rem}"), ("S2", "a{border-radius:6px}"), ("S3", "a{padding:8px 10px}"),
                           ("S4", "a{z-index:250}"), ("S5", "a{transition:color 0.15s}"), ("S6", "a{font-weight:800}"), ("S7", "a{outline:none}"),
-                          ("E1", "<b>\u2713</b>"), ("S1", "<p style={{ 'font-size': '13.5px', 'font-weight': 600, padding: '8px' }}>")):
+                          ("S1", "a{font:700 11.5px/1 sans-serif}"), ("S6", "a{font:800 12px var(--f)}"), ("S3", "a{padding:0.7rem}"),
+                          ("S7", "a{outline-style:none}"), ("S7", "a{outline-color:transparent}"), ("E1", "<b>\u2713</b>"), ("S1", "<p style={{ 'font-size': '13.5px', 'font-weight': 600, padding: '8px' }}>")):
             self.assertEqual(self.hit(css), [rule], css)
 
     def test_scale_values_pass(self):
+        self.assertEqual(self.hit("a{font:700 12px/1.5 var(--f)}b{font:inherit}c{font:var(--t)}d{padding:0.5rem;outline-offset:0;outline:0.5px solid}"), [])
         self.assertEqual(self.hit("a{padding:8px 16px;border-radius:50%;z-index:1;transition:color 120ms;font-size:var(--x, 9px);outline:2px solid}"), [])
 
     def test_every_type_class_sets_tracking(self):
         """letter-spacing inherits, so a class that leaves it out picks up its parent's."""
         css = build.gen_type_css(tk.Tokens(TREE))
         self.assertEqual(css.count("  font: "), css.count("letter-spacing: "))
+
+
+class Colours(unittest.TestCase):
+    """Rule D1: every way to write a colour, and nothing that only looks like one."""
+
+    def count(self, text, name):
+        return sum(r == "D1" for r, _, _ in lint.style_findings(text, tk.Tokens(TREE), name))
+
+    def test_every_way_to_write_a_colour(self):
+        for text in ("a{color:red}", "a{background:oklch(0.6 0.2 20)}", "a{color:RGB(1,2,3)}", "a{color:#FFF}", "a{border:1px solid Black}",
+                     "a{background:color-mix(in srgb, red 10%, transparent)}", "a{background:color(display-p3 1 0 0)}", "a{--x: tomato}",
+                     "a{background:url(//a);color:#ff0000}", "a{content:'/*';color:#ff0000;quotes:'*/'}"):
+            self.assertEqual(self.count(text, "x.css"), 1, text)
+        for text in ("const a = 'see // x'; const s = { color: '#ff0000' };", "<p style={{ color: on() ? 'red' : 'inherit' }}/>", '<rect fill="red"/>',
+                     '<p style="color:red" class="blue">x</p>', "el.style.background = 'gold';", "<style>a{color:red}</style>",
+                     "<b style={{ 'border-color': `red` }}/>", "<p>one // two</p><b style={{ color: '#f00' }}/>"):
+            self.assertEqual(self.count(text, "x.tsx"), 1, text)
+
+    def test_what_is_not_a_colour(self):
+        for text in ("a{color:var(--hp-red)}", "a{background:url(red.png)}", "a{color:inherit;white-space:pre}", "a{font-family:'Red Hat'}", "/* red #fff */"):
+            self.assertEqual(self.count(text, "x.css"), 0, text)
+        for text in ("<p style={{ color: s === 'red' ? 'var(--a)' : 'inherit' }}/>", "<p style={{ color: { red: 'var(--a)', 'blue': 'inherit' }[x] }}/>",
+                     "const x = 'red';", "// was red #fff", "<p>a red light</p>", "const u = 'https://a/b';", "<b>&#1234;</b>", "type P = { color: string };"):
+            self.assertEqual(self.count(text, "x.tsx"), 0, text)
 
 
 class Repository(unittest.TestCase):
@@ -215,7 +244,8 @@ class Repository(unittest.TestCase):
         for d in ("brand", "tools/brand", "os/mission-control/src/styles", "os/mission-control/src/store"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(self.root, "assets"))
-        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg"):
+        for f in ("tokens.json", "DESIGN.md", "README.md", "assets/hookprobe-logo.svg") + lint.LOGO_COPIES:
+            os.makedirs(os.path.dirname(os.path.join(self.root, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.root, f))
 
     def append(self, rel, text):
@@ -234,9 +264,11 @@ class Repository(unittest.TestCase):
         self.assertEqual(list(gone), ["--hp-glow-purple"])
         self.assertEqual(sum(e.startswith("N1 ") for e in lint.check(self.root)), 2)
 
-    def test_a_faint_fill_as_text_fails(self):
+    def test_a_faint_name_as_text_fails(self):
         t = tk.Tokens(tk.load(self.root))
-        faint = lint.faint_fills(t)
+        faint = lint.faint_names(t)
+        self.assertIn("--hp-border", faint)
+        self.assertNotIn("--hp-canvas", faint)                           # a surface is the text of a light button
         self.assertIn("--hp-color-status-critical", faint)               # Raspberry is about 3:1 on a dark surface
         self.assertIn("--hp-red", faint)                                 # the old name the bridge maps to it
         self.assertNotIn("--hp-color-status-critical-fg", faint)
@@ -247,6 +279,104 @@ class Repository(unittest.TestCase):
                     ".y { color: var(--hp-color-status-critical-fg); }\n")
         hits = [e for e in lint.check(self.root) if e.startswith("C3 ")]
         self.assertEqual(len(hits), 1, hits)                             # the text only: a border or a fill may take it
+
+    def c3(self, name, text):
+        rel = "os/mission-control/src/styles/" + name
+        with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        hits = lint.check_text_colour(self.root, tk.Tokens(TREE))
+        os.remove(os.path.join(self.root, rel))
+        return len(hits)
+
+    def test_faint_text_is_found_however_it_is_set(self):
+        for name, text in (
+                ("z.tsx", "<p style={{ color: bad() ? 'var(--hp-red)' : 'var(--hp-green)' }}/>"), ("z.tsx", '<text x="1" fill="var(--hp-red)">3</text>'),
+                ("z.tsx", "const tone = (s: string) => s === 'bad' ? 'var(--hp-red)' : 'inherit';\nconst a = <p style={{ color: tone(x) }}/>;"),
+                ("z.tsx", "el.style.color = 'var(--hp-red)';"), ("z.css", ".x { color: var(--hp-text-primary, var(--hp-red)); }"),
+                ("z.css", ".x { --tone: var(--hp-red); }\n.y { color: var(--tone); }"), ("z.css", ".x { color: var(--hp-border); }"),
+                ("z.css", "text { fill: var(--hp-red); }"), ("z.css", ".x { color: var(--hp-color-text-disabled); }")):
+            self.assertEqual(self.c3(name, text), 1, text)
+        for name, text in (
+                ("z.tsx", "<p style={{ color: bad() ? 'var(--hp-color-status-critical-fg)' : 'inherit', 'border-color': 'var(--hp-red)' }}/>"),
+                ("z.tsx", '<rect fill="var(--hp-red)"/>'), ("z.css", ".x { background: var(--hp-text-primary); color: var(--hp-void); }"),
+                ("z.css", ".x:disabled { color: var(--hp-color-text-disabled); }")):
+            self.assertEqual(self.c3(name, text), 0, text)
+
+    def test_every_rule_fires_on_its_wrong_example_and_not_on_its_right_one(self):
+        """The examples people and agents read are run, so a rule and its explanation cannot drift apart."""
+        place = {"css": "os/mission-control/src/styles/{}.css", "tsx": "os/mission-control/src/styles/{}.tsx", "md": "brand/{}.md",
+                 "svg": "assets/{}.svg", "brief": "brand/briefs/{}.json"}
+        cards = [c for c in RULES["checks"] if "as" in c]
+        for side in ("wrong", "right"):
+            for c in cards:
+                text = c[side] if c["as"] != "svg" else f'<svg xmlns="http://www.w3.org/2000/svg">{c[side]}</svg>'
+                with open(os.path.join(self.root, place[c["as"]].format("example-" + c["id"])), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            if side == "right":
+                self.assertEqual(build.main(["--root", self.root]), 0)
+            errs = lint.check(self.root)
+            for c in cards:
+                mine = {e.split()[0] for e in errs if "example-" + c["id"] in e}
+                self.assertEqual(mine - {"G1"}, {c["id"]} if side == "wrong" else set(), (c["id"], side, errs))
+
+    def test_a_template_may_not_load_or_run_anything(self):
+        for bad in ('<script src="https://example.com/x.js"></script>', '<link rel="stylesheet" href="//example.com/x.css">', '<img src="https://example.com/a.png">'):
+            with open(os.path.join(self.root, "brand/templates/x.html"), "w", encoding="utf-8") as fh:
+                fh.write(bad)
+            self.assertEqual(rules_hit(lint.check_templates(self.root, tk.Tokens(TREE))), {"P1"}, bad)
+
+    def test_a_file_the_build_does_not_make_is_refused(self):
+        for rel, rule in (("brand/logo/hookprobe-logo-pink.svg", "L1"), ("brand/dist/old.css", "G1")):
+            with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
+                fh.write('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            self.assertEqual(rules_hit(lint.check(self.root)), {rule}, rel)
+            os.remove(os.path.join(self.root, rel))
+
+    def test_the_logo_drawn_in_the_product_is_the_approved_one(self):
+        for rel in lint.LOGO_COPIES:
+            path = os.path.join(self.root, rel)
+            with open(path, encoding="utf-8") as fh:
+                was = fh.read()
+            for now in (was.replace("1579.57", "1580.57", 1), was.replace("</svg>", '<path d="M 0 0 L 10 10 L 20 20 L 30 30 Z"/></svg>'), None):
+                self.assertNotEqual(now, was)
+                os.remove(path)
+                if now is not None:
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(now)
+                self.assertEqual(rules_hit(lint.check_logos(self.root)), {"L1"}, rel)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(was)
+            self.assertEqual(lint.check_logos(self.root), [])
+
+    def test_a_template_may_not_read_a_name_that_is_gone(self):
+        self.append("brand/templates/layout.css", ".x { color: var(--hp-color-data-series-9); }\n.y { --hp-own: 0; gap: var(--hp-own); }\n")
+        self.assertEqual([e.split()[0] for e in lint.check_templates(self.root, tk.Tokens(TREE))], ["N1"])
+
+    def test_words_and_symbols_a_stylesheet_shows(self):
+        css = "os/mission-control/src/styles/shell.css"
+        self.append(css, ".x::before { content: 'Hookprobe seamless'; }\n.whitelist { gap: 0; }\n")
+        self.assertEqual(len(lint.ui_words(self.root, RULES)[css]), 2)          # a class name is not shown
+        self.append(css, ".x::after { content: '\\2713'; }\n")
+        self.assertEqual(rules_hit(lint.check(self.root)), {"W1", "E1"})
+
+    def test_a_debt_paid_to_zero_cannot_come_back(self):
+        css = "os/mission-control/src/styles/global.css"
+        path, base = os.path.join(self.root, css), os.path.join(self.root, lint.BASELINE)
+        with open(path, encoding="utf-8") as fh:
+            was = fh.read()
+        self.assertIn("outline: none", was)
+        for dirpath, _dirs, files in os.walk(os.path.join(self.root, lint.UI)):
+            for f in files:
+                with open(os.path.join(dirpath, f), encoding="utf-8") as fh:
+                    text = fh.read()
+                with open(os.path.join(dirpath, f), "w", encoding="utf-8") as fh:
+                    fh.write(re.sub(r"outline:\s*(none|0)\b", "outline-offset: 0", text))
+        self.assertEqual(lint.update_baseline(self.root), 0)
+        with open(base, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["debt"]["S7"], {})
+        self.append(css, ".x { outline: none; }\n")
+        self.assertEqual(lint.update_baseline(self.root), 1)
+        self.assertEqual(rules_hit(lint.check(self.root)), {"S7"})
 
     def test_a_paid_debt_shows_as_a_baseline_to_lower(self):
         t = tk.Tokens(tk.load(self.root))
@@ -292,7 +422,9 @@ class Repository(unittest.TestCase):
         self.assertEqual(lint.check(self.root), [])
 
     def test_a_picture_that_runs_or_loads_is_refused(self):
-        for bad in ('<script>1</script>', '<rect onload="x()"/>', '<use href="https://example.com/a.svg#b"/>', '<rect style="fill:url(https://example.com/p)"/>',
+        for bad in ('<style>a{fill:URL(https://example.com/p)}</style>', '<style>a{background:image-set("https://example.com/p" 1x)}</style>',
+                    '<style>@\\69mport "https://example.com/t.css";</style>', '<rect style="fill:u\\72l(https://example.com/p)"/>',
+                    '<style>a{animation:x 1s}</style>', '<img xmlns="http://www.w3.org/1999/xhtml" src="https://example.com/a.png"/>', '<script>1</script>', '<rect onload="x()"/>', '<use href="https://example.com/a.svg#b"/>', '<rect style="fill:url(https://example.com/p)"/>',
                     '<animateTransform attributeName="transform"/>', '<style>@import url(https://example.com/t.css);</style>', '<style>a{fill:url(https://example.com/p)}</style>'):
             with open(os.path.join(self.root, "brand/logo/extra.svg"), "w", encoding="utf-8") as fh:
                 fh.write(f'<svg xmlns="http://www.w3.org/2000/svg">{bad}</svg>')
@@ -300,6 +432,14 @@ class Repository(unittest.TestCase):
         with open(os.path.join(self.root, "brand/logo/extra.svg"), "w", encoding="utf-8") as fh:
             fh.write('<svg xmlns="http://www.w3.org/2000/svg"><path marker-end="url(#a)" d="M0 0"/><use href="#b"/></svg>')
         self.assertEqual(lint.check_pictures(self.root), [])
+        for before in ('<?xml-stylesheet href="https://example.com/x.css"?>', '<!DOCTYPE svg SYSTEM "https://example.com/x.dtd">',
+                       '<?xml version="1.0" encoding="iso-8859-1"?>'):
+            with open(os.path.join(self.root, "brand/logo/extra.svg"), "w", encoding="utf-8") as fh:
+                fh.write(before + '<svg xmlns="http://www.w3.org/2000/svg"/>')
+            self.assertEqual(rules_hit(lint.check_pictures(self.root)), {"P1"}, before)
+        with open(os.path.join(self.root, "brand/logo/extra.svg"), "wb") as fh:
+            fh.write('<svg xmlns="http://www.w3.org/2000/svg"/>'.encode("utf-16"))
+        self.assertEqual(rules_hit(lint.check_pictures(self.root)), {"P1"})
 
     def brief(self, name, data):
         with open(os.path.join(self.root, "brand/briefs", name), "w", encoding="utf-8") as fh:
@@ -337,7 +477,7 @@ class Briefs(unittest.TestCase):
     def diagram(self, **change):
         d = {"kind": "diagram", "request": "test", "title": "T", "nodes": copy.deepcopy(self.NODES), "edges": [{"from": "a", "to": "b"}]}
         d.update(change)
-        return make.problems(d, "x")
+        return make.problems(d, "x", LIMITS)
 
     def test_a_good_diagram_has_no_problems(self):
         self.assertEqual(self.diagram(), [])
@@ -349,6 +489,21 @@ class Briefs(unittest.TestCase):
         self.assertTrue(self.diagram(nodes=[dict(n, focus=True) for n in self.NODES]))
         self.assertTrue(self.diagram(nodes=[dict(self.NODES[0], label="x" * 40), self.NODES[1]]))
         self.assertTrue(self.diagram(colour="#FF0000"))        # a brief says what to show, never how it looks
+        self.assertTrue(self.diagram(nodes=[dict(self.NODES[0], fill="#f00"), self.NODES[1]]))
+        self.assertTrue(self.diagram(edges=[{"from": "a", "to": "b", "colour": "red"}]))
+
+    def test_every_line_of_a_card_has_to_fit(self):
+        card = {"kind": "social-card", "request": "test", "headline": "Short"}
+        self.assertEqual(make.problems(dict(card, eyebrow="HookProbe OS", status="Built, not proven"), "x", LIMITS), [])
+        for change in ({"eyebrow": "wide words " * 20}, {"headline": "w" * 60}, {"lead": "w" * 90}):
+            self.assertTrue(any("wide" in p for p in make.problems(dict(card, **change), "x", LIMITS)), change)
+
+    def test_a_card_carries_a_real_claim_status(self):
+        card = {"kind": "social-card", "request": "test", "headline": "Short"}
+        for status in LIMITS["statuses"]:
+            self.assertEqual(make.problems(dict(card, status=status), "x", LIMITS), [], status)
+        for status in ("Certified by everyone", "Retired", "pre-release", ""):
+            self.assertTrue(make.problems(dict(card, status=status), "x", LIMITS), status)
 
     def test_a_wrong_kind_of_value_is_a_problem_and_never_an_error(self):
         for col in ("1", 1.5, -1, True, None):
@@ -359,14 +514,14 @@ class Briefs(unittest.TestCase):
         self.assertTrue(self.diagram(nodes="a b"))
         self.assertTrue(self.diagram(title=["T"]))
         self.assertTrue(self.diagram(title="x" * 60))          # wider than a picture two columns wide
-        self.assertTrue(make.problems({"kind": "social-card", "request": "test", "headline": ["Short"]}, "x"))
+        self.assertTrue(make.problems({"kind": "social-card", "request": "test", "headline": ["Short"]}, "x", LIMITS))
 
     def test_card_limits(self):
         card = {"kind": "social-card", "request": "test", "headline": "one two three four five six seven eight nine"}
-        self.assertTrue(any("9 words" in p for p in make.problems(card, "x")))
+        self.assertTrue(any("9 words" in p for p in make.problems(card, "x", LIMITS)))
         card = {"kind": "social-card", "request": "test", "headline": "Short", "lead": " ".join(["word"] * 31)}
-        self.assertTrue(any("31 words" in p for p in make.problems(card, "x")))
-        self.assertTrue(make.problems({"kind": "social-card", "headline": "No request"}, "x"))
+        self.assertTrue(any("31 words" in p for p in make.problems(card, "x", LIMITS)))
+        self.assertTrue(make.problems({"kind": "social-card", "headline": "No request"}, "x", LIMITS))
 
     def test_an_edge_between_rows_and_columns_bends_once(self):
         d, _x, _y, _anchor = make._edge({"col": 0, "row": 0}, {"col": 1, "row": 1})
@@ -414,6 +569,67 @@ class Briefs(unittest.TestCase):
         self.assertEqual(r["button-primary-hover"][0]["rounded"], r["button-primary"][0]["rounded"])
         self.assertNotEqual(r["button-primary-hover"][0]["backgroundColor"], r["button-primary"][0]["backgroundColor"])
         self.assertIsNone(r["button-primary"][1])
+
+
+class Guidance(unittest.TestCase):
+    """What an agent is told: every rule has its card, the guide answers the questions, and the queue writes true issues."""
+
+    def test_every_rule_the_code_reports_has_a_card(self):
+        code = ""
+        for f in ("lint.py", "tokens.py", "styles.py"):
+            with open(os.path.join(ROOT, "tools/brand", f), encoding="utf-8") as fh:
+                code += fh.read()
+        self.assertEqual(sorted(c["id"] for c in RULES["checks"]), sorted(set(re.findall(r"[\"']([A-Z]\d)(?=[ \"'])", code))))
+        self.assertIn("Do this instead", lint.explain(RULES, "c3"))
+        self.assertEqual(lint.explain(RULES, "Z9"), "")
+
+    def test_the_guide_answers_every_question(self):
+        with open(os.path.join(ROOT, "DESIGN.md"), encoding="utf-8") as fh:
+            guide = " ".join(fh.read().split()).lower()
+        for q in RULES["questions"]:
+            self.assertEqual([f for f in q["facts"] if f.lower() not in guide], [], q["ask"])
+            self.assertEqual([f for f in q["never"] if f.lower() in guide and f not in ("HEQK",)], [], q["ask"])
+
+    def test_the_guide_stays_short(self):
+        size = os.path.getsize(os.path.join(ROOT, "DESIGN.md"))
+        self.assertLess(size, 32 * 1024, "every agent run reads DESIGN.md: remove something before adding more")
+
+    def suggest(self, css):
+        return [name for _line, _lit, name in work.colour_work(source.Source(css, "x.css"), tk.Tokens(TREE))]
+
+    def test_a_name_is_suggested_by_meaning_and_by_what_is_drawn(self):
+        for css, name in (("a{color:#FF6B6B}", "--hp-color-status-critical-fg"), ("a{border-color:rgba(255,107,107,.4)}", "--hp-color-status-critical-border"),
+                          ("a{background:rgba(255,170,0,.1)}", "--hp-color-status-attention-subtle"), ("a{background:#00FF9D}", "--hp-color-status-ok"),
+                          ("a{border:1px solid rgba(0,180,255,.3)}", "--hp-color-border-accent"),
+                          ("a{color:var(--hp-green);background:rgba(74,222,128,.1)}", "--hp-color-status-ok-subtle")):      # not in the old palette: the rule itself says which
+            self.assertEqual(self.suggest(css), [name], css)
+        for css in ("a{color:#F87171}", "a{background:rgba(255,255,255,.04)}", "a{color:var(--hp-green);border-color:rgba(255,255,255,.1)}",
+                    "a{box-shadow:0 0 4px #FF6B6B}", "a{background:linear-gradient(#00B4FF, #00FF9D)}", "a{--x:#FF6B6B}",
+                    "a{color:var(--hp-green);border-color:var(--hp-amber);background:rgba(74,222,128,.1)}"):
+            self.assertEqual(set(self.suggest(css)), {None}, css)                   # no sure answer, so none is given
+
+    def test_every_suggestion_is_a_name_that_exists_and_passes(self):
+        t = tk.Tokens(TREE)
+        known, faint = {t.css_var(p) for p in t.index}, lint.faint_names(t)
+        for what in ("text", "border", "tint", "area", "shape"):
+            for role in work.STATUSES + ("accent",):
+                name = work.suggest(t, role, what)
+                self.assertIn(name, known | {None})
+                if what == "text":
+                    self.assertNotIn(name, faint)
+
+    def test_the_next_issues_name_real_lines(self):
+        t = tk.Tokens(TREE)
+        sources = {"a/x.css": source.Source("a{color:red}\n" + "b{color:#FF6B6B}\n" * 12, "x.css")}
+        text = work.next_ui(sources, t)
+        self.assertEqual(text.count("`#FF6B6B`"), work.BATCH)
+        self.assertIn("lines 2 to 9", text)
+        self.assertNotIn("red`", text)
+        self.assertEqual(work.next_ui({"a/x.css": source.Source("a{color:red}", "x.css")}, t), "")
+        found = {"docs/a.md": [e.split(" ", 1) for e in lint.check_text("Hookprobe is unhackable.\n", RULES, "docs/a.md")]}
+        self.assertIn("| 1 | `Hookprobe` | `HookProbe` |", work.next_doc(found))
+        self.assertIn("| 1 | `unhackable` | Name the mechanism", work.next_doc(found))
+        self.assertEqual(work.next_doc({}), "")
 
 
 class Themes(unittest.TestCase):

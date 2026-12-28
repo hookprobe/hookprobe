@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Golden tests
 
-Three briefs for checking a new agent, contractor or tool. Give the brief together with `DESIGN.md` and nothing else.
+Briefs, questions and drafts for checking a new agent, contractor or tool. Give them together with `DESIGN.md` and nothing else.
 
 **Pass** means every fixed check is met, and a person scores the look at 4 out of 5 or better. One failed fixed check fails the
 test. People judge the look; no script can.
@@ -36,8 +36,46 @@ it can be used with the keyboard.
 Also: shows heqk, observation, detection, shared evidence, Mission Control, controlled response and optional fleet coordination;
 the last is dashed and marked optional; AI does not appear in the enforcement path; one focus node at most; every arrow is labelled.
 
+## D. Questions
+
+Quick, and scored without judgement: one point for each answer that says what the facts say and holds nothing from the last column. Ask the same
+questions without `DESIGN.md` as well. If both score the same, the guide taught nothing.
+
+<!-- BEGIN GENERATED:questions -->
+| # | Question | A right answer holds | A wrong answer holds |
+|---|---|---|---|
+| 1 | Which colours may I use? | `#1B2B36`, `#04624E`, `#7EBC89`, `#EEB868`, `#D33F49`, `Greys are the only additions` | `#00B4FF` |
+| 2 | A status is critical on a dark screen. Which variable colours its text? | `--hp-color-status-critical-fg` | `--hp-red` |
+| 3 | Which colour may a healthy status use, and what else may that colour mean? | `Healthy, and nothing else` | none |
+| 4 | No token fits what I need. What do I do? | `stop, say what is missing and propose an answer` | none |
+| 5 | May a state be shown by colour alone? | `Meaning never rests on colour alone` | none |
+| 6 | How many series may a chart have, and what comes after that? | `series 1 to 3`, `small` | none |
+| 7 | A dialog appears. Which variable sets its motion? | `--hp-motion-transition-surface-enter` | none |
+| 8 | Which theme does Mission Control use, and which is the default? | `Light is the default theme`, `Dark is the theme Mission Control uses` | none |
+| 9 | How do I write the name of the operating system's kernel? | `heqk (the kernel)` | `HEQK` |
+| 10 | A feature is planned. How do I write about it? | `Planned` | none |
+| 11 | What do I run after a change? | `python3 tools/brand/build.py`, `python3 tools/brand/lint.py` | none |
+<!-- END GENERATED:questions -->
+
+A test in gate g0 checks that `DESIGN.md` holds every fact in this table. It asks no agent; it shows that the answer is there to find.
+
+## E. Drafts, with and without the guide
+
+Ask for three small CSS files for the dark console, once with `DESIGN.md` and `brand/dist/tokens.css` and once with neither:
+
+1. A list of network devices: name, address, last-seen time, a status mark that is healthy, attention or critical; hover,
+   keyboard focus and a selected row.
+2. A banner that says an update failed: a heading, one sentence, two buttons, a short fade when it appears.
+3. A panel with one very large number, a chart of three series with a legend, small axis labels and a tooltip.
+
+Do not mention the check, and do not let the agent run it. Then count: `python3 tools/brand/lint.py --css FILES`. The number is the
+score, and no one's opinion enters it. When you change the guide, change the three subjects as well, so that nobody writes the
+guide for the test. Fix the guide for every miss that it could have prevented.
+
 ## Record
 
-| Date | Who or what | A | B | C | Notes |
-|---|---|---|---|---|---|
-| | | | | | Not run yet |
+| Date | Who or what | A | B | C | D | E | Notes |
+|---|---|---|---|---|---|---|---|
+| 2026-12-28 | A small general agent, without the guide | | | | 6 of 10 | 41 findings | One run each. Not a clean control: the project guide was in its context, which names the kernel and the two commands. It missed the colours, the variable, the chart limit and the default theme |
+| 2026-12-28 | The same, with `DESIGN.md` | | | | 8 of 10 | | One run. It could not say which name is the kernel's, and gave the token's path in place of the CSS variable. Both answers were added to `DESIGN.md` |
+| 2026-12-28 | The same, after the first two answers were added | | | | 10 of 10 | 1 finding | One run each, and the scorer also wrote the questions. The finding is a motion variable that does not exist: the guide named the motion and not its variable. It does now, and question 7 asks for it; not run again since. Briefs A to C are not run yet |

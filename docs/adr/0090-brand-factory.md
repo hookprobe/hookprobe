@@ -20,7 +20,7 @@ The question: is that a second factory, or a capability of the one we have?
 | Logo | One original lockup and emblem; five cut files with checksums | `assets/hookprobe-logo.svg`, `brand/logo/`, `brand/assets.json` | Verified | The favicon is unchanged |
 | Colour | Mission Control: cyan `#00B4FF`, canvas `#0A0A0F`, green `#00FF9D`, amber `#ffaa00`, red `#FF6B6B` | `os/mission-control/src/styles/global.css` | Verified | 194 hard-coded colours in 12 files |
 | Type | System sans stack and JetBrains Mono, named in CSS; no font file is shipped | `global.css` (`--hp-font`, `--hp-font-mono`) | Verified | Fonts for the website are an open decision |
-| Tokens | W3C Design Tokens 2025.10, three tiers, 24 component recipes | `tokens.json` | Verified; values proposed | Mission Control does not load them yet |
+| Tokens | W3C Design Tokens 2025.10, three tiers, 24 component recipes | `tokens.json` | Verified; values proposed | Mission Control did not load them then. It does since 2026-12-28 (#3091) |
 | Themes | Mission Control is dark only (`color-scheme: dark`). The tokens define dark and light, 94 roles each | `global.css`, `tokens.json` | Verified | No light theme in the product; no high-contrast theme |
 | Components | Astro 7 and SolidJS 1.9, own components, one icon file, no component library | `os/mission-control/src/components/` | Verified | Recipes exist as tokens, not as code |
 | Guidelines | `DESIGN.md` and six chapters, tables generated from `tokens.json` and `brand/rules.json` | `DESIGN.md`, `brand/` | Verified; proposed | Operator approval |
@@ -106,8 +106,8 @@ repository into line with the brand, through the task types that already exist:
 - `docs-fix` and `cleanup` for a wrong name or a banned word in `docs/`;
 - `mc-ui-fix` for a hard-coded colour or a wrong word in Mission Control.
 
-`python3 tools/brand/lint.py --drift` lists that work, one line per item. A person files an item as an issue and
-labels it, as for any factory run. No new task type is added now.
+`python3 tools/brand/lint.py --drift` lists that work, one line per item, and `--next` writes the next pieces as issues. A
+person files an item and labels it, as for any factory run. No new task type is added now.
 
 ### D5. Checks
 
@@ -119,6 +119,10 @@ Gate g0 runs the brand lint. This record adds four rules:
 | **P1** | A brand picture holds something that runs, loads from outside or moves |
 | **B1** | A brief is malformed, too long for its layout, or asks for a look; or a made picture has no brief |
 | **W1** | Mission Control source gains a wrong name or a banned word. The count per file may fall and never rise |
+
+**Added 2026-12-28.** Rules C3 and N1. Every rule is written once, in `checks` of `brand/rules.json`, with the reason, the
+exception and, where it judges written work, a wrong and a right example that the tests run. A test also checks that
+`DESIGN.md` still answers a fixed list of questions. No model takes part in any check.
 
 A picture made from a brief is compared byte for byte with the committed one (rule G1), so a token change that
 alters a picture shows up in the pull request as a changed file for a person to look at. That is the only picture
@@ -182,7 +186,7 @@ its four lines from the protected paths, by a person's pull request.
 
 ## What is built, and what is not
 
-**Built and tested** (`tools/brand/tests/`, 38 tests with those already there): the renderer for both kinds of brief, rules T5, P1, B1 and
+**Built and tested** (`tools/brand/tests/`): the renderer for both kinds of brief, rules T5, P1, B1 and
 W1, the drift report, the design-tool script. **Tested by hand on one workstation:** the script makes a design
 file with 118 variables, and the made pictures render to PNG, in FigCraft 0.21.0.
 
@@ -193,7 +197,8 @@ draws words as written.
 
 **Not built:**
 
-- Filing drift as issues automatically. Today a person files them.
+- Filing drift as issues automatically. `--next` writes them; a person files them.
+- Measuring the reviewer against people's decisions. There are too few brand runs to compare.
 - A comparison of rendered pictures of the website, Mission Control and a diagram. No tool for it runs in CI.
 - Removing the colour literals left in Mission Control. It loads the tokens since 2026-12-28; rule D1 stops new debt and
   the drift report counts what is left.

@@ -16,30 +16,66 @@ down what is missing, propose an answer, and wait.
 
 `python3 tools/brand/lint.py` runs in gate g0.
 
-| Rule | Fails when |
-|---|---|
-| **G1** | A generated file is out of date |
-| **T1 to T4** | `tokens.json` is not valid or points to a missing token |
-| **T5** | A role exists in one theme and not in the other |
-| **T6** | A colour outside the palette: a brand colour that is not one of the five named ones, a `color.palette` entry that is not a grey, or any other token with a colour of its own |
-| **C1** | A text, button or status pair is below its WCAG 2.2 contrast |
-| **C2** | Two colours that must be told apart are too close, including for colour-blind readers |
-| **C3** | Mission Control sets text in a status or severity fill that is below 4.5:1 on a dark surface. Text takes the `-fg` name |
-| **R1** | A component recipe uses a raw value where a token belongs |
-| **V1** | Public text uses a wrong name |
-| **V2** | Public text uses a banned word |
-| **L1** | A logo is used that is not an approved asset |
-| **P1** | A brand picture holds something that runs, loads from outside or moves |
-| **B1** | A brief is malformed, too long for its layout, or asks for a look; or a made picture has no brief |
-| **D1** | Mission Control gains a hard-coded colour |
-| **S1 to S6** | Mission Control gains a font size, radius, spacing, `z-index`, duration or font weight that is not on the scale |
-| **S7** | Mission Control removes another focus outline |
-| **E1** | Mission Control gains a text symbol or emoji where an icon belongs |
-| **W1** | Mission Control source gains a wrong name or a banned word |
-| **N1** | Mission Control reads a `--hp-*` name that nothing defines, or one the bridge retires |
+`python3 tools/brand/lint.py --explain D1` prints one rule. The rules are written in [`rules.json`](rules.json), `checks`.
+
+<!-- BEGIN GENERATED:checks -->
+| Rule | Fails when | Why | Do this instead | Exception |
+|---|---|---|---|---|
+| **G1** | A generated file is out of date, or `brand/dist/` holds a file that the build does not make | Two copies of one value drift apart | Run `python3 tools/brand/build.py` and commit the result | None |
+| **T1** | A name or a group in `tokens.json` has a shape the format does not allow | Other tools read this file | Use a name without braces or dots; a token is not also a group | None |
+| **T2** | A token has no type, or an unknown one | The build cannot write a value without its type | Set `$type` on the token or on its group | None |
+| **T3** | A token points to one that does not exist, to itself or to another type | The value would be empty on the page | Point to an existing token of the same type | None |
+| **T4** | A token's value does not fit its type, or its hex and its components differ | One colour would have two values | Correct the value | None |
+| **T5** | A role exists in one theme and not in the other | A screen would fall back to the other theme's value | Give the role a value in both themes | None |
+| **T6** | A token holds a colour that is not one of the five or a grey | The palette is five colours, fixed by the operator | Point the token to one of the five or to a grey | `outsidePalette` in `tokens.json`, with the reason. The operator decides |
+| **C1** | A text, button or status pair is below its WCAG 2.2 contrast | It cannot be read | Use a pair that passes, or change the role | None. The pairs are the contract in `tokens.json` |
+| **C2** | Two colours that must be told apart are too close, also for colour-blind readers | Two states would look the same | Choose another of the five, or tell them apart by shape and word | A named pair in `separation`, with who decided it and why. It is itself a limit |
+| **C3** | Mission Control sets text in a colour that is below 4.5:1 on a dark surface | A fill is made for areas; as text it is too faint | Take the `-fg` name of the status, or a `--hp-color-text-` name | A disabled control may use `--hp-color-text-disabled` |
+| **R1** | A component recipe uses a raw value, an unknown property or a missing token | A recipe is how a token reaches a component | Name a token | None |
+| **V1** | Public text uses a wrong name | One thing has one name | Take the spelling from `terms` in `brand/rules.json` | A word in backticks or quotation marks is named, not used |
+| **V2** | Public text uses a banned word | An empty or false claim costs trust | Say what it does and how that is checked | A word in backticks or quotation marks is named, not used |
+| **L1** | A logo is used, or lies in `brand/logo/`, that is not an approved asset; or the emblem drawn in Mission Control differs from it | A wrong logo is the most visible fault a brand can have | Use a file from `brand/assets.json`. Copy the emblem's path exactly | None |
+| **P1** | A brand picture runs, moves or loads something, or a template loads from another host | A picture is opened by strangers, and a device may have no network | Draw it with plain shapes and keep every part in the file | None |
+| **B1** | A brief is malformed, too long for its layout, claims an unknown status or asks for a look; or a made picture has no brief | A brief says what to show; the build decides how | Shorten the text, or remove the field | None |
+| **D1** | Mission Control gains a hard-coded colour | A colour written by hand does not follow the palette | Choose a variable by what the colour means, never by the nearest value | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **S1** | Mission Control gains a font size that is off the scale | Too many sizes read as noise | Use a type token | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **S2** | Mission Control gains a radius that is off the scale | Corners should look related | Use `--hp-radius-` | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **S3** | Mission Control gains a margin, padding or gap that is off the scale | Even spacing is most of what looks designed | Use `--hp-space-` | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **S4** | Mission Control gains a `z-index` that is off the scale | Layers fight each other | Use `--hp-layer-` | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **S5** | Mission Control gains a duration that is off the scale | Motion tokens stop for people who ask for less motion | Use `--hp-motion-duration-` | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **S6** | Mission Control gains a font weight that is off the scale | The type has four weights | Use 400, 500, 600 or 700 | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **S7** | Mission Control removes another focus outline | A keyboard user loses their place | Keep the outline, or draw a clearer one | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **E1** | Mission Control gains a text symbol or an emoji where an icon belongs | Each system draws them differently, and a screen reader reads them out | Use an icon with a label | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **W1** | Mission Control source gains a wrong name or a banned word | The product is where names are learned | Take the word from `brand/rules.json` | Debt recorded in `tools/brand/baseline.json`. It may only fall |
+| **N1** | Mission Control or a template reads a `--hp-*` name that nothing defines or that is retired | The browser drops the line without a word | Search `brand/dist/tokens.css` for the name | None |
+<!-- END GENERATED:checks -->
+
+An example of each rule that judges written work. The tests run every one of them.
+
+<!-- BEGIN GENERATED:examples -->
+| Rule | Wrong | Right |
+|---|---|---|
+| **C3** | `.x { color: var(--hp-color-status-critical); }` | `.x { color: var(--hp-color-status-critical-fg); }` |
+| **V1** | `Hookprobe runs on HEQK.` | `HookProbe OS runs on heqk.` |
+| **V2** | `An unhackable device.` | `Every boot image is signed and checked.` |
+| **L1** | `![HookProbe](../assets/hookprobe-logo.svg)` | `![HookProbe](logo/hookprobe-logo-ink.svg)` |
+| **P1** | `<style>rect { fill: url(https://example.com/p); }</style>` | `<style>rect { fill: url(#p); }</style>` |
+| **B1** | `{"kind": "social-card", "request": "example", "headline": "Read every line.", "colour": "red"}` | `{"kind": "social-card", "request": "example", "headline": "Read every line.", "status": "Pre-release"}` |
+| **D1** | `.x { border-color: rgba(255, 107, 107, .4); }` | `.x { border-color: var(--hp-color-status-critical-border); }` |
+| **S1** | `.x { font: 700 11.5px/1 var(--hp-font-mono); }` | `.x { font: var(--hp-type-product-label); }` |
+| **S2** | `.x { border-radius: 6px; }` | `.x { border-radius: var(--hp-radius-md); }` |
+| **S3** | `.x { padding: 7px 0.7rem; }` | `.x { padding: var(--hp-space-8) var(--hp-space-12); }` |
+| **S4** | `.x { z-index: 250; }` | `.x { z-index: var(--hp-layer-modal); }` |
+| **S5** | `.x { transition: opacity .15s; }` | `.x { transition: opacity var(--hp-motion-duration-fast); }` |
+| **S6** | `.x { font-weight: 800; }` | `.x { font-weight: 700; }` |
+| **S7** | `.x:focus { outline: none; }` | `.x:focus-visible { outline: 2px solid var(--hp-color-border-focus); }` |
+| **E1** | `<span>✓ Saved</span>` | `<span><Icon name="check" /> Saved</span>` |
+| **W1** | `<p>Add to the whitelist</p>` | `<p>Add to the allowlist</p>` |
+| **N1** | `.x { color: var(--hp-danger); }` | `.x { color: var(--hp-color-status-critical-fg); }` |
+<!-- END GENERATED:examples -->
 
 D1, S1 to S7, E1 and W1 count findings per file against `tools/brand/baseline.json`. A count may fall and never rise, and a new file
-starts at zero. After a clean-up run `python3 tools/brand/lint.py --update-baseline`; `--drift` lists a baseline that is above its count. N1 and C3 have no allowance. Files in `brand/templates/` get no allowance.
+starts at zero. A rule stays in the file at zero, so a debt that was paid cannot be recorded again. After a clean-up run `python3 tools/brand/lint.py --update-baseline`; `--drift` lists a baseline that is above its count. N1 and C3 have no allowance. Files in `brand/templates/` get no allowance.
 
 To check a draft: `python3 tools/brand/lint.py --css page.css` for styles, `--text page.md` for wording.
 
@@ -48,20 +84,16 @@ marks, code blocks and generated tables are not checked, so that a rule can name
 
 ## How brand work runs
 
-Brand work runs inside the software factory; there is no second one
-([ADR 0090](../docs/adr/0090-brand-factory.md), proposed).
+[How the software factory manages the brand](07-factory.md) has the steps, the routes and the instructions for an agent.
 
 - **To ask for a picture,** add a brief to [`briefs/`](briefs/): the words and the parts, never a colour, a font or a position.
   `python3 tools/brand/build.py` renders it in both themes into `dist/made/`. Kinds today: `social-card` and `diagram`. The pages in [`templates/`](templates/) are for work a person lays out by hand.
-- **To see what is off-brand today,** run `python3 tools/brand/lint.py --drift`. Each line is a piece of work that a person can
-  file as an issue for the factory's `docs-fix`, `cleanup` or `mc-ui-fix` runs.
 - **To give a designer the brand as a design file,** run the generated script in the design tool:
   `figcraft-cli --no-system-fonts run brand/dist/figcraft-library.json --out hookprobe-library.figcraft`. The file holds the
   tokens as variables with a dark and a light mode, a text style for each type token, a component for each component recipe, and
   every component placed once in each theme. To add only the variables to a file that exists, run
   `brand/dist/figcraft-variables.json` with `--in` and `--out`. The built file is not committed: it is rebuilt from the tokens.
   Values flow one way. A design comes back as a pull request that changes `tokens.json`, never as a second place to edit a value.
-- **No run changes the brand.** This folder, `tokens.json`, `DESIGN.md` and `tools/brand/` are protected paths.
 
 ## Before you publish
 
@@ -79,7 +111,8 @@ For contractors: send this folder, ask for the source files, and run the check o
 ## Not built yet
 
 - A gate on the words in `docs/` beyond `docs/getting-started/`. They are reported by `--drift`, not checked.
-- A comparison of rendered pictures, and filing drift as issues without a person.
-- The first run of the [golden tests](golden-tests.md).
+- A comparison of rendered pictures.
+- Filing drift without a person. `--next` writes the issue; a person files and labels it.
+- The first run of briefs A to C of the [golden tests](golden-tests.md).
 
 What is wrong today, and the decisions that are waiting, are in [`06-audit-and-benchmark.md`](06-audit-and-benchmark.md).

@@ -23,8 +23,10 @@ a run. Over the added lines of the changed `.md` files under docs/ (outside fenc
             those of `brand/rules.json` as it is at BASE (a protected path: no run can change it): every `never`
             spelling of a term, and every banned group's patterns (and its examples when its mode is `never`),
             matched as tools/brand/lint.py matches them (the word on its own, not inside a path or a longer
-            word). Counted over the whole document at BASE and at HEAD, per word, so a run may keep or remove an
-            old spelling and may not add one. No rules file at BASE: nothing is judged and the check passes.
+            word) and outside the parts it leaves out, where a text names a word instead of using it (code, links,
+            quotations, front matter, generated tables). Counted over the whole document at BASE and at HEAD, per
+            word without its case, so a run may keep or remove an old spelling and may not add one. No rules file at
+            BASE: nothing is judged and the check passes.
 
 Existence is decided from `git ls-tree` of HEAD, never from the file system, so a symlink or a file outside the
 repository cannot answer for a path. Nothing the patch contains is executed.
@@ -172,6 +174,10 @@ def path_tokens(span: str, tree: tuple) -> list:
 
 
 BRAND_RULES = "brand/rules.json"
+# tools/brand/lint.py SKIP, copied because this file runs alone; test_eval.py compares the two
+BRAND_SKIP = [re.compile(p, re.S | re.M) for p in (
+    r"\A---\n.*?\n---\n", r"<!-- BEGIN GENERATED:([a-z0-9-]+) -->.*?<!-- END GENERATED:\1 -->", r"^```.*?^```", r"<!--.*?-->",
+    r"`[^`\n]*`", r"\]\([^)\n]*\)", r"https?://\S+", r"\"[^\"\n]{1,200}\"", r"“[^”]{1,200}”")]
 
 
 def brand_word(word: str) -> str:
@@ -191,11 +197,13 @@ def brand_patterns(rules: dict) -> list:
 
 
 def brand_counts(text: str, patterns: list) -> dict:
-    """{(the word as written, what to write instead): how often} over one document."""
+    """{(the word in lower case, what to write instead): how often} over one document, the skipped parts left out."""
     out = {}
+    for rx in BRAND_SKIP:
+        text = rx.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
     for rx, instead in patterns:
         for m in rx.finditer(text):
-            key = (m.group(0), instead)
+            key = (m.group(0).lower(), instead)
             out[key] = out.get(key, 0) + 1
     return out
 

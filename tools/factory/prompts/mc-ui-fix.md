@@ -59,8 +59,18 @@ title: {{ISSUE_TITLE}}
 8. Keep it small and on topic: at most {{MAX_LINES}} changed lines in at most {{MAX_FILES}} files. Follow the
    style of the code around your change. No reformatting, no renaming, no refactoring of code the issue does
    not concern, no new screens unless the issue is about a missing one.
-9. No host names, addresses, email addresses, secrets or personal data in anything you write.
-10. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
+9. Follow the brand; you cannot change it. Gate g0 refuses a patch that breaks one of these:
+   - Colours, sizes, spacing, radii and durations come from the variables in `brand/dist/tokens.css`
+     (`var(--hp-color-...)`, `var(--hp-space-...)`). Never write a raw colour, a colour name or a size off the scale,
+     and never make up a variable name: search that file for it.
+   - Choose a variable by what the thing means, never by the nearest colour. Text on a dark surface takes a
+     `--hp-color-text-...` or `-fg` name; a border a `-border` name; a tinted area a `-subtle` name. A fill, such as
+     `--hp-color-status-critical`, is too faint to be text.
+   - Names and words: `brand/rules.json` lists the right names (`terms`) and the banned words (`banned`).
+   - No emoji or text symbols as icons, no removed focus outline, and colour is never the only sign of a state.
+   - When no variable fits, do not pick a close one. Declare `manual` and say what is missing.
+10. No host names, addresses, email addresses, secrets or personal data in anything you write.
+11. Do not commit, push, create branches or open pull requests. The harness does that after the checks pass.
 
 ## How to finish: exactly one of these
 

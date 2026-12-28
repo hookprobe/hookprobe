@@ -8,6 +8,9 @@ looks, from tokens.json alone. A person or an agent writes ten lines of brief an
                          nodes [{id, label (22 characters), col, row (both from 0), note? (30), focus? (one at most)}],
                          edges [{from, to (node ids), label? (16)}].
 
+Every line is also measured against the room it has. A field that is not in this list is refused, so a brief cannot ask
+for a look.
+
 Words are drawn as written: a label keeps the case of a name such as heqk or QSecBit, even where the type token
 asks for capitals.
 
@@ -31,6 +34,11 @@ CARD_W, CARD_H, CARD_MARGIN, CARD_SCALE = 1200, 630, 80, 1.5    # the card is re
 CELL_W, CELL_H, GAP_X, GAP_Y, PAD = 208, 72, 88, 56, 32
 LABEL_CHARS, NOTE_CHARS, EDGE_CHARS = 22, 30, 16
 TITLE_CHARS, TITLE_CHARS_COLUMN = 18, 26        # the title has the picture's width: one column, and each further one
+NODE_FIELDS, EDGE_FIELDS = ("id", "label", "col", "row", "note", "focus"), ("from", "to", "label")
+PRE_RELEASE = "Pre-release"             # the label brand/rules.json asks for beside every availability claim
+LOGO_W = 240
+# Advance widths in em, rounded up from common sans faces. An estimate that errs on the wide side; the picture is still looked at.
+WIDTHS = (("iljtfrI.,:;'!|()[] ", 0.36), ("mwMW@%", 0.95), ("ABCDEFGHJKLNOPQRSTUVXYZ&", 0.72))
 TEXT_FIELDS = ("request", "headline", "eyebrow", "lead", "status", "title")
 
 
@@ -40,6 +48,21 @@ def _cell(x) -> bool:
 
 def words(s: str) -> int:
     return len(s.split())
+
+
+def width(s: str, px: float, tracking: float = 0) -> float:
+    """About how wide a line is drawn, in pixels."""
+    return px * sum(next((w for chars, w in WIDTHS if c in chars), 0.6) + tracking for c in s)
+
+
+def limits(t, rules: dict, type_parts) -> dict:
+    """What a brief is measured against: the claim statuses, and the size and tracking of each kind of line."""
+    def font(path, scale=1.0):
+        p = type_parts(t, path)
+        return p["size_px"] * scale, float(p["tracking"][:-2]) if p["tracking"].endswith("em") else 0.0
+    card = {f: font("type.expressive." + r, CARD_SCALE) for f, r in (("headline", "h1"), ("lead", "lead"), ("eyebrow", "eyebrow"), ("status", "eyebrow"))}
+    return {"statuses": [PRE_RELEASE] + [c["status"] for c in rules.get("claims", []) if c["status"] != "Retired"],
+            "fonts": {**card, "title": font("type.product.h3"), "label": font("type.product.label"), "note": font("type.product.caption")}}
 
 
 def wrap(text: str, width: int) -> list:
@@ -75,8 +98,11 @@ def card_layout(brief: dict) -> dict:
     return {"head": head, "head_y": head_y, "lead": lead, "lead_y": lead_y, "fits": last <= 470}
 
 
-def problems(brief, name: str) -> list:
-    """Pure. Why this brief cannot be rendered; empty when it can. No wording rules here: lint.py owns those."""
+def problems(brief, name: str, lim: dict) -> list:
+    """Pure. Why this brief cannot be rendered; empty when it can. `lim`: limits(). No wording rules here: lint.py owns those."""
+    def wide(what, text, field, room):
+        w = width(text, *lim["fonts"][field])
+        return [f"{name}: {what} is about {w:.0f}px wide and has {room:.0f}px: '{text}'"] if w > room else []
     if not isinstance(brief, dict) or brief.get("kind") not in FIELDS:
         return [f"{name}: kind must be one of {', '.join(FIELDS)}"]
     spec, out = FIELDS[brief["kind"]], []
@@ -93,13 +119,19 @@ def problems(brief, name: str) -> list:
             out.append(f"{name}: the lead has {words(brief['lead'])} words; the limit is {LEAD_WORDS}")
         if not card_layout(brief)["fits"]:
             out.append(f"{name}: the text reaches the logo; shorten the headline or the lead")
-        return out
+        if "status" in brief and brief["status"] not in lim["statuses"]:
+            out.append(f"{name}: '{brief['status']}' is not a claim status. Use one of: {', '.join(lim['statuses'])}")
+        lay, room = card_layout(brief), CARD_W - 2 * CARD_MARGIN
+        for what, field, lines in (("a headline line", "headline", lay["head"]), ("a lead line", "lead", lay["lead"]), ("the eyebrow", "eyebrow", [brief.get("eyebrow", "")])):
+            out += [p for line in lines for p in wide(what, line, field, room)]
+        return out + wide("the status", brief.get("status", ""), "status", room - LOGO_W - 40)
     nodes, ids, cells = brief["nodes"], set(), set()
     for n in nodes:
         if not isinstance(n, dict) or not all(k in n for k in ("id", "label", "col", "row")):
             return [f"{name}: every node needs id, label, col and row"]
         if not (isinstance(n["id"], str) and isinstance(n["label"], str) and isinstance(n.get("note", ""), str) and _cell(n["col"]) and _cell(n["row"])):
             return [f"{name}: in a node, id, label and note are text; col and row are whole numbers from 0: {json.dumps(n)}"]
+        out += [f"{name}: '{k}' is not a field of a node" for k in n if k not in NODE_FIELDS]
         if n["id"] in ids:
             out.append(f"{name}: node id '{n['id']}' is used twice")
         if (n["col"], n["row"]) in cells:
@@ -108,6 +140,8 @@ def problems(brief, name: str) -> list:
         cells.add((n["col"], n["row"]))
         if len(n["label"]) > LABEL_CHARS or len(n.get("note", "")) > NOTE_CHARS:
             out.append(f"{name}: node '{n['id']}' does not fit: label {LABEL_CHARS} characters at most, note {NOTE_CHARS}")
+        else:
+            out += wide("a label", n["label"], "label", CELL_W - 8) + wide("a note", n.get("note", ""), "note", CELL_W - 8)
     limit = TITLE_CHARS + TITLE_CHARS_COLUMN * max(n["col"] for n in nodes)
     if len(brief["title"]) > limit:
         out.append(f"{name}: the title has {len(brief['title'])} characters; a diagram this wide has room for {limit}")
@@ -120,6 +154,8 @@ def problems(brief, name: str) -> list:
             out.append(f"{name}: an edge label must be text: {json.dumps(e)}")
         elif len(e.get("label", "")) > EDGE_CHARS:
             out.append(f"{name}: edge label '{e['label']}' is longer than {EDGE_CHARS} characters")
+        else:
+            out += [f"{name}: '{k}' is not a field of an edge" for k in e if k not in EDGE_FIELDS]
     return out
 
 
@@ -163,7 +199,7 @@ def render_card(brief, ctx) -> str:
         out += _text(m, y, s, h1, h1["size_px"] * CARD_SCALE, c("text.strong"))
     for s, y in zip(lay["lead"], lay["lead_y"]):
         out += _text(m, y, s, lead, lead["size_px"] * CARD_SCALE, c("text.secondary"))
-    out += _logo(ctx["logos"], ctx["theme"], m, CARD_H - m - 46, 240)
+    out += _logo(ctx["logos"], ctx["theme"], m, CARD_H - m - 46, LOGO_W)
     if brief.get("status"):
         out += _text(CARD_W - m, CARD_H - m - 12, brief["status"], eye, eye["size_px"] * CARD_SCALE, c("text.secondary"), "end")
     return out + "</svg>\n"
@@ -229,11 +265,11 @@ def load(root: str) -> dict:
     return out
 
 
-def outputs(root: str, t, logos: dict, type_parts, tokens_sha: str) -> dict:
+def outputs(root: str, t, logos: dict, type_parts, tokens_sha: str, rules: dict) -> dict:
     """Every picture the briefs ask for -> its text. A brief with problems gives no picture; lint.py says why."""
-    out = {}
+    out, lim = {}, limits(t, rules, type_parts)
     for name, (brief, sha) in load(root).items():
-        if problems(brief, name):
+        if problems(brief, name, lim):
             continue
         for theme in THEMES:
             ctx = {"theme": theme, "logos": logos, "radius": _n(t.resolve("radius.sm")["value"]),

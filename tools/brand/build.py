@@ -686,6 +686,21 @@ def r_claims(t, ctx):
     return table(["Claim status", "Write", "What it means"], [[f"**{c['status']}**", c["say"], c["means"]] for c in ctx["rules"]["claims"]])
 
 
+def r_checks(t, ctx):
+    return table(["Rule", "Fails when", "Why", "Do this instead", "Exception"],
+                 [[f"**{c['id']}**", c["fails"], c["why"], c["fix"], c["exception"]] for c in ctx["rules"]["checks"]])
+
+
+def r_examples(t, ctx):
+    return table(["Rule", "Wrong", "Right"], [[f"**{c['id']}**", f"`{c['wrong']}`", f"`{c['right']}`"] for c in ctx["rules"]["checks"] if "as" in c])
+
+
+def r_questions(t, ctx):
+    return table(["#", "Question", "A right answer holds", "A wrong answer holds"],
+                 [[i, q["ask"], ", ".join(f"`{f}`" for f in q["facts"]), ", ".join(f"`{f}`" for f in q["never"]) or "none"]
+                  for i, q in enumerate(ctx["rules"]["questions"], 1)])
+
+
 def r_logos(t, ctx):
     rows = [[f"`brand/logo/{n}.svg`", use, css_value(t, "logo.min-width." + kind) if kind != "tile" else "16px"] for n, (kind, _, use) in LOGO_USE.items()]
     return table(["File", "Use", "Minimum width"], rows)
@@ -721,7 +736,7 @@ REGIONS = {
     "fonts": r_fonts, "space": r_space, "size": r_size, "radius": r_radius, "layer": r_layer, "motion": r_motion, "elevation": r_elevation,
     "grid": r_grid, "charts": r_charts, "severity": r_severity, "status": r_status, "bridge": r_bridge, "components": r_components,
     "terms": r_terms, "banned": r_banned, "taglines": r_taglines, "descriptions": r_descriptions, "personas": r_personas, "pillars": r_pillars,
-    "contexts": r_contexts, "claims": r_claims, "foundation": r_foundation, "traits": r_traits, "writing": r_writing, "logos": r_logos, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
+    "contexts": r_contexts, "claims": r_claims, "checks": r_checks, "examples": r_examples, "questions": r_questions, "foundation": r_foundation, "traits": r_traits, "writing": r_writing, "logos": r_logos, "scenarios-voice": scenarios("voice"), "scenarios-visual": scenarios("visual"), "scenarios-product": scenarios("product"),
     "scenarios-marketing": scenarios("marketing"),
 }
 
@@ -953,7 +968,7 @@ def outputs(root: str) -> dict:
     out["brand/dist/figcraft-variables.json"] = gen_figcraft(t)
     out["brand/dist/figcraft-library.json"] = gen_figcraft_library(t)
     with open(os.path.join(root, "tokens.json"), "rb") as fh:
-        out.update(make.outputs(root, t, logos, type_parts, hashlib.sha256(fh.read()).hexdigest()))
+        out.update(make.outputs(root, t, logos, type_parts, hashlib.sha256(fh.read()).hexdigest(), ctx["rules"]))
     for rel in markdown_targets(root):
         path = os.path.join(root, rel)
         if not os.path.isfile(path):
