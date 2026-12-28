@@ -1,6 +1,7 @@
 {
   "id": "alert-with-evidence",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "Mission Control shows the rule, the device and the traffic behind an alert.",
   "status": "Tested in QEMU",
   "evidence": [

@@ -1,6 +1,7 @@
 {
   "id": "network-messages-isolated",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS reads DNS, DHCP and Wi-Fi sign-in messages in a separate process without kernel rights.",
   "status": "Proven on hardware",
   "evidence": [

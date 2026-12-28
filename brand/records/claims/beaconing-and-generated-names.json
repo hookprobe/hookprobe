@@ -1,6 +1,7 @@
 {
   "id": "beaconing-and-generated-names",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS notices connections that repeat at a steady interval, and name lookups that look machine-made.",
   "status": "Proven on hardware",
   "evidence": [

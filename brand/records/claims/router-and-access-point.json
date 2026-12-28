@@ -1,6 +1,7 @@
 {
   "id": "router-and-access-point",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS works as a router and Wi-Fi access point, over DHCP or PPPoE, with IPv4 and IPv6.",
   "status": "Proven on hardware",
   "evidence": [

@@ -1,6 +1,7 @@
 {
   "id": "works-without-internet",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "When the internet connection fails, HookProbe OS keeps the local network and Mission Control running.",
   "status": "Proven on hardware",
   "evidence": [

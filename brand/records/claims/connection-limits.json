@@ -1,6 +1,7 @@
 {
   "id": "connection-limits",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS limits new connections during a flood or when its own resources run short, and stops limiting by itself.",
   "status": "Tested in QEMU",
   "evidence": [

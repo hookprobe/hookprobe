@@ -1,6 +1,7 @@
 {
   "id": "alert-export",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS sends its alerts to your own syslog server or signed webhook, only if you set one.",
   "status": "Proven on hardware",
   "evidence": [

@@ -1,6 +1,7 @@
 {
   "id": "hold-a-device",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "With HookProbe OS you can cut a device off the internet for a limited time, and end that at once.",
   "status": "Proven on hardware",
   "evidence": [

@@ -227,14 +227,6 @@
       "reason": "Plan BF-0. A GitHub setting and an owners file, which no run may change. Today the rule on main asks for passing checks and no review."
     },
     {
-      "id": "brand-first-claims",
-      "state": "hold",
-      "title": "Brand: the first 25 claims with their evidence",
-      "source": {"file": "docs/adr/0091-brand-brain.md", "ref": "D4. A claim is a sentence with evidence"},
-      "owner": "operator",
-      "reason": "Plan BF-2. The 39 claims are written and wait in review: the operator approves or refuses each sentence."
-    },
-    {
       "id": "brand-asset-records",
       "state": "hold",
       "title": "Brand: rights, state and successor for every asset",

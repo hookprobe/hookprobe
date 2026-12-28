@@ -1,6 +1,7 @@
 {
   "id": "arp-spoofing-detection",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS notices ARP spoofing on your network and names the device behind it.",
   "status": "Proven on hardware",
   "evidence": [

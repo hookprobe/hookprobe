@@ -1,6 +1,7 @@
 {
   "id": "console-on-the-device",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "Mission Control is served by the device itself and opens in your browser.",
   "status": "Proven on hardware",
   "evidence": [

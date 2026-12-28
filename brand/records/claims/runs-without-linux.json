@@ -1,6 +1,7 @@
 {
   "id": "runs-without-linux",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS runs on a Raspberry Pi Compute Module 5 with its own kernel, heqk, and no Linux.",
   "status": "Proven on hardware",
   "evidence": [

@@ -1,6 +1,7 @@
 {
   "id": "behaviour-change-detection",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS notices when a single-purpose device, such as a camera or a printer, starts to use a new kind of service.",
   "status": "Tested in QEMU",
   "evidence": [

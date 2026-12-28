@@ -1,6 +1,7 @@
 {
   "id": "bulk-uploads-and-dns-tunnels",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS notices bulk uploads and data hidden in DNS names.",
   "status": "Tested in QEMU",
   "evidence": [

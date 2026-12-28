@@ -1,6 +1,7 @@
 {
   "id": "observe-by-default",
-  "state": "review",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187"},
   "claim": "HookProbe OS observes by default, and one separate decision limits or blocks only clear cases such as a confirmed port scan.",
   "status": "Proven on hardware",
   "evidence": [
