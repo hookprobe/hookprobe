@@ -161,26 +161,102 @@ pub struct Status {
     pub last_share: Option<(u32, u64)>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Slot {
+/// What one share moved: a first stretch that was long enough, or a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moved {
+    pub kind: Kind,
+    /// The start of the first window of the stretch.
+    pub since_us: u64,
+    /// The boot and the start of the stretch that showed what stood before. `None` for a
+    /// first stretch, which is not a change.
+    pub before: Option<(u32, u64)>,
+}
+
+/// What the shares of one thing have shown: a channel here, a band a sensor unit reports
+/// elsewhere. [`Follow`] is sixteen of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Track {
     shown: Option<(Kind, u32, u64)>,
     /// The stretch in progress: its kind and where it began.
     run: Option<(Kind, u64)>,
     last: Option<(u32, u64)>,
 }
 
+impl Track {
+    /// What the shares have shown, with the boot and the start of the stretch that showed it.
+    pub fn shown(&self) -> Option<(Kind, u32, u64)> {
+        self.shown
+    }
+
+    /// The boot and the end of the last share used.
+    pub fn last_share(&self) -> Option<(u32, u64)> {
+        self.last
+    }
+
+    /// One share: what it showed (`None` for one between the two shares), and what that
+    /// moved. Refused as [`Refused::Unfit`] or [`Refused::OutOfOrder`], and then nothing
+    /// has changed.
+    pub fn share(&mut self, times: &Times, boot: u32, start_us: u64, span_us: u32, occupancy_pm: u16) -> Result<(Option<Kind>, Option<Moved>), Refused> {
+        if span_us == 0 || occupancy_pm > 1_000 {
+            return Err(Refused::Unfit);
+        }
+        // Within a boot the shares follow each other on its clock.
+        let follows = match self.last {
+            Some((last, until)) if last == boot => start_us >= until,
+            Some((last, _)) => boot > last,
+            None => true,
+        };
+        if !follows {
+            return Err(Refused::OutOfOrder);
+        }
+        let until_us = start_us.saturating_add(span_us as u64);
+        let joins = self.last.is_some_and(|(last, until)| last == boot && start_us - until <= times.max_gap_us);
+        self.last = Some((boot, until_us));
+
+        let kind = if occupancy_pm >= times.busy_pm {
+            Kind::Occupied
+        } else if occupancy_pm <= times.quiet_pm {
+            Kind::Quiet
+        } else {
+            self.run = None;
+            return Ok((None, None));
+        };
+        // What moves what is said: either kind while nothing is known, the other kind
+        // after. A share of the kind that already stands ends a stretch of the other.
+        if self.shown.is_some_and(|(shown, ..)| shown == kind) {
+            self.run = None;
+            return Ok((Some(kind), None));
+        }
+        let from = match self.run {
+            Some((of, from)) if joins && of == kind => from,
+            _ => start_us,
+        };
+        self.run = Some((kind, from));
+        let longer_than = match kind {
+            Kind::Occupied => times.hold_us,
+            Kind::Quiet => times.clear_us,
+        };
+        if until_us - from <= longer_than {
+            return Ok((Some(kind), None));
+        }
+        let before = self.shown.replace((kind, boot, from));
+        self.run = None;
+        Ok((Some(kind), Some(Moved { kind, since_us: from, before: before.map(|(_, boot, since)| (boot, since)) })))
+    }
+}
+
 /// The sixteen channels.
 #[derive(Debug, Clone)]
 pub struct Follow {
     times: Times,
-    slots: [Slot; CHANNELS],
+    tracks: [Track; CHANNELS],
     stats: Stats,
 }
 
 impl Follow {
     /// `None` when the two shares are not in order ([`Times::fit`]).
     pub fn new(times: Times) -> Option<Follow> {
-        times.fit().then_some(Follow { times, slots: [Slot { shown: None, run: None, last: None }; CHANNELS], stats: Stats::default() })
+        times.fit().then_some(Follow { times, tracks: [Track::default(); CHANNELS], stats: Stats::default() })
     }
 
     pub fn times(&self) -> Times {
@@ -193,59 +269,32 @@ impl Follow {
 
     /// What is known of each channel, in channel order.
     pub fn status(&self) -> impl Iterator<Item = Status> + '_ {
-        (FIRST..).zip(self.slots.iter()).map(|(channel, s)| Status { channel, shown: s.shown, last_share: s.last })
+        (FIRST..).zip(self.tracks.iter()).map(|(channel, t)| Status { channel, shown: t.shown(), last_share: t.last_share() })
     }
 
     /// One share. `Ok(Some(_))` when it changes what is said of its channel. A share
     /// that is refused changes only its count.
     pub fn share(&mut self, share: &Share) -> Result<Option<Change>, Refused> {
-        let refused = self.fits(share).err();
-        if let Some(why) = refused {
-            let count = match why {
-                Refused::NoSuchChannel => &mut self.stats.no_such_channel,
-                Refused::Unfit => &mut self.stats.unfit,
-                Refused::OutOfOrder => &mut self.stats.out_of_order,
-            };
-            *count += 1;
-            return Err(why);
+        if centre_khz(share.channel).is_none() {
+            self.stats.no_such_channel += 1;
+            return Err(Refused::NoSuchChannel);
         }
+        let track = &mut self.tracks[(share.channel - FIRST) as usize];
+        let (kind, moved) = match track.share(&self.times, share.boot, share.start_us, share.span_us, share.occupancy_pm) {
+            Ok(shown) => shown,
+            Err(why) => {
+                match why {
+                    Refused::OutOfOrder => self.stats.out_of_order += 1,
+                    _ => self.stats.unfit += 1,
+                }
+                return Err(why);
+            }
+        };
         self.stats.shares += 1;
-        let slot = &mut self.slots[(share.channel - FIRST) as usize];
-        let until_us = share.start_us.saturating_add(share.span_us as u64);
-        let joins = slot.last.is_some_and(|(boot, until)| boot == share.boot && share.start_us - until <= self.times.max_gap_us);
-        slot.last = Some((share.boot, until_us));
-
-        let kind = if share.occupancy_pm >= self.times.busy_pm {
-            Kind::Occupied
-        } else if share.occupancy_pm <= self.times.quiet_pm {
-            Kind::Quiet
-        } else {
-            self.stats.between += 1;
-            slot.run = None;
-            return Ok(None);
-        };
-        // What moves what is said: either kind while nothing is known, the other kind
-        // after. A share of the kind that already stands ends a stretch of the other.
-        if slot.shown.is_some_and(|(shown, ..)| shown == kind) {
-            slot.run = None;
-            return Ok(None);
-        }
-        let from = match slot.run {
-            Some((of, from)) if joins && of == kind => from,
-            _ => share.start_us,
-        };
-        slot.run = Some((kind, from));
-        let longer_than = match kind {
-            Kind::Occupied => self.times.hold_us,
-            Kind::Quiet => self.times.clear_us,
-        };
-        if until_us - from <= longer_than {
-            return Ok(None);
-        }
-        let before = slot.shown.replace((kind, share.boot, from));
-        slot.run = None;
-        let Some((_, boot, since)) = before else {
-            match kind {
+        self.stats.between += kind.is_none() as u64;
+        let Some(moved) = moved else { return Ok(None) };
+        let Some((boot, since)) = moved.before else {
+            match moved.kind {
                 Kind::Quiet => self.stats.first_quiet += 1,
                 Kind::Occupied => self.stats.first_occupied += 1,
             }
@@ -254,12 +303,12 @@ impl Follow {
         let became = Became {
             channel: share.channel,
             boot: share.boot,
-            since_us: from,
+            since_us: moved.since_us,
             at_us: share.start_us,
             occupancy_pm: share.occupancy_pm,
-            after_us: (boot == share.boot).then(|| from.saturating_sub(since)),
+            after_us: (boot == share.boot).then(|| moved.since_us.saturating_sub(since)),
         };
-        Ok(Some(match kind {
+        Ok(Some(match moved.kind {
             Kind::Occupied => {
                 self.stats.occupied += 1;
                 Change::Occupied(became)
@@ -269,25 +318,6 @@ impl Follow {
                 Change::Quiet(became)
             }
         }))
-    }
-
-    fn fits(&self, share: &Share) -> Result<(), Refused> {
-        if centre_khz(share.channel).is_none() {
-            return Err(Refused::NoSuchChannel);
-        }
-        if share.span_us == 0 || share.occupancy_pm > 1_000 {
-            return Err(Refused::Unfit);
-        }
-        // Within a boot the shares of a channel follow each other on its clock.
-        let follows = match self.slots[(share.channel - FIRST) as usize].last {
-            Some((boot, until)) if boot == share.boot => share.start_us >= until,
-            Some((boot, _)) => share.boot > boot,
-            None => true,
-        };
-        if !follows {
-            return Err(Refused::OutOfOrder);
-        }
-        Ok(())
     }
 }
 

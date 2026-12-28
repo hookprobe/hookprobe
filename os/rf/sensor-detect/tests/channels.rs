@@ -16,6 +16,7 @@
 
 use channel_occupancy::change::{Change, Follow, Kind, Share, Times};
 use channel_occupancy::{centre_khz, channel_of, Meter, Reading, Setup, FIRST, LAST};
+use sensor_detect::occupancy::{Change as BandChange, Followed, Watch as BandWatch};
 use sensor_detect::reception::{Change as Reception, Config as WatchTimes, Range, Watch};
 use sensor_detect::{Config, Event, Path, Unit as PowerUnit};
 use sensor_ingest::{Ingest, Limits, Reason, TimeSource, UnitTime, Verdict, MAX_RECORD};
@@ -100,6 +101,10 @@ fn run(s: Scene) -> Seen {
     let ranges: Vec<Range> = (FIRST..=LAST).map(range).collect();
     let mut watch = Watch::<16>::new(WATCH, &ranges).unwrap();
     let mut follow = Follow::new(TIMES).unwrap();
+    // the watch for any band, given the sixteen channels as bands: it has to say the same
+    let bands: Vec<Followed> = (FIRST..=LAST).map(|c| Followed { centre_khz: centre_khz(c).unwrap(), width_khz: 2_000 }).collect();
+    let mut by_band = BandWatch::<16>::new(TIMES, &bands).unwrap();
+    let mut said_by_band = Vec::new();
 
     let (mut boot, mut started) = (1u32, 0u64);
     let mut starts = vec![(boot, started)];
@@ -119,6 +124,11 @@ fn run(s: Scene) -> Seen {
                 let c = change.became();
                 seen.changes.push((matches!(change, Change::Occupied(_)), c.channel, c.boot, c.since_us / SECOND, c.at_us / SECOND, c.after_us.map(|a| a / SECOND)));
             }
+            by_band.on_band(&b, |change| {
+                let c = change.became();
+                let channel = channel_of(c.band.centre_khz).unwrap();
+                said_by_band.push((matches!(change, BandChange::Occupied(_)), channel, c.boot, c.since_us / SECOND, c.at.mono_us / SECOND, c.after_us.map(|a| a / SECOND)));
+            });
         }
         Event::Floor(f) => {
             seen.floors += 1;
@@ -179,6 +189,8 @@ fn run(s: Scene) -> Seen {
     }
     path.finish(|e| take(e, &mut seen, &starts));
     assert_eq!((path.stats().aggregates, path.stats().floors), (seen.shares as u64, seen.floors as u64));
+    assert_eq!(said_by_band, seen.changes, "the watch for any band and the follower of the channels do not say the same");
+    assert_eq!((by_band.stats().used, by_band.stats().not_followed), (seen.shares as u64, 0));
     seen.shown = follow.status().map(|status| status.shown.map(|(kind, ..)| kind)).collect();
     (seen.follow, seen.watch) = (follow.stats(), watch.stats());
     seen

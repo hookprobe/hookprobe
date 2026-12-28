@@ -597,17 +597,18 @@ It has not run in CI. No radio was connected, and the form of a reading is a pro
 
 A thirtieth target, `channel_change`, followed the same day: the module `change` of that crate, which is handed each channel's
 share window after window and says when a channel that was quiet has been occupied for longer than a set time, and the other
-way round. It names nothing that was on the channel. The check reads a second account back from the list of shares. It found
-nothing in the module. Of 41 faults put in, 39 were stopped by a stated property in the first run and two change nothing that
-can be seen (`os/rf/rf-fuzz/README.md`). Run by hand, five runs of 60 s side by side from its thirty-four seeds (made up
-here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
+way round. It names nothing that was on the channel. The check reads a second account back from the list of shares, and holds the
+watch `os/rf/sensor-detect` has for any band (`occupancy`) to the same answers. It found nothing in either. Of 41 faults put
+into the module, 39 were stopped by a stated property in the first run and two change nothing that can be seen; of 20 put
+into the watch, 19 and one (`os/rf/rf-fuzz/README.md`). Run by hand in its final form, five runs of 60 s side by side from
+its thirty-four seeds (made up here), each under a memory limit of 2048 MB, **without the address sanitizer**; no crash:
 
 ```
-seed 1: 525109 runs in 61 s, cov 149 to 156
-seed 2: 549816 runs in 61 s, cov 149 to 156
-seed 3: 525129 runs in 61 s, cov 149 to 156
-seed 4: 509634 runs in 61 s, cov 149 to 156
-seed 5: 547231 runs in 61 s, cov 149 to 156
+seed 1: 615460 runs in 61 s, cov 210 to 217
+seed 2: 681219 runs in 61 s, cov 210 to 217
+seed 3: 697458 runs in 61 s, cov 210 to 217
+seed 4: 657529 runs in 61 s, cov 210 to 217
+seed 5: 674925 runs in 61 s, cov 210 to 217
 ```
 
 It has not run in CI. The shares are made up.

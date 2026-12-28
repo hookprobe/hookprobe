@@ -92,6 +92,10 @@ here could tell them apart, and the module has no word for what was on the chann
 raises no condition and no alert: the schema's list of operational conditions is closed
 and has none for this. The two shares and the three times have no default.
 
+The rule for one followed thing is `change::Track`. `Follow` is sixteen of them, and
+[`sensor-detect`](../sensor-detect/)'s `occupancy::Watch` uses the same one for any band
+a sensor unit reports.
+
 `sensor-detect/tests/channels.rs` runs made-up readings through this crate, a simulated
 unit, a link, the node's table and path, and then both this follower and the reception
 watch of [`sensor-detect`](../sensor-detect/), a window a second:

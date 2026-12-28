@@ -27,6 +27,9 @@ dji-droneid-decoder = { path = "../dji-droneid-decoder" }
 evidence-time = { path = "../evidence-time" }
 # the published bands, to say where an event lies; a label, read by no rule
 band-plan = { path = "../band-plan" }
+# the rule for a share that has changed and stayed changed, used for any band (`occupancy`); and, in the
+# tests, the meter of the 802.15.4 channels, to show its figures crossing the link
+channel-occupancy = { path = "../channel-occupancy" }
 
 [dev-dependencies]
 # the other end, for the tests that run a simulated unit against the node
@@ -35,5 +38,3 @@ sensor-unit = { path = "../sensor-unit" }
 rf-correlate = { path = "../rf-correlate" }
 # the tally of a slice's time on air, to show a slice's share crossing the link
 slice-airtime = { path = "../slice-airtime" }
-# the meter of the 802.15.4 channels, to show its figures crossing the link and what follows them
-channel-occupancy = { path = "../channel-occupancy" }

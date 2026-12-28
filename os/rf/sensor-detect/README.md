@@ -389,6 +389,25 @@ early and never of a floor that was inside.
 level, which is absolute. The fact said in the first boot stands, is not said twice, and
 is restored in the second with no length stated.
 
+## Occupancy that changed (`occupancy`)
+
+The use-case matrix lists "occupancy; change" for the long-range sub-GHz channels, the
+ships' calling channel, tyre-pressure bands, cordless telephones and others. A unit
+reports, window after window, what share of a band was occupied (`Event::Band`).
+`occupancy::Watch` is given the bands to follow and says when one that was quiet has been
+occupied for longer than a set time, and the other way round.
+
+The rule is [`channel-occupancy`](../channel-occupancy/)'s, and it is that crate's code
+(`change::Track`), so the two cannot drift apart: a share at or above one set share is
+occupied, one at or below another is quiet; a band's first stretch is not a change; what
+was shown stands through a silence and through a restart of the unit. `rf-fuzz` hands
+both the same shares and holds them to the same answers.
+
+**It names nothing.** An aggregate holds a level, a peak and a share, so nothing here
+could say what was on air, and the module has no word for it. It raises no condition and
+no alert, and has no default share or time. A band is followed by where it is: a unit
+that changes its gain changes what it counts as occupied, and the watch does not see it.
+
 ## The band an event lies in (`place`)
 
 The path passes frequencies on as numbers. `place::place(&event)` says where those

@@ -9236,7 +9236,7 @@ pub struct ChangeRun {
 
 /// The shares of the sixteen channels, window after window, through
 /// `channel_occupancy::change`, beside a second account worked out here from the list of
-/// shares that were used.
+/// shares that were used, and beside `sensor_detect::occupancy`, which follows any band.
 ///
 /// Byte 0 is the set-up: bits 0 and 1 the two shares ([`CHANGE_SHARES_PM`]), 2 and 3 how
 /// long occupied ([`CHANGE_HOLD_US`]), 4 and 5 how long quiet ([`CHANGE_CLEAR_US`]), 6
@@ -9259,6 +9259,8 @@ pub struct ChangeRun {
 pub fn changes_under(data: &[u8]) -> ChangeRun {
     use channel_occupancy::change::{Became, Change, Follow, Kind, Refused, Share, Status, Times};
     use channel_occupancy::{CHANNELS, FIRST, LAST};
+    use sensor_detect::occupancy::{Change as BandChange, Followed, Watch};
+    use sensor_detect::{Band, Source, Stamp, UNBOUNDED};
 
     let first = data.first().copied().unwrap_or(0);
     let (busy_pm, quiet_pm) = CHANGE_SHARES_PM[(first & 3) as usize];
@@ -9270,6 +9272,10 @@ pub fn changes_under(data: &[u8]) -> ChangeRun {
         max_gap_us: CHANGE_MAX_GAP_US[(first >> 6) as usize],
     };
     let mut follow = Follow::new(times).expect("two shares in order");
+    // The watch `sensor-detect` has for any band, given the sixteen channels as bands of
+    // 2 MHz: it is handed every share as the aggregate a unit would send.
+    let followed: [Followed; CHANNELS] = core::array::from_fn(|i| Followed { centre_khz: 2_405_000 + 5_000 * i as u32, width_khz: 2_000 });
+    let mut watch = Watch::<CHANNELS>::new(times, &followed).expect("sixteen bands and two shares in order");
     let mut run = ChangeRun { used: 0, refused: [0; 3], between: 0, first: [0; 2], occupied: 0, quiet: 0, digest: 0xCBF2_9CE4_8422_2325 };
 
     // The second account: every share that was used, in the order it came, with what it
@@ -9339,6 +9345,41 @@ pub fn changes_under(data: &[u8]) -> ChangeRun {
         let before: [Status; CHANNELS] = core::array::from_fn(|i| follow.status().nth(i).expect("sixteen channels"));
         let books = follow.stats();
         let got = follow.share(&given);
+
+        // The same share as an aggregate of a band: a channel's centre, or for no channel
+        // a frequency beside them, or a channel's centre at another width.
+        let (centre_khz, width_khz) = match channel {
+            c @ 11..=26 => (2_405_000 + 5_000 * (c as u32 - 11), 2_000),
+            10 => (2_400_000, 2_000),
+            27 => (2_485_000, 2_000),
+            0 => (2_405_000, 1_000),
+            _ => (2_442_500, 2_000),
+        };
+        let stamp = Stamp { mono_us: start_us, wall_us: None, uncertainty_us: UNBOUNDED, source: Source::None };
+        let band = Band { boot: said_boot, centre_khz, width_khz, window_us: span_us, mean_cdb: -9_000, peak_cdb: -6_000, occupancy_pm, unit: sensor_detect::Unit::CentiDbm, gain: 0, uncertainty_cdb: 100, stamp };
+        let watched = watch.stats();
+        let mut by_band = None;
+        watch.on_band(&band, |change| {
+            assert!(by_band.replace(change).is_none(), "one aggregate changed what is said twice");
+        });
+        // It says of the band what the follower says of the channel, and counts alike.
+        let same = by_band.map(|change| {
+            let b = *change.became();
+            let became = Became { channel, boot: b.boot, since_us: b.since_us, at_us: b.at.mono_us, occupancy_pm: b.occupancy_pm, after_us: b.after_us };
+            assert_eq!((b.band, b.at), (followed[(channel - FIRST) as usize], stamp), "a change was said of another band, or at another moment");
+            if matches!(change, BandChange::Occupied(_)) { Change::Occupied(became) } else { Change::Quiet(became) }
+        });
+        assert_eq!(same, got.ok().flatten(), "the watch for any band does not say what the follower of the channels says");
+        let (now, then) = (watch.stats(), follow.stats());
+        assert_eq!(
+            (now.used, now.not_followed, now.unfit, now.out_of_order, now.between, now.first_quiet, now.first_occupied, now.occupied, now.quiet),
+            (then.shares, then.no_such_channel, then.unfit, then.out_of_order, then.between, then.first_quiet, then.first_occupied, then.occupied, then.quiet),
+            "the watch for any band does not count as the follower of the channels counts"
+        );
+        assert_eq!(now.used + now.not_followed + now.unfit + now.out_of_order, watched.used + watched.not_followed + watched.unfit + watched.out_of_order + 1);
+        for (of, channel) in watch.status().zip(follow.status()) {
+            assert_eq!((of.shown, of.last_share), (channel.shown, channel.last_share), "the watch for any band does not know what the follower of the channels knows");
+        }
         if let Some(why) = refused {
             assert_eq!(got, Err(why), "a share was used, or refused for another reason than the first that applies");
             let after: [Status; CHANNELS] = core::array::from_fn(|i| follow.status().nth(i).expect("sixteen channels"));
@@ -9452,6 +9493,10 @@ pub fn changes_under(data: &[u8]) -> ChangeRun {
 /// - **A channel's first stretch is not a change**, and after it the two changes take
 ///   turns: the same is never said twice in a row.
 /// - How long after is given only within one boot.
+/// - **The watch `sensor-detect` has for any band says the same**, handed every share as
+///   the aggregate a unit would send of that channel as a band: the same changes at the
+///   same moments, the same counts, and the same knowledge of each band. An aggregate of
+///   a band it does not follow, by its centre or by its width, changes nothing.
 pub fn channel_change(data: &[u8]) {
     changes_under(data);
 }

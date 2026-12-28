@@ -59,7 +59,7 @@ same way. This crate and
 | `node_restarts` | `node-exchange`, module `station` with `life`, `held`, `kept` and `node` behind it: up to 128 steps of one life after another of a node with a store of two copies and eight places for the records it took, and a node that stays, over a link that keeps, loses, repeats and reorders: the power goes at any moment, between any two things the node was told to write, after any number of bytes of a write to a copy or to a place, and after a record was handed on and before its place is erased; a copy is lost to zeros, to ones or to one bit turned, both are lost, the other node starts again, and the two enrol each other anew while the node runs | Nothing stops it. No epoch is used twice between two enrolments. Nothing leaves before the epoch it is sent under is whole in both copies. An acknowledgement leaves only when what it speaks for is held for good and its place is whole in the store, ahead of anything else, and never for an enrolment that is gone. A peer enrolled anew after the node has spoken gets the next epoch, and only then. No record that is held is taken again. Between two records held in a row the later says exactly how many are missing; the first of a new life of the other node says that it is one, and counts its own numbers before it and of the lives before no more than a datagram showed. A cut write to the store leaves the state before it or the new one, and a write that was not asked for counts for nothing. The node names one thing to write at a time, and another counts for nothing: no copy of the store is written while a record that was taken is in no place, before a place is marked for another enrolment, or while a place waits to be erased; while a record is in no place no second one is taken; with a place free and nothing waiting, a record is never turned away. A place is written only when erased; a cut write there leaves nothing or the record; every record kept is read again at each start as it was taken. What the places say to be held is what was kept since the peer was enrolled, and a mark is the next thing written exactly when such records are in a place, and is not written once they have gone. A record leaves in the order it was kept, exactly when both copies stand past it or it is of an enrolment before, and when it has to stay the write that lets it go is asked for; it is handed on twice only where the power went before its place was erased, and in the end every record kept was handed on. With both copies lost the node knows it, and begins anew only over two erased copies. Once the link is whole and the power stays, nothing waits and the newest record has arrived |
 | `station_peers` | `node-exchange`, module `station` with `held`, `kept` and `life` behind it: up to 128 steps of one node with a store of two copies and six places, and three peers that are enrolled, withdrawn and enrolled anew while their records go into the same places. The power goes at any moment and after any number of bytes of a write; a place or an erasure does not read back; one copy is lost, or both | Nothing stops it. The node names one thing to write at a time, whoever the peers are, and a copy of the store names exactly the peers that are enrolled. **Who the peers are is in both copies before a record is taken.** A mark is the next thing written exactly when the peer whose place changes hands has records held, for that peer and no other. No record that was kept is taken again, and what the places say at a start to be held of each peer is what was kept of it. **An answer leaves for a peer only when the store holds that peer's place** and the record it speaks for is in a place, and on it the peer lets go of nothing the node does not hold. Records leave in the order they were kept, over all peers, twice only where the power went before a place was erased. A change of hands the power took is done again at the next start. In the end every record arrives, no answer waits, and both copies name the peers that are enrolled |
 | `channel_occupancy` | `channel-occupancy`: up to 256 steps of a radio that goes round the sixteen 802.15.4 channels at 2.4 GHz and says what energy it measured on each, with dwells of every length, readings whose own figures do not fit each other, readings out of order and at the end of the clock, and the meter asked to close a window at any time, beside a second account of each window worked out from the readings | Nothing stops it. **Every reading is counted, or refused for the first reason that applies**, and the books say which; one that is refused changes nothing else. A window closes exactly when its length has passed. **Every microsecond listened and every sample lies in exactly one window**, and the channels of a window were listened to for no more than the window. A channel has figures exactly when it was heard enough, and is never said to be empty otherwise. The share is of the samples at or above the level, cut down; the mean lies between the lowest and the highest; **a floor is given only where some sample was below the level**. Each figure is an observation the node's record layout takes and gives back, and none is said to single out a device |
-| `channel_change` | `channel_occupancy::change`: up to 256 shares of the sixteen channels, a window each, with shares on and beside the two set shares, gaps of every length, restarts of whatever measures, shares of the boot before, shares that do not fit and windows of every length up to the end of the clock, beside a second account read back from the list of shares that were used | Nothing stops it. **Every share is used, or refused for the first reason that applies**, and one that is refused changes nothing known of any channel. A share changes what is known of its own channel only. **A change is said exactly when the shares show it**: the ones of the channel that showed the same, each no further from the next than the gap and in one boot, reach back further than the set time, and the channel stood as the other. It is said at the first share that makes the stretch long enough, with the start of the stretch. **A channel's first stretch is not a change**, and after it the two changes take turns. How long after is given only within one boot |
+| `channel_change` | `channel_occupancy::change`, and `sensor_detect::occupancy` beside it: up to 256 shares of the sixteen channels, a window each, with shares on and beside the two set shares, gaps of every length, restarts of whatever measures, shares of the boot before, shares that do not fit and windows of every length up to the end of the clock, beside a second account read back from the list of shares that were used | Nothing stops it. **Every share is used, or refused for the first reason that applies**, and one that is refused changes nothing known of any channel. A share changes what is known of its own channel only. **A change is said exactly when the shares show it**: the ones of the channel that showed the same, each no further from the next than the gap and in one boot, reach back further than the set time, and the channel stood as the other. It is said at the first share that makes the stretch long enough, with the start of the stretch. **A channel's first stretch is not a change**, and after it the two changes take turns. How long after is given only within one boot. **The watch for any band says the same**, handed each share as the aggregate a unit would send: the same changes, counts and knowledge of each band, and nothing for a band it does not follow |
 
 Every record made along the way is also checked against the evidence rules: an Observation
 of low confidence, never marked verified, never an identity, never an alert on its own, and
@@ -940,16 +940,18 @@ The seeds reach nearly all of it, so the fuzzer had little left to find. It has 
 in CI.
 
 `channel_change` was written beside the module it checks and found nothing in it:
-11,311,268 random inputs in 30 s stopped nowhere. Run by hand from thirty-four seeds, five
-runs of 60 s side by side, without the sanitizer, each under a memory limit of 2048 MB; no
-crash:
+11,311,268 random inputs in 30 s stopped nowhere, and five runs of 60 s from thirty-four
+seeds made 2,656,919 runs with no crash. It then took `sensor-detect`'s watch for any
+band beside the follower: 7,914,784 random inputs in 20 s stopped nowhere, and run by
+hand again in that form, five runs of 60 s side by side, without the sanitizer, each
+under a memory limit of 2048 MB; no crash:
 
 ```
-seed 1: 525109 runs in 61 s, cov 149 to 156
-seed 2: 549816 runs in 61 s, cov 149 to 156
-seed 3: 525129 runs in 61 s, cov 149 to 156
-seed 4: 509634 runs in 61 s, cov 149 to 156
-seed 5: 547231 runs in 61 s, cov 149 to 156
+seed 1: 615460 runs in 61 s, cov 210 to 217
+seed 2: 681219 runs in 61 s, cov 210 to 217
+seed 3: 697458 runs in 61 s, cov 210 to 217
+seed 4: 657529 runs in 61 s, cov 210 to 217
+seed 5: 674925 runs in 61 s, cov 210 to 217
 ```
 
 It has not run in CI.
@@ -1134,6 +1136,14 @@ how long after across two clocks; and one channel's shares kept under another. T
 run stopped 39, each by a stated property. The other two change nothing that can be
 seen: one alters a comparison on a branch where the two boots already differ, and one
 leaves a finished stretch in place that the next share replaces whatever it is.
+
+20 more were put into `sensor_detect::occupancy`, which hands a unit's aggregates to the
+same rule: a band found by its centre alone, or by the nearest one; the unit's boot or the
+window's length not passed on; a count not kept or kept under another name; a first
+stretch said as a change; a change said with another boot, start or name, or with a figure
+for how long after across two clocks; and the bands kept in another order than they were
+given. The first run stopped 19, each by a stated property. The other names the band by
+the aggregate's own centre and width in place of the stored ones, which are equal.
 
 ### What the `two_nodes` check stops
 
