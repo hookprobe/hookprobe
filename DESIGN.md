@@ -220,7 +220,7 @@ belongs to covers, social cards, slides and print. Inside Mission Control the sa
   colour for text on the fill. Text in a status colour always takes `-fg`: the fills are too pale to read on light.
 - **Information and AI have no colour.** They take the text colour; the icon and the label tell them apart.
 - **Two themes, one set of names.** Light is the default theme, for pages, documents and print. Dark is the theme Mission Control uses
-  today. Surfaces, text and borders change step by step; the five colours and their meanings do not. Light is not dark
+  until the operator chooses light or the system's own. Surfaces, text and borders change step by step; the five colours and their meanings do not. Light is not dark
   inverted, and a style is written once: it uses the names, and the theme supplies the values. In CSS a name
   leaves out the theme: `colors.dark.status.critical-fg` is `var(--hp-color-status-critical-fg)`.
 - **Contrast.** Text reaches 4.5:1 on every surface; large text and interface shapes reach 3:1.

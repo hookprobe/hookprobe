@@ -3,13 +3,15 @@
  *
  * Left → right: nav menu (tablet/phone only) · organism status pill (→ /mission) · scope switcher
  * (hidden in standalone) · command bar (⌘/Ctrl-K) · mode badge (+ "degraded, enforcing last
- * approved state") · notifications bell with count · identity menu (role, Pro view, sign out).
+ * approved state") · notifications bell with count · identity menu (role, Pro view, theme, sign out).
  * Identical on every route; only the content and side panel change.
  */
 import { type Component, Show, For, createSignal, createEffect, onCleanup, onMount } from 'solid-js';
 import { qsecbit, qsecbitShown, qsecbitGauge, protectionStatus, deployMode, currentUser, substrate, security } from '../store/mock';
 import { loadHealth, degraded } from '../store/health';
 import { proView, setProView, scope, setScope, SCOPES, setNavOpen } from '../store/layer';
+import { THEMES, theme, setTheme } from '../store/theme';
+import Icon from './Icon';
 
 interface Props {
   onOpenCopilot: () => void;
@@ -96,6 +98,15 @@ const TopBar: Component<Props> = (props) => {
               <span>Pro view</span>
               <span class={`hp-switch${proView() ? ' hp-switch--on' : ''}`} aria-hidden="true"><span /></span>
             </button>
+            <div class="tb-menu-group" role="group" aria-label="Theme">
+              <p aria-hidden="true">Theme</p>
+              <For each={THEMES}>{(t) => (
+                <button class="tb-menu-item" role="menuitemradio" aria-checked={theme() === t.id} onClick={() => setTheme(t.id)}>
+                  <span>{t.label}</span>
+                  <Show when={theme() === t.id}><Icon name="check" size={16} /></Show>
+                </button>
+              )}</For>
+            </div>
             <Show when={substrate() === 'heqk'}>
               <button
                 class="tb-menu-item"

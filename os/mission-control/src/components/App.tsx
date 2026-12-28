@@ -135,7 +135,7 @@ const App: Component = () => {
             <svg viewBox="0 0 200 200" aria-hidden="true">
               <circle cx="100" cy="100" r={R} fill="none" stroke="var(--hp-color-data-grid)" stroke-width="8" />
               <circle cx="100" cy="100" r={R} fill="none" stroke-width="8" stroke-linecap="round"
-                stroke={protectionStatus() === 'protected' ? 'var(--hp-green)' : protectionStatus() === 'needs-attention' ? 'var(--hp-amber)' : protectionStatus() === 'unknown' ? 'var(--hp-text-muted)' : 'var(--hp-red)'}
+                stroke={protectionStatus() === 'protected' ? 'var(--hp-color-status-ok-border)' : protectionStatus() === 'needs-attention' ? 'var(--hp-color-status-attention-border)' : protectionStatus() === 'unknown' ? 'var(--hp-text-muted)' : 'var(--hp-red)'}
                 stroke-dasharray={`${(qsecbitGauge() / 100) * C} ${C}`} />
             </svg>
             <div class="home-orb-num" aria-hidden="true"><b>{qsecbitShown()}</b><span>QSecBit</span></div>
@@ -147,7 +147,7 @@ const App: Component = () => {
             <p class="home-meta">
               <span>Last checked {checked()}</span>
               <svg width="120" height="20" viewBox="0 0 120 20" aria-hidden="true">
-                <polyline fill="none" stroke="var(--hp-green)" stroke-width="1.5"
+                <polyline fill="none" stroke="var(--hp-color-status-ok-border)" stroke-width="1.5"
                   points={heartbeatShown().map((v, i, a) => `${((i / Math.max(1, a.length - 1)) * 120).toFixed(1)},${(20 - ((Math.max(60, v) - 60) / 40) * 20).toFixed(1)}`).join(' ')} />
               </svg>
             </p>

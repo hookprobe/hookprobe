@@ -16,6 +16,7 @@ import { copilotOpen, setCopilotOpen, copilotQuery, setCopilotQuery } from '../s
 import { startLiveUpdates } from '../store/live';
 import { loadHealth } from '../store/health';
 import { proView, navOpen, setNavOpen, loadProView } from '../store/layer';
+import { loadTheme } from '../store/theme';
 import TopBar from './TopBar';
 import LeftRail, { PILLARS, pillarActive } from './LeftRail';
 import AppRail, { workspaceActive } from './AppRail';
@@ -51,6 +52,7 @@ const AppShell: Component<Props> = (props) => {
   onMount(() => {
     setPath(normPath(location.pathname));
     loadProView();
+    onCleanup(loadTheme());
     // Workspace: remember the screens you open (this browser only; incidents record themselves).
     const t = screenTitle(path());
     if (t && path() !== '/workspace') remember({ key: `screen:${t}`, type: 'Screen', title: t, href: path(), scope: 'This device' });

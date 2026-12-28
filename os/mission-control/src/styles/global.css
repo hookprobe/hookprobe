@@ -26,7 +26,6 @@ html {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  color-scheme: dark;
 }
 
 body > * { position: relative; z-index: 1; }
@@ -148,14 +147,15 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   border-color: var(--hp-color-status-ok-border);
 }
 .organism-pill--needs-attention { color: var(--hp-color-status-attention-fg); border-color: var(--hp-color-status-attention-border); background: var(--hp-color-status-attention-subtle); }
-.organism-pill--needs-attention .organism-pill-dot { background: var(--hp-amber); }
+.organism-pill--needs-attention .organism-pill-dot { background: var(--hp-amber); box-shadow: inset 0 0 0 1px var(--hp-color-status-attention-border); }
 .organism-pill--critical { color: var(--hp-color-status-critical-fg); border-color: var(--hp-color-status-critical-border); background: var(--hp-color-status-critical-subtle); }
-.organism-pill--critical .organism-pill-dot { background: var(--hp-red); }
+.organism-pill--critical .organism-pill-dot { background: var(--hp-red); box-shadow: none; }
 .organism-pill-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--hp-green);
+  box-shadow: inset 0 0 0 1px var(--hp-color-status-ok-border);
   animation: pulse-dot var(--hp-motion-duration-pulse) ease-in-out infinite;
   flex-shrink: 0;
 }
@@ -552,7 +552,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .det-arrow { color: var(--hp-cyan); }
 .det-tech { font-family: var(--hp-font-mono); font-size: 11px; color: var(--hp-purple); }
 .det-verdict { font-size: 11px; font-weight: 700; padding: var(--hp-space-2) var(--hp-space-8); border-radius: var(--hp-radius-full); }
-.v--blocked { color: var(--hp-color-status-ok-fg); background: var(--hp-color-status-ok-subtle); }
+.v--blocked { color: var(--hp-color-status-inactive-fg); background: var(--hp-color-status-inactive-subtle); }
 .v--alert { color: var(--hp-color-status-attention-fg); background: var(--hp-color-status-attention-subtle); }
 /* Model-confidence tiers (real `confidence` field) — the `detections` table has no enforcement
  * outcome column yet, so the live feed shows confidence instead of a fabricated blocked/alert verdict. */
@@ -563,7 +563,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 
 .det-engines { list-style: none; display: flex; flex-direction: column; gap: var(--hp-space-8); }
 .det-eng { display: flex; align-items: center; gap: var(--hp-space-8); }
-.det-eng-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hp-green); flex-shrink: 0; }
+.det-eng-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hp-green); box-shadow: inset 0 0 0 1px var(--hp-color-status-ok-border); flex-shrink: 0; }
 .det-eng-body { flex: 1; min-width: 0; }
 .det-eng-name { font-size: 12px; color: var(--hp-text-primary); }
 .det-eng-kind { font-size: 11px; color: var(--hp-text-muted); }
@@ -571,7 +571,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 .det-eng-hits { font-family: var(--hp-font-mono); font-size: 14px; font-weight: 700; color: var(--hp-text-primary); }
 .det-eng-hk { font-size: 11px; color: var(--hp-text-muted); font-weight: 400; }
 .det-eng-badge { font-family: var(--hp-font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--hp-text-muted); border: 1px solid var(--hp-border); border-radius: var(--hp-radius-sm); padding: var(--hp-space-2) var(--hp-space-4); }
-.det-eng-badge.live { color: var(--hp-color-status-ok-fg); border-color: var(--hp-green); }
+.det-eng-badge.live { color: var(--hp-color-status-ok-fg); border-color: var(--hp-color-status-ok-border); }
 
 .det-cov { list-style: none; display: flex; flex-direction: column; gap: var(--hp-space-8); }
 .det-cov-row { display: grid; grid-template-columns: 140px 1fr 46px; align-items: center; gap: var(--hp-space-8); font-size: 12px; }

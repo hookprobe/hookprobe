@@ -63,7 +63,7 @@ const AppRail: Component<{ path: string }> = (props) => {
           <span class="shell-rail-qlabel shell-rail-label">QSecBit</span>
           <span class="shell-rail-qscore">{qsecbitShown()}</span>
           <svg class="shell-rail-label" viewBox="0 0 160 24" width="100%" height="24" preserveAspectRatio="none" aria-hidden="true">
-            <path d={spark(heartbeatShown(), 160, 24)} fill="none" stroke="var(--hp-green)" stroke-width="1.5" />
+            <path d={spark(heartbeatShown(), 160, 24)} fill="none" stroke="var(--hp-color-status-ok-border)" stroke-width="1.5" />
           </svg>
         </a>
         <Show when={deployMode() !== 'standalone'}>
