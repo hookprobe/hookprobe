@@ -154,10 +154,10 @@ pub fn selftest() -> bool {
     use crate::rules::RULE_OWNER_KEY;
     static mut SCR: [u8; 32 * 1024] = [0; 32 * 1024];
     static mut OUT: [u8; 48 * 1024] = [0; 48 * 1024];
+    static mut ST: McState = McState::new(); // its own: this test also runs in builds without the server (`mcserve`)
     // SAFETY: the boot self-tests run one after the other on one core.
-    let (scr, out) = unsafe { (&mut *core::ptr::addr_of_mut!(SCR), &mut *core::ptr::addr_of_mut!(OUT)) };
+    let (scr, out, st) = unsafe { (&mut *core::ptr::addr_of_mut!(SCR), &mut *core::ptr::addr_of_mut!(OUT), &mut *core::ptr::addr_of_mut!(ST)) };
     let saved = core::mem::replace(log(), Log::new());
-    let st = crate::mcserve::state();
     let token = b"hq-owner-selftest-token";
     let salt = [9u8; 16];
     let owner = || Some(mcauth::Owner { salt, verifier: mcauth::verifier_for(&salt, token) });
