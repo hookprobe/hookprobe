@@ -227,6 +227,21 @@
    "verified_on": "2026-11-18"
   },
   {
+   "id": "cc-by-3.0",
+   "name": "Creative Commons Attribution 3.0",
+   "spdx": null,
+   "url": "https://creativecommons.org/licenses/by/3.0/",
+   "class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "derivatives": "yes",
+   "share_alike": false,
+   "attribution_required": true,
+   "notes": "Name the authors, link the licence, say what was changed.",
+   "verified_on": "2026-12-28"
+  },
+  {
    "id": "cc-by-4.0",
    "name": "Creative Commons Attribution 4.0",
    "spdx": "CC-BY-4.0",
@@ -735,6 +750,21 @@
    "attribution_required": true,
    "notes": "Per-source terms from the feeds research pass.",
    "verified_on": "2026-11-18"
+  },
+  {
+   "id": "easylist-dual-terms",
+   "name": "EasyList: GPL-3.0-or-later or CC BY-SA 3.0-or-later, at the user's choice",
+   "spdx": null,
+   "url": "https://easylist.to/pages/licence.html",
+   "class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "derivatives": "yes",
+   "share_alike": true,
+   "attribution_required": true,
+   "notes": "Share-alike under either choice. Credit: The EasyList authors (https://easylist.to/).",
+   "verified_on": "2026-12-28"
   },
   {
    "id": "elastic-license-2.0",

@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 18, OPEN 102, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — total 230.
+Sources: COMMERCIAL 18, OPEN 104, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — total 232.
 
 ## attack_simulation
 
@@ -252,6 +252,7 @@ Sources: COMMERCIAL 18, OPEN 102, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — tot
 | `lu-circl-hashlookup` | [CIRCL hashlookup](https://circl.lu/services/hashlookup/) | CIRCL / LU | OPEN | ✅ | ✅ | ✅ | public_download | 4 | verified |
 | `ro-bitdefender-malware-ioc` | [Bitdefender Labs malware-ioc repository](https://github.com/bitdefender/malware-ioc) | Bitdefender / RO | UNKNOWN | — | — | — | public_download | 4 | verified |
 | `1hosts-blocklist` | [1Hosts](https://github.com/badmojr/1Hosts) | badmojr / - | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
+| `adaway-hosts` | [AdAway default blocklist](https://github.com/AdAway/adaway.github.io) | AdAway / - | OPEN | — | ✅ | ✅ | public_download | 3 | verified |
 | `adguard-cname-trackers` | [AdGuard CNAME-cloaked trackers](https://github.com/AdguardTeam/cname-trackers) | AdGuard / - | OPEN | — | ✅ | ✅ | public_download | 3 | verified |
 | `adguard-dns-filter` | [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) | AdGuard / - | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
 | `blocklistproject-lists` | [The Block List Project](https://github.com/blocklistproject/Lists) | blocklistproject / - | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
@@ -259,6 +260,7 @@ Sources: COMMERCIAL 18, OPEN 102, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — tot
 | `ch-govcert-cti-github` | [GovCERT.ch CTI repository (IOC lists and reports)](https://github.com/govcert-ch/CTI) | GovCERT.ch (operational CERT within BACS / CH | UNKNOWN | — | — | — | public_download | 3 | verified |
 | `cins-army` | [CINS Army list (ci-badguys)](https://cinsscore.com/) | Sentinel IPS (Collective Intelligence Ne / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `digitalside-threat-intel` | [DigitalSide Threat-Intel](https://osint.digitalside.it/) | DigitalSide (Davide Baglieri) / IT | OPEN | ✅ | ✅ | ✅ | public_download | 3 | partially_verified |
+| `easylist` | [EasyList and EasyPrivacy](https://github.com/easylist/easylist) | The EasyList authors / - | OPEN | — | ✅ | ✅ | public_download | 3 | verified |
 | `eset-malware-ioc` | [ESET malware-ioc](https://github.com/eset/malware-ioc) | ESET / SK | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `greynoise-community` | [GreyNoise Community API](https://docs.greynoise.io/docs/using-the-greynoise-community-api) | GreyNoise Intelligence / US | COMMERCIAL | — | — | — | api_key | 3 | unverified |
 | `hagezi-dns-blocklists` | [HaGeZi DNS blocklists](https://github.com/hagezi/dns-blocklists) | HaGeZi / - | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
@@ -356,6 +358,7 @@ Sources: COMMERCIAL 18, OPEN 102, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — tot
 | `blocklistproject-terms` | UNKNOWN | unclear | unclear | unclear | no | Unlicense on the repository, but its configuration takes entries from hagezi (GPL-3.0) and from another collection. |
 | `bot-iot-terms` | RESEARCH | requires_agreement | requires_agreement | unclear | no | Per-source terms from the academic research pass. |
 | `caida-anonymized-passive-traces-terms` | RESTRICTED | no | requires_agreement | no | no | Per-source terms from the academic research pass. |
+| `cc-by-3.0` | OPEN | yes | unclear | yes | no | Name the authors, link the licence, say what was changed. |
 | `cc-by-4.0` | OPEN | yes | yes | yes | no | Training permitted; attribution is kept in the dataset manifest and model card. |
 | `cc-by-nc-4.0` | RESEARCH | no | unclear | no | no |  |
 | `cc-by-nc-sa-4.0` | RESEARCH | no | no | yes | yes | Non-commercial only; share-alike. |
@@ -390,6 +393,7 @@ Sources: COMMERCIAL 18, OPEN 102, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — tot
 | `dns-threats-palau-2019-terms` | UNKNOWN | unclear | unclear | yes | no | Per-source terms from the academic research pass. |
 | `drl-1.1` | OPEN | yes | yes | yes | no | Alerts produced by these rules must keep the rule author's identification (runtime duty for Mission Control). |
 | `dshield-isc-terms` | RESEARCH | unclear | no | no | no | Per-source terms from the feeds research pass. |
+| `easylist-dual-terms` | OPEN | yes | unclear | yes | yes | Share-alike under either choice. Credit: The EasyList authors (https://easylist.to/). |
 | `elastic-license-2.0` | RESTRICTED | yes | unclear | yes | no | From the 2026-11-21 licence check of an operator-supplied source list. Source-available, not OSI: no providing the software to third parties as a hosted or mana |
 | `eset-malware-ioc-terms` | OPEN | yes | yes | yes | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
 | `et-compromised-ips-terms` | UNKNOWN | unclear | unclear | unclear | no | ET Team (staff) on forum thread 676, 2023-06-20: third-party sourced, 'free to download and use via GPL 2.0'. Not reclassified: a forum answer, no licence file, |
