@@ -43,9 +43,9 @@ DEBT_RULES = ("D1", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "E1", "W1")       
 RECORDS = ("docs/adr/", "docs/factory/", "docs/research/", "docs/design/metal-evidence/", "docs/architecture/adr-proposals/RATIFICATION")
 NOT_OURS = {".git", "worktrees", "legacy", "node_modules", "target", "dist", "out", "vendor", "third_party"}
 NOTICES = ("LICENSE", "NOTICE", "THIRD_PARTY")
-PICTURES = ("assets/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
+PICTURES = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "brand/logo/*.svg", "brand/dist/**/*.svg")
 # Pictures and pages that others see and that carry their colours in the file; and how a colour is written in them.
-SHOWN = ("assets/*.svg", "docs/assets/*.svg", "os/kernel/heqk-validation.html")
+SHOWN = ("assets/*.svg", "docs/assets/*.svg", "docs/design/images/*.svg", "os/kernel/heqk-validation.html")
 WRITTEN = re.compile(r"(?<!&)#(?:[0-9a-f]{6}\b|[0-9a-f]{3,8}(?=\s*[;}\"']))|\b(?:rgb|hsl)a?\([^)]*\)", re.I)
 SVG = "{http://www.w3.org/2000/svg}"
 SVG_ACTIVE = ("script", "foreignObject", "iframe", "image", "feImage", "audio", "video", "animate", "animateTransform", "animateMotion", "set")

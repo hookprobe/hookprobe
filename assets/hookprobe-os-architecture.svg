@@ -24,7 +24,7 @@
 
   <rect width="1200" height="650" rx="24" fill="#202020"/>
 
-  <text x="54" y="52" class="eyebrow">HOOKPROBE OS · ONE LOCAL SYSTEM</text>
+  <text x="54" y="52" class="eyebrow">ONE LOCAL SYSTEM</text>
   <text x="54" y="88" class="title">Signals become evidence. Evidence powers every workspace.</text>
 
   <rect x="440" y="116" width="320" height="68" rx="14" class="card"/>
@@ -69,5 +69,5 @@
   <rect x="42" y="548" width="1118" height="60" rx="15" fill="#2C2C2C" stroke="#787F85" stroke-width="1.5"/>
   <text x="68" y="574" class="eyebrow">PLATFORM CAPABILITIES</text>
   <text x="68" y="596" class="copy">Hardware unlocks capabilities; it does not define a separate product.</text>
-  <text x="1135" y="584" text-anchor="end" class="label">CM5 validated · QEMU development</text>
+  <text x="1135" y="584" text-anchor="end" class="label">Runs on Raspberry Pi CM5 · QEMU for development</text>
 </svg>
