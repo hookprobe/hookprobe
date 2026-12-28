@@ -1150,6 +1150,27 @@ pub const RULE_RESOURCE_SHED: u16 = 115; // L2 saturation / L3 pressure top-talk
 /// ADR 0067 D8: observe-only detectors were paused under pressure for an interval (an evidence
 /// event, never a wire action). Its `src` field carries the number of observations skipped.
 pub const RULE_INSPECTION_SHED: u16 = 129;
+/// Many wrong owner keys at Mission Control (ADR 0092 step 1, operator 2026-12-28, event only): `hal::access`.
+pub const RULE_OWNER_KEY: u16 = 152;
+/// A component of the kernel keeps failing (operator 2026-12-28, event only): `hal::superv::Watch`. `src` is the
+/// component's id, not an address.
+pub const RULE_COMPONENT: u16 = 153;
+
+/// Report without a security score: these count toward it only once their false alarms are known (ADR 0092 D8).
+fn report(rule_id: u16, severity: u32, src: u32) {
+    crate::events::set_ctx(0, 0);
+    crate::events::push_hit(rule_id, severity as u8, crate::packet::PASS as u8, verdict::CLASS_OBSERVE, src);
+}
+/// Rule 152; `peer` is the client's address (0 = not known).
+#[cfg(feature = "netsvc")]
+pub fn owner_key_event(peer: u32) {
+    report(RULE_OWNER_KEY, SEV_MED, peer);
+}
+/// Rule 153.
+pub fn component_event(component: u8) {
+    report(RULE_COMPONENT, SEV_MED, component as u32);
+}
+
 /// Storage (operator 2026-12-15, event only): one device replaced or deleted many objects on the node in one hour,
 /// what ransomware does to a share (`hsp_core::Core::mass_change`). `src` is the storage device's id, not an address.
 #[cfg(feature = "storsvc")]

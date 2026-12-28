@@ -573,6 +573,17 @@ if [ "$BROWSER" = ran ]; then
   grep -aq '^TLS-STALL .* stalls=0 ' <<<"$TSO" && ok "after the TLS stress a signed-in browser's Home -> Detect API calls answer within 5 s, every time: $(grep -a '^TLS-STALL' <<<"$TSO")" || bad "https keep-alive stall: $(grep -a '^TLS-STALL' <<<"$TSO" || tail -3 <<<"$TSO")"
   (cd tools/mc-e2e && MC_E2E_SHOTS="$RUN" MC_E2E_SPKI="$SPKI" node ui-check.mjs "https://heqk.local:$HTTPS" "$TOKEN") && ok "browser: the UI over https (pinned to the device key) rendered live heqk data" || bad "browser over https failed"
 fi
+# ADR 0092 step 1, last because the guesser shares this test's address (its own sign-ins are slowed for a minute).
+R152="sum(1 for x in d['detections'] if x['rule_id']==1200152)"
+N0=$(curl "${C[@]}" -b "$JAR2" "$BS/api/detections?limit=256" | jget "$R152")
+for _ in $(seq 1 14); do curl "${C[@]}" -o /dev/null -d 'token=WRONG-KEY-0000000' "$BS/api/login"; done
+sleep 1
+N1=$(curl "${C[@]}" -b "$JAR2" "$BS/api/detections?limit=256" | jget "$R152")
+[ "$N0/$N1" = 0/1 ] && ok "all the use before raised no owner-key finding; 14 wrong keys raised exactly one (rule 152)" || bad "owner-key findings before/after guessing: $N0/$N1 (expected 0/1)"
+AC=$(curl "${C[@]}" -b "$JAR2" "$BS/api/access?limit=128")
+[ "$(echo "$AC" | jget "(d['totals']['key_refused'], d['totals']['slowed_down'], d['findings'])")" = "(5, 9, 1)" ] \
+  && [ "$(echo "$AC" | jget "any(r['what']=='signed_in' and r['user']=='owner' and r['src_ip'] and r['first']>1.7e9 and r['count']>=1 for r in d['rows']) and any(s['reads']>0 for s in d['sessions'])")" = True ] \
+  && ! grep -q "$TOKEN\|WRONG-KEY" <<<"$AC" && ok "GET /api/access: 5 refused, 9 slowed; who, from where, when and how many; never a key" || bad "access record: $(head -c 700 <<<"$AC")"
 sleep 11
 TH=$(tr -d '\r' < "$LOG2" | grep -a "MC-TLS hb" | tail -1)
 echo "        $TH"
