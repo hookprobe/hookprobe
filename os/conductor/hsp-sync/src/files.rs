@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 thread_local! {
     static LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+    static WRITTEN: Cell<u64> = const { Cell::new(0) };
     /// For tests: what the disk could still lose ([`watch`]).
     static UNSYNCED: RefCell<Option<Vec<Change>>> = const { RefCell::new(None) };
 }
@@ -25,6 +26,12 @@ struct Change {
     from: Option<PathBuf>,
     /// The bytes themselves were not synced either.
     loose: bool,
+}
+
+/// For tests: the bytes this thread wrote to its state so far.
+#[doc(hidden)]
+pub fn written() -> u64 {
+    WRITTEN.get()
 }
 
 /// For tests: from now on remember, on this thread, what a computer that loses its power could lose.
@@ -172,6 +179,7 @@ fn put(path: &Path, bytes: &[u8], private: bool, safe: Safe) -> std::io::Result<
     #[cfg(not(unix))]
     let _ = private;
     let mut f = options.open(&new)?;
+    WRITTEN.set(WRITTEN.get() + bytes.len() as u64);
     let (head, tail) = bytes.split_at(bytes.len() / 2);
     f.write_all(head)?;
     step();
@@ -206,6 +214,38 @@ pub(crate) fn replace_older_will_do(path: &Path, bytes: &[u8]) -> Result<(), Str
 /// The same for a secret: readable by its owner alone.
 pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     put(path, bytes, true, Safe::Name).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Add one record to the end of a journal, on the disk when this returns. A program or a computer that stops on the
+/// way leaves a part of this record at the end and every record before it as it was.
+pub(crate) fn append(path: &Path, record: &[u8]) -> Result<(), String> {
+    let add = || -> std::io::Result<()> {
+        let new = !path.exists();
+        if new {
+            changes(path, None, false);
+        }
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(path)?;
+        WRITTEN.set(WRITTEN.get() + record.len() as u64);
+        let (head, tail) = record.split_at(record.len() / 2);
+        f.write_all(head)?;
+        step();
+        f.write_all(tail)?;
+        f.sync_all()?;
+        step();
+        if new {
+            sync_folder(path.parent().unwrap_or(path))?;
+        }
+        Ok(())
+    };
+    add().map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Remove a file, if it is there, and have it gone after a loss of power too.
+pub(crate) fn remove_for_good(path: &Path) -> Result<(), String> {
+    if path.exists() && remove(path) {
+        sync_folder(path.parent().unwrap_or(path)).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Remove a file. Whether it was there and is gone.
